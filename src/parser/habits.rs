@@ -50,6 +50,18 @@ const ITEMS: [&str; 26] = [
 /// How the rounds of a loop are played side by side.
 pub(super) const PARALLEL: &str = "the rounds of a loop go side by side with `parallel` after what it goes over: `let notes = for x in xs parallel 4 { ... yield ... }`; `parallel { ... }` holds a few tasks";
 
+/// The numbers from one to another, which others write with two dots.
+pub(super) const A_RANGE: &str = "there is no `1..5`: `range(1, 5)` is the whole numbers from 1 to 5, both included, as in `for i in range(1, 5) { ... }`";
+
+/// An arm of a `match`, or a side of an `if`, that does something.
+pub(super) const AN_ARM: &str = "an arm that does something holds its steps between braces, and hands its value out with `yield`: `\"billing\" => { run bill(q) -> said  yield said }`";
+
+/// Which agent does a task.
+pub(super) const BY_WHOM: &str = "who does a task is said between its braces: `task draft -> reply: Text { by: writer  goal: \"...\" }`";
+
+/// What a hook writes on the journal.
+pub(super) const A_LOG: &str = "what a person is to read is `notify owner \"...\"`; `log` writes one word on the journal, `log done`, in a hook other than `on fail`";
+
 const NO_COMMENT_BLOCK: &str =
     "there is no `/* ... */`: a comment begins with `//` and ends with its line";
 
@@ -217,6 +229,19 @@ impl Parser<'_> {
         self.value_end == self.pos
             && self.pos > 0
             && self.toks[self.pos - 1].line == self.toks[self.pos].line
+    }
+
+    /// Whether a step stands where a value was expected: `task b by ...`,
+    /// `run bill(q)`. A value of one of these names may be followed by the
+    /// name the next arm of a `match` gives, `other => ...`.
+    pub(super) fn a_step_begins(&self) -> bool {
+        matches!(self.peek(), Tok::Ident(w) if STEPS.contains(&w.as_str()) && !matches!(w.as_str(), "if" | "match" | "for" | "workflow" | "let"))
+            && matches!(self.peek_n(1), Tok::Ident(_) | Tok::Str(_))
+            && self.toks[self.pos].line == self.toks[self.pos + 1].line
+            && !matches!(self.peek_n(1), Tok::Ident(w) if w == "if")
+            && !matches!(self.peek_n(2), Tok::Sym("=>" | "|"))
+            && !(matches!(self.peek_n(1), Tok::Ident(_))
+                && matches!(self.peek_n(2), Tok::Ident(w) if w == "if"))
     }
 
     /// What was meant by the token after a value, where the value cannot go

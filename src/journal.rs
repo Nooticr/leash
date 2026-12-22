@@ -1575,6 +1575,13 @@ pub fn fmt_event(ev: &Value) -> String {
                 words(&d["locks"])
             )
         }
+        "lock.released" if d["unsaid"].is_string() => {
+            format!(
+                "{}: done with, and held until that can be said: {}",
+                words(&d["locks"]),
+                s(&d["unsaid"])
+            )
+        }
         "lock.released" if d["failed"].is_string() => {
             format!("{}: its steps failed", words(&d["locks"]))
         }

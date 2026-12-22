@@ -15,7 +15,7 @@
 //! once, and that the signals between members do not make a ring.
 
 use crate::ast::{
-    self, Borrowed, Expr, File, FnDecl, ImplDecl, RubricDecl, RuleDecl, SignalDecl, Step,
+    self, Borrowed, Expr, File, FnDecl, ImplDecl, LockDecl, RubricDecl, RuleDecl, SignalDecl, Step,
     TraitDecl, Type, TypeDecl, WorkspaceDecl,
 };
 use crate::{Program, FILE_SPAN};
@@ -246,6 +246,7 @@ enum Item {
     Fn(FnDecl),
     Rule(RuleDecl),
     Trait(TraitDecl),
+    Lock(LockDecl),
     /// An `impl` of the member, with the methods it writes. It is no name:
     /// it goes where its type goes.
     Impl(ImplDecl, Vec<FnDecl>),
@@ -263,6 +264,7 @@ impl Item {
             }
             Item::Signal(s) => walk(&s.ty, &mut out),
             Item::Rubric(_) => {}
+            Item::Lock(l) => l.params.iter().for_each(|(_, ty)| walk(ty, &mut out)),
             Item::Fn(d) => fn_refs(d, &mut out),
             Item::Rule(r) => {
                 r.params.iter().for_each(|p| walk(&p.ty, &mut out));
@@ -290,7 +292,7 @@ impl Item {
             Item::Trait(t) => t.methods.iter().for_each(|d| fn_calls(d, &mut out)),
             Item::Impl(_, methods) => methods.iter().for_each(|d| fn_calls(d, &mut out)),
             Item::Rule(r) => each_call(&r.body, &mut out),
-            Item::Type(_) | Item::Signal(_) | Item::Rubric(_) => {}
+            Item::Type(_) | Item::Signal(_) | Item::Rubric(_) | Item::Lock(_) => {}
         }
         out.sort();
         out.dedup();
@@ -748,6 +750,14 @@ impl<'a> Reader<'a> {
         if let Some(t) = raw.file.traits.iter().find(|t| t.name == name) {
             return Ok(Some((member.to_string(), Item::Trait(t.clone()))));
         }
+        if let Some(place) = raw.file.locks.iter().position(|l| l.name == name) {
+            let mut l = raw.file.locks[place].clone();
+            l.of = Some(ast::LockOf {
+                member: member.to_string(),
+                place,
+            });
+            return Ok(Some((member.to_string(), Item::Lock(l))));
+        }
         // Taken: from the member its `use`s brought it from, not the first
         // of them that happens to declare a name of the same spelling.
         let naming: Vec<String> = raw
@@ -912,6 +922,13 @@ pub(crate) fn bring_in(
                 t.line = line;
                 t.methods.iter_mut().for_each(|d| d.line = line);
                 file.traits.push(t);
+            }
+            Item::Lock(mut l) => {
+                let mut said = l.clone();
+                said.line = 0;
+                plan.push(format!("use {owner}::{name} {said:?}"));
+                l.line = line;
+                file.locks.push(l);
             }
             // Not a name: they are taken below, by the member and the place
             // they hold in it.
@@ -1085,9 +1102,10 @@ fn gather(reader: &mut Reader, me: Option<&str>, alone: bool, file: &File) -> Ga
                     u.line, u.member, u.member
                 )),
                 Some((owner, _)) => {
-                    let public = reader
-                        .raw(&owner)
-                        .is_ok_and(|r| r.file.public.iter().any(|p| p == name));
+                    let public = reader.raw(&owner).is_ok_and(|r| {
+                        r.file.public.iter().any(|p| p == name)
+                            || r.file.locks.iter().any(|l| l.public && &l.name == name)
+                    });
                     if !public {
                         st.errs.push(format!(
                             "line {}: `use {owner} {{ {name} }}`: `{name}` is not public in `{owner}`: write `public` before its declaration there to let the other members use it",
@@ -1485,7 +1503,8 @@ fn close(reader: &mut Reader, taker: &Taker, st: &mut Found, mut queue: Vec<Work
                         }
                         continue;
                     }
-                    if taker.own.contains(&name) {
+                    let own_lock = || taker.file.locks.iter().any(|l| l.name == name);
+                    if taker.own.contains(&name) || matches!(&item, Item::Lock(_)) && own_lock() {
                         st.errs.push(format!(
                             "line {line}: this program declares `{name}` itself, and `use {owner}` brings in another: rename one of them, or take the one `{owner}` declares and drop this program's own"
                         ));
@@ -1676,6 +1695,19 @@ fn not_there(reader: &mut Reader, member: &str, name: &str, line: usize) -> Stri
             "line {line}: `use {member} {{ {name} }}`: `{name}` is a rule of the policy of `{member}`, and such a rule does not cross: it speaks of the calls to the tools of `{member}`, its bounds name the roles of `{member}`, and what its people set of it is on the board of `{member}`. Write a rule of this program's own policy"
         );
     }
+    // What a queue or shared notes hold is on the board of that member.
+    let kept = r.file.queues.iter().map(|q| (&q.name, "a queue"));
+    let kept = kept.chain(
+        r.file
+            .shared_notes
+            .iter()
+            .map(|n| (&n.name, "shared notes")),
+    );
+    if let Some((_, what)) = kept.into_iter().find(|(n, _)| *n == name) {
+        return format!(
+            "line {line}: `use {member} {{ {name} }}`: `{name}` is {what} of `{member}`, kept on the board of `{member}`, and does not cross: `{member}` tells the others of what it keeps with a signal"
+        );
+    }
     // A set of house rules may `check` its member's tools and `judge` with
     // its models.
     if r.file.rule_sets.iter().any(|s| s.name == name) {
@@ -1696,9 +1728,16 @@ fn not_there(reader: &mut Reader, member: &str, name: &str, line: usize) -> Stri
                 || r.file.types.iter().any(|t| &t.name == *n)
         })
         .cloned()
+        .chain(
+            r.file
+                .locks
+                .iter()
+                .filter(|l| l.public)
+                .map(|l| l.name.clone()),
+        )
         .collect();
     format!(
-        "line {line}: `use {member} {{ {name} }}`: member `{member}` declares no signal, type, rubric, fn, rule or trait `{name}`{} (it makes public: {})",
+        "line {line}: `use {member} {{ {name} }}`: member `{member}` declares no signal, type, rubric, fn, rule, trait or lock `{name}`{} (it makes public: {})",
         crate::check::near(name, public.iter().map(String::as_str)),
         if public.is_empty() {
             "nothing".to_string()
@@ -1727,6 +1766,7 @@ impl Item {
             Item::Fn(d) => d.name.clone(),
             Item::Rule(r) => r.name.clone(),
             Item::Trait(t) => t.name.clone(),
+            Item::Lock(l) => l.name.clone(),
             Item::Impl(i, _) => match &i.by_trait {
                 Some(t) => format!("impl {t} for {}", i.of),
                 None => format!("impl {}", i.of),
@@ -1816,16 +1856,44 @@ fn closed(reader: &mut Reader, owner: &str, item: &Item, line: usize) -> Vec<Str
                 );
             }
         }
-        Item::Type(_) | Item::Signal(_) | Item::Rubric(_) => {}
+        Item::Type(_) | Item::Signal(_) | Item::Rubric(_) | Item::Lock(_) => {}
     }
     errs
+}
+
+/// Whether a program has locks of its own that the other members may hold.
+fn lends(file: &File) -> bool {
+    file.locks
+        .iter()
+        .any(|l| l.public && !file.borrowed.iter().any(|b| b.name == l.name))
+}
+
+/// Says of the public locks of a program which member's they are, and puts
+/// its locks in the order they are taken in: the workspace's first, by the
+/// member that declares them and as it declares them, which is one order for
+/// every member; then the program's own.
+pub(crate) fn whose_locks(file: &mut File, root: &Path) -> Result<(), String> {
+    if lends(file) {
+        if let Some(me) = locate_members(root)?.and_then(|at| at.me) {
+            let own = file.locks.iter_mut().filter(|l| l.of.is_none());
+            for (place, l) in own.enumerate().filter(|(_, l)| l.public) {
+                l.of = Some(ast::LockOf {
+                    member: me.clone(),
+                    place,
+                });
+            }
+        }
+    }
+    file.locks.sort_by_key(|l| (l.of.is_none(), l.of.clone()));
+    Ok(())
 }
 
 /// The files of the members a program uses, as a kept version holds them:
 /// where each goes in the version's folder, and what it holds. A version is
 /// then read back without the workspace, and with the interfaces it began on.
 pub(crate) fn vendored(program: &Program) -> Result<Vec<(String, Vec<u8>)>, String> {
-    if program.file.uses.is_empty() {
+    let lends = lends(&program.file);
+    if program.file.uses.is_empty() && !lends {
         return Ok(vec![]);
     }
     let root = program
@@ -1838,6 +1906,10 @@ pub(crate) fn vendored(program: &Program) -> Result<Vec<(String, Vec<u8>)>, Stri
     let mut todo: Vec<String> = program.file.uses.iter().map(|u| u.member.clone()).collect();
     let mut done: HashSet<String> = HashSet::new();
     let mut out = vec![];
+    // Its own public locks are held under the name of the member it is.
+    if lends {
+        todo.extend(at.me.clone());
+    }
     while let Some(m) = todo.pop() {
         if !done.insert(m.clone()) {
             continue;
@@ -2309,6 +2381,28 @@ impl Workspace {
                             s.name,
                             crate::expr::type_name(&s.ty)
                         ));
+                    }
+                }
+            }
+            for l in &f.locks {
+                if !l.public || f.borrowed.iter().any(|b| b.name == l.name) {
+                    continue;
+                }
+                for (_, ty) in &l.params {
+                    let mut refs = vec![];
+                    collect_names(ty, &mut refs);
+                    for n in refs {
+                        if f.type_decl(&n).is_some()
+                            && !f.public.contains(&n)
+                            && !f.borrowed.iter().any(|b| b.name == n)
+                        {
+                            errs.push(format!(
+                                "{}: member `{}`: public lock `{}` is held by its key, a `{n}`, and `{n}` is not public: write `public` before `{n}`",
+                                m.at(l.line),
+                                m.name,
+                                l.name
+                            ));
+                        }
                     }
                 }
             }

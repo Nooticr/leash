@@ -7017,10 +7017,12 @@ workflow pack(payment: Payment) -> Text { on signal order_paid as warehouse ... 
   says nothing more than it did.) A workflow is no part of an interface: no
   member starts another's workflow, reads its notes or answers its questions.
   What passes between members is a signal, typed, on record, and begun and
-  heard as within one program (above). A `public` signal or type that is made
+  heard as within one program (above). A `public lock` passes nothing: it is
+  held by one run of all the members at a time (above, "What one run does at a
+  time"). A `public` signal or type that is made
   of a type that is not `public` is refused: the others could not read it.
-- **`use member { names }`** brings a public signal, type or rubric of another
-  member in (a `public rubric brand_voice { … }` is the organization's one voice,
+- **`use member { names }`** brings a public signal, type, rubric or lock of
+  another member in (a `public rubric brand_voice { … }` is the organization's one voice,
   judged by each member's tasks, with the judges each member names), as that
   member declares it, with the types it is made of (a signal comes
   with its type, and what that is made of). The declaration is the other's, not
@@ -7283,7 +7285,9 @@ leash org   shop --transport nats://nats:4222          # …and which members ar
   would need a compare-and-set loop (a JetStream key-value bucket with
   revisions) whose retries are not in any journal, so that replay could not
   tell what a run had seen. Two members that must agree on a number agree
-  through a signal that carries it. A member runs in one process: two copies
+  through a signal that carries it. (A lock of the workspace is on the
+  transport, by such a loop: it carries no value, only who holds it, and the
+  journal has each answer a run went on.) A member runs in one process: two copies
   of one member on one folder share its board as two `leash serve` on one
   folder always did, and on two folders they are two members.
 - **Who is up.** Each member says it is up every 5 seconds, in a key-value
@@ -7794,11 +7798,55 @@ trace` gives the wait a span.
 
 Locks are kept on the board, beside the notes: every process that shares the
 runs folder shares them (`leash run`, `leash serve`), and each tenant has its
-own. Programs on machines that share no folder share no lock: NATS carries
-their signals, and not the board. What only one of them is to do, give to one
-of them. What two *steps* of one run do side by side (`for … parallel`,
+own. What two *steps* of one run do side by side (`for … parallel`,
 `parallel`) takes turns by them too. A package may not declare one: a lock is
-the program's.
+the program's, or its workspace's:
+
+**A lock of the workspace.** The programs of a workspace (below), on one
+machine or several, hold one lock when one of them declares it `public` and
+the others take it with `use`:
+
+```
+public lock account(id: Text)          // in finance
+
+use finance { account }                // in care
+workflow refund(id: Text) -> Text {
+  hold account(id) { … }               // no run of finance is at it, nor of care
+}
+```
+
+- **It is held where the members meet**, and not on the board of one of them.
+  With a transport, that is the transport: one JSON document for each tenant of
+  a workspace, in the bucket `leash_<workspace>_locks` of NATS (made the first
+  time one is held, and kept on disk), each change made only on what the last
+  one left (compare-and-set). With no transport, it is a file,
+  `.locks/<tenant>.json`, in the folder that holds the members' own
+  (`runs/care`, `runs/finance`), as `leash serve <workspace>` lays them. A
+  program that holds such a lock where neither is to be found (`leash run`
+  with its journal elsewhere) is refused before it begins: it would hold a lock
+  that nobody sees.
+- **The same promise as for any other**: first come, first served; `shared`,
+  `at most`, `within` and `else`; and no lease. Who is let in never depends on
+  a clock, nor on how fast a machine is.
+- **When the place does not answer**, nobody is let in. A run that asks waits
+  as for a lock that is taken, for as long as its `within` says, and its
+  `lock.waiting` says that nobody could be asked. A run that is inside its
+  block goes on, since nobody else can come in; if it cannot say at the end
+  that it is done, `lock.released` says so (`unsaid`), the run goes on, and the
+  server of its member says it once it is answered. Until then the lock is
+  held: too long, and never by two. (The place has to keep what it was told: a
+  NATS server that comes back with an empty disk has forgotten who is inside.)
+- **One order for every member.** The locks of the workspace are taken before
+  a program's own, by the name of the member that declares them, then in the
+  order it declares them in. The compiler holds each member to it, so that no
+  two members can wait for each other. One `hold` takes locks of the workspace
+  or the program's own, not both: put the workspace's around the other.
+- **What crosses** is the lock: its name, its key and `at most`. A key's type
+  of a few texts must be `public` as well. It carries no value: what a run does
+  inside is on its own journal, and what another member is to know of it is
+  still said by a signal.
+- `leash locks <member>`, `GET /locks` and `release` show it and let go of it
+  from any member, as `finance::account("A-17")`, held by run `finance/<id>`.
 
 **In a test**, `given account("A-17") held` says that another run holds it as
 the run begins, `held shared` that it only reads, `held for 5m` that it lets

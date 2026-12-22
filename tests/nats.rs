@@ -167,3 +167,85 @@ fn two_members_exchange_a_signal_over_the_server_and_refuse_what_is_not_its_type
     let (_, tb): (u16, Value) = call("GET", &format!("{b}/transport"), None);
     assert_eq!(tb["dead_letters"], 1);
 }
+
+/// A document of a bucket, changed by several connections at once: each
+/// change is made on what the last one left, and one that fails leaves it.
+#[test]
+#[ignore = "needs a NATS server: LEASH_NATS_URL"]
+fn a_document_is_changed_by_one_at_a_time() {
+    let ws = fresh("doc");
+    std::thread::scope(|sc| {
+        for _ in 0..6 {
+            // Nothing is made before: the first to come makes the bucket.
+            let (t, ws) = (nats(1000), ws.clone());
+            sc.spawn(move || {
+                for _ in 0..40 {
+                    t.change(&ws, "n", &mut |v| {
+                        *v = json!(v.as_i64().unwrap_or(0) + 1);
+                        Ok(v.clone())
+                    })
+                    .unwrap();
+                }
+            });
+        }
+    });
+    let t = nats(1000);
+    let read = |doc: &str| t.change(&ws, doc, &mut |v| Ok(v.clone())).unwrap();
+    assert_eq!(read("n"), json!(240));
+    // Another document is another, and nobody has written it.
+    assert_eq!(read("other"), Value::Null);
+    let failed = t.change(&ws, "n", &mut |v| {
+        *v = json!(0);
+        Err("no".into())
+    });
+    assert_eq!(failed, Err("no".to_string()));
+    let large = t.change(&ws, "n", &mut |v| {
+        *v = json!("x".repeat(2_000_000));
+        Ok(Value::Null)
+    });
+    assert!(large.unwrap_err().contains("more than one message holds"));
+    assert_eq!(read("n"), json!(240));
+}
+
+/// Two members on two connections hold one lock, one run at a time.
+#[test]
+#[ignore = "needs a NATS server: LEASH_NATS_URL"]
+fn a_lock_of_the_workspace_is_held_by_one_run_of_any_member() {
+    use leash::lock::{Lop, Want};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let ws = fresh("lock");
+    let (inside, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    std::thread::scope(|sc| {
+        for me in ["a", "b", "c"] {
+            let (ws, inside, most) = (&ws, &inside, &most);
+            sc.spawn(move || {
+                let meet = leash::meet::Meet::over(nats(1000), ws, "", me);
+                for n in 0..15 {
+                    let run = meet.run(&format!("r{n}"));
+                    let take = Lop::Take {
+                        id: format!("{run}:1"),
+                        run: run.clone(),
+                        by: "w".into(),
+                        on: vec![Want {
+                            slot: "a::x".into(),
+                            shared: false,
+                            most: None,
+                            workspace: true,
+                        }],
+                        next: Some(leash::inbox::now_ms() + 10_000),
+                        fresh: true,
+                    };
+                    while meet.op(&take, leash::inbox::now_ms()).unwrap()["held"] != true {
+                        std::thread::sleep(Duration::from_millis(3));
+                    }
+                    most.fetch_max(inside.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(1));
+                    inside.fetch_sub(1, Ordering::SeqCst);
+                    meet.let_go(&format!("{run}:1"), leash::inbox::now_ms)
+                        .unwrap();
+                }
+            });
+        }
+    });
+    assert_eq!(most.load(Ordering::SeqCst), 1);
+}

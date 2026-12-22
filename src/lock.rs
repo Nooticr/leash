@@ -26,6 +26,11 @@
 //! counts for a lock only if nothing else keeps its owner from going on:
 //! otherwise it would hold a free lock back for one it does not have, and
 //! make the ring that the order of the locks rules out.
+//!
+//! **A lock of the workspace** is a `public lock`, which the members that
+//! `use` it hold too: it is held where they all look (`meet.rs`), under the
+//! name of the member that declares it. Every program takes those first, in
+//! one order for the whole workspace (`LockOf`), and then its own.
 
 use crate::ast::{File, Hold, HoldOn, LockDecl, Step, Type, Workflow};
 use serde_json::{json, Map, Value};
@@ -47,6 +52,8 @@ pub struct Want {
     pub slot: String,
     pub shared: bool,
     pub most: Option<i64>,
+    /// Held where the members of the workspace meet, and not on the board.
+    pub workspace: bool,
 }
 
 /// A lock with its key, as a program writes it: `deploy`, `account("A-17")`.
@@ -68,13 +75,23 @@ pub enum Lop {
         by: String,
         on: Vec<Want>,
         next: Option<u64>,
+        /// The journal does not say yet that it holds them: had already,
+        /// they are held from now (see `Done`).
+        fresh: bool,
     },
     /// The step `id` lets go of what it holds, and gives up its place.
     Go { id: String },
+    /// The same, said later by another than the step, which was done at
+    /// `at`: what the step has taken again since then is left to it.
+    Done { id: String, at: u64 },
     /// Which of these waiting steps would have theirs now: see `ready`.
     Ready { ids: Vec<String>, next: u64 },
     /// Who holds and waits for what.
     All,
+    /// The holds of the runs whose name begins so, as `[{id, run}]`.
+    Held { of: String },
+    /// A run is over: whatever its steps still held or waited for.
+    Over { run: String },
     /// A person lets go of a slot whose run died.
     Free { slot: String },
     /// Held by another run before a test begins.
@@ -87,7 +104,7 @@ pub enum Lop {
 
 impl Lop {
     pub fn changes(&self) -> bool {
-        !matches!(self, Lop::All)
+        !matches!(self, Lop::All | Lop::Held { .. })
     }
 }
 
@@ -99,10 +116,23 @@ pub fn run(m: &mut Map<String, Value>, op: &Lop, now: u64) -> Value {
             by,
             on,
             next,
-        } => take(m, id, run, by, on, *next, now),
+            fresh,
+        } => {
+            let got = take(m, id, run, by, on, *next, now);
+            if *fresh && got["again"] == true {
+                held_from(m, id, now);
+            }
+            got
+        }
+        Lop::Done { id, at } => json!({"released": drop_all(m, |h| {
+            let since = h["at"].as_u64().or(h["since"].as_u64()).unwrap_or(0);
+            h["id"] == id.as_str() && since < *at
+        })}),
         Lop::Go { id } => json!({"released": drop_all(m, |h| h["id"] == id.as_str())}),
         Lop::Ready { ids, next } => ready(m, ids, *next, now),
         Lop::All => all(m, now),
+        Lop::Held { of } => held_by(m, of),
+        Lop::Over { run } => json!({"released": run_over(m, run)}),
         Lop::Free { slot } => freed(m, slot),
         Lop::Given {
             slot,
@@ -212,6 +242,7 @@ fn ready(m: &mut Map<String, Value>, ids: &[String], next: u64, now: u64) -> Val
                 slot: o[0].as_str().unwrap_or("").to_string(),
                 shared: o[1] == true,
                 most: o[2].as_i64(),
+                workspace: false,
             })
             .collect();
         if in_the_way(&held, &waiting, id, &on, now).is_empty() {
@@ -281,6 +312,15 @@ fn take(
     json!({"held": false, "by": found})
 }
 
+/// What the step `id` holds, it holds from now.
+fn held_from(m: &mut Map<String, Value>, id: &str, now: u64) {
+    let slots = part(m, "held").as_object_mut().expect("a map");
+    let all = slots.values_mut().filter_map(Value::as_array_mut).flatten();
+    for h in all.filter(|h| h["id"] == id) {
+        h["at"] = json!(now);
+    }
+}
+
 /// Takes away every hold and every waiting name `gone` says; how many holds.
 fn drop_all(m: &mut Map<String, Value>, gone: impl Fn(&Value) -> bool) -> usize {
     if m.get("locks").is_none() {
@@ -317,6 +357,19 @@ fn let_go(m: &mut Map<String, Value>, id: &str) -> Value {
 /// A run is over: whatever its steps still held or waited for.
 pub fn run_over(m: &mut Map<String, Value>, run: &str) -> usize {
     drop_all(m, |h| h["run"] == run)
+}
+
+/// What the runs whose name begins with `of` hold, each step once.
+fn held_by(m: &Map<String, Value>, of: &str) -> Value {
+    let mut out: Vec<Value> = vec![];
+    let slots = m.get("locks").and_then(|l| l["held"].as_object());
+    for h in slots.into_iter().flat_map(|s| s.values()).flat_map(list) {
+        let one = json!({"id": h["id"], "run": h["run"]});
+        if h["run"].as_str().is_some_and(|r| r.starts_with(of)) && !out.contains(&one) {
+            out.push(one);
+        }
+    }
+    Value::Array(out)
 }
 
 /// Held before a test begins, by a run that is not the test's.
@@ -392,6 +445,11 @@ pub fn who(by: &Value) -> String {
     let mut said: Vec<String> = vec![];
     for h in list(by) {
         let s = |k: &str| h[k].as_str().unwrap_or("").to_string();
+        // Nobody that is known of: the locks could not be asked for.
+        if h["unasked"].is_string() {
+            said.push(s("unasked"));
+            continue;
+        }
         let wf = match s("by") {
             by if by.is_empty() => by,
             by => format!(" (`{by}`)"),
@@ -445,9 +503,13 @@ pub fn open_waits(events: &[Value]) -> Vec<Value> {
             })
         })
         .map(|w| {
-            // Under which name it waits on the board: the run and the step.
-            let hold = format!("{run}:{}", w["addr"].as_str().unwrap_or(""));
-            json!({"hold": hold, "addr": w["addr"], "step": w["path"], "locks": w["data"]["locks"],
+            // Under which name it waits on the board: the run and the step,
+            // and, for a lock of the workspace, which member's run.
+            let hold = match w["data"]["hold"].as_str() {
+                Some(h) => h.to_string(),
+                None => format!("{run}:{}", w["addr"].as_str().unwrap_or("")),
+            };
+            json!({"hold": hold, "workspace": w["data"]["workspace"] == true, "addr": w["addr"], "step": w["path"], "locks": w["data"]["locks"],
                 "by": w["data"]["by"], "until": w["data"]["until"]})
         })
         .collect()
@@ -462,6 +524,29 @@ fn keyed(f: &File, t: &Type) -> bool {
         Type::Named(n) => f.type_decl(n).is_some_and(|d| !d.choices.is_empty()),
         _ => false,
     }
+}
+
+/// The locks of the workspace a program's steps hold: it is played only where
+/// the other members would see that they are held.
+pub fn meets(f: &File) -> Vec<&LockDecl> {
+    fn walk(steps: &[Step], names: &mut BTreeSet<String>) {
+        for s in steps {
+            match s {
+                Step::Hold(h) => names.extend(h.on.iter().map(|o| o.lock.clone())),
+                Step::Workflow(w) => walk(&w.body.steps, names),
+                _ => {}
+            }
+            s.blocks().into_iter().for_each(|b| walk(b, names));
+        }
+    }
+    let mut names = BTreeSet::new();
+    if f.locks.iter().any(|l| l.of.is_some()) {
+        f.workflows
+            .iter()
+            .for_each(|w| walk(&w.body.steps, &mut names));
+    }
+    let of = |l: &&LockDecl| l.of.is_some() && names.contains(&l.name);
+    f.locks.iter().filter(of).collect()
 }
 
 pub fn check(f: &File) -> Vec<(usize, String)> {
@@ -654,6 +739,7 @@ impl<'a> Walk<'a> {
             return;
         };
         let (name, held) = (&self.decl(lock).name, &self.decl(over).name);
+        let (of, other) = (&self.decl(lock).of, &self.decl(over).of);
         let taken = match by {
             Some(w) => format!("`{name}` is taken by `{w}`, played here,"),
             None => format!("`{name}` is taken"),
@@ -666,6 +752,11 @@ impl<'a> Walk<'a> {
                     false => String::new(),
                 };
                 format!("{taken} while this run holds `{name}`: it would wait for itself{two}")
+            } else if of.is_some() && other.is_none() {
+                format!("{taken} while `{held}` is held, and `{name}` is a lock of the workspace, `{held}` this program's own: every run takes the workspace's first, so that two of them never wait for each other. Hold `{name}` around `{held}`")
+            } else if of.is_some() {
+                let (a, b) = (self.decl(lock).named(), self.decl(over).named());
+                format!("{taken} while `{held}` is held, and every member takes the locks of the workspace in one order, by the member that declares them and then as it declares them: `{a}`, then `{b}`. Take both at once (`hold {name}, {held} {{ ... }}`), or hold `{name}` around `{held}`")
             } else {
                 format!("{taken} while `{held}` is held, and `{name}` is declared before `{held}`: two runs that take them in two orders would wait for each other for ever. Take both at once (`hold {name}, {held} {{ ... }}`), or declare `{name}` after `{held}`")
             },
@@ -704,6 +795,15 @@ impl<'a> Walk<'a> {
             }
             here.push(at);
         }
+        // Held in two places: no one transaction takes them both.
+        let whose = |ws: bool| here.iter().find(|a| self.decl(**a).of.is_some() == ws);
+        if let (Some(w), Some(o)) = (whose(true), whose(false)) {
+            let (w, o) = (&self.decl(*w).name, &self.decl(*o).name);
+            self.out.push((
+                h.line,
+                format!("`hold {}`: `{w}` is a lock of the workspace and `{o}` this program's own, which are not taken at once. Hold the workspace's around the other: `hold {w} {{ hold {o} {{ ... }} }}`", h.names()),
+            ));
+        }
         let mut each = here.clone();
         each.dedup();
         for l in each {
@@ -722,6 +822,7 @@ mod tests {
             slot: slot.into(),
             shared,
             most,
+            workspace: false,
         }
     }
 
@@ -747,6 +848,35 @@ mod tests {
         run_over(&mut m, "r2");
         assert!(ask(&mut m, "r3", &a, 6));
         let_go(&mut m, "r3");
+        assert_eq!(m["locks"], json!({"held": {}, "waiting": []}));
+    }
+
+    /// A server says for a step that it was done at a moment: what the step
+    /// took again since is not taken from under it.
+    #[test]
+    fn what_was_taken_again_is_not_let_go_of() {
+        let mut m = Map::new();
+        let asks = |fresh| Lop::Take {
+            id: "r1".into(),
+            run: "r1".into(),
+            by: "w".into(),
+            on: vec![want("a", false, None)],
+            next: None,
+            fresh,
+        };
+        let done = Lop::Done {
+            id: "r1".into(),
+            at: 10,
+        };
+        run(&mut m, &asks(true), 5);
+        // Played again after a crash, inside the block it had begun.
+        assert_eq!(run(&mut m, &asks(false), 20)["again"], true);
+        assert_eq!(run(&mut m, &done, 21)["released"], 1);
+        run(&mut m, &asks(true), 5);
+        // Another round of the step, and nobody had let go of the first.
+        assert_eq!(run(&mut m, &asks(true), 20)["again"], true);
+        assert_eq!(run(&mut m, &done, 21)["released"], 0);
+        run(&mut m, &Lop::Go { id: "r1".into() }, 22);
         assert_eq!(m["locks"], json!({"held": {}, "waiting": []}));
     }
 

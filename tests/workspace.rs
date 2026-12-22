@@ -251,7 +251,7 @@ fn a_name_the_member_does_not_have_is_refused_with_the_nearest() {
     );
     let errs = refused(
         &d,
-        "member `a` declares no signal, type, rubric, fn, rule or trait `sad`",
+        "member `a` declares no signal, type, rubric, fn, rule, trait or lock `sad`",
     );
     assert!(
         errs.iter().any(|e| e.contains("did you mean `said`")),
@@ -1972,7 +1972,7 @@ fn the_command_line_takes_a_workspace() {
     assert_eq!(code, 1);
     assert!(
         err.contains("employees/editor/main.leash:1")
-            && err.contains("declares no signal, type, rubric, fn, rule or trait `nothing`"),
+            && err.contains("declares no signal, type, rubric, fn, rule, trait or lock `nothing`"),
         "{err}"
     );
 }

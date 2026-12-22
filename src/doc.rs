@@ -344,7 +344,10 @@ pub fn collect(program: &Program, all: bool) -> Docs {
         }
     }
     for l in &f.locks {
-        add(&mut items, "lock", &l.name, l.line, Cut::Header);
+        if let Some(at) = add(&mut items, "lock", &l.name, l.line, Cut::Header) {
+            // One taken from another member is that member's to lend.
+            items[at].public = l.public && !f.borrowed.iter().any(|b| b.name == l.name);
+        }
     }
     for r in &f.rubrics {
         add(&mut items, "rubric", &r.name, r.line, Cut::Whole);

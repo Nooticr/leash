@@ -70,13 +70,13 @@ A third run that credits `B-02` does not wait at all: `account("A-17")` and
 runs at once, and no account by two.
 
 The locks are kept with the runs, in `runs/board.json`. Every process that
-shares the runs folder shares them; two machines with no folder in common do
-not, even when [NATS](ch16-02-nats.md) carries signals between them.
+shares the runs folder shares them. For programs that have no folder in common,
+on one machine or several, see [below](#held-by-several-programs).
 
 ### Declaring a lock
 
 ```leash,fragment
-lock <name>[(<key>: <type>, ...)] [at most <N>]
+[public] lock <name>[(<key>: <type>, ...)] [at most <N>]
 ```
 
 - With no key (`lock deploy`), there is one lock for the whole program.
@@ -277,6 +277,108 @@ five seconds it is parked, or at once if another run waits for the place, and it
 goes on when the lock is let go of. `leash status` says what it waits for, and who
 holds it; [Serving](ch15-02-serving.md#who-holds-what-locks) shows the same over
 HTTP.
+
+## Held by several programs
+
+In an organisation, billing a customer and refunding one are the work of two
+programs, each with its own runs, and often its own machine
+([Workspaces](ch13-02-workspaces.md)). They still must not be at one account at
+the same time. One of them declares the lock `public`:
+
+*Listing 12-24a: a lock for the whole workspace (finance/main.leash)*
+
+```leash
+use roles { owner }
+
+/// One run at a time on a customer's account, whichever program it is of.
+public lock account(id: Text)
+
+workflow bill(id: Text, cents: Int) -> Text {
+  hold account(id) {
+    say "billing {cents} cents to {id}"
+    wait 8s
+  }
+  return "billed"
+}
+
+test "a bill waits while care is at the account" {
+  run bill(id: "A-17", cents: 500) as owner
+  given account("A-17") held for 5m
+  later 10m
+  expect event lock.waiting
+  expect result == "billed"
+}
+```
+
+The other takes it with `use`, and holds it like one of its own:
+
+```leash,fragment
+// care/main.leash
+use roles { owner }
+use finance { account }
+
+workflow refund(id: Text, cents: Int) -> Text {
+  hold account(id) {
+    say "refunding {cents} cents to {id}"
+  }
+  return "refunded"
+}
+```
+
+`care` cannot say something else of the lock: its key and its `at most` are
+what `finance` declares. A bill of `A-17` is running, and a refund is begun:
+
+```bash
+$ leash run finance bill id=A-17 cents=500 --journal runs/finance/b1.jsonl
+$ leash run care refund id=A-17 cents=200 --journal runs/care/r1.jsonl
+$ leash locks care --runs runs/care
+```
+
+```text
+finance::account("A-17")
+    held by run finance/1a29f836448-41ba-0 (bill) since 2026-12-22T20:48:37Z
+    waited for by run care/1a29f836a2d-41bd-0 (refund) since 2026-12-22T20:48:39Z
+```
+
+Such a lock is held where the programs meet:
+
+- **On one machine**, in the folder that holds their runs folders: here `runs`,
+  with `runs/finance` and `runs/care` in it, which is how `leash serve` lays
+  out a workspace.
+- **On several**, on the [NATS server](ch16-02-nats.md) that carries their
+  signals: `--transport nats://host:4222`, or `LEASH_TRANSPORT`.
+
+Where there is neither, the run is refused, for it would hold a lock nobody
+else sees:
+
+```text
+this program holds `finance::account`, a lock of the workspace `shop`, and nothing says where its members look for it, so none would see it held. Give them a transport (`--transport nats://host:4222`, or LEASH_TRANSPORT), or, on one machine, keep the runs of each member in a folder of its name, side by side (this one's in `runs/care`)
+```
+
+### When the network is cut
+
+Two machines that cannot reach each other cannot agree on who goes first. Leash
+then lets **nobody in**:
+
+- A run that asks for the lock waits, as it would for one that is taken, up to
+  its `within`. Its journal says that nobody could be asked.
+- A run already inside its block goes on. Nobody else can come in, so its work
+  is safe to finish.
+- If it cannot say that it is done, it goes on all the same, and its journal
+  notes it. Its server says it once the network is back, and the next run is
+  let in.
+
+So a cut may make runs wait, and never puts two of them inside. For work that
+is better done twice than late, do not use a lock.
+
+### In which order
+
+A lock of the workspace is taken **around** the program's own, never inside
+one and never in the same `hold`. Several of the workspace are taken in one
+order, the same for every member: by the name of the member that declares
+them, then as it declares them. `leash check` refuses any other, with the order
+to write, so that two programs written by two people cannot end up waiting for
+each other.
 
 ## A name nobody else has: `uuid()`
 

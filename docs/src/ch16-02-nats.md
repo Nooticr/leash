@@ -104,6 +104,17 @@ a growing delay and dead-lettered after 8 offers.
 on the board of the member that posts them, not on the transport. Two
 members that must agree on a number agree through a signal that carries it.
 
+**Locks of the workspace are held there.** A
+[`public lock`](ch12-04-locks.md#held-by-several-programs) keeps out the runs
+of every member, on every machine. Who holds what is one small document for
+each tenant, in the key-value bucket `leash_<workspace>_locks`, on the server's
+disk. Each change is made on the last one or not at all, so two members that
+ask at the same moment are answered one after the other. No clock decides, and
+nothing is let go of because time has passed. The document holds what is held
+and waited for *now*, and is limited to 1 MB: some thousands of runs at once.
+Keep that disk as you keep the runs: a NATS server that comes back empty has
+forgotten who holds what, and lets the next one in.
+
 ## Seeing it
 
 Each member says it is up every 5 seconds, in a key-value bucket of NATS.
@@ -282,13 +293,11 @@ a run lives in its member's folder, which must survive. It does not make an
 journal and the member's own listeners have begun, and the others hear it a
 moment later. And since the emitting run no longer knows what its signal
 began elsewhere, the receiver says where each run came from: `leash status`
-on it reads `signal order_paid, from member finance`. It carries no
-[lock](ch12-04-locks.md): `hold account(id)` keeps out the runs that share
-the member's folder, and not another member's. What one of them alone is to
-do, give to one member, and have the others ask it with a signal. Between
-machines, keep
-clocks within seconds of each other: a signal's moment is read on the
-receiver's clock.
+on it reads `signal order_paid, from member finance`. A
+[lock](ch12-04-locks.md) that is not `public` stays with its member: it keeps
+out the runs that share the member's folder, and no other's. Between machines,
+keep clocks within seconds of each other: a signal's moment is read on the
+receiver's clock. (A lock does not depend on them.)
 
 The next section, [Models on your own hardware](ch16-03-hardware.md), takes
 the last outside dependency, the model provider, onto your own machines too.

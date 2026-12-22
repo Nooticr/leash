@@ -207,6 +207,11 @@ cross. It speaks of its member's tools and roles, and what the owner sets of it
 is kept on that member's board; each member writes its own. Nor does a set of
 house `rules`, which may `check` its member's tools.
 
+A lock is shared too: with `public lock account(id: Text)` in one member and
+`use finance { account }` in the others, one run of them all is at an account
+at a time. [Locks](ch12-04-locks.md#held-by-several-programs) says where it is
+held, and what happens when the network is cut.
+
 ```bash
 $ leash check studio
 ok: workspace studio: 2 member(s), 1 signal(s), 1 between members
@@ -239,7 +244,7 @@ studio/employees/writer/main.leash:6:15: member `writer`: public signal `draft_r
 A `use` of a name the other member does not make public, or does not have:
 
 ```text
-studio/employees/editor/main.leash:5:1: `use writer { Note }`: member `writer` declares no signal, type, rubric, fn, rule or trait `Note` (it makes public: Draft, draft_ready)
+studio/employees/editor/main.leash:5:1: `use writer { Note }`: member `writer` declares no signal, type, rubric, fn, rule, trait or lock `Note` (it makes public: Draft, draft_ready)
 ```
 
 A signal a member hears that no member says, and that `outside` does not
@@ -598,7 +603,9 @@ graph LR
 
 No member calls another's workflow, reads another's notes, queues or figures,
 or answers another's questions. Nothing passes between members but a signal,
-typed and on record in both members' journals. A signal is not a message
+typed and on record in both members' journals. (A public
+[lock](ch12-04-locks.md#held-by-several-programs) makes them take turns, and
+carries nothing.) A signal is not a message
 from one agent to another: it says that something happened, to whoever
 listens, and each listener acts under its own roles, policy and checks. That
 is what lets finance hold a rule about money that no other member can reach.

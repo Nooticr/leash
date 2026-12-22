@@ -2621,10 +2621,32 @@ pub struct LockDecl {
     pub params: Vec<(String, Type)>,
     /// `at most 2`: how many runs may hold it at once.
     pub most: Option<i64>,
+    /// `public lock`: the other members of the workspace may hold it too.
+    pub public: bool,
+    /// Whose it is, when it is the workspace's: a `public lock` of a member,
+    /// in the program of that member and in those that `use` it.
+    pub of: Option<LockOf>,
     pub line: usize,
 }
 
+/// The member that declares a lock of the workspace, and its place among the
+/// locks that member declares: the order every program takes them in.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LockOf {
+    pub member: String,
+    pub place: usize,
+}
+
 impl LockDecl {
+    /// Its name where it is held: `deploy`, and `finance::account` for one
+    /// every member of a workspace may hold.
+    pub fn named(&self) -> String {
+        match &self.of {
+            Some(of) => format!("{}::{}", of.member, self.name),
+            None => self.name.clone(),
+        }
+    }
+
     /// As it is declared, after the word: `account(id: Text)`, `gpu at most 2`.
     pub fn shown(&self) -> String {
         let key: Vec<String> = self

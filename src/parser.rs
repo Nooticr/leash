@@ -1752,6 +1752,15 @@ impl<'s> Parser<'s> {
                 let public = self.is_kw("public");
                 let line = self.line();
                 self.bump();
+                // A lock is no name of a module, which `public` opens: it
+                // says of itself that the other members may hold it.
+                if self.is_kw("lock") && matches!(self.peek_n(1), Tok::Ident(_)) {
+                    self.lock_decl(&mut f)?;
+                    if let Some(l) = f.locks.last_mut() {
+                        l.public = public;
+                    }
+                    continue;
+                }
                 let declares = matches!(self.peek(), Tok::Ident(k) if matches!(k.as_str(),
                     "workflow" | "task" | "agent" | "type" | "enum" | "rule" | "rubric" | "fn" | "trait" | "tools" | "api" | "db" | "let" | "signal" | "handlers" | "main")
                     || k.ends_with("::main"));
@@ -1762,7 +1771,7 @@ impl<'s> Parser<'s> {
                 }
                 if !declares {
                     return Err(format!(
-                        "line {line}: `{}` goes before a declaration: `workflow`, `task`, `agent`, `type`, `enum`, `rule`, `rubric`, `fn`, `trait`, `tools`, `api`, `signal` or a model's `let`",
+                        "line {line}: `{}` goes before a declaration: `workflow`, `task`, `agent`, `type`, `enum`, `rule`, `rubric`, `fn`, `trait`, `tools`, `api`, `signal`, `lock` or a model's `let`",
                         if public { "public" } else { "private" }
                     ));
                 }
@@ -5737,6 +5746,8 @@ impl<'s> Parser<'s> {
                         && matches!(self.peek_n(2), Tok::Sym(":"))));
             let body = if self.is_sym("{") && !record {
                 self.block_expr("an arm of a `match`")?
+            } else if self.a_step_begins() {
+                return self.stop(habits::AN_ARM);
             } else {
                 Block {
                     lets: vec![],
@@ -7852,6 +7863,9 @@ impl<'s> Parser<'s> {
             }
             let line = self.line();
             if self.eat_kw("log") {
+                if matches!(self.peek(), Tok::Str(_)) {
+                    return self.stop(habits::A_LOG);
+                }
                 v.push(Action::Log(self.ident()?));
             } else if self.eat_kw("notify") {
                 let role = self.ident()?;
@@ -8609,6 +8623,8 @@ impl<'s> Parser<'s> {
             name,
             params,
             most,
+            public: false,
+            of: None,
             line,
         });
         Ok(())
@@ -9753,6 +9769,9 @@ impl<'s> Parser<'s> {
         } else {
             None
         };
+        if self.is_kw("by") && matches!(self.peek_n(1), Tok::Ident(_)) {
+            return self.stop(habits::BY_WHOM);
+        }
         // Written short, a task may stop at its goal.
         let open = !short || self.is_sym("{");
         if open {
@@ -10338,6 +10357,9 @@ impl<'s> Parser<'s> {
             // `lead?.company`: the field when there is a lead, none when
             // there is not.
             let maybe = self.eat_sym("?.");
+            if !maybe && self.is_sym(".") && matches!(self.peek_n(1), Tok::Sym(".")) {
+                return self.stop(habits::A_RANGE);
+            }
             if !maybe && !self.eat_sym(".") {
                 break;
             }

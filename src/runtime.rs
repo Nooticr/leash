@@ -862,6 +862,9 @@ pub struct Runtime<'a, 'h> {
     /// What names this run in the keys of its tool calls.
     /// Where the team's figures live, and what they were when the run began.
     board: Option<Arc<dyn crate::board::Board + 'a>>,
+    /// Where the locks of the workspace are held. None: on the board, where
+    /// no other member plays (a test, a run in memory).
+    pub meet: Option<crate::meet::Meet>,
     board_at_start: serde_json::Map<String, Value>,
     /// The workflow this run began as, and the version of each of its notes
     /// that the run last read or wrote (shared by what runs side by side).
@@ -1029,6 +1032,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .any(|p| matches!(p, Policy::LimitTurns(..)))
                 && endless_spending(file),
             board: None,
+            meet: None,
             board_at_start: Default::default(),
             kept_wf: String::new(),
             note_versions: Default::default(),
@@ -1289,6 +1293,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             flying: self.flying.clone(),
             default_turns: self.default_turns,
             board: self.board.clone(),
+            meet: self.meet.clone(),
             board_at_start: self.board_at_start.clone(),
             kept_wf: self.kept_wf.clone(),
             note_versions: self.note_versions.clone(),
@@ -1373,6 +1378,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 };
                 let _ = crate::board::kept(&**board, "", &op, self.clock());
             }
+            self.meet_over();
         }
         out
     }
@@ -1447,6 +1453,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             && (self.file.team.is_some()
                 || self.daily_limits()
                 || self.file.keeps()
+                || !self.file.locks.is_empty()
                 || !self.file.autonomy_rules.is_empty())
         {
             self.board = Some(Arc::new(crate::board::MemoryBoard::default()));

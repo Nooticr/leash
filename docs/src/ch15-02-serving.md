@@ -387,6 +387,11 @@ The run that waited goes on. Look first at what the other had done: one that is
 only slow is then inside its block with somebody else. A lock with no key takes
 no body.
 
+A [lock of the workspace](ch12-04-locks.md#held-by-several-programs) is in the
+list of every member that uses it, as `finance::account("A-17")`, with the
+member of each run before its id (`finance/1a29b74827a-181d-0`). Any of them can
+let go of it, by the same address.
+
 ## Health and readiness
 
 Two routes need no token, for a load balancer or an orchestrator:

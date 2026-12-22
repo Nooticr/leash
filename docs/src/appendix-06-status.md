@@ -33,9 +33,9 @@ for a change made by hand.
   application says who is acting.
 - **Money is limited by the policy only.** A workflow's own `budget` is still
   in credits and time.
-- **A lock is held between the processes that share a runs folder**, not
-  between machines, and a run that died holds it until it is played again or a
-  person lets go of it ([Locks](ch12-04-locks.md)).
+- **A run that died holds its lock** until it is played again or a person lets
+  go of it ([Locks](ch12-04-locks.md)). Between machines, a lock is held on NATS
+  and nothing else, and while NATS does not answer nobody is let in.
 - **An open task needs every candidate to pass** before one is picked.
 - **In a test, a spawned or signalled workflow is recorded, not played.**
 - **A judge is as good as its model.** On this machine, models under 3B

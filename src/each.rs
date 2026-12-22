@@ -45,7 +45,8 @@ enum Made {
     Entries(Fields),
 }
 
-const METHODS: [&str; 20] = [
+/// The methods of a list that take what each item gives.
+pub(crate) const METHODS: [&str; 20] = [
     "all",
     "any",
     "count",

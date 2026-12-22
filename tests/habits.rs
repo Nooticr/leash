@@ -153,6 +153,27 @@ fn a_habit_of_another_language_is_answered_with_the_form_of_this_one() {
             "an `if` gives a value",
         ),
         ("index", "let y = xs§[§0]", "`xs.at(1)`, counted from 1"),
+        (
+            "an-arm-that-does",
+            "let y = match n { 1 => §task§ draft by writer { goal: \"x\" }  _ => 2 }",
+            "`\"billing\" => { run bill(q) -> said  yield said }`",
+        ),
+        (
+            "by-whom",
+            "task draft -> reply: Text §by§ writer { goal: \"x\" }",
+            "`task draft -> reply: Text { by: writer  goal: \"...\" }`",
+        ),
+        (
+            "log-a-text",
+            "on fail { log §\"it failed\"§ }",
+            "what a person is to read is `notify owner \"...\"`",
+        ),
+        ("range", "let y = 1§.§.5", "`range(1, 5)`"),
+        (
+            "range-in-a-loop",
+            "for i in 0§.§.=n { say \"{i}\" }",
+            "both included",
+        ),
         ("power", "let y = n *§*§ 2", "a power is `n.pow(2)`"),
         ("a-time", "let y = §5m§", "`5m` is a time, and no value"),
         ("bars", "let y = xs.map(§|§x| x + 1)", "`x => ...`"),
@@ -435,6 +456,86 @@ fn a_value_or_a_method_by_its_name_elsewhere_is_named_as_it_is_here() {
         ),
         ("push", "let y = xs§.push§(3)", "`xs + [x]`"),
         (
+            "remove",
+            "let y = xs§.remove§(3)",
+            "`xs.filter(x => x != y)`",
+        ),
+        ("put", "let y = xs§.put§(\"a\", 3)", "`m.with(\"key\", v)`"),
+        (
+            "get-or",
+            "let y = xs§.getOrDefault§(\"a\", 3)",
+            "`m.get(\"key\") ?? 0`",
+        ),
+        (
+            "index-of",
+            "let y = xs§.indexOf§(3)",
+            "`xs.position(x => x == y)`",
+        ),
+        ("tail", "let y = xs§.tail§", "`xs.skip(1)`"),
+        ("char-at", "let y = \"abc\"§.charAt§(1)", "`t.slice(2, 1)`"),
+        (
+            "for-each",
+            "let y = xs§.forEach§(x => x)",
+            "`for x in xs { ... }`",
+        ),
+        (
+            "reduce",
+            "let y = xs§.reduce§(x => x)",
+            "`xs.sum_by(x => x.cents)`",
+        ),
+        (
+            "order-by",
+            "let y = xs§.order_by§(x => x)",
+            "`xs.sort_by(x => x.name)`",
+        ),
+        (
+            "strftime",
+            "let y = today§.strftime§(\"%d\")",
+            "`day.formatted(\"DD/MM/YYYY\")`",
+        ),
+        (
+            "is-before",
+            "let y = today§.isBefore§(today)",
+            "`a.days_until(b) > 0`",
+        ),
+        (
+            "parse-json",
+            "let y = \"a\"§.parse_json§()",
+            "`json_at(text, \"a.b\")`",
+        ),
+        ("root", "let y = n§.sqrt§()", "`n.to_number.sqrt`"),
+        ("by-chance", "let y = xs§.shuffle§()", "comes from a tool"),
+        (
+            "group",
+            "let y = xs§.groupBy§(x => x)",
+            "(did you mean `group_by`?)",
+        ),
+        (
+            "distinct",
+            "let y = xs§.distinct§()",
+            "(did you mean `unique`?)",
+        ),
+        (
+            "substring",
+            "let y = \"abc\"§.substring§(1, 2)",
+            "(did you mean `slice`?)",
+        ),
+        (
+            "title",
+            "let y = \"abc\"§.title§()",
+            "(did you mean `capitalized`?)",
+        ),
+        (
+            "month",
+            "let y = today§.month§",
+            "(did you mean `month_of`?)",
+        ),
+        (
+            "some",
+            "let y = xs§.some§(x => x > 1)",
+            "(did you mean `any`?)",
+        ),
+        (
             "days-in-order",
             "let y = today §<§ \"2027-01-01\"",
             "`a.days_until(b) > 0`",
@@ -686,10 +787,10 @@ tools shop {
 signal answered: Int
 lock account(id: Text)
 lock gpu at most 2
-type Lead { name: Text, note: Text? }
+type Lead { name: Text, note: Text?, cents: Int }
 impl Lead { fn label(self) -> Text { self.name } }
 fn most() -> Int { 30 }
-fn lead_of(name: Text) -> Lead { Lead { name, note: none } }
+fn lead_of(name: Text) -> Lead { Lead { name, note: none, cents: 0 } }
 fn twice(n: Int) -> Int { n * 2 }
 task welcome(name: Text) -> note: Text { goal: "greet {name}" ensure note.words < 30 else "short" }
 workflow count(n: Int) -> Int { return n }
@@ -728,9 +829,23 @@ main(n: Int = 5, xs: List<Int> = [1, 2], kind: Text = "a", late: Bool = false, m
   let more = xs.map(x => x + 1)
   let held = xs.contains(n)
   let found = m.get("key")
+  let less = xs.filter(x => x != n)
+  let other = m.with("key", n).without("key").get("key") ?? 0
+  let where_it_is = [kind.find("a"), xs.position(x => x == n)]
+  let leads = [Lead { name: "x", note: none, cents: 3 }]
+  let rest = leads.skip(1)
+  let letters = kind.to_chars + [kind.slice(2, 1)]
+  let comes_to = [leads.sum_by(x => x.cents), leads.count(x => x.cents > 0)]
+  let most_of_them = leads.max_by(x => x.cents)
+  let named = leads.map(x => x.name).join(", ")
+  let in_order = [leads.sort_by(x => x.name), leads.sort_by(x => x.name).reverse]
+  let shown = day.formatted("DD/MM/YYYY")
+  let digits = [n.to_number.fixed(2), n.to_number.grouped(2)]
+  let root = n.to_number.sqrt
+  let sent_on = match kind { "billing" => { run count(n) -> said  yield said } _ => { yield 2 } }
   let up = kind.upper
   let nothing: Text? = none
-  let lead = Lead { name: "x", note: none }
+  let lead = Lead { name: "x", note: none, cents: 0 }
   run welcome(kind) -> note
   run count(n) -> counted
   call ping(input: n) -> pong: Text
@@ -741,6 +856,7 @@ main(n: Int = 5, xs: List<Int> = [1, 2], kind: Text = "a", late: Bool = false, m
   start count(n) -> job
   await job -> counted_too
   return "{note} {lead.label()}"
+  on finalize { log done }
 }
 "#,
     )

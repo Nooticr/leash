@@ -104,6 +104,16 @@ pub trait Transport: Send + Sync {
     fn beat(&self, workspace: &str, member: &str, info: &Value) -> Result<(), String>;
     /// The members of `names` that are up.
     fn presence(&self, workspace: &str, names: &[String]) -> Result<Vec<Presence>, String>;
+    /// One transaction on a document every member of the workspace reads and
+    /// changes (null when nobody has yet): nobody else changes it between
+    /// what `f` is given and what it leaves. `f` is called again when
+    /// somebody did, so it does nothing but change what it is given.
+    fn change(
+        &self,
+        workspace: &str,
+        doc: &str,
+        f: &mut dyn FnMut(&mut Value) -> Result<Value, String>,
+    ) -> Result<Value, String>;
 }
 
 /// How often a member says it is up, and for how long that is believed.
@@ -179,6 +189,11 @@ pub fn stream_of(workspace: &str) -> String {
 
 pub fn bucket_of(workspace: &str) -> String {
     format!("leash_{}_presence", plain(workspace))
+}
+
+/// The bucket of the documents members change together: the locks they share.
+pub fn locks_of(workspace: &str) -> String {
+    format!("leash_{}_locks", plain(workspace))
 }
 
 pub fn durable_of(member: &str, signal: &str) -> String {
@@ -649,6 +664,8 @@ struct Faults {
     lose_publish_answers: u32,
     /// Acknowledgements that never arrive.
     lose_acks: u32,
+    /// Nothing is answered to a change of a document.
+    cut: bool,
 }
 
 struct Stored {
@@ -675,6 +692,7 @@ struct Log {
     dedup: HashMap<String, (usize, Instant)>,
     cursors: HashMap<String, Cursor>,
     beats: HashMap<String, (Value, Instant)>,
+    docs: HashMap<String, Value>,
     faults: Faults,
     deduplicated: u64,
 }
@@ -738,6 +756,11 @@ impl MemoryTransport {
     /// The next `n` acknowledgements never reach the log.
     pub fn lose_acks(&self, n: u32) {
         self.0.log.lock().unwrap().faults.lose_acks = n;
+    }
+
+    /// While `true`, no change to a document is answered: the wire is cut.
+    pub fn cut(&self, cut: bool) {
+        self.0.log.lock().unwrap().faults.cut = cut;
     }
 
     /// The messages held under a subject filter, as (subject, id, payload).
@@ -857,6 +880,23 @@ impl Transport for MemoryTransport {
             .beats
             .insert(member.to_string(), (info.clone(), Instant::now()));
         Ok(())
+    }
+
+    fn change(
+        &self,
+        workspace: &str,
+        doc: &str,
+        f: &mut dyn FnMut(&mut Value) -> Result<Value, String>,
+    ) -> Result<Value, String> {
+        let mut log = self.0.log.lock().unwrap();
+        if log.faults.cut {
+            return Err("the wire is cut".into());
+        }
+        let held = log.docs.entry(format!("{workspace}/{doc}")).or_default();
+        let mut now = held.clone();
+        let out = f(&mut now)?;
+        *held = now;
+        Ok(out)
     }
 
     fn presence(&self, _: &str, names: &[String]) -> Result<Vec<Presence>, String> {

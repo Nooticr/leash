@@ -67,6 +67,7 @@ pub mod maps;
 pub mod math;
 pub mod mcp_stdio;
 pub mod media;
+pub mod meet;
 pub mod members;
 pub mod memory;
 pub mod migrate;
@@ -1413,6 +1414,9 @@ fn merge_read(
             .map_err(|errs| errs.iter().map(|e| locate(e, &files)).collect::<Vec<_>>())?;
         text_sources.extend(taken);
     }
+    if uses && merged.locks.iter().any(|l| l.public) {
+        workspace::whose_locks(&mut merged, &root).map_err(|e| vec![e])?;
+    }
     keep::item_types(&mut merged);
     deploy::declare(&mut merged, &sources);
     merged.roles_written = vec![];
@@ -2123,6 +2127,7 @@ pub struct Engine<'a> {
     observers: Vec<Observer<'a>>,
     spawner: Option<runtime::Spawner<'a>>,
     board: Option<std::sync::Arc<dyn board::Board + 'a>>,
+    meet: Option<meet::Meet>,
     inbox: Option<std::sync::Arc<dyn inbox::Inbox + 'a>>,
     on_signal: Option<runtime::SignalWatcher<'a>>,
     beyond: Option<runtime::Beyond<'a>>,
@@ -2153,6 +2158,7 @@ impl<'a> Engine<'a> {
             observers: vec![],
             spawner: None,
             board: None,
+            meet: None,
             inbox: None,
             on_signal: None,
             beyond: None,
@@ -2312,6 +2318,14 @@ impl<'a> Engine<'a> {
     /// a run keeps them in memory and nobody else sees them.
     pub fn board(mut self, b: impl board::Board + 'a) -> Self {
         self.board = Some(std::sync::Arc::new(b));
+        self
+    }
+
+    /// Where the locks of the workspace are held, which its other members
+    /// look at too (`meet::Meet`). A run that is given a board and holds one
+    /// of them is refused without it.
+    pub fn meet(mut self, m: Option<meet::Meet>) -> Self {
+        self.meet = m;
         self
     }
 
@@ -2553,6 +2567,13 @@ impl<'a> Engine<'a> {
             }
             None => (wf, inputs, context, role),
         };
+        if let (Some(_), None, Some(l)) = (
+            &self.board,
+            &self.meet,
+            lock::meets(&self.program.file).first(),
+        ) {
+            return Err(meet::unmet(&l.named(), None));
+        }
         self.host.hold_long_waits(failure::program_handles(
             &self.program.file,
             failure::FailKind::Quota,
@@ -2573,6 +2594,7 @@ impl<'a> Engine<'a> {
         if let Some(b) = self.board {
             rt.board(b);
         }
+        rt.meet = self.meet;
         match (self.inbox, &self.journal) {
             (Some(i), _) => rt.inbox(i),
             (None, Some(j)) => rt.inbox(std::sync::Arc::new(inbox::FileInbox::beside(j))),

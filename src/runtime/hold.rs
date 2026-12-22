@@ -10,8 +10,14 @@
 //! and it holds them still. Where it no longer does (a person let them go),
 //! that is one round over, and the next begins.
 
+//!
+//! A lock of the workspace is held where its members meet (`meet.rs`), which
+//! may be a server that does not answer: the step then waits for it as it
+//! waits for another run.
+
 use super::*;
 use crate::lock::{Lop, Want};
+use crate::meet::Meet;
 
 /// Whether a step had its locks in time, and in which of its rounds.
 enum Had {
@@ -79,20 +85,29 @@ impl<'a, 'h> Runtime<'a, 'h> {
             n += 1;
         }
         self.stop_here()?;
-        let id = format!("{}:{a}", self.holder());
         let on = self.wants(h)?;
+        let at = self.meet.clone().filter(|_| crate::meet::asked(&on));
+        let id = format!("{}:{a}", self.holder(at.as_ref()));
         self.active.with(|l| l.insert(id.clone()));
-        let had = self.have(h, &id, &on, &a, &p, n);
+        let had = self.have(h, &id, &on, &a, &p, n, at.as_ref());
         let out = match had {
             Ok(Had::Yes(n)) => {
                 let out = self.held_steps(h, addr, path, idx);
                 // Parked inside: the run goes on later, and holds them still.
                 if !matches!(out, Err(Stop::Waiting)) {
-                    let gone = self.lock_op(Lop::Go { id: id.clone() });
+                    let gone = match &at {
+                        // What was done under it is done: the run goes on,
+                        // and whoever plays it says so later (`unsaid`).
+                        Some(m) => Ok(m.let_go(&id, || self.clock()).err()),
+                        None => self.lock_op(None, Lop::Go { id: id.clone() }).map(|_| None),
+                    };
                     match gone {
-                        Ok(_) => {
+                        Ok(unsaid) => {
                             let mut d = json!({"locks": slots(&on), "ended": out.is_ok(),
                                                "round": n, "def": h.def});
+                            if let Some(why) = unsaid {
+                                (d["unsaid"], d["hold"]) = (json!(why), json!(id));
+                            }
                             if let Err(Stop::Failed(why)) = &out {
                                 d["failed"] = json!(why);
                             }
@@ -117,7 +132,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Err(stop) => {
                 // Told to stop, or failed, while it waited: its place goes.
                 if !matches!(stop, Stop::Waiting) {
-                    let _ = self.lock_op(Lop::Go { id: id.clone() });
+                    let _ = self.lock_op(at.as_ref(), Lop::Go { id: id.clone() });
                 }
                 Err(stop)
             }
@@ -127,15 +142,42 @@ impl<'a, 'h> Runtime<'a, 'h> {
     }
 
     /// Whose hold it is: the run; for one a test plays, which has no name,
-    /// what began it.
-    fn holder(&self) -> String {
+    /// what began it. Where the members of a workspace meet, it says whose
+    /// run it is.
+    fn holder(&self, at: Option<&Meet>) -> String {
         if self.run_id.is_empty() && self.origin.is_object() {
             return format!("run {:x}", key_of(&[&self.origin.to_string()]));
         }
-        self.run_id.clone()
+        match at {
+            Some(m) => m.run(&self.run_id),
+            None => self.run_id.clone(),
+        }
     }
 
-    fn lock_op(&self, op: Lop) -> Result<Value, String> {
+    /// A run that is over holds nothing of the workspace either: asked only
+    /// of a run whose journal says that it took or waited for some of it.
+    pub(super) fn meet_over(&self) {
+        let Some(m) = &self.meet else {
+            return;
+        };
+        let took = |e: &Value| {
+            matches!(e["kind"].as_str(), Some("lock.taken" | "lock.waiting"))
+                && e["data"]["workspace"] == true
+        };
+        if self.journal.with(|j| j.events.iter().any(took)) {
+            let run = m.run(&self.run_id);
+            if let Err(why) = m.op(&Lop::Over { run: run.clone() }, self.clock()) {
+                eprintln!(
+                    "leash: run {run} is over, and what it may still hold is not let go of: {why}"
+                );
+            }
+        }
+    }
+
+    fn lock_op(&self, at: Option<&Meet>, op: Lop) -> Result<Value, String> {
+        if let Some(m) = at {
+            return m.op(&op, self.clock());
+        }
         let board = self.board.clone().expect("set when the run began");
         crate::board::kept(&*board, "", &crate::keep::Op::Lock(op), self.clock())
     }
@@ -167,13 +209,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     .map_err(|m| Stop::Failed(format!("`hold {}`, `{name}`: {m}", o.lock)))?;
                 key.push(v);
             }
-            let slot = crate::lock::slot(&o.lock, &key);
+            let slot = crate::lock::slot(&lock.named(), &key);
             match on.iter_mut().find(|w| w.slot == slot) {
                 Some(w) => w.shared &= o.shared,
                 None => on.push(Want {
                     slot,
                     shared: o.shared,
                     most: lock.most,
+                    workspace: lock.of.is_some(),
                 }),
             }
         }
@@ -181,7 +224,25 @@ impl<'a, 'h> Runtime<'a, 'h> {
     }
 
     /// Takes them, waiting for as long as the step says.
-    fn have(&mut self, h: &'a Hold, id: &str, on: &[Want], a: &str, p: &str, mut n: u32) -> R<Had> {
+    #[allow(clippy::too_many_arguments)]
+    fn have(
+        &mut self,
+        h: &'a Hold,
+        id: &str,
+        on: &[Want],
+        a: &str,
+        p: &str,
+        mut n: u32,
+        at: Option<&Meet>,
+    ) -> R<Had> {
+        // What the journal says of a lock held elsewhere: that it is, and
+        // under which name.
+        let said = |mut d: Value| {
+            if at.is_some() {
+                (d["workspace"], d["hold"]) = (json!(true), json!(id));
+            }
+            d
+        };
         let within = h.within.as_deref().unwrap_or(crate::lock::PATIENCE);
         let patience = expr::duration_ms(within).unwrap_or(0).max(0) as u64;
         let fail = |m: String| Stop::Failed(format!("`hold {}`: {m}", h.names()));
@@ -190,17 +251,26 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let (mut nap, mut beat) = (20, Instant::now());
         loop {
             let now = self.clock();
-            let (run, by) = (self.holder(), self.kept_wf.clone());
+            let (run, by) = (self.holder(at), self.kept_wf.clone());
+            let fresh = !taken;
             let take = |next| Lop::Take {
                 id: id.to_string(),
                 run: run.clone(),
                 by: by.clone(),
                 on: on.to_vec(),
                 next,
+                fresh,
             };
             let place = (patience > 0).then_some(now + crate::lock::LOOKING);
-            let got = self.lock_op(take(place)).map_err(fail)?;
-            if taken && got["again"] != true {
+            let got = match (self.lock_op(at, take(place)), at) {
+                (Ok(got), _) => got,
+                // Not had, and by whom it is held cannot be asked.
+                (Err(m), Some(_)) => {
+                    json!({"held": false, "by": [{"unasked": m}], "unasked": true})
+                }
+                (Err(m), None) => return Err(fail(m)),
+            };
+            if taken && got["again"] != true && got["unasked"] != true {
                 // It held them when it was cut short, and does not now.
                 self.emit(
                     a,
@@ -218,7 +288,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         p,
                         "lock.taken",
                         n,
-                        json!({"locks": slots(on), "round": n, "def": h.def}),
+                        said(json!({"locks": slots(on), "round": n, "def": h.def})),
                     );
                 }
                 return Ok(Had::Yes(n));
@@ -229,8 +299,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     p,
                     "lock.waiting",
                     n,
-                    json!({"locks": slots(on), "by": got["by"], "within": within,
-                           "until": now + patience, "round": n, "def": h.def}),
+                    said(
+                        json!({"locks": slots(on), "by": got["by"], "within": within,
+                                "until": now + patience, "round": n, "def": h.def}),
+                    ),
                 );
             }
             let until = self
@@ -239,25 +311,29 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .and_then(|e| e["data"]["until"].as_u64())
                 .unwrap_or(now);
             if now >= until {
-                self.lock_op(Lop::Go { id: id.to_string() }).map_err(fail)?;
-                self.emit(
-                    a,
-                    p,
-                    "lock.timeout",
-                    n,
-                    json!({"locks": slots(on), "by": got["by"], "within": within, "round": n, "def": h.def}),
-                );
+                let mut d = json!({"locks": slots(on), "by": got["by"], "within": within, "round": n, "def": h.def});
+                match self.lock_op(at, Lop::Go { id: id.to_string() }) {
+                    Ok(_) => {}
+                    // It may be had after all, by an asking whose answer was
+                    // lost: let go of as one that is done.
+                    Err(m) if at.is_some() => {
+                        (d["unsaid"], d["hold"]) = (json!(m), json!(id));
+                    }
+                    Err(m) => return Err(fail(m)),
+                }
+                self.emit(a, p, "lock.timeout", n, d);
                 if h.els.is_some() {
                     return Ok(Had::No);
                 }
                 return Err(late_said(h, &got["by"]));
             }
-            if self.parks(&got["by"], began) {
+            if self.parks(&got["by"], began, &run) {
                 // Its place is kept for as long as whoever plays parked runs
                 // takes to come back to it.
-                self.lock_op(take(Some(now + crate::lock::PARKED)))
-                    .map_err(fail)?;
-                return Err(Stop::Waiting);
+                match self.lock_op(at, take(Some(now + crate::lock::PARKED))) {
+                    Err(m) if at.is_none() => return Err(fail(m)),
+                    _ => return Err(Stop::Waiting),
+                }
             }
             self.stop_here()?;
             std::thread::sleep(Duration::from_millis(if self.no_sleep {
@@ -279,14 +355,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// the run is played again when the lock is free. In a test no
     /// time goes by here: only a step of the run that is being played now
     /// can let go.
-    fn parks(&self, by: &Value, began: Instant) -> bool {
-        let me = self.holder();
+    fn parks(&self, by: &Value, began: Instant, me: &str) -> bool {
         let by = by.as_array().map(Vec::as_slice).unwrap_or(&[]);
         let played = self.active.with(|l| {
             by.iter()
                 .any(|h| h["id"].as_str().is_some_and(|i| l.contains(i)))
         });
-        let others = by.iter().any(|h| h["run"] != me.as_str());
+        let others = by.iter().any(|h| h["run"] != me);
         let time = !self.no_sleep && others;
         let long = began.elapsed().as_millis() as u64 >= self.stay_ms;
         !(played || time) || long || self.wanted.is_some_and(|w| w())
@@ -301,7 +376,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 self.stop_here()?;
                 // In a test, the same each time: what it is compared with
                 // (`leash test --snapshots`) is written down once.
-                let seed = self.no_sleep.then(|| format!("{}:{a}", self.holder()));
+                let seed = self.no_sleep.then(|| format!("{}:{a}", self.holder(None)));
                 let at = match (self.no_sleep, self.frozen) {
                     (true, None) => 0,
                     _ => self.clock(),

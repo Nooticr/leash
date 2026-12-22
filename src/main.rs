@@ -291,7 +291,7 @@ const USAGE: &str = "leash: a workflow language for agents
                                          work carried to later runs; `queue add JSON [until DATE]`,
                                          `queue release|ready|drop ID`, `queue close ID done|blocked [why]`;
                                          `--figures`: time to take and close, reopened, overdue, approvals
-  leash locks  <program> [release NAME [KEY]] [--runs DIR]
+  leash locks  <program> [release NAME [KEY]] [--runs DIR] [--transport URL]
                                          the locks runs hold (`hold`) and wait for, since when; `release`
                                          lets go of one whose run died and will not be played again
   leash once   <program> [tool] [--runs DIR]
@@ -763,7 +763,14 @@ fn real_main() -> i32 {
                 if c == "notes" {
                     leash::keep_admin::notes_command(&program.file, &board, &pos[2..])
                 } else if c == "locks" {
-                    leash::keep_admin::locks_command(&program.file, &board, &pos[2..])
+                    // With nowhere to look for those of the workspace, the
+                    // program's own are still told.
+                    let meet = meet_of(&program, &pos[1], &flags, std::path::Path::new(dir), "")
+                        .unwrap_or_else(|m| {
+                            eprintln!("{m}");
+                            None
+                        });
+                    leash::keep_admin::locks_command(&program.file, &board, meet.as_ref(), &pos[2..])
                 } else {
                     let mut args = pos[2..].to_vec();
                     if flags.contains_key("figures") {
@@ -937,6 +944,23 @@ fn transport_of(
             .filter(|v| !v.is_empty())
     });
     spec.map(|s| leash::transport::open(&s)).transpose()
+}
+
+/// Where the runs kept in `runs` hold the locks the program shares with the
+/// other members of its workspace, if it shares any.
+fn meet_of(
+    program: &leash::Program,
+    path: &str,
+    flags: &HashMap<String, String>,
+    runs: &std::path::Path,
+    tenant: &str,
+) -> Result<Option<leash::meet::Meet>, String> {
+    if program.file.locks.iter().all(|l| l.of.is_none()) {
+        return Ok(None);
+    }
+    // A kept version is of the program at `path`, which is the one listed.
+    let listed = leash::workspace::membership(path)?;
+    leash::meet::Meet::of(&program.file, listed, transport_of(flags)?, runs, tenant)
 }
 
 /// Which members are up, as they say it over the transport: one line each.
@@ -4348,6 +4372,17 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
         .filter(|d| !d.as_os_str().is_empty())
         .unwrap_or_else(|| std::path::PathBuf::from("."));
     let env_file = flags.get("env-file").cloned();
+    // The runs this one begins, or wakes, look for its locks where it does.
+    if let Some(t) = flags.get("transport") {
+        std::env::set_var("LEASH_TRANSPORT", t);
+    }
+    let meet = meet_of(
+        &program,
+        path,
+        flags,
+        &beside,
+        tenant.as_deref().unwrap_or(""),
+    )?;
     let program_path = path.to_string();
     let origin = match flags.contains_key("origin") {
         true => Some(json_flag(flags, "origin")?),
@@ -4399,6 +4434,7 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
                 }
             })
             .board(board)
+            .meet(meet.clone())
             .on_signal(move |sig| {
                 // What this run emits wakes the runs that wait for it, each in
                 // a process of its own, and begins what was gathered once its

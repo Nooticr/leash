@@ -1084,7 +1084,12 @@ pub fn run_test_debugged<'f>(
             let held = key.and_then(|key| {
                 let until = time.as_deref().and_then(crate::expr::duration_ms);
                 let op = crate::lock::Lop::Given {
-                    slot: crate::lock::slot(&on.lock, &key),
+                    slot: crate::lock::slot(
+                        &file
+                            .lock(&on.lock)
+                            .map_or_else(|| on.lock.clone(), |l| l.named()),
+                        &key,
+                    ),
                     shared: on.shared,
                     until: until.map(|ms| start + ms as u64),
                 };

@@ -105,6 +105,10 @@ fn member_json(m: &Member) -> Value {
         // What one run does at a time.
         "locks": f.locks.iter().map(|l| json!({
             "name": l.name,
+            // One of the workspace: the member whose it is, and whether that
+            // is this one, which lends it to the others.
+            "of": l.of.as_ref().map(|o| o.member.clone()),
+            "public": l.public && !f.borrowed.iter().any(|b| b.name == l.name),
             "key": l.params.iter().map(|(n, t)| json!([n, crate::expr::type_name(t)])).collect::<Vec<_>>(),
             "at_most": l.most,
         })).collect::<Vec<_>>(),
@@ -242,8 +246,10 @@ pub fn text(ws: &Workspace) -> String {
                 .flatten()
                 .filter_map(|k| k[0].as_str())
                 .collect();
+            let taken = l["of"].as_str().filter(|_| l["public"] != true);
             out.push_str(&format!(
-                "  lock:      {}{}{}\n",
+                "  lock:      {}{}{}{}{}\n",
+                taken.map(|m| format!("{m}::")).unwrap_or_default(),
                 l["name"].as_str().unwrap_or(""),
                 if key.is_empty() {
                     String::new()
@@ -253,7 +259,12 @@ pub fn text(ws: &Workspace) -> String {
                 l["at_most"]
                     .as_i64()
                     .map(|n| format!(", at most {n}"))
-                    .unwrap_or_default()
+                    .unwrap_or_default(),
+                if l["public"] == true {
+                    ", for every member"
+                } else {
+                    ""
+                }
             ));
         }
         for n in m["shared_notes"].as_array().into_iter().flatten() {

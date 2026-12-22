@@ -344,9 +344,9 @@ pub(crate) fn named(name: &str) -> Option<&'static str> {
             .chain(plain_names(&lists).iter().copied())
             .chain(plain_names(&Type::Text).iter().copied())
     };
-    let lower = name.to_lowercase();
+    let key = bare(name);
     have().find(|n| *n == name).or_else(|| {
-        let (_, real) = ALIASES.iter().find(|(a, _)| *a == lower)?;
+        let (_, real) = ALIASES.iter().find(|(a, _)| *a == key)?;
         have().find(|n| n == real)
     })
 }
@@ -391,8 +391,10 @@ pub fn offered_names() -> Vec<&'static str> {
     all
 }
 
-/// The names other languages give what Leash calls something else.
-const ALIASES: [(&str, &str); 16] = [
+/// What another language calls what a value has here, written without capitals
+/// or `_`: the name alone is changed. Of two for one name, the first that the
+/// type has.
+const ALIASES: [(&str, &str); 62] = [
     ("length", "len"),
     ("lenght", "len"),
     ("size", "len"),
@@ -400,16 +402,108 @@ const ALIASES: [(&str, &str); 16] = [
     ("uppercase", "upper"),
     ("toupper", "upper"),
     ("touppercase", "upper"),
+    ("upcase", "upper"),
     ("lowercase", "lower"),
     ("tolower", "lower"),
     ("tolowercase", "lower"),
+    ("downcase", "lower"),
+    ("title", "capitalized"),
+    ("titlecase", "capitalized"),
     ("strip", "trim"),
+    ("lstrip", "trim_start"),
+    ("rstrip", "trim_end"),
     ("includes", "contains"),
     ("startswith", "starts_with"),
     ("endswith", "ends_with"),
-    ("is_none", "exists"),
+    ("substring", "slice"),
+    ("substr", "slice"),
+    ("truncate", "shortened"),
+    ("padleft", "pad_start"),
+    ("lpad", "pad_start"),
+    ("zfill", "pad_start"),
+    ("padright", "pad_end"),
+    ("rpad", "pad_end"),
+    ("ismatch", "matches"),
+    ("test", "matches"),
+    ("regex", "matches"),
+    ("findall", "find_all"),
+    ("scan", "find_all"),
+    ("isnone", "exists"),
+    ("isnotempty", "exists"),
+    ("isnull", "exists"),
     ("empty", "is_empty"),
+    ("tostr", "to_text"),
+    ("tostring", "to_text"),
+    ("tofloat", "to_number"),
+    ("parsefloat", "to_number"),
+    ("parseint", "to_int"),
+    ("tofixed", "fixed"),
+    ("plusdays", "add_days"),
+    ("adddays", "add_days"),
+    ("daysbetween", "days_until"),
+    ("dayofweek", "weekday"),
+    ("year", "year_of"),
+    ("month", "month_of"),
+    ("day", "day_of"),
+    ("distinct", "unique"),
+    ("uniq", "unique"),
+    ("dedup", "unique"),
+    ("head", "first"),
+    ("some", "any"),
+    ("every", "all"),
+    ("group", "group_by"),
+    ("where", "filter"),
+    ("keyby", "to_map"),
+    ("indexby", "to_map"),
+    ("limit", "take"),
+    ("drop", "skip"),
 ];
+
+/// The same, where it is more than a name that changes: what is written here,
+/// for a name without capitals or `_`. `tests/habits.rs` holds each form to
+/// the compiler.
+fn elsewhere(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "push" | "append" | "add" | "concat" => {
+            "a list with one more item is `xs + [x]`, and two texts are put together with `+`"
+        }
+        "remove" | "delete" => {
+            "a list without an item is `xs.filter(x => x != y)`, a map without a key `m.without(\"key\")`"
+        }
+        "set" | "put" | "insert" | "update" => {
+            "a value does not change: a map with one more key, or another value under it, is `m.with(\"key\", v)`"
+        }
+        "getor" | "getordefault" | "fetch" => {
+            "what stands in for a key that is not there comes after `??`: `m.get(\"key\") ?? 0`"
+        }
+        "indexof" => {
+            "in a text it is `t.find(\"a\")`, in a list `xs.position(x => x == y)`: each gives its place, from 1, or none"
+        }
+        "tail" | "rest" => "all but the first is `xs.skip(1)`",
+        "charat" | "chars" => "its characters are `t.to_chars`, and one of them `t.slice(2, 1)`, counted from 1",
+        "foreach" | "each" => "what is done for each item is a step, `for x in xs { ... }`",
+        "reduce" | "fold" | "inject" | "aggregate" => {
+            "what a list comes to is `xs.sum_by(x => x.cents)`, `xs.max_by(x => x.cents)`, `xs.count(x => x.cents > 0)` or `xs.map(x => x.name).join(\", \")`, or else an `fn` that calls itself on `xs.skip(1)`"
+        }
+        "orderby" | "sorted" | "sortwith" => {
+            "in order it is `xs.sort`, or `xs.sort_by(x => x.name)`; `.reverse` after it for the other way"
+        }
+        "format" | "strftime" => {
+            "a date is written another way with `day.formatted(\"DD/MM/YYYY\")`, a number with `.fixed(2)` or `.grouped(2)`"
+        }
+        "isbefore" | "before" | "isafter" | "after" | "diff" => {
+            "of two days, `a.days_until(b) > 0` says that `b` is later, of two moments `a.minutes_until(b) > 0`"
+        }
+        "parsejson" | "json" | "fromjson" => {
+            "what a JSON text holds is read by its path, `json_at(text, \"a.b\")`"
+        }
+        "sqrt" => "a root is asked of a `Number`: `n.to_number.sqrt`",
+        "random" | "shuffle" | "sample" => {
+            "a run played again comes to the same values, so nothing is drawn by chance in it: a name nobody else has is `let id = uuid()`, and what is to be drawn comes from a tool"
+        }
+        _ => return None,
+    })
+}
 
 /// The names a field or a method may have on a value of this type,
 /// besides the members: what the type checker reads by name.
@@ -436,6 +530,15 @@ fn plain_names(t: &Type) -> &'static [&'static str] {
     }
 }
 
+/// A name without its capitals and its `_`, which each language places in its
+/// own way.
+fn bare(name: &str) -> String {
+    name.chars()
+        .filter(|c| *c != '_')
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
 /// " (did you mean `len`?)" for a member that is not there: the nearest of
 /// those the type has (or a name another language uses for one), or of all
 /// of them when the type is not known yet.
@@ -448,9 +551,17 @@ pub fn hint(t: Option<&Type>, name: &str) -> String {
         have.extend(plain_names(t));
     }
     have.extend(all_names().skip(MEMBERS.len()));
+    if !t.is_some_and(|t| on_of(t) != On::List) {
+        have.extend(crate::each::METHODS);
+    }
     let lower = name.to_lowercase();
-    if matches!(lower.as_str(), "push" | "append" | "add" | "concat") {
-        return " (a list with one more item is `xs + [x]`)".into();
+    let key = bare(name);
+    // `groupBy` is `group_by` with another habit of writing.
+    if let Some(real) = have.iter().find(|n| **n != name && bare(n) == key) {
+        return format!(" (did you mean `{real}`?)");
+    }
+    if let Some(form) = elsewhere(&key) {
+        return format!(" ({form})");
     }
     // What a map has, asked of a list: of its pairs, as `.group_by` gives.
     if let (Some(Type::List(item)), true) = (t, crate::maps::has_method(&lower)) {
@@ -464,10 +575,9 @@ pub fn hint(t: Option<&Type>, name: &str) -> String {
             }
         };
     }
-    if let Some((_, real)) = ALIASES.iter().find(|(a, _)| *a == lower) {
-        if have.contains(real) {
-            return format!(" (did you mean `{real}`?)");
-        }
+    let mut real = ALIASES.iter().filter(|(a, _)| *a == key).map(|(_, r)| r);
+    if let Some(real) = real.find(|r| have.contains(r)) {
+        return format!(" (did you mean `{real}`?)");
     }
     crate::check::near(name, have.into_iter())
 }

@@ -27,7 +27,7 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
-use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -59,10 +59,16 @@ struct Server {
     /// cancelled) has nothing more for the sweeper; it is dropped, and the
     /// tick costs the runs still going, not every journal ever kept.
     watch: Mutex<HashSet<String>>,
-    /// The runs parked on a lock (`hold`): under which name each waits on
-    /// the board, and the run. Looked at as soon as a run here lets go of
-    /// one, and every second (`look_at_locks`).
-    for_locks: Mutex<std::collections::BTreeMap<String, String>>,
+    /// The runs parked on a lock (`hold`): under which name each waits, the
+    /// run, and whether the lock is one of the workspace (`meet`) and not of
+    /// the board. Looked at as soon as a run here lets go of one, and every
+    /// second (`look_at_locks`).
+    for_locks: Mutex<std::collections::BTreeMap<String, (String, bool)>>,
+    /// Where the locks this member shares with the others are held.
+    meet: Option<crate::meet::Meet>,
+    /// A run may hold one of them that it is done with: looked at, and let go
+    /// of, when they can be asked (`settle_locks`). So it is at the start.
+    unsaid: AtomicBool,
     /// The listed name of a run that is going, by the id it began with
     /// (`_meta.leash.run` of its tool calls, `origin.run` of what it begins):
     /// learned on the first read by that id ([`journal_path`]).
@@ -928,6 +934,36 @@ fn endpoint_key_var(name: &str, tenant: &str, runs: &str) -> Option<String> {
     }
 }
 
+/// Where the members of the workspace meet over the locks they share, for the
+/// runs of one tenant of this one.
+fn meeting(
+    program: &Program,
+    runs: &str,
+    me: &str,
+    remote: Option<&Remote>,
+    root: &std::path::Path,
+    tenant: &str,
+) -> Result<Option<crate::meet::Meet>, String> {
+    use crate::meet::Meet;
+    Ok(match remote {
+        Some(r) => Some(Meet::over(r.transport.clone(), &r.workspace, tenant, me)),
+        None if !me.is_empty() => Some(Meet::beside(root, tenant, me)),
+        // A program served alone, which may be a member all the same.
+        None => {
+            if program.file.locks.iter().all(|l| l.of.is_none()) {
+                return Ok(None);
+            }
+            let listed = crate::workspace::membership(&program.root.to_string_lossy())?;
+            let runs = std::path::Path::new(runs);
+            let meet = Meet::of(&program.file, listed, None, runs, tenant)?;
+            if let (Some(m), "default") = (&meet, tenant) {
+                println!("leash: the locks it shares with its workspace are held at {}: members whose runs are not kept beside its own are held apart only over a transport (--transport)", m.describe());
+            }
+            meet
+        }
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_for(
     program: Arc<Program>,
@@ -968,6 +1004,14 @@ fn build_for(
             }
         }
     }
+    let meet = meeting(
+        &program,
+        runs,
+        &me,
+        remote.as_ref(),
+        &tenants.access,
+        tenant,
+    )?;
     let hears = crate::workspace::facts(&program.file)
         .hears
         .into_iter()
@@ -984,6 +1028,8 @@ fn build_for(
         active: Mutex::new(HashSet::new()),
         watch: Mutex::new(HashSet::new()),
         for_locks: Mutex::new(Default::default()),
+        meet,
+        unsaid: AtomicBool::new(true),
         own_ids: Mutex::new(Default::default()),
         token,
         counter: AtomicU64::new(0),
@@ -1191,6 +1237,9 @@ fn sweep_once(sweeper: &Arc<Server>, st: &mut SweepState, full_every: Duration, 
     // folder, for what this process did not see begin (another replica's
     // runs, a journal put there by hand).
     let full = st.last_full.is_none_or(|t| t.elapsed() >= full_every);
+    if full {
+        sweeper.unsaid.store(true, Ordering::SeqCst);
+    }
     let ids: Vec<String> = if full {
         let Ok(dir) = std::fs::read_dir(&sweeper.runs) else {
             return;
@@ -1266,12 +1315,15 @@ fn sweep_once(sweeper: &Arc<Server>, st: &mut SweepState, full_every: Duration, 
 /// Notes which locks a run that is not being played waits for.
 fn parked_on_locks(server: &Arc<Server>, id: &str, status: &Value) {
     let mut parked = lock(&server.for_locks);
-    parked.retain(|_, run| run != id);
+    parked.retain(|_, (run, _)| run != id);
     if lock(&server.active).contains(id) {
         return;
     }
     let holds = status["waits_lock"].as_array().into_iter().flatten();
-    parked.extend(holds.filter_map(|w| Some((w["hold"].as_str()?.to_string(), id.to_string()))));
+    parked.extend(holds.filter_map(|w| {
+        let run = (id.to_string(), w["workspace"] == true);
+        Some((w["hold"].as_str()?.to_string(), run))
+    }));
 }
 
 /// Of the runs parked on a lock, plays those that would have it now, in one
@@ -1282,25 +1334,123 @@ fn look_at_locks(server: &Arc<Server>) {
         return;
     }
     let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
-    let op = crate::keep::Op::Lock(crate::lock::Lop::Ready {
-        ids: parked.keys().cloned().collect(),
-        next: now + crate::lock::PARKED,
-    });
-    let board = crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
-    match crate::board::kept(&board, "", &op, now) {
-        Ok(go) => {
-            for hold in go
-                .as_array()
+    for shared in [false, true] {
+        let ids = parked.iter().filter(|(_, (_, ws))| *ws == shared);
+        let op = crate::lock::Lop::Ready {
+            ids: ids.map(|(hold, _)| hold.clone()).collect(),
+            next: now + crate::lock::PARKED,
+        };
+        if matches!(&op, crate::lock::Lop::Ready { ids, .. } if ids.is_empty()) {
+            continue;
+        }
+        let go = match (&server.meet, shared) {
+            // One that does not answer is asked again at the next look, and
+            // said by the runs that wait.
+            (Some(m), true) => m.op(&op, now).unwrap_or_default(),
+            (None, true) => continue,
+            (_, false) => {
+                let board =
+                    crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
+                match crate::board::kept(&board, "", &crate::keep::Op::Lock(op), now) {
+                    Ok(go) => go,
+                    Err(m) => {
+                        eprintln!("leash: the runs that wait for a lock were not looked at: {m}");
+                        continue;
+                    }
+                }
+            }
+        };
+        let go = go.as_array().into_iter().flatten();
+        for hold in go.filter_map(Value::as_str) {
+            if let Some((run, _)) = parked.get(hold) {
+                spawn_run(server, run.clone(), None);
+            }
+        }
+    }
+}
+
+/// The first line of a journal, and nothing more of it.
+fn first_event(path: &std::path::Path) -> Option<Value> {
+    use std::io::BufRead;
+    let mut line = String::new();
+    let file = std::fs::File::open(path).ok()?;
+    std::io::BufReader::new(file).read_line(&mut line).ok()?;
+    serde_json::from_str(&line).ok()
+}
+
+/// Lets go of what this member's runs hold of the workspace's locks and are
+/// done with: a step whose block ended while the locks could not be asked
+/// for (`unsaid` on its journal), a run that is over. The journals say so;
+/// what a run is still in the middle of is left to it.
+fn settle_locks(server: &Arc<Server>) {
+    let Some(meet) = &server.meet else {
+        return;
+    };
+    let shares = |l: &crate::ast::LockDecl| l.of.is_some();
+    if !server.program.file.locks.iter().any(shares) || !server.unsaid.swap(false, Ordering::SeqCst)
+    {
+        return;
+    }
+    let now = || chrono::Utc::now().timestamp_millis().max(0) as u64;
+    let settle = || -> Result<(), String> {
+        let of = meet.run("");
+        let held = meet.op(&crate::lock::Lop::Held { of }, now())?;
+        let held = held.as_array().map(Vec::as_slice).unwrap_or(&[]);
+        // A run holds under the name its first line gives it, which is not
+        // that of its file.
+        let mut journals = std::collections::HashMap::new();
+        if !held.is_empty() {
+            for e in std::fs::read_dir(&server.runs)
                 .into_iter()
                 .flatten()
-                .filter_map(Value::as_str)
+                .flatten()
             {
-                if let Some(run) = parked.get(hold) {
-                    spawn_run(server, run.clone(), None);
+                let path = e.path();
+                if path.extension().is_some_and(|x| x == "jsonl") {
+                    if let Some(first) = first_event(&path) {
+                        journals.insert(crate::scoring::run_id(&first), path);
+                    }
                 }
             }
         }
-        Err(m) => eprintln!("leash: the runs that wait for a lock were not looked at: {m}"),
+        for h in held {
+            let (Some(name), Some(id)) = (h["run"].as_str(), h["id"].as_str()) else {
+                continue;
+            };
+            let path = meet.run_of(name).and_then(|run| journals.get(run));
+            let Some(text) = path.and_then(|p| std::fs::read_to_string(p).ok()) else {
+                // Not a run of this folder.
+                continue;
+            };
+            let events: Vec<Value> = text
+                .lines()
+                .filter_map(|l| serde_json::from_str(l).ok())
+                .collect();
+            // The last thing the journal says of this hold, or of the run as
+            // a whole: a run played again may have taken it once more.
+            let over = |e: &Value| {
+                let kind = e["kind"].as_str();
+                matches!(kind, Some("run.done" | "run.failed" | "run.cancelled"))
+            };
+            let last = events
+                .iter()
+                .rev()
+                .find(|e| over(e) || e["data"]["hold"] == id);
+            let Some(last) = last.filter(|e| over(e) || e["data"]["unsaid"].is_string()) else {
+                continue;
+            };
+            let (id, at) = (id.to_string(), last["ts"].as_u64().unwrap_or(0));
+            let gone = meet.op(&crate::lock::Lop::Done { id, at }, now())?;
+            if gone["released"] != 0 {
+                eprintln!(
+                    "leash: run {name} was done with a lock of the workspace, and now lets go of it"
+                );
+            }
+        }
+        Ok(())
+    };
+    if settle().is_err() {
+        server.unsaid.store(true, Ordering::SeqCst);
     }
 }
 
@@ -2063,7 +2213,10 @@ fn start_loops(root: &Arc<Server>, tag: &str) {
         let locks = root.clone();
         std::thread::spawn(move || loop {
             std::thread::sleep(Duration::from_secs(1));
-            looked_after(&locks).iter().for_each(look_at_locks);
+            for server in looked_after(&locks) {
+                settle_locks(&server);
+                look_at_locks(&server);
+            }
         });
     }
     if file
@@ -3033,7 +3186,20 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
             }
             respond(&stream, 200, &json!({"runs": list}))
         }
-        (_, ["notes", ..] | ["carried", ..] | ["locks", ..]) => {
+        (_, ["locks", ..]) => {
+            let board =
+                crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
+            let (status, body) = crate::keep_admin::locks_route(
+                &server.program.file,
+                &board,
+                server.meet.as_ref(),
+                &req.method,
+                &segments,
+                &req.body,
+            );
+            respond(&stream, status, &body)
+        }
+        (_, ["notes", ..] | ["carried", ..]) => {
             let board =
                 crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
             let (status, body) = crate::keep_admin::route(
@@ -4277,7 +4443,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
     if !lock(&server.active).insert(id.clone()) {
         return;
     }
-    lock(&server.for_locks).retain(|_, run| *run != id);
+    lock(&server.for_locks).retain(|_, (run, _)| *run != id);
     let server = server.clone();
     std::thread::spawn(move || {
         let path = format!("{}/{id}.jsonl", server.runs);
@@ -4376,14 +4542,26 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                     .parked_when(&wanted)
                     // And a lock let go of is somebody else's at once.
                     .on_event(move |ev| {
+                        if ev["data"]["unsaid"].is_string() {
+                            freed.unsaid.store(true, Ordering::SeqCst);
+                        }
                         if ev["kind"] == "lock.released" {
                             look_at_locks(&freed);
+                            // One of the workspace may be what a run of
+                            // another member of this process waits for.
+                            if freed.remote.is_none() && freed.meet.is_some() {
+                                let peers = freed.peers.get().into_iter().flatten();
+                                peers
+                                    .filter(|(name, _)| *name != freed.me)
+                                    .for_each(|(_, p)| look_at_locks(p));
+                            }
                         }
                     })
                     .journal(&path)
                     .board(crate::board::FileBoard(
                         std::path::Path::new(&server.runs).join("board.json"),
                     ))
+                    .meet(server.meet.clone())
                     .on_spawn(move |req| {
                         begin(
                             &again,
@@ -4822,6 +5000,9 @@ fn beats(server: &Arc<Server>) {
             server.program.file.workflows.len(),
         );
         if let Err(m) = r.transport.beat(&r.workspace, &server.me, &info) {
+            // Who is up is kept in memory there: a transport that started
+            // again has nowhere to write it until it is made again.
+            let _ = r.transport.prepare(&r.workspace);
             eprintln!("leash: [{}] cannot say it is up: {m}", server.me);
         }
         std::thread::sleep(transport::BEAT_EVERY);

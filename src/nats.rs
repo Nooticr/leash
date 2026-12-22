@@ -30,6 +30,16 @@ const DUPLICATE_WINDOW: Duration = Duration::from_secs(24 * 3600);
 const KEPT: Duration = Duration::from_secs(7 * 86_400);
 /// How long a delivery may go unacknowledged before it is offered again.
 const ACK_WAIT: Duration = Duration::from_secs(30);
+/// For how long a change to a document is tried again while others change it.
+const CHANGE_WAIT: Duration = Duration::from_secs(30);
+/// How large a document may be: under the largest message NATS takes unless
+/// it is told otherwise (1 MB).
+const DOC_MOST: usize = 1_000_000;
+/// JetStream's codes: no such stream, no message on the subject, and a
+/// subject written since the revision it was to be written over.
+const NO_STREAM: u64 = 10059;
+const NO_MESSAGE: u64 = 10037;
+const WRONG_SEQUENCE: u64 = 10071;
 
 fn ns(d: Duration) -> u64 {
     d.as_nanos() as u64
@@ -683,6 +693,87 @@ impl Transport for Nats {
         };
         c.attach()?;
         Ok(Box::new(c))
+    }
+
+    /// A key of a bucket, written only over the revision that was read.
+    fn change(
+        &self,
+        workspace: &str,
+        doc: &str,
+        f: &mut dyn FnMut(&mut Value) -> Result<Value, String>,
+    ) -> Result<Value, String> {
+        let bucket = transport::locks_of(workspace);
+        let (stream, subject) = (format!("KV_{bucket}"), format!("$KV.{bucket}.{doc}"));
+        let until = Instant::now() + CHANGE_WAIT;
+        let mut nap = 2;
+        loop {
+            let c = self.conn()?;
+            let got = c.api(
+                &format!("$JS.API.STREAM.MSG.GET.{stream}"),
+                &json!({"last_by_subj": subject}),
+            );
+            let (seq, was) = match got {
+                Ok(v) => {
+                    let data = base64(v["message"]["data"].as_str().unwrap_or(""));
+                    // Emptied by hand (`nats kv del`): nothing is held.
+                    let was = match data.unwrap_or_default() {
+                        b if b.is_empty() => Value::Null,
+                        b => serde_json::from_slice(&b)
+                            .map_err(|e| format!("`{subject}` is not JSON: {e}"))?,
+                    };
+                    (v["message"]["seq"].as_u64().unwrap_or(0), was)
+                }
+                Err(e) if api_code(&e) == NO_MESSAGE => (0, Value::Null),
+                Err(e) if api_code(&e) == NO_STREAM && Instant::now() < until => {
+                    self.make_stream(
+                        &stream,
+                        json!({
+                            "name": stream, "subjects": [format!("$KV.{bucket}.>")],
+                            "retention": "limits", "storage": "file", "discard": "new",
+                            "max_msgs_per_subject": 1, "allow_rollup_hdrs": true,
+                            "allow_direct": true, "num_replicas": 1,
+                        }),
+                    )?;
+                    continue;
+                }
+                Err(e) => return Err(api_text(&e)),
+            };
+            let mut now = was.clone();
+            let out = f(&mut now)?;
+            // What only asks writes nothing.
+            if now == was {
+                return Ok(out);
+            }
+            let body = now.to_string();
+            if body.len() > DOC_MOST {
+                return Err(format!(
+                    "`{subject}` would take {} KB, more than one message holds",
+                    body.len() / 1024
+                ));
+            }
+            let m = c.request(
+                &subject,
+                &[("Nats-Expected-Last-Subject-Sequence", &seq.to_string())],
+                body.as_bytes(),
+                Duration::from_secs(10),
+            )?;
+            let v: Value = serde_json::from_slice(&m.payload)
+                .map_err(|e| format!("`{subject}`: the answer is not JSON: {e}"))?;
+            let Some(e) = v.get("error") else {
+                return Ok(out);
+            };
+            // Somebody wrote it meanwhile: it is read again.
+            if e["err_code"] != WRONG_SEQUENCE || Instant::now() >= until {
+                return Err(format!(
+                    "`{subject}`: {}",
+                    e["description"].as_str().unwrap_or("refused")
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(
+                nap + u64::from(std::process::id() % 7),
+            ));
+            nap = (nap * 2).min(100);
+        }
     }
 
     fn beat(&self, workspace: &str, member: &str, info: &Value) -> Result<(), String> {

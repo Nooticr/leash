@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+**A lock can be held by the programs of a whole workspace, on several machines.**
+`public lock account(id: Text)` in one member, `use finance { account }` in the
+others, and one run of them all is at an account at a time.
+
+- It is held on the NATS server that carries the members' signals, or, on one
+  machine, in a file beside their runs folders. A run started where neither is to
+  be found is refused, since nobody would see it hold anything.
+- Nobody is let in while that place does not answer, a run that is inside goes
+  on, and no lock is taken from a run because time has passed.
+- `leash check` holds every member to one order, so that no two can wait for each
+  other. `leash locks`, `GET /locks` and `leash org` show whose each lock is.
+- A server that finds NATS started again says once more that it is up; it did not
+  until it was restarted itself.
+
 **Agents built with something else, both ways.** Leash speaks Agent2Agent
 (A2A), the open protocol by which agents find and call one another, in versions
 1.0 and 0.3.
@@ -39,8 +53,10 @@ in 100). A line that lacks its end is named: `(line 9 seems to lack its end)`.
 
 - What a newcomer writes out of habit is answered with the form Leash has:
   `xs["key"]`, `today + 30d`, `repeat { }`, `repeat 3 times`, `parallel for`,
-  `f"..."`, `prompt:`, `output_schema:` or `model:` in a task, a field with a
-  default, `agent.ask("...")`, two dates compared with `<`.
+  `f"..."`, `1..5`, `prompt:`, `output_schema:` or `model:` in a task, a field with a
+  default, `agent.ask("...")`, two dates compared with `<`, a `match` arm that runs
+  a task, and some eighty methods by the name other languages give them
+  (`.toUpperCase()`, `.reduce(...)`, `.format("DD/MM/YYYY")`, `.push(x)`).
 - A type that is not declared is said where it is written, and not again at each
   place a value of it is used.
 - Values written many deep inside one another take far less of the stack to read.

@@ -3883,7 +3883,7 @@ impl<'a> Checker<'a> {
                 Action::Ask(..) => (3, "ask"),
                 Action::Abort => (3, "abort"),
                 Action::Log(_) => {
-                    self.err(line, "`log` does not belong in `on fail`".into());
+                    self.err(line, "`log` does not belong in `on fail`: the failure is on the journal already, and who is told of it is `notify owner \"...\"`".into());
                     continue;
                 }
                 Action::Call(_) => {
@@ -6228,7 +6228,10 @@ impl<'a> Checker<'a> {
                             line,
                             format!(
                                 "`.{method}(...)` does not exist{}: the program has {}, and the language all, any, at, contains, count, starts_with, ends_with, filter, map, join, or, replace, skip, split, take, and the `.to_*` and `.is_*` of texts, numbers and lists",
-                                near(method, has.iter().copied().chain(crate::members::all_names().map(|n| n as &str))),
+                                match near(method, has.iter().copied()) {
+                                    own if !own.is_empty() => own,
+                                    _ => crate::members::hint(None, method),
+                                },
                                 has.join(", ")
                             ),
                         )

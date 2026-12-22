@@ -6,6 +6,7 @@
 use crate::ast::File;
 use crate::board::{kept, Board};
 use crate::keep::{show, Op};
+use crate::meet::Meet;
 use serde_json::{json, Value};
 
 fn now() -> u64 {
@@ -537,7 +538,27 @@ pub fn route(
         }
         ("DELETE", ["carried", q]) => ok(empty(file, board, q)),
         ("DELETE", ["carried", q, id]) => ok(act(file, board, q, id, "drop", true, "")),
-        ("GET", ["locks"]) => ok(locks(board).map(|l| json!({"locks": l}))),
+        (_, ["locks", ..]) => locks_route(file, board, None, method, segments, body),
+        _ => (404, json!({"error": "no such route"})),
+    }
+}
+
+/// `GET /locks`, and `POST /locks/{name}/release` `{"key": [...]}`: the locks
+/// of the program, and those of its workspace where its members meet.
+pub fn locks_route(
+    file: &File,
+    board: &dyn Board,
+    meet: Option<&Meet>,
+    method: &str,
+    segments: &[&str],
+    body: &Value,
+) -> (u16, Value) {
+    let ok = |r: Result<Value, String>| match r {
+        Ok(v) => (200, v),
+        Err(m) => failed(m),
+    };
+    match (method, segments) {
+        ("GET", ["locks"]) => ok(all_locks(file, board, meet).map(|l| json!({"locks": l}))),
         ("POST", ["locks", name, "release"]) => {
             let key: Option<Vec<String>> = match body.get("key") {
                 None => Some(vec![]),
@@ -546,7 +567,7 @@ pub fn route(
                     .map(|k| k.iter().map(crate::expr::text).collect()),
             };
             match key {
-                Some(key) => ok(lock_free(file, board, name, &key)),
+                Some(key) => ok(free_lock(file, board, meet, name, &key)),
                 None => {
                     failed("the body is {\"key\": [\"A-17\"]}, or {} for a lock with no key".into())
                 }
@@ -567,11 +588,45 @@ pub fn locks(board: &dyn Board) -> Result<Value, String> {
     lock_op(board, crate::lock::Lop::All)
 }
 
+/// The same, and after them those the program shares with its workspace, by
+/// whichever member they are held.
+pub fn all_locks(file: &File, board: &dyn Board, meet: Option<&Meet>) -> Result<Value, String> {
+    let mut all = locks(board)?;
+    let shared: Vec<String> = file
+        .locks
+        .iter()
+        .filter(|l| l.of.is_some())
+        .map(|l| l.named())
+        .collect();
+    if let (Some(m), false) = (meet, shared.is_empty()) {
+        let theirs = m.op(&crate::lock::Lop::All, now())?;
+        let known = |slot: &str| {
+            let name = slot.split('(').next().unwrap_or(slot);
+            shared.iter().any(|s| s == name)
+        };
+        let theirs = theirs.as_array().into_iter().flatten();
+        let theirs = theirs.filter(|l| l["lock"].as_str().is_some_and(known));
+        all.as_array_mut().expect("a list").extend(theirs.cloned());
+    }
+    Ok(all)
+}
+
 /// Lets go of a lock whose run will not: one that died and that nobody will
 /// play again. `key` is written as a person writes it, `A-17` or `17`.
 pub fn lock_free(
     file: &File,
     board: &dyn Board,
+    name: &str,
+    key: &[String],
+) -> Result<Value, String> {
+    free_lock(file, board, None, name, key)
+}
+
+/// The same, for a lock of the workspace too.
+pub fn free_lock(
+    file: &File,
+    board: &dyn Board,
+    meet: Option<&Meet>,
     name: &str,
     key: &[String],
 ) -> Result<Value, String> {
@@ -597,18 +652,28 @@ pub fn lock_free(
             .map_err(|_| format!("`{p}` of `{name}` is a number, not {k}")),
         _ => Ok(Value::from(k.as_str())),
     });
-    let slot = crate::lock::slot(name, &key.collect::<Result<Vec<_>, _>>()?);
-    lock_op(board, crate::lock::Lop::Free { slot })
+    let slot = crate::lock::slot(&l.named(), &key.collect::<Result<Vec<_>, _>>()?);
+    let free = crate::lock::Lop::Free { slot };
+    match (&l.of, meet) {
+        (None, _) => lock_op(board, free),
+        (Some(_), Some(m)) => m.op(&free, now()),
+        (Some(_), None) => Err(crate::meet::unmet(&l.named(), None)),
+    }
 }
 
 // ---- the command line ----
 
-pub fn locks_command(file: &File, board: &dyn Board, args: &[String]) -> Result<i32, String> {
+pub fn locks_command(
+    file: &File,
+    board: &dyn Board,
+    meet: Option<&Meet>,
+    args: &[String],
+) -> Result<i32, String> {
     let shared = |h: &Value| if h["shared"] == true { " shared" } else { "" };
     let s = |v: &Value| v.as_str().unwrap_or("").to_string();
     match args {
         [] => {
-            let all = locks(board)?;
+            let all = all_locks(file, board, meet)?;
             let all = all.as_array().map(Vec::as_slice).unwrap_or(&[]);
             if all.is_empty() {
                 println!("no lock is held, and none is waited for");
@@ -629,7 +694,7 @@ pub fn locks_command(file: &File, board: &dyn Board, args: &[String]) -> Result<
             }
         }
         [release, name, key @ ..] if release == "release" => {
-            let r = lock_free(file, board, name, key)?;
+            let r = free_lock(file, board, meet, name, key)?;
             let runs: Vec<String> = r["runs"].as_array().into_iter().flatten().map(s).collect();
             if runs.is_empty() {
                 println!("{} was not held", s(&r["lock"]));

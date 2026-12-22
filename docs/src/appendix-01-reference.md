@@ -4736,9 +4736,9 @@ main(text: Text = "Leash runs agents and holds them to checks.") {
 
 | Action | Where | Meaning |
 |---|---|---|
-| `log <word>` | any hook | a line on the journal |
+| `log <word>` | any hook but `on fail` | a line on the journal |
 | `notify <role> ["<message>"]` | any hook | tell the people of a role |
-| `call <handler>` | any hook | POST to a [handler](#handlers) |
+| `call <handler>` | any hook but `on fail` | POST to a [handler](#handlers) |
 | `retry [N]` | `on fail` | N more attempts (one if no number) |
 | `backoff <duration>` | `on fail <kind>` | wait before each retry, doubled each time |
 | `wait [<duration>]` | `on fail <kind>` | hold the work before each retry |
@@ -5752,11 +5752,11 @@ test "a parcel is packed and said to be shipped" {
 ### use member
 
 ```text
-use <member> { <public signal, type, rubric, fn, rule or trait>, ... }
+use <member> { <public signal, type, rubric, fn, rule, trait or lock>, ... }
 ```
 
-**Meaning.** Brings a public signal, type, rubric, `fn`, rule or trait of
-another member of the workspace in, as that member declares it, with the types
+**Meaning.** Brings a public signal, type, rubric, `fn`, rule, trait or
+[lock](#lock) of another member of the workspace in, as that member declares it, with the types
 it is made of (and, for an `fn` or a rule, the fns and rules it calls, each of
 which must be public). A type comes with the methods its member writes for it,
 and with the traits they answer to, which must be public: the two sides of
@@ -6006,7 +6006,7 @@ main(store: Text = "north") {
 ### lock
 
 ```leash,fragment
-lock <name>[(<key>: <type>, ...)] [at most <N>]
+[public] lock <name>[(<key>: <type>, ...)] [at most <N>]
 ```
 
 **Meaning.** At the top of a file: what one run of the program holds at a
@@ -6015,6 +6015,11 @@ of a few texts) there is one for each value: `account("A")` and `account("B")`
 are two. A workflow holds it with [hold](#hold). Every process that shares the
 runs folder shares its locks, and each tenant has its own. `leash locks <program>`
 shows who holds what, and lets go of one whose run is gone.
+
+`public`: a lock of the [workspace](#workspace). Another member takes it with
+`use finance { account }`, and one run of them all holds it at a time: over the
+transport the members are given, or, on one machine, in `.locks/` beside their
+runs folders. It is taken before the program's own, in a `hold` of its own.
 
 **Example.**
 

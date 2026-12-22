@@ -269,7 +269,7 @@ leash: a workflow language for agents
                                          work carried to later runs; `queue add JSON [until DATE]`,
                                          `queue release|ready|drop ID`, `queue close ID done|blocked [why]`;
                                          `--figures`: time to take and close, reopened, overdue, approvals
-  leash locks  <program> [release NAME [KEY]] [--runs DIR]
+  leash locks  <program> [release NAME [KEY]] [--runs DIR] [--transport URL]
                                          the locks runs hold (`hold`) and wait for, since when; `release`
                                          lets go of one whose run died and will not be played again
   leash once   <program> [tool] [--runs DIR]
