@@ -1312,6 +1312,59 @@ answers 401 is sent another token once. Steps side by side share one.
   use is followed while the process lasts and not written down, so such a
   service is signed in to again after a restart.
 
+### Paid by the call: `x402`
+
+```
+api data {
+  url: "https://api.data.example"
+  x402 {
+    wallet: DATA_WALLET_KEY                                   // a variable: the wallet's private key
+    network: "eip155:8453"                                    // the one network it pays on (Base)
+    asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"       // the one token it pays with (USDC there)
+    currency: USD                                             // what one of the token is counted as
+  }
+  tool quote(symbol: Text, pay: Money) -> Quote  reads  get "/quote/{symbol}"  "A quote."
+}
+policy {
+  rule spending for data.quote { auto when pay <= 0.05 USD   ask owner otherwise }
+  limit total data.quote.pay to 5.00 USD per day
+}
+```
+
+A service may answer "402 Payment Required" and say what it asks (the x402
+protocol, version 2). With an `x402` block, the engine pays: it signs a
+transfer of what is asked, and sends the request again with it. In an `api`
+the terms are in the headers; an MCP server gives them in its answer.
+
+- **`pay: Money` is the most a call may cost.** It is not sent. The policy, its
+  limits, its approvals and a `require` weigh it like any input, before the
+  first request. A service that asks more is not paid, and the call fails with
+  both amounts. A limit counts `pay`, not what was asked, which may be less. A
+  block none of whose tools takes `pay: Money` does not compile; a tool without
+  it never pays.
+- **Only what the program named**: the scheme `exact`, on that network, in that
+  token (`decimals: 6` if unset), by a transfer the token's contract makes on a
+  signature (EIP-3009, as USDC does). Whatever else a service offers is not
+  paid. A signature is good for ten minutes at the most.
+- **A call is paid once.** A token's contract takes a transfer's number one
+  time, and the number is made of the call's own key: the same call, sent
+  again by the engine or after a crash, cannot be paid twice. If the service took
+  the payment and its answer was lost, the call fails, with `the payment was not
+  taken`, and is not paid again: the service has the money, and what it owes is
+  settled with it.
+- **`payment.signed`** is on the journal for each payment: what was paid and the
+  most it could be, to whom, from which wallet, on which network, its number,
+  what the service said became of it (`settled`, `pending`, `refused`, or
+  `unknown` when it said nothing) and the transaction. Neither the key nor the
+  signature is.
+- **What is asked of a program with no `x402`** is its failure, of the kind
+  `validation`: `the service asks to be paid (...)`. It is no limit that passes.
+
+The wallet's key can spend all the wallet holds: the engine keeps to the policy,
+a stolen key does not. Give the wallet what the program may lose. `examples` and
+tests use a published key and a stand-in; the engine asks no network whether a
+transfer was made, it reads what the service says.
+
 ### A shop: `ucp`
 
 ```
@@ -5520,7 +5573,7 @@ on fail { retry 2  notify owner "…"  abort }          // every other failure, 
 |---|---|---|
 | `transient` | passing: asked again later it works | 408, 425, any 5xx; a timeout, a dropped or reset connection, "try again", "overloaded" |
 | `auth` | the credential is missing, expired or refused | 401, 403, 407; "unauthorized", "forbidden", "invalid api key", "token expired", "reconnect" |
-| `quota` | a limit is reached; there is room later, not now | 402, 429; "rate limit", "quota", "too many requests", "payment required" |
+| `quota` | a limit is reached; there is room later, not now | 402, 429; "rate limit", "quota", "too many requests", "payment required". A 402 that names a price (x402) is `validation` |
 | `validation` | the call was malformed: the same call fails the same way | 400, 409, 413, 415, 422; "invalid argument", "missing required", "bad request" |
 | `capability` | the tool cannot do this | 404, 405, 410, 501; "not supported", "not implemented", "unknown tool" |
 | `unavailable` | the tool is not connected, or its server is not there | "not connected", "disconnected", a connection refused, a host name not found |

@@ -5656,7 +5656,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
     ) -> Result<Value, String> {
         let run = self.run_id.clone();
         self.host.called_from(&run, a, agent);
-        self.host.tool_keyed(full, args, key)
+        let answer = self.host.tool_keyed(full, args, key);
+        if let Some(mut paid) = self.host.paid() {
+            paid["tool"] = json!(full);
+            paid["agent"] = json!(agent);
+            let path = self.journal.with(|j| {
+                let last = j.events.iter().rev().find(|e| e["addr"] == a);
+                last.and_then(|e| e["path"].as_str())
+                    .unwrap_or("")
+                    .to_string()
+            });
+            let n = crate::journal::key_of(&[key, paid["state"].as_str().unwrap_or("")]);
+            self.emit(a, &path, "payment.signed", n, paid);
+        }
+        answer
     }
 
     fn task(&mut self, t: &'a Task, addr: &str, path: &str, idx: &str) -> R<()> {

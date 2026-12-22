@@ -90,7 +90,7 @@ pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 103] = [
+pub const EVENT_KINDS: [&str; 104] = [
     "once.claimed",
     "once.found",
     "memory.read",
@@ -124,6 +124,7 @@ pub const EVENT_KINDS: [&str; 103] = [
     "metric.posted",
     "note.written",
     "uuid.made",
+    "payment.signed",
     "lock.waiting",
     "lock.taken",
     "lock.timeout",
@@ -985,6 +986,33 @@ impl<'a> Checker<'a> {
                         o.line,
                         format!(
                             "`{}` is started on this machine: it is not signed in to, it is given its keys with `env: [...]`",
+                            e.name
+                        ),
+                    );
+                }
+            }
+            if let Some(x) = &e.x402 {
+                let mut pays = false;
+                for t in e.apis.iter().chain(&e.contracts) {
+                    let Some((_, ty)) = t.inputs.iter().find(|(n, _)| n == crate::x402::PAY) else {
+                        continue;
+                    };
+                    pays = true;
+                    if *ty != Type::Money {
+                        self.err(
+                            t.line,
+                            format!(
+                                "tool `{}`: `pay` is the most a call may cost (`x402`), so it is a Money",
+                                t.name
+                            ),
+                        );
+                    }
+                }
+                if !pays {
+                    self.err(
+                        x.line,
+                        format!(
+                            "`{}` is paid by the call, and none of its tools says what a call may cost: give one `pay: Money` (`tool quote(symbol: Text, pay: Money) -> Quote ...`). The policy, its limits and who approves read it",
                             e.name
                         ),
                     );

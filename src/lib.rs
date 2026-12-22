@@ -122,6 +122,7 @@ pub mod view;
 pub mod web;
 pub mod whatif;
 pub mod workspace;
+pub mod x402;
 pub mod zone;
 
 pub use host::{Call, Host};

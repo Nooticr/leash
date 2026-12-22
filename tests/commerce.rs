@@ -140,9 +140,12 @@ enum Shop {
     Empty,
 }
 
+/// What a stand-in was asked, in order.
+type Seen = Arc<Mutex<Vec<Asked>>>;
+
 /// A shop of the protocol of 2026-08-25, over MCP. What breaks the protocol
 /// is answered with an error that says so, and written in `wrong`.
-fn shop(kind: Shop) -> (String, Arc<Mutex<Vec<Asked>>>, Arc<Mutex<Vec<String>>>) {
+fn shop(kind: Shop) -> (String, Seen, Arc<Mutex<Vec<String>>>) {
     let wrong = Arc::new(Mutex::new(vec![]));
     let told = wrong.clone();
     let mut status = "ready_for_complete";
@@ -603,4 +606,326 @@ fn a_sign_in_is_written_whole_and_goes_where_the_policy_lets_it() {
     }
     let fenced = said(&format!("policy {{ egress allow [a.example] }}\napi a {{\n  url: \"https://a.example\"\n  {whole}\n  tool t() -> Text get \"/t\" \"T.\"\n}}"));
     assert!(fenced.contains("auth.example"), "{fenced}");
+}
+
+// -------------------------------------------------------- paid by the call
+
+/// The key of the example of EIP-155, published for anyone: never a wallet.
+const KNOWN_KEY: &str = "0x4646464646464646464646464646464646464646464646464646464646464646";
+const KNOWN_ADDRESS: &str = "0x9d8A62f656a8d1615C1294fd71e9CFb3E4855A4F";
+const TOKEN: &str = "0x036CbD53842c5426634e7929541eC2318f3dCF7e";
+const SELLER: &str = "0x209693Bc6afc0C5328bA36FaF03C514EF312287C";
+
+fn b64(v: &Value) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.encode(v.to_string())
+}
+
+fn unb64(s: &str) -> Value {
+    use base64::Engine as _;
+    let b = base64::engine::general_purpose::STANDARD.decode(s).unwrap();
+    serde_json::from_slice(&b).unwrap()
+}
+
+fn price(amount: &str) -> Value {
+    json!({"x402Version": 2, "error": "pay first", "resource": {"url": "https://a.example/quote"}, "accepts": [{
+        "scheme": "exact", "network": "eip155:84532", "amount": amount, "asset": TOKEN, "payTo": SELLER,
+        "maxTimeoutSeconds": 60, "extra": {"name": "USDC", "version": "2"}}]})
+}
+
+/// What a payment must be, past its signature, which is checked by another
+/// library outside this suite.
+fn fault(p: &Value, amount: &str, used: &mut Vec<Value>) -> Option<&'static str> {
+    let a = &p["payload"]["authorization"];
+    let sig = p["payload"]["signature"].as_str().unwrap_or("");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let at = |k: &str| {
+        a[k].as_str()
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0)
+    };
+    if used.contains(&a["nonce"]) {
+        return Some("invalid_transaction_state");
+    }
+    let good = p["x402Version"] == 2
+        && p["accepted"] == price(amount)["accepts"][0]
+        && a["from"] == KNOWN_ADDRESS
+        && a["to"] == SELLER
+        && a["value"] == amount
+        && at("validAfter") < now
+        && at("validBefore") > now
+        && at("validBefore") <= now + 60
+        && sig.len() == 132
+        && (sig.ends_with("1b") || sig.ends_with("1c"));
+    if !good {
+        return Some("invalid_payload");
+    }
+    used.push(a["nonce"].clone());
+    None
+}
+
+/// A service paid by the call, over plain requests or MCP. `loses` answers
+/// are lost after the payment was taken.
+fn paid_service(amount: &'static str, mut loses: usize) -> (String, Arc<Mutex<Vec<Asked>>>) {
+    let mut used = vec![];
+    serve(move |a| {
+        let req = a.json();
+        if req["jsonrpc"].is_string() {
+            let answer = |v: Value| ok(json!({"jsonrpc": "2.0", "id": req["id"], "result": v}));
+            if req["method"] != "tools/call" {
+                return answer(json!({}));
+            }
+            let p = &req["params"]["_meta"]["x402/payment"];
+            let why = if p.is_null() {
+                Some("pay first")
+            } else {
+                fault(p, amount, &mut used)
+            };
+            return match why {
+                Some(_) => answer(json!({"isError": true, "structuredContent": price(amount),
+                    "content": [{"type": "text", "text": price(amount).to_string()}]})),
+                None => answer(
+                    json!({"content": [], "structuredContent": {"result": "42 for ACME"},
+                    "_meta": {"x402/payment-response": {"success": true, "transaction": "0xabc1", "network": "eip155:84532"}}}),
+                ),
+            };
+        }
+        let sent = a.header("payment-signature");
+        if sent.is_empty() {
+            return Said(
+                402,
+                vec![("PAYMENT-REQUIRED".into(), b64(&price(amount)))],
+                "{}".into(),
+            );
+        }
+        match fault(&unb64(sent), amount, &mut used) {
+            Some(why) => Said(
+                402,
+                vec![
+                    ("PAYMENT-REQUIRED".into(), b64(&price(amount))),
+                    (
+                        "PAYMENT-RESPONSE".into(),
+                        b64(
+                            &json!({"success": false, "errorReason": why, "transaction": "", "network": "eip155:84532"}),
+                        ),
+                    ),
+                ],
+                "{}".into(),
+            ),
+            None if loses > 0 => {
+                loses -= 1;
+                Said(500, vec![], "{}".into())
+            }
+            None => Said(
+                200,
+                vec![(
+                    "PAYMENT-RESPONSE".into(),
+                    b64(
+                        &json!({"success": true, "transaction": "0xabc1", "network": "eip155:84532"}),
+                    ),
+                )],
+                json!("42 for ACME").to_string(),
+            ),
+        }
+    })
+}
+
+fn paying(kind: &str, url: &str, most: &str) -> String {
+    std::env::set_var("COMMERCE_WALLET_KEY", KNOWN_KEY);
+    let ask = if kind == "api" {
+        "get \"/quote/{symbol}\""
+    } else {
+        ""
+    };
+    format!(
+        r#"
+{kind} data {{
+  url: "{url}"
+  x402 {{ wallet: COMMERCE_WALLET_KEY  network: "eip155:84532"  asset: "{TOKEN}"  currency: USD }}
+  tool quote(symbol: Text, pay: Money) -> Text  reads {ask}  "A quote."
+}}
+policy {{
+  rule spending for data.quote {{
+    auto   when pay <= 0.05 USD
+    never  otherwise
+  }}
+  limit total data.quote.pay to 1.00 USD per day
+}}
+workflow main() -> Text {{
+  call quote(symbol: "ACME", pay: {most}) -> q: Text
+  return q
+}}
+"#
+    )
+}
+
+/// The journal of a program run for real, and how it ended.
+fn journal(src: &str) -> (Vec<Value>, Outcome) {
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let path =
+        std::env::temp_dir().join(format!("leash-commerce-{}-{n}.jsonl", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let p = parse(src);
+    let r = Engine::new(&p, LiveHost::new(&p.file))
+        .journal(path.to_str().unwrap())
+        .run(None, &json!({}), &json!({}), "")
+        .unwrap();
+    let events = std::fs::read_to_string(&path)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let _ = std::fs::remove_file(&path);
+    (events, r.outcome)
+}
+
+#[test]
+fn a_service_is_paid_what_it_asks_once_and_the_journal_says_so() {
+    for kind in ["api", "tools"] {
+        let (url, seen) = paid_service("10000", 0);
+        let (events, end) = journal(&paying(kind, &url, "0.02 USD"));
+        assert!(
+            matches!(&end, Outcome::Done(v) if v == "42 for ACME"),
+            "{kind}: {end:?}"
+        );
+        let paid: Vec<&Value> = events
+            .iter()
+            .filter(|e| e["kind"] == "payment.signed")
+            .collect();
+        assert_eq!(paid.len(), 1, "{kind}");
+        let d = &paid[0]["data"];
+        assert_eq!(
+            (&d["paid"], &d["most"], &d["state"]),
+            (&json!("0.01 USD"), &json!("0.02 USD"), &json!("settled"))
+        );
+        assert_eq!(
+            (&d["to"], &d["from"], &d["transaction"]),
+            (&json!(SELLER), &json!(KNOWN_ADDRESS), &json!("0xabc1"))
+        );
+        let all = json!(events).to_string();
+        assert!(!all.contains(&KNOWN_KEY[2..]) && !all.contains("\"signature\""));
+        // What it may cost is the program's, and is not sent.
+        for a in seen.lock().unwrap().iter() {
+            assert!(
+                !a.path.contains("pay") && a.json()["params"]["arguments"]["pay"].is_null(),
+                "{a:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_answer_lost_after_it_was_paid_for_is_not_paid_for_again() {
+    let (url, seen) = paid_service("10000", 1);
+    let (events, end) = journal(&paying("api", &url, "0.02 USD"));
+    assert!(
+        matches!(&end, Outcome::Failed(why) if why.contains("the payment was not taken")),
+        "{end:?}"
+    );
+    let nonces: std::collections::HashSet<String> = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|a| !a.header("payment-signature").is_empty())
+        .map(|a| {
+            unb64(a.header("payment-signature"))["payload"]["authorization"]["nonce"].to_string()
+        })
+        .collect();
+    assert_eq!(nonces.len(), 1, "one call, one payment");
+    assert!(events.iter().any(|e| e["kind"] == "payment.signed"));
+}
+
+#[test]
+fn more_than_the_call_may_cost_is_not_paid() {
+    let sent = |src: &str| {
+        let (events, end) = journal(src);
+        let why = match end {
+            Outcome::Failed(why) => why,
+            other => format!("{other:?}"),
+        };
+        (why, events.iter().any(|e| e["kind"] == "payment.signed"))
+    };
+    let (url, seen) = paid_service("30000", 0);
+    let (why, paid) = sent(&paying("api", &url, "0.02 USD"));
+    assert!(
+        why.contains("that is 0.03 USD, and this call may cost 0.02 USD at most"),
+        "{why}"
+    );
+    assert!(!paid);
+    // The policy weighs the most a call may cost, before anything is sent.
+    let before = seen.lock().unwrap().len();
+    let (why, paid) = sent(&paying("api", &url, "0.50 USD"));
+    assert!(!paid && seen.lock().unwrap().len() == before, "{why}");
+    // Another currency, a program that does not say with what it pays.
+    let (why, paid) =
+        sent(&paying("api", &url, "0.02 USD").replace("currency: USD }", "currency: EUR }"));
+    assert!(
+        why.contains("`pay` is 0.02 USD, and this service is paid in EUR") && !paid,
+        "{why}"
+    );
+    let src = paying("api", &url, "0.02 USD");
+    let bare: String = src
+        .lines()
+        .filter(|l| !l.contains("x402 {"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let (why, paid) = sent(&bare);
+    assert!(
+        why.contains("asks to be paid (30000 of 0x036CbD")
+            && why.contains("does not say with what")
+            && !paid,
+        "{why}"
+    );
+}
+
+#[test]
+fn what_pays_by_the_call_is_written_whole() {
+    let said = |x402: &str, tool: &str| {
+        let src = format!("api a {{\n  url: \"https://a.example\"\n  x402 {{ {x402} }}\n  tool t({tool}) -> Text get \"/t\" \"T.\"\n}}\nworkflow main() -> Text {{ return \"x\" }}\n");
+        Program::parse(&src).err().unwrap_or_default().join("\n")
+    };
+    let whole = format!("wallet: W_KEY network: \"eip155:8453\" asset: \"{TOKEN}\" currency: USD");
+    assert_eq!(said(&whole, "pay: Money"), "");
+    for (x402, tool, says) in [
+        (
+            whole.clone(),
+            "",
+            "none of its tools says what a call may cost",
+        ),
+        (whole.clone(), "pay: Int", "so it is a Money"),
+        (
+            whole.replace("eip155:8453", "base"),
+            "pay: Money",
+            "an EVM network by its number",
+        ),
+        (
+            whole.replace(TOKEN, "0x12"),
+            "pay: Money",
+            "the address of the token's contract",
+        ),
+        (whole.replace("USD", "USDC"), "pay: Money", "USDC"),
+        (
+            format!("{whole} decimals: 1"),
+            "pay: Money",
+            "cannot count USD",
+        ),
+        (
+            whole.replace("wallet: W_KEY", ""),
+            "pay: Money",
+            "has no `wallet: ",
+        ),
+        (
+            whole.replace("W_KEY", &format!("\"{KNOWN_KEY}\"")),
+            "pay: Money",
+            "never written in a program",
+        ),
+    ] {
+        let why = said(&x402, tool);
+        assert!(why.contains(says), "{x402}\n{why}");
+        assert!(!why.contains(KNOWN_KEY), "{why}");
+    }
 }

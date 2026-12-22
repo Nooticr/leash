@@ -42,6 +42,8 @@ bytes = "1"
 tokio-postgres-rustls = { version = "0.14", features = ["ring"] }
 rusqlite = { version = "0.44", features = ["bundled", "hooks"] }
 mysql = { version = "28", default-features = false, features = ["minimal-rust", "rustls-tls-ring"] }
+k256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
+sha3 = { version = "0.12", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

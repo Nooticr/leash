@@ -3116,6 +3116,8 @@ impl<'s> Parser<'s> {
                 e.header = Some(self.string()?);
             } else if self.is_kw("oauth") && matches!(self.peek_n(1), Tok::Sym("{")) {
                 self.oauth(&mut e)?;
+            } else if self.is_kw("x402") && matches!(self.peek_n(1), Tok::Sym("{")) {
+                self.x402(&mut e)?;
             } else if self.setting("timeout")? {
                 match self.bump() {
                     Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 1000) => {
@@ -3133,13 +3135,108 @@ impl<'s> Parser<'s> {
                 e.apis.push(t);
             } else {
                 return Err(format!(
-                    "line {line}: an api holds `url`, `key` or `oauth {{ ... }}`, `header`, `timeout` and its `tool`s"
+                    "line {line}: an api holds `url`, `key` or `oauth {{ ... }}`, `x402 {{ ... }}`, `header`, `timeout` and its `tool`s"
                 ));
             }
             self.eat_sym(",");
         }
         self.expect_sym("}")?;
         Ok(e)
+    }
+
+    /// `SHOP_KEY` or `SHOP_KEY per tenant`.
+    fn key_var(&mut self) -> PResult<KeyVar> {
+        let var = self.key_name()?;
+        let per_tenant = self.is_kw("per") && self.is_kw_at(1, "tenant");
+        if per_tenant {
+            self.bump();
+            self.bump();
+        }
+        Ok(KeyVar { var, per_tenant })
+    }
+
+    /// `x402 { wallet: WALLET_KEY  network: "eip155:8453"  asset: "0x…"
+    ///   decimals: 6  currency: USD }`: what the set is paid with by the call.
+    fn x402(&mut self, e: &mut Endpoint) -> PResult<()> {
+        let line = self.line();
+        self.bump();
+        if e.x402.is_some() {
+            return Err(format!("line {line}: `{}` has two `x402`", e.name));
+        }
+        let mut x = X402 {
+            decimals: 6,
+            line,
+            ..Default::default()
+        };
+        self.expect_sym("{")?;
+        while !self.is_sym("}") {
+            let at = self.line();
+            if self.setting("wallet")? {
+                x.wallet = self.key_var()?;
+            } else if self.setting("network")? {
+                x.network = self.string()?;
+                let chain = x.network.strip_prefix("eip155:").unwrap_or("");
+                if chain.parse::<u64>().is_err() || !chain.bytes().all(|b| b.is_ascii_digit()) {
+                    return Err(format!(
+                        "line {at}: `network` is an EVM network by its number, as in \"eip155:8453\" (Base) or \"eip155:84532\" (its test network)"
+                    ));
+                }
+            } else if self.setting("asset")? {
+                x.asset = self.string()?;
+                if crate::x402::address(&x.asset).is_none() {
+                    return Err(format!(
+                        "line {at}: `asset` is the address of the token's contract: `0x` and 40 hexadecimal digits"
+                    ));
+                }
+            } else if self.setting("decimals")? {
+                x.decimals = match self.bump() {
+                    Tok::Int(n) if (0..=36).contains(&n) => n as u32,
+                    _ => {
+                        return Err(format!(
+                            "line {at}: `decimals` is how many the token has, 0 to 36 (6 for USDC)"
+                        ))
+                    }
+                };
+            } else if self.setting("currency")? {
+                x.currency = self.ident()?;
+            } else {
+                return Err(format!(
+                    "line {at}: `x402` holds `wallet` (the variable of its key), `network`, `asset`, `currency` (what one of the token is counted as) and may hold `decimals`"
+                ));
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        for (what, missing) in [
+            ("wallet: MY_WALLET_KEY", x.wallet.var.is_empty()),
+            ("network: \"eip155:8453\"", x.network.is_empty()),
+            ("asset: \"0x...\"", x.asset.is_empty()),
+            ("currency: USD", x.currency.is_empty()),
+        ] {
+            if missing {
+                return Err(format!(
+                    "line {line}: `x402` of `{}` has no `{what}`",
+                    e.name
+                ));
+            }
+        }
+        match crate::money::decimals(&x.currency) {
+            None => {
+                return Err(format!(
+                    "line {line}: {}",
+                    crate::money::unknown(&x.currency)
+                ))
+            }
+            Some(d) if d > x.decimals => {
+                return Err(format!(
+                    "line {line}: a token of {} decimals cannot count {}, which has {d}",
+                    x.decimals, x.currency
+                ))
+            }
+            _ => {}
+        }
+        e.x402 = Some(x);
+        Ok(())
     }
 
     /// `oauth { token: "https://auth.example.com/token"  client: SHOP_CLIENT_ID
@@ -3195,13 +3292,7 @@ impl<'s> Parser<'s> {
                     self.expect_sym("]")?;
                 }
                 _ => {
-                    let var = self.key_name()?;
-                    let per_tenant = self.is_kw("per") && self.is_kw_at(1, "tenant");
-                    if per_tenant {
-                        self.bump();
-                        self.bump();
-                    }
-                    let k = KeyVar { var, per_tenant };
+                    let k = self.key_var()?;
                     match key.as_str() {
                         "client" => o.client = k,
                         "secret" => o.secret = k,
@@ -3587,6 +3678,11 @@ impl<'s> Parser<'s> {
             let key_line = self.line();
             if !handlers && self.is_kw("oauth") && matches!(self.peek_n(1), Tok::Sym("{")) {
                 self.oauth(&mut e)?;
+                self.eat_sym(",");
+                continue;
+            }
+            if !handlers && self.is_kw("x402") && matches!(self.peek_n(1), Tok::Sym("{")) {
+                self.x402(&mut e)?;
                 self.eat_sym(",");
                 continue;
             }

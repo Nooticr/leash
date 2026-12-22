@@ -213,6 +213,10 @@ pub fn classify(msg: &str, rules: &[FailRule]) -> (FailKind, Option<u16>) {
             }
         }
     }
+    // A price is no limit that passes: the same call is refused the same way.
+    if msg.contains("asks to be paid") {
+        return (FailKind::Validation, status);
+    }
     if let Some(s) = status {
         let k = match s {
             401 | 403 | 407 => Some(FailKind::Auth),

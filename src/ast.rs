@@ -3316,6 +3316,21 @@ pub struct OAuth {
     pub line: usize,
 }
 
+/// `x402 { wallet: KEY  network: "eip155:8453"  asset: "0x…"  currency: USD }`:
+/// how the engine pays a service by the call (`src/x402.rs`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct X402 {
+    pub wallet: KeyVar,
+    /// The one network and the one token it pays with.
+    pub network: String,
+    pub asset: String,
+    /// Of the token's smallest unit. 6 if unset.
+    pub decimals: u32,
+    /// The currency one of the token is counted as.
+    pub currency: String,
+    pub line: usize,
+}
+
 /// A named set of tools or handlers and where they live.
 #[derive(Debug, Clone, Default)]
 pub struct Endpoint {
@@ -3331,6 +3346,8 @@ pub struct Endpoint {
     pub key_per_tenant: bool,
     /// `oauth { ... }`: signed in to, instead of a `key`.
     pub oauth: Option<OAuth>,
+    /// `x402 { ... }`: paid by the call.
+    pub x402: Option<X402>,
     pub names: Vec<String>,
     /// How long one call may take, as written (`30s`). 60 seconds if unset.
     pub timeout: Option<String>,
@@ -3415,7 +3432,13 @@ impl Endpoint {
                 .flatten()
                 .map(|k| k.var.as_str())
         });
-        self.key.as_deref().into_iter().chain(o).collect()
+        let wallet = self.x402.iter().map(|x| x.wallet.var.as_str());
+        self.key
+            .as_deref()
+            .into_iter()
+            .chain(o)
+            .chain(wallet)
+            .collect()
     }
 
     /// The name the set's server knows a tool by: the program's own, unless

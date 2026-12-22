@@ -336,6 +336,11 @@ pub trait Host: Send {
     fn tool_keyed(&mut self, full: &str, args: &Value, _key: &str) -> Result<Value, String> {
         self.tool(full, args)
     }
+    /// What was paid for the tool call just made, if a service was paid by the
+    /// call (`src/x402.rs`): asked once after each, for the journal.
+    fn paid(&mut self) -> Option<Value> {
+        None
+    }
     /// A model's verdict for `ensure judge "..."`. None: no judge answered.
     fn judge(
         &mut self,

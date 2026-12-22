@@ -30,6 +30,15 @@ SECRET }` in a `tools` or `api` block, in place of `key:`: the engine asks for a
 token, sends it, renews it before it runs out, and shows it to no journal nor
 model. With `refresh: TOKEN per tenant` it acts for each tenant.
 
+**A program can pay by the call.** A service that answers "402 Payment
+Required" (x402) is paid when the program says with what (`x402 { wallet: KEY
+network: "eip155:8453"  asset: "0x…"  currency: USD }`) and what a call may cost
+at most (`pay: Money`), which the policy, its limits and its approvals weigh. The
+same call is never paid twice, and `payment.signed` is on the journal. Without
+the block, such an answer is now a failure of the kind `validation`, no longer
+`quota`: it is not a limit that passes. Tried against a stand-in, and the
+signature with another library; no real payment was made.
+
 A loop over Claude costs less to run. Measured on Claude Haiku 5.5 against
 2.8.0, from an empty cache, five runs of each and every one right: 15% less a
 run on the loans of `compare/race4` (0.0171 dollar before, 0.0146 now) and

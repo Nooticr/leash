@@ -14,6 +14,8 @@ pub struct LiveHost {
     tools: HashMap<String, Endpoint>,
     handlers: Vec<Endpoint>,
     specs: HashMap<String, Vec<ToolSpec>>,
+    /// What was paid for the call being made, until the engine asks (`paid`).
+    payment: std::cell::RefCell<Option<Value>>,
     /// MCP session id per tool set, once the server has been greeted.
     sessions: HashMap<String, Option<String>>,
     /// The tenant the calls are for, and its folder (`act_for`): where a set
@@ -219,6 +221,7 @@ impl LiveHost {
             e
         };
         LiveHost {
+            payment: Default::default(),
             from: json!({}),
             tools: file
                 .tools
@@ -302,6 +305,7 @@ impl LiveHost {
         tool: &ApiTool,
         args: &Value,
         key: &str,
+        purse: Option<&crate::x402::Purse>,
     ) -> Result<Value, String> {
         let base = ep.url.as_deref().unwrap_or("").trim_end_matches('/');
         let mut left = args.as_object().cloned().unwrap_or_default();
@@ -341,6 +345,7 @@ impl LiveHost {
         }
         let mut key_set = self.key_for(ep)?;
         let mut renewed = false;
+        let mut payment: Option<String> = None;
         crate::net::guard(&url, key_set.is_some())?;
         let shown = crate::net::hide(&url);
         let agent = self.agent_for(&url);
@@ -360,6 +365,9 @@ impl LiveHost {
             if !key.is_empty() {
                 req = req.set("idempotency-key", key);
             }
+            if let Some(p) = &payment {
+                req = req.set("payment-signature", p);
+            }
             let sent = if in_query {
                 req.call()
             } else {
@@ -370,6 +378,9 @@ impl LiveHost {
                 Ok(r) => {
                     if let Some(why) = crate::net::redirected(&url, &r) {
                         return Err(why);
+                    }
+                    if payment.is_some() {
+                        self.settled(settlement(&r).as_ref());
                     }
                     // A file (a picture, a PDF, a recording...) is kept under
                     // `out/files/`, and its path is the answer.
@@ -412,6 +423,25 @@ impl LiveHost {
                 {
                     renewed = true;
                     key_set = self.key_for(ep)?;
+                }
+                // The service asks to be paid for this request.
+                Err(ureq::Error::Status(402, r))
+                    if r.header("payment-required").is_some() || payment.is_some() =>
+                {
+                    let terms = r
+                        .header("payment-required")
+                        .and_then(crate::x402::from_header);
+                    if payment.is_some() {
+                        let answer = settlement(&r);
+                        self.settled(answer.as_ref());
+                        return Err(format!(
+                            "HTTP 402 from {method} {shown}: {}",
+                            crate::x402::refusal(answer.as_ref(), terms.as_ref())
+                        ));
+                    }
+                    let terms = terms.unwrap_or(Value::Null);
+                    let signed = self.pay(ep, purse, &terms, key)?;
+                    payment = Some(crate::x402::to_header(&signed));
                 }
                 // A tool that may give nothing (`-> Company?`): "there is no
                 // such thing" is its answer, not a failure of the run.
@@ -512,7 +542,7 @@ impl LiveHost {
                     body["model"] = json!(m);
                 }
             }
-            self.request(&ep, &call, &body, "")?
+            self.request(&ep, &call, &body, "", None)?
         };
         crate::house::verdict(&answer).map(Value::String)
     }
@@ -543,7 +573,7 @@ impl LiveHost {
         let (ep, tool, body, protocol) = crate::web::search_request(&self.file, &query)?;
         let url = ep.url.clone().unwrap_or_default();
         let _pin = crate::web::search_place(&self.file, &url, true)?;
-        let answer = self.request(&ep, &tool, &body, "")?;
+        let answer = self.request(&ep, &tool, &body, "", None)?;
         crate::web::search_results(&protocol, &query, &answer).map(Value::String)
     }
 
@@ -2163,6 +2193,7 @@ impl LiveHost {
         remote: &str,
         args: &Value,
         key: &str,
+        purse: Option<&crate::x402::Purse>,
     ) -> Result<Value, String> {
         // Where MCP carries what is about the call and not part of it: the
         // run and step that made it, so that a server which charges or
@@ -2172,7 +2203,22 @@ impl LiveHost {
         if !key.is_empty() {
             params["_meta"]["idempotencyKey"] = json!(key);
         }
-        let r = self.rpc(set, "tools/call", params)?;
+        let mut r = self.rpc(set, "tools/call", params.clone())?;
+        // The server asks to be paid for this call: it is made again, paid.
+        if let Some(terms) = crate::x402::from_result(&r) {
+            let ep = self.tools.get(set).cloned().unwrap_or_default();
+            params["_meta"]["x402/payment"] = self.pay(&ep, purse, &terms, key)?;
+            r = self.rpc(set, "tools/call", params)?;
+            let answer = Some(&r["_meta"]["x402/payment-response"]).filter(|a| a.is_object());
+            self.settled(answer);
+            let again = crate::x402::from_result(&r);
+            if again.is_some() {
+                return Err(format!(
+                    "HTTP 402 from {set}: {}",
+                    crate::x402::refusal(answer, again.as_ref())
+                ));
+            }
+        }
         let text: Vec<&str> = r["content"]
             .as_array()
             .into_iter()
@@ -2224,7 +2270,7 @@ impl LiveHost {
                 .unwrap_or(Value::Null);
             let agreed = crate::money::Money::read(&total)?;
             let asked = crate::ucp::stamped(&json!({"id": args["id"]}), profile, "");
-            let now = self.mcp(set, name, crate::ucp::GET, &asked, "")?;
+            let now = self.mcp(set, name, crate::ucp::GET, &asked, "", None)?;
             if let Some(why) = crate::ucp::refused(&now) {
                 return Err(why);
             }
@@ -2233,7 +2279,7 @@ impl LiveHost {
             }
         }
         let sent = crate::ucp::stamped(&args, profile, key);
-        let answer = self.mcp(set, name, remote, &sent, key)?;
+        let answer = self.mcp(set, name, remote, &sent, key, None)?;
         match crate::ucp::refused(&answer) {
             Some(why) => Err(why),
             None => Ok(answer),
@@ -2341,6 +2387,67 @@ impl LiveHost {
         match ep.key.as_deref().filter(|v| !v.is_empty()) {
             Some(var) => self.own_key(ep, var, ep.key_per_tenant),
             None => Ok(None),
+        }
+    }
+
+    /// What a call may pay with, when its set is paid by the call and the tool
+    /// says what it may cost: that input is taken out of what is sent.
+    fn purse(&self, ep: &Endpoint, args: &mut Value) -> Result<Option<crate::x402::Purse>, String> {
+        let Some(x) = &ep.x402 else {
+            return Ok(None);
+        };
+        let Some(pay) = args
+            .as_object_mut()
+            .and_then(|m| m.shift_remove(crate::x402::PAY))
+        else {
+            return Ok(None);
+        };
+        let wallet = self
+            .own_key(ep, &x.wallet.var, x.wallet.per_tenant)?
+            .ok_or_else(|| format!("`{}` pays with {}, which is not set", ep.name, x.wallet.var))?;
+        let purse = crate::x402::Purse {
+            network: x.network.clone(),
+            asset: x.asset.clone(),
+            decimals: x.decimals,
+            currency: x.currency.clone(),
+            wallet,
+            most: crate::money::Money::read(&pay)?,
+        };
+        purse.ready()?;
+        Ok(Some(purse))
+    }
+
+    /// Signs what a service asks for a call, and notes it for the journal.
+    fn pay(
+        &self,
+        ep: &Endpoint,
+        purse: Option<&crate::x402::Purse>,
+        terms: &Value,
+        key: &str,
+    ) -> Result<Value, String> {
+        let Some(purse) = purse else {
+            return Err(format!(
+                "{}: {}",
+                crate::x402::asks(terms),
+                if ep.x402.is_some() {
+                    "this tool does not say what a call may cost (`pay: Money`)"
+                } else {
+                    "the program does not say with what (`x402 { ... }`)"
+                }
+            ));
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let signed = purse.sign(terms, key, now)?;
+        *self.payment.borrow_mut() = Some(signed.record);
+        Ok(signed.payload)
+    }
+
+    /// What the service said became of the payment of this call.
+    fn settled(&self, answer: Option<&Value>) {
+        if let Some(record) = self.payment.borrow_mut().as_mut() {
+            crate::x402::settled(record, answer);
         }
     }
 
@@ -2773,7 +2880,9 @@ impl Host for LiveHost {
                 .iter()
                 .find(|t| t.name == name)
                 .ok_or_else(|| format!("api `{set}` has no tool `{name}`"))?;
-            return self.request(ep, tool, args, key);
+            let mut args = args.clone();
+            let purse = self.purse(ep, &mut args)?;
+            return self.request(ep, tool, &args, key, purse.as_ref());
         }
         // The server's own name for the tool, which may not be the program's.
         let remote = self
@@ -2784,7 +2893,16 @@ impl Host for LiveHost {
         if let Some(profile) = self.tools.get(set).and_then(|e| e.ucp.clone()) {
             return self.shop(set, name, &remote, &profile, args, key);
         }
-        self.mcp(set, name, &remote, args, key)
+        let mut args = args.clone();
+        let purse = match self.tools.get(set) {
+            Some(ep) => self.purse(ep, &mut args)?,
+            None => None,
+        };
+        self.mcp(set, name, &remote, &args, key, purse.as_ref())
+    }
+
+    fn paid(&mut self) -> Option<Value> {
+        self.payment.borrow_mut().take()
     }
 
     fn judge(
@@ -3004,6 +3122,12 @@ impl Host for LiveHost {
         self.post_within(url, &headers, &body, Some(call_limit(ep)))
             .map(|_| ())
     }
+}
+
+/// What a paid answer says of its payment.
+fn settlement(r: &ureq::Response) -> Option<Value> {
+    r.header("payment-response")
+        .and_then(crate::x402::from_header)
 }
 
 /// Whether a Claude model sets its thinking by a token budget: the ones
