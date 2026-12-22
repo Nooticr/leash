@@ -3353,11 +3353,15 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
             // a loop asks one question again, and an answer late for its asking must never
             // answer the next one.
             if let Some(n) = b["n"].as_u64() {
-                if let Some((code, body)) = asking_mismatch(&path, ask, n, answer, &b["value"]) {
+                if let Some((code, body)) =
+                    asking_mismatch(&path, ask, n, answer, &b["value"], &b["edits"])
+                {
                     return respond(&stream, code, &body);
                 }
             }
-            let done = if b["always"] == true {
+            let done = if b["always"] == true && !b["edits"].is_null() {
+                Err("`edits` changes this one call, and `always` speaks of calls like it: give one or the other".into())
+            } else if b["always"] == true {
                 let board =
                     crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
                 crate::autonomy::answer_always(
@@ -3370,6 +3374,17 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                     role,
                 )
                 .map(|_| ())
+            } else if !b["edits"].is_null() {
+                // The call let through with some of its inputs changed.
+                crate::answer_edited(
+                    &server.program,
+                    &path,
+                    ask,
+                    answer,
+                    &b["edits"],
+                    role,
+                    b["who"].as_str(),
+                )
             } else {
                 crate::answer_as(&path, ask, answer, value, role, b["who"].as_str())
             };
@@ -3382,10 +3397,10 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                 // it is recorded already, and that is what is said. Another
                 // answer to a question already answered is a conflict.
                 Err(m) => match answered_before(&path, ask) {
-                    Some((a, v)) if a == answer && v == b["value"] => {
+                    Some((a, v, e)) if a == answer && v == b["value"] && e == b["edits"] => {
                         respond(&stream, 200, &json!({"recorded": true, "again": true}))
                     }
-                    Some((a, _)) => respond(
+                    Some((a, ..)) => respond(
                         &stream,
                         409,
                         &json!({"error": format!("question `{ask}` was already answered `{a}`")}),
@@ -3490,6 +3505,7 @@ fn asking_mismatch(
     n: u64,
     answer: &str,
     value: &Value,
+    edits: &Value,
 ) -> Option<(u16, Value)> {
     let open = crate::pending(journal)
         .ok()?
@@ -3511,7 +3527,11 @@ fn asking_mismatch(
         .filter(|e| e["kind"] == "ask.answered" && e["data"]["id"] == ask)
         .nth(n as usize);
     Some(match given {
-        Some(e) if e["data"]["answer"] == answer && e["data"]["value"] == *value => {
+        Some(e)
+            if e["data"]["answer"] == answer
+                && e["data"]["value"] == *value
+                && e["data"]["edits"] == *edits =>
+        {
             (200, json!({"recorded": true, "again": true}))
         }
         Some(e) => (
@@ -3526,8 +3546,8 @@ fn asking_mismatch(
 }
 
 /// The last answer recorded to a question no longer open: what was answered,
-/// and its value.
-fn answered_before(journal: &str, ask: &str) -> Option<(String, Value)> {
+/// its value, and the inputs it changed.
+fn answered_before(journal: &str, ask: &str) -> Option<(String, Value, Value)> {
     if ask.is_empty() {
         return None;
     }
@@ -3544,6 +3564,7 @@ fn answered_before(journal: &str, ask: &str) -> Option<(String, Value)> {
             (
                 e["data"]["answer"].as_str().unwrap_or("").to_string(),
                 e["data"]["value"].clone(),
+                e["data"]["edits"].clone(),
             )
         })
 }
@@ -5250,7 +5271,8 @@ fn exposed(
                         b["ask"].as_str().unwrap_or(""),
                         b["answer"].as_str().unwrap_or(""),
                     );
-                    if let Some((code, body)) = asking_mismatch(&path, ask, n, answer, &b["value"])
+                    if let Some((code, body)) =
+                        asking_mismatch(&path, ask, n, answer, &b["value"], &b["edits"])
                     {
                         return respond_with(stream, code, &body, &headers);
                     }
@@ -5261,13 +5283,17 @@ fn exposed(
                         let ask = b["ask"].as_str().unwrap_or("");
                         let answer = b["answer"].as_str().unwrap_or("");
                         match answered_before(&path, ask) {
-                            Some((a, v)) if a == answer && v == b["value"] => respond_with(
-                                stream,
-                                200,
-                                &json!({"recorded": true, "again": true}),
-                                &headers,
-                            ),
-                            Some((a, _)) => respond_with(
+                            Some((a, v, e))
+                                if a == answer && v == b["value"] && e == b["edits"] =>
+                            {
+                                respond_with(
+                                    stream,
+                                    200,
+                                    &json!({"recorded": true, "again": true}),
+                                    &headers,
+                                )
+                            }
+                            Some((a, ..)) => respond_with(
                                 stream,
                                 409,
                                 &json!({"error": format!("question `{ask}` was already answered `{a}`")}),
@@ -5330,7 +5356,19 @@ fn answer_exposed(
         return Err("an answer is {\"ask\": ..., \"answer\": ..., \"value\": ...}".into());
     };
     let value = (!b["value"].is_null()).then(|| b["value"].clone());
-    crate::answer(path, ask, answer, value, &e.role)?;
+    if b["edits"].is_null() {
+        crate::answer(path, ask, answer, value, &e.role)?;
+    } else {
+        crate::answer_edited(
+            &server.program,
+            path,
+            ask,
+            answer,
+            &b["edits"],
+            &e.role,
+            None,
+        )?;
+    }
     spawn_run(server, id.to_string(), None);
     Ok(())
 }
@@ -5416,7 +5454,7 @@ fn caller_events(
 ///   -> {"type": "auth", "token": "..."}           where the endpoint has a key
 ///   -> {"type": "start", "inputs": {...}, "key"?}  <- {"type": "started", "run"}
 ///   -> {"type": "watch", "run", "after"?}
-///   -> {"type": "answer", "run", "ask", "answer", "value"?}
+///   -> {"type": "answer", "run", "ask", "answer", "value"?, "edits"?}
 ///   -> {"type": "cancel", "run", "reason"?}        <- {"type": "cancelling", "run"}
 ///   -> {"type": "ping"}                            <- {"type": "pong"}
 ///   <- {"type": "said" | "step" | "ask" | "waiting" | "answered" | "done"
@@ -5585,7 +5623,7 @@ fn socket(
                                 m["ask"].as_str().unwrap_or(""),
                                 m["answer"].as_str().unwrap_or(""),
                             );
-                            asking_mismatch(&path, ask, n, answer, &m["value"])
+                            asking_mismatch(&path, ask, n, answer, &m["value"], &m["edits"])
                         }) {
                             // The same answer again to its asking: already recorded.
                             Some((200, _)) => Ok(()),

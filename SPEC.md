@@ -5992,7 +5992,8 @@ policy {
   a call by, and hold whenever the call is asked, whatever the setting. A
   program can so replace its `approve` lines by one rule and lose none of
   their behaviour. `, queued` hands the call to a run of its own instead of
-  waiting for the answer (*A question that does not hold the run*, below).
+  waiting for the answer, and `, queued as asked` keeps whoever approves it
+  from changing its inputs (*A question that does not hold the run*, below).
   A `call` step is refused a tool an arm may skip or queue, as with
   `approve`; `not starter` and `quorum` stay `approve`'s.
 - *Scopes.* A setting speaks of every call of the rule, or of one scope: a
@@ -6103,6 +6104,33 @@ policy {
   journal. A call with other inputs is a question of its own, and so is
   the same call after 7 days. A call nobody answered in time (`skipped`) is
   not a refusal: the next run's call is asked again.
+- *A yes may change the call: `edits`.* Whoever approves a queued call may
+  change its inputs first: `leash answer RUN ask-id approve --edits
+  '{"body": "..."}'`, or `"edits": {"body": "..."}` beside `"answer":
+  "approve"` on the server's answers route. Each input named takes the value
+  given (`null` drops an optional one); the others stay as they were asked.
+  The call is then made once, by the run it was handed to, under the key it
+  was asked with. It is held again to all a call is held to, as if it had
+  been asked so: the tool's contract with its `require`s, the policy's
+  `deny` and `egress` lines, its limits (the call as edited is counted
+  beside the one that was asked), and its rules: a call that, as edited, a
+  rule never allows, or gives to another role to approve, is not made. What
+  can be told where the answer is given is told there, and nothing is
+  recorded, so the question stays open; what only the run can tell ends it
+  `failed`, with nothing sent. The answer keeps the edits (`ask.answered`),
+  and `approval.edited` says what was asked, what is made, which inputs
+  changed and who changed them; a run stopped between the answer and the
+  call makes the edited one when it goes on. `leash audit` prints them
+  after who approved the call (`approved by ana (owner), who changed body
+  (was: Hello)`), and `leash status` on the run that queued it. A question
+  that takes edits says so in its `context` (`"edits": true`). One does not
+  when more than one person must say yes to the call (a `quorum`, or a line
+  and a rule that ask different roles): each would have approved another
+  call. Nor does one whose line or arm says `queued as asked`: there the
+  call is approved with the inputs it was asked with, or not at all. An
+  answer whose edits are not taken is refused, never recorded without them.
+  A question that holds its run (`approve` without `queued`) takes none:
+  there the agent makes the call it asked for.
 - *What names a waiting call: `pending`.* `pending: [draft by thread]` in a
   set of tools says that two calls of `draft` with the same `thread` are one
   while the first waits for its approval: two drafts of a reply to one thread
@@ -6116,7 +6144,9 @@ policy {
   `tool`, `inputs`, `decision` (`made`, `refused`, `skipped`, `failed`),
   `result` (what the tool answered, or why not), `run` (the run that queued
   it), `id` (the run that asked), `agent` (the agent that asked for the
-  call, `""` for none) and `task` (the task it was in); each is given as a
+  call, `""` for none), `task` (the task it was in), `edited` (the names of
+  the inputs whoever approved it changed, `[]` for none; below) and `asked`
+  (the inputs as they were asked); each is given as a
   value of the field's type, or as text (`inputs` as JSON text in a
   `Text`). `agent` says whose proposal a person refused when one tool is
   offered to several agents. A refused post is
@@ -6135,7 +6165,8 @@ policy {
 - *In a test.* The run a queued call is handed to is played beside the
   test's run, with the same tools, board and clock. `answer queued
   mail.send with approve` (or `reject`; the tool's full or short name)
-  answers its question, `later 3d` lets it time out, and `expect event` and
+  answers its question (`with approve edits (body: "Hi")` changes the call
+  as its approver would), `later 3d` lets it time out, and `expect event` and
   `expect emitted` read its journal with the run's: `expect event
   approval.queued`, `expect event approval.decided`, `expect emitted
   approval_decided`, `expect begun` the workflow that listens.
@@ -7827,6 +7858,7 @@ test "a note that is too long goes up to the owner" {
   answer ok with approve
   answer ok with approve as finance who dana        // a named person of a role (§8, *Separation of duties*)
   answer queued mail.send with approve              // a queued call's question (§8, *A question that does not hold the run*)
+  answer queued mail.send with approve edits (body: "Hi")   // ... let through with an input changed
   clock "2026-03-02T10:00:00Z"                      // the run's clock stands here when it begins
   later 49h                                         // time goes by, if nobody answers
   cancel as owner "wrong customer"                  // the run is told to stop, where it waits

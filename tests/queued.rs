@@ -825,3 +825,268 @@ fn a_call_nobody_answered_is_asked_again() {
     at.parent_ahead(&p, &desk, &at.path("r2"), &begun, 2 * 86_400_000);
     assert_eq!(children(&begun).len(), 2);
 }
+
+/// The policy of the tests of an approver's edits: a limit on what the
+/// inputs add up to, a rule that keeps some calls for another role or for
+/// nobody, and data the tool may not be given.
+const EDITED: &str = r#"
+policy {
+  rule actions for every action {
+    never when to == "blocked@example.com"
+    ask admin when to == "press@example.com", queued
+    ask owner otherwise, else admin after 4h, timeout 3d, queued
+  }
+  deny cards to tool mail.send
+}
+"#;
+
+fn answer_with(p: &Program, j: &str, edits: Value) -> Result<(), String> {
+    let open = leash::pending(j).unwrap();
+    assert_eq!(open.len(), 1, "one question: {open:?}");
+    let id = open[0]["data"]["id"].as_str().unwrap();
+    leash::answer_edited(p, j, id, "approve", &edits, "owner", Some("ana"))
+}
+
+/// A parent's call queued, and the run it was handed to asked: ready for
+/// an answer.
+fn asked(at: &Place, p: &Program, desk: &Desk, begun: &Begun) -> (Spawn, String) {
+    at.parent(p, desk, &at.path("parent"), begun);
+    let req = begun.lock().unwrap()[0].clone();
+    assert!(matches!(
+        at.child(p, desk, &req, 0, begun),
+        Outcome::Waiting
+    ));
+    let cj = at.path(&req.id);
+    (req, cj)
+}
+
+#[test]
+fn a_call_approved_with_edits_is_made_once_as_edited_and_on_record() {
+    let with_edits = program(EDITED, "").replace(
+        "agent: Text, task: Text }",
+        "agent: Text, task: Text, edited: List<Text>, asked: Text }",
+    );
+    let p = accepted(&with_edits);
+    let at = place("edits");
+    let desk = Desk {
+        calls: vec![send("ann@example.com")],
+        ..Default::default()
+    };
+    let begun: Begun = Arc::default();
+    let (req, cj) = asked(&at, &p, &desk, &begun);
+    // The question says that it takes them.
+    assert_eq!(
+        of_kind(&cj, "ask.waiting")[0]["context"]["edits"],
+        json!(true)
+    );
+    answer_with(&p, &cj, json!({"body": "Hello Ann"})).unwrap();
+    // Decided, and not yet made: whoever plays the run next, from the
+    // journal alone, makes the call as it was changed.
+    match at.child(&p, &desk, &req, 0, &begun) {
+        Outcome::Done(v) => {
+            assert_eq!(v["decision"], "made");
+            assert_eq!(v["edited"], json!(["body"]));
+            assert_eq!(v["args"]["body"], "Hello Ann");
+        }
+        other => panic!("{other:?}"),
+    }
+    at.child(&p, &desk, &req, 0, &begun);
+    let now = json!({"to": "ann@example.com", "body": "Hello Ann"});
+    let was = json!({"to": "ann@example.com", "body": "Hello"});
+    assert_eq!(
+        *desk.sent.lock().unwrap(),
+        vec![json!({"tool": "mail.send", "args": now})]
+    );
+    let e = of_kind(&cj, "approval.edited");
+    assert_eq!(e.len(), 1);
+    assert_eq!((&e[0]["asked"], &e[0]["args"]), (&was, &now));
+    assert_eq!(
+        (&e[0]["by"], &e[0]["who"]),
+        (&json!("owner"), &json!("ana"))
+    );
+    // The program hears what was changed, and from what.
+    let all = begun.lock().unwrap().clone();
+    let d = &all
+        .iter()
+        .find(|r| r.workflow == "follow_up")
+        .unwrap()
+        .inputs["d"];
+    assert_eq!(d["edited"], json!(["body"]));
+    assert_eq!(d["asked"], r#"{"body":"Hello","to":"ann@example.com"}"#);
+    assert_eq!(
+        d["inputs"],
+        r#"{"body":"Hello Ann","to":"ann@example.com"}"#
+    );
+    // The audit names who approved it, what they changed, and what it was.
+    let done = p.actions(&cj).unwrap();
+    assert_eq!(done.len(), 1);
+    assert_eq!(
+        done[0].asked,
+        Some(("approve".into(), "ana (owner)".into()))
+    );
+    assert_eq!(
+        (done[0].edited.clone(), &done[0].was),
+        (vec!["body".to_string()], &was)
+    );
+    let said = leash::audit::actions_said(&done).join("\n");
+    assert!(
+        said.contains("approved by ana (owner), who changed body (was: Hello)"),
+        "{said}"
+    );
+    let parent = leash::status(&at.path("parent")).unwrap();
+    assert_eq!(parent["queued"][0]["edited"]["changed"], json!(["body"]));
+}
+
+#[test]
+fn edits_are_held_to_the_contract_the_data_policy_and_the_rules() {
+    let p = accepted(&program(EDITED, ""));
+    let at = place("edits-held");
+    let desk = Desk {
+        calls: vec![send("ann@example.com")],
+        ..Default::default()
+    };
+    let begun: Begun = Arc::default();
+    let (req, cj) = asked(&at, &p, &desk, &begun);
+    // Each is refused where it is given, with why, and nothing is recorded:
+    // the question stays open.
+    for (edits, why) in [
+        (json!("Hello"), "`edits` is an object"),
+        (json!({"cc": "x@example.com"}), "it takes no `cc`"),
+        (json!({"body": 4}), "`body`"),
+        (json!({"body": null}), "`body` is missing"),
+        (
+            json!({"body": "card 4111 1111 1111 1111"}),
+            "the data policy",
+        ),
+        (json!({"to": "blocked@example.com"}), "does not allow"),
+        (json!({"to": "press@example.com"}), "admin's to approve"),
+    ] {
+        let m = answer_with(&p, &cj, edits.clone()).unwrap_err();
+        assert!(m.contains(why), "{edits}: {m}");
+    }
+    assert!(of_kind(&cj, "ask.answered").is_empty());
+    // Edits go with a yes alone.
+    let id = leash::pending(&cj).unwrap()[0]["data"]["id"].clone();
+    let m = leash::answer_edited(
+        &p,
+        &cj,
+        id.as_str().unwrap(),
+        "reject",
+        &json!({"body": "No"}),
+        "owner",
+        None,
+    )
+    .unwrap_err();
+    assert!(m.contains("goes with `approve`"), "{m}");
+    // A rule tightened between the yes and the call: held again as it is
+    // made, by the settings that stand then.
+    answer_with(&p, &cj, json!({"to": "bob@example.com"})).unwrap();
+    leash::autonomy::record(
+        &at.board(),
+        &leash::autonomy::Change {
+            rule: "actions".into(),
+            level: Some(leash::ast::Level::Never),
+            by: "owner".into(),
+            ..Default::default()
+        },
+        1,
+    )
+    .unwrap();
+    match at.child(&p, &desk, &req, 0, &begun) {
+        Outcome::Failed(m) => assert!(m.contains("does not allow this call"), "{m}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(desk.sent.lock().unwrap().is_empty(), "nothing was sent");
+}
+
+#[test]
+fn an_edited_call_is_counted_by_the_limits_as_it_is_made() {
+    let src = program(
+        "policy {\n  approve tool_call mail.send by owner queued\n  limit tool_call mail.send to 1 per day per recipient(to)\n  approve tool_call mail.reply by owner queued\n}\n",
+        "",
+    );
+    let p = accepted(&src);
+    let at = place("edits-limits");
+    let begun: Begun = Arc::default();
+    let desk = Desk {
+        calls: vec![send("ann@example.com"), send("bob@example.com")],
+        ..Default::default()
+    };
+    at.parent(&p, &desk, &at.path("parent"), &begun);
+    let reqs = begun.lock().unwrap().clone();
+    for r in &reqs {
+        at.child(&p, &desk, r, 0, &begun);
+    }
+    // Ann has had her one message of the day counted: Bob's may not become
+    // a second one of hers by an edit.
+    answer_with(&p, &at.path(&reqs[1].id), json!({"to": "ann@example.com"})).unwrap();
+    match at.child(&p, &desk, &reqs[1], 0, &begun) {
+        Outcome::Failed(m) => assert!(m.contains("not made") && m.contains("per day"), "{m}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(desk.sent.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_policy_or_a_second_approver_holds_the_call_to_what_was_asked() {
+    for policy in [
+        "policy {\n  approve tool_call mail.send by owner queued as asked\n  approve tool_call mail.reply by owner queued\n}\n",
+        "policy {\n  rule actions for every action { ask owner otherwise, timeout 3d, queued as asked }\n}\n",
+        "policy {\n  approve tool_call mail.send quorum 2 of [owner, admin] queued\n  approve tool_call mail.reply by owner queued\n}\n",
+    ] {
+        let p = accepted(&program(policy, ""));
+        let at = place("as-asked");
+        let desk = Desk {
+            calls: vec![send("ann@example.com")],
+            ..Default::default()
+        };
+        let begun: Begun = Arc::default();
+        let (_, cj) = asked(&at, &p, &desk, &begun);
+        assert!(of_kind(&cj, "ask.waiting")[0]["context"]["edits"].is_null());
+        let m = answer_with(&p, &cj, json!({"body": "Hi"})).unwrap_err();
+        assert!(m.contains("takes no edits"), "{policy}: {m}");
+        assert!(of_kind(&cj, "ask.answered").is_empty());
+    }
+    refused(
+        &program(
+            "policy {\n  approve tool_call mail.send by owner queued as owner\n}\n",
+            "",
+        ),
+        "`as` is followed by `asked`",
+    );
+}
+
+#[test]
+fn a_test_approves_a_queued_call_with_edits() {
+    let one = |answer: &str| {
+        format!(
+            "test \"edited\" {{\n  run daily() as owner\n  tool next returns Mail {{ id: \"m-1\", body: \"Where is it?\" }}\n  tool send when body == \"Tomorrow\" returns \"sent as edited\"\n  task answer calls send(to: \"ann@example.com\", body: \"Soon\") returns \"done\"\n  {answer}\n  expect done\n  expect event approval.edited\n}}\n"
+        )
+    };
+    let p = accepted(&program(
+        QUEUED_RULE,
+        &one("answer queued send with approve edits (body: \"Tomorrow\")"),
+    ));
+    let r = p.test();
+    assert!(r[0].failures.is_empty(), "{:?}", r[0].failures);
+    // Without the edit the event is not there: the line is what does it.
+    let p = accepted(&program(
+        QUEUED_RULE,
+        &one("answer queued send with approve"),
+    ));
+    assert!(!p.test()[0].failures.is_empty());
+    refused(
+        &program(
+            QUEUED_RULE,
+            &one("answer queued send with approve edits (cc: \"x\")"),
+        ),
+        "`mail.send` takes no `cc`",
+    );
+    refused(
+        &program(
+            QUEUED_RULE,
+            &one("answer queued send with reject edits (body: \"x\")"),
+        ),
+        "`edits` goes with `approve`",
+    );
+}

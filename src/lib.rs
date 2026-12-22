@@ -2593,6 +2593,38 @@ pub fn answer_as(
     out
 }
 
+/// Approves a queued call with some of its inputs changed (`edits`: each
+/// input changed with its value, `null` to drop an optional one). The edits
+/// are held here to the tool's contract and to the policy, so whoever gave
+/// them is told what is wrong with them; the run holds the call to all of it
+/// again before it makes it. `program`: the run's, or a later version of it
+/// (its own is read from beside the journal).
+pub fn answer_edited(
+    program: &Program,
+    journal: &str,
+    id: &str,
+    answer: &str,
+    edits: &Value,
+    role: &str,
+    who: Option<&str>,
+) -> Result<(), String> {
+    let on = versions::on(program, journal)?;
+    let file = &on.as_ref().unwrap_or(program).file;
+    // The settings the rules were given, kept beside the runs.
+    let beside = std::path::Path::new(journal)
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."));
+    let stored = autonomy::stored(&board::FileBoard(beside.join("board.json")));
+    let _turn = journal::take_turn(journal)?;
+    let mut j = Journal::existing_for_writing(journal)?;
+    if j.events.is_empty() {
+        return Err(format!("{journal}: no run in this journal"));
+    }
+    runtime::queued::check_edits(file, &j, id, edits, role, &stored)?;
+    j.record_answer_edited(id, answer, None, Some(edits), role, who)
+}
+
 /// Where the word to stop a run is left: beside its journal.
 fn stop_path(journal: &str) -> String {
     format!("{journal}.stop")
@@ -3073,8 +3105,19 @@ pub fn queued_of(journal: &str, events: &[Value]) -> Vec<Value> {
         if out.iter().any(|q| q["child"] == child) {
             continue;
         }
+        // What its approver changed before letting it through, by input.
+        let mut edited = Value::Null;
         let state = match Journal::existing(&dir.join(format!("{child}.jsonl")).to_string_lossy()) {
             Ok(cj) => {
+                edited = cj
+                    .events
+                    .iter()
+                    .find(|e| e["kind"] == "approval.edited" && e["data"]["ok"] == true)
+                    .map(|e| {
+                        json!({"by": e["data"]["by"], "who": e["data"]["who"],
+                        "changed": e["data"]["changed"], "args": e["data"]["args"]})
+                    })
+                    .unwrap_or(Value::Null);
                 let decided = cj
                     .events
                     .iter()
@@ -3090,10 +3133,12 @@ pub fn queued_of(journal: &str, events: &[Value]) -> Vec<Value> {
             }
             Err(_) => "unknown".to_string(),
         };
-        out.push(
-            json!({"child": child, "tool": d["tool"], "args": d["args"], "roles": d["roles"],
-            "task": d["task"], "collapsed": d["collapsed"] == true, "state": state}),
-        );
+        let mut q = json!({"child": child, "tool": d["tool"], "args": d["args"], "roles": d["roles"],
+            "task": d["task"], "collapsed": d["collapsed"] == true, "state": state});
+        if !edited.is_null() {
+            q["edited"] = edited;
+        }
+        out.push(q);
     }
     out
 }

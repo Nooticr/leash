@@ -1623,6 +1623,8 @@ pub struct Duty {
     /// `queued`: the call is not awaited. It is handed to a run of its own
     /// that asks the person and makes the call on a yes; this run goes on.
     pub queued: bool,
+    /// `queued as asked`: whoever approves the call may not change its inputs.
+    pub as_asked: bool,
     pub line: usize,
 }
 
@@ -1784,6 +1786,8 @@ pub struct RuleArm {
     /// `queued`: the question is not awaited; a run of its own asks it and
     /// makes the call on a yes.
     pub queued: bool,
+    /// `queued as asked`: whoever approves the call may not change its inputs.
+    pub as_asked: bool,
     pub line: usize,
 }
 
@@ -3468,7 +3472,9 @@ pub enum TestStep {
     Answer(String, String, Option<Expr>),
     /// `answer queued mail.send with approve`: the question of the run a
     /// queued call to that tool (its full or short name) was handed to.
-    AnswerQueued(String, String, usize),
+    /// `with approve edits (body: "...")`: let through with these inputs
+    /// changed.
+    AnswerQueued(String, String, Vec<(String, Expr)>, usize),
     /// `tenant acme`, or `tenant acme = Shop { name: "Acme" }`: the client
     /// business the run is for, with its profile from `tenants/acme.json` or
     /// as written here.

@@ -1371,6 +1371,7 @@ impl<'s> Parser<'s> {
                     timeout: None,
                     skip: None,
                     queued: false,
+                    as_asked: false,
                     line: l,
                 };
                 // `, else admin after 4h, timeout 20h skip "why"`: as on an
@@ -1419,6 +1420,7 @@ impl<'s> Parser<'s> {
                         // its own asks it and makes the call on a yes.
                         self.bump();
                         arm.queued = true;
+                        arm.as_asked = self.as_asked(l)?;
                     } else {
                         let _ = comma;
                         break;
@@ -3893,7 +3895,19 @@ impl<'s> Parser<'s> {
                             "line {l}: a queued call is answered `approve` or `reject`"
                         ));
                     }
-                    t.steps.push(TestStep::AnswerQueued(tool, choice, l));
+                    // `with approve edits (body: "...")`: let through with
+                    // these inputs changed.
+                    let edits = if self.eat_kw("edits") {
+                        if choice != "approve" {
+                            return Err(format!(
+                                "line {l}: `edits` goes with `approve`: a call refused is not made, so there is nothing to change in it"
+                            ));
+                        }
+                        self.named_args()?
+                    } else {
+                        vec![]
+                    };
+                    t.steps.push(TestStep::AnswerQueued(tool, choice, edits, l));
                     continue;
                 }
                 self.expect_kw("with")?;
@@ -6902,7 +6916,7 @@ impl<'s> Parser<'s> {
             role = Some(self.ident()?);
         }
         let (mut not_starter, mut quorum, mut limit) = (false, None, None);
-        let (mut backup, mut skip, mut queued) = (None, None, false);
+        let (mut backup, mut skip, mut queued, mut as_asked) = (None, None, false, false);
         loop {
             let comma = self.eat_sym(",");
             if self.is_kw("else") && backup.is_none() {
@@ -6976,6 +6990,7 @@ impl<'s> Parser<'s> {
                 // the person; this run goes on.
                 self.bump();
                 queued = true;
+                as_asked = self.as_asked(line)?;
             } else {
                 let _ = comma;
                 break;
@@ -7004,10 +7019,25 @@ impl<'s> Parser<'s> {
                 backup,
                 skip,
                 queued,
+                as_asked,
                 line,
             })));
         }
         Ok(out)
+    }
+
+    /// `as asked`, right after `queued`: the call is approved with the inputs
+    /// it was asked with, or not at all.
+    fn as_asked(&mut self, line: usize) -> PResult<bool> {
+        if !self.eat_kw("as") {
+            return Ok(false);
+        }
+        if !self.eat_kw("asked") {
+            return Err(format!(
+                "line {line}: `queued as asked` says that whoever approves the call may not change its inputs: `as` is followed by `asked`"
+            ));
+        }
+        Ok(true)
     }
 
     /// The kinds of data a line of the data policy names: `emails, cards`,

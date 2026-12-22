@@ -586,6 +586,9 @@ pub struct Answer {
     pub answer: String,
     /// What goes with it (`provide`, a field to fill).
     pub value: Option<Value>,
+    /// With `approve`, where the question takes them (its `context.edits`):
+    /// the inputs of the call changed before it is let through.
+    pub edits: Option<Value>,
     /// The role answering; `None`: the client's.
     pub role: Option<String>,
     /// The person answering, by name.
@@ -618,6 +621,12 @@ impl Answer {
 
     pub fn value(mut self, value: impl Serialize) -> Self {
         self.value = serde_json::to_value(value).ok();
+        self
+    }
+
+    /// The call let through with these inputs changed (`null` drops one).
+    pub fn edits(mut self, edits: impl Serialize) -> Self {
+        self.edits = serde_json::to_value(edits).ok();
         self
     }
 

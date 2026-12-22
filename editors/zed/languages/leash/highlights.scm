@@ -97,15 +97,15 @@
   (identifier) @keyword
   (#any-of? @keyword
     "access" "acts" "add" "after" "against" "agent" "allow" "always" "and" "anyway" "api" "approve"
-    "approves" "as" "ask" "at" "auto" "autonomy" "await" "back" "backoff" "because" "before" "best"
+    "approves" "as" "ask" "asked" "at" "auto" "autonomy" "await" "back" "backoff" "because" "before" "best"
     "budget" "by" "call" "called" "calls" "cancel" "cascade" "cases" "change" "changed" "check"
-    "close" "context" "cron" "decide" "defer" "deny" "disclose" "egress" "emit" "emitted" "ensure"
+    "close" "context" "cron" "decide" "defer" "deny" "disclose" "edits" "egress" "emit" "emitted" "ensure"
     "eval" "event" "expect" "explore" "expose" "finalize" "follow" "forbid" "from" "gate" "gather"
     "given" "goal" "handlers" "hour" "idempotent" "injection_scan" "input" "isolated" "journals" "judge"
     "keep" "knowledge" "knows" "label" "later" "learns" "least" "lessons" "let" "limit" "live" "loaded"
     "local" "mask" "match" "may" "members" "memory" "metric" "migrate" "moderation" "most" "must" "never" "not"
     "note" "notes" "notify" "of" "on" "once" "only" "outside" "output" "owned" "per" "persona" "pick" "picks" "pii"
-    "policy" "post" "price" "private" "propose" "provide" "public" "quarantined" "queue" "quorum" "quota"
+    "policy" "post" "price" "private" "propose" "provide" "public" "quarantined" "queue" "queued" "quorum" "quota"
     "reads" "redact" "reject" "remembers" "require" "retries" "returns" "roles" "rubric" "rule" "rules" "run"
     "runs" "sample" "say" "schedule" "score" "secret" "session" "set" "shift" "should" "show" "sign" "signal"
     "since" "skill" "skills" "skip" "snapshot" "spawn" "spotlight" "start" "starter" "steps" "system" "target"
