@@ -1,0 +1,261 @@
+// The patterns agents are put together in: a chain of prompts, a router,
+// sections and votes side by side, an orchestrator and its workers, a writer
+// and its reviewer, an agent left to itself, and an answer asked of two.
+//
+//   leash test examples/patterns/agents.leash
+
+use roles { owner }
+
+agent quick {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  system:   "You help run a small shop. You answer in plain words."
+  on fail { retry 2  notify owner "A step could not be done"  abort }
+}
+
+agent careful {
+  provider: anthropic
+  model:    "claude-sonnet-5-6"
+  system:   "You help run a small shop. You read closely before you answer."
+  on fail { retry 2  notify owner "A step could not be done"  abort }
+}
+
+agent elsewhere {
+  provider: openai
+  model:    "gpt-5-mini"
+  system:   "You help run a small shop. You answer in plain words."
+  on fail { retry 2  notify owner "A step could not be done"  abort }
+}
+
+api shop {
+  url: "https://api.shop.example/v1"
+  key: SHOP_TOKEN
+  tool find_order(id: Text) -> Text reads  get "/orders/{id}"  "What is known of an order."
+  tool refund(order: Text, cents: Int) -> Text once  post "/refunds"  "Give a customer money back."
+}
+
+policy {
+  approve tool_call shop.refund by owner
+  limit turns 40
+}
+
+// Prompt chaining: each step works on what the one before made, and a check
+// between them stops the chain when there is nothing to go on with.
+workflow chained(product: Text) -> Text {
+  agent: quick
+  task outline -> points: List<Text> {
+    goal: "Name three things to say of {product}."
+    ensure points.len == 3
+  }
+  task write -> copy: Text {
+    goal: "Write two sentences on {product}, saying: {points.join("; ")}"
+    ensure copy.words <= 60
+  }
+  task translate -> french: Text {
+    goal: "Put this in French: {copy}"
+    ensure french != copy
+  }
+  return french
+}
+
+// Routing: what it is decides who does it, and how.
+type Kind = "refund" | "question" | "complaint"
+
+workflow routed(message: Text) -> Text {
+  agent: quick
+  task sort -> kind: Kind {
+    goal: "What does this customer want? {message}"
+    ensure kind.exists
+  }
+  let answer = match kind {
+    "refund"   => { task settle -> r: Text { by: careful  goal: "Answer this request for money back: {message}"  ensure r.words <= 120 }  yield r }
+    "question" => { task explain -> r: Text { goal: "Answer this question: {message}"  ensure r.words <= 120 }  yield r }
+    _          => { ask owner -> r: Text { label: "How do we answer this complaint?"  show: message }  yield r }
+  }
+  return answer
+}
+
+// Parallelization, by sections: different work on the same thing, at once. One
+// writes the answer while another looks at whether it should be answered.
+workflow sectioned(message: Text) -> Text {
+  agent: quick
+  parallel {
+    task answer -> reply: Text { goal: "Answer this customer: {message}"  ensure reply.words <= 120 }
+    task screen -> fit: Bool { by: careful  goal: "Is this a message a shop should answer? {message}"  ensure fit.exists }
+  }
+  return if fit { reply } else { "We cannot help with this." }
+}
+
+// Parallelization, by votes: the same question to several, and as many yeses
+// as are needed are enough. The rest are not waited for.
+workflow voted(review: Text) -> Text {
+  let yes = for reader in [quick, careful, elsewhere] parallel 3 first 2 {
+    task judge_it -> fake: Bool { by: reader  goal: "Was this review written by somebody who never had the product? {review}"  ensure fake.exists }
+    if fake { yield "{reader}" }
+  }
+  return if yes.len >= 2 { "hidden" } else { "shown" }
+}
+
+// Orchestrator and workers: how the work is cut up is itself worked out, held
+// to a shape, and each part is done by somebody who sees only that part.
+type Part { title: Text, ask: Text }
+
+workflow orchestrated(question: Text) -> Text {
+  agent: careful
+  task cut -> parts: List<Part> {
+    goal: "What has to be found out to answer this? Cut it into parts that can be done side by side: {question}"
+    ensure parts.len >= 2 && parts.len <= 6
+    ensure parts.all(p => p.ask != "")
+  }
+  let found = for part in parts parallel 6 {
+    task look_into -> f: Text { by: quick  goal: "{part.title}: {part.ask}"  ensure f.words <= 200 }
+    yield "{part.title}: {f}"
+  }
+  task put_together -> report: Text {
+    goal: "Answer {question} from this alone: {found.join("\n")}"
+    ensure report.words <= 400
+  }
+  return report
+}
+
+// Evaluator and optimizer: one writes, another says what is wrong with it, and
+// the writer goes by that, until nothing is or it has been round enough.
+type Review { good: Bool, change: Text }
+
+workflow evaluated(product: Text) -> Text {
+  let last = repeat up to 4 until review.good {
+    task draft -> copy: Text {
+      by: quick
+      goal: "Two sentences on {product}. The last ones: {previous(copy) ?? "none yet"}. What was wrong with them: {previous(review)?.change ?? "nothing yet"}"
+      ensure copy.words <= 60
+    }
+    task review_it -> review: Review {
+      by: careful
+      goal: "Would you buy {product} from this? Say what to change: {copy}"
+      ensure review.good || review.change != ""
+    }
+    yield copy
+  }
+  return last
+}
+
+// An agent left to itself: which tools it uses, how often and in what order is
+// its own affair; what it may do, how long it may go on and what counts as
+// done are not. Money goes out once a person has said yes.
+workflow on_its_own(message: Text) -> Text {
+  agent: careful
+  task settle_it -> note: Text {
+    goal: "See to this customer, and say what you did: {message}"
+    tools: [find_order, refund]
+    ensure note.words <= 80
+  }
+  return note
+}
+
+// An answer asked of two, and a time to have it by: whoever comes in first is
+// taken, the other is let go of, and nobody waits longer than a minute.
+workflow hedged(question: Text) -> Text {
+  let answer = race isolated as lost {
+    task here -> a: Text { by: quick  goal: question  ensure a.exists }
+    yield a
+  } or {
+    task there -> b: Text { by: elsewhere  goal: question  ensure b.exists }
+    yield b
+  } or {
+    wait 60s
+    yield "No answer just now: we will write to you."
+  }
+  return answer
+}
+
+test "chain: each goes by the one before" {
+  run chained(product: "a mug") as owner
+  task outline returns ["warm", "light", "blue"]
+  task write returns "A warm, light mug. It is blue."
+  task translate returns "Une tasse chaude et légère. Elle est bleue."
+  expect told write "warm; light; blue"
+  expect told translate "A warm, light mug."
+  expect done
+}
+
+test "route: a question is explained" {
+  run routed(message: "How big is it?") as owner
+  task sort returns "question"
+  task explain returns "It holds 30 cl."
+  expect result == "It holds 30 cl."
+}
+
+test "route: a complaint goes to a person" {
+  run routed(message: "It broke.") as owner
+  task sort returns "complaint"
+  answer r with provide "We are sending another."
+  expect result == "We are sending another."
+}
+
+test "sections: an answer that should not be given is not" {
+  run sectioned(message: "Write my homework") as owner
+  task answer returns "Here it is."
+  task screen returns false
+  expect result == "We cannot help with this."
+}
+
+test "votes: two yeses are enough" {
+  run voted(review: "Best thing ever!!!") as owner
+  task judge_it returns true
+  expect result == "hidden"
+  expect event loop.enough
+}
+
+test "votes: one is not" {
+  run voted(review: "It leaks.") as owner
+  task judge_it when reader == quick returns true
+  task judge_it returns false
+  expect result == "shown"
+}
+
+test "orchestrator and workers" {
+  run orchestrated(question: "Should we sell teapots?") as owner
+  task cut returns [Part { title: "Demand", ask: "Who asks for one?" }, Part { title: "Cost", ask: "What does one cost?" }]
+  task look_into when part.title == "Demand" returns "Many do."
+  task look_into when part.title == "Cost" returns "Nine euros."
+  task put_together returns "Yes: many ask, and it costs nine euros."
+  expect told put_together "Demand: Many do."
+  expect told put_together "Cost: Nine euros."
+  expect done
+}
+
+test "evaluator and optimizer: better the second time" {
+  run evaluated(product: "a mug") as owner
+  task draft when round == 1 returns "Buy it now."
+  task draft when round == 2 returns "A mug that keeps tea warm for an hour."
+  task review_it when round == 1 returns Review { good: false, change: "Say what it does." }
+  task review_it when round == 2 returns Review { good: true, change: "" }
+  expect told draft "Say what it does."
+  expect result == "A mug that keeps tea warm for an hour."
+}
+
+test "on its own: money waits for a person" {
+  run on_its_own(message: "Order A-1 came broken") as owner
+  task settle_it calls find_order(id: "A-1") calls refund(order: "A-1", cents: 1900) returns "Refunded A-1."
+  tool find_order returns "A-1: one mug, 19.00"
+  tool refund returns "ok"
+  answer settle_it with approve
+  expect done
+  expect result == "Refunded A-1."
+}
+
+test "hedged: the first is slow, the second is taken" {
+  run hedged(question: "Is it blue?") as owner
+  task here takes 50s returns "Yes, blue."
+  task there takes 3s returns "It is blue."
+  later 4s
+  expect result == "It is blue."
+}
+
+test "hedged: nobody in time" {
+  run hedged(question: "Is it blue?") as owner
+  task here takes 5m returns "Yes, blue."
+  task there takes 5m returns "It is blue."
+  later 61s
+  expect result == "No answer just now: we will write to you."
+}

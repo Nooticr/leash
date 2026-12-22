@@ -742,7 +742,7 @@ impl Step {
             },
             Step::Hold(h) => out.extend(h.on.iter_mut().flat_map(|o| o.args.iter_mut())),
             Step::Wait(_)
-            | Step::Uuid(_)
+            | Step::Made(_)
             | Step::Parallel(..)
             | Step::Race(_)
             | Step::Seq(_)
@@ -2746,10 +2746,36 @@ impl Hold {
     }
 }
 
-/// `let id = uuid()`.
+/// What the engine makes for a run, once: a run played again reads it back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Making {
+    /// `uuid()`: a name nothing else has.
+    Id,
+    /// `now()`: the moment the step is reached.
+    Moment,
+}
+
+impl Making {
+    pub fn word(self) -> &'static str {
+        match self {
+            Making::Id => "uuid",
+            Making::Moment => "now",
+        }
+    }
+
+    pub fn event(self) -> &'static str {
+        match self {
+            Making::Id => "uuid.made",
+            Making::Moment => "now.read",
+        }
+    }
+}
+
+/// `let id = uuid()`, `let at = now()`.
 #[derive(Debug, Clone)]
-pub struct Uuid {
+pub struct Made {
     pub name: String,
+    pub what: Making,
     pub line: usize,
     pub num: usize,
     pub def: u32,
@@ -2810,8 +2836,8 @@ pub enum Step {
     /// `hold account(id) { ... }`: steps played while no other run holds the
     /// same locks.
     Hold(Hold),
-    /// `let id = uuid()`: a name nothing else has, made once.
-    Uuid(Uuid),
+    /// `let id = uuid()`, `let at = now()`: made once by the engine.
+    Made(Made),
     /// Steps in order, in the scope around them: what runs between a `start`
     /// and its `await`, as one branch of a `Parallel`.
     Seq(Vec<Step>),
@@ -2855,7 +2881,7 @@ impl Step {
             Step::Post(p) => Some(p.num),
             Step::Keep(k) => Some(k.num),
             Step::Hold(h) => Some(h.num),
-            Step::Uuid(u) => Some(u.num),
+            Step::Made(u) => Some(u.num),
             Step::For(_)
             | Step::If(_)
             | Step::Repeat(_)
@@ -2902,7 +2928,7 @@ impl Step {
             Step::Post(p) => p.line,
             Step::Keep(k) => k.line,
             Step::Hold(h) => h.line,
-            Step::Uuid(u) => u.line,
+            Step::Made(u) => u.line,
             Step::Seq(steps) => steps.first().map(Step::line).unwrap_or(0),
         }
     }
@@ -2939,7 +2965,7 @@ impl Step {
             Step::Post(p) => format!("post {}", p.metric),
             Step::Keep(k) => k.label(),
             Step::Hold(h) => format!("hold {}", h.names()),
-            Step::Uuid(u) => format!("let {}", u.name),
+            Step::Made(u) => format!("let {}", u.name),
             Step::Seq(_) => "steps".into(),
         }
     }
@@ -3804,8 +3830,10 @@ pub enum TestStep {
     /// `task write when lead.name == "Ana" returns "..."`: what the task
     /// does, when what stands where it runs makes the condition hold.
     Task(String, Vec<ScriptAttempt>, Option<Expr>),
-    /// Step name, choice, value for `provide`.
-    Answer(String, String, Option<Expr>),
+    /// `answer ok when name == "bo" with approve`: step name, choice, value
+    /// for `provide`, and which of its questions, read where they are asked:
+    /// with a `when`, each it holds for; without one, the next in turn.
+    Answer(String, String, Option<Expr>, Option<Expr>),
     /// `answer queued mail.send with approve`: the question of the run a
     /// queued call to that tool (its full or short name) was handed to.
     /// `with approve edits (body: "...")`: let through with these inputs
@@ -3854,8 +3882,8 @@ pub enum TestStep {
     Always(String, String, Option<String>, usize),
     /// `answer t with approve as finance who dana`: the answer of a named
     /// person of a role: step, choice, role (the first that may, without
-    /// one), who.
-    AnswerBy(String, String, Option<String>, String),
+    /// one), who; and the `when`, as of `Answer`.
+    AnswerBy(String, String, Option<String>, String, Option<Expr>),
     /// `clock "2026-03-02T10:00:00Z"`: the moment the run's clock stands at
     /// when it begins, for a policy that reads the time of day.
     Clock(String, usize),

@@ -1,5 +1,6 @@
 //! `race { ... } or { ... }` and `for ... first N`: the first to come in
-//! counts, and the others are stopped as a run is.
+//! counts, and the others are stopped as a run is. And `parallel { ... } and
+//! { ... }`: all of them count, each with steps of its own.
 
 use leash::{Program, Value};
 use serde_json::json;
@@ -667,4 +668,168 @@ workflow main() -> Text {{
     assert_eq!(d.of("loop.enough")[0]["data"]["items"], json!([1, 3]));
     assert_eq!(d.of("turn.dropped").len(), 3);
     d.sound();
+}
+
+const BRANCHES: &str = r#"
+use roles { owner }
+workflow double(n: Int) -> Int { wait 1s  return n * 2 }
+
+workflow main(asked: Bool = false) -> Text {
+  let from = now()
+  parallel {
+    run double(1) -> a
+    run double(a) -> b
+    let half = now()
+  } and {
+    let e = for i in [1, 2] { run double(i) -> d  yield d }
+    let id = uuid()
+  } and {
+    let said = if asked {
+      ask owner -> ok: Text { label: "Go on?"  show: from }
+      yield ok
+    } else { yield "not asked" }
+  }
+  let to = now()
+  ensure from.minutes_until(half) >= 0 && half.minutes_until(to) >= 0
+  return "{b} {e} {said} {id.len} {from} {half} {to}"
+}
+
+workflow each(names: List<Text>) -> Text {
+  let yes = for name in names parallel 5 {
+    race {
+      ask owner -> ok: Text { label: "Did they come?"  show: name }
+      if ok == "yes" { yield name }
+    } or { wait 7d }
+  }
+  return yes.join(" ")
+}
+
+workflow rounds() -> Int {
+  let n = repeat up to 5 until go == "enough" {
+    ask owner -> go: Text { label: "Again?"  show: round }
+    yield round
+  }
+  return n
+}
+
+test "each branch has steps that follow one another" {
+  run main(asked: true) as owner
+  clock "2027-01-01T08:00:00Z"
+  later 90m
+  answer ok with provide "yes"
+  expect done
+}
+
+test "an answer says which question it is for" {
+  run each(names: ["ana", "bo", "cy", "di"]) as owner
+  answer ok when name == "cy" with provide "no"
+  answer ok when name != "bo" && name != "cy" with provide "yes"
+  later 8d
+  expect result == "ana di"
+}
+
+test "a line with no `when` takes a question no other speaks of" {
+  run each(names: ["ana", "bo"]) as owner
+  answer ok with provide "no"
+  answer ok when name == "ana" with provide "yes"
+  expect result == "ana"
+}
+
+test "and holds for each round it speaks of" {
+  run rounds() as owner
+  answer go when round < 4 with provide "again"
+  answer go when round == 4 with provide "enough"
+  expect result == 4
+}
+"#;
+
+#[test]
+fn branches_and_answers_play_as_their_tests_say() {
+    for r in accepted(BRANCHES).test() {
+        assert!(
+            r.failures.is_empty(),
+            "test \"{}\":\n{}",
+            r.name,
+            r.failures.join("\n")
+        );
+    }
+}
+
+#[test]
+fn what_a_branch_or_an_answer_cannot_be_is_said_when_it_is_written() {
+    let wf = |body: &str| format!("workflow main() -> Text {{\n{body}\n  return \"x\"\n}}");
+    for (body, why) in [
+        (
+            "parallel { let a = 1  say \"{a}\" }",
+            "a `let` there follows nothing",
+        ),
+        ("parallel { wait 1s } or { wait 2s }", "joined by `and`"),
+        ("race { wait 1s } and { wait 2s }", "joined by `or`"),
+        ("parallel { wait 1s } and { }", "has no step"),
+        (
+            "parallel { let a = 1 } and { say \"{a}\" }",
+            "`a` is read before anything produces it",
+        ),
+        (
+            "parallel { let a = 1 } and { let a = 2 }",
+            "two steps of this `parallel` block produce `a`",
+        ),
+        (
+            "let b = for x in [1] { parallel { say \"a\"  yield 1 } and { say \"b\" } }",
+            "a branch of a `parallel` hands nothing out",
+        ),
+        ("let a = now() + 1", "`let at = now()`"),
+        ("let a = Date.now()", "`let at = now()`"),
+        ("say \"{now}\"", "`let at = now()`"),
+    ] {
+        refused(&wf(body), why);
+    }
+    let test = |line: &str| BRANCHES.replace("answer ok with provide \"no\"", line);
+    refused(
+        &test("answer ok when nme == \"bo\" with provide \"no\""),
+        "`nme` is not defined here (did you mean `name`?)",
+    );
+}
+
+/// Whatever had been written when it died, a run picked up reads back the
+/// moments and the id it had, and ends with what it would have ended with.
+#[test]
+fn a_run_that_died_among_its_branches_goes_on_with_each() {
+    let d = Desk::new("branches", BRANCHES);
+    let began = Instant::now();
+    let out = d.run();
+    assert!(out.status.success(), "{}", told(&out));
+    // Two waits of a second in each of two branches: two seconds, not four.
+    let took = began.elapsed();
+    assert!(
+        took < Duration::from_millis(3500),
+        "one after the other: {took:?}"
+    );
+    let file = d.0.join("r.jsonl");
+    let whole = std::fs::read_to_string(&file).unwrap();
+    let lines: Vec<&str> = whole.lines().collect();
+    for cut in (1..lines.len()).step_by(3) {
+        for beside in std::fs::read_dir(&d.0).unwrap().flatten() {
+            let name = beside.file_name().to_string_lossy().to_string();
+            if name.starts_with("r.jsonl") || name.starts_with(".board") {
+                let _ = std::fs::remove_file(beside.path());
+            }
+        }
+        std::fs::write(&file, format!("{}\n", lines[..cut].join("\n"))).unwrap();
+        let out = d.run();
+        assert!(out.status.success(), "cut after line {cut}: {}", told(&out));
+        assert_eq!(d.of("now.read").len(), 3, "cut after line {cut}");
+        assert_eq!(d.of("uuid.made").len(), 1, "cut after line {cut}");
+        // What had been read before is what is read after.
+        for l in lines[..cut].iter().filter(|l| l.contains("\"now.read\"")) {
+            let was: Value = serde_json::from_str(l).unwrap();
+            assert!(
+                d.of("now.read")
+                    .iter()
+                    .any(|e| e["k"] == was["k"] && e["data"] == was["data"]),
+                "cut after line {cut}"
+            );
+        }
+        d.sound();
+    }
 }

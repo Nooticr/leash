@@ -78,7 +78,12 @@ struct TestHost<'a> {
     played: Arc<Mutex<Vec<usize>>>,
     /// How many times each judge was asked about each task.
     asked: Arc<Mutex<HashMap<String, usize>>>,
+    /// Of each question, by its id, the `answer` lines whose `when` holds
+    /// where it is asked; or why one could not be read there.
+    open: Open,
 }
+
+type Open = Arc<Mutex<HashMap<String, Result<Vec<usize>, String>>>>;
 
 pub(crate) fn eval_in(file: &File, e: &Expr, vars: &Value) -> Result<Value, String> {
     eval_with(file, e, vars, &mut NoHost)
@@ -322,6 +327,7 @@ impl Host for TestHost<'_> {
             said: self.said.clone(),
             played: self.played.clone(),
             asked: self.asked.clone(),
+            open: self.open.clone(),
         }))
     }
 
@@ -392,6 +398,31 @@ impl Host for TestHost<'_> {
             answer,
         });
         answered
+    }
+
+    fn asks(&mut self, name: &str, id: &str, scope: &Value) {
+        let mut holds = Ok(vec![]);
+        for (i, s) in self.test.steps.iter().enumerate() {
+            let (TestStep::Answer(n, _, _, Some(when))
+            | TestStep::AnswerBy(n, _, _, _, Some(when))) = s
+            else {
+                continue;
+            };
+            if n != name {
+                continue;
+            }
+            match (eval_in(self.file, when, scope), &mut holds) {
+                (Ok(Value::Bool(true)), Ok(lines)) => lines.push(i),
+                (Ok(Value::Bool(false)), _) | (_, Err(_)) => {}
+                (Ok(v), _) => {
+                    holds = Err(format!(
+                        "the `when` of `answer {n}` is {v}, not true or false"
+                    ))
+                }
+                (Err(m), _) => holds = Err(format!("the `when` of `answer {n}`: {m}")),
+            }
+        }
+        self.open.lock().unwrap().insert(id.to_string(), holds);
     }
 
     fn takes(&mut self, task: &str, attempt: u32, scope: &Value) -> u64 {
@@ -945,6 +976,28 @@ pub(crate) fn step_name(path: &str) -> &str {
     last.split('[').next().unwrap_or(last)
 }
 
+/// One asking of a question: a step asked again in a later round is another.
+fn asked_as(ask: &Value) -> String {
+    let d = &ask["data"];
+    format!("{} {}", d["id"].as_str().unwrap_or(""), d["n"])
+}
+
+fn reads_result(e: &Expr) -> bool {
+    let mut read = vec![];
+    crate::expr::reads(e, &mut vec![], &mut read);
+    read.iter().any(|n| n == "result")
+}
+
+/// What is said of an `answer` no question took.
+fn never(name: &str, choice: &str, s: &TestStep) -> String {
+    match s {
+        TestStep::Answer(_, _, _, Some(_)) | TestStep::AnswerBy(_, _, _, _, Some(_)) => {
+            format!("`answer {name} when ... with {choice}` was for no question: its `when` held for none")
+        }
+        _ => format!("`answer {name} with {choice}` was never asked for"),
+    }
+}
+
 pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
     run_test_debugged(file, plan, test, None)
 }
@@ -1115,6 +1168,9 @@ pub fn run_test_debugged<'f>(
         None => (crate::tenant::DEFAULT.to_string(), Value::Null),
     };
     let begun: Arc<Mutex<Vec<String>>> = Arc::default();
+    let open: Open = Arc::default();
+    // Which `answer ... when` lines answered which question.
+    let mut gave: Vec<(usize, String)> = vec![];
     // Where the clock stands when the run begins, if the test says.
     let frozen: Option<u64> = test.steps.iter().find_map(|s| match s {
         TestStep::Clock(at, _) => chrono::DateTime::parse_from_rfc3339(at)
@@ -1218,6 +1274,7 @@ pub fn run_test_debugged<'f>(
             said: said.clone(),
             played: played.clone(),
             asked: Arc::default(),
+            open: open.clone(),
         };
         let mut rt = Runtime::new(file, &mut host, journal, vec![]);
         if let Some(d) = &debug {
@@ -1279,6 +1336,7 @@ pub fn run_test_debugged<'f>(
                 said: said.clone(),
                 played: played.clone(),
                 asked: Arc::default(),
+                open: Arc::default(),
             };
             let j = std::mem::replace(
                 &mut child.1,
@@ -1314,10 +1372,47 @@ pub fn run_test_debugged<'f>(
         pending.sort_by_key(|ask| plan_order(ask["addr"].as_str().unwrap_or("")));
         let mut given: Vec<String> = vec![];
         let mut moved = false;
-        for (i, step) in test.steps.iter().enumerate() {
-            if used[i] {
+        // A line with a `when` answers each question it holds for, once.
+        let picks = |s: &TestStep| {
+            matches!(
+                s,
+                TestStep::Answer(_, _, _, Some(_)) | TestStep::AnswerBy(_, _, _, _, Some(_))
+            )
+        };
+        let script: Vec<(usize, &TestStep)> = test
+            .steps
+            .iter()
+            .enumerate()
+            .flat_map(|(i, s)| {
+                let times = if picks(s) { pending.len() } else { 1 };
+                std::iter::repeat_n((i, s), times)
+            })
+            .collect();
+        for (i, step) in script {
+            if used[i] && !picks(step) {
                 continue;
             }
+            // The question this line answers: of the open ones of this name,
+            // the first its `when` holds for, or that no `when` does.
+            let next = |name: &str, given: &[String], gave: &[(usize, String)]| {
+                let open = open.lock().unwrap();
+                pending
+                    .iter()
+                    .find(|ask| {
+                        let id = ask["data"]["id"].as_str().unwrap_or("");
+                        let holds = match open.get(id) {
+                            Some(Ok(lines)) if picks(step) => {
+                                lines.contains(&i) && !gave.contains(&(i, asked_as(ask)))
+                            }
+                            Some(Ok(lines)) => lines.is_empty(),
+                            _ => !picks(step),
+                        };
+                        step_name(ask["path"].as_str().unwrap_or("")) == name
+                            && holds
+                            && !given.iter().any(|g| g == id)
+                    })
+                    .cloned()
+            };
             match step {
                 TestStep::Later(d) => {
                     if !moved {
@@ -1429,13 +1524,11 @@ pub fn run_test_debugged<'f>(
                 }
                 // A named person of a role answers: yes from `dana` of
                 // `finance`, and no other.
-                TestStep::AnswerBy(name, choice, role, who) => {
-                    let open = pending.iter().find(|ask| {
-                        step_name(ask["path"].as_str().unwrap_or("")) == name
-                            && !given
-                                .contains(&ask["data"]["id"].as_str().unwrap_or("").to_string())
-                    });
-                    let Some(ask) = open else { continue };
+                TestStep::AnswerBy(name, choice, role, who, _) => {
+                    let Some(ask) = next(name, &given, &gave) else {
+                        continue;
+                    };
+                    gave.push((i, asked_as(&ask)));
                     let d = &ask["data"];
                     let id = d["id"].as_str().unwrap_or("").to_string();
                     used[i] = true;
@@ -1487,13 +1580,11 @@ pub fn run_test_debugged<'f>(
                     }
                     given.push(id);
                 }
-                TestStep::Answer(name, choice, value) => {
-                    let open = pending.iter().find(|ask| {
-                        step_name(ask["path"].as_str().unwrap_or("")) == name
-                            && !given
-                                .contains(&ask["data"]["id"].as_str().unwrap_or("").to_string())
-                    });
-                    let Some(ask) = open else { continue };
+                TestStep::Answer(name, choice, value, _) => {
+                    let Some(ask) = next(name, &given, &gave) else {
+                        continue;
+                    };
+                    gave.push((i, asked_as(&ask)));
                     let d = &ask["data"];
                     let id = d["id"].as_str().unwrap_or("").to_string();
                     used[i] = true;
@@ -1541,6 +1632,16 @@ pub fn run_test_debugged<'f>(
                     fail(&mut report, format!("later {d}: {m}"));
                 }
             }
+        }
+    }
+    for m in open
+        .lock()
+        .unwrap()
+        .values()
+        .filter_map(|h| h.as_ref().err())
+    {
+        if !report.failures.contains(m) {
+            report.failures.push(m.clone());
         }
     }
     let clock_now = frozen.unwrap_or_else(crate::inbox::now_ms) + skew;
@@ -1674,14 +1775,10 @@ pub fn run_test_debugged<'f>(
             ));
         }
         if let (TestStep::AnswerBy(name, choice, ..), false) = (s, used[i]) {
-            report
-                .failures
-                .push(format!("`answer {name} with {choice}` was never asked for"));
+            report.failures.push(never(name, choice, s));
         }
-        if let (TestStep::Answer(name, choice, _), false) = (s, used[i]) {
-            report
-                .failures
-                .push(format!("`answer {name} with {choice}` was never asked for"));
+        if let (TestStep::Answer(name, choice, ..), false) = (s, used[i]) {
+            report.failures.push(never(name, choice, s));
         }
         if let (TestStep::AnswerQueued(tool, choice, ..), false) = (s, used[i]) {
             report.failures.push(format!(
@@ -1763,6 +1860,11 @@ pub fn run_test_debugged<'f>(
             Expectation::Expr(x, src) => match eval_in(file, x, &scope_now()) {
                 Ok(Value::Bool(true)) => None,
                 Ok(v) => Some(format!("expected {src}, it is {v}")),
+                // A run that did not come to its end has no `result`: why it
+                // did not is what the reader is after.
+                Err(_) if state != "done" && reads_result(x) => {
+                    Some(format!("expected {src}, the run is {state} ({reason})"))
+                }
                 Err(m) => Some(format!("expected {src}: {m}")),
             },
             Expectation::Told(task, text) => {

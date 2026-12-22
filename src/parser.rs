@@ -4388,8 +4388,20 @@ impl<'s> Parser<'s> {
                     t.steps.push(TestStep::AnswerQueued(tool, choice, edits, l));
                     continue;
                 }
+                // `answer ok when name == "bo" with approve`: of the times it
+                // is asked, those where this holds.
+                let when = if self.eat_kw("when") {
+                    Some(self.expr()?)
+                } else {
+                    None
+                };
                 self.expect_kw("with")?;
                 let choice = self.ident()?;
+                if when.is_some() && self.is_kw("always") {
+                    return Err(format!(
+                        "line {l}: `always` says what it holds for after it: `answer {n} with {choice} always when ...`"
+                    ));
+                }
                 if self.eat_kw("always") {
                     if choice != "approve" && choice != "reject" {
                         return Err(format!(
@@ -4416,7 +4428,7 @@ impl<'s> Parser<'s> {
                     } else {
                         role.clone().unwrap_or_default()
                     };
-                    t.steps.push(TestStep::AnswerBy(n, choice, role, who));
+                    t.steps.push(TestStep::AnswerBy(n, choice, role, who, when));
                     continue;
                 }
                 let value = if choice == "provide" {
@@ -4424,7 +4436,7 @@ impl<'s> Parser<'s> {
                 } else {
                     None
                 };
-                t.steps.push(TestStep::Answer(n, choice, value));
+                t.steps.push(TestStep::Answer(n, choice, value, when));
             } else if self.is_kw("rule")
                 && matches!(self.peek_n(1), Tok::Ident(_))
                 && matches!(self.peek_n(2), Tok::Ident(w) if w == "set" || w == "reset")
@@ -8205,20 +8217,7 @@ impl<'s> Parser<'s> {
         } else if self.races(self.pos) {
             self.race(None, n)
         } else if self.is_kw("parallel") && matches!(self.peek_n(1), Tok::Sym("{")) {
-            self.bump();
-            let steps = self.block(n)?;
-            if let Some(odd) = steps.iter().find(|s| {
-                !matches!(
-                    s,
-                    Step::Task(_) | Step::Workflow(_) | Step::Run(_) | Step::Ask(_)
-                )
-            }) {
-                let _ = odd;
-                return Err(format!(
-                    "line {line}: a `parallel` block holds steps that stand on their own: `task`, `workflow`, `run`, `ask`"
-                ));
-            }
-            Ok(Step::Parallel(steps, line))
+            self.step_parallel(n, line)
         } else if matches!(self.peek(), Tok::Ident(_))
             && matches!(self.peek_n(1), Tok::Sym("="))
             && (matches!(self.peek_n(2), Tok::Ident(k) if k == "for" || k == "if" || k == "repeat" || k == "match")
@@ -8400,20 +8399,23 @@ impl<'s> Parser<'s> {
                 def: self.fingerprint(start),
             }));
         }
-        // `let id = uuid()`: made once, and read back like any other step;
-        // unless the program has a `uuid` of its own.
-        if matches!(ty, None | Some(Type::Text))
-            && self.is_kw("uuid")
-            && matches!(self.peek_n(1), Tok::Sym("("))
-            && matches!(self.peek_n(2), Tok::Sym(")"))
-            && !self.goes_on(3)
-            && !self.has_fn("uuid")
-        {
+        // `let id = uuid()`, `let at = now()`: made once, and read back like
+        // any other step; unless the program has a function of that name.
+        let what = [Making::Id, Making::Moment]
+            .into_iter()
+            .find(|w| self.is_kw(w.word()) && !self.has_fn(w.word()));
+        if let Some(what) = what.filter(|_| {
+            matches!(ty, None | Some(Type::Text))
+                && matches!(self.peek_n(1), Tok::Sym("("))
+                && matches!(self.peek_n(2), Tok::Sym(")"))
+                && !self.goes_on(3)
+        }) {
             for _ in 0..3 {
                 self.bump();
             }
-            return some(Step::Uuid(Uuid {
+            return some(Step::Made(Made {
                 name,
+                what,
                 line,
                 num: next_num(n),
                 def: self.fingerprint(start),
@@ -8979,6 +8981,53 @@ impl<'s> Parser<'s> {
         }))
     }
 
+    /// `parallel { a  b  c }`: each step begins at once. `parallel { ... } and
+    /// { ... }`: so does each block, whose own steps follow one another.
+    #[inline(never)]
+    fn step_parallel(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
+        self.bump();
+        let first = self.block(n)?;
+        if self.is_kw("and") && matches!(self.peek_n(1), Tok::Sym("{")) {
+            let mut branches = vec![Step::Seq(first)];
+            while self.is_kw("and") && matches!(self.peek_n(1), Tok::Sym("{")) {
+                self.bump();
+                branches.push(Step::Seq(self.block(n)?));
+            }
+            if branches
+                .iter()
+                .any(|b| matches!(b, Step::Seq(own) if own.is_empty()))
+            {
+                return Err(format!(
+                    "line {line}: a branch of this `parallel` has no step: leave it out"
+                ));
+            }
+            return Ok(Step::Parallel(branches, line));
+        }
+        if self.is_kw("or") && matches!(self.peek_n(1), Tok::Sym("{")) {
+            return Err(format!(
+                "line {}: the branches of a `parallel` are joined by `and`, for all of them are waited for: `parallel {{ ... }} and {{ ... }}`; `race {{ ... }} or {{ ... }}` goes on with the first to end",
+                self.line()
+            ));
+        }
+        for s in &first {
+            let word = match s {
+                Step::Let(..) => "let",
+                Step::Ensure(..) => "ensure",
+                Step::Fail(..) => "fail",
+                Step::Return(..) => "return",
+                Step::Yield(..) => "yield",
+                Step::Break(_) => "break",
+                Step::Continue(_) => "continue",
+                _ => continue,
+            };
+            return Err(format!(
+                "line {}: each step of a `parallel` block begins at once, so a `{word}` there follows nothing: steps that follow one another are a branch, `parallel {{ ... }} and {{ ... }}`",
+                s.line()
+            ));
+        }
+        Ok(Step::Parallel(first, line))
+    }
+
     /// A branch of `step`, out of line: each arm inlined there made the
     /// one frame of `step` large enough to overflow a small stack in a debug build.
     #[inline(never)]
@@ -9276,6 +9325,12 @@ impl<'s> Parser<'s> {
         loop {
             lines.push(self.line());
             ways.push(self.block(n)?);
+            if self.is_kw("and") && matches!(self.peek_n(1), Tok::Sym("{")) {
+                return Err(format!(
+                    "line {}: the ways of a `race` are joined by `or`, for the first of them counts: `race {{ ... }} or {{ ... }}`; `parallel {{ ... }} and {{ ... }}` waits for both",
+                    self.line()
+                ));
+            }
             if !self.eat_kw("or") {
                 break;
             }

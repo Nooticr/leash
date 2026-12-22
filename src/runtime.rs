@@ -3539,6 +3539,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         {
             return Err(Stop::Waiting);
         }
+        if self.no_sleep {
+            let scope = self.snapshot();
+            self.host.asks(crate::testing::step_name(path), id, &scope);
+        }
         self.emit(
             addr,
             path,
@@ -3826,7 +3830,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             self.refresh_figures();
             match s {
                 Step::Keep(k) => self.keep_step(k, addr, path, idx)?,
-                Step::Uuid(u) => self.uuid_step(u, addr, path, idx)?,
+                Step::Made(u) => self.made_step(u, addr, path, idx)?,
                 Step::Hold(h) => match self.hold_named(h, addr, path, idx)? {
                     Flow::Next => {}
                     flow => return Ok(flow),

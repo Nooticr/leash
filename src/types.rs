@@ -670,7 +670,7 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
                 TestStep::Given(_, e)
                 | TestStep::Tool(_, e, _)
                 | TestStep::Signal(_, e, _)
-                | TestStep::Answer(_, _, Some(e)) => read(e, test.line, &mut t),
+                | TestStep::Answer(_, _, Some(e), _) => read(e, test.line, &mut t),
                 TestStep::GivenKept(_, k, e) => {
                     read(k, test.line, &mut t);
                     read(e, test.line, &mut t);
@@ -5566,7 +5566,7 @@ impl<'a> Typer<'a> {
                 }
                 Step::Seq(list) => self.steps(list, scopes, out, wf),
                 Step::Hold(h) => self.hold(h, scopes, out, wf),
-                Step::Uuid(u) => bind(scopes, &u.name, Some(Type::Text), None),
+                Step::Made(u) => bind(scopes, &u.name, Some(Type::Text), None),
                 Step::Let(name, e, line, ty) => {
                     let got = self.expr(e, scopes, &mut vec![], *line);
                     let got = self.apart(name, got, *line);

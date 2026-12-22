@@ -1,0 +1,184 @@
+// What is done depends on what happens meanwhile, and on what else is under
+// way: patterns 16 to 18, 23, 24, 39 and 40.
+//
+//   leash test examples/patterns/events.leash
+
+use roles { owner }
+
+api office {
+  url: "https://api.office.example/v1"
+  key: OFFICE_TOKEN
+  tool pack(order: Text) -> Text  post "/packing"  "Pack an order."
+  tool bill(order: Text) -> Text  post "/bills"  "Write the bill of an order."
+  tool change(order: Text, to: Text) -> Text  post "/changes"  "Change what is in an order."
+  tool ship(order: Text) -> Text  post "/shipments"  "Hand a parcel to the carrier."
+  tool refund(order: Text) -> Text  post "/refunds"  "Give a customer the money back."
+}
+
+type Note { order: Text, says: Text }
+signal customer_wrote: Note
+signal carrier_called: Note
+type Ring { door: Text, at: Text }
+signal bell_rang: Ring
+
+// One pair of hands: what is done at the desk is done one thing at a time, by
+// this run and by every other. What is done to an order is done one thing at a
+// time by whoever does it, and another order is none of its business.
+lock desk
+lock parcel_of(order: Text)
+
+// 16. Deferred choice: nothing in the program chooses. Whichever happens
+// first does, and the other is not waited for any more.
+workflow p16_deferred_choice(order: Text) -> Text {
+  let next = race {
+    wait for signal customer_wrote where n.order == order timeout 30d -> n
+    call refund(order: order) -> back: Text
+    yield back
+  } or {
+    wait for signal carrier_called where c.order == order timeout 30d -> c
+    call ship(order: order) -> sent: Text
+    yield sent
+  }
+  return next
+}
+
+// 17. Interleaved parallel routing: some steps come before others, the rest
+// in any order, and no two on the order at once.
+workflow p17_interleaved_parallel_routing(order: Text) -> Text {
+  parallel {
+    hold parcel_of(order) { call pack(order: order) -> parcel: Text }
+    hold parcel_of(order) { call change(order: order, to: "{parcel}, wrapped") -> changed: Text }
+  } and {
+    hold parcel_of(order) { call bill(order: order) -> paper: Text }
+  }
+  return "{changed}, {paper}"
+}
+
+// 18. Milestone: an order may be changed, as often as the customer writes,
+// for as long as it has not left; and not after.
+workflow p18_milestone(order: Text) -> Text {
+  let end = race {
+    let changes = repeat up to 20 until note == none {
+      wait for signal customer_wrote where w.order == order timeout 30d -> w
+      let note = w
+      if w != none { call change(order: order, to: w.says) -> done: Text }
+      yield round
+    }
+    yield "nobody came for it"
+  } or {
+    wait for signal carrier_called where c.order == order timeout 30d -> c
+    call ship(order: order) -> sent: Text
+    yield sent
+  }
+  return end
+}
+
+// 24. Persistent trigger: a signal is kept until it is taken up, though
+// nothing was waiting for it when it came.
+workflow p24_persistent_trigger(note: Note) -> Text {
+  on signal customer_wrote as owner
+  call change(order: note.order, to: note.says) -> done: Text
+  return done
+}
+
+// 23. Transient trigger: it counts only if somebody is there when it comes.
+// Signals are kept, so one that is over says when it was: what rang before
+// this run began to listen is let go by.
+workflow p23_transient_trigger(door: Text) -> Text {
+  let listening = now()
+  wait for signal bell_rang where b.door == door && listening.minutes_until(b.at) >= 0 timeout 1h -> b
+  return if b == none { "nobody" } else { "opened" }
+}
+
+// 39. Critical section: of all the runs there are, one at a time is in it.
+workflow p39_critical_section(order: Text) -> Text {
+  hold desk {
+    call pack(order: order) -> parcel: Text
+    call bill(order: order) -> paper: Text
+  }
+  return "{parcel} {paper}"
+}
+
+// 40. Interleaved routing: each once, in any order, one at a time.
+workflow p40_interleaved_routing(order: Text) -> Text {
+  parallel {
+    hold parcel_of(order) { call pack(order: order) -> parcel: Text }
+    hold parcel_of(order) { call bill(order: order) -> paper: Text }
+    hold parcel_of(order) { call change(order: order, to: "gift wrap") -> changed: Text }
+  }
+  return "{parcel}, {paper}, {changed}"
+}
+
+test "16. Deferred choice: the customer is first" {
+  run p16_deferred_choice(order: "A-1") as owner
+  signal customer_wrote(Note { order: "A-1", says: "cancel it" })
+  tool refund returns "refunded"
+  expect done
+  expect result == "refunded"
+}
+
+test "16. Deferred choice: the carrier is first" {
+  run p16_deferred_choice(order: "A-1") as owner
+  signal carrier_called(Note { order: "A-1", says: "at the door" })
+  tool ship returns "sent"
+  expect done
+  expect result == "sent"
+}
+
+test "17. Interleaved parallel routing" {
+  run p17_interleaved_parallel_routing(order: "A-1") as owner
+  tool pack returns "packed"
+  tool change when to == "packed, wrapped" returns "wrapped"
+  tool bill returns "billed"
+  expect done
+  expect result == "wrapped, billed"
+}
+
+test "18. Milestone: two changes, and it leaves" {
+  run p18_milestone(order: "A-1") as owner
+  signal customer_wrote(Note { order: "A-1", says: "two of them" })
+  signal customer_wrote(Note { order: "A-1", says: "no, three" })
+  signal carrier_called(Note { order: "A-1", says: "at the door" })
+  tool change returns "changed"
+  tool ship returns "sent"
+  expect done
+  expect result == "sent"
+}
+
+test "23. Transient trigger: a ring from before is not heard" {
+  run p23_transient_trigger(door: "back door") as owner
+  signal bell_rang(Ring { door: "back door", at: "2020-01-01T09:00:00Z" })
+  later 2h
+  expect result == "nobody"
+}
+
+test "23. Transient trigger: one from now on is" {
+  run p23_transient_trigger(door: "back door") as owner
+  signal bell_rang(Ring { door: "back door", at: "2999-01-01T09:00:00Z" })
+  expect result == "opened"
+}
+
+test "24. Persistent trigger" {
+  run p24_persistent_trigger(note: Note { order: "A-1", says: "two of them" }) as owner
+  tool change returns "changed"
+  expect result == "changed"
+}
+
+test "39. Critical section: it waits while another run is in it" {
+  run p39_critical_section(order: "A-1") as owner
+  given desk held for 5m
+  tool pack returns "packed"
+  tool bill returns "billed"
+  later 10m
+  expect done
+  expect event lock.waiting
+}
+
+test "40. Interleaved routing" {
+  run p40_interleaved_routing(order: "A-1") as owner
+  tool pack returns "packed"
+  tool change returns "wrapped"
+  tool bill returns "billed"
+  expect done
+  expect result == "packed, billed, wrapped"
+}

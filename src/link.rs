@@ -251,7 +251,7 @@ pub fn loop_names(steps: &[Step], out: &mut Vec<(String, Option<Type>)>) {
                     loop_names(&h.steps, out);
                 }
             }
-            Step::Uuid(u) => out.push((u.name.clone(), Some(Type::Text))),
+            Step::Made(u) => out.push((u.name.clone(), Some(Type::Text))),
             _ => {}
         }
     }
@@ -281,7 +281,7 @@ pub fn bound_names(steps: &[Step], out: &mut HashSet<String>) {
             Step::Let(name, ..) => {
                 out.insert(name.clone());
             }
-            Step::Uuid(u) => {
+            Step::Made(u) => {
                 out.insert(u.name.clone());
             }
             Step::For(f) => {
@@ -443,7 +443,7 @@ pub fn link(file: &mut File) -> Vec<String> {
                 | TestStep::Expect(Expectation::Snapshot { of: e, .. }, _)
                 | TestStep::Given(_, e)
                 | TestStep::Signal(_, e, _)
-                | TestStep::Answer(_, _, Some(e)) => each(e),
+                | TestStep::Answer(_, _, Some(e), _) => each(e),
                 TestStep::Task(_, attempts, _) => {
                     for a in attempts {
                         if let Some(e) = &mut a.returns {

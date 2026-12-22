@@ -1379,7 +1379,7 @@ impl<'f> Taint<'f> {
                     }
                 }
                 // Made by the engine: nobody outside wrote it.
-                Step::Uuid(u) => self.bind(
+                Step::Made(u) => self.bind(
                     &u.name,
                     V {
                         t: T::default(),

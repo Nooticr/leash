@@ -395,7 +395,7 @@ impl<'a> Marker<'a> {
                         self.steps(els, addr, entered && late, looped);
                     }
                 }
-                Step::Uuid(x) => self.mark(key(x, STEP), self.ix.at.contains(&num(x.num))),
+                Step::Made(x) => self.mark(key(x, STEP), self.ix.at.contains(&num(x.num))),
                 Step::Parallel(list, _) => self.steps(list, addr, entered, looped),
                 Step::Race(r) => {
                     let won = self.ix.taken.get(&(addr.to_string(), r.seq as u64));
@@ -665,7 +665,7 @@ impl<'a> Lister<'a, '_> {
                         self.steps(els, policy, in_loop);
                     }
                 }
-                Step::Uuid(u) => {
+                Step::Made(u) => {
                     self.push(key(u, STEP), false, format!("let `{}`", u.name), u.line)
                 }
                 Step::If(i) => {

@@ -548,7 +548,7 @@ fn places(file: &File, steps: &[Step], addr: &str, idx: &str, out: &mut Places) 
                     places(file, b, addr, idx, out);
                 }
             }
-            Step::Uuid(u) => {
+            Step::Made(u) => {
                 out.insert(
                     format!("{addr}.{}{idx}", u.num),
                     (format!("let {}", u.name), u.def),

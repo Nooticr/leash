@@ -357,6 +357,10 @@ pub trait Host: Send {
     fn hold_long_waits(&mut self, _on: bool) {}
     /// One turn of an agent's model.
     fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String>;
+    /// In a test: a person is asked `name` here, where `scope` stands: which
+    /// `answer ... when` lines are for this question is read now.
+    fn asks(&mut self, _name: &str, _id: &str, _scope: &Value) {}
+
     /// In a test: how long this attempt of a task takes to be answered, in
     /// milliseconds (`task draft takes 20m returns ...`).
     fn takes(&mut self, _task: &str, _attempt: u32, _scope: &Value) -> u64 {

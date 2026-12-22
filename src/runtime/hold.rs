@@ -379,35 +379,41 @@ impl<'a, 'h> Runtime<'a, 'h> {
         !(played || time) || long || self.wanted.is_some_and(|w| w())
     }
 
-    /// `let id = uuid()`: made once; a run played again reads it back.
-    pub(super) fn uuid_step(&mut self, u: &'a Uuid, addr: &str, path: &str, idx: &str) -> R<()> {
+    /// `let id = uuid()`, `let at = now()`: made once; a run played again
+    /// reads it back.
+    pub(super) fn made_step(&mut self, u: &'a Made, addr: &str, path: &str, idx: &str) -> R<()> {
         let a = format!("{addr}.{}{idx}", u.num);
-        let id = match self.journal.recorded(&a, "uuid.made", 0) {
+        let made = match self.journal.recorded(&a, u.what.event(), 0) {
             Some(e) => e["data"]["value"].clone(),
             None => {
                 self.stop_here()?;
-                // In a test, the same each time: what it is compared with
-                // (`leash test --snapshots`) is written down once.
-                let seed = self.no_sleep.then(|| format!("{}:{a}", self.holder(None)));
-                let at = match (self.no_sleep, self.frozen) {
-                    (true, None) => 0,
-                    _ => self.clock(),
-                };
-                let id = crate::uuid::new(at, seed.as_deref())
-                    .map_err(|m| Stop::Failed(format!("`uuid()`: {m}")))?;
-                let id = Value::String(id);
+                let value = Value::String(match u.what {
+                    Making::Moment => crate::keep::stamp(self.clock()),
+                    Making::Id => self.new_id(&a)?,
+                });
                 self.emit(
                     &a,
                     &format!("{path}/{}{idx}", u.name),
-                    "uuid.made",
+                    u.what.event(),
                     0,
-                    json!({"value": id, "def": u.def}),
+                    json!({"value": value, "def": u.def}),
                 );
-                id
+                value
             }
         };
-        self.bind(&u.name, id);
+        self.bind(&u.name, made);
         Ok(())
+    }
+
+    fn new_id(&self, a: &str) -> R<String> {
+        // In a test, the same each time: what it is compared with
+        // (`leash test --snapshots`) is written down once.
+        let seed = self.no_sleep.then(|| format!("{}:{a}", self.holder(None)));
+        let at = match (self.no_sleep, self.frozen) {
+            (true, None) => 0,
+            _ => self.clock(),
+        };
+        crate::uuid::new(at, seed.as_deref()).map_err(|m| Stop::Failed(format!("`uuid()`: {m}")))
     }
 }
 

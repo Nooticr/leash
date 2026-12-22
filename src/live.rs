@@ -675,7 +675,7 @@ impl LiveHost {
                 None => req.clone().send_string(&text),
                 Some(halt) => {
                     let (req, text) = (req.clone(), text.clone());
-                    unless_lost(halt, move || req.send_string(&text))?
+                    *unless_lost(halt, move || Box::new(req.send_string(&text)))?
                 }
             };
             let again = match sent {

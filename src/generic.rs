@@ -510,7 +510,7 @@ pub fn each_expr(file: &mut File, f: &mut dyn FnMut(&mut Expr)) {
             match s {
                 TestStep::Given(_, e)
                 | TestStep::Tool(_, e, _)
-                | TestStep::Answer(_, _, Some(e)) => go(e, f),
+                | TestStep::Answer(_, _, Some(e), _) => go(e, f),
                 TestStep::GivenKept(_, k, e) => {
                     go(k, f);
                     go(e, f);

@@ -338,9 +338,11 @@ impl Walker<'_> {
                     };
                     after = self.steps(played, addr, idx, after);
                 }
-                Step::Uuid(u) => {
+                Step::Made(u) => {
                     let a = format!("{addr}.{}{idx}", u.num);
-                    after = self.step(&a, &u.name, "uuid.made", after).unwrap_or(after);
+                    after = self
+                        .step(&a, &u.name, u.what.event(), after)
+                        .unwrap_or(after);
                 }
                 Step::Let(..) | Step::Fail(..) => {}
                 Step::Say(say) => {

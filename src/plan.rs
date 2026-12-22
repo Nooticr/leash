@@ -237,6 +237,34 @@ fn race(f: &File, r: &Race, addr: &str, depth: usize, idx: &str, agent: Option<&
     n
 }
 
+/// `parallel { ... } and { ... }`: a block of steps for each branch, which has
+/// no address of its own.
+fn branches(
+    f: &File,
+    list: &[Step],
+    addr: &str,
+    depth: usize,
+    idx: &str,
+    agent: Option<&str>,
+) -> Vec<Node> {
+    let draw = |(k, branch): (usize, &Step)| {
+        let mut side = Node::new(
+            format!("{addr}{idx}"),
+            if k == 0 { "branch 1" } else { "and" },
+            "branch",
+            "",
+            String::new(),
+            depth,
+            branch.line(),
+        );
+        // The first is under the word `parallel` itself.
+        side.shown = k > 0;
+        side.children = steps(f, std::slice::from_ref(branch), addr, depth + 1, idx, agent);
+        side
+    };
+    list.iter().enumerate().map(draw).collect()
+}
+
 /// `hold account(id) { ... } else { ... }`: what is played while the locks
 /// are held, and what is instead when they cannot be had in time.
 fn hold(f: &File, h: &Hold, addr: &str, depth: usize, idx: &str, agent: Option<&str>) -> Node {
@@ -362,7 +390,7 @@ fn steps(
                 out.push(n);
             }
             // `start` … `await`: the started workflow, beside what follows it.
-            Step::Parallel(list, l) if matches!(list.last(), Some(Step::Seq(_))) => {
+            Step::Parallel(list, l) if matches!(list.as_slice(), [Step::Run(_), Step::Seq(_)]) => {
                 let mut n = Node::new(
                     format!("{addr}{idx}"),
                     "start, until its await",
@@ -385,18 +413,29 @@ fn steps(
                     depth,
                     *l,
                 );
-                n.children = steps(f, list, addr, depth + 1, idx, agent);
+                n.children = if list.iter().all(|s| matches!(s, Step::Seq(_))) {
+                    branches(f, list, addr, depth, idx, agent)
+                } else {
+                    steps(f, list, addr, depth + 1, idx, agent)
+                };
                 out.push(n);
             }
             Step::Race(r) => out.push(race(f, r, addr, depth, idx, agent)),
             Step::Seq(list) => out.extend(steps(f, list, addr, depth, idx, agent)),
             Step::Hold(h) => out.push(hold(f, h, addr, depth, idx, agent)),
-            Step::Uuid(u) => out.push(Node::new(
+            Step::Made(u) => out.push(Node::new(
                 at(u.num),
                 &u.name,
-                "uuid",
-                "uuid    ",
-                "a name nothing else has, made once".into(),
+                u.what.word(),
+                match u.what {
+                    Making::Id => "uuid    ",
+                    Making::Moment => "now     ",
+                },
+                match u.what {
+                    Making::Id => "a name nothing else has, made once",
+                    Making::Moment => "the moment it is reached, read once",
+                }
+                .into(),
                 depth,
                 u.line,
             )),
@@ -699,7 +738,7 @@ fn touched(events: &[Value]) -> Vec<(String, &'static str)> {
             "follow.started" | "watch.looked" | "follow.looked" | "lock.taken" => "running",
             "call.done" | "said" | "signal.emitted" | "wait.done" | "run.spawned"
             | "metric.posted" | "note.written" | "follow.done" | "watch.done" | "lock.released"
-            | "lock.timeout" | "uuid.made" => "done",
+            | "lock.timeout" | "uuid.made" | "now.read" => "done",
             k if k.starts_with("queue.") => "done",
             _ => continue,
         };

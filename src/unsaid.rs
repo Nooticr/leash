@@ -246,12 +246,17 @@ fn steps<'a>(
                     flush(depth + 1, &mut inner, out);
                 }
             }
-            Step::Parallel(..) => {
+            Step::Parallel(list, _) => {
                 flush(depth, notes, out);
                 out.push(format!("{pad}parallel"));
-                out.push(format!(
-                    "{pad}    its steps run side by side; none reads what another makes"
-                ));
+                out.push(match list.iter().all(|s| matches!(s, Step::Seq(_))) {
+                    true => format!(
+                        "{pad}    its branches run side by side, the steps of each in order; none reads what another makes"
+                    ),
+                    false => format!(
+                        "{pad}    its steps run side by side; none reads what another makes"
+                    ),
+                });
                 for b in s.blocks() {
                     let mut inner = vec![];
                     steps(file, b, agent, policy, depth + 1, &mut inner, out);

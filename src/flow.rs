@@ -425,7 +425,7 @@ impl<'f> Walk<'f> {
                 | Step::Wait(_)
                 | Step::WaitSignal(_)
                 | Step::Fail(..)
-                | Step::Uuid(_)
+                | Step::Made(_)
                 | Step::Keep(_)
                 | Step::Post(_) => {}
             }

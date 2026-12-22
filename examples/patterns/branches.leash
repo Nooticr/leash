@@ -1,0 +1,163 @@
+// How work is split into branches, and how they all come together again:
+// patterns 1 to 8, 37 and 38 of the catalogue (workflowpatterns.com). When not
+// all of them are waited for is in joins.leash.
+//
+//   leash test examples/patterns/branches.leash
+
+api office {
+  url: "https://api.office.example/v1"
+  key: OFFICE_TOKEN
+  tool pack(order: Text) -> Text  post "/packing"  "Pack an order."
+  tool bill(order: Text) -> Text  post "/bills"  "Write the bill of an order."
+  tool ship(order: Text, with: Text) -> Text  post "/shipments"  "Hand a parcel to the carrier."
+  tool insure(order: Text) -> Text  post "/insurance"  "Insure a parcel."
+  tool declare(order: Text) -> Text  post "/customs"  "Declare a parcel to customs."
+  tool review(order: Text, by: Text) -> Bool  post "/reviews"  "Ask one person of the office to look at an order."
+  tool file(order: Text, what: Text) -> Text  post "/files"  "Keep a note with an order."
+}
+
+// 1. Sequence: a step begins once the one before it has ended.
+workflow p01_sequence(order: Text) -> Text {
+  call pack(order: order) -> parcel: Text
+  call ship(order: order, with: parcel) -> sent: Text
+  return sent
+}
+
+// 2. Parallel split, and 3. Synchronization: both begin at once, and the
+// parcel leaves once both have ended.
+workflow p02_p03_split_and_synchronize(order: Text) -> Text {
+  parallel {
+    call pack(order: order) -> parcel: Text
+    call bill(order: order) -> paper: Text
+  }
+  call ship(order: order, with: "{parcel} and {paper}") -> sent: Text
+  return sent
+}
+
+// 4. Exclusive choice, and 5. Simple merge: one branch of several, and what
+// follows is written once.
+workflow p04_p05_choose_and_merge(order: Text, abroad: Bool) -> Text {
+  let paper = if abroad {
+    call declare(order: order) -> form: Text
+    yield form
+  } else {
+    yield "nothing to declare"
+  }
+  call ship(order: order, with: paper) -> sent: Text
+  return sent
+}
+
+// 6. Multi-choice, and 7. Structured synchronizing merge: any of the
+// branches, or all, or none; what follows waits for those that were begun.
+workflow p06_p07_some_of_them(order: Text, abroad: Bool, dear: Bool) -> Text {
+  parallel {
+    let form = if abroad { call declare(order: order) -> f: Text  yield f } else { yield "-" }
+    let cover = if dear { call insure(order: order) -> c: Text  yield c } else { yield "-" }
+  }
+  call ship(order: order, with: "{form} {cover}") -> sent: Text
+  return sent
+}
+
+// 8. Multi-merge: what follows is done once for each branch that gets there,
+// without waiting for the others.
+workflow p08_multi_merge(order: Text, by: List<Text>) -> Int {
+  let filed = for person in by parallel 3 {
+    call review(order: order, by: person) -> ok: Bool
+    call file(order: order, what: "{person}: {ok}") -> note: Text
+    yield note
+  }
+  return filed.len
+}
+
+// 37. Local synchronizing merge, and 38. General synchronizing merge: whatever
+// was begun is waited for, though which it is was chosen on the way, one goes
+// round until it is satisfied and another has branches of its own.
+workflow p37_p38_whatever_was_begun(order: Text, abroad: Bool) -> Text {
+  parallel {
+    let looked = repeat up to 3 until good {
+      call review(order: order, by: "ana") -> good: Bool
+      yield round
+    }
+  } and {
+    let papers = if abroad {
+      parallel {
+        call declare(order: order) -> form: Text
+        call insure(order: order) -> cover: Text
+      }
+      yield "{form} and {cover}"
+    } else {
+      yield "no papers"
+    }
+    call file(order: order, what: papers) -> note: Text
+  }
+  return "looked at {looked} times, {papers}"
+}
+
+test "1. Sequence" {
+  run p01_sequence(order: "A-1")
+  tool pack returns "a parcel"
+  tool ship when with == "a parcel" returns "sent"
+  expect done
+  expect result == "sent"
+}
+
+test "2, 3. Parallel split, and synchronization" {
+  run p02_p03_split_and_synchronize(order: "A-1")
+  tool pack returns "a parcel"
+  tool bill returns "a bill"
+  tool ship when with == "a parcel and a bill" returns "sent"
+  expect done
+  expect result == "sent"
+}
+
+test "4, 5. Exclusive choice, and simple merge: abroad" {
+  run p04_p05_choose_and_merge(order: "A-1", abroad: true)
+  tool declare returns "form 7"
+  tool ship when with == "form 7" returns "sent"
+  expect done
+}
+
+test "4, 5. Exclusive choice, and simple merge: at home" {
+  run p04_p05_choose_and_merge(order: "A-1", abroad: false)
+  tool ship when with == "nothing to declare" returns "sent"
+  expect done
+}
+
+test "6, 7. Multi-choice: both" {
+  run p06_p07_some_of_them(order: "A-1", abroad: true, dear: true)
+  tool declare returns "form 7"
+  tool insure returns "cover 3"
+  tool ship when with == "form 7 cover 3" returns "sent"
+  expect done
+}
+
+test "6, 7. Multi-choice: one" {
+  run p06_p07_some_of_them(order: "A-1", abroad: false, dear: true)
+  tool insure returns "cover 3"
+  tool ship when with == "- cover 3" returns "sent"
+  expect done
+}
+
+test "8. Multi-merge" {
+  run p08_multi_merge(order: "A-1", by: ["ana", "bo", "cy"])
+  tool review returns true
+  tool file returns "kept"
+  expect done
+  expect result == 3
+}
+
+test "37, 38. Whatever was begun: abroad" {
+  run p37_p38_whatever_was_begun(order: "A-1", abroad: true)
+  tool review returns true
+  tool declare returns "form 7"
+  tool insure returns "cover 3"
+  tool file when what == "form 7 and cover 3" returns "kept"
+  expect result == "looked at 1 times, form 7 and cover 3"
+}
+
+test "37, 38. Whatever was begun: at home" {
+  run p37_p38_whatever_was_begun(order: "A-1", abroad: false)
+  tool review returns true
+  tool file when what == "no papers" returns "kept"
+  expect result == "looked at 1 times, no papers"
+}

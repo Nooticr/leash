@@ -90,7 +90,7 @@ pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 116] = [
+pub const EVENT_KINDS: [&str; 117] = [
     "once.claimed",
     "once.found",
     "memory.read",
@@ -125,6 +125,7 @@ pub const EVENT_KINDS: [&str; 116] = [
     "metric.posted",
     "note.written",
     "uuid.made",
+    "now.read",
     "payment.signed",
     "mandate.signed",
     "lock.waiting",
@@ -2631,7 +2632,7 @@ impl<'a> Checker<'a> {
                 }
                 Step::Repeat(r) => out.extend(r.bind.clone()),
                 Step::Hold(h) => out.extend(h.bind.clone()),
-                Step::Uuid(u) => {
+                Step::Made(u) => {
                     out.insert(u.name.clone());
                 }
                 _ => {}
@@ -3484,7 +3485,7 @@ impl<'a> Checker<'a> {
                             )
                         }
                     }
-                    TestStep::Answer(n, _, _) | TestStep::AnswerBy(n, _, _, _)
+                    TestStep::Answer(n, ..) | TestStep::AnswerBy(n, ..)
                         if !tasks.contains(n.as_str()) && !asks.contains(n.as_str()) =>
                     {
                         self.err(
@@ -3659,8 +3660,22 @@ impl<'a> Checker<'a> {
                 }
             }
             for s in &t.steps {
+                if let TestStep::Answer(n, _, _, Some(when))
+                | TestStep::AnswerBy(n, _, _, _, Some(when)) = s
+                {
+                    if let Some(mut stands) = self.stands.get(n.as_str()).cloned() {
+                        for (scopes, _) in &mut stands {
+                            scopes.push(plain.clone());
+                        }
+                        self.test_reads(t, when, t.line, &stands, |_| {
+                            format!(
+                                ": the `when` of an answer reads what stands where `{n}` is asked"
+                            )
+                        });
+                    }
+                }
                 match s {
-                    TestStep::Given(_, e) | TestStep::Answer(_, _, Some(e)) => {
+                    TestStep::Given(_, e) | TestStep::Answer(_, _, Some(e), _) => {
                         values.push((e, t.line))
                     }
                     TestStep::GivenKept(_, k, e) => values.extend([(k, t.line), (e, t.line)]),
@@ -3750,7 +3765,11 @@ impl<'a> Checker<'a> {
                 first = None;
                 break;
             }
-            first.get_or_insert(found);
+            // Of several places, the one where something resembles it.
+            let near = |f: &[String]| f.iter().any(|m| m.contains("did you mean"));
+            if first.as_ref().is_none_or(|f| near(&found) && !near(f)) {
+                first = Some(found);
+            }
         }
         self.loops = vec![];
         self.errs = before;
@@ -4475,11 +4494,15 @@ impl<'a> Checker<'a> {
                             self.err(a.line, "`timeout` needs what to do then: `then notify ...` or `then abort`".into());
                         }
                     }
+                    if !self.f.tests.is_empty() {
+                        let here = (scopes.clone(), self.loops.clone());
+                        self.stands.entry(&a.out_name).or_default().push(here);
+                    }
                     self.bind(scopes, &a.out_name, a.line);
                 }
                 Step::Seq(list) => self.steps(list, scopes, inh, true),
                 Step::Hold(h) => self.hold(h, scopes, inh),
-                Step::Uuid(u) => self.bind(scopes, &u.name, u.line),
+                Step::Made(u) => self.bind(scopes, &u.name, u.line),
                 Step::Let(name, e, line, ty) => {
                     if let Some(t) = ty {
                         self.ty(t, *line);
@@ -4798,6 +4821,21 @@ impl<'a> Checker<'a> {
                     self.names(&po.value, scopes, &mut vec![], po.line);
                 }
                 Step::Parallel(steps, line) => {
+                    // Nothing is handed out from between two that go on side
+                    // by side: whose would come first?
+                    for branch in steps {
+                        match branch {
+                            Step::Seq(own) => {
+                                for y in own {
+                                    if let Step::Yield(_, at) = y {
+                                        self.err(*at, "a branch of a `parallel` hands nothing out: what it makes is read after the block, by its name".into());
+                                    }
+                                }
+                                self.held_out(own);
+                            }
+                            other => self.held_out(std::slice::from_ref(other)),
+                        }
+                    }
                     if steps.len() < 2 {
                         self.err(*line, "a `parallel` block needs at least two steps".into());
                     }
@@ -4834,15 +4872,12 @@ impl<'a> Checker<'a> {
                         self.steps(branch, scopes, inh, true);
                         scopes.pop();
                     }
-                    match &i.bind {
-                        Some(b) => {
-                            if !yields(&i.then, true) || !yields(&i.els, true) {
-                                self.err(i.line, format!("`{b} = if ...` needs a `yield` in both branches, and an `else`"));
-                            }
-                            self.bind(scopes, b, i.line);
+                    // With no name, it hands on what it yields (`held_out`).
+                    if let Some(b) = &i.bind {
+                        if !yields(&i.then, true) || !yields(&i.els, true) {
+                            self.err(i.line, format!("`{b} = if ...` needs a `yield` in both branches, and an `else`"));
                         }
-                        // With no name, it hands on what it yields (`held_out`).
-                        None => {}
+                        self.bind(scopes, b, i.line);
                     }
                 }
                 Step::Race(r) => {
@@ -4865,13 +4900,6 @@ impl<'a> Checker<'a> {
                             );
                         }
                         self.bind(scopes, b, r.line);
-                    } else if r.ways.iter().any(|w| yields(w, false)) {
-                        if let Some(k) = r.ways.iter().position(|w| !yields(w, true)) {
-                            self.err(
-                                r.lines[k],
-                                "one way of this `race` yields a value, and this one does not: any of them may come in first".into(),
-                            );
-                        }
                     }
                     if let Some(b) = &r.isolated {
                         self.bind(scopes, b, r.line);
@@ -6071,6 +6099,11 @@ impl<'a> Checker<'a> {
                     // An agent, as a value, is written with its brackets.
                     if self.f.agent(n).is_some() {
                         hint = format!(": `{n}` is an agent; as a value it is written `{n}(...)`, with what it is given, or `{n}()`");
+                    }
+                    // Work of a queue, kept over the runs, is no value.
+                    if self.f.queue(n).is_some() {
+                        self.err(line, format!("`{n}` is a queue, not a value: `for x in {n}.ready` goes through what is ready, and `let f = {n}.figures()` reads how it stands (`f.open`, `f.ready`)"));
+                        return;
                     }
                     match self.no_shape(n) {
                         Some(why) => self.err(line, why),

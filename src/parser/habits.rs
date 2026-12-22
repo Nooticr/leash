@@ -71,6 +71,9 @@ const ONE_AT_A_TIME: &str = "to do something one run at a time, declare `lock ac
 /// How a name nobody else has is made.
 const AN_ID: &str = "an id nobody else has is made by a step of its own, `let id = uuid()`";
 
+/// How the time is read.
+const THE_TIME: &str = "the moment a run has come to is read by a step of its own, `let at = now()`; `started` is the moment the run began, and `today` its day";
+
 /// What a name of another language is called here, as a value: read after
 /// "is read before anything produces it".
 pub(crate) fn value(name: &str) -> Option<String> {
@@ -80,6 +83,7 @@ pub(crate) fn value(name: &str) -> Option<String> {
         "True" | "TRUE" => meant("true"),
         "False" | "FALSE" => meant("false"),
         "or" => Some(": `or` is written `||`".into()),
+        "now" | "Date" | "datetime" | "DateTime" | "Instant" => Some(format!(": {THE_TIME}")),
         _ => None,
     }
 }
@@ -97,6 +101,9 @@ pub(crate) fn called(name: &str) -> Option<String> {
         ("uuid" | "Uuid" | "UUID" | "ulid", _)
         | (_, "uuid4" | "uuidv4" | "uuid7" | "uuidv7" | "randomUUID" | "nanoid" | "guid") => {
             return Some(format!(": {AN_ID}"))
+        }
+        (_, "now" | "utcnow" | "timestamp" | "getTime" | "currentTimeMillis") => {
+            return Some(format!(": {THE_TIME}"))
         }
         ("HashMap" | "Map" | "Dict" | "dict" | "BTreeMap", _) => {
             return Some(
@@ -132,6 +139,10 @@ pub(crate) fn a_type(name: &str) -> Option<String> {
         "Uuid" | "UUID" | "uuid" => {
             Some(": an id is a `Text`, made by a step of its own, `let id = uuid()`".into())
         }
+        "Date" | "DateTime" | "Datetime" | "Timestamp" | "Instant" | "Time" | "Duration" => Some(
+            ": a day is a `Text`, \"2027-01-02\", and so is a moment, \"2027-01-01T23:30:00Z\": `d.is_date`, `d.add_days(3)`, `a.days_until(b)`, `m.is_moment`, `a.minutes_until(b)`"
+                .into(),
+        ),
         "Mutex" | "RwLock" | "RWLock" | "Lock" | "RLock" | "Semaphore" => {
             Some(format!(": {ONE_AT_A_TIME}"))
         }

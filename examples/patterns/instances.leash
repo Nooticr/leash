@@ -1,0 +1,177 @@
+// The same work many times over: patterns 12 to 15, 26, 27, 36, 41 and 42.
+// How many of them are waited for is in joins.leash.
+//
+//   leash test examples/patterns/instances.leash
+
+use roles { owner }
+
+api office {
+  url: "https://api.office.example/v1"
+  key: OFFICE_TOKEN
+  tool hear(name: Text) -> List<Text>  post "/statements"  "Hear a witness, and who else they say was there."
+  tool notify(name: Text) -> Text  post "/letters"  "Send somebody the standard letter."
+  tool check(name: Text) -> Bool  post "/checks"  "Check one entry of a list."
+}
+
+type Case { id: Text }
+signal case_closed: Case
+
+type Witness { name: Text }
+queue witnesses: Witness by name
+
+workflow letter(name: Text) -> Text {
+  call notify(name: name) -> sent: Text
+  return sent
+}
+
+// 12. Multiple instances without synchronization: each letter is a run of its
+// own, and nothing here waits for them.
+workflow p12_not_waited_for(names: List<Text>) -> Int {
+  for name in names { spawn letter(name) -> run }
+  return names.len
+}
+
+// 13. Multiple instances known when the program is written: three copies.
+workflow p13_known_when_written(name: Text) -> Int {
+  let sent = for copy in range(1, 3) parallel 3 {
+    call notify(name: "{name}, copy {copy}") -> s: Text
+    yield s
+  }
+  return sent.len
+}
+
+// 14. Known when the run gets there: one for each name it was given.
+workflow p14_known_when_begun(names: List<Text>) -> Int {
+  let sent = for name in names parallel 5 {
+    call notify(name: name) -> s: Text
+    yield s
+  }
+  return sent.len
+}
+
+// 15. Not known before the work is done: each witness may name others. Who is
+// still to be heard is in a queue, and nobody is heard twice.
+workflow p15_known_at_the_end(first: Text) -> Int {
+  add witnesses Witness { name: first } "the first to be heard"
+  let rounds = repeat up to 20 until left.open == 0 {
+    for w in witnesses.ready parallel 4 {
+      call hear(name: w.name) -> others: List<Text>
+      for name in others {
+        let known = witnesses.status(name)
+        if known.state == "none" { add witnesses Witness { name: name } "named by {w.name}" }
+      }
+      close witnesses w done evidence "heard"
+    }
+    let left = witnesses.figures()
+    yield round
+  }
+  return rounds
+}
+
+// 26. Cancel multiple instance activity: the case is closed, and all that is
+// under way for it is stopped.
+workflow p26_all_stopped(case: Text, names: List<Text>) -> Text {
+  let end = race {
+    let heard = for name in names parallel 10 {
+      ask owner -> came: Approval { label: "Have they answered?"  show: "{case}: {name}" }
+      yield name
+    }
+    yield "{heard.len} answered"
+  } or {
+    wait for signal case_closed where c.id == case timeout 30d -> c
+    yield "closed"
+  }
+  return end
+}
+
+// 27. Complete multiple instance activity: at the deadline the rest are
+// stopped, and those that did end count.
+workflow p27_those_who_did(case: Text, names: List<Text>) -> List<Text> {
+  let heard = for name in names parallel 10 {
+    race {
+      ask owner -> came: Approval { label: "Have they answered?"  show: "{case}: {name}" }
+      yield name
+    } or {
+      wait 7d
+    }
+  }
+  return heard
+}
+
+// 36. Dynamic partial join: how many are needed is only known as they come in.
+// Here it is enough once more have said yes than are still to be asked.
+workflow p36_enough_as_they_come(names: List<Text>) -> Int {
+  let yes = repeat up to 100 until count > names.len - round {
+    call check(name: names.at(round)) -> ok: Bool
+    let count = (previous(count) ?? 0) + if ok { 1 } else { 0 }
+    yield count
+  }
+  return yes
+}
+
+// 41. Thread merge, and 42. Thread split: one stream becomes as many as there
+// are copies, and one again.
+workflow p41_p42_split_and_merge(name: Text, copies: Int) -> Text {
+  let sent = for copy in range(1, copies) parallel 8 {
+    call notify(name: "{name}, copy {copy}") -> s: Text
+    yield s
+  }
+  return "{name}: {sent.len} copies"
+}
+
+test "12. Without synchronization" {
+  run p12_not_waited_for(names: ["ana", "bo"]) as owner
+  expect done
+  expect begun letter
+  expect result == 2
+}
+
+test "13. Known when written" {
+  run p13_known_when_written(name: "ana") as owner
+  tool notify returns "sent"
+  expect result == 3
+}
+
+test "14. Known when begun" {
+  run p14_known_when_begun(names: ["ana", "bo", "cy", "di"]) as owner
+  tool notify returns "sent"
+  expect result == 4
+}
+
+test "15. Known at the end: four heard in three rounds, nobody twice" {
+  run p15_known_at_the_end(first: "ana") as owner
+  tool hear when name == "ana" returns ["bo", "cy"]
+  tool hear when name == "bo" returns ["di", "ana"]
+  tool hear returns []
+  expect witnesses.len == 4
+  expect result == 3
+}
+
+test "26. All stopped: one has answered, and the case is closed" {
+  run p26_all_stopped(case: "K-1", names: ["ana", "bo"]) as owner
+  answer came when name == "ana" with approve
+  signal case_closed(Case { id: "K-1" })
+  expect done
+  expect result == "closed"
+  expect event workflow.done
+}
+
+test "27. Those who did: the rest are stopped after a week" {
+  run p27_those_who_did(case: "K-1", names: ["ana", "bo", "cy"]) as owner
+  answer came when name != "bo" with approve
+  later 8d
+  expect done
+  expect result == ["ana", "cy"]
+}
+
+test "36. Enough as they come: three yeses of five, and two are not asked" {
+  run p36_enough_as_they_come(names: ["ana", "bo", "cy", "di", "ed"]) as owner
+  tool check returns true
+  expect result == 3
+}
+
+test "41, 42. Split and merge" {
+  run p41_p42_split_and_merge(name: "ana", copies: 4) as owner
+  tool notify returns "sent"
+  expect result == "ana: 4 copies"
+}
