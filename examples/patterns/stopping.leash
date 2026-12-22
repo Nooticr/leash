@@ -1,22 +1,9 @@
 // Going round, and stopping: patterns 10, 11, 19 to 22, 25 and 43.
 //
-//   leash test examples/patterns/stopping.leash
-
-use roles { owner }
-
-api office {
-  url: "https://api.office.example/v1"
-  key: OFFICE_TOKEN
-  tool pack(order: Text) -> Text  post "/packing"  "Pack an order."
-  tool look(order: Text, at: Text) -> Text  post "/looks"  "Look an order over at one of the desks: which desk is next, or done."
-  tool unpack(order: Text) -> Text  post "/unpacking"  "Put what was packed back on the shelves."
-  tool ship(order: Text) -> Text  post "/shipments"  "Hand a parcel to the carrier."
-}
+//   leash test examples/patterns
 
 type Order { order: Text }
 signal order_withdrawn: Order
-
-lock desk
 
 // 10. Arbitrary cycles: from any desk to any other, and back. A loop has one
 // way in and one way out here; where to go next is a value, and each round
@@ -59,7 +46,7 @@ workflow p20_cancel_case(order: Text) -> Text {
   access { run: [owner]  decide: [owner] }
   on cancel { notify owner "{order} was cancelled" }
   ask owner -> go: Approval { label: "Send it?"  show: order }
-  call ship(order: order) -> sent: Text
+  call ship(order: order, with: "the post") -> sent: Text
   return sent
 }
 
@@ -76,10 +63,10 @@ workflow p21_structured_loop(order: Text) -> Int {
 // 22. Recursion: a function calls itself, as deep as its value goes. A
 // workflow does not: its plan is known before it runs, and is as long as it
 // is. What is as deep as the data goes into a queue (`p15`), or is a value.
-type Part { name: Text, parts: List<Part> }
-fn pieces(p: Part) -> Int { 1 + p.parts.map(x => pieces(x)).sum }
+type Piece { name: Text, parts: List<Piece> }
+fn pieces(p: Piece) -> Int { 1 + p.parts.map(x => pieces(x)).sum }
 
-workflow p22_recursion(whole: Part) -> Int { return pieces(whole) }
+workflow p22_recursion(whole: Piece) -> Int { return pieces(whole) }
 
 // 25. Cancel region: several steps, and all that is under way in them, are
 // withdrawn together. What was held is let go of, and what was done is put
@@ -89,7 +76,7 @@ workflow packing(order: Text) -> Text {
   hold desk {
     call pack(order: order) -> parcel: Text
     ask owner -> go: Approval { label: "Send it?"  show: parcel }
-    call ship(order: order) -> sent: Text
+    call ship(order: order, with: "the post") -> sent: Text
   }
   return sent
 }
@@ -115,7 +102,7 @@ workflow p43_explicit_termination(order: Text) -> Text {
       call pack(order: order) -> parcel: Text
       ask owner -> go: Approval { label: "Send it?"  show: order }
     }
-    call ship(order: order) -> sent: Text
+    call ship(order: order, with: "the post") -> sent: Text
     yield sent
   } or {
     call look(order: order, at: "legal") -> state: Text
@@ -161,7 +148,7 @@ test "21. Structured loop" {
 }
 
 test "22. Recursion" {
-  run p22_recursion(whole: Part { name: "car", parts: [Part { name: "wheel", parts: [] }, Part { name: "door", parts: [Part { name: "handle", parts: [] }] }] })
+  run p22_recursion(whole: Piece { name: "car", parts: [Piece { name: "wheel", parts: [] }, Piece { name: "door", parts: [Piece { name: "handle", parts: [] }] }] })
   expect result == 4
 }
 

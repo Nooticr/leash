@@ -6,17 +6,8 @@
 use leash::Program;
 use std::collections::BTreeSet;
 
-fn programs() -> Vec<Program> {
-    let mut paths: Vec<_> = std::fs::read_dir("examples/patterns")
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .filter(|p| p.extension().is_some_and(|x| x == "leash"))
-        .collect();
-    paths.sort();
-    paths
-        .iter()
-        .map(|p| Program::load(p.to_str().unwrap()).unwrap_or_else(|e| panic!("{}", e.join("\n"))))
-        .collect()
+fn program() -> Program {
+    Program::load("examples/patterns").unwrap_or_else(|e| panic!("{}", e.join("\n")))
 }
 
 /// `p02_p03_split_and_synchronize`: 2 and 3.
@@ -30,15 +21,14 @@ fn numbers(workflow: &str) -> Vec<u32> {
 #[test]
 fn every_pattern_of_the_catalogue_is_written_and_tested() {
     let mut there = BTreeSet::new();
-    for p in programs() {
-        for w in &p.file.workflows {
-            let tested = p.file.tests.iter().any(|t| t.workflow == w.name);
-            // `look`, `letter`: what a pattern begins or runs is played there.
-            let begun = numbers(&w.name).is_empty();
-            assert!(tested || begun, "{} has no test", w.name);
-            for n in numbers(&w.name) {
-                assert!(there.insert(n), "pattern {n} is there twice");
-            }
+    let p = program();
+    for w in &p.file.workflows {
+        let tested = p.file.tests.iter().any(|t| t.workflow == w.name);
+        // `look`, `letter`: what a pattern begins or runs is played there.
+        let begun = numbers(&w.name).is_empty();
+        assert!(tested || begun, "{} has no test", w.name);
+        for n in numbers(&w.name) {
+            assert!(there.insert(n), "pattern {n} is there twice");
         }
     }
     assert_eq!(there, (1..=43).collect(), "a pattern is missing");
@@ -46,31 +36,39 @@ fn every_pattern_of_the_catalogue_is_written_and_tested() {
 
 #[test]
 fn every_pattern_does_what_it_says() {
-    let mut played = 0;
-    for p in programs() {
-        for r in p.test() {
-            assert!(
-                r.failures.is_empty(),
-                "{}, test \"{}\":\n{}",
-                p.files[0],
-                r.name,
-                r.failures.join("\n")
-            );
-            played += 1;
-        }
+    let played = program().test();
+    for r in &played {
+        assert!(
+            r.failures.is_empty(),
+            "test \"{}\":\n{}",
+            r.name,
+            r.failures.join("\n")
+        );
     }
-    assert!(played >= 53, "only {played} tests were played");
+    assert!(played.len() >= 53, "only {} were played", played.len());
 }
 
-/// The page of the book says where each pattern is: a row for each number.
+/// The book has a row for each, and counts them right: so many as described,
+/// so many another way.
 #[test]
 fn the_book_names_every_pattern() {
-    let page = std::fs::read_to_string("docs/src/ch16-08-patterns.md").unwrap();
+    let page = std::fs::read_to_string("docs/src/appendix-07-patterns.md").unwrap();
+    let mut fits = std::collections::BTreeMap::new();
     for n in 1..=43 {
         let row = page
             .lines()
             .find(|l| l.starts_with(&format!("| {n} |")))
             .unwrap_or_else(|| panic!("no row for pattern {n}"));
-        assert_eq!(row.matches('|').count(), 5, "{row}");
+        let cells: Vec<&str> = row.split('|').map(str::trim).collect();
+        assert_eq!(cells.len(), 6, "{row}");
+        *fits.entry(cells[3].to_string()).or_insert(0) += 1;
+    }
+    for (how, said) in [
+        ("yes", "**{}** are written as they are described"),
+        ("another way", "**{}** are written *another way*"),
+        ("no", "**{}**, recursion, is for functions"),
+    ] {
+        let said = said.replace("{}", &fits[how].to_string());
+        assert!(page.contains(&said), "the page does not say: {said}");
     }
 }

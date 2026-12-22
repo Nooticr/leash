@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- *Show Workflow* and *Show Run* draw a `race` with its ways side by side, the
+  branches of a `parallel { … } and { … }`, and the steps under a `hold`, which
+  were not drawn.
+- `race`, `or` and `takes` are coloured as words of the language.
+
 ## 1.2.0
 
 - **A step debugger** (`leash dap`: needs a Leash after 2.7.0). *Debug this

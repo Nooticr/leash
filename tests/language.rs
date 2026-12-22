@@ -4193,7 +4193,7 @@ test "all three, then what follows reads them all" {
   }
   return "x""#,
         ),
-        "stand on their own",
+        "so an `ensure` there follows nothing",
     );
     refused(
         &program(

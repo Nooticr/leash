@@ -513,3 +513,70 @@ main {
             (identifier)
             (string
               (string_content))))))))
+
+==================
+Ways and branches side by side, joined by a word
+==================
+
+main() {
+  answer = race isolated as lost {
+    yield 1
+  } or {
+    yield 2
+  }
+  parallel {
+    wait 1s
+  } and {
+    wait 2s
+  }
+  yes = for x in xs parallel 3 first 2 { yield x }
+}
+
+---
+
+(source_file
+  (clause
+    (call_expression
+      (identifier)
+      (arguments))
+    (block
+      (assignment
+        (identifier)
+        (identifier))
+      (clause
+        (identifier)
+        (identifier)
+        (identifier)
+        (block
+          (clause
+            (identifier)
+            (integer)))
+        (identifier)
+        (block
+          (clause
+            (identifier)
+            (integer))))
+      (clause
+        (identifier)
+        (block
+          (clause
+            (identifier)
+            (duration)))
+        (identifier)
+        (block
+          (clause
+            (identifier)
+            (duration))))
+      (assignment
+        (identifier)
+        (for_expression
+          (identifier)
+          (identifier)
+          (identifier)
+          (integer)
+          (identifier)
+          (integer)
+          (block
+            (clause
+              (identifier)
+              (identifier))))))))

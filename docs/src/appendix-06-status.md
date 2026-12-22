@@ -492,13 +492,25 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   items behind it are begun before it ends; a loop without `trip` begins
   its items as fast as its width allows, as before. The run's own limits are not set aside. What an item had yielded before it failed is dropped with it. An
   item set aside is not tried again by a resume.
-- **Locks** ([§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)) are held between the processes that share a runs folder, and
-  by nothing wider: a member on another machine has its own, and a transport
-  carries no lock. A run that died keeps what it held until it is played again
+- **Locks** ([§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)) are held between the processes that share a runs folder; a
+  `public lock` of a workspace is held between all its members, on NATS where
+  they are on several machines. One NATS server is one place: if it loses its
+  disk it forgets who holds what, and while it does not answer nobody new is let
+  in. A run that died keeps what it held until it is played again
   or a person lets go of it, since the engine cannot tell a dead run from a
   slow one. The order the compiler holds is that of locks: a `hold` around an
   `ask`, a `wait for signal` or a tool that waits in its turn is not refused,
   and keeps the others out for as long as that takes.
+- **`race` and `first N`** ([§6](https://github.com/nooticr/leash/blob/main/SPEC.md#6-order-loops-and-branches)) let go of a model's turn, not of a tool call:
+  one that has been sent is waited for, however long it takes, and the run goes
+  on after it. What a way did outside is not undone. Neither a race nor a loop
+  may be left with `break` from inside one of its ways. In a `parallel`, a step
+  that fails fails the block once the others have ended: it does not stop them.
+- **A workflow does not run itself**, by itself or through another: its plan is
+  known before it begins. Work as deep as its data goes through a `queue`, or an
+  `fn` that calls itself.
+- **`now()`** is read to the second, and the moment of a signal is to be carried
+  in its value where a run compares the two.
 - **A parked `wait`** goes on when something plays the run again: `leash
   serve` within half a minute of the moment, or `leash run` by hand. A
   run played by nothing waits past its moment. `wait` is not a calendar:

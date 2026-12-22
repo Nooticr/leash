@@ -1,17 +1,7 @@
 // The same work many times over: patterns 12 to 15, 26, 27, 36, 41 and 42.
 // How many of them are waited for is in joins.leash.
 //
-//   leash test examples/patterns/instances.leash
-
-use roles { owner }
-
-api office {
-  url: "https://api.office.example/v1"
-  key: OFFICE_TOKEN
-  tool hear(name: Text) -> List<Text>  post "/statements"  "Hear a witness, and who else they say was there."
-  tool notify(name: Text) -> Text  post "/letters"  "Send somebody the standard letter."
-  tool check(name: Text) -> Bool  post "/checks"  "Check one entry of a list."
-}
+//   leash test examples/patterns
 
 type Case { id: Text }
 signal case_closed: Case

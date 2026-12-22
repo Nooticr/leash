@@ -1,27 +1,17 @@
 // How branches come together again when not all of them are waited for:
 // patterns 9 and 28 to 36 of the catalogue (workflowpatterns.com).
 //
-//   leash test examples/patterns/joins.leash
+//   leash test examples/patterns
 
-use roles { owner }
-
-api office {
-  url: "https://api.office.example/v1"
-  key: OFFICE_TOKEN
-  tool review(order: Text, by: Text) -> Bool  post "/reviews"  "Ask one person of the office to look at an order."
-  tool ship(order: Text, with: Text) -> Text  post "/shipments"  "Hand a parcel to the carrier."
-  tool quote(item: Text, from: Text) -> Int  get "/quotes/{from}/{item}"  "What a supplier asks for an item, in cents."
-}
-
-type Review { order: Text, by: Text, ok: Bool }
-signal reviewed: Review
-signal packed: Review
-signal billed: Review
+type Ended { order: Text, by: Text, ok: Bool }
+signal reviewed: Ended
+signal packed: Ended
+signal billed: Ended
 
 /// One review, as a run of its own: it says when it has ended.
 workflow look(order: Text, by: Text) -> Bool {
   call review(order: order, by: by) -> ok: Bool
-  emit reviewed(Review { order: order, by: by, ok: ok })
+  emit reviewed(Ended { order: order, by: by, ok: ok })
   return ok
 }
 
@@ -97,7 +87,7 @@ workflow p33_streams_that_meet(order: Text) -> Text {
 
 test "9. Structured discriminator" {
   run p09_discriminator(order: "A-1", by: ["ana", "bo", "cy"]) as owner
-  signal reviewed(Review { order: "A-1", by: "bo", ok: true })
+  signal reviewed(Ended { order: "A-1", by: "bo", ok: true })
   expect done
   expect begun look
   expect result == "bo"
@@ -105,8 +95,8 @@ test "9. Structured discriminator" {
 
 test "30, 34. Partial join: two of three, and the third goes on" {
   run p30_p34_partial_join(order: "A-1", by: ["ana", "bo", "cy"]) as owner
-  signal reviewed(Review { order: "A-1", by: "bo", ok: true })
-  signal reviewed(Review { order: "A-1", by: "ana", ok: true })
+  signal reviewed(Ended { order: "A-1", by: "bo", ok: true })
+  signal reviewed(Ended { order: "A-1", by: "ana", ok: true })
   expect done
   expect begun look
   expect result == "bo, ana"
@@ -146,9 +136,9 @@ test "28, 31. Blocking joins: each round its own" {
 
 test "33. Generalised AND-join" {
   run p33_streams_that_meet(order: "A-1") as owner
-  signal billed(Review { order: "A-2", by: "di", ok: true })
-  signal billed(Review { order: "A-1", by: "bo", ok: true })
-  signal packed(Review { order: "A-1", by: "ana", ok: true })
+  signal billed(Ended { order: "A-2", by: "di", ok: true })
+  signal billed(Ended { order: "A-1", by: "bo", ok: true })
+  signal packed(Ended { order: "A-1", by: "ana", ok: true })
   expect done
   expect result == "packed by ana, billed by bo"
 }

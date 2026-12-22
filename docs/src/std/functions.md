@@ -9,7 +9,9 @@ are exact and pure: the same values give the same answer, on every machine,
 and none of them calls a model or reaches the network. (`read`, `files` and
 `file_exists` read the program's own directory, nothing else.) `uuid()` is not one
 of them, since it is new each time: it is a step, [`let id =
-uuid()`](../ch12-04-locks.md#a-name-nobody-else-has-uuid).
+uuid()`](../ch12-04-locks.md#a-name-nobody-else-has-uuid). Nor is `now()`, the
+moment a step is reached: [`let at =
+now()`](time.md#the-moment-a-step-is-reached-now).
 
 Several of them are the same as a method, for whoever prefers to write it
 that way: `div_round(a, b)` is `a.div_round(b)`, `date_in(t)` is

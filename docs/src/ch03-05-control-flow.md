@@ -196,6 +196,8 @@ not checked until these are fixed: where each agent's failure goes, where text f
 ```
 
 `yield` is the way out: name the `if`, and have each branch yield the value.
+Inside a loop, an `if` with no name hands what it yields to the loop, so
+`for m in messages { if m.urgent { yield m } }` gives the urgent ones.
 
 ## `match`
 
@@ -470,14 +472,14 @@ ok
   assignment: `running` is a running total. `previous` is only allowed
   inside a loop.
 
-### A `for` must yield to give a value
+### What a `for` gives
 
-A `for` that is given a name must yield in every item. It cannot skip items
-by yielding in some branches only:
+A `for` that is given a name gives the list of what its items yield. An item
+that yields nothing is not in it, so an `if` with no `else` keeps some:
 
-*Listing 3-49: a `for` that yields only some of the time (names/main.leash)*
+*Listing 3-49: a `for` that yields for some of its items (names/main.leash)*
 
-```leash,fails
+```leash
 main(names: List<Text> = ["ana", "louis", "mia"]) {
   let long = for name in names {
     if name.len > 3 { yield name }
@@ -486,18 +488,21 @@ main(names: List<Text> = ["ana", "louis", "mia"]) {
 }
 ```
 
-```text
-main.leash:2:14: this `for` is assigned to a name but never yields
-       2 |   let long = for name in names {
-         |              ^^^
-main.leash:3:5: this `if` yields a value: give it a name (`name = if ...`)
-       3 |     if name.len > 3 { yield name }
-         |     ^^
-not checked until these are fixed: where each agent's failure goes, where text from outside goes
-2 error(s): nothing was run
+```bash
+leash run names --quiet yes
 ```
 
-To keep some items, filter the list instead, with a lambda:
+```text
+louis
+```
+
+An `if`, a `match` or a `race` that has no name hands what it yields to the
+loop around it. One that has a name keeps it: `let kept = if … { yield name }
+else { yield "" }` yields to `kept`, and the loop gets nothing from it. A
+named `for` in which nothing yields at all is refused, since its list would
+always be empty.
+
+When there is no step to play, filter the list instead, with a lambda:
 `let long = names.filter(n => n.len > 3)`. List methods like `filter`,
 `map`, `sum_by` and `group_by` do in one expression what a loop of plain
 computation would, and are listed in [List](std/list.md). A `for` is for
@@ -525,6 +530,12 @@ notes = for name in names parallel 4 isolated as lost {
 order, and is refused there. Both are covered with failures in
 [Kinds of failure](ch10-02-kinds.md), and in the
 [Reference](appendix-01-reference.md#for).
+
+A loop that needs only some of its items stops early with `first`: `for
+source in sources parallel 5 first 2` gives the first two that yield, and
+stops the rest. [Side by side, and whichever comes
+first](ch11-05-side-by-side.md) covers it with `parallel { … }`, for
+different steps at once, and `race`, which goes on with the first to end.
 
 ## `repeat`
 

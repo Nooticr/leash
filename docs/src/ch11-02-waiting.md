@@ -305,6 +305,15 @@ main(thread: Text = "t-17") {
 main.leash:6:15: `.text` is read of a Reply?, which may be none: read it with `?.text`, say what stands for none with `??`, or `match` it
 ```
 
+### Waiting for one thing or another
+
+`timeout` is the one thing that can end a `wait for signal` besides its signal.
+When a run waits for whichever of several things comes first (two signals, a
+person's answer or a deadline, a tool or a word from the customer), each is a
+way of a `race`: `race { wait for signal paid … } or { wait for signal
+withdrawn … }`. The run is parked just the same, and wakes on the first. [Side by
+side, and whichever comes first](ch11-05-side-by-side.md) covers it.
+
 ## Signals that do not flood: `gather`, `at most`, `skip`
 
 The listener's side has its own kind of waiting. A shop receives reviews one

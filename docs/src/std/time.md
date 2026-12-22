@@ -7,8 +7,10 @@ forty-eight hours for an approval, an hour before trying a tool again. Leash
 keeps the two apart. A date is a value, written as a text. A duration is not
 a value at all: it is part of the steps and settings that wait.
 
-There is no `Time`, `Date` or `Duration` type, and no clock a program can
-read in the middle of a run. This page explains why, and what to use.
+There is no `Time`, `Date` or `Duration` type, and an `fn` cannot read a
+clock: what it gives depends on what it is handed and on nothing else. A
+workflow reads the time as a step, which is written down. This page explains
+why, and what to use.
 
 ## Dates are texts written YYYY-MM-DD
 
@@ -117,9 +119,8 @@ Both are read from the first line of the run's journal, so they are the
 same every time the run is played or resumed, on whichever machine and
 whichever day. That is what makes a run replayable; it also means `today`
 does **not** move while a run waits. A run that began on Monday and waited
-three days still reads Monday's date. To work with the day a step is reached,
-start the work that needs it as a new run (with `spawn`, a `schedule`, or a
-signal) after the wait.
+three days still reads Monday's date. For the moment a step is reached, there
+is [`now()`](#the-moment-a-step-is-reached-now).
 
 `started` is not a date written `YYYY-MM-DD`: `started.to_date` is `none`.
 Use `today` for the day.
@@ -173,10 +174,34 @@ test "half past midnight in Paris is already the second" {
   reads UTC's day.
 - A test's `clock` is read in the zone too, as above.
 
-Without a `zone`, the day is UTC's, as it always was. There is still no clock
-to read in the middle of a run: a time of day that matters to a business
-(opening hours, a cut-off) is an input, a context value, or something a tool
-answers.
+Without a `zone`, the day is UTC's, as it always was.
+
+### The moment a step is reached: `now()`
+
+`started` does not move while the run goes on. `let at = now()` reads the clock
+at that step, in the same form (`"2027-01-01T23:30:00Z"`). It is a step and not
+a function: it stands alone in a `let` of a workflow, its answer is written on
+the journal, and a run played again reads the same moment. The day it falls on,
+or the hour, is asked of it: `at.day_in("Europe/Paris")`, `at.time_in("Europe/Paris")`.
+
+```leash
+use roles { owner }
+
+main(order: Text = "A-17") {
+  let asked = now()
+  ask owner -> ok: Approval { label: "Send it?"  show: order }
+  let answered = now()
+  return "{order} waited {asked.minutes_until(answered)} minutes"
+}
+
+test "a slow answer" {
+  run main() as owner
+  clock "2027-03-02T10:00:00Z"
+  later 90m
+  answer ok with approve
+  expect result == "A-17 waited 90 minutes"
+}
+```
 
 ### Moments
 

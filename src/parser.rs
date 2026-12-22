@@ -9021,8 +9021,9 @@ impl<'s> Parser<'s> {
                 _ => continue,
             };
             return Err(format!(
-                "line {}: each step of a `parallel` block begins at once, so a `{word}` there follows nothing: steps that follow one another are a branch, `parallel {{ ... }} and {{ ... }}`",
-                s.line()
+                "line {}: each step of a `parallel` block begins at once, so {} `{word}` there follows nothing: steps that follow one another are a branch, `parallel {{ ... }} and {{ ... }}`",
+                s.line(),
+                if word == "ensure" { "an" } else { "a" }
             ));
         }
         Ok(Step::Parallel(first, line))

@@ -2,19 +2,7 @@
 // patterns 1 to 8, 37 and 38 of the catalogue (workflowpatterns.com). When not
 // all of them are waited for is in joins.leash.
 //
-//   leash test examples/patterns/branches.leash
-
-api office {
-  url: "https://api.office.example/v1"
-  key: OFFICE_TOKEN
-  tool pack(order: Text) -> Text  post "/packing"  "Pack an order."
-  tool bill(order: Text) -> Text  post "/bills"  "Write the bill of an order."
-  tool ship(order: Text, with: Text) -> Text  post "/shipments"  "Hand a parcel to the carrier."
-  tool insure(order: Text) -> Text  post "/insurance"  "Insure a parcel."
-  tool declare(order: Text) -> Text  post "/customs"  "Declare a parcel to customs."
-  tool review(order: Text, by: Text) -> Bool  post "/reviews"  "Ask one person of the office to look at an order."
-  tool file(order: Text, what: Text) -> Text  post "/files"  "Keep a note with an order."
-}
+//   leash test examples/patterns
 
 // 1. Sequence: a step begins once the one before it has ended.
 workflow p01_sequence(order: Text) -> Text {

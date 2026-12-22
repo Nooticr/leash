@@ -3863,9 +3863,12 @@ main() {{ return "x" }}"#
             let turn = turn.unwrap();
             assert_eq!((turn.input_tokens, turn.output_tokens), (9, 3));
         }
+        // An answer is read before the one who gave it has written it down.
+        while heard.lock().unwrap().len() < 3 {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         let mut heard = heard.lock().unwrap();
         heard.sort_by_key(|h| h.1);
-        assert_eq!(heard.len(), 3);
         let streamed: Vec<bool> = heard.iter().map(|h| h.0["stream"] == true).collect();
         assert_eq!(streamed, [true, false, false]);
         assert!(heard[1..].iter().all(|h| h.1 < heard[0].2));

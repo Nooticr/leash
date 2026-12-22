@@ -548,6 +548,10 @@ ok    each message is sorted on its own  (11 events)
 1 test(s), 0 failed
 ```
 
+An `answer` line takes a `when` too, for a question asked in a loop: `answer
+said when guest == "Ana" with provide "yes"`. Such a line answers every question
+its condition holds for, and a line without one answers the rest.
+
 The condition reads what stands where the task runs: here `m`, the loop's
 item; elsewhere `round` and `previous(...)` in a `repeat`, and the values
 earlier steps made. On a `tool` line, `when` reads the call's arguments by

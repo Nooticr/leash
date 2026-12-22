@@ -92,7 +92,8 @@ every word below as taken.
 | `if`, `else` | a branch, or one of two values | [Control flow](ch03-05-control-flow.md) |
 | `match` | chooses by pattern, as a step or a value | [`match` and patterns](ch07-03-match.md) |
 | `for`, `in` | a loop over a list | [Control flow](ch03-05-control-flow.md) |
-| `parallel` | steps side by side; `for … parallel N` | [Control flow](ch03-05-control-flow.md) |
+| `parallel` | steps side by side, or branches with `and`; `for … parallel N` | [Side by side](ch11-05-side-by-side.md), [Control flow](ch03-05-control-flow.md) |
+| `race` | ways side by side, joined by `or`: the first to end counts, and the others are stopped | [Side by side](ch11-05-side-by-side.md) |
 | `repeat`, `until` | a loop that ends on a condition | [Control flow](ch03-05-control-flow.md) |
 
 ### Failures and hooks
@@ -230,6 +231,7 @@ anywhere else: a value may be called `note` or `limit`.
 | `priority`, `due`, `assign`, `stage`, `next`, `evidence`, `comment` | on `add`, `defer`, `close`, `mark`: what a work item says | [Notes and carried work](ch12-03-notes.md) |
 | `mark`, `hand`, `refuse`, `figures()` | change a work item; give it to another queue with terms; say no to one handed; the work figures | [Notes and carried work](ch12-03-notes.md) |
 | `lock`, `at most N` | at the top: what one run holds at a time, or a few | [Locks and unique ids](ch12-04-locks.md) |
+| `first N` | on a `for`: enough items are enough, and the rest are stopped | [Side by side](ch11-05-side-by-side.md) |
 | `hold`, `shared`, `within` | plays its block while the run holds a lock, alone or with others who only read; how long it waits | [Locks and unique ids](ch12-04-locks.md) |
 | `tenant`, `quota` | the client businesses one program serves | [Tenants](ch15-04-tenants.md) |
 
@@ -242,6 +244,8 @@ anywhere else: a value may be called `note` or `limit`.
 | `given` | a context value, metric or note as the run begins | [Tests](ch14-01-tests.md) |
 | `given queue … has` | items in a queue before a test's run | [Notes and carried work](ch12-03-notes.md) |
 | `given … held`, `held shared`, `held for` | another run holds a lock as the test begins | [Locks and unique ids](ch12-04-locks.md#testing) |
+| `takes` | `task draft takes 5m returns …`: how long an answer is in coming | [Side by side](ch11-05-side-by-side.md) |
+| `when` | a line that answers only where its condition holds | [Tests](ch14-01-tests.md#a-task-in-a-loop-when) |
 | `later` | time goes by in a test | [Tests](ch14-01-tests.md) |
 | `cancel` | the run is told to stop | [Tests](ch14-01-tests.md) |
 | `snapshot`, `of` | after `expect`: the value is the one kept in a file of `snapshots/` | [Tests](ch14-01-tests.md#snapshots-expect-snapshot) |
@@ -263,6 +267,11 @@ the places listed.
 | `failure`, `source`, `failed_tool`, `failure_status`, `failure_reason` | what failed, and why | in an `on fail` message ([Kinds of failure](ch10-02-kinds.md)) |
 | `tenant` | the profile of the client business the run is for | in a program that declares tenants |
 | `received` | the signals that began the run: `id`, `at`, `by`, `priority` | in a workflow that listens for a signal ([Waiting](ch11-02-waiting.md)) |
+
+`uuid()` and `now()` are steps, written `let id = uuid()` and `let at = now()`:
+what they give is written on the run's journal, and is the same when the run is
+played again ([Locks and unique ids](ch12-04-locks.md), [Side by
+side](ch11-05-side-by-side.md#what-time-it-is-now)).
 
 The functions of the language (`range`, `min`, `max`, `json_at`…) are not
 keywords either; they are listed in [Built-in functions](std/functions.md).

@@ -1,0 +1,133 @@
+# G. Workflow patterns
+
+Is there a way of putting work together that Leash cannot write? There is a
+published list to hold a language to: the [Workflow Patterns
+Initiative](http://www.workflowpatterns.com/patterns/control/) describes
+forty-three control-flow patterns, collected from the workflow systems in use
+and used since to compare them. This appendix goes through all of them, and
+then through the ways agents are put together in Anthropic's [Building
+effective agents](https://www.anthropic.com/engineering/building-effective-agents).
+
+Each is a small workflow with a test, in
+[`examples/patterns/`](https://github.com/nooticr/leash/tree/main/examples/patterns/).
+A workflow is named by the numbers it is for: `p16_deferred_choice`,
+`p02_p03_split_and_synchronize`. To play them, with no model:
+
+```bash
+leash test examples/patterns
+```
+
+Of the forty-three:
+
+- **29** are written as they are described (*yes* in the tables below);
+- **13** are written *another way*: the work comes out the same, but the
+  program is not a drawing of the pattern. Leash has blocks and no arrows, so
+  patterns that lead from anywhere to anywhere become a loop or a run each;
+- **1**, recursion, is for functions and not for workflows.
+
+## Splitting, choosing and coming together
+
+`branches.leash` has patterns 1 to 8, 37 and 38, and `joins.leash` 9 and 28 to
+35.
+
+| No. | Pattern | Fits | In Leash |
+|---|---|---|---|
+| 1 | Sequence | yes | one step below the other |
+| 2 | Parallel Split | yes | `parallel { … }`, or `parallel { … } and { … }` |
+| 3 | Synchronization | yes | the end of the `parallel` block |
+| 4 | Exclusive Choice | yes | `if`, `match` |
+| 5 | Simple Merge | yes | the step after the `if`; `yield` hands the value out |
+| 6 | Multi-Choice | yes | a `parallel` of `if`s |
+| 7 | Structured Synchronizing Merge | yes | its end: only the branches begun are waited for |
+| 8 | Multi-Merge | another way | what follows is written in the loop's body, and is played for each branch |
+| 9 | Structured Discriminator | another way | `spawn` each, then one `wait for signal`: the others go on as runs of their own |
+| 28 | Blocking Discriminator | another way | a loop: each round has a join of its own, and the next begins after it |
+| 29 | Cancelling Discriminator | yes | `race { … } or { … }` |
+| 30 | Structured Partial Join | another way | `spawn` each, then as many `wait for signal` as are needed |
+| 31 | Blocking Partial Join | another way | as 28, with `first N` |
+| 32 | Cancelling Partial Join | yes | `for … parallel … first N` |
+| 33 | Generalised AND-Join | another way | a run for each case, with a `parallel` of two `wait for signal` |
+| 34 | Static Partial Join for Multiple Instances | another way | as 30 |
+| 35 | Cancelling Partial Join for Multiple Instances | yes | `for … parallel … first N` |
+| 37 | Local Synchronizing Merge | another way | blocks inside blocks: each merge has its split, so what to wait for is always known |
+| 38 | General Synchronizing Merge | another way | the same, with a loop in a branch |
+
+The *discriminator* and *partial join* come in two sorts. When the first is in,
+the others are stopped (29, 32, 35), or they go on and nobody waits for them (9,
+30, 34). Leash has a word for the first sort. In the second, what goes on
+outlives the step that began it, and what outlives a step is a run of its own,
+with its own journal, its own failure and its own record.
+
+## The same work many times
+
+`instances.leash` has patterns 12 to 15, 26, 27, 36, 41 and 42.
+
+| No. | Pattern | Fits | In Leash |
+|---|---|---|---|
+| 12 | Multiple Instances without Synchronization | yes | `for x in xs { spawn … }` |
+| 13 | Multiple Instances with a Priori Design-Time Knowledge | yes | `for n in range(1, 3) parallel 3 { … }` |
+| 14 | Multiple Instances with a Priori Run-Time Knowledge | yes | `for x in xs parallel 5 { … }` |
+| 15 | Multiple Instances without a Priori Run-Time Knowledge | another way | a `queue`, worked off in rounds: what a round adds is done in the next |
+| 26 | Cancel Multiple Instance Activity | yes | a `race` of the loop and a signal |
+| 27 | Complete Multiple Instance Activity | yes | a `race` with a deadline in each item: those that ended are kept |
+| 36 | Dynamic Partial Join for Multiple Instances | another way | `repeat … until`, one after the other: the condition is read after each |
+| 41 | Thread Merge | yes | the end of the loop |
+| 42 | Thread Split | yes | `for … parallel` |
+
+## What happens meanwhile
+
+`events.leash` has patterns 16 to 18, 23, 24, 39 and 40.
+
+| No. | Pattern | Fits | In Leash |
+|---|---|---|---|
+| 16 | Deferred Choice | yes | a `race` of two `wait for signal` |
+| 17 | Interleaved Parallel Routing | yes | `parallel { … } and { … }`, each step in a `hold` of the same lock |
+| 18 | Milestone | yes | a `race` of what may be done until then, and of the signal that ends it |
+| 23 | Transient Trigger | another way | signals are kept, so one says when it was: `listening.minutes_until(ring.at) >= 0`, with `let listening = now()` |
+| 24 | Persistent Trigger | yes | `on signal`, `wait for signal`, or a `queue` |
+| 39 | Critical Section | yes | `hold desk { … }` |
+| 40 | Interleaved Routing | yes | a `parallel` of `hold`s of the same lock |
+
+## Going round, and stopping
+
+`stopping.leash` has patterns 10, 11, 19 to 22, 25 and 43.
+
+| No. | Pattern | Fits | In Leash |
+|---|---|---|---|
+| 10 | Arbitrary Cycles | another way | a `repeat` whose value says where to go next |
+| 11 | Implicit Termination | yes | a run ends when its last step has |
+| 19 | Cancel Task | yes | a `race` of the task and a signal |
+| 20 | Cancel Case | yes | `leash cancel`, and the workflow's `on cancel` |
+| 21 | Structured Loop | yes | `repeat … until`, `for`, `break` |
+| 22 | Recursion | no | an `fn` calls itself; a workflow does not |
+| 25 | Cancel Region | yes | a `race` of a `run` and a signal: its locks are let go of and its `on cancel` played |
+| 43 | Explicit Termination | yes | a `race` around the whole: the way that comes in ends it, and it ends well |
+
+**Why a workflow does not call itself.** Its [plan](ch04-02-the-plan.md) is
+known before it runs: how many steps there are, which of them a person approves,
+which act outside. A workflow that ran itself would have a plan with no end. Work
+as deep as its data is put in a queue and worked off (pattern 15), and a value as
+deep as its data is worked out by a function.
+
+## Agents
+
+`agents.leash` has the ways *Building effective agents* describes, and one more.
+
+| Pattern | In Leash |
+|---|---|
+| Prompt chaining | one `task` after another; the `ensure`s of each are the gate to the next |
+| Routing | a `task` whose result is a choice type, then `match`, which must cover every choice |
+| Parallelization: sectioning | a `parallel` of different `task`s |
+| Parallelization: voting | `for reader in [a, b, c] parallel 3 first 2 { … }` |
+| Orchestrator and workers | a `task` that hands in a `List<Part>`, held to its shape and length, then `for part in parts parallel 6` |
+| Evaluator and optimizer | `repeat up to 4 until review.good`, with `previous(review)` told to the writer; or [`ensure judge by`](ch06-03-judges.md) |
+| Autonomous agent | a `task` with `tools`, under a [`policy`](ch09-02-approvals.md): what it may do, what waits for a person, how long it may go on |
+| Hedged call | `race isolated as lost { … } or { … } or { wait 60s … }` |
+
+## What this does not show
+
+These patterns are about the order work is done in. The same authors list
+patterns of data, of who does the work and of exceptions, and Leash has not been
+held to those. That a pattern can be written does not make it the right one,
+either: most programs need the first seven, and an agent with one good task often
+needs fewer.

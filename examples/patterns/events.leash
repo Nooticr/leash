@@ -1,19 +1,7 @@
 // What is done depends on what happens meanwhile, and on what else is under
 // way: patterns 16 to 18, 23, 24, 39 and 40.
 //
-//   leash test examples/patterns/events.leash
-
-use roles { owner }
-
-api office {
-  url: "https://api.office.example/v1"
-  key: OFFICE_TOKEN
-  tool pack(order: Text) -> Text  post "/packing"  "Pack an order."
-  tool bill(order: Text) -> Text  post "/bills"  "Write the bill of an order."
-  tool change(order: Text, to: Text) -> Text  post "/changes"  "Change what is in an order."
-  tool ship(order: Text) -> Text  post "/shipments"  "Hand a parcel to the carrier."
-  tool refund(order: Text) -> Text  post "/refunds"  "Give a customer the money back."
-}
+//   leash test examples/patterns
 
 type Note { order: Text, says: Text }
 signal customer_wrote: Note
@@ -32,11 +20,11 @@ lock parcel_of(order: Text)
 workflow p16_deferred_choice(order: Text) -> Text {
   let next = race {
     wait for signal customer_wrote where n.order == order timeout 30d -> n
-    call refund(order: order) -> back: Text
+    call pay_back(order: order) -> back: Text
     yield back
   } or {
     wait for signal carrier_called where c.order == order timeout 30d -> c
-    call ship(order: order) -> sent: Text
+    call ship(order: order, with: "the post") -> sent: Text
     yield sent
   }
   return next
@@ -58,16 +46,15 @@ workflow p17_interleaved_parallel_routing(order: Text) -> Text {
 // for as long as it has not left; and not after.
 workflow p18_milestone(order: Text) -> Text {
   let end = race {
-    let changes = repeat up to 20 until note == none {
+    repeat up to 20 until note == none {
       wait for signal customer_wrote where w.order == order timeout 30d -> w
       let note = w
       if w != none { call change(order: order, to: w.says) -> done: Text }
-      yield round
     }
     yield "nobody came for it"
   } or {
     wait for signal carrier_called where c.order == order timeout 30d -> c
-    call ship(order: order) -> sent: Text
+    call ship(order: order, with: "the post") -> sent: Text
     yield sent
   }
   return end
@@ -112,7 +99,7 @@ workflow p40_interleaved_routing(order: Text) -> Text {
 test "16. Deferred choice: the customer is first" {
   run p16_deferred_choice(order: "A-1") as owner
   signal customer_wrote(Note { order: "A-1", says: "cancel it" })
-  tool refund returns "refunded"
+  tool pay_back returns "refunded"
   expect done
   expect result == "refunded"
 }

@@ -82,7 +82,15 @@
   (#any-of? @keyword.control.conditional "else" "when" "otherwise" "unless"))
 (clause
   (identifier) @keyword.control.repeat
-  (#any-of? @keyword.control.repeat "for" "in" "repeat" "until" "parallel" "times" "every" "break" "continue"))
+  (#any-of? @keyword.control.repeat "for" "in" "repeat" "until" "parallel" "race" "or" "times" "every" "break" "continue"))
+; `x = race { ... } or { ... }`, `x = repeat up to 3 until ... { ... }`: the
+; word that begins the block stands alone after the `=`.
+(assignment
+  right: (identifier) @keyword.control.repeat
+  (#any-of? @keyword.control.repeat "race" "repeat"))
+(let_statement
+  value: (identifier) @keyword.control.repeat
+  (#any-of? @keyword.control.repeat "race" "repeat"))
 (clause
   (identifier) @keyword.control.import
   (#any-of? @keyword.control.import "use" "import"))
@@ -104,7 +112,7 @@
     "policy" "post" "price" "private" "propose" "provide" "public" "quarantined" "queue" "queued" "quorum" "quota"
     "reads" "redact" "reject" "remembers" "require" "retries" "returns" "roles" "rubric" "rule" "rules" "run"
     "runs" "sample" "say" "schedule" "score" "secret" "session" "set" "shared" "shift" "should" "show" "sign" "signal"
-    "since" "skill" "skills" "skip" "snapshot" "spawn" "spotlight" "start" "starter" "steps" "system" "target"
+    "since" "skill" "skills" "skip" "snapshot" "spawn" "spotlight" "start" "starter" "steps" "system" "takes" "target"
     "task" "teaches" "team" "tenant" "test" "then" "timeout" "to" "tokens" "tool" "tool_call" "tools"
     "total" "trusted" "turns" "type" "unlimited" "unsure" "untrusted" "urgent" "verified" "wait" "wake" "watch"
     "where" "with" "within" "workflow" "workspace" "zone"
@@ -126,7 +134,7 @@
   (#eq? @keyword "as"))
 (for_expression
   (identifier) @keyword.control.repeat
-  (#any-of? @keyword.control.repeat "parallel" "limit" "isolated" "as" "until"))
+  (#any-of? @keyword.control.repeat "parallel" "first" "limit" "isolated" "as" "until"))
 ((identifier) @variable.builtin
   (#any-of? @variable.builtin "result" "today" "now" "case" "round" "previous" "failure" "source"))
 

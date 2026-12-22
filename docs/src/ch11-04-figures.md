@@ -319,6 +319,6 @@ clock without a model; and every run reads and moves the same **figures**,
 under one **policy** that may read them too. Everything that passes between
 the workflows is typed, on record, and in the audit.
 
-The next chapter, [What outlives a run](ch12-00-outlive.md), turns to what a
-program keeps from one run to the next: what it remembers of each customer,
-the knowledge it answers from, and the work it carries over.
+The next section, [Side by side, and whichever comes
+first](ch11-05-side-by-side.md), turns to work that goes on at the same time
+inside one run.

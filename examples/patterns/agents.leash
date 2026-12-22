@@ -2,9 +2,7 @@
 // sections and votes side by side, an orchestrator and its workers, a writer
 // and its reviewer, an agent left to itself, and an answer asked of two.
 //
-//   leash test examples/patterns/agents.leash
-
-use roles { owner }
+//   leash test examples/patterns
 
 agent quick {
   provider: anthropic
@@ -126,7 +124,7 @@ workflow evaluated(product: Text) -> Text {
   let last = repeat up to 4 until review.good {
     task draft -> copy: Text {
       by: quick
-      goal: "Two sentences on {product}. The last ones: {previous(copy) ?? "none yet"}. What was wrong with them: {previous(review)?.change ?? "nothing yet"}"
+      goal: "Two sentences on {product}. {rounds} The last ones: {previous(copy) ?? "none yet"}. What was wrong with them: {previous(review)?.change ?? "nothing yet"}"
       ensure copy.words <= 60
     }
     task review_it -> review: Review {
@@ -155,7 +153,7 @@ workflow on_its_own(message: Text) -> Text {
 // An answer asked of two, and a time to have it by: whoever comes in first is
 // taken, the other is let go of, and nobody waits longer than a minute.
 workflow hedged(question: Text) -> Text {
-  let answer = race isolated as lost {
+  let answer = race isolated as _lost {
     task here -> a: Text { by: quick  goal: question  ensure a.exists }
     yield a
   } or {

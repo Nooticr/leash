@@ -400,9 +400,10 @@ question keeps what it took. A run that died without ending holds its items
 until it is resumed, or until a person says `leash carried <program> fixes
 release ID`.
 
-No step reads a queue except by taking what is ready, or by looking one item
-up by its key ([below](#where-an-item-stands-status)), so no run decides on a
-list another run is changing:
+No step reads a queue except by taking what is ready, by looking one item up
+by its key ([below](#where-an-item-stands-status)) or by reading its [work
+figures](#work-figures-figures), so no run decides on a list another run is
+changing:
 
 *Listing 12-15: counting a queue (main.leash)*
 
@@ -416,7 +417,11 @@ main() {
 ```
 
 ```text
-main.leash:5:12: `fixes` is read before anything produces it
+main.leash:5:12: `fixes` is a queue, not a value: `for x in fixes.ready` goes through what is ready, and `let f = fixes.figures()` reads how it stands (`f.open`, `f.ready`)
+       5 |   return "{fixes.len} waiting"
+         |            ^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
 ```
 
 ### Work a run fails on

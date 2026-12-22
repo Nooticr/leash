@@ -56,6 +56,7 @@
   - [Waiting](ch11-02-waiting.md)
   - [Watchers and follow-ups](ch11-03-watchers.md)
   - [Shared figures and team rules](ch11-04-figures.md)
+  - [Side by side, and whichever comes first](ch11-05-side-by-side.md)
 - [What outlives a run](ch12-00-outlive.md)
   - [Memory and sessions](ch12-01-memory.md)
   - [Knowledge](ch12-02-knowledge.md)
@@ -106,3 +107,4 @@
 - [D. Command line](appendix-04-cli.md)
 - [E. What the engine guarantees](appendix-05-guarantees.md)
 - [F. Status and limits](appendix-06-status.md)
+- [G. Workflow patterns](appendix-07-patterns.md)

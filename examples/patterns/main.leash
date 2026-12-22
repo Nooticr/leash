@@ -1,0 +1,34 @@
+// The published patterns of putting work together, each a small workflow with
+// a test: the forty-three of the Workflow Patterns Initiative
+// (workflowpatterns.com), and the ways agents are put together. A workflow is
+// named by the numbers it is for: `p16_deferred_choice`.
+//
+//   leash test examples/patterns                    all of them, with no model
+//   docs/src/appendix-07-patterns.md                where each number is
+//
+// branches.leash and joins.leash split work and bring it together again,
+// instances.leash does the same thing many times, events.leash goes by what
+// happens meanwhile, stopping.leash goes round and stops, and agents.leash is
+// about agents. They are one program, and share the office below.
+
+use roles { owner }
+
+api office {
+  url: "https://api.office.example/v1"
+  key: OFFICE_TOKEN
+  tool pack(order: Text) -> Text  post "/packing"  "Pack an order."
+  tool unpack(order: Text) -> Text  post "/unpacking"  "Put what was packed back on the shelves."
+  tool bill(order: Text) -> Text  post "/bills"  "Write the bill of an order."
+  tool ship(order: Text, with: Text) -> Text  post "/shipments"  "Hand a parcel to the carrier."
+  tool insure(order: Text) -> Text  post "/insurance"  "Insure a parcel."
+  tool declare(order: Text) -> Text  post "/customs"  "Declare a parcel to customs."
+  tool change(order: Text, to: Text) -> Text  post "/changes"  "Change what is in an order."
+  tool pay_back(order: Text) -> Text  post "/refunds"  "Give a customer the money back."
+  tool look(order: Text, at: Text) -> Text  post "/looks"  "Look an order over at one of the desks: which desk is next, or done."
+  tool review(order: Text, by: Text) -> Bool  post "/reviews"  "Ask one person of the office to look at an order."
+  tool file(order: Text, what: Text) -> Text  post "/files"  "Keep a note with an order."
+  tool quote(item: Text, from: Text) -> Int  get "/quotes/{from}/{item}"  "What a supplier asks for an item, in cents."
+  tool hear(name: Text) -> List<Text>  post "/statements"  "Hear a witness, and who else they say was there."
+  tool notify(name: Text) -> Text  post "/letters"  "Send somebody the standard letter."
+  tool check(name: Text) -> Bool  post "/checks"  "Check one entry of a list."
+}

@@ -5116,10 +5116,16 @@ parallel {
 }
 ```
 
-- **`parallel { … }`**: different steps side by side (`task`, `workflow`,
-  `run`, `ask`). None reads what another is producing; everything they produced
-  is there once the block ends. A step waiting for a person does not hold the
-  others back.
+- **`parallel { … }`**: different steps side by side, of any kind that does
+  something (`task`, `call`, `run`, `ask`, `hold`, `wait`, a loop, an `if`).
+  None reads what another is producing; everything they produced is there once
+  the block ends. A step waiting for a person does not hold the others back.
+  A `let`, an `ensure` or a `yield` there is refused: it would follow nothing.
+- **`parallel { … } and { … }`**: the same, where each branch is a block whose
+  steps follow one another. The block ends when the last branch has. What a
+  branch names is read after the block by that name, by no other branch before,
+  and two branches may not give one name. A branch does not `yield`, `return`,
+  `break` out or `continue`.
 - **`if`**: both branches are in the plan. The one played is decided by a
   value and written to the journal (`branch.taken`); the other is not owed.
   What a branch produces stays inside it and comes out through `yield`.
@@ -5271,6 +5277,73 @@ replies = for t in tickets {
   loop both work as in any other. A step written after a `break` or a
   `continue` in the same block is refused: it could never be played.
   `break` and `continue` are words of the language and name no value.
+
+### Whichever comes first: `race` and `first N`
+
+```
+answer = race {
+  ask owner -> ok: Approval { label: "Send it before it is paid?"  show: order }
+  yield "sent"
+} or {
+  wait 2d
+  yield "kept back"
+}
+
+yes = for reader in [a, b, c] parallel 3 first 2 {
+  task judge_it -> fake: Bool { by: reader  goal: "…{review}"  ensure fake.exists }
+  if fake { yield "{reader}" }
+}
+```
+
+- **`race { … } or { … }`** runs its ways side by side and goes on with the
+  first to end. Two ways or more, of any steps. With a name, it gives what that
+  way yields, so each way yields, and one type. What a way names stays inside it.
+- **A way that fails** fails the race, and the others are stopped. `race
+  isolated as lost` sets it aside (`way.failed`): the race fails only once every
+  way has. `lost` lists `(position, reason)`, and the kind too `with kind`, as of
+  a loop. A `limit` of the run reached is the run's and is never set aside.
+- **`for … first N`** gives the first N items that *yield*, and stops the rest;
+  an item that ends without yielding is not counted, and the loop goes on to the
+  next. N is an `Int` read as the loop begins, at least 1. When the list ends
+  first, the loop gives what there is. What it gives is in the order of the list.
+- **What becomes of the others.** They are told to stop as a run is (§11), and
+  what follows the race begins once they have ended (`race.settled`):
+  - a model's turn is let go of: the connection is closed, `turn.dropped` says
+    so, and no token of it is counted (the provider may charge what it wrote);
+  - a tool call already sent, or a task handed to a remote agent, is waited for,
+    and its answer is on the journal;
+  - a question is withdrawn: an answer given after is refused, and says why;
+  - a lock is let go of once the steps under it have wound up;
+  - a workflow under way plays its `on cancel` and `on finalize`.
+  Nothing a way did outside is undone. An act that must be done once belongs
+  after the race.
+- **It is decided once.** `race.won` (which way, and which others were left)
+  is written before the others are stopped, `loop.enough` the same for a loop. A
+  run that dies then winds up the others when it is picked up, and never begins
+  one again. If two ways end at the same moment, the first written counts.
+- **Waiting.** A race whose ways all wait (for a person, a moment, a signal) is
+  parked as any wait is, and wakes at the earliest. While one way works and
+  another waits for a person, an answer given meanwhile is heard.
+- **With no name**, a `race`, an `if` or a `match` hands what it yields to the
+  block around it, and may yield in some of its ways only:
+
+  ```
+  coming = for guest in guests parallel 10 {
+    race {
+      ask owner -> said: Text { label: "Is this guest coming?"  show: guest }
+      if said == "yes" { yield guest }
+    } or { wait 7d }
+  }
+  ```
+
+  In a `repeat`, whose every round gives a value, each way must yield.
+- **Where they are refused.** `break` and `continue` do not leave a way of a
+  race, nor an item of a loop with `parallel`. `first` needs a `yield` to count.
+- **In a test** nothing takes time but what says so: the ways are played in the
+  order written, and the first is the first to end, unless a `task` line `takes`
+  a while (§9).
+- The forty-three published patterns of control flow are written with these and
+  the steps above in `examples/patterns/`.
 
 ### Computing without a bound
 
@@ -8004,6 +8077,11 @@ own, and refused inside an `fn`, a rule or another value. In a test it is the
 same each time the test is played, and differs from one step to another. A
 program that has an `fn uuid` of its own keeps it.
 
+`let at = now()` is made the same way: the moment the step is reached, a text in
+UTC to the second (`"2027-01-01T23:30:00Z"`), on the journal (`now.read`) and the
+same when the run is played again. `started` is the moment the run began. In a
+test it is where the test's `clock` stands, moved on by `later`.
+
 To name a thing by what it *is*, so that two runs come to the same name, use
 its key (`"{store}-{day}"`) and not an id.
 
@@ -8491,6 +8569,7 @@ test "a note that is too long goes up to the owner" {
 
   answer write with provide "Hello Louis Garnier"   // what the person answers
   answer ok with approve
+  answer ok when lead.name == "Bo" with reject      // of the times it is asked, those this holds for
   answer ok with approve as finance who dana        // a named person of a role (§8, *Separation of duties*)
   answer queued mail.send with approve              // a queued call's question (§8, *A question that does not hold the run*)
   answer queued mail.send with approve edits (body: "Hi")   // ... let through with an input changed
@@ -8552,7 +8631,16 @@ races with it).
 `answer` lines are given in the order written, each to the first open question
 of that name. Questions open side by side (in a `parallel` loop) are taken in
 the order of the plan, item 1 before item 2, whatever order their threads
-reached them in: a test reads the same on every run.
+reached them in: a test reads the same on every run. With a `when`, a line
+answers each question it holds for: it reads what stands where the question is
+asked (the loop's item, `round`, what earlier steps made), as a `task`'s does. A
+line without one leaves those questions to the line that speaks of them. One
+whose `when` held for no question fails the test.
+
+`task draft takes 20m returns …` says that the answer comes after so long: the
+run waits until a `later` brings it on. It is how a test says which way of a
+`race` ends first, or that a deadline passes while a model works. Each attempt
+has its own (`takes 1m returns … then takes 5m returns …`).
 
 ```
 task write when round == 1 returns "far too many words in this draft"
@@ -11713,13 +11801,25 @@ prints the command if it is not; `leash deploy` never stores credentials.
   items behind it are begun before it ends; a loop without `trip` begins
   its items as fast as its width allows, as before. The run's own limits are not set aside. What an item had yielded before it failed is dropped with it. An
   item set aside is not tried again by a resume.
-- **Locks** (§8) are held between the processes that share a runs folder, and
-  by nothing wider: a member on another machine has its own, and a transport
-  carries no lock. A run that died keeps what it held until it is played again
+- **Locks** (§8) are held between the processes that share a runs folder; a
+  `public lock` of a workspace is held between all its members, on NATS where
+  they are on several machines. One NATS server is one place: if it loses its
+  disk it forgets who holds what, and while it does not answer nobody new is let
+  in. A run that died keeps what it held until it is played again
   or a person lets go of it, since the engine cannot tell a dead run from a
   slow one. The order the compiler holds is that of locks: a `hold` around an
   `ask`, a `wait for signal` or a tool that waits in its turn is not refused,
   and keeps the others out for as long as that takes.
+- **`race` and `first N`** (§6) let go of a model's turn, not of a tool call:
+  one that has been sent is waited for, however long it takes, and the run goes
+  on after it. What a way did outside is not undone. Neither a race nor a loop
+  may be left with `break` from inside one of its ways. In a `parallel`, a step
+  that fails fails the block once the others have ended: it does not stop them.
+- **A workflow does not run itself**, by itself or through another: its plan is
+  known before it begins. Work as deep as its data goes through a `queue`, or an
+  `fn` that calls itself.
+- **`now()`** is read to the second, and the moment of a signal is to be carried
+  in its value where a run compares the two.
 - **A parked `wait`** goes on when something plays the run again: `leash
   serve` within half a minute of the moment, or `leash run` by hand. A
   run played by nothing waits past its moment. `wait` is not a calendar:

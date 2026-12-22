@@ -2,6 +2,39 @@
 
 ## Unreleased
 
+**Whichever comes first.** `race { … } or { … }` runs its ways side by side and
+goes on with the first to end: a person's answer or a deadline, one model or
+another, a tool or the customer changing their mind.
+
+- The others are stopped as a run is: a model's turn is let go of, a question is
+  withdrawn, a lock let go of, `on cancel` played. A tool call already sent is
+  waited for, so what was done outside is known.
+- `race isolated as lost` sets a way that fails aside, and fails once all have.
+- `for … parallel 5 first 2` gives the first two that yield, and stops the rest.
+- It is decided once and written down: a run that dies in a race picks up the
+  same race, and one that was won stays won.
+- With no name, a `race`, an `if` or a `match` hands what it yields to the loop
+  around it, so an item may yield nothing: a deadline for each item is `race { …
+  yield x } or { wait 7d }`.
+
+**Branches.** `parallel { … } and { … }` runs blocks side by side, each with steps
+that follow one another. A plain `parallel` takes every kind of step that does
+something; before, it took `task`, `workflow`, `run` and `ask`.
+
+**`let at = now()`** reads the time in the middle of a run. It is written on the
+journal, so a run played again reads the same moment.
+
+**Tests** say more of time and of loops: `task draft takes 20m returns …` says when
+an answer comes, and `answer said when guest == "Ana" with …` answers one question
+of those a loop asks.
+
+**Held to a published list.** The forty-three control-flow patterns of the Workflow
+Patterns Initiative, and the ways of putting agents together in *Building
+effective agents*, are written in `examples/patterns/`, each with a test. The
+appendix [Workflow patterns](docs/src/appendix-07-patterns.md) says which fit as
+they are described (29), which are written another way (13), and which is not for
+workflows (recursion).
+
 **A lock can be held by the programs of a whole workspace, on several machines.**
 `public lock account(id: Text)` in one member, `use finance { account }` in the
 others, and one run of them all is at an account at a time.

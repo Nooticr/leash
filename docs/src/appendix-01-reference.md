@@ -172,7 +172,7 @@ What to notice:
 | `every action` | in a rule of the policy: every tool that acts | [Rules the owner can adjust](#rules-the-owner-can-adjust) |
 | `even untrusted` | after a `may change` line: the role's choice holds for calls that carry untrusted text | [Rules the owner can adjust](#rules-the-owner-can-adjust) |
 | `package` | another program's folder, from git `at` a tag, branch or commit, or from a folder; its public names under its name | [package](#package) |
-| `parallel` | steps side by side; `for … parallel N` | [parallel](#parallel), [for](#for) |
+| `parallel` | steps side by side, or branches with `and`; `for … parallel N` | [parallel](#parallel), [for](#for) |
 | `persona` | role, voice and language of an agent, told to its model; the language is checked | [House rules](#house-rules) |
 | `per` | a window or a key of a limit: `per hour`, `per customer(to)` | [Limits over time and by key](#limits-over-time-and-by-key) |
 | `pii` | after a type: it holds personal data (`pii(email)`); the compiler follows it | [pii, secret and spotlight](#pii-secret-and-spotlight) |
@@ -189,6 +189,7 @@ What to notice:
 | `at most N taken` | after a queue: how many of its items may be held at once | [queue](#queue) |
 | `queue` | work carried between runs | [queue](#queue) |
 | `quota` | what one tenant may use of a server: runs per window, concurrent runs, weight, money | [tenant](#tenant) |
+| `race` | ways side by side, joined by `or`: the first to end counts, and the others are stopped | [race](#race) |
 | `refuse` | the receiver of a handed item says no: it goes back, reopened | [Work items](#work-items-mark-hand-refuse) |
 | `received` | in a workflow begun by signals: the id, moment and priority of each | [on signal](#on-signal) |
 | `remembers` | a task setting: what it proposes to write to a memory | [memory](#memory) |
@@ -223,6 +224,7 @@ What to notice:
 | `untrusted` | text written by someone outside the program | [untrusted, acts and reads](#untrusted-acts-and-reads) |
 | `use` | declare roles, context values, the engine's tools | [use roles and use context](#use-roles-and-use-context), [use tools](#use-tools) |
 | `uuid()` | an id nobody else has, the same when the run is played again | [uuid()](#uuid) |
+| `now()` | the moment a step is reached, the same when the run is played again | [now()](#now) |
 | `wait` | do nothing for a while; wait for a signal | [wait](#wait), [wait for signal](#wait-for-signal) |
 | `watch` | look at a tool on a clock and emit what is new | [watch](#watch) |
 | `web_search` | where the engine's `web_search` tool asks, and the protocol it speaks | [web_search](#web_search) |
@@ -3960,7 +3962,7 @@ main {
 ### for
 
 ```leash,fragment
-[<name> =] for <item> in <list> [parallel <N>] [isolated as <lost> [with kind] [trip <N> | trip <P>% | trip never]] {
+[<name> =] for <item> in <list> [parallel <N>] [first <N>] [isolated as <lost> [with kind] [trip <N> | trip <P>% | trip never]] {
   <steps>
   yield <value>
 }
@@ -3972,6 +3974,8 @@ yields, in the order of the list, whatever order they finish in.
 
 - `parallel N`: up to N items run at the same time. An item waiting for a
   person does not hold the others back.
+- `first N`: the loop gives the first N items that yield, and stops the rest as
+  a [race](#race) stops its other ways. Fewer, when the list ends before.
 - Without `isolated`, a failure stops the loop and the run.
 - `isolated as lost`: an item that fails is set aside; the others go on.
   The loop gives what the others yielded, and `lost` is a
@@ -4145,15 +4149,19 @@ main(text: Text = "Leash runs agents.", steps: List<Text> = ["Translate to Frenc
 ### parallel
 
 ```leash,fragment
-parallel {
-  <task | workflow | run | ask>
-  ...
-}
+parallel { <step> <step> ... }
+parallel { <steps> } and { <steps> } [and { <steps> } ...]
 ```
 
-**Meaning.** Different steps side by side. None reads what another is making;
-everything they made is there once the block ends. Only `task`, nested
-`workflow`, `run` and `ask` may stand in it.
+**Meaning.** Work side by side, all of it waited for. In the first form each
+step begins at once. In the second each block is a branch, whose own steps
+follow one another. None reads what another is making; everything they made is
+there once the block ends, by its name.
+
+- A `let`, `ensure`, `yield`, `fail`, `return`, `break` or `continue` is refused
+  in the first form, where it would follow nothing.
+- A branch may hold any step, but hands nothing out: no `yield`, no `return`.
+- Two steps, or two branches, may not give the same name.
 
 **Example.**
 
@@ -4175,7 +4183,46 @@ main(text: Text = "Nord makes anvils and ships them to forty countries.") {
 }
 ```
 
-[SPEC §6](https://github.com/nooticr/leash/blob/main/SPEC.md#6-order-loops-and-branches)
+[SPEC §6](https://github.com/nooticr/leash/blob/main/SPEC.md#6-order-loops-and-branches),
+[Side by side, and whichever comes first](ch11-05-side-by-side.md)
+
+### race
+
+```leash,fragment
+race [isolated as <lost> [with kind]] { <steps> } or { <steps> } [or { <steps> } ...]
+<name> = race ... { <steps>  yield <value> } or { <steps>  yield <value> }
+```
+
+**Meaning.** Ways side by side, of which the first to end counts. The others are
+stopped as a run is: a model's turn is let go of, a tool call already sent is
+waited for, a question is withdrawn, a lock let go of, `on cancel` played. The
+workflow goes on once they have ended.
+
+- With a name, every way yields a value of one type. Without one, what a way
+  yields goes to the loop around the race, and a way may yield nothing.
+- A way that fails fails the race. With `isolated as lost` it is set aside, and
+  the race fails once every way has.
+- Journal: `race.won`, `race.settled`, `race.failed`, `way.failed`,
+  `turn.dropped`.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+main(order: Text = "A-17") {
+  answer = race {
+    ask owner -> ok: Approval { label: "Send it before it is paid?"  show: order }
+    yield "sent"
+  } or {
+    wait 2d
+    yield "kept back"
+  }
+  return "{order} {answer}"
+}
+```
+
+[SPEC §6, Whichever comes first](https://github.com/nooticr/leash/blob/main/SPEC.md#whichever-comes-first-race-and-first-n)
 
 ### wait
 
@@ -4427,6 +4474,33 @@ an `fn`, a rule or another value. In a test it is the same each time.
 workflow order(store: Text) -> Text {
   let id = uuid()
   return "{store}/{id}"
+}
+```
+
+[SPEC §8, A name nobody else has](https://github.com/nooticr/leash/blob/main/SPEC.md#a-name-nobody-else-has-uuid)
+
+### now()
+
+```leash,fragment
+let <name> = now()
+```
+
+**Meaning.** The moment the step is reached, as a `Text` in UTC:
+`"2027-01-01T23:30:00Z"`. A step of its own, written on the journal
+(`now.read`): a run played again reads the same one. It stands alone in a `let`
+of a workflow, not in an `fn`, a rule or another value. `started` is the moment
+the run began. In a test it is where `clock` stands, moved on by `later`.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+main(order: Text = "A-17") {
+  let asked = now()
+  ask owner -> ok: Approval { label: "Send it?"  show: order }
+  let answered = now()
+  return "answered after {asked.minutes_until(answered)} minutes"
 }
 ```
 
@@ -6572,6 +6646,7 @@ never asked for.
 | `task t returns v` | what the agent hands in for task `t` |
 | `task t returns v then returns w` | by attempt: the first, the next, the last for every attempt after |
 | `task t calls tool(a: v) returns v` | the agent calls a tool, then hands in |
+| `task t takes <duration> returns v` | the answer comes after so long, when a `later` brings it on; without it, at once |
 | `task t when <condition> returns v` | answers only when the condition holds (the loop's item, `round` …) |
 | `tool x [when <condition>] returns v` | what a tool answers (the condition reads its arguments) |
 | `judge t returns true \| false ["why"]` | what the `judge` of task `t` says, with the reason for a no; several lines are its answers in turn |
@@ -6581,6 +6656,7 @@ never asked for.
 | `trusted t [since N]` | before the run: the sampled checks of task `t` have their record, and `N` runs have gone by without a judge |
 | `answer q with approve \| reject \| retry \| abort` | what a person answers to `q`; lines go in order to the open questions named `q`, in the order of the plan (item 1 of a `parallel` loop first) |
 | `answer q with provide <value>` | a person provides the value |
+| `answer q when <condition> with …` | answers each question `q` the condition holds for (the loop's item, `round` …); a line without a `when` leaves those to it |
 | `later <duration>` | time goes by: a timeout or a wait comes; after the run, the board looks at its handoffs again |
 | `signal s(<value>)` | a signal arrives while the run waits |
 | `cancel as role ["<reason>"]` | the run is told to stop where it waits |
