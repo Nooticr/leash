@@ -7353,7 +7353,8 @@ asks for it again, on record, before it plays the rest of the block.
 the step's own address. A finished run played again asks the board nothing. A
 wait is not a run standing still for nothing: under `leash serve`, a run that
 has waited five seconds is parked, gives its place among the runs played at
-once to another, and goes on when the lock is let go of. `leash status` says
+once to another (at once, where another waits for it: `--max-runs`, a quota's
+`concurrent`), and goes on when the lock is let go of. `leash status` says
 what a run waits for and who holds it (`waits_lock` in its JSON), and `leash
 trace` gives the wait a span.
 
@@ -10956,6 +10957,13 @@ prints the command if it is not; `leash deploy` never stores credentials.
   items behind it are begun before it ends; a loop without `trip` begins
   its items as fast as its width allows, as before. The run's own limits are not set aside. What an item had yielded before it failed is dropped with it. An
   item set aside is not tried again by a resume.
+- **Locks** (§8) are held between the processes that share a runs folder, and
+  by nothing wider: a member on another machine has its own, and a transport
+  carries no lock. A run that died keeps what it held until it is played again
+  or a person lets go of it, since the engine cannot tell a dead run from a
+  slow one. The order the compiler holds is that of locks: a `hold` around an
+  `ask`, a `wait for signal` or a tool that waits in its turn is not refused,
+  and keeps the others out for as long as that takes.
 - **A parked `wait`** goes on when something plays the run again: `leash
   serve` within half a minute of the moment, or `leash run` by hand. A
   run played by nothing waits past its moment. `wait` is not a calendar:

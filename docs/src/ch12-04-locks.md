@@ -273,8 +273,10 @@ For a run that will never be played again, a person lets go of its lock with
 `leash locks . release account A-17`, once they have looked at what it did.
 
 Under `leash serve`, a run that waits for a lock does not take up a place. After
-five seconds it is parked, another run is played, and it goes on when the lock is
-let go of. `leash status` says what it waits for, and who holds it.
+five seconds it is parked, or at once if another run waits for the place, and it
+goes on when the lock is let go of. `leash status` says what it waits for, and who
+holds it; [Serving](ch15-02-serving.md#who-holds-what-locks) shows the same over
+HTTP.
 
 ## A name nobody else has: `uuid()`
 

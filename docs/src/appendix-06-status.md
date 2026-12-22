@@ -33,6 +33,9 @@ for a change made by hand.
   application says who is acting.
 - **Money is limited by the policy only.** A workflow's own `budget` is still
   in credits and time.
+- **A lock is held between the processes that share a runs folder**, not
+  between machines, and a run that died holds it until it is played again or a
+  person lets go of it ([Locks](ch12-04-locks.md)).
 - **An open task needs every candidate to pass** before one is picked.
 - **In a test, a spawned or signalled workflow is recorded, not played.**
 - **A judge is as good as its model.** On this machine, models under 3B
@@ -465,6 +468,13 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   items behind it are begun before it ends; a loop without `trip` begins
   its items as fast as its width allows, as before. The run's own limits are not set aside. What an item had yielded before it failed is dropped with it. An
   item set aside is not tried again by a resume.
+- **Locks** ([§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)) are held between the processes that share a runs folder, and
+  by nothing wider: a member on another machine has its own, and a transport
+  carries no lock. A run that died keeps what it held until it is played again
+  or a person lets go of it, since the engine cannot tell a dead run from a
+  slow one. The order the compiler holds is that of locks: a `hold` around an
+  `ask`, a `wait for signal` or a tool that waits in its turn is not refused,
+  and keeps the others out for as long as that takes.
 - **A parked `wait`** goes on when something plays the run again: `leash
   serve` within half a minute of the moment, or `leash run` by hand. A
   run played by nothing waits past its moment. `wait` is not a calendar:

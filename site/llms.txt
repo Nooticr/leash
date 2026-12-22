@@ -16,6 +16,7 @@ Everything an agent needs to write correct Leash programs is in [llms-full.txt](
 - [1.2. Hello, world!](https://nooticr.github.io/leash/md/ch01-02-hello-world.md): The first program asks no model.
 - [1.3. Hello, agent!](https://nooticr.github.io/leash/md/ch01-03-hello-agent.md): The program in the last section computed everything itself.
 - [1.4. Setting up an editor](https://nooticr.github.io/leash/md/ch01-04-editors.md): Leash comes with an analyzer: the compiler's checks and a few more, run as you type.
+- [1.5. Calling Leash from Python](https://nooticr.github.io/leash/md/ch01-05-python.md): A Python application can hand its critical workflows to Leash and keep the rest of its code as it is.
 - [2. Tutorial: a support desk](https://nooticr.github.io/leash/md/ch02-00-support-desk.md): Let's build a real program together.
 
 ## The language
@@ -64,20 +65,24 @@ Everything an agent needs to write correct Leash programs is in [llms-full.txt](
 - [12.1. Memory and sessions](https://nooticr.github.io/leash/md/ch12-01-memory.md): A memory is what a program learns about one subject (one customer, one order, one repository) and needs the next time it meets that subject.
 - [12.2. Knowledge](https://nooticr.github.io/leash/md/ch12-02-knowledge.md): A support desk must answer from the shop's policies, not from what a model thinks a shop's policy usually is.
 - [12.3. Notes and carried work](https://nooticr.github.io/leash/md/ch12-03-notes.md): A memory is about a subject: a customer, an order.
+- [12.4. Locks and unique ids](https://nooticr.github.io/leash/md/ch12-04-locks.md): A program that serves many customers plays many runs at once: a signal begins one, a schedule another, and leash serve plays them side by side.
 - [13. Modules and workspaces](https://nooticr.github.io/leash/md/ch13-00-modules.md): Every program in this book so far has fitted in one file.
 - [13.1. Files and modules](https://nooticr.github.io/leash/md/ch13-01-files.md): A program is a folder.
 - [13.2. Workspaces and the organisation](https://nooticr.github.io/leash/md/ch13-02-workspaces.md): A team is the workflows of one program: they share its agents, roles, policy and board.
+- [13.3. Packages](https://nooticr.github.io/leash/md/ch13-03-packages.md): Modules split one program into files.
 
 ## Shipping
 
 - [14. Tests and evals](https://nooticr.github.io/leash/md/ch14-00-testing.md): A Leash program has two kinds of parts.
 - [14.1. Tests](https://nooticr.github.io/leash/md/ch14-01-tests.md): A test says that a workflow does what it is written to do: which steps it plays, in which order, what it asks of people, which tools it calls with which values, and how it ends.
 - [14.2. Evals](https://nooticr.github.io/leash/md/ch14-02-evals.md): A test answers for the models, so it cannot tell you whether a model is any good at the job.
+- [14.3. Debugging](https://nooticr.github.io/leash/md/ch14-03-debugging.md): A test tells you that a run went wrong; a debugger shows you where.
 - [15. Running](https://nooticr.github.io/leash/md/ch15-00-running.md): A workflow that calls models and waits for people does not run the way a script does.
 - [15.1. Runs and journals](https://nooticr.github.io/leash/md/ch15-01-runs.md): A run is one playing of a workflow, from its inputs to its end.
 - [15.2. Serving](https://nooticr.github.io/leash/md/ch15-02-serving.md): The command line plays one run at a time, and someone has to be there to type leash answer.
 - [15.3. Versions and migration](https://nooticr.github.io/leash/md/ch15-03-versions.md): A run can wait for days: for a person, for a wait 90d, for a signal.
 - [15.4. Tenants](https://nooticr.github.io/leash/md/ch15-04-tenants.md): The same program often works for many businesses.
+- [15.5. Calling Leash from a Rust server](https://nooticr.github.io/leash/md/ch15-05-rust-client.md): A backend written in Rust (an axum service on tokio, say) keeps its own code and hands its critical workflows to Leash: the ones that call models, wait for people, and must leave a record.
 - [16. Deploying](https://nooticr.github.io/leash/md/ch16-00-deploying.md): leash serve on your laptop is a deployment of one machine.
 - [16.1. Containers and deploy.toml](https://nooticr.github.io/leash/md/ch16-01-deploy.md): A program runs in production as a container: an image that holds the engine and the program, started with its keys, a disk for its runs, and a port.
 - [16.2. NATS and several machines](https://nooticr.github.io/leash/md/ch16-02-nats.md): A workspace is several programs, its members, that talk only through signals (Workspaces and the organisation).
@@ -90,7 +95,7 @@ Everything an agent needs to write correct Leash programs is in [llms-full.txt](
 - [Int](https://nooticr.github.io/leash/md/std/numbers.md): Int is Leash's one kind of number: a whole number, signed, 64 bits wide, from −9,223,372,036,854,775,808 to 9,223,372,036,854,775,807.
 - [Bool](https://nooticr.github.io/leash/md/std/bool.md): Bool is the type of a yes or a no: true or false.
 - [List](https://nooticr.github.io/leash/md/std/list.md): List<T> holds any number of values of one type T, in order.
-- [Keys and values](https://nooticr.github.io/leash/md/std/map.md): Many languages have a map (a dictionary, a hash): values found by a key, with keys added and removed as the program runs.
+- [Keys and values](https://nooticr.github.io/leash/md/std/map.md): Map<Text, T> holds values of one type T, each under a text of its own, as Python's dict and Rust's HashMap do: Map<Text, Int> is numbers under texts.
 - [Optional values](https://nooticr.github.io/leash/md/std/optional.md): A value that may not be there has a type written with a ?
 - [Time and durations](https://nooticr.github.io/leash/md/std/time.md): A workflow deals with time in two ways.
 - [Approval and other built-in types](https://nooticr.github.io/leash/md/std/builtin-types.md): Besides Text, Int, Bool, List<T> and optional values, Leash has a few types that exist for what a workflow does: a person's approval, an agent handed around as a value, a web address, a recording, a picture, and a few values side by side.

@@ -14,7 +14,8 @@
   run that dies holds its locks until it is played again, or until a person lets go of them (`leash
   locks <program> release NAME [KEY]`, `POST /locks/{name}/release`); `leash locks` and `GET /locks`
   show who holds what and who waits. Under `leash serve` a run that waits is parked after five
-  seconds and gives its place to another. `lock.waiting`, `lock.taken`, `lock.timeout` and
+  seconds and gives its place to another, or at once where another waits for that place (a server
+  at its `--max-runs`, a tenant at its `concurrent`). `lock.waiting`, `lock.taken`, `lock.timeout` and
   `lock.released` are on the journal, in `leash status` and in `leash trace`. In a test, `given
   account("A") held [shared] [for 5m]`. `lock` and `hold` are still names a program may use.
   `examples/locks`, and a chapter of the book.
