@@ -36,14 +36,16 @@ fn model_server() -> (String, Arc<Mutex<Vec<(String, Value)>>>) {
                 body["model"].as_str().unwrap_or("").to_string(),
                 body["output_config"]["effort"].clone(),
             ));
-            let reply = if body["tools"].is_null() {
-                json!({"content": [{"type": "text", "text": "{\"answer\": \"done\"}"}],
-                    "stop_reason": "end_turn", "usage": {"input_tokens": 1000, "output_tokens": 1000}})
-            } else {
-                json!({"content": [{"type": "tool_use", "id": "c1", "name": "submit", "input": {"answer": "done"}}],
-                    "stop_reason": "tool_use", "usage": {"input_tokens": 1000, "output_tokens": 1000}})
-            }
-            .to_string();
+            // Answers in the shape the task asks for, under the names it asks them by.
+            let shape = &body["output_config"]["format"]["schema"]["properties"];
+            let answer: serde_json::Map<String, Value> = shape
+                .as_object()
+                .map(|p| p.keys().map(|k| (k.clone(), json!("done"))).collect())
+                .unwrap_or_default();
+            let reply =
+                json!({"content": [{"type": "text", "text": Value::Object(answer).to_string()}],
+                "stop_reason": "end_turn", "usage": {"input_tokens": 1000, "output_tokens": 1000}})
+                .to_string();
             let mut out = &stream;
             let _ = write!(
                 out,
@@ -69,7 +71,7 @@ agent helper from writer { model: "m-small"  price { input: "0.10" output: "0.50
 workflow main() -> Text {
   agent: writer
   one: Text = task say { goal: "Say a word"  ensure one.words >= 1 else "a word" }
-  wait 1s
+  ask owner -> ok: Approval { label: "Go on?" }
   two: Text = task sort { goal: "Sort {one}"  ensure two.words >= 1 else "a word"  by: helper }
   three: Text = task say_it { goal: "Say {two}"  ensure three.words >= 1 else "a word" }
   return three
@@ -104,6 +106,19 @@ fn play(p: &Program, journal: &Path) -> Outcome {
         .outcome
 }
 
+/// The owner lets a run that waits go on.
+fn go_on(journal: &Path) {
+    let j = journal.to_str().unwrap();
+    let text = std::fs::read_to_string(journal).unwrap();
+    let id = text
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .find(|e| e["kind"] == "ask.waiting")
+        .and_then(|e| e["data"]["id"].as_str().map(String::from))
+        .expect("a question that waits");
+    leash::answer(j, &id, "approve", None, "owner").unwrap();
+}
+
 #[test]
 fn a_tenants_runs_ask_the_model_it_chose_and_keep_it_to_their_end() {
     let (url, asked) = model_server();
@@ -134,7 +149,8 @@ fn a_tenants_runs_ask_the_model_it_chose_and_keep_it_to_their_end() {
     // Acme changes its mind while its run waits: that run ends as it began,
     // and the helper, which nobody chose for, keeps its own.
     choose(&acme, json!({"writer": {"thinking": "high"}}));
-    std::thread::sleep(std::time::Duration::from_millis(1200));
+    go_on(&a);
+    go_on(&b);
     assert!(matches!(play(&p, &a), Outcome::Done(_)));
     assert_eq!(
         took(),
@@ -195,10 +211,14 @@ fn a_tenants_runs_ask_the_model_it_chose_and_keep_it_to_their_end() {
     ));
     assert_eq!(took(), [(large, Value::Null)]);
     let shown = leash::choice::shown(&p.file, &carl);
-    assert_eq!(
-        shown["not_offered"],
-        json!(["nobody.model", "writer.model", "writer.thinking"])
-    );
+    let mut refused: Vec<&str> = shown["not_offered"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    refused.sort_unstable();
+    assert_eq!(refused, ["nobody.model", "writer.model", "writer.thinking"]);
 }
 
 #[test]
