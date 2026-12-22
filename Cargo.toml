@@ -1,6 +1,6 @@
 [package]
 name = "leash"
-version = "2.7.0"
+version = "2.8.0"
 edition = "2021"
 license = "Apache-2.0 OR MIT"
 repository = "https://github.com/nooticr/leash"
@@ -10,6 +10,8 @@ description = "Leash: a workflow language for agents, with a fixed plan, verifie
 
 [dependencies]
 serde_json = { version = "1", features = ["preserve_order"] }
+# The map `serde_json` keeps its objects in, for the values an evaluation shares.
+indexmap = "2"
 sha2 = "0.10"
 ring = "0.17"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }

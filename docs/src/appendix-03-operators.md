@@ -89,7 +89,7 @@ main(n: Int = 5) {
 ```
 
 ```text
-main.leash:2:3: expected a step (`task`, `call`, `let`, `say`, `run`, `ask`, `for`, `if`, `repeat`, `parallel`, `ensure`, `return`, ...), found `<`
+main.leash:2:22: one comparison at a time: `0 < n && n < 10`
 ```
 
 **`??`** gives its left side when it is there and its right side when it is

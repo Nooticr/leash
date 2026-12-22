@@ -419,7 +419,7 @@ pub fn subject(file: &File, c: &Counted, args: &Value) -> String {
     let Some((_, e, _)) = &c.key else {
         return String::new();
     };
-    let mut locals: Vec<(String, Value)> = args
+    let locals: Vec<(String, Value)> = args
         .as_object()
         .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
         .unwrap_or_default();
@@ -430,7 +430,7 @@ pub fn subject(file: &File, c: &Counted, args: &Value) -> String {
         scopes: &[],
         agents: &[],
     };
-    match crate::expr::eval(e, &env, &mut locals, &mut crate::host::NoHost) {
+    match crate::expr::eval(e, &env, &locals, &mut crate::host::NoHost) {
         Ok(Value::String(s)) => s,
         Ok(v) => v.to_string(),
         Err(_) => "\u{0}unreadable".to_string(),

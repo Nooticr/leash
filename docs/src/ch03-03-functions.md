@@ -309,6 +309,38 @@ place (a *tail call*) replaces the call it is in, and costs no depth at all:
 `sum_from` runs as long as it must, in no room. When a function must recurse
 deeply, write it so.
 
+A function may walk a list the same way: do something with the first item,
+and hand the rest to itself.
+
+```leash
+fn longest_run(xs: List<Int>, last: Int, now: Int, best: Int) -> Int =
+  if xs.is_empty {
+    max(now, best)
+  } else {
+    let x = xs.at(1)
+    if x == last {
+      longest_run(xs.skip(1), x, now + 1, best)
+    } else {
+      longest_run(xs.skip(1), x, 1, max(now, best))
+    }
+  }
+
+main(days: List<Int>) -> Int {
+  return longest_run(days, -1, 0, 0)
+}
+
+test "the longest run of equal numbers" {
+  run main(days: [3, 5, 5, 5, 2, 2])
+  expect result == 3
+}
+```
+
+`xs.skip(1)` does not copy the rest of the list, and neither does handing it
+on: a call costs the same whether ten items are left or ten thousand. The same
+holds for a record, for a list made longer with `+`, and for a chain of an
+`enum`. Most walks need no function at all, though: look first at the methods
+of [List](std/list.md), such as `sum_by`, `filter` and `group_by`.
+
 Recursion is one of the two ways Leash computes without a fixed bound; the
 other is the `repeat until` loop of [Control flow](ch03-05-control-flow.md).
 

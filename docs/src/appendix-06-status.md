@@ -33,6 +33,9 @@ for a change made by hand.
   application says who is acting.
 - **Money is limited by the policy only.** A workflow's own `budget` is still
   in credits and time.
+- **A lock is held between the processes that share a runs folder**, not
+  between machines, and a run that died holds it until it is played again or a
+  person lets go of it ([Locks](ch12-04-locks.md)).
 - **An open task needs every candidate to pass** before one is picked.
 - **In a test, a spawned or signalled workflow is recorded, not played.**
 - **A judge is as good as its model.** On this machine, models under 3B
@@ -387,16 +390,24 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   types 24 deep at most. A value at the level of the file is an `fn` that
   takes nothing. An `fn` is not named directly where an agent works; give
   what it gives a name first.
-- **Computing without a bound** ([§6](https://github.com/nooticr/leash/blob/main/SPEC.md#6-order-loops-and-branches)) is Turing complete with these costs. A
-  name read is a copy of its value, so an `fn` that hands a long list to
-  itself pays its length at each call: a walk down a list of ten thousand
-  items is a hundred million item-copies, and a chain (`enum Cells`) or a
-  counter is the better shape for a loop that goes long. An `fn` that calls
-  itself *through a method's own argument* (`.map(x => f(x))`, `.at(f(n))`)
-  is played by the engine's recursion and stops at 200 deep, whatever the
-  policy says; one that calls itself in a plain call, an operator, an `if`,
-  a `match`, a list, a record, a shape or a text with a value in it is not
-  held to that. The journal of a loop with many rounds is not compacted
+- **Computing without a bound** ([§6](https://github.com/nooticr/leash/blob/main/SPEC.md#6-order-loops-and-branches)) is Turing complete with these costs. Inside
+  an expression a value is shared, not copied: an `fn` that hands a long
+  list, a record or a chain (`enum Cells`) to itself pays the same at each
+  call however long it is, and so does what it makes of one with `.skip`,
+  `.take`, `.at`, `.slice`, `+` or a pattern. What goes through a value
+  still pays its length each time: `.contains`, `.map`, a text read by
+  `.slice` or put together with `+`, and `.with` on a map, so that a map
+  made one key at a time by an `fn` pays for all its keys at each
+  (`.to_map` makes it at once). A value is copied where it enters an
+  expression from the run and where it leaves it (a `let`, a `return`, an
+  argument of a step). What leaves may have 2 000 values inside one another
+  at most (a chain of so many cells): past that the run fails and says so,
+  and the expression gives what is read from the value instead. An `fn` that calls
+  itself is held to `limit depth` and to nothing else, wherever the call
+  stands: in a method's own argument too (`kids.map(k => walk(k))`), and in
+  a chain of methods. Only a default that asks for itself, and rules inside
+  rules, are played by the engine's recursion and stop at 200 deep,
+  whatever the policy says. The journal of a loop with many rounds is not compacted
   (one line a round, kept for the audit), and a run resumed walks it again
   from the first round. `repeat until` has no `while` beside it, and no
   workflow may run itself.
@@ -465,6 +476,13 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   items behind it are begun before it ends; a loop without `trip` begins
   its items as fast as its width allows, as before. The run's own limits are not set aside. What an item had yielded before it failed is dropped with it. An
   item set aside is not tried again by a resume.
+- **Locks** ([§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)) are held between the processes that share a runs folder, and
+  by nothing wider: a member on another machine has its own, and a transport
+  carries no lock. A run that died keeps what it held until it is played again
+  or a person lets go of it, since the engine cannot tell a dead run from a
+  slow one. The order the compiler holds is that of locks: a `hold` around an
+  `ask`, a `wait for signal` or a tool that waits in its turn is not refused,
+  and keeps the others out for as long as that takes.
 - **A parked `wait`** goes on when something plays the run again: `leash
   serve` within half a minute of the moment, or `leash run` by hand. A
   run played by nothing waits past its moment. `wait` is not a calendar:

@@ -873,14 +873,5 @@ policy {
 (ready, deferred or taken) is never dropped or scrubbed: it is the work
 itself.
 
-## Summary
-
-The chapter in a few lines: a program keeps what it learns of each subject
-in a **memory**, the turns of a conversation in a **session**, the text it
-answers from as **knowledge**, a workflow's own past in **notes**, and
-unfinished work in a **queue**. Each is typed, each read and write is on the
-journal with a version, and none lets two runs overwrite each other in
-silence. A run played again reads what it read the first time.
-
-The next chapter, [Modules and workspaces](ch13-00-modules.md), splits a
-program into files, and joins several programs into one organisation.
+The next section, [Locks and unique ids](ch12-04-locks.md), is about runs that
+meet: how one of them does something while the others wait.

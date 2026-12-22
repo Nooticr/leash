@@ -257,6 +257,22 @@ pub fn all_names() -> impl Iterator<Item = &'static str> {
     MEMBERS.iter().map(|m| m.name).chain(OWN)
 }
 
+/// What a text, a list or a number is asked by this name, or by the name
+/// another language has for it: `length(x)` is `x.len` here.
+pub(crate) fn named(name: &str) -> Option<&'static str> {
+    let lists = Type::List(Box::new(Type::Text));
+    let have = || {
+        all_names()
+            .chain(plain_names(&lists).iter().copied())
+            .chain(plain_names(&Type::Text).iter().copied())
+    };
+    let lower = name.to_lowercase();
+    have().find(|n| *n == name).or_else(|| {
+        let (_, real) = ALIASES.iter().find(|(a, _)| *a == lower)?;
+        have().find(|n| n == real)
+    })
+}
+
 /// The methods taking `x => ...` and those of a `Map`, which the checker
 /// knows apart from the table: offered by `leash repl` after a `.`.
 pub const LAMBDA_AND_MAP: [&str; 23] = [
@@ -348,13 +364,16 @@ fn plain_names(t: &Type) -> &'static [&'static str] {
 pub fn hint(t: Option<&Type>, name: &str) -> String {
     let mut have: Vec<&str> = match t {
         Some(t) => of_type(t).iter().map(|m| m.0).collect(),
-        None => all_names().collect(),
+        None => named(name).into_iter().chain(all_names()).collect(),
     };
     if let Some(t) = t {
         have.extend(plain_names(t));
     }
     have.extend(all_names().skip(MEMBERS.len()));
     let lower = name.to_lowercase();
+    if matches!(lower.as_str(), "push" | "append" | "add" | "concat") {
+        return " (a list with one more item is `xs + [x]`)".into();
+    }
     if let Some((_, real)) = ALIASES.iter().find(|(a, _)| *a == lower) {
         if have.contains(real) {
             return format!(" (did you mean `{real}`?)");

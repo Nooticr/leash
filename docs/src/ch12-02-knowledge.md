@@ -436,5 +436,5 @@ A task that names a source the program does not have is refused too
   hash.
 - What a tool answers is untrusted.
 
-The last section, [Notes and carried work](ch12-03-notes.md), covers what a
+The next section, [Notes and carried work](ch12-03-notes.md), covers what a
 workflow keeps for itself between its own runs.

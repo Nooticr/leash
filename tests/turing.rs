@@ -210,6 +210,236 @@ fn the_same_depth_gives_the_same_answer_on_any_stack() {
     assert_eq!(tiny, big);
 }
 
+// --------------------------------------------------- walking long values
+
+/// Walks that hand what is left of a value to the next call, over forty
+/// thousand items: each call costs what it does, not the length of what it is
+/// handed. Were it the length, one of these would take minutes.
+#[test]
+fn a_walk_down_a_long_list_costs_its_length_once() {
+    const LONG: i64 = 40_000;
+    let sum = LONG * (LONG + 1) / 2;
+    let head = r#"
+type Step { left: List<Int>, sum: Int }
+type Row { n: Int, tags: List<Text> }
+enum Cells { Nil, Cell(head: Int, tail: Cells) }
+fn upto(n: Int, out: List<Int>) -> List<Int> = if n == 0 { out } else { upto(n - 1, [n] + out) }
+"#;
+    let began = std::time::Instant::now();
+    for (what, fns, value, expected) in [
+        (
+            "skip",
+            "fn go(xs: List<Int>, t: Int) -> Int = if xs.is_empty { t } else { go(xs.skip(1), t + xs.at(1)) }",
+            "go(upto(n, []), 0)",
+            sum,
+        ),
+        (
+            "not in tail position",
+            "fn go(xs: List<Int>) -> Int = if xs.is_empty { 0 } else { xs.at(1) + go(xs.skip(1)) }",
+            "go(upto(n, []))",
+            sum,
+        ),
+        (
+            "an index",
+            "fn go(xs: List<Int>, i: Int, t: Int) -> Int = if i > xs.len { t } else { go(xs, i + 1, t + xs.at(i)) }",
+            "go(upto(n, []), 1, 0)",
+            sum,
+        ),
+        (
+            "a list made one item at a time",
+            "fn go(xs: List<Int>, out: List<Int>) -> List<Int> = if xs.is_empty { out } else { go(xs.skip(1), out + [xs.at(1) * 2]) }",
+            "go(upto(n, []), []).sum",
+            sum * 2,
+        ),
+        (
+            "a queue",
+            "fn go(q: List<Int>, left: Int) -> Int = if left == 0 { q.sum } else { go(q.skip(1) + [q.at(1)], left - 1) }",
+            "go(upto(n, []), n)",
+            sum,
+        ),
+        (
+            "records",
+            "fn go(xs: List<Row>, t: Int) -> Int = if xs.is_empty { t } else { go(xs.skip(1), t + xs.at(1).n) }",
+            r#"go(upto(n, []).map(i => Row { n: i, tags: ["a"] }), 0)"#,
+            sum,
+        ),
+        (
+            "a record that holds the list",
+            "fn go(s: Step) -> Int = if s.left.is_empty { s.sum } else { go(Step { left: s.left.skip(1), sum: s.sum + s.left.at(1) }) }",
+            "go(Step { left: upto(n, []), sum: 0 })",
+            sum,
+        ),
+        (
+            "a chain",
+            "fn made(n: Int, c: Cells) -> Cells = if n == 0 { c } else { made(n - 1, Cell(n, c)) }\nfn go(c: Cells, t: Int) -> Int = match c { Nil => t, Cell(h, rest) => go(rest, t + h) }",
+            "go(made(n, Nil), 0)",
+            sum,
+        ),
+        (
+            "a list read at each item of another",
+            "fn go(xs: List<Int>, ys: List<Int>) -> Int = xs.sum_by(x => ys.at(x))",
+            "go(upto(n, []), upto(n, []))",
+            sum,
+        ),
+    ] {
+        let src = format!("{head}{fns}\nmain(n: Int) -> Int {{ return {value} }}\n");
+        assert_eq!(run(&src, json!({"n": LONG})).unwrap(), json!(expected), "{what}");
+    }
+    let took = began.elapsed();
+    assert!(took.as_secs() < 90, "it took {took:?}");
+}
+
+/// What a name holds is what it held, whoever it was handed to: a list that
+/// was cut, added to or put in a record is not changed for the others.
+#[test]
+fn a_value_that_was_handed_on_is_not_changed() {
+    let src = r#"
+type Box { xs: List<Int>, by: Map<Text, Int> }
+fn more(b: Box) -> Box = Box { xs: b.xs.skip(1) + [99], by: b.by.with("z", b.xs.len) }
+main(n: Int) -> List<List<Int>> {
+  let a = range(1, n)
+  let b = Box { xs: a, by: [("a", 1)].to_map }
+  let c = more(more(b))
+  return [a, b.xs, c.xs, a.take(2) + c.xs.skip(n - 1), b.by.values, c.by.values]
+}
+"#;
+    assert_eq!(
+        run(src, json!({"n": 4})).unwrap(),
+        json!([
+            [1, 2, 3, 4],
+            [1, 2, 3, 4],
+            [3, 4, 99, 99],
+            [1, 2, 99],
+            [1],
+            [1, 4]
+        ])
+    );
+}
+
+/// A chain is as deep as an evaluation makes it; what leaves it goes to the
+/// journal and to the rest of the engine, which hold it to a depth. A run
+/// that goes past it fails and says why: the process does not end.
+#[test]
+fn a_value_too_deep_to_leave_an_expression_fails_the_run() {
+    let fns = r#"
+enum Cells { Nil, Cell(head: Int, tail: Cells) }
+fn made(n: Int, c: Cells) -> Cells = if n == 0 { c } else { made(n - 1, Cell(n, c)) }
+fn length(c: Cells, t: Int) -> Int = match c { Nil => t, Cell(h, rest) => length(rest, t + 1) }
+"#;
+    let inside = format!("{fns}main(n: Int) -> Int {{ return length(made(n, Nil), 0) }}\n");
+    let outside =
+        format!("{fns}main(n: Int) -> Int {{\n  let c = made(n, Nil)\n  return length(c, 0)\n}}\n");
+    assert_eq!(run(&inside, json!({"n": 100_000})).unwrap(), json!(100_000));
+    assert_eq!(run(&outside, json!({"n": 400})).unwrap(), json!(400));
+    let why = run(&outside, json!({"n": 100_000})).unwrap_err();
+    assert!(
+        why.contains("more than 2000 others inside one another"),
+        "{why}"
+    );
+}
+
+// ------------------------------------------------- methods inside methods
+
+/// An `fn` that calls itself where a method asks something of each item, is
+/// given a value or is asked, goes as deep as any other call: on a stack
+/// that would hold a few of the engine's own.
+#[test]
+fn a_call_in_a_methods_argument_goes_as_deep_as_any_other() {
+    let src = r#"
+enum Tree { Leaf(n: Int), Fork(kids: List<Tree>) }
+fn grow(d: Int) -> Tree = if d == 0 { Leaf(1) } else { Fork(range(1, 3).map(k => grow(d - 1))) }
+fn total(t: Tree) -> Int = match t { Leaf(n) => n, Fork(kids) => kids.sum_by(k => total(k)) }
+fn each(n: Int) -> Int = if n == 0 { 0 } else { [n].map(x => each(x - 1)).at(1) + 1 }
+fn given(n: Int) -> Int = if n == 0 { 1 } else { [1, 1].at(given(n - 1)) }
+fn asked(n: Int) -> List<Int> = if n == 0 { [0] } else { asked(n - 1).map(x => x + 1) }
+main(n: Int) -> List<Int> {
+  return [total(grow(7)), each(n), given(n), asked(n).at(1)]
+}
+"#;
+    let out = std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(move || run(src, json!({"n": 20_000})))
+        .unwrap()
+        .join()
+        .unwrap();
+    assert_eq!(out.unwrap(), json!([2187, 20_000, 1, 20_000]));
+
+    let why = run(
+        "policy { limit depth 50 }\nfn f(n: Int) -> Int = [n].sum_by(x => f(x + 1))\nmain() -> Int { return f(1) }",
+        json!({}),
+    )
+    .unwrap_err();
+    assert!(why.contains("`f` went 50 calls deep"), "{why}");
+    let why = run(
+        "fn f(n: Int = f()) -> Int = n\nmain() -> Int { return f() }",
+        json!({}),
+    )
+    .unwrap_err();
+    assert!(why.contains("a default that asks for itself"), "{why}");
+}
+
+/// Chains and lambdas in lambdas over many items cost what they compute.
+/// With a thread for each item, this would start some two hundred thousand.
+#[test]
+fn a_chain_of_methods_starts_no_thread_for_each_item() {
+    let src = r#"
+type Lead { name: Text, score: Int, tags: List<Text> }
+main(n: Int) -> List<Int> {
+  let leads = range(1, n).map(i => Lead { name: "lead {i}", score: i % 20, tags: ["hot", "new"] })
+  let best = leads.filter(l => l.score > 10).sort_by(l => l.name).skip(10).take(100).map(l => l.score)
+  let deep = range(1, n).sum_by(x => [1, 2].sum_by(y => [3, 4].map(z => [z, x].filter(w => w == z).len).at(y)))
+  return [best.len, deep]
+}
+"#;
+    let began = std::time::Instant::now();
+    for _ in 0..3 {
+        // One item in `[z, x]` is `z`, and two where `x` is too: 3 and 4.
+        assert_eq!(
+            run(src, json!({"n": 10_000})).unwrap(),
+            json!([100, 20_002])
+        );
+    }
+    let took = began.elapsed();
+    assert!(took.as_secs() < 30, "it took {took:?}");
+}
+
+/// What each method makes of what the items gave, where it stops, and what
+/// it says when they gave something else.
+#[test]
+fn a_method_asks_each_item_in_order_and_stops_where_it_is_settled() {
+    let src = r#"
+main() -> Text {
+  let xs = [3, 1, 4, 1, 5]
+  let m = [("a", 1), ("b", 2)].to_map
+  return [
+    xs.map(x => x * 2).to_json
+    xs.take_while(x => x != 4).to_json
+    xs.skip_while(x => x != 4).to_json
+    xs.skip_while(x => x > 0).to_json
+    xs.partition(x => x > 2).0.to_json
+    xs.group_by(x => x % 2 == 0).map(g => g.1.len).to_json
+    xs.unique_by(x => x % 3).to_json
+    xs.flat_map(x => range(1, x)).len.to_json
+    xs.sort_by(x => 0 - x).to_json
+    m.filter((k, v) => v > 1).keys.to_json
+    m.map_values(v => v + 1).values.to_json
+    "{xs.position(x => x == 1).or(0)} {xs.find(x => x > 3).or(0)} {xs.count(x => x == 1)}"
+    "{[1, 0].any(x => 1 / x == 1)} {[0, 1, 0].all(x => x == 0)}"
+  ].map(t => t.replace(" ", "").replace("\n", "")).join(" ")
+}
+"#;
+    assert_eq!(
+        run(src, json!({})).unwrap(),
+        json!("[6,2,8,2,10] [3,1] [4,1,5] [] [3,4,5] [4,1] [3,1,5] 14 [5,4,3,1,1] [\"b\"] [2,3] 242 truefalse")
+    );
+    let why = run(
+        "main() -> Bool { return [0, 1].any(x => 1 / x == 1) }",
+        json!({}),
+    )
+    .unwrap_err();
+    assert!(why.contains("divided by zero"), "{why}");
+}
+
 // -------------------------------------------------------------- the limits
 
 #[test]

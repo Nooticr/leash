@@ -176,8 +176,12 @@ fn span(text: &str, message: &str) -> (usize, usize) {
 /// compiler named. The compiler names the line of a statement; what is
 /// wrong may sit lower down in the block the statement opens (an `ensure`
 /// in the body of a `task`). When the line does not hold the name the
-/// message quotes and that block does, the remark moves to it.
+/// message quotes and that block does, the remark moves to it. What the
+/// lexer or the parser stopped on is known to the character (`fault`).
 fn place(all: &str, line: usize, message: &str) -> (usize, usize, usize) {
+    if let Some(at) = crate::fault::place(all, line, message) {
+        return at;
+    }
     let lines: Vec<&str> = all.lines().collect();
     let Some(first) = line.checked_sub(1).and_then(|i| lines.get(i)) else {
         return (line, 1, 2);
@@ -242,6 +246,8 @@ fn quoted_in(text: &str, message: &str) -> Option<(usize, usize)> {
     let word = |c: char| c.is_alphanumeric() || c == '_';
     let mut quoted = message.split('`').skip(1).step_by(2);
     let found = quoted.find_map(|q| {
+        // `.push(...)` stands for a call the line writes with its values.
+        let q = q.strip_suffix("(...)").unwrap_or(q);
         let tries = [q, q.rsplit("::").next().unwrap_or(q)];
         tries.into_iter().filter(|t| !t.is_empty()).find_map(|t| {
             text.match_indices(t).find_map(|(at, _)| {

@@ -2,6 +2,7 @@ use crate::ast::*;
 use crate::lexer::{lex, Tok, Token, CLOSE, OPEN};
 use serde_json::Value;
 
+pub(crate) mod habits;
 mod kept;
 mod sandbox;
 
@@ -48,6 +49,14 @@ pub struct Parser<'s> {
     /// a name of its own.
     out_types: Vec<Type>,
     returned: usize,
+    /// Where the last value read ended: what follows it on its line, when
+    /// nothing can, was meant to go on with it.
+    value_end: usize,
+    /// Where the text read last begins in the source: the values written in
+    /// it are found again from there.
+    str_at: usize,
+    /// The source is a value written inside a text, between its braces.
+    in_text: bool,
 }
 
 /// The name `lead?.company` gives the lead while it reads its field: one
@@ -690,27 +699,7 @@ pub fn parse_module<'a>(
         resolve,
         &Default::default(),
     );
-    let mut p = Parser {
-        src,
-        toks,
-        pos: 0,
-        line_off,
-        blocks: 0,
-        explore: (None, None),
-        named: None,
-        named_at: None,
-        uses_hub: false,
-        chained: None,
-        resolve,
-        str_locals,
-        last_str: None,
-        type_params: vec![],
-        self_ty: None,
-        applied: Default::default(),
-        queued: vec![],
-        out_types: vec![],
-        returned: 0,
-    };
+    let mut p = Parser::new(src, toks, line_off, resolve, str_locals);
     p.file()
 }
 
@@ -718,27 +707,7 @@ pub fn parse_module<'a>(
 /// members: ["employees/care"] outside: [payment_confirmed] }`.
 pub fn parse_workspace(src: &str) -> PResult<WorkspaceDecl> {
     let (toks, str_locals) = named(lex(src)?, None, &Default::default());
-    let mut p = Parser {
-        src,
-        toks,
-        pos: 0,
-        line_off: 0,
-        blocks: 0,
-        explore: (None, None),
-        named: None,
-        named_at: None,
-        uses_hub: false,
-        chained: None,
-        resolve: None,
-        str_locals,
-        last_str: None,
-        type_params: vec![],
-        self_ty: None,
-        applied: Default::default(),
-        queued: vec![],
-        out_types: vec![],
-        returned: 0,
-    };
+    let mut p = Parser::new(src, toks, 0, None, str_locals);
     let mut w = WorkspaceDecl {
         line: p.line(),
         ..Default::default()
@@ -870,6 +839,38 @@ type LimitScope = (
 type FailSection = (Option<(Vec<crate::failure::FailKind>, usize)>, Vec<Action>);
 
 impl<'s> Parser<'s> {
+    fn new(
+        src: &'s str,
+        toks: Vec<Token>,
+        line_off: usize,
+        resolve: Option<&'s Resolve<'s>>,
+        str_locals: StrLocals,
+    ) -> Parser<'s> {
+        Parser {
+            src,
+            toks,
+            pos: 0,
+            line_off,
+            blocks: 0,
+            explore: (None, None),
+            named: None,
+            named_at: None,
+            uses_hub: false,
+            chained: None,
+            resolve,
+            str_locals,
+            last_str: None,
+            type_params: vec![],
+            self_ty: None,
+            applied: Default::default(),
+            queued: vec![],
+            out_types: vec![],
+            returned: 0,
+            value_end: 0,
+            str_at: 0,
+            in_text: false,
+        }
+    }
     fn peek(&self) -> &Tok {
         &self.toks[self.pos].tok
     }
@@ -883,6 +884,7 @@ impl<'s> Parser<'s> {
         let t = self.toks[self.pos].tok.clone();
         if matches!(t, Tok::Str(_)) {
             self.last_str = self.str_locals.get(&self.toks[self.pos].start).cloned();
+            self.str_at = self.toks[self.pos].start;
         }
         if self.pos < self.toks.len() - 1 {
             self.pos += 1;
@@ -890,11 +892,7 @@ impl<'s> Parser<'s> {
         t
     }
     fn err<T>(&self, msg: &str) -> PResult<T> {
-        Err(format!(
-            "line {}: {msg}, found {}",
-            self.line(),
-            describe(self.peek())
-        ))
+        self.expected(msg)
     }
     fn is_sym(&self, s: &str) -> bool {
         matches!(self.peek(), Tok::Sym(x) if *x == s)
@@ -909,6 +907,10 @@ impl<'s> Parser<'s> {
     fn expect_sym(&mut self, s: &str) -> PResult<()> {
         if self.eat_sym(s) {
             Ok(())
+        } else if let Some(meant) = self.after_value() {
+            self.stop(meant)
+        } else if matches!(s, ")" | "]" | "}") {
+            self.expected_in(&format!("expected `{s}`"), true)
         } else {
             self.err(&format!("expected `{s}`"))
         }
@@ -1650,6 +1652,9 @@ impl<'s> Parser<'s> {
                     evidence,
                     line,
                 });
+            } else if self.is_kw("lock") && matches!(self.peek_n(1), Tok::Ident(_)) {
+                // `lock account(id: Text)`, `lock deploy`, `lock gpu at most 2`
+                self.lock_decl(&mut f)?;
             } else if self.is_kw("notes")
                 && matches!(self.peek_n(1), Tok::Ident(_))
                 && matches!(self.peek_n(2), Tok::Sym("{"))
@@ -1748,9 +1753,7 @@ impl<'s> Parser<'s> {
             } else if self.is_kw("eval") && matches!(self.peek_n(1), Tok::Ident(_)) {
                 f.eval_templates.push(self.eval_template()?);
             } else {
-                return self.err(
-                    "expected `import`, `let`, `agent`, `tools`, `handlers`, `use`, `type`, `enum`, `rule`, `fn`, `trait`, `impl`, `task`, `workflow`, `main`, `test` or `eval`",
-                );
+                return self.no_item();
             }
         }
         if self.uses_hub && !f.tools.iter().any(|e| e.hub) {
@@ -3782,6 +3785,57 @@ impl<'s> Parser<'s> {
         Ok(args)
     }
 
+    /// `account("A-17") held`, `deploy held shared for 5m`, after `given`;
+    /// nothing is read, and `false` said, when it is something else.
+    #[inline(never)]
+    fn given_held(&mut self, steps: &mut Vec<TestStep>) -> PResult<bool> {
+        let (start, line) = (self.pos, self.line());
+        if !matches!(self.peek(), Tok::Ident(_))
+            || !matches!(self.peek_n(1), Tok::Ident(w) if w == "held")
+        {
+            // A lock with its key: `held` follows the `)` that closes it.
+            if !matches!(self.peek(), Tok::Ident(_)) || !matches!(self.peek_n(1), Tok::Sym("(")) {
+                return Ok(false);
+            }
+            let mut depth = 0;
+            let end = self.toks[self.pos + 1..].iter().position(|t| {
+                match t.tok {
+                    Tok::Sym("(") => depth += 1,
+                    Tok::Sym(")") => depth -= 1,
+                    _ => {}
+                }
+                depth == 0
+            });
+            let after = end
+                .and_then(|e| self.toks.get(start + e + 2))
+                .map(|t| &t.tok);
+            if !matches!(after, Some(Tok::Ident(w)) if w == "held") {
+                return Ok(false);
+            }
+        }
+        let lock = self.ident()?;
+        let mut args = vec![];
+        if self.eat_sym("(") {
+            while !self.is_sym(")") {
+                args.push(self.expr()?);
+                if !self.eat_sym(",") {
+                    break;
+                }
+            }
+            self.expect_sym(")")?;
+        }
+        self.expect_kw("held")?;
+        let shared = self.eat_kw("shared");
+        let time = if self.eat_kw("for") {
+            Some(self.duration("`held for`")?)
+        } else {
+            None
+        };
+        let on = HoldOn { lock, args, shared };
+        steps.push(TestStep::GivenHeld(on, time, line));
+        Ok(true)
+    }
+
     fn test(&mut self) -> PResult<TestDecl> {
         let line = self.line();
         self.bump();
@@ -3819,6 +3873,11 @@ impl<'s> Parser<'s> {
                     let q = self.ident()?;
                     self.bump();
                     t.steps.push(TestStep::GivenQueue(q, self.expr()?, line));
+                    continue;
+                }
+                // `given account("A-17") held`, `given prices held shared for
+                // 5m`: a lock another run holds.
+                if self.given_held(&mut t.steps)? {
                     continue;
                 }
                 let mut n = self.ident()?;
@@ -5626,6 +5685,9 @@ impl<'s> Parser<'s> {
 
     fn ty(&mut self) -> PResult<Type> {
         let t = self.ty_solid()?;
+        if self.is_sym("[") && matches!(self.peek_n(1), Tok::Sym("]")) {
+            return self.stop("a list is written with the type of its items, `List<Int>`");
+        }
         if self.is_sym("??") {
             return Err(format!(
                 "line {}: a type is optional or it is not: one `?`",
@@ -5663,6 +5725,9 @@ impl<'s> Parser<'s> {
                 ));
             }
             return Ok(Type::Tuple(parts));
+        }
+        if self.is_sym("[") {
+            return self.stop("a list is written with the type of its items, `List<Int>`");
         }
         let line = self.line();
         let name = self.ident()?;
@@ -5887,7 +5952,10 @@ impl<'s> Parser<'s> {
                             break;
                         }
                     }
-                    None | Some(Tok::Eof) => return self.err("`main(` is not closed"),
+                    None | Some(Tok::Eof) => {
+                        self.pos = self.toks.len() - 1;
+                        return self.expected("expected `)`");
+                    }
                     _ => {}
                 }
                 i += 1;
@@ -7683,6 +7751,8 @@ impl<'s> Parser<'s> {
                 num: next_num(n),
                 def: self.fingerprint(start),
             }))
+        } else if self.is_kw("hold") && matches!(self.peek_n(1), Tok::Ident(_)) {
+            self.step_hold(None, n, line)
         } else if self.is_kw("propose") && matches!(self.peek_n(1), Tok::Ident(w) if w == "rule") {
             self.step_propose(n, line)
         } else if self.is_kw("note")
@@ -7746,10 +7816,14 @@ impl<'s> Parser<'s> {
             Ok(Step::Parallel(steps, line))
         } else if matches!(self.peek(), Tok::Ident(_))
             && matches!(self.peek_n(1), Tok::Sym("="))
-            && matches!(self.peek_n(2), Tok::Ident(k) if k == "for" || k == "if" || k == "repeat" || k == "match")
+            && (matches!(self.peek_n(2), Tok::Ident(k) if k == "for" || k == "if" || k == "repeat" || k == "match")
+                || matches!((self.peek_n(2), self.peek_n(3)), (Tok::Ident(k), Tok::Ident(_)) if k == "hold"))
         {
             let bind = self.ident()?;
             self.bump();
+            if self.is_kw("hold") {
+                return self.step_hold(Some(bind), n, line);
+            }
             if (self.is_kw("if") || self.is_kw("match")) && !self.holds_steps(self.pos) {
                 return Ok(Step::Let(bind, self.expr()?, line, None));
             }
@@ -7776,9 +7850,7 @@ impl<'s> Parser<'s> {
         } else if self.eat_kw("continue") {
             Ok(Step::Continue(line))
         } else {
-            self.err(
-                "expected a step (`task`, `call`, `let`, `say`, `run`, `ask`, `for`, `if`, `repeat`, `parallel`, `ensure`, `return`, ...)",
-            )
+            self.no_step()
         }
     }
 
@@ -7831,7 +7903,8 @@ impl<'s> Parser<'s> {
         if matches!(self.peek_n(1), Tok::Sym("="))
             && (matches!(self.peek_n(2), Tok::Ident(k) if k == "for" || k == "repeat")
                 || (matches!(self.peek_n(2), Tok::Ident(k) if k == "if" || k == "match")
-                    && self.holds_steps(self.pos + 2)))
+                    && self.holds_steps(self.pos + 2))
+                || self.holds_a_lock(self.pos + 2))
         {
             return self.step(n);
         }
@@ -7843,6 +7916,26 @@ impl<'s> Parser<'s> {
             None
         };
         self.expect_sym("=")?;
+        if let Some(made) = self.let_made(&name, &ty, start, n, line)? {
+            return Ok(*made);
+        }
+        Ok(Step::Let(name, self.expr()?, line, ty))
+    }
+
+    /// `let name = ...` where what is named is made by a step of its own: a
+    /// file of the hub, a `uuid()`, what a queue says. Out of line, and handed
+    /// back in a box: `step_let` is on the stack while any value is read.
+    #[inline(never)]
+    fn let_made(
+        &mut self,
+        name: &str,
+        ty: &Option<Type>,
+        start: usize,
+        n: &mut usize,
+        line: usize,
+    ) -> PResult<Option<Box<Step>>> {
+        let name = name.to_string();
+        let some = |s: Step| Ok(Some(Box::new(s)));
         // `let model = await huggingface::download("owner/name", "q4")`:
         // a call to the hub, made once and kept in the journal.
         let hub = |t: &Tok| matches!(t, Tok::Ident(h) if h.starts_with("huggingface::") || h.starts_with("hub::"));
@@ -7855,14 +7948,14 @@ impl<'s> Parser<'s> {
             // with what the catalogue says of the model.
             let m = self.hub_model()?;
             self.uses_hub = true;
-            return Ok(Step::Call(CallStep {
+            return some(Step::Call(CallStep {
                 tool: "download".into(),
                 args: vec![
                     ("repo".into(), Expr::Lit(Value::from(m.repo))),
                     ("file".into(), Expr::Lit(Value::from(m.file))),
                 ],
                 out_name: name,
-                out_type: ty.unwrap_or(Type::Text),
+                out_type: ty.clone().unwrap_or(Type::Text),
                 line,
                 num: next_num(n),
                 def: self.fingerprint(start),
@@ -7884,11 +7977,30 @@ impl<'s> Parser<'s> {
             };
             self.expect_sym(")")?;
             self.uses_hub = true;
-            return Ok(Step::Call(CallStep {
+            return some(Step::Call(CallStep {
                 tool: "download".into(),
                 args: vec![("repo".into(), repo), ("file".into(), file)],
                 out_name: name,
-                out_type: ty.unwrap_or(Type::Text),
+                out_type: ty.clone().unwrap_or(Type::Text),
+                line,
+                num: next_num(n),
+                def: self.fingerprint(start),
+            }));
+        }
+        // `let id = uuid()`: made once, and read back like any other step;
+        // unless the program has a `uuid` of its own.
+        if matches!(ty, None | Some(Type::Text))
+            && self.is_kw("uuid")
+            && matches!(self.peek_n(1), Tok::Sym("("))
+            && matches!(self.peek_n(2), Tok::Sym(")"))
+            && !self.goes_on(3)
+            && !self.has_fn("uuid")
+        {
+            for _ in 0..3 {
+                self.bump();
+            }
+            return some(Step::Uuid(Uuid {
+                name,
                 line,
                 num: next_num(n),
                 def: self.fingerprint(start),
@@ -7906,7 +8018,7 @@ impl<'s> Parser<'s> {
             for _ in 0..4 {
                 self.bump();
             }
-            return Ok(Step::Keep(Keep {
+            return some(Step::Keep(Keep {
                 op: KeepOp::Count { queue, bind: name },
                 line,
                 num: next_num(n),
@@ -7926,7 +8038,7 @@ impl<'s> Parser<'s> {
             self.bump();
             let key = self.expr()?;
             self.expect_sym(")")?;
-            return Ok(Step::Keep(Keep {
+            return some(Step::Keep(Keep {
                 op: KeepOp::Look {
                     queue,
                     key,
@@ -7937,7 +8049,7 @@ impl<'s> Parser<'s> {
                 def: self.fingerprint(start),
             }));
         }
-        Ok(Step::Let(name, self.expr()?, line, ty))
+        Ok(None)
     }
 
     /// A branch of `step`, out of line: each arm inlined there made the
@@ -8085,6 +8197,116 @@ impl<'s> Parser<'s> {
             steps,
             line,
             num: next_num(n),
+            def: self.fingerprint(start),
+        }))
+    }
+
+    /// `lock account(id: Text)`, `lock deploy`, `lock gpu at most 2`.
+    fn lock_decl(&mut self, f: &mut File) -> PResult<()> {
+        let line = self.line();
+        self.bump();
+        let name = self.ident()?;
+        let mut params = vec![];
+        if self.eat_sym("(") {
+            while !self.is_sym(")") {
+                let p = self.ident()?;
+                self.expect_sym(":")?;
+                params.push((p, self.ty()?));
+                if !self.eat_sym(",") {
+                    break;
+                }
+            }
+            self.expect_sym(")")?;
+        }
+        let mut most = None;
+        if self.is_kw("at") && matches!(self.peek_n(1), Tok::Ident(w) if w == "most") {
+            self.bump();
+            self.bump();
+            let n = self.int()?;
+            if n < 1 {
+                return Err(format!(
+                    "line {line}: `at most {n}`: nobody could ever hold `{name}`; say how many runs may at once, 1 or more"
+                ));
+            }
+            most = Some(n);
+        }
+        f.locks.push(LockDecl {
+            name,
+            params,
+            most,
+            line,
+        });
+        Ok(())
+    }
+
+    /// Whether a `hold` begins here, and not a value named `hold` with the next
+    /// step below it.
+    fn holds_a_lock(&self, at: usize) -> bool {
+        matches!((self.toks.get(at), self.toks.get(at + 1)), (Some(h), Some(l))
+            if matches!(&h.tok, Tok::Ident(k) if k == "hold")
+                && matches!(l.tok, Tok::Ident(_))
+                && h.line == l.line)
+    }
+
+    /// `hold account(id), prices shared within 10m { ... } else { ... }`.
+    #[inline(never)]
+    fn step_hold(&mut self, bind: Option<String>, n: &mut usize, line: usize) -> PResult<Step> {
+        // `name = hold`: the name is part of what the step is.
+        let start = self.pos - if bind.is_some() { 2 } else { 0 };
+        self.bump();
+        let num = next_num(n);
+        let mut on = vec![];
+        loop {
+            let lock = self.ident()?;
+            let mut args = vec![];
+            if self.eat_sym("(") {
+                while !self.is_sym(")") {
+                    args.push(self.expr()?);
+                    if !self.eat_sym(",") {
+                        break;
+                    }
+                }
+                self.expect_sym(")")?;
+            }
+            let shared = self.eat_kw("shared");
+            on.push(HoldOn { lock, args, shared });
+            if !self.eat_sym(",") {
+                break;
+            }
+        }
+        let within = if self.eat_kw("within") {
+            match self.bump() {
+                Tok::Dur(d) => Some(d),
+                _ => {
+                    return Err(format!(
+                        "line {line}: `within` says how long to wait for the lock: `within 30s`, `within 10m`, or `within 0s` to go on at once"
+                    ))
+                }
+            }
+        } else {
+            None
+        };
+        if !self.is_sym("{") {
+            return self.expected("expected `{` and the steps played while the lock is held (`hold account(id) { ... }`, `hold prices shared { ... }`, `hold deploy within 10m { ... }`)");
+        }
+        let steps = self.block(n)?;
+        let else_line = if self.is_kw("else") { self.line() } else { 0 };
+        let els = if self.eat_kw("else") {
+            Some(self.block(n)?)
+        } else {
+            None
+        };
+        Ok(Step::Hold(Hold {
+            bind,
+            on,
+            within,
+            steps,
+            els,
+            line,
+            else_line,
+            num,
+            // The whole of it: played again with other steps in it, it holds
+            // its locks again.
             def: self.fingerprint(start),
         }))
     }
@@ -8750,6 +8972,33 @@ impl<'s> Parser<'s> {
                 matches!(&w[0].tok, Tok::Ident(k) if k == "queue")
                     && matches!(&w[1].tok, Tok::Ident(q) if q == name)
                     && w[2].tok == Tok::Sym(":")
+            })
+    }
+
+    /// Whether the token `k` further on, on the line of the one before it,
+    /// goes on with a value: `uuid().upper`, `uuid() + "x"`.
+    fn goes_on(&self, k: usize) -> bool {
+        self.toks.get(self.pos + k).map(|t| t.line)
+            == self.toks.get(self.pos + k - 1).map(|t| t.line)
+            && matches!(self.peek_n(k), Tok::Sym(s) if matches!(*s,
+                "." | "?." | "+" | "-" | "*" | "/" | "%" | "??" | "==" | "!="
+                | "<" | ">" | "<=" | ">=" | "&&" | "||" | "["))
+    }
+
+    /// Whether the file being read has a function `name`: one it writes, or
+    /// one it takes from another (`use ids { uuid }`).
+    fn has_fn(&self, name: &str) -> bool {
+        let is = |t: &Tok, w: &str| matches!(t, Tok::Ident(k) if k == w);
+        self.toks
+            .windows(2)
+            .any(|w| is(&w[0].tok, "fn") && is(&w[1].tok, name))
+            || self.toks.iter().enumerate().any(|(i, t)| {
+                is(&t.tok, "use")
+                    && matches!(self.toks.get(i + 2), Some(b) if b.tok == Tok::Sym("{"))
+                    && self.toks[i + 2..]
+                        .iter()
+                        .take_while(|t| t.tok != Tok::Sym("}"))
+                        .any(|t| is(&t.tok, name))
             })
     }
 
@@ -9583,6 +9832,7 @@ impl<'s> Parser<'s> {
         while self.eat_sym("||") {
             left = Expr::Binary(Box::new(left), "||", Box::new(self.and()?));
         }
+        self.value_end = self.pos;
         Ok(left)
     }
 
@@ -9750,6 +10000,12 @@ impl<'s> Parser<'s> {
                     } else if matches!(self.peek(), Tok::Ident(_))
                         && matches!(self.peek_n(1), Tok::Sym(":"))
                     {
+                        // `xs.map(lambda x: x + 1)`: what was read as a value
+                        // is no name of the program's, but a word of Python.
+                        if matches!(&self.toks[self.pos - 1].tok, Tok::Ident(w) if w == "lambda") {
+                            self.pos -= 1;
+                            return self.no_lambda("lambda");
+                        }
                         return Err(format!(
                             "line {}: `.{name}(...)` is given its values in order, without their names: `.{name}(3)`",
                             self.line()
@@ -9815,6 +10071,7 @@ impl<'s> Parser<'s> {
 
     fn primary(&mut self) -> PResult<Expr> {
         let line = self.line();
+        self.a_value_can_begin()?;
         match self.peek().clone() {
             Tok::Int(n) => {
                 self.bump();
@@ -9871,9 +10128,8 @@ impl<'s> Parser<'s> {
                 self.expect_sym("}")?;
                 Ok(Expr::Struct(String::new(), items))
             }
-            Tok::Dec(d) => Err(format!(
-                "line {}: `{d}`: decimal numbers are not part of the language: use whole numbers",
-                self.line()
+            Tok::Dec(d) => self.stop(&format!(
+                "`{d}`: decimal numbers are not part of the language: use whole numbers"
             )),
             Tok::Sym("[") => {
                 self.bump();
@@ -9997,7 +10253,7 @@ impl<'s> Parser<'s> {
                 }
                 Ok(Expr::Var(name))
             }
-            _ => self.err("expected a value"),
+            _ => self.no_value(),
         }
     }
 
@@ -10024,37 +10280,7 @@ impl<'s> Parser<'s> {
                 return Err(format!("line {line}: unclosed `{{` in string"));
             };
             let inner = &rest[i + 1..i + j];
-            let hidden = self.last_str.clone().unwrap_or_default();
-            let (toks, _) = named(
-                lex(inner).map_err(|e| format!("line {line}: in string: {e}"))?,
-                self.resolve,
-                &hidden,
-            );
-            let mut p = Parser {
-                src: inner,
-                toks,
-                pos: 0,
-                line_off: line.saturating_sub(1),
-                blocks: 0,
-                explore: (None, None),
-                named: None,
-                named_at: None,
-                uses_hub: false,
-                chained: None,
-                resolve: self.resolve,
-                str_locals: Default::default(),
-                last_str: None,
-                type_params: vec![],
-                self_ty: None,
-                applied: Default::default(),
-                queued: vec![],
-                out_types: vec![],
-                returned: 0,
-            };
-            let e = p.expr()?;
-            if !matches!(p.peek(), Tok::Eof) {
-                return Err(format!("line {line}: cannot read `{{{inner}}}` in string"));
-            }
+            let e = self.value_in_text(inner, line)?;
             if !lit.is_empty() {
                 out.push(Part::Lit(plain(&std::mem::take(&mut lit))));
             }
@@ -10066,6 +10292,46 @@ impl<'s> Parser<'s> {
             out.push(Part::Lit(plain(&lit)));
         }
         Ok(out)
+    }
+
+    /// `lead.name` of `"Bonjour {lead.name}"`: what stands between the
+    /// braces, read as the value it is.
+    fn value_in_text(&self, inner: &str, line: usize) -> PResult<Expr> {
+        let read = || {
+            let toks = lex(inner).map_err(|e| {
+                let why = e.split_once(": ").map_or(e.as_str(), |(_, why)| why);
+                crate::fault::said_of(line, why)
+            })?;
+            let hidden = self.last_str.clone().unwrap_or_default();
+            let (toks, _) = named(toks, self.resolve, &hidden);
+            let mut p = Parser::new(
+                inner,
+                toks,
+                line.saturating_sub(1),
+                self.resolve,
+                Default::default(),
+            );
+            p.in_text = true;
+            let e = p.expr()?;
+            match (p.peek(), p.after_value()) {
+                (Tok::Eof, _) => Ok(e),
+                (_, Some(meant)) => p.stop(meant),
+                _ => p.stop(&format!("cannot read `{{{inner}}}` in string")),
+            }
+        };
+        read().inspect_err(|_| {
+            // Its place is one of the text it is written in: at the first
+            // braces that hold it, one of a `\{` left aside.
+            let from = self.src.get(self.str_at..).unwrap_or("");
+            let held = format!("{{{inner}}}");
+            let at = from
+                .match_indices(&held)
+                .map(|(i, _)| i)
+                .find(|i| !from[..*i].ends_with('\\'));
+            if let Some(i) = at {
+                crate::fault::inside(self.src, self.str_at + i + 1);
+            }
+        })
     }
 }
 

@@ -11,12 +11,13 @@ use crate::failure::{self, FailKind, Failure};
 use crate::host::{Call, Host, Msg, Said, ToolResult, ToolSpec, TurnRequest};
 use crate::journal::{key_of, Journal, Shared};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+mod hold;
 mod kept;
 mod learn;
 mod once;
@@ -572,7 +573,7 @@ pub fn plain_inputs(file: &File, wf: &Workflow, given: &[(String, Expr)]) -> Res
         if !wf.params.iter().any(|p| &p.name == name) {
             continue;
         }
-        let v = expr::eval(e, &env, &mut Vec::new(), &mut crate::host::NoHost)
+        let v = expr::eval(e, &env, &[], &mut crate::host::NoHost)
             .map_err(|m| format!("input `{name}`: {m}"))?;
         inputs.insert(name.clone(), v);
     }
@@ -653,7 +654,7 @@ impl Here<'_> {
             scopes: self.scopes,
             agents: self.agents,
         };
-        expr::eval(e, &env, &mut Vec::new(), &mut crate::host::NoHost)
+        expr::eval(e, &env, &[], &mut crate::host::NoHost)
     }
 }
 
@@ -862,6 +863,14 @@ pub struct Runtime<'a, 'h> {
     /// that the run last read or wrote (shared by what runs side by side).
     kept_wf: String,
     note_versions: Arc<Mutex<HashMap<String, u64>>>,
+    /// The steps that hold a lock, or wait for one, now.
+    active: hold::Active,
+    /// How long a step waits for a lock here before the run is parked on its
+    /// journal, for whoever plays parked runs to go on with.
+    pub stay_ms: u64,
+    /// Whether another run waits for the place this one is played in: then a
+    /// step that waits for a lock does not keep it.
+    pub wanted: Option<&'a (dyn Fn() -> bool + Sync)>,
     /// What this run has read or written of each memory and session, by
     /// name and subject: the version, and the value as kept.
     kept_seen: Arc<Mutex<HashMap<String, (u64, Value)>>>,
@@ -1018,6 +1027,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             board_at_start: Default::default(),
             kept_wf: String::new(),
             note_versions: Default::default(),
+            active: Default::default(),
+            stay_ms: 3_600_000,
+            wanted: None,
             kept_seen: Default::default(),
             know: vec![],
             run_id: String::new(),
@@ -1274,6 +1286,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             board_at_start: self.board_at_start.clone(),
             kept_wf: self.kept_wf.clone(),
             note_versions: self.note_versions.clone(),
+            active: self.active.clone(),
+            stay_ms: self.stay_ms,
+            wanted: self.wanted,
             kept_seen: self.kept_seen.clone(),
             know: vec![],
             run_id: self.run_id.clone(),
@@ -1345,7 +1360,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Outcome::Waiting => None,
         };
         if let (Some(why), Some(board), false) = (why, &self.board, self.run_id.is_empty()) {
-            if !self.file.queues.is_empty() {
+            if !self.file.queues.is_empty() || !self.file.locks.is_empty() {
                 let op = crate::keep::Op::Release {
                     run: self.run_id.clone(),
                     why: why.to_string(),
@@ -1878,12 +1893,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             agents: &self.bound_values,
         };
         if self.winding {
-            return expr::eval(e, &env, &mut Vec::new(), self.host);
+            return expr::eval(e, &env, &[], self.host);
         }
         // A computation that goes on for long looks for the word to stop.
-        crate::stackless::halting(&self.halt, || {
-            expr::eval(e, &env, &mut Vec::new(), self.host)
-        })
+        crate::stackless::halting(&self.halt, || expr::eval(e, &env, &[], self.host))
     }
 
     /// Evaluates an `ensure`. A `check tool(...)` in it is a tool call like
@@ -1926,7 +1939,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             file: self.file,
             fence,
         };
-        let out = expr::eval(e, &env, &mut Vec::new(), &mut guard);
+        let out = expr::eval(e, &env, &[], &mut guard);
         // The time a check takes is the workflow's time too.
         for b in &self.budgets {
             b.lock().unwrap().used_ms += ms;
@@ -3414,6 +3427,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             self.refresh_figures();
             match s {
                 Step::Keep(k) => self.keep_step(k, addr, path, idx)?,
+                Step::Uuid(u) => self.uuid_step(u, addr, path, idx)?,
+                Step::Hold(h) => match self.hold_named(h, addr, path, idx)? {
+                    Flow::Next => {}
+                    flow => return Ok(flow),
+                },
                 Step::Post(po) => {
                     let metric = self
                         .file

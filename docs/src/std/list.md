@@ -43,7 +43,9 @@ test "lists are written in brackets" {
 
 Two lists are equal when they hold equal items in the same order. A list of
 numbers from one to another is made by [`range`](functions.md#rangefrom-int-to-int---listint).
-A list is never changed in place: every method gives a new one.
+A list is never changed in place: every method gives a new one. Inside an
+expression the new one shares its items with the old, so `+`, `take`, `skip`,
+`slice` and `at` cost about the same on a long list as on a short one.
 
 ## Lambdas
 

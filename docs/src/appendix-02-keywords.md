@@ -226,6 +226,8 @@ anywhere else: a value may be called `note` or `limit`.
 | `helped by`, `at most N taken`, `evidence` | after a queue: who may add evidence and comments; how many items held at once; the type of the evidence | [Notes and carried work](ch12-03-notes.md) |
 | `priority`, `due`, `assign`, `stage`, `next`, `evidence`, `comment` | on `add`, `defer`, `close`, `mark`: what a work item says | [Notes and carried work](ch12-03-notes.md) |
 | `mark`, `hand`, `refuse`, `figures()` | change a work item; give it to another queue with terms; say no to one handed; the work figures | [Notes and carried work](ch12-03-notes.md) |
+| `lock`, `at most N` | at the top: what one run holds at a time, or a few | [Locks and unique ids](ch12-04-locks.md) |
+| `hold`, `shared`, `within` | plays its block while the run holds a lock, alone or with others who only read; how long it waits | [Locks and unique ids](ch12-04-locks.md) |
 | `tenant`, `quota` | the client businesses one program serves | [Tenants](ch15-04-tenants.md) |
 
 ### Tests and evals
@@ -236,6 +238,7 @@ anywhere else: a value may be called `note` or `limit`.
 | `returns` | what a scripted task, tool or judge answers | [Tests](ch14-01-tests.md) |
 | `given` | a context value, metric or note as the run begins | [Tests](ch14-01-tests.md) |
 | `given queue … has` | items in a queue before a test's run | [Notes and carried work](ch12-03-notes.md) |
+| `given … held`, `held shared`, `held for` | another run holds a lock as the test begins | [Locks and unique ids](ch12-04-locks.md#testing) |
 | `later` | time goes by in a test | [Tests](ch14-01-tests.md) |
 | `cancel` | the run is told to stop | [Tests](ch14-01-tests.md) |
 | `snapshot`, `of` | after `expect`: the value is the one kept in a file of `snapshots/` | [Tests](ch14-01-tests.md#snapshots-expect-snapshot) |

@@ -209,7 +209,7 @@ pub fn resolve(file: &File, id: &str, given: &Value) -> Result<Value, String> {
     for f in &decl.fields {
         let v = match (obj.get(&f.name), &f.default) {
             (Some(v), _) if !v.is_null() => v.clone(),
-            (_, Some(d)) => crate::expr::eval(d, &env, &mut Vec::new(), &mut crate::host::NoHost)
+            (_, Some(d)) => crate::expr::eval(d, &env, &[], &mut crate::host::NoHost)
                 .map_err(|m| format!("{shown}: the default of `{}`: {m}", f.name))?,
             _ if matches!(f.ty, Type::Optional(_)) => Value::Null,
             _ => {
@@ -608,6 +608,17 @@ impl Gate {
                     .then(an.cmp(bn))
             })
             .map(|(t, _, n)| (t, n))
+    }
+
+    /// Whether a run waits for the place one of `tenant`'s would leave: any
+    /// tenant's where the server is full, its own where it is at its
+    /// `concurrent`.
+    pub fn wanted(&self, tenant: &str) -> bool {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let full = self.capacity.is_some_and(|c| st.playing >= c);
+        st.tenants
+            .iter()
+            .any(|(t, l)| !l.waiting.is_empty() && (full || t == tenant))
     }
 
     /// How many runs of a tenant are being played, and how many wait.

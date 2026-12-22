@@ -1344,6 +1344,32 @@ impl<'f> Taint<'f> {
                     }
                 }
                 Step::Parallel(list, _) | Step::Seq(list) => self.steps(list, ret, yields),
+                Step::Hold(h) => {
+                    self.line = h.line;
+                    for a in h.on.iter().flat_map(|o| &o.args) {
+                        self.ev(a, &mut vec![]);
+                    }
+                    let mut acc = h.bind.as_ref().map(|_| V::default());
+                    let to = if acc.is_some() {
+                        &mut acc
+                    } else {
+                        &mut *yields
+                    };
+                    for b in s.blocks() {
+                        self.steps(b, ret, to);
+                    }
+                    if let (Some(name), Some(acc)) = (&h.bind, acc) {
+                        self.bind(name, acc);
+                    }
+                }
+                // Made by the engine: nobody outside wrote it.
+                Step::Uuid(u) => self.bind(
+                    &u.name,
+                    V {
+                        t: T::default(),
+                        ty: Some(Type::Text),
+                    },
+                ),
                 Step::Ensure(..)
                 | Step::Say(_)
                 | Step::Wait(_)
