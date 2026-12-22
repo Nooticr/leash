@@ -449,7 +449,7 @@ A platform where anyone can hire an employee has thousands of tenants, and
 most of them have nothing to do at most moments of most schedules. Two words
 at the end of a schedule keep that from costing anything:
 
-```leash
+```leash,fragment
 workflow inbox_sweep() -> Text {
   access { run: [owner] }
   notes { last: Text = "" }
@@ -488,7 +488,7 @@ Acme wants its pricing analyst at 9:15, in New York, and not on Sundays. The
 program names the hours each part of it works, and says which schedules are
 part of them:
 
-```leash
+```leash,fragment
 shift pricing cron "30 7 * * *"
 
 workflow pricing_day() -> Text {
