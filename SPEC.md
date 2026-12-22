@@ -7196,6 +7196,20 @@ asked by a run; the application, which knows when a store is connected, says
 so with `POST /carried/fixes/ID/ready`. The run's first line says what began
 it (`work ready in fixes`, in `leash team`).
 
+A run begun that way that fails before it takes the item (a tool refused, the
+role paused by its application) leaves the item ready, and nothing counts it
+as taken. So the server holds the workflow back after each such failure: the
+next run for that queue waits a minute after the failed one ended, then two,
+four, and so on to an hour at most (`LEASH_READY_HOLD_SECS` sets the first
+wait), counted from the runs that failed in a row, newest first. The hold is
+read from those runs' journals, so a server started again keeps it. Work
+added to the queue, or an item changed, after the last failed run began lets
+the workflow go at once: the runs that failed never saw it. A run that ends
+in any other way ends the hold. The server says the hold once, with why the
+last run failed and when the next begins, and `GET /listeners` lists each
+`on ready` workflow with its queue, whether work is ready, how many runs
+failed in a row and until when it is held.
+
 **Showing, editing, clearing.** Whoever may reach the server's own routes (the
 `LEASH_TOKEN`, or the machine itself) may use them; on the command line the
 board is `--runs DIR`'s `board.json`.
@@ -7704,7 +7718,7 @@ tenant Shop {                        // what the program must know of each clien
 quota {                              // what one tenant may use of a server
   runs 120 per hour
   runs 1000 per day
-  concurrent 3                       // runs of it played at once
+  concurrent 3                       // runs of it played at once; more wait their turn
   weight 2                           // its share in the fair queue (1 if unsaid)
   money "40.00" USD per day          // a `limit` of the policy, counted per tenant
 }
@@ -7766,9 +7780,12 @@ workflow main(order: Text, cents: Int) -> Text {
   it may begin in a window (`per hour`, `day`, `week`, `month`, `30d`: windows
   as in *Limits over time and by key*), how many of its runs are played at
   once, its weight, and its money (a line of the policy's limits, counted
-  per tenant as above). A run begun over a quota is refused before it exists:
-  `429` on the server, with a message saying which tenant and which quota, an
-  error of `leash run`, a failed `spawn` step. The starts are counted in the
+  per tenant as above). A run begun over a window of the quota is refused
+  before it exists: `429` on the server, with a message saying which tenant and
+  which quota, an error of `leash run`, a failed `spawn` step. A run past
+  `concurrent` is accepted by the server and waits its turn: it is played once
+  one of the tenant's own runs ends, the other tenants' runs going by it
+  meanwhile. The starts are counted in the
   tenant's own `quota.starts`. `leash serve --max-runs N` plays at most N runs at
   once, over all tenants, in a fair queue: when places are fewer than runs that
   are ready, the next place goes to the tenant that has had the fewest for its

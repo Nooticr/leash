@@ -883,6 +883,132 @@ workflow main() -> Text { return "x" }
 }
 
 #[test]
+fn a_run_past_its_tenants_concurrent_waits_its_turn_and_lets_the_others_go_by() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    // No limit on the server: only acme's own `concurrent 1` holds anyone.
+    let gate = Arc::new(leash::tenant::Gate::new(None));
+    let first = gate.take_within("acme", 1, Some(1));
+    let second_went = Arc::new(AtomicBool::new(false));
+    let (g, went) = (gate.clone(), second_went.clone());
+    let second = std::thread::spawn(move || {
+        let _p = g.take_within("acme", 1, Some(1));
+        went.store(true, Ordering::SeqCst);
+    });
+    std::thread::sleep(Duration::from_millis(80));
+    assert!(
+        !second_went.load(Ordering::SeqCst),
+        "acme's second run waits while its first plays"
+    );
+    assert_eq!(gate.load("acme"), (1, 1));
+    // bolt is not kept behind acme's waiting run.
+    let bolt = gate.take_within("bolt", 1, Some(1));
+    drop(bolt);
+    drop(first);
+    second.join().unwrap();
+    assert!(
+        second_went.load(Ordering::SeqCst),
+        "and plays once it ended"
+    );
+}
+
+#[test]
+fn a_burst_past_concurrent_is_accepted_by_the_server_not_refused() {
+    // Each run sleeps a second, played: with `concurrent 1`, the second signal
+    // comes while the first plays. It was refused (429) and the caller had to
+    // send it again; it waits its turn now.
+    let p = Program::parse(
+        r#"
+use roles { owner }
+quota { runs 50 per hour  concurrent 1 }
+signal nudge: Text
+workflow on_nudge(n: Text) -> Text {
+  on signal nudge as owner
+  wait 1s
+  return n
+}
+"#,
+    )
+    .unwrap();
+    let runs = dir("burst-runs");
+    let base = serve(p, &runs);
+    let mut begun = vec![];
+    for i in 0..3 {
+        let (code, v) = post(
+            &format!("{base}/signals"),
+            json!({"signal": "nudge", "value": format!("n{i}"), "as": "owner"}),
+        );
+        assert_eq!(code, 201, "a run past `concurrent 1` waits its turn: {v}");
+        begun.push(v["begun"][0]["id"].as_str().unwrap().to_string());
+    }
+    // Each plays in its turn, and all end.
+    let end = std::time::Instant::now() + Duration::from_secs(30);
+    for id in &begun {
+        loop {
+            let (_, v) = get(&format!("{base}/runs/{id}?as=owner"));
+            if v["state"] == "done" {
+                break;
+            }
+            assert!(std::time::Instant::now() < end, "{id} never ended: {v}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
+#[test]
+fn a_going_run_is_read_by_the_id_it_names_itself_by_in_its_calls() {
+    // A run a signal begins is listed by its journal (`sig-…`) and names
+    // itself by the id on its first line in the calls it makes
+    // (`_meta.leash.run`). The application that is asked whose a call is
+    // reads the run by that id: it was "no such run" while the run went on,
+    // so a call made in its first seconds was nobody's (found live: an
+    // employee's own tools "unknown" to the event runs of a burst).
+    let p = Program::parse(
+        r#"
+use roles { owner }
+signal nudge: Text
+workflow on_nudge(n: Text) -> Text {
+  on signal nudge as owner
+  wait 3s
+  return n
+}
+"#,
+    )
+    .unwrap();
+    let runs = dir("own-id-runs");
+    let base = serve(p, &runs);
+    let (code, v) = post(
+        &format!("{base}/signals"),
+        json!({"signal": "nudge", "value": "n", "as": "owner"}),
+    );
+    assert_eq!(code, 201, "{v}");
+    let listed = v["begun"][0]["id"].as_str().unwrap().to_string();
+    let journal = std::path::Path::new(&runs).join(format!("{listed}.jsonl"));
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    let own = loop {
+        let first = std::fs::read_to_string(&journal)
+            .ok()
+            .and_then(|t| t.lines().next().map(String::from))
+            .and_then(|l| serde_json::from_str::<Value>(&l).ok());
+        if let Some(id) = first.as_ref().and_then(|f| f["data"]["id"].as_str()) {
+            break id.to_string();
+        }
+        assert!(std::time::Instant::now() < end, "{listed} never began");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_ne!(
+        own, listed,
+        "the run is listed by another name than its own id"
+    );
+    let (code, v) = get(&format!("{base}/runs/{own}?as=owner"));
+    assert_eq!(code, 200, "read by its own id while it goes: {v}");
+    assert_eq!(v["workflow"], "on_nudge", "{v}");
+    // A made-up id is still no run.
+    let (code, _) = get(&format!("{base}/runs/1a00000000-1-1?as=owner"));
+    assert_eq!(code, 404);
+}
+
+#[test]
 fn the_fair_queue_gives_the_next_place_to_who_has_had_the_least_for_its_weight() {
     use std::sync::{Arc, Mutex};
     let gate = Arc::new(leash::tenant::Gate::new(Some(1)));

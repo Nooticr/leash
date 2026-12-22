@@ -62,6 +62,10 @@ struct Server {
     /// the board, and the run. Looked at as soon as a run here lets go of
     /// one, and every second (`look_at_locks`).
     for_locks: Mutex<std::collections::BTreeMap<String, String>>,
+    /// The listed name of a run that is going, by the id it began with
+    /// (`_meta.leash.run` of its tool calls, `origin.run` of what it begins):
+    /// learned on the first read by that id ([`journal_path`]).
+    own_ids: Mutex<std::collections::HashMap<String, String>>,
     /// If set, every call to the server's own routes must carry it as a
     /// bearer token.
     token: Option<String>,
@@ -931,6 +935,7 @@ fn build_for(
         active: Mutex::new(HashSet::new()),
         watch: Mutex::new(HashSet::new()),
         for_locks: Mutex::new(Default::default()),
+        own_ids: Mutex::new(Default::default()),
         token,
         counter: AtomicU64::new(0),
         keys,
@@ -1266,6 +1271,12 @@ struct ClockState {
     /// The schedules whose `when` could not be read, by the reason: said
     /// once until the reason changes.
     when_said: std::collections::HashMap<(String, usize), String>,
+    /// Why the tenant's profile could not be read, as last said: one line for
+    /// the tenant, not one for each of its schedules that reads the profile,
+    /// said again only when the reason changes, and once when it is read again.
+    profile_said: Option<String>,
+    /// How the tenant is named in what its clock says (`[tenant acme] `).
+    tag: String,
 }
 
 impl ClockState {
@@ -1294,6 +1305,8 @@ impl ClockState {
             previous: Default::default(),
             unserved,
             when_said: Default::default(),
+            profile_said: None,
+            tag: tag.to_string(),
         }
     }
 }
@@ -1396,6 +1409,29 @@ fn clock_tick(
                 });
                 let board =
                     crate::board::FileBoard(std::path::Path::new(&clock.runs).join("board.json"));
+                // A profile that cannot be read is the tenant's: said once for
+                // it, and every schedule whose `when` reads it is passed over.
+                match p {
+                    Err(m) => {
+                        if st.profile_said.as_ref() != Some(m) {
+                            eprintln!(
+                                "leash: {}its profile cannot be read, so its schedules with a `when` are passed over until it can (said once): {m}",
+                                st.tag
+                            );
+                            st.profile_said = Some(m.clone());
+                        }
+                        PASSED_OVER.fetch_add(1, Ordering::Relaxed);
+                        continue;
+                    }
+                    Ok(_) => {
+                        if st.profile_said.take().is_some() {
+                            eprintln!(
+                                "leash: {}its profile is read again: its schedules' `when` are read again",
+                                st.tag
+                            );
+                        }
+                    }
+                }
                 let held = p.clone().and_then(|p| {
                     crate::schedule::holds(&clock.program.file, w, s, &p, Some(&board), now)
                 });
@@ -1481,6 +1517,9 @@ struct ReadyState {
     looked: Option<std::time::Instant>,
     /// The run each `on ready` workflow last began, by workflow.
     previous: std::collections::HashMap<String, String>,
+    /// For each listener held back, how many runs in a row had failed when
+    /// that was last said: said again only when it changes.
+    held_said: std::collections::HashMap<String, u32>,
 }
 
 /// How often the queues of a tenant whose board has not changed are looked
@@ -1518,7 +1557,7 @@ fn ready_tick(server: &Arc<Server>, st: &mut ReadyState, every: Duration) {
     }
     st.board_changed = changed;
     st.looked = Some(std::time::Instant::now());
-    begin_ready(server, &mut st.previous);
+    begin_ready(server, &mut st.previous, &mut st.held_said);
 }
 
 /// Shard `i` of `n` (`leash serve --shard i/n`): this process serves the
@@ -1655,10 +1694,107 @@ fn sweep_times() -> (Duration, Duration) {
     )
 }
 
+/// What holds a ready-listener back: the runs it began for its queue that
+/// failed one after another, newest first.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReadyHold {
+    /// How many failed in a row (counted up to 8: the wait is at its most by then).
+    pub failed: u32,
+    /// When the newest of them began, in ms.
+    pub began: u64,
+    /// Until when no run is begun for the queue, in ms.
+    pub until: u64,
+    /// Why the newest failed.
+    pub why: String,
+}
+
+/// The first wait after a failed run: a minute (`LEASH_READY_HOLD_SECS`
+/// changes it). It doubles with each failure after, to an hour at most.
+fn ready_hold_first_ms() -> u64 {
+    std::env::var("LEASH_READY_HOLD_SECS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|n| *n >= 1)
+        .unwrap_or(60)
+        * 1000
+}
+
+/// The longest a ready-listener is held back: an hour.
+pub const READY_HOLD_MOST_MS: u64 = 3_600_000;
+
+/// The wait after `failed` runs failed in a row.
+pub fn ready_wait_ms(failed: u32, first_ms: u64) -> u64 {
+    if failed == 0 {
+        return 0;
+    }
+    first_ms
+        .saturating_mul(1u64 << (failed - 1).min(20))
+        .min(READY_HOLD_MOST_MS.max(first_ms))
+}
+
+/// The hold on `wf`, read from the journals of the runs it began for ready
+/// work (`ready-<workflow>-<ms>`) alone: a server started again holds back
+/// as the one before did, and reads at most the eight newest.
+pub fn ready_hold(runs: &std::path::Path, wf: &str) -> Option<ReadyHold> {
+    let name: String = wf
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    let prefix = format!("ready-{name}-");
+    let mut began: Vec<(u64, std::path::PathBuf)> = std::fs::read_dir(runs)
+        .ok()?
+        .flatten()
+        .filter_map(|e| {
+            let n = e.file_name().to_string_lossy().to_string();
+            let ms = n
+                .strip_prefix(&prefix)?
+                .strip_suffix(".jsonl")?
+                .parse()
+                .ok()?;
+            Some((ms, e.path()))
+        })
+        .collect();
+    began.sort_by_key(|b| std::cmp::Reverse(b.0));
+    let mut failed = 0u32;
+    let mut newest: Option<(u64, u64, String)> = None;
+    for (ms, path) in began.iter().take(8) {
+        let Ok(st) = crate::status(&path.to_string_lossy()) else {
+            break;
+        };
+        if st["state"] != "failed" {
+            break;
+        }
+        failed += 1;
+        if newest.is_none() {
+            let ended = st["ended_at"].as_u64().unwrap_or(*ms);
+            let why = st["reason"]
+                .as_str()
+                .map(crate::expr::one_line)
+                .unwrap_or_default();
+            newest = Some((*ms, ended, why));
+        }
+    }
+    let (began, ended, why) = newest?;
+    Some(ReadyHold {
+        failed,
+        began,
+        until: ended.max(began) + ready_wait_ms(failed, ready_hold_first_ms()),
+        why: if why.is_empty() {
+            "no reason given".into()
+        } else {
+            why
+        },
+    })
+}
+
 /// One look at the queues: each workflow with ready work and no run of its
 /// own under way begins one, as the role it says, with the inputs it has by
 /// default.
-fn begin_ready(server: &Arc<Server>, previous: &mut std::collections::HashMap<String, String>) {
+fn begin_ready(
+    server: &Arc<Server>,
+    previous: &mut std::collections::HashMap<String, String>,
+    held_said: &mut std::collections::HashMap<String, u32>,
+) {
     let board = crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
     let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
     // A handoff whose time has passed escalates, once, at the first look.
@@ -1690,6 +1826,29 @@ fn begin_ready(server: &Arc<Server>, previous: &mut std::collections::HashMap<St
         if busy {
             continue;
         }
+        let tag = if server.tenant == "default" {
+            String::new()
+        } else {
+            format!("[tenant {}] ", server.tenant)
+        };
+        // Runs it began for this queue that failed one after another hold it
+        // back, longer each time, unless work came that they never saw.
+        if let Some(h) = ready_hold(runs, &wf) {
+            let fresh = crate::keep::ready_changed(&board, &queue, now) > h.began;
+            if !fresh && now < h.until {
+                if held_said.get(&wf) != Some(&h.failed) {
+                    eprintln!(
+                        "leash: {tag}work ready in `{queue}`: the last {} run(s) of `{wf}` begun for it failed ({}); the next is begun at {} UTC, or at once when work is added or changed",
+                        h.failed,
+                        h.why,
+                        crate::keep::stamp(h.until)
+                    );
+                    held_said.insert(wf.clone(), h.failed);
+                }
+                continue;
+            }
+        }
+        held_said.remove(&wf);
         let id = format!("{prefix}{now}");
         let origin = json!({"ready": queue});
         match begin(server, &id, &wf, json!({}), json!({}), &role, origin) {
@@ -2518,6 +2677,34 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
             }
             respond(&stream, 200, &json!({"schedules": list}))
         }
+        // The workflows that begin when work is ready in a queue: whether there
+        // is some now, and whether runs that failed in a row hold it back.
+        ("GET", ["listeners"]) => {
+            let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
+            let board =
+                crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
+            let ready: Vec<(String, String, String)> =
+                crate::keep::ready_listeners(&server.program.file, &board, now);
+            let mut list = vec![];
+            for w in &server.program.file.workflows {
+                for l in &w.body.ready_listens {
+                    let hold =
+                        ready_hold(std::path::Path::new(&server.runs), &w.name).filter(|h| {
+                            now < h.until
+                                && crate::keep::ready_changed(&board, &l.queue, now) <= h.began
+                        });
+                    list.push(json!({
+                        "workflow": w.name, "queue": l.queue, "as": l.role,
+                        "ready": ready.iter().any(|(wf, _, q)| wf == &w.name && q == &l.queue),
+                        "failed_in_a_row": hold.as_ref().map_or(0, |h| h.failed),
+                        "held_until": hold.as_ref().map(|h| crate::keep::stamp(h.until)),
+                        "held_until_ms": hold.as_ref().map(|h| h.until),
+                        "why": hold.as_ref().map(|h| h.why.clone()),
+                    }));
+                }
+            }
+            respond(&stream, 200, &json!({"listeners": list}))
+        }
         // Over a transport: where it stands (`leash org --transport` reads who is up).
         ("GET", ["transport"]) => match &server.remote {
             None => respond(
@@ -3103,9 +3290,50 @@ pub fn safe_id(id: &str) -> bool {
 }
 
 fn journal_path(server: &Server, id: &str) -> Option<String> {
-    let safe = safe_id(id);
+    if !safe_id(id) {
+        return None;
+    }
     let path = format!("{}/{id}.jsonl", server.runs);
-    (safe && std::path::Path::new(&path).exists()).then_some(path)
+    if std::path::Path::new(&path).exists() {
+        return Some(path);
+    }
+    listed_as(server, id).map(|name| format!("{}/{name}.jsonl", server.runs))
+}
+
+/// The first event of a journal, reading no more of it than that line.
+fn first_line(path: &str) -> Option<Value> {
+    use std::io::BufRead;
+    let file = std::fs::File::open(path).ok()?;
+    let mut line = String::new();
+    std::io::BufReader::new(file).read_line(&mut line).ok()?;
+    serde_json::from_str(line.trim()).ok()
+}
+
+/// The listed name of a run that is going, for the id it began with: a run
+/// is listed by its journal (`gather-…`, `sig-…`, `sched-…`), and names
+/// itself by the id on its first line in the calls it makes. An application
+/// that is asked whose a call is (`_meta.leash.run`) reads the run by that
+/// id; without this it was told "no such run" until it had learned the
+/// listed name some other way, and a call made in the run's first seconds was
+/// nobody's. Only the runs this server is playing or watching are looked at,
+/// each by its first line.
+fn listed_as(server: &Server, id: &str) -> Option<String> {
+    if let Some(name) = lock(&server.own_ids).get(id) {
+        return Some(name.clone());
+    }
+    let mut going: Vec<String> = lock(&server.active).iter().cloned().collect();
+    going.extend(lock(&server.watch).iter().cloned());
+    let found = going.into_iter().find(|name| {
+        safe_id(name)
+            && first_line(&format!("{}/{name}.jsonl", server.runs))
+                .is_some_and(|first| first["data"]["id"].as_str() == Some(id))
+    })?;
+    let mut known = lock(&server.own_ids);
+    if known.len() > 10_000 {
+        known.clear();
+    }
+    known.insert(id.to_string(), found.clone());
+    Some(found)
 }
 
 /// The run's journal, if this caller's role may watch its workflow.
@@ -3414,13 +3642,16 @@ fn begin_as(
         }
     }
     {
-        let playing = lock(&server.active).len();
+        // Its runs in a window are counted here, and one over is refused.
+        // Its runs at once (`concurrent`) are not: one past it is accepted
+        // and waits its turn (`spawn_run`), so a burst (a dozen mails, six
+        // hires) is played a few at a time instead of refused and sent again.
         if let Err(m) = crate::tenant::admit(
             &server.program.file,
             &server.tenant,
             std::path::Path::new(&server.runs),
             crate::inbox::now_ms(),
-            playing,
+            0,
         ) {
             lock(&server.profiles).remove(id);
             return Err(m);
@@ -3614,15 +3845,13 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                 // than there are ready, the next place goes to the tenant
                 // that has had the least for its weight.
                 let queued = crate::serve_ops::Walk::queued();
-                let _place = server.tenants.gate.take(
+                // And no more of the tenant's runs at once than its quota's
+                // `concurrent`: one past it waits here for one of its own.
+                let quota = server.program.file.quota.as_ref();
+                let _place = server.tenants.gate.take_within(
                     &server.tenant,
-                    server
-                        .program
-                        .file
-                        .quota
-                        .as_ref()
-                        .map(|q| q.weight.max(1) as u64)
-                        .unwrap_or(1),
+                    quota.map(|q| q.weight.max(1) as u64).unwrap_or(1),
+                    quota.and_then(|q| q.concurrent).map(|c| c.max(1) as usize),
                 );
                 // A server that stops walks no run it can leave as it is:
                 // the next one picks it up from its journal, or, for one

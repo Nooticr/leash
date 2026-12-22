@@ -366,6 +366,12 @@ pub fn load(store: &Path, plan: &str, now: &Program) -> Result<Program, String> 
     old.file.pins = Some(tree.clone());
     old.file.root = now.file.root.clone();
     old.root = now.root.clone();
+    // On the model the program is on (`--model`): a run that resumes on its
+    // own version after a restart asks the model this machine was given, not
+    // the paid one its version names.
+    if let Some(spec) = &now.on_model {
+        crate::on_model::put_on(&mut old, spec)?;
+    }
     Ok(old)
 }
 

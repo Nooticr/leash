@@ -73,6 +73,19 @@ leash: serving 2 workflow(s) on http://127.0.0.1:7700  plan 96105fc3e128  runs i
   models' words on the live feed as they are written; **`--transport`**
   connects a member of a workspace to the others
   ([NATS and several machines](ch16-02-nats.md)).
+- **`--model MODEL`** puts every agent that asks a provider's model
+  (`anthropic`, `openai`) on one model while the server runs, without
+  changing a line of the program: a model of this machine
+  (`--model hub::text::qwen3_1_7b`, or any `hub::text("owner/name",
+  "Q8_0")`, served by the engine as for `provider: local`), any server that
+  speaks OpenAI's chat completions (`--model http://127.0.0.1:8080/v1`,
+  asked with no key), or another model of the same provider
+  (`--model claude-haiku-5-5`). A rehearsal of the whole application with no
+  paid key, or a machine with no way out. The server says what moved as it
+  starts (`leash: --model ...: 12 agent(s) on ...`); `leash run --model`
+  does the same for one run, and `leash eval --model` for the evals.
+  Restart a server on the same `--model`: the runs it resumes are played on
+  the agents it holds now.
 
 ## Starting a run
 
@@ -134,7 +147,11 @@ routes are for the application that owns the program, not for strangers
 
 ## Following a run
 
-`GET /runs/{id}?as=role` gives the run as `leash status` reads it. Here is
+`GET /runs/{id}?as=role` gives the run as `leash status` reads it. A run
+is listed by its journal's name (`sig-…`, `gather-…`, `sched-…` for one a
+signal or a schedule began), and names itself in its tool calls
+(`_meta.leash.run`) by the id on its first line: while it goes, it is read
+by either. Here is
 a second run, begun the same way for order C-3, while it waits for the
 owner (printed through `python3 -m json.tool`):
 
@@ -348,6 +365,7 @@ curl localhost:7700/ready
 |---|---|
 | `GET /workflows` | what the program can start |
 | `GET /schedules` | the scheduled workflows and when each begins next |
+| `GET /listeners` | the workflows that begin when work is ready (`on ready`): each queue, whether work is ready now, how many runs begun for it failed in a row, and until when it is held back after them |
 | `GET /team` | the team's goal, figures, targets, spending and runs |
 | `POST /signals` | `{signal, value, as}`: begins what listens, wakes what waits |
 | `GET /runs?as=role&state=` | the runs this role may watch |

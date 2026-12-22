@@ -1997,6 +1997,45 @@ pub fn sweep(
     crate::board::kept(board, "", &op, now)
 }
 
+/// The last time an item of `queue` that is ready (or deferred and due) was
+/// added or changed, in ms: its creation, or the latest of its history that
+/// is not a run taking it or letting it go. A listener whose runs keep
+/// failing is held back (`serve`), and is let go at once by work newer than
+/// its last run: something the failed runs never saw.
+pub fn ready_changed(board: &dyn crate::board::Board, queue: &str, now: u64) -> u64 {
+    let Ok(items) = crate::board::kept(
+        board,
+        "",
+        &Op::Items {
+            queue: queue.to_string(),
+        },
+        now,
+    ) else {
+        return 0;
+    };
+    items
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|i| match i["state"].as_str() {
+            Some("ready" | "deferred") => due(&i["until"], now).unwrap_or(false),
+            _ => false,
+        })
+        .map(|i| {
+            let touched = i["history"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|h| !matches!(h["event"].as_str(), Some("taken" | "released")))
+                .filter_map(|h| h["at"].as_u64())
+                .max()
+                .unwrap_or(0);
+            i["created"].as_u64().unwrap_or(0).max(touched)
+        })
+        .max()
+        .unwrap_or(0)
+}
+
 /// The workflows that begin when work is ready: each with the role it
 /// begins as, for each queue that has an item ready (or whose deferred item
 /// is due by the clock) and no run of that workflow already holding one.

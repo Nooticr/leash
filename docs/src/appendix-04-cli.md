@@ -69,6 +69,11 @@ leash: a workflow language for agents
                                        one line an event
                 [--unchecked fail]     end in failure (4) when the run took a text no check read
                 [--background yes]     start it and return at once
+                [--model MODEL]        every agent that asks a provider's model (anthropic,
+                                       openai) on MODEL instead: a model of this machine
+                                       (hub::text::qwen3_1_7b, or any hub::text(...) as an agent writes it),
+                                       an OpenAI-compatible server (http://host:port/v1), or
+                                       another name of the same provider
                With no program, the one in this directory; with no workflow,
                `main`; with no role, the first that may run it.
   leash answer <RUN.jsonl> <ask-id> <approve|reject|retry|provide|abort>
@@ -159,7 +164,9 @@ leash: a workflow language for agents
                [--transport nats://host:4222] [--max-runs N] [--max-connections 1024]
                [--drain-timeout 25] [--log text|json] [--metrics token|open|off]
                [--keep-alive 5] [--keep-alive-requests 1000] [--rate-limit N/s [--rate-burst N]]
-               [--tls-cert cert.pem --tls-key key.pem]
+               [--tls-cert cert.pem --tls-key key.pem] [--model MODEL]
+                                         --model: every agent that asks a provider's model on
+                                         MODEL, as `leash run --model` says, while it serves;
                                          --tls-cert, --tls-key (or LEASH_TLS_CERT, LEASH_TLS_KEY):
                                          HTTPS, off unless both are given;
                                          --max-runs: runs played at once, shared by the tenants in a

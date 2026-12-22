@@ -50,6 +50,45 @@
   Every value a test writes (the inputs of `run`, `given`, `signal`, `tenant`, `answer ... provide`,
   what a `tool` or a `task` line returns, calls and asks in its `when`) is now read where it stands,
   marked under the name, with what can be read there or the name it resembles.
+- **A ready-listener whose runs keep failing is held back.** `on ready q` began a run whenever
+  `q` had an item ready and no run of it was going. A run that failed before it took the item
+  (a tool refused because the role was paused, say) left the item ready, and nothing counted
+  that attempt. So the next look, ten seconds later, began another run, without end: live, a
+  paused Market Research Analyst failed a run every ten seconds. The server now waits after
+  each failed run for the queue: a minute, then twice as long after each one in a row, an hour
+  at most (`LEASH_READY_HOLD_SECS` sets the first wait). The wait is read from the runs'
+  journals, so a restart keeps it, and work added or changed after the last failed run lets
+  the workflow go at once. It is said once, with the reason and the time of the next try.
+  `GET /listeners` lists each listener: its queue, whether work is ready, how many runs failed
+  in a row, and until when it is held.
+- **A tenant whose profile cannot be read is said once, not once per schedule.** Each
+  schedule whose `when` reads the profile printed a line of its own ("its `when` cannot be read,
+  the moment of … is passed over: …"), and printed it again after each restart. A server that serves tenants also keeps the
+  `default` one, which asks a platform's profile tool with the operator's key and is refused, so
+  its log carried a line per schedule (a demo's dozen; a platform's hundreds). The clock now says
+  once for the tenant that its profile cannot be read and why, and again only when the reason
+  changes or the profile is read again. The moments are still passed over and counted
+  (`leash_schedule_passed_over_total`).
+- **A run that is going is read by the id it names itself by in its calls.** A run a signal or
+  a schedule began is listed by its journal (`gather-…`, `sig-…`, `sched-…`), and its tool calls
+  name it by the id on its first line (`_meta.leash.run`). `GET /runs/{id}` answered "no such
+  run" to that id, so an application asking whose a call was could not tell in the run's first
+  seconds: live, an employee's own tools were "unknown" to the first calls of a burst of event
+  runs. The runs the server is playing or watching are now read by either name.
+- **`leash serve --model` and `leash run --model`: the whole application on a model of this
+  machine.** As `leash eval --model` did for evals: every agent that asks a provider's model
+  (`anthropic`, `openai`) is put on a model of the hub served on this machine
+  (`hub::text("owner/name", "Q8_0")`), any server that speaks OpenAI's chat completions
+  (`http://127.0.0.1:8080/v1`, asked with no key), or another model of its provider, without a
+  line of the program changed. The server says how many agents moved as it starts. A run that
+  resumes after a restart on the version it began on is put on the same model (before, it asked
+  the provider its version names: a rehearsal with no paid key failed with HTTP 401 on the first
+  turn after a restart).
+- **A run past its tenant's `concurrent` waits its turn instead of being refused.** `quota {
+  concurrent N }` was checked when a run was begun, so a burst (six hires at once, a dozen mails)
+  was answered `429` and a `spawn` step past it failed. The windows (`runs N per hour`, `per
+  day`) are still refused before the run exists; a run past `concurrent` is accepted and played
+  once one of the tenant's own runs ends, the other tenants' runs going by it meanwhile.
 - **An `isolated` loop may have a breaker.** `trip 5` after `isolated as lost` takes five items
   failing in a row for a cause every item meets (a service down, a key revoked), not each item's:
   no item after them is begun, `loop.tripped` is written and the run fails, saying how many items
