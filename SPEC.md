@@ -4901,7 +4901,7 @@ stood for, and each limit says so when it is reached:
 |---|---|---|---|
 | `limit steps` | the expressions one evaluation works out (a `let`, a condition, a goal's text, an `ensure`) | 200 000 000 | `limit steps N`, `limit steps unlimited` |
 | `limit depth` | the calls of `fn`s open at once, a call in tail position not counted | 250 000 | `limit depth N`, `limit depth unlimited` |
-| nesting | an `fn` that calls itself through a method's own argument (`xs.map(x => f(x))`) is played by the engine's recursion | 200, fixed | write the recursion outside the method's arguments |
+| nesting | a default that asks for itself (`fn f(n: Int = f())`), and rules inside rules, are played by the engine's recursion | 200, fixed | write the recursion in the body of an `fn` |
 | `limit rounds` | the rounds of one `repeat until` with no `up to` | 1 000 if its steps call a model, a tool or a person; 1 000 000 if they only compute | `limit rounds N`, `limit rounds unlimited` |
 | `up to N` | the rounds of one `repeat up to N until` | what it says | its own number |
 | `limit turns` | model turns per run | none; 1 000 when the program has a `repeat until` with no `up to` that calls a model and no `limit turns` | `limit turns N` |
@@ -10892,11 +10892,11 @@ prints the command if it is not; `leash deploy` never stores credentials.
   argument of a step). What leaves may have 2 000 values inside one another
   at most (a chain of so many cells): past that the run fails and says so,
   and the expression gives what is read from the value instead. An `fn` that calls
-  itself *through a method's own argument* (`.map(x => f(x))`, `.at(f(n))`)
-  is played by the engine's recursion and stops at 200 deep, whatever the
-  policy says; one that calls itself in a plain call, an operator, an `if`,
-  a `match`, a list, a record, a shape or a text with a value in it is not
-  held to that. The journal of a loop with many rounds is not compacted
+  itself is held to `limit depth` and to nothing else, wherever the call
+  stands: in a method's own argument too (`kids.map(k => walk(k))`), and in
+  a chain of methods. Only a default that asks for itself, and rules inside
+  rules, are played by the engine's recursion and stop at 200 deep,
+  whatever the policy says. The journal of a loop with many rounds is not compacted
   (one line a round, kept for the audit), and a run resumed walks it again
   from the first round. `repeat until` has no `while` beside it, and no
   workflow may run itself.

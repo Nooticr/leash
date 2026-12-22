@@ -27,6 +27,7 @@ pub mod deploy;
 pub mod deployment;
 pub mod doc;
 pub mod durable;
+mod each;
 pub mod edits;
 pub mod egress;
 pub mod endpoint;

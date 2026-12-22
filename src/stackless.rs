@@ -15,8 +15,8 @@
 //!   [`STEPS`]); `limit steps N` or `limit steps unlimited` in the policy;
 //! - **depth**: the calls open at once, not counting those in tail position
 //!   (default [`DEPTH`]); `limit depth N`;
-//! - **nesting**: how deep a call goes through a method's own arguments
-//!   (`xs.map(|x| f(x))`), which the engine plays by its own recursion: a
+//! - **nesting**: how many defaults, rules, agents given values and `check`s
+//!   are inside one another, which the engine plays by its own recursion: a
 //!   fixed [`NEST`], so that it is the same on every machine.
 //!
 //! All three are counts of what the program does, never of what the machine
@@ -24,9 +24,11 @@
 //! wherever and however often it is played.
 
 use crate::ast::*;
+use crate::each::{self, Each};
 use crate::expr::{self, Around, Locals};
 use crate::host::{Halt, Host};
 use crate::shared::{self, Val};
+use serde_json::Value;
 use std::cell::RefCell;
 
 /// Expressions one evaluation may work out before the engine says it will not
@@ -35,9 +37,9 @@ pub const STEPS: u64 = 200_000_000;
 /// Calls of `fn`s open at once, tail calls aside. Each is a few hundred
 /// bytes of memory.
 pub const DEPTH: usize = 250_000;
-/// How many evaluations may be inside one another by way of a method's
-/// arguments (`.map(|x| …)`, `.at(…)`), which are played by the engine's own
-/// recursion.
+/// How many evaluations may be inside one another by way of a default, of a
+/// rule, or of what an agent or a `check` is given, which are played by the
+/// engine's own recursion.
 pub const NEST: usize = 200;
 
 /// The nesting from which the rest is played on a thread of its own, with a
@@ -140,7 +142,7 @@ pub(crate) fn run(
     let _entry = Entry { depth: nest.1 };
     if nest.0 > NEST {
         return Err(format!(
-            "values inside the arguments of methods go {NEST} deep (`.map(|x| …)` over a call that does the same): put the recursion in an `fn` that calls itself outside any method's arguments, where it is not limited that way"
+            "defaults, rules, and what agents and `check`s are given go {NEST} deep inside one another (`fn f(n: Int = f())`, a default that asks for itself): put the recursion in the body of an `fn`, where it is not limited that way"
         ));
     }
     if nest.0 == SPILL {
@@ -170,36 +172,51 @@ pub(crate) fn run(
     play(e, env, locals, host)
 }
 
+/// What is left to do. A task is two words, and says what it is of by where
+/// that stands in the program: they are what the loop below spends its time
+/// putting down and taking up.
 enum Task<'a> {
     /// Work out an expression, and leave its value on the stack of values.
     Eval(&'a Expr),
+    /// The parts of an expression are worked out: make its value of them.
+    Then(&'a Expr),
     /// A block: its names, each from those before, then its last line.
     Block(&'a Block),
     /// Name the value just worked out, for what follows.
-    Bind(&'a str),
+    Bind(&'a String),
     /// Forget the names given since the locals were this long.
     Forget(usize),
-    Text(&'a [Part], usize),
-    Not,
-    Neg,
-    Field(&'a str),
-    Collect(usize),
-    Record(&'a str, &'a [StructItem]),
-    Binary(&'a Expr, &'static str, &'a Expr),
-    Logic(&'static str, &'a Expr),
+    /// The right side of an `&&` or an `||`, which is its value.
     Right,
-    Fallback(&'a Expr),
-    Choose(&'a Block, &'a Block),
-    Arms(&'a [Arm]),
     Guard(Box<Guarded<'a>>),
-    BuiltIn(&'a str, usize),
-    Shape(&'a Variant, &'a [Option<String>], usize),
-    Call(&'a FnDecl, &'a [Option<String>], usize),
+    /// A call of the `fn`, or of the shape of an `enum`, that was found last.
+    Call(&'a Expr),
     /// The end of a call: its locals are given up, its value held to the
-    /// type the `fn` says. A tail call keeps this entry and changes the
-    /// second `fn`: what is checked is what the first said and what the last
-    /// gave, which the compiler has already tied together.
-    Exit(&'a FnDecl, &'a FnDecl),
+    /// type the `fn` says.
+    Exit,
+    /// A value written where a method is asked something: it is there, and
+    /// is not a step.
+    Written(&'a Value),
+    /// A method, once the values it is given are worked out.
+    Answer(&'a Expr),
+    /// A method that asks something of each item, once one has answered.
+    Each(Box<Each<'a>>),
+}
+
+/// What a call is of.
+enum Called<'a> {
+    Fn(&'a FnDecl),
+    Shape(&'a Variant),
+}
+
+/// A call that is open: its names, and the `fn` it is of. A call in tail
+/// position takes the place of the one it is in and changes the second:
+/// what is checked at the end is what the first said and what the last gave,
+/// which the compiler has already tied together.
+struct Frame<'a> {
+    locals: Locals,
+    first: &'a FnDecl,
+    last: &'a FnDecl,
 }
 
 /// An arm of a `match` whose guard is being worked out.
@@ -239,15 +256,17 @@ fn stack<'a>(
     let file = env.env.file;
     let mut tasks: Vec<Task<'a>> = vec![Task::Eval(start)];
     let mut vals: Vec<Val> = vec![];
-    // The names of each call that is open: the innermost last. Below them,
-    // `locals` is the caller's.
-    let mut frames: Vec<Locals> = vec![];
+    // The calls that are open: the innermost last. Below them, `locals` is
+    // the caller's.
+    let mut frames: Vec<Frame<'a>> = vec![];
+    // What the calls whose values are being worked out are of.
+    let mut called: Vec<Called<'a>> = vec![];
     let mut last_call: &str = "";
 
     while let Some(task) = tasks.pop() {
         // Whose names and values are at hand: a call's own, or the caller's.
         let (here, at): (&Around, &mut Locals) = match frames.last_mut() {
-            Some(f) => (&inner, f),
+            Some(f) => (&inner, &mut f.locals),
             None => (env, &mut *locals),
         };
         match task {
@@ -268,103 +287,148 @@ fn stack<'a>(
                         },
                     },
                     Expr::Str(parts) => {
-                        let k = parts.iter().filter(|p| matches!(p, Part::Expr(_))).count();
-                        tasks.push(Task::Text(parts, k));
+                        tasks.push(Task::Then(e));
                         for p in parts.iter().rev() {
                             if let Part::Expr(x) = p {
                                 tasks.push(Task::Eval(x));
                             }
                         }
                     }
-                    Expr::Field(o, name) => {
-                        tasks.push(Task::Field(name));
-                        tasks.push(Task::Eval(o));
-                    }
-                    Expr::Not(x) => {
-                        tasks.push(Task::Not);
-                        tasks.push(Task::Eval(x));
-                    }
-                    Expr::Neg(x) => {
-                        tasks.push(Task::Neg);
-                        tasks.push(Task::Eval(x));
-                    }
                     Expr::List(items) | Expr::Tuple(items) => {
-                        tasks.push(Task::Collect(items.len()));
-                        for i in items.iter().rev() {
-                            tasks.push(Task::Eval(i));
+                        tasks.push(Task::Then(e));
+                        tasks.extend(items.iter().rev().map(Task::Eval));
+                    }
+                    Expr::Struct(_, items) => {
+                        tasks.push(Task::Then(e));
+                        tasks.extend(items.iter().rev().map(|it| match it {
+                            StructItem::Spread(x) | StructItem::Field(_, x) => Task::Eval(x),
+                        }));
+                    }
+                    // The right side of these is worked out only where the
+                    // left does not settle it.
+                    Expr::Binary(l, "&&" | "||" | "??", _) => {
+                        tasks.push(Task::Then(e));
+                        tasks.push(Task::Eval(l));
+                    }
+                    Expr::Binary(l, _, r) => {
+                        tasks.push(Task::Then(e));
+                        tasks.push(Task::Eval(r));
+                        tasks.push(Task::Eval(l));
+                    }
+                    Expr::Not(x)
+                    | Expr::Neg(x)
+                    | Expr::Field(x, _)
+                    | Expr::If(x, ..)
+                    | Expr::Match(x, ..) => {
+                        tasks.push(Task::Then(e));
+                        tasks.push(Task::Eval(x));
+                    }
+                    Expr::Call(x, ..) => {
+                        tasks.push(Task::Then(e));
+                        tasks.push(aside(x));
+                    }
+                    Expr::Agent(AgentRef { name, args, .. }) | Expr::Rule(name, args) => {
+                        let of = file.func(name).map(Called::Fn).or_else(|| {
+                            let (_, shape) = file.variant(name)?;
+                            Some(Called::Shape(shape))
+                        });
+                        let built_in = || {
+                            matches!(e, Expr::Rule(..))
+                                && name != expr::PREVIOUS
+                                && expr::is_built_in(name)
+                        };
+                        if let Some(of) = of {
+                            called.push(of);
+                            tasks.push(Task::Call(e));
+                        } else if built_in() {
+                            tasks.push(Task::Then(e));
+                        } else {
+                            // An agent, a rule: played by the engine's own
+                            // recursion; what they hold comes back here.
+                            vals.push(expr::eval_native(e, here, at, host)?);
+                            continue;
                         }
+                        tasks.extend(args.iter().rev().map(Task::Eval));
                     }
-                    Expr::Struct(name, items) => {
-                        tasks.push(Task::Record(name, items));
-                        for it in items.iter().rev() {
-                            match it {
-                                StructItem::Spread(x) | StructItem::Field(_, x) => {
-                                    tasks.push(Task::Eval(x))
-                                }
-                            }
-                        }
-                    }
-                    Expr::Binary(l, op, r) => match *op {
-                        "&&" | "||" => {
-                            tasks.push(Task::Logic(op, r));
-                            tasks.push(Task::Eval(l));
-                        }
-                        // What stands for a value when there is none is worked
-                        // out only then.
-                        "??" => {
-                            tasks.push(Task::Fallback(r));
-                            tasks.push(Task::Eval(l));
-                        }
-                        _ => {
-                            tasks.push(Task::Binary(l, op, r));
-                            tasks.push(Task::Eval(r));
-                            tasks.push(Task::Eval(l));
-                        }
-                    },
-                    Expr::If(c, then, els) => {
-                        tasks.push(Task::Choose(then, els));
-                        tasks.push(Task::Eval(c));
-                    }
-                    Expr::Match(of, arms, ruled) => {
-                        let skip = ruled.unwrap_or(0).min(arms.len());
-                        tasks.push(Task::Arms(&arms[skip..]));
-                        tasks.push(Task::Eval(of));
-                    }
-                    Expr::Agent(r) if file.func(&r.name).is_some() => {
-                        let decl = file.func(&r.name).expect("just found");
-                        call(
-                            &mut tasks,
-                            Task::Call(decl, &r.names, r.args.len()),
-                            &r.args,
-                        );
-                    }
-                    Expr::Agent(r) if file.variant(&r.name).is_some() => {
-                        let (_, shape) = file.variant(&r.name).expect("just found");
-                        call(
-                            &mut tasks,
-                            Task::Shape(shape, &r.names, r.args.len()),
-                            &r.args,
-                        );
-                    }
-                    Expr::Rule(name, args) if file.func(name).is_some() => {
-                        let decl = file.func(name).expect("just found");
-                        call(&mut tasks, Task::Call(decl, &[], args.len()), args);
-                    }
-                    Expr::Rule(name, args) if file.variant(name).is_some() => {
-                        let (_, shape) = file.variant(name).expect("just found");
-                        call(&mut tasks, Task::Shape(shape, &[], args.len()), args);
-                    }
-                    Expr::Rule(name, args) if name != expr::PREVIOUS && expr::is_built_in(name) => {
-                        call(&mut tasks, Task::BuiltIn(name, args.len()), args);
-                    }
-                    // A method, a `check`, an agent, a rule: played by the
-                    // engine's own recursion; what they hold comes back here.
-                    other => {
-                        let v = expr::eval_native(other, here, at, host)?;
-                        vals.push(v)
-                    }
+                    // So is a `check`.
+                    Expr::Check(..) => vals.push(expr::eval_native(e, here, at, host)?),
                 }
             }
+            Task::Then(e) => match e {
+                Expr::Binary(_, "??", r) => {
+                    if vals.last().is_some_and(Val::is_null) {
+                        vals.pop();
+                        tasks.push(Task::Eval(r));
+                    }
+                }
+                Expr::Binary(_, op @ ("&&" | "||"), r) => {
+                    let a = expr::boolean(vals.pop().expect("a value"), "the left side")?;
+                    if (*op == "&&" && !a) || (*op == "||" && a) {
+                        vals.push(Val::Bool(a));
+                    } else {
+                        tasks.push(Task::Right);
+                        tasks.push(Task::Eval(r));
+                    }
+                }
+                Expr::Binary(l, op, r) => {
+                    let b = vals.pop().expect("a value");
+                    let a = vals.pop().expect("a value");
+                    vals.push(expr::binary(op, a, b, l, r, here, at)?);
+                }
+                Expr::If(_, then, els) => {
+                    let c =
+                        expr::boolean(vals.pop().expect("a value"), "the condition of the `if`")?;
+                    tasks.push(Task::Block(if c { then } else { els }));
+                }
+                Expr::Match(_, arms, ruled) => {
+                    let skip = ruled.unwrap_or(0).min(arms.len());
+                    let v = vals.pop().expect("a value");
+                    arm(&arms[skip..], v, 0, 0, file, at, &mut tasks)?;
+                }
+                Expr::Field(_, name) => {
+                    let v = vals.pop().expect("a value");
+                    vals.push(expr::field(&v, name)?);
+                }
+                Expr::Not(_) => {
+                    let v = vals.pop().expect("a value");
+                    vals.push(Val::Bool(!expr::boolean(v, "the value after `!`")?));
+                }
+                Expr::Neg(_) => {
+                    let v = vals.pop().expect("a value");
+                    vals.push(expr::negated(v)?);
+                }
+                Expr::Str(parts) => {
+                    let k = parts.iter().filter(|p| matches!(p, Part::Expr(_))).count();
+                    let mut worked = vals.drain(vals.len() - k..);
+                    let mut s = String::new();
+                    for p in parts {
+                        match p {
+                            Part::Lit(t) => s.push_str(t),
+                            Part::Expr(_) => s.push_str(&worked.next().expect("a part").text()?),
+                        }
+                    }
+                    drop(worked);
+                    vals.push(Val::from(s));
+                }
+                Expr::List(items) | Expr::Tuple(items) => {
+                    let items = last(&mut vals, items.len());
+                    vals.push(Val::from(items));
+                }
+                Expr::Struct(name, items) => {
+                    let worked = last(&mut vals, items.len());
+                    vals.push(expr::record_made(name, items, worked, file)?);
+                }
+                Expr::Rule(name, args) => {
+                    let given = last(&mut vals, args.len());
+                    vals.push(expr::built_in(name, given, file)?);
+                }
+                Expr::Call(..) => ask(task, &mut tasks, &mut vals, at, file)?,
+                Expr::Lit(_) | Expr::Var(_) | Expr::Agent(_) | Expr::Check(..) => {
+                    unreachable!("worked out at once")
+                }
+            },
+            Task::Written(v) => vals.push(Val::from(v)),
+            Task::Answer(_) | Task::Each(_) => ask(task, &mut tasks, &mut vals, at, file)?,
             Task::Block(b) => {
                 tasks.push(Task::Forget(at.len()));
                 tasks.push(Task::Eval(&b.value));
@@ -378,72 +442,9 @@ fn stack<'a>(
                 at.push((name.to_string(), v));
             }
             Task::Forget(len) => at.truncate(len),
-            Task::Text(parts, k) => {
-                let from = vals.len() - k;
-                let mut worked = vals.drain(from..);
-                let mut s = String::new();
-                for p in parts {
-                    match p {
-                        Part::Lit(t) => s.push_str(t),
-                        Part::Expr(_) => s.push_str(&worked.next().expect("a part").text()?),
-                    }
-                }
-                drop(worked);
-                vals.push(Val::from(s));
-            }
-            Task::Not => {
-                let v = vals.pop().expect("a value");
-                vals.push(Val::Bool(!expr::boolean(v, "the value after `!`")?));
-            }
-            Task::Neg => {
-                let v = vals.pop().expect("a value");
-                vals.push(expr::negated(v)?);
-            }
-            Task::Field(name) => {
-                let v = vals.pop().expect("a value");
-                vals.push(expr::field(&v, name)?);
-            }
-            Task::Collect(n) => {
-                let from = vals.len() - n;
-                let items: Vec<Val> = vals.drain(from..).collect();
-                vals.push(Val::from(items));
-            }
-            Task::Record(name, items) => {
-                let from = vals.len() - items.len();
-                let worked: Vec<Val> = vals.drain(from..).collect();
-                vals.push(expr::record_made(name, items, worked, file)?);
-            }
-            Task::Binary(l, op, r) => {
-                let b = vals.pop().expect("a value");
-                let a = vals.pop().expect("a value");
-                vals.push(expr::binary(op, a, b, l, r, here, at)?);
-            }
-            Task::Logic(op, r) => {
-                let a = expr::boolean(vals.pop().expect("a value"), "the left side")?;
-                if (op == "&&" && !a) || (op == "||" && a) {
-                    vals.push(Val::Bool(a));
-                } else {
-                    tasks.push(Task::Right);
-                    tasks.push(Task::Eval(r));
-                }
-            }
             Task::Right => {
                 let b = expr::boolean(vals.pop().expect("a value"), "the right side")?;
                 vals.push(Val::Bool(b));
-            }
-            Task::Fallback(r) => {
-                if vals.last().is_some_and(Val::is_null) {
-                    vals.pop();
-                    tasks.push(Task::Eval(r));
-                }
-            }
-            Task::Choose(then, els) => {
-                let c = expr::boolean(vals.pop().expect("a value"), "the condition of the `if`")?;
-                tasks.push(Task::Block(if c { then } else { els }));
-            }
-            Task::Arms(arms) => {
-                let v = vals.pop().expect("a value");
-                arm(arms, v, 0, 0, file, at, &mut tasks)?;
             }
             Task::Guard(g) => {
                 let Guarded {
@@ -469,22 +470,24 @@ fn stack<'a>(
                     }
                 }
             }
-            Task::BuiltIn(name, n) => {
-                let from = vals.len() - n;
-                let given: Vec<Val> = vals.drain(from..).collect();
-                vals.push(expr::built_in(name, given, file)?);
-            }
-            Task::Shape(shape, names, n) => {
-                let from = vals.len() - n;
-                let worked: Vec<Val> = vals.drain(from..).collect();
-                let params = shape.params();
-                let what = || format!("`{}`", shape.tag());
-                let given = expr::bind_values(&what, &params, worked, names, true, here, host)?;
-                vals.push(expr::shape_finish(shape, &params, given, file)?);
-            }
-            Task::Call(decl, names, n) => {
-                let from = vals.len() - n;
-                let worked: Vec<Val> = vals.drain(from..).collect();
+            Task::Call(e) => {
+                let (n, names): (usize, &[Option<String>]) = match e {
+                    Expr::Agent(r) => (r.args.len(), &r.names),
+                    Expr::Rule(_, args) => (args.len(), &[]),
+                    _ => unreachable!("a call"),
+                };
+                let worked = last(&mut vals, n);
+                let decl = match called.pop().expect("what it is a call of") {
+                    Called::Fn(decl) => decl,
+                    Called::Shape(shape) => {
+                        let params = shape.params();
+                        let what = || format!("`{}`", shape.tag());
+                        let given =
+                            expr::bind_values(&what, &params, worked, names, true, here, host)?;
+                        vals.push(expr::shape_finish(shape, &params, given, file)?);
+                        continue;
+                    }
+                };
                 let what = || format!("`{}`", decl.name);
                 let given =
                     expr::bind_values(&what, &decl.params, worked, names, false, here, host)?;
@@ -499,12 +502,11 @@ fn stack<'a>(
                 while k > 0 && matches!(tasks[k - 1], Task::Forget(_)) {
                     k -= 1;
                 }
-                if k > 0 && matches!(tasks[k - 1], Task::Exit(..)) {
+                if k > 0 && matches!(tasks[k - 1], Task::Exit) {
                     tasks.truncate(k);
-                    if let Some(Task::Exit(_, last)) = tasks.last_mut() {
-                        *last = decl;
-                    }
-                    *frames.last_mut().expect("the call this one replaces") = given;
+                    let f = frames.last_mut().expect("the call this one replaces");
+                    f.locals = given;
+                    f.last = decl;
                 } else {
                     let open = STATE.with(|s| {
                         let mut s = s.borrow_mut();
@@ -517,13 +519,17 @@ fn stack<'a>(
                             decl.name, open.1
                         ));
                     }
-                    tasks.push(Task::Exit(decl, decl));
-                    frames.push(given);
+                    tasks.push(Task::Exit);
+                    frames.push(Frame {
+                        locals: given,
+                        first: decl,
+                        last: decl,
+                    });
                 }
                 tasks.push(Task::Block(&decl.body));
             }
-            Task::Exit(first, last) => {
-                frames.pop();
+            Task::Exit => {
+                let Frame { first, last, .. } = frames.pop().expect("the call that ends");
                 STATE.with(|s| s.borrow_mut().depth -= 1);
                 let v = vals.last().expect("what the call gave");
                 for d in [last, first] {
@@ -540,12 +546,88 @@ fn stack<'a>(
     Ok(vals.pop().expect("the value of the expression"))
 }
 
-/// The arguments of a call, worked out left to right, then what is done with
-/// them.
-fn call<'a>(tasks: &mut Vec<Task<'a>>, then: Task<'a>, args: &'a [Expr]) {
-    tasks.push(then);
-    for a in args.iter().rev() {
-        tasks.push(Task::Eval(a));
+/// The last so many values worked out, in order.
+fn last(vals: &mut Vec<Val>, n: usize) -> Vec<Val> {
+    vals.split_off(vals.len() - n)
+}
+
+/// A step of a method: what it is given, what it asks of an item, or its
+/// answer. Apart from the loop above, whose speed is that of every
+/// expression: the more it holds, the worse the compiler does by it.
+#[inline(never)]
+fn ask<'a>(
+    task: Task<'a>,
+    tasks: &mut Vec<Task<'a>>,
+    vals: &mut Vec<Val>,
+    locals: &mut Locals,
+    file: &File,
+) -> Result<(), String> {
+    match task {
+        Task::Then(e @ Expr::Call(_, name, args)) => match args.as_slice() {
+            [Arg::Lambda(item, of)] => {
+                let each = Each::of(name, of, vals.pop().expect("a value"))?;
+                match each.given() {
+                    None => vals.push(each.finish()?),
+                    Some(v) => {
+                        locals.push((item.to_string(), v));
+                        tasks.push(Task::Each(Box::new(each)));
+                        tasks.push(aside(of));
+                    }
+                }
+            }
+            // The value, or this one when it is not there: worked out only
+            // then.
+            [Arg::Expr(x)] if name == "or" => {
+                if expr::missing(vals.last().expect("a value")) {
+                    vals.pop();
+                    tasks.push(aside(x));
+                }
+            }
+            args => {
+                tasks.push(Task::Answer(e));
+                for a in args.iter().rev() {
+                    match a {
+                        Arg::Expr(x) => tasks.push(aside(x)),
+                        Arg::Lambda(..) => return Err(each::takes_none(name)),
+                    }
+                }
+            }
+        },
+        Task::Answer(Expr::Call(_, name, args)) => {
+            let given = last(vals, args.len());
+            let asked = vals.pop().expect("a value");
+            vals.push(expr::method(asked, name, given, file)?);
+        }
+        Task::Each(mut each) => {
+            let gave = vals.pop().expect("what the item gave");
+            let next = match each.take(gave, file)? {
+                true => each.given(),
+                false => None,
+            };
+            match next {
+                // The next item, under the name of the one before.
+                Some(v) => {
+                    locals.last_mut().expect("the item").1 = v;
+                    let of = each.of;
+                    tasks.push(Task::Each(each));
+                    tasks.push(aside(of));
+                }
+                None => {
+                    locals.pop();
+                    vals.push(each.finish()?);
+                }
+            }
+        }
+        _ => unreachable!("a step of a method"),
+    }
+    Ok(())
+}
+
+/// What a method is asked of, is given, or asks of each item.
+fn aside(e: &Expr) -> Task<'_> {
+    match e {
+        Expr::Lit(v) => Task::Written(v),
+        _ => Task::Eval(e),
     }
 }
 

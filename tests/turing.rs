@@ -338,6 +338,108 @@ fn length(c: Cells, t: Int) -> Int = match c { Nil => t, Cell(h, rest) => length
     );
 }
 
+// ------------------------------------------------- methods inside methods
+
+/// An `fn` that calls itself where a method asks something of each item, is
+/// given a value or is asked, goes as deep as any other call: on a stack
+/// that would hold a few of the engine's own.
+#[test]
+fn a_call_in_a_methods_argument_goes_as_deep_as_any_other() {
+    let src = r#"
+enum Tree { Leaf(n: Int), Fork(kids: List<Tree>) }
+fn grow(d: Int) -> Tree = if d == 0 { Leaf(1) } else { Fork(range(1, 3).map(k => grow(d - 1))) }
+fn total(t: Tree) -> Int = match t { Leaf(n) => n, Fork(kids) => kids.sum_by(k => total(k)) }
+fn each(n: Int) -> Int = if n == 0 { 0 } else { [n].map(x => each(x - 1)).at(1) + 1 }
+fn given(n: Int) -> Int = if n == 0 { 1 } else { [1, 1].at(given(n - 1)) }
+fn asked(n: Int) -> List<Int> = if n == 0 { [0] } else { asked(n - 1).map(x => x + 1) }
+main(n: Int) -> List<Int> {
+  return [total(grow(7)), each(n), given(n), asked(n).at(1)]
+}
+"#;
+    let out = std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(move || run(src, json!({"n": 20_000})))
+        .unwrap()
+        .join()
+        .unwrap();
+    assert_eq!(out.unwrap(), json!([2187, 20_000, 1, 20_000]));
+
+    let why = run(
+        "policy { limit depth 50 }\nfn f(n: Int) -> Int = [n].sum_by(x => f(x + 1))\nmain() -> Int { return f(1) }",
+        json!({}),
+    )
+    .unwrap_err();
+    assert!(why.contains("`f` went 50 calls deep"), "{why}");
+    let why = run(
+        "fn f(n: Int = f()) -> Int = n\nmain() -> Int { return f() }",
+        json!({}),
+    )
+    .unwrap_err();
+    assert!(why.contains("a default that asks for itself"), "{why}");
+}
+
+/// Chains and lambdas in lambdas over many items cost what they compute.
+/// With a thread for each item, this would start some two hundred thousand.
+#[test]
+fn a_chain_of_methods_starts_no_thread_for_each_item() {
+    let src = r#"
+type Lead { name: Text, score: Int, tags: List<Text> }
+main(n: Int) -> List<Int> {
+  let leads = range(1, n).map(i => Lead { name: "lead {i}", score: i % 20, tags: ["hot", "new"] })
+  let best = leads.filter(l => l.score > 10).sort_by(l => l.name).skip(10).take(100).map(l => l.score)
+  let deep = range(1, n).sum_by(x => [1, 2].sum_by(y => [3, 4].map(z => [z, x].filter(w => w == z).len).at(y)))
+  return [best.len, deep]
+}
+"#;
+    let began = std::time::Instant::now();
+    for _ in 0..3 {
+        // One item in `[z, x]` is `z`, and two where `x` is too: 3 and 4.
+        assert_eq!(
+            run(src, json!({"n": 10_000})).unwrap(),
+            json!([100, 20_002])
+        );
+    }
+    let took = began.elapsed();
+    assert!(took.as_secs() < 30, "it took {took:?}");
+}
+
+/// What each method makes of what the items gave, where it stops, and what
+/// it says when they gave something else.
+#[test]
+fn a_method_asks_each_item_in_order_and_stops_where_it_is_settled() {
+    let src = r#"
+main() -> Text {
+  let xs = [3, 1, 4, 1, 5]
+  let m = [("a", 1), ("b", 2)].to_map
+  return [
+    xs.map(x => x * 2).to_json
+    xs.take_while(x => x != 4).to_json
+    xs.skip_while(x => x != 4).to_json
+    xs.skip_while(x => x > 0).to_json
+    xs.partition(x => x > 2).0.to_json
+    xs.group_by(x => x % 2 == 0).map(g => g.1.len).to_json
+    xs.unique_by(x => x % 3).to_json
+    xs.flat_map(x => range(1, x)).len.to_json
+    xs.sort_by(x => 0 - x).to_json
+    m.filter((k, v) => v > 1).keys.to_json
+    m.map_values(v => v + 1).values.to_json
+    "{xs.position(x => x == 1).or(0)} {xs.find(x => x > 3).or(0)} {xs.count(x => x == 1)}"
+    "{[1, 0].any(x => 1 / x == 1)} {[0, 1, 0].all(x => x == 0)}"
+  ].map(t => t.replace(" ", "").replace("\n", "")).join(" ")
+}
+"#;
+    assert_eq!(
+        run(src, json!({})).unwrap(),
+        json!("[6,2,8,2,10] [3,1] [4,1,5] [] [3,4,5] [4,1] [3,1,5] 14 [5,4,3,1,1] [\"b\"] [2,3] 242 truefalse")
+    );
+    let why = run(
+        "main() -> Bool { return [0, 1].any(x => 1 / x == 1) }",
+        json!({}),
+    )
+    .unwrap_err();
+    assert!(why.contains("divided by zero"), "{why}");
+}
+
 // -------------------------------------------------------------- the limits
 
 #[test]

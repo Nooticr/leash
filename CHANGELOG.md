@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **A chain of methods, a lambda in a lambda, a walk down a tree: no thread for each item.** What a
+  method is asked of, is given, and asks of each item (`x => …`) was worked out by the engine's own
+  recursion, on a thread of its own from the fourth level: `leads.filter(…).sort_by(…).take(100)`
+  started one for each of the leads. It is played by the evaluator's stack like the rest: that
+  chain over 10 000 records took 670 ms and takes 42, and lambdas three deep, 1.26 s and 14 ms.
+- **An `fn` that calls itself in a method's argument is no longer stopped at 200 deep**
+  (`kids.map(k => walk(k))`, `f(n - 1).map(…)`): it is held to `limit depth`, as any call. A default
+  that asks for itself (`fn f(n: Int = f())`) still is, and the error says so.
 - **An `fn` that walks a list costs the list's length once, not at each call.** A value inside an
   expression is shared, where it was copied each time a name was read, a list cut (`.skip`, `.take`,
   `.slice`), added to (`+`), handed to a call or held to its type. A walk down 8 000 items took 1.8 s

@@ -403,11 +403,11 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   argument of a step). What leaves may have 2 000 values inside one another
   at most (a chain of so many cells): past that the run fails and says so,
   and the expression gives what is read from the value instead. An `fn` that calls
-  itself *through a method's own argument* (`.map(x => f(x))`, `.at(f(n))`)
-  is played by the engine's recursion and stops at 200 deep, whatever the
-  policy says; one that calls itself in a plain call, an operator, an `if`,
-  a `match`, a list, a record, a shape or a text with a value in it is not
-  held to that. The journal of a loop with many rounds is not compacted
+  itself is held to `limit depth` and to nothing else, wherever the call
+  stands: in a method's own argument too (`kids.map(k => walk(k))`), and in
+  a chain of methods. Only a default that asks for itself, and rules inside
+  rules, are played by the engine's recursion and stop at 200 deep,
+  whatever the policy says. The journal of a loop with many rounds is not compacted
   (one line a round, kept for the audit), and a run resumed walks it again
   from the first round. `repeat until` has no `while` beside it, and no
   workflow may run itself.

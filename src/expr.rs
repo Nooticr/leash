@@ -264,10 +264,9 @@ fn field_of(v: &Value, name: &str) -> Result<Value, String> {
 
 /// `.sum_by`, `.max_by`, `.min_by` and `.sort_by`, given what each item
 /// gave: numbers to add; numbers, or texts, to compare.
-fn lambda_member(method: &str, keyed: Vec<(Val, Val)>) -> Result<Val, String> {
+pub(crate) fn by_key(method: &str, keyed: Vec<(Val, Val)>) -> Result<Val, String> {
     use std::cmp::Ordering;
     match method {
-        "find" | "position" => Ok(Val::Null),
         "sum_by" => {
             let mut total = 0i64;
             for (k, _) in &keyed {
@@ -492,6 +491,11 @@ pub(crate) fn bind_values(
     around: &Around,
     host: &mut dyn Host,
 ) -> Result<Locals, String> {
+    // All of them, in order: how most calls are written.
+    if values.len() == params.len() && names.iter().all(Option::is_none) {
+        let names = params.iter().map(|p| p.name.clone());
+        return Ok(names.zip(values).collect());
+    }
     let mut in_order = vec![];
     let mut by_name: Vec<(String, Val)> = vec![];
     for (i, v) in values.into_iter().enumerate() {
@@ -816,8 +820,8 @@ fn work_out(
 }
 
 /// What the stack plays by calling back here: the forms that are not
-/// sequences of smaller values (a method called on a value, a `check`, an
-/// agent, a rule). Whatever they hold is worked out by `eval` again.
+/// sequences of smaller values (a `check`, an agent, a rule). Whatever they
+/// hold is worked out by `eval` again.
 pub(crate) fn eval_native(
     e: &Expr,
     around: &Around,
@@ -890,445 +894,188 @@ pub(crate) fn eval_native(
                 None => answer,
             })
         }
-        Expr::Call(o, method, args) => {
-            let recv = work_out(o, around, locals, host)?;
-            // `m.keys`, once the types said `m` is a map.
-            if let Some(bare) = method.strip_prefix(crate::maps::MARK) {
-                return match &recv {
-                    Val::Object(m) => of_map(bare, m, &[])
-                        .unwrap_or_else(|| Err(format!("a map has no `.{bare}`"))),
-                    Val::Null => Err(format!("`.{bare}` is asked of none")),
-                    other => Err(format!(
-                        "`.{bare}` is asked of a map, and this is {}",
-                        brief(other)
-                    )),
-                };
+        // What the stack plays itself.
+        other => return work_out(other, around, locals, host),
+    })
+}
+
+/// Whether `.or(x)` gives its `x`: what it is asked of is not there, as
+/// `.exists` says it (none, the empty text, the empty list).
+pub(crate) fn missing(v: &Val) -> bool {
+    match v {
+        Val::Null => true,
+        Val::Text(s) => s.is_empty(),
+        Val::List(a) => a.is_empty(),
+        _ => false,
+    }
+}
+
+/// What a method of the language gives, asked of a value and given others.
+/// Those that are given `x => …` are in `each`, and `.or` in the stack,
+/// which works out its value only where it is needed.
+pub(crate) fn method(recv: Val, name: &str, given: Vec<Val>, file: &File) -> Result<Val, String> {
+    // `m.keys`, once the types said `m` is a map.
+    if let Some(bare) = name.strip_prefix(crate::maps::MARK) {
+        return match &recv {
+            Val::Object(m) => {
+                of_map(bare, m, &[]).unwrap_or_else(|| Err(format!("a map has no `.{bare}`")))
             }
-            match (method.as_str(), args.as_slice()) {
-                // A map with a value turned into another, or with only the
-                // keys a condition keeps (given each key with its value).
-                ("map_values" | "filter", [Arg::Lambda(p, body)])
-                    if matches!(recv, Val::Object(_)) =>
-                {
-                    let Val::Object(m) = &recv else {
-                        unreachable!("an object")
-                    };
-                    let mut out = Fields::new();
-                    for (k, v) in m.fields() {
-                        let given = if method == "filter" {
-                            Val::from(vec![Val::from(k.as_str()), v.clone()])
-                        } else {
-                            v.clone()
-                        };
-                        locals.push((p.clone(), given));
-                        let r = work_out(body, around, locals, host);
-                        locals.pop();
-                        if method == "filter" {
-                            if boolean(r?, "the condition")? {
-                                out.insert(k.clone(), v.clone());
-                            }
-                        } else {
-                            out.insert(k.clone(), r?);
-                        }
-                    }
-                    Val::object(out)
+            Val::Null => Err(format!("`.{bare}` is asked of none")),
+            other => Err(format!(
+                "`.{bare}` is asked of a map, and this is {}",
+                brief(other)
+            )),
+        };
+    }
+    Ok(match (name, given.as_slice()) {
+        // A list made a map, of its pairs.
+        ("to_map", []) => match recv.out()? {
+            Value::Array(items) => Val::from(crate::maps::from_pairs(&items)?),
+            other => {
+                return Err(format!(
+                    "`.to_map` is asked of a list, and this is {}",
+                    short(&other, 40)
+                ))
+            }
+        },
+        ("contains" | "starts_with" | "ends_with", [needle]) => Val::Bool(match (&recv, name) {
+            (Val::List(a), "contains") => a.iter().any(|x| crate::shared::same(x, needle, file)),
+            (Val::Text(s), "contains") => s.contains(&*needle.text()?),
+            (Val::Text(s), "starts_with") => s.starts_with(&*needle.text()?),
+            (Val::Text(s), "ends_with") => s.ends_with(&*needle.text()?),
+            _ => false,
+        }),
+        // Two lists side by side, as far as the shorter goes.
+        ("zip", [other]) => match (&recv, other) {
+            (Val::List(a), Val::List(b)) => Val::List(
+                a.iter()
+                    .zip(b.iter())
+                    .map(|(x, y)| Val::from(vec![x.clone(), y.clone()]))
+                    .collect(),
+            ),
+            _ => return Err("`.zip` puts two lists side by side".into()),
+        },
+        ("split", [sep]) => {
+            let sep = sep.text()?;
+            match &recv {
+                Val::Text(s) if sep.is_empty() => {
+                    Val::List(s.chars().map(|c| Val::from(c.to_string())).collect())
                 }
-                // A list made a map: of its pairs, or each item under the
-                // key it gives.
-                ("to_map", []) => match recv.out()? {
-                    Value::Array(items) => Val::from(crate::maps::from_pairs(&items)?),
-                    other => {
-                        return Err(format!(
-                            "`.to_map` is asked of a list, and this is {}",
-                            short(&other, 40)
-                        ))
-                    }
-                },
-                ("to_map", [Arg::Lambda(p, body)]) => {
-                    let Val::List(items) = &recv else {
-                        return Err("`.to_map` needs a list".into());
-                    };
-                    let mut out = Fields::new();
-                    for it in items.iter() {
-                        locals.push((p.clone(), it.clone()));
-                        let r = work_out(body, around, locals, host);
-                        locals.pop();
-                        match r? {
-                            Val::Text(k) => {
-                                out.insert(k.to_string(), it.clone());
-                            }
-                            other => {
-                                return Err(format!(
-                                    "`.to_map` takes a text for each item's key, and was given {}",
-                                    brief(&other)
-                                ))
-                            }
-                        }
-                    }
-                    Val::object(out)
+                Val::Text(s) => Val::List(s.split(&*sep).map(Val::from).collect()),
+                _ => return Err("`.split` needs a text".into()),
+            }
+        }
+        ("replace", [from, to]) => {
+            let (from, to) = (from.text()?, to.text()?);
+            match &recv {
+                Val::Text(s) if !from.is_empty() => Val::from(s.replace(&*from, &to)),
+                Val::Text(_) => recv,
+                _ => return Err("`.replace` needs a text".into()),
+            }
+        }
+        // A long text in pieces of at most so many words, cut between
+        // paragraphs where it can be.
+        ("pieces", [n]) => {
+            let n = n.as_i64().unwrap_or(0);
+            if n < 1 {
+                return Err("`.pieces` takes how many words a piece may hold: at least 1".into());
+            }
+            match &recv {
+                Val::Text(s) => {
+                    Val::List(pieces(s, n as usize).into_iter().map(Val::from).collect())
                 }
-                ("all" | "any", [Arg::Lambda(p, body)]) => {
-                    let Val::List(items) = &recv else {
-                        return Err(format!("`.{method}` needs a list"));
-                    };
-                    let all = method == "all";
-                    let mut result = all;
-                    for it in items.iter() {
-                        locals.push((p.clone(), it.clone()));
-                        let r = work_out(body, around, locals, host);
-                        locals.pop();
-                        if boolean(r?, "the condition")? != all {
-                            result = !all;
-                            break;
-                        }
-                    }
-                    Val::Bool(result)
+                _ => return Err("`.pieces` needs a text".into()),
+            }
+        }
+        // What stands under a heading, up to the next one of its rank or
+        // above: "" when the text has no such heading.
+        ("section", [title]) => match (&recv, title.as_str()) {
+            (Val::Text(s), Some(title)) => Val::from(section(s, title)),
+            _ => return Err("`.section` needs a text, and the title of a heading".into()),
+        },
+        // A text cut to its first words, as they were written.
+        ("first_words", [n]) => {
+            let n = n.as_i64().unwrap_or(0).max(0) as usize;
+            match &recv {
+                Val::Text(s) => {
+                    Val::from(s.split_whitespace().take(n).collect::<Vec<_>>().join(" "))
                 }
-                ("contains" | "starts_with" | "ends_with", [Arg::Expr(x)]) => {
-                    let needle = work_out(x, around, locals, host)?;
-                    Val::Bool(match (&recv, method.as_str()) {
-                        (Val::List(a), "contains") => {
-                            a.iter().any(|x| crate::shared::same(x, &needle, file))
-                        }
-                        (Val::Text(s), "contains") => s.contains(&*needle.text()?),
-                        (Val::Text(s), "starts_with") => s.starts_with(&*needle.text()?),
-                        (Val::Text(s), "ends_with") => s.ends_with(&*needle.text()?),
-                        _ => false,
-                    })
+                _ => return Err("`.first_words` needs a text".into()),
+            }
+        }
+        ("take" | "skip", [n]) => {
+            let n = n.as_i64().unwrap_or(0).max(0) as usize;
+            match &recv {
+                Val::List(items) if name == "take" => Val::List(items.part(0, n)),
+                Val::List(items) => Val::List(items.part(n, usize::MAX)),
+                _ => return Err(format!("`.{name}` needs a list")),
+            }
+        }
+        ("join", [sep]) => {
+            let sep = sep.text()?;
+            match &recv {
+                Val::List(items) => {
+                    let texts: Vec<_> = items.iter().map(Val::text).collect::<Result<_, _>>()?;
+                    Val::from(texts.join(&*sep))
                 }
-                // A list made from another: each item turned into something,
-                // or only the items a condition keeps.
-                ("map" | "filter", [Arg::Lambda(p, body)]) => {
-                    let Val::List(items) = &recv else {
-                        return Err(format!("`.{method}` needs a list"));
-                    };
-                    let mut out = vec![];
-                    for it in items.iter() {
-                        locals.push((p.clone(), it.clone()));
-                        let r = work_out(body, around, locals, host);
-                        locals.pop();
-                        if method == "map" {
-                            out.push(r?);
-                        } else if boolean(r?, "the condition")? {
-                            out.push(it.clone());
-                        }
-                    }
-                    Val::from(out)
-                }
-                // As Rust's iterators have them: the first item a condition
-                // keeps, or where it stands; a sum, the largest, the
-                // smallest or an order by what each item gives.
-                (
-                    "find" | "position" | "sum_by" | "max_by" | "min_by" | "sort_by",
-                    [Arg::Lambda(p, body)],
-                ) => {
-                    let Val::List(items) = &recv else {
-                        return Err(format!("`.{method}` needs a list"));
-                    };
-                    let mut keyed = vec![];
-                    for it in items.iter() {
-                        locals.push((p.clone(), it.clone()));
-                        let r = work_out(body, around, locals, host);
-                        locals.pop();
-                        let k = r?;
-                        if matches!(method.as_str(), "find" | "position") {
-                            if boolean(k, "the condition")? {
-                                return Ok(if method == "find" {
-                                    it.clone()
-                                } else {
-                                    Val::from(keyed.len() as i64 + 1)
-                                });
-                            }
-                            keyed.push((Val::Null, it.clone()));
-                            continue;
-                        }
-                        keyed.push((k, it.clone()));
-                    }
-                    lambda_member(method, keyed)?
-                }
-                (
-                    "flat_map" | "filter_map" | "group_by" | "take_while" | "skip_while"
-                    | "unique_by" | "partition",
-                    [Arg::Lambda(p, body)],
-                ) => {
-                    let Val::List(items) = &recv else {
-                        return Err(format!("`.{method}` needs a list"));
-                    };
-                    let mut out: Vec<Val> = vec![];
-                    let mut rest: Vec<Val> = vec![];
-                    let mut groups: Vec<(Val, Vec<Val>)> = vec![];
-                    let mut seen: Vec<Val> = vec![];
-                    let mut skipping = true;
-                    for it in items.iter() {
-                        if method == "skip_while" && !skipping {
-                            out.push(it.clone());
-                            continue;
-                        }
-                        locals.push((p.clone(), it.clone()));
-                        let r = work_out(body, around, locals, host);
-                        locals.pop();
-                        let r = r?;
-                        match method.as_str() {
-                            "flat_map" => match r {
-                                Val::List(more) => out.extend(more.iter().cloned()),
-                                other => {
-                                    return Err(format!(
-                                        "`.flat_map` makes lists, and was given {other}"
-                                    ))
-                                }
-                            },
-                            "filter_map" => {
-                                if !r.is_null() {
-                                    out.push(r);
-                                }
-                            }
-                            "group_by" => {
-                                match groups
-                                    .iter_mut()
-                                    .find(|(k, _)| crate::shared::same(k, &r, file))
-                                {
-                                    Some((_, g)) => g.push(it.clone()),
-                                    None => groups.push((r, vec![it.clone()])),
-                                }
-                            }
-                            "take_while" => {
-                                if !boolean(r, "the condition")? {
-                                    break;
-                                }
-                                out.push(it.clone());
-                            }
-                            "skip_while" => {
-                                if !boolean(r, "the condition")? {
-                                    skipping = false;
-                                    out.push(it.clone());
-                                }
-                            }
-                            "unique_by" => {
-                                if !seen.iter().any(|k| crate::shared::same(k, &r, file)) {
-                                    seen.push(r);
-                                    out.push(it.clone());
-                                }
-                            }
-                            _ => {
-                                if boolean(r, "the condition")? {
-                                    out.push(it.clone());
-                                } else {
-                                    rest.push(it.clone());
-                                }
-                            }
-                        }
-                    }
-                    match method.as_str() {
-                        "group_by" => Val::List(
-                            groups
-                                .into_iter()
-                                .map(|(k, g)| Val::from(vec![k, Val::from(g)]))
-                                .collect(),
-                        ),
-                        "partition" => Val::from(vec![Val::from(out), Val::from(rest)]),
-                        _ => Val::from(out),
-                    }
-                }
-                // Two lists side by side, as far as the shorter goes.
-                ("zip", [Arg::Expr(x)]) => {
-                    let other = work_out(x, around, locals, host)?;
-                    match (&recv, &other) {
-                        (Val::List(a), Val::List(b)) => Val::List(
-                            a.iter()
-                                .zip(b.iter())
-                                .map(|(x, y)| Val::from(vec![x.clone(), y.clone()]))
-                                .collect(),
-                        ),
-                        _ => return Err("`.zip` puts two lists side by side".into()),
-                    }
-                }
-                ("count", [Arg::Lambda(p, body)]) => {
-                    let Val::List(items) = &recv else {
-                        return Err("`.count` needs a list".into());
-                    };
-                    let mut n = 0i64;
-                    for it in items.iter() {
-                        locals.push((p.clone(), it.clone()));
-                        let r = work_out(body, around, locals, host);
-                        locals.pop();
-                        if boolean(r?, "the condition")? {
-                            n += 1;
-                        }
-                    }
-                    Val::from(n)
-                }
-                // The value, or this one when it is not there, as `.exists`
-                // says: none, the empty text, the empty list.
-                ("or", [Arg::Expr(x)]) => {
-                    let missing = match &recv {
-                        Val::Null => true,
-                        Val::Text(s) => s.is_empty(),
-                        Val::List(a) => a.is_empty(),
-                        _ => false,
-                    };
-                    if missing {
-                        work_out(x, around, locals, host)?
-                    } else {
-                        recv
-                    }
-                }
-                ("split", [Arg::Expr(x)]) => {
-                    let sep = work_out(x, around, locals, host)?;
-                    let sep = sep.text()?;
-                    match &recv {
-                        Val::Text(s) if sep.is_empty() => {
-                            Val::List(s.chars().map(|c| Val::from(c.to_string())).collect())
-                        }
-                        Val::Text(s) => Val::List(s.split(&*sep).map(Val::from).collect()),
-                        _ => return Err("`.split` needs a text".into()),
-                    }
-                }
-                ("replace", [Arg::Expr(x), Arg::Expr(y)]) => {
-                    let from = work_out(x, around, locals, host)?;
-                    let from = from.text()?;
-                    let to = work_out(y, around, locals, host)?;
-                    let to = to.text()?;
-                    match &recv {
-                        Val::Text(s) if !from.is_empty() => Val::from(s.replace(&*from, &to)),
-                        Val::Text(_) => recv,
-                        _ => return Err("`.replace` needs a text".into()),
-                    }
-                }
-                // A long text in pieces of at most so many words, cut
-                // between paragraphs where it can be.
-                ("pieces", [Arg::Expr(x)]) => {
-                    let n = work_out(x, around, locals, host)?.as_i64().unwrap_or(0);
-                    if n < 1 {
-                        return Err(
-                            "`.pieces` takes how many words a piece may hold: at least 1".into(),
-                        );
-                    }
-                    match &recv {
-                        Val::Text(s) => {
-                            Val::List(pieces(s, n as usize).into_iter().map(Val::from).collect())
-                        }
-                        _ => return Err("`.pieces` needs a text".into()),
-                    }
-                }
-                // What stands under a heading, up to the next one of its
-                // rank or above: "" when the text has no such heading.
-                ("section", [Arg::Expr(x)]) => {
-                    let title = work_out(x, around, locals, host)?;
-                    match (&recv, title.as_str()) {
-                        (Val::Text(s), Some(title)) => Val::from(section(s, title)),
-                        _ => {
-                            return Err("`.section` needs a text, and the title of a heading".into())
-                        }
-                    }
-                }
-                // A text cut to its first words, as they were written.
-                ("first_words", [Arg::Expr(x)]) => {
-                    let n = work_out(x, around, locals, host)?
-                        .as_i64()
-                        .unwrap_or(0)
-                        .max(0) as usize;
-                    match &recv {
-                        Val::Text(s) => {
-                            Val::from(s.split_whitespace().take(n).collect::<Vec<_>>().join(" "))
-                        }
-                        _ => return Err("`.first_words` needs a text".into()),
-                    }
-                }
-                ("take" | "skip", [Arg::Expr(x)]) => {
-                    let n = work_out(x, around, locals, host)?
-                        .as_i64()
-                        .unwrap_or(0)
-                        .max(0) as usize;
-                    match &recv {
-                        Val::List(items) if method == "take" => Val::List(items.part(0, n)),
-                        Val::List(items) => Val::List(items.part(n, usize::MAX)),
-                        _ => return Err(format!("`.{method}` needs a list")),
-                    }
-                }
-                ("join", [Arg::Expr(x)]) => {
-                    let sep = work_out(x, around, locals, host)?;
-                    let sep = sep.text()?;
-                    match &recv {
-                        Val::List(items) => {
-                            let texts: Vec<_> =
-                                items.iter().map(Val::text).collect::<Result<_, _>>()?;
-                            Val::from(texts.join(&*sep))
-                        }
-                        _ => return Err("`.join` needs a list".into()),
-                    }
-                }
-                // The n-th of a list, the first being 1.
-                ("at", [Arg::Expr(x)]) => {
-                    let n = work_out(x, around, locals, host)?;
-                    match (&recv, n.as_i64()) {
-                        (Val::List(items), i) => {
-                            let place = i.and_then(|i| usize::try_from(i).ok()?.checked_sub(1));
-                            match place.and_then(|i| items.get(i)) {
-                                Some(v) => v.clone(),
-                                None => {
-                                    return Err(format!(
-                                        "`.at({n})`: the list has {} item(s), numbered from 1",
-                                        items.len()
-                                    ))
-                                }
-                            }
-                        }
-                        _ => return Err("`.at` needs a list".into()),
-                    }
-                }
-                _ => {
-                    let mut given = vec![];
-                    for a in args {
-                        match a {
-                            Arg::Expr(x) => given.push(work_out(x, around, locals, host)?),
-                            Arg::Lambda(..) => {
-                                return Err(format!("`.{method}` takes no `x => ...`"))
-                            }
-                        }
-                    }
-                    // `m.get("a")`: a record has no method of the language
-                    // that is given a value, so an object asked one is a map.
-                    if let (Val::Object(m), false) = (&recv, given.is_empty()) {
-                        if let Some(r) = of_map(method, m, &given) {
-                            return r;
-                        }
-                    }
-                    // A list that is asked how it ends, or cut, is not gone
-                    // through.
-                    if let Val::List(items) = &recv {
-                        match (method.as_str(), given.as_slice()) {
-                            ("is_empty", []) => return Ok(Val::Bool(items.is_empty())),
-                            ("slice", [from, n]) => {
-                                if let (Some(from @ 1..), Some(n)) = (from.as_i64(), n.as_i64()) {
-                                    let most = n.max(0) as usize;
-                                    return Ok(Val::List(items.part(from as usize - 1, most)));
-                                }
-                            }
-                            _ => {}
-                        }
-                        if given.is_empty() && crate::members::FIELDS.contains(&method.as_str()) {
-                            return field(&recv, method);
-                        }
-                    }
-                    let given: Vec<Value> = given
-                        .into_iter()
-                        .map(Val::into_value)
-                        .collect::<Result<_, _>>()?;
-                    match crate::members::call(method, &recv.out()?, &given) {
-                        Some(r) => Val::from(r?),
-                        // `x.len()` is `x.len`.
-                        None if given.is_empty()
-                            && crate::members::FIELDS.contains(&method.as_str()) =>
-                        {
-                            field(&recv, method)?
-                        }
-                        None => return Err(format!("unknown method `.{method}`")),
-                    }
+                _ => return Err("`.join` needs a list".into()),
+            }
+        }
+        // The n-th of a list, the first being 1.
+        ("at", [n]) => {
+            let Val::List(items) = &recv else {
+                return Err("`.at` needs a list".into());
+            };
+            let place = n
+                .as_i64()
+                .and_then(|i| usize::try_from(i).ok()?.checked_sub(1));
+            match place.and_then(|i| items.get(i)) {
+                Some(v) => v.clone(),
+                None => {
+                    return Err(format!(
+                        "`.at({n})`: the list has {} item(s), numbered from 1",
+                        items.len()
+                    ))
                 }
             }
         }
-        // What the stack plays itself.
-        other => return work_out(other, around, locals, host),
+        _ => {
+            // `m.get("a")`: a record has no method of the language that is
+            // given a value, so an object asked one is a map.
+            if let (Val::Object(m), false) = (&recv, given.is_empty()) {
+                if let Some(r) = of_map(name, m, &given) {
+                    return r;
+                }
+            }
+            // A list that is asked how it ends, or cut, is not gone through.
+            if let Val::List(items) = &recv {
+                match (name, given.as_slice()) {
+                    ("is_empty", []) => return Ok(Val::Bool(items.is_empty())),
+                    ("slice", [from, n]) => {
+                        if let (Some(from @ 1..), Some(n)) = (from.as_i64(), n.as_i64()) {
+                            let most = n.max(0) as usize;
+                            return Ok(Val::List(items.part(from as usize - 1, most)));
+                        }
+                    }
+                    _ => {}
+                }
+                if given.is_empty() && crate::members::FIELDS.contains(&name) {
+                    return field(&recv, name);
+                }
+            }
+            let given: Vec<Value> = given
+                .into_iter()
+                .map(Val::into_value)
+                .collect::<Result<_, _>>()?;
+            match crate::members::call(name, &recv.out()?, &given) {
+                Some(r) => Val::from(r?),
+                // `x.len()` is `x.len`.
+                None if given.is_empty() && crate::members::FIELDS.contains(&name) => {
+                    field(&recv, name)?
+                }
+                None => return Err(format!("unknown method `.{name}`")),
+            }
+        }
     })
 }
 
@@ -1371,7 +1118,7 @@ fn of_map(name: &str, m: &crate::shared::Object, given: &[Val]) -> Option<Result
 }
 
 /// The beginning of a value, for what an error says.
-fn brief(v: &Val) -> String {
+pub(crate) fn brief(v: &Val) -> String {
     v.out().map_or_else(|why| why, |v| short(&v, 40))
 }
 
