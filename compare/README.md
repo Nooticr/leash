@@ -2,6 +2,8 @@
 
 (What other agent-workflow tools do well that a production run asks for, and where Leash stands: [`PRACTICES.md`](PRACTICES.md).)
 
+(What a run costs in Leash, Python and LangGraph under the same settings: [`fair/`](fair/README.md).)
+
 The five agent workflows of Anthropic's cookbook
 ([`patterns/agents`](https://github.com/anthropics/anthropic-cookbook/tree/main/patterns/agents),
 the code behind "Building effective agents"): a chain, a parallel map, a

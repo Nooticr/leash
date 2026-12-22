@@ -105,3 +105,9 @@ alike. No run was played again for it.
 
 Writing: $0.076 for the three agents. Judging: $0.87 for 80 runs (20 a side,
 and 20 more for the fixed engine). All on `claude-haiku-5-5`.
+
+The sides did not think alike here: the Leash program says `thinking: off`,
+the other two leave the model's default, which is on. With thinking off for
+all, five runs each and every one right ([`compare/fair`](../fair/README.md)):
+$0.0056 a run for Leash as it is now, $0.0061 for Python, $0.0086 for
+LangGraph.

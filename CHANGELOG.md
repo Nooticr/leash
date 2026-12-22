@@ -2,12 +2,13 @@
 
 ## Unreleased
 
-A loop over Claude costs less to run. On the fourth race of `compare/`, a
-run that starts with nothing in the provider's cache pays about 40% less for
-what it sends, and about 21% less in all (0.0187 dollar before, 0.0147 now).
-These figures are worked out with a stand-in for the model that applies the
-provider's caching rules, not measured on the model itself. The model is
-told the same as before: no check, value or instruction is left out.
+A loop over Claude costs less to run. Measured on Claude Haiku 5.5 against
+2.8.0, from an empty cache, five runs of each and every one right: 15% less a
+run on the loans of `compare/race4` (0.0171 dollar before, 0.0146 now) and
+18% less on the support of `compare/race3` (0.0068 before, 0.0056 now); what
+is sent costs 30% less. Python by hand still costs less on the loans (0.0122)
+and a little more on the support (0.0061). The model is told the same as
+before: no check, value or instruction is left out.
 
 - **A task's checks are kept by the provider when they are the same for
   every item, and only then.** The engine had it wrong both ways. A check
@@ -31,6 +32,8 @@ told the same as before: no check, value or instruction is left out.
   that those runs found the cache already filled. It says so now, and that
   the Leash program had the model's thinking turned off, which the Python
   and LangGraph programs left on.
+- `compare/fair` plays the third and fourth races again with the same
+  settings for every side, and says what each run cost.
 
 ## 2.8.0 (2026-12-22)
 

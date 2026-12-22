@@ -8895,20 +8895,22 @@ says both under the money when there are any, and its money prices them
 as the provider does. Under the provider's least length (512 tokens on the
 current models), nothing is kept and nothing more is paid.
 
-Measured on the fourth race (`compare/race4`, Claude Haiku 5.5, five runs to
-the end, every mark right), before the list above was as it is: a run sent
-55,000 tokens afresh and read 65,000 back, where it had sent 121,000, and
-cost 0.0148 dollar where it had cost 0.021. Those five runs found everything
-already kept from the runs before them. For a run that starts with nothing
-kept, the figures are worked out, not measured on the model: the race's
-program, played whole against a stand-in that answers rightly, counts tokens
-as the model counted them in the race, and keeps and prices them by the
-provider's rules.
+Measured on Claude Haiku 5.5 with the workflows of the third and fourth
+races (`compare/fair`), the model's thinking off, five runs of each, every
+mark right. "Before" is 2.8.0, which kept the tools, the system text and the
+checks, but not as the list above says:
 
-| A run that starts with nothing kept | sent afresh | written | read back | input | the run |
+| | sent afresh | written | read back | input | the run |
 |---|---|---|---|---|---|
-| before | 53,700 | 35,700 | 28,300 | 0.0101 dollar | 0.0187 dollar |
-| now | 44,300 | 8,400 | 65,300 | 0.0061 dollar | 0.0147 dollar |
+| loans, before | 55,200 | 20,400 | 44,700 | 0.0085 dollar | 0.0171 dollar |
+| loans, now | 46,800 | 4,900 | 67,800 | 0.0060 dollar | 0.0146 dollar |
+| loans, now, played again at once | 46,600 | 0 | 72,500 | 0.0054 dollar | 0.0139 dollar |
+| support, before | 24,800 | 6,800 | 36,600 | 0.0037 dollar | 0.0068 dollar |
+| support, now | 16,700 | 2,900 | 48,100 | 0.0025 dollar | 0.0056 dollar |
+| support, now, played again at once | 16,600 | 0 | 51,000 | 0.0022 dollar | 0.0052 dollar |
+
+The same workflows written by hand in Python, which keep nothing, cost 0.0122
+dollar for the loans and 0.0061 for the support.
 
 The other providers keep the start of a prompt they have seen without
 being asked, so what they need is a start that does not change: the checks
