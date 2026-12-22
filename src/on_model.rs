@@ -55,6 +55,8 @@ pub fn put_on(program: &mut Program, spec: &str) -> Result<Vec<String>, String> 
             continue;
         }
         target.apply(a);
+        // The command says the model, for every tenant.
+        a.choices = None;
         moved += 1;
         match &priced {
             Some((p, c)) => {

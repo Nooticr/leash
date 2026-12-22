@@ -3057,6 +3057,33 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
             let (status, body) = skip(server, &req.body);
             respond(&stream, status, &body)
         }
+        // What the tenant chose for the program's agents.
+        ("GET", ["agents"]) => respond(
+            &stream,
+            200,
+            &crate::choice::shown(file, std::path::Path::new(&server.runs)),
+        ),
+        ("PUT", ["agents"]) => {
+            let chosen = match crate::choice::read(&req.body) {
+                Ok(c) => c,
+                Err(m) => return respond(&stream, 400, &json!({"error": m})),
+            };
+            let folder = std::path::Path::new(&server.runs);
+            let same = crate::choice::given(folder).is_ok_and(|g| g == chosen);
+            // One at a time, as the shifts are: two at once would write the
+            // same file.
+            let its = lock(&server.shifts);
+            let kept = if same {
+                Ok(())
+            } else {
+                crate::choice::keep(folder, &chosen)
+            };
+            drop(its);
+            match kept {
+                Ok(()) => respond(&stream, 200, &crate::choice::shown(file, folder)),
+                Err(m) => respond(&stream, 500, &json!({"error": m})),
+            }
+        }
         // The hours the tenant set for the program's shifts.
         ("GET", ["shifts"]) => respond(&stream, 200, &shifts_json(server)),
         ("PUT", ["shifts"]) => {

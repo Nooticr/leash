@@ -779,6 +779,40 @@ its inputs there. Those values are read from where the policy is written:
 an agent's inputs in an agent's `on fail`, what the workflow reads as it
 begins in a workflow's, what the task can read in a task's.
 
+### A model a tenant chooses: `choices`
+
+A program that serves many (§*One program, many client businesses*) may let each
+have another model for an agent, among those it says:
+
+```
+agent writer {
+  provider: anthropic  model: "claude-large"  key: ANTHROPIC_API_KEY
+  price { input: "2.00" output: "10.00" currency: USD }
+  choices { model: ["claude-large", "claude-small"]  thinking: [low, medium, high] }
+}
+agent helper from writer { model: "claude-small"  price { input: "0.10" output: "0.50" currency: USD } }
+```
+
+```
+PUT /tenants/{id}/agents   {"agents": {"writer": {"model": "claude-small", "thinking": "low"}}}
+```
+
+- A tenant is given a word of the lists, for the agent it is written for, and
+  nothing else: no provider, address, key, nor a model the program does not
+  name. An agent that starts from another has its `choices`, and is chosen for
+  by its own name: above, `helper` keeps its model whatever is set for `writer`.
+- It is kept in the tenant's folder (`.agents.json`) and read as each run
+  begins, which writes on its first line what of it the program offers
+  (`agents`). A run waiting, resumed, played again or audited keeps the model
+  it began with; a choice changed meanwhile is the next run's.
+- What it does not offer (a word taken off the list, an agent renamed) changes
+  nothing: the program's own is used, and `GET /tenants/{id}/agents` lists it
+  under `not_offered`, beside the agents there is a choice for.
+- A turn is counted at the price of the model asked. So where the agent has a
+  `price`, each other model of its list needs an agent of the program that is
+  on it and gives one; the compiler says which has none.
+- `leash serve --model` moves an agent for every tenant, and leaves no choice.
+
 ### An agent handed to a workflow
 
 A workflow run by another names its own agents. To work with one its
@@ -5194,7 +5228,9 @@ PUT /tenants/{id}/shifts   {"shifts": {"pricing": {"time": "09:15", "zone": "Ame
 - What a tenant sets of a shift, each part unsaid staying the program's:
   `time`, the time of day its first moment is moved to; or `cron`, one or a
   list, or `every`, its moments in place of the program's; `zone`; and `off`,
-  true when it does not work: none of its schedules has a moment. The body is
+  true when it does not work: none of its schedules has a moment. `quiet`,
+  `{"from": "20:00", "to": "07:00", "zone": "Europe/Paris"}` (the shift's zone
+  when it names none), is said below. The body is
   all the tenant sets: a shift it leaves out is the program's again. It is
   kept in the tenant's folder (`.shifts.json`) and never asked of its profile,
   which may be a call: to know whether a moment has come the clock would make
@@ -5210,6 +5246,13 @@ PUT /tenants/{id}/shifts   {"shifts": {"pricing": {"time": "09:15", "zone": "Ame
   tenant's `cron` does not) begins nothing. What a schedule of its own wrote
   for that day comes on the next day that is worked: Monday's letter on
   Tuesday, once.
+- **Quiet hours.** Nothing of a shift begins in its `quiet` hours: what falls in
+  them begins at their end, once for each schedule however many of its moments
+  fell there, or as the moment the schedule has at that very time. What was
+  held of one day keeps its order and its distances, drawn closer where a
+  moment that was not held follows. The share of the `spread` is added after,
+  and takes no moment into quiet hours. A schedule in no shift, a signal, work
+  made ready and a run begun by hand do not wait.
 - **A moment keeps the run it was written for.** The run's id is made from the
   moment the program wrote, wherever it is moved to. So a run that began at
   7:30 is not begun again when the shift is moved to 9:15 the same day (the
@@ -9606,7 +9649,9 @@ GET  /schedules                 the scheduled workflows and when each begins nex
                                 one's moments in that window (§6)
 POST /schedules/skip            {run, skip?}  that moment begins no run (`skip: false`: it does after all)
 GET  /shifts                    the hours set for the program's shifts, and the moments skipped (§6)
-PUT  /shifts                    {shifts: {name: {time | cron | every, zone, off}}}  sets them, all at once
+PUT  /shifts                    {shifts: {name: {time | cron | every, zone, quiet, off}}}  sets them, all at once
+GET  /agents                    the agents whose model a tenant may choose, with what is chosen (§3, `choices`)
+PUT  /agents                    {agents: {name: {model, thinking}}}  chooses, all at once
 GET  /team                      the team's goal, figures, targets, spending and runs
 POST /signals                   {signal, value, as}   -> the runs it began
 GET  /runs?as=role&state=       the runs this role may watch; `&called=NAME`: only those in which an

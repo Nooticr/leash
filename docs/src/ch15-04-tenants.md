@@ -522,12 +522,33 @@ moments and other days, and `"every": "2h"` an interval; what a schedule wrote
 for a day no longer worked comes the next day that is. `"off": true` gives it
 none: say so when the employee is paused, and no profile is asked for it.
 
+Nothing of a shift begins in its quiet hours: with `"quiet": {"from": "20:00",
+"to": "08:00"}`, the run of 7:30 is at eight, once.
+
 To skip one moment, take the `next_run` of `GET /tenants/acme/schedules` and
 post it: `POST /tenants/acme/schedules/skip` with `{"run": "sched-..."}`.
 
 All of this is kept in Acme's folder, across restarts. A run is named for the
 moment the program wrote, wherever it is moved to, so changing the hours after
 the day's run has begun does not begin it twice.
+
+### A client's own model
+
+If Acme may pick the model its analyst runs on, the agent says among which:
+
+```leash
+agent analyst {
+  provider: anthropic
+  model:    "claude-sonnet-5-5"
+  choices { model: ["claude-sonnet-5-5", "claude-haiku-5-5"]  thinking: [low, medium, high] }
+}
+```
+
+and your application sets it: `PUT /tenants/acme/agents` with `{"agents":
+{"analyst": {"model": "claude-haiku-5-5"}}}`. It holds for the runs that begin
+after; one that waits for an answer goes on with the model it began with.
+Anything that is not on the list is not used. If the agent has a `price`, each
+other model of the list needs an agent of the program that gives its own.
 
 A tenant whose profile a tool serves has no file the server can find at
 start. Whoever hires says so: `PUT /tenants/acme` makes its folder and starts

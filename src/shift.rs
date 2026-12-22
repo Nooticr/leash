@@ -93,6 +93,22 @@ pub struct Own {
     pub zone: Option<String>,
     /// It does not work: none of its schedules has a moment.
     pub off: bool,
+    /// Hours nothing of it begins in: what falls in them waits for their end.
+    pub quiet: Option<Quiet>,
+}
+
+/// `{"from": "20:00", "to": "07:00", "zone": "Europe/Paris"}`, in minutes of
+/// the day; over midnight when it ends before it starts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Quiet {
+    pub from: i64,
+    pub to: i64,
+    /// The shift's own zone when it names none.
+    pub zone: Option<String>,
+}
+
+fn clock(minutes: i64) -> String {
+    format!("{:02}:{:02}", minutes / 60, minutes % 60)
 }
 
 fn minutes(text: &str) -> Option<i64> {
@@ -155,10 +171,34 @@ impl Own {
                     crate::zone::parse(&z).map_err(&bad)?;
                     own.zone = Some(z);
                 }
+                "quiet" => {
+                    let time = |k: &str| {
+                        v[k].as_str()
+                            .and_then(minutes)
+                            .ok_or(bad(format!("`quiet` has a `{k}`, written as 22:00")))
+                    };
+                    let zone = match &v["zone"] {
+                        Value::Null => None,
+                        z => {
+                            let z = z.as_str().unwrap_or("");
+                            crate::zone::parse(z).map_err(&bad)?;
+                            Some(z.to_string())
+                        }
+                    };
+                    let q = Quiet {
+                        from: time("from")?,
+                        to: time("to")?,
+                        zone,
+                    };
+                    if q.from == q.to {
+                        return Err(bad("`quiet` ends when it starts: leave it out for none".into()));
+                    }
+                    own.quiet = Some(q);
+                }
                 "off" => own.off = v.as_bool().ok_or(bad("`off` is true or false".into()))?,
                 other => {
                     return Err(bad(format!(
-                        "it has no `{other}`: it takes `time`, `cron`, `every`, `zone` and `off`"
+                        "it has no `{other}`: it takes `time`, `cron`, `every`, `zone`, `quiet` and `off`"
                     )))
                 }
             }
@@ -179,7 +219,7 @@ impl Own {
     fn json(&self) -> Value {
         let mut o = Map::new();
         if let Some(t) = self.time {
-            o.insert("time".into(), json!(format!("{:02}:{:02}", t / 60, t % 60)));
+            o.insert("time".into(), json!(clock(t)));
         }
         if !self.cron.is_empty() {
             o.insert("cron".into(), json!(self.cron));
@@ -189,6 +229,13 @@ impl Own {
         }
         if let Some(z) = &self.zone {
             o.insert("zone".into(), json!(z));
+        }
+        if let Some(q) = &self.quiet {
+            let mut v = json!({"from": clock(q.from), "to": clock(q.to)});
+            if let Some(z) = &q.zone {
+                v["zone"] = json!(z);
+            }
+            o.insert("quiet".into(), v);
         }
         if self.off {
             o.insert("off".into(), json!(true));
@@ -294,6 +341,82 @@ pub struct Hours<'a> {
     /// Whether the tenant named that zone.
     pub own_zone: bool,
     spread: i64,
+    quiet: Option<Held>,
+}
+
+/// The hours a shift is quiet in, and the times of its day, so that what is
+/// held back begins after them in the order it was written in.
+struct Held {
+    from: i64,
+    to: i64,
+    zone: Tz,
+    /// The seconds of the day the shift's schedules come at, in its own zone.
+    day: Vec<i64>,
+}
+
+impl Held {
+    /// The quiet hours a moment falls in, from their start to their end.
+    fn around(&self, at: i64) -> Option<(i64, i64)> {
+        let local = Utc
+            .timestamp_millis_opt(at)
+            .single()?
+            .with_timezone(&self.zone);
+        let day = local.date_naive();
+        [day - Duration::days(1), day].into_iter().find_map(|d| {
+            let start = instant(d, self.from * 60, self.zone)?;
+            let ends = d + Duration::days((self.to < self.from) as i64);
+            let end = instant(ends, self.to * 60, self.zone)?;
+            (start <= at && at < end).then_some((start, end))
+        })
+    }
+
+    /// When the next quiet hours start.
+    fn next(&self, at: i64) -> Option<i64> {
+        let local = Utc
+            .timestamp_millis_opt(at)
+            .single()?
+            .with_timezone(&self.zone);
+        let day = local.date_naive();
+        (0..3)
+            .filter_map(|n| instant(day + Duration::days(n), self.from * 60, self.zone))
+            .find(|t| *t > at)
+    }
+
+    /// Where a moment of the shift's day held back by the quiet hours comes:
+    /// the first of the day at their end, the others after it as they were,
+    /// or drawn closer where one that was not held back follows.
+    fn after(&self, at: i64, (start, end): (i64, i64), zone: Tz) -> i64 {
+        let Some(day) = Utc
+            .timestamp_millis_opt(start)
+            .single()
+            .map(|t| t.with_timezone(&zone).date_naive() - Duration::days(1))
+        else {
+            return end;
+        };
+        let (mut first, mut room) = (at, i64::MAX);
+        for n in 0..5 {
+            for s in &self.day {
+                let Some(t) = instant(day + Duration::days(n), *s, zone) else {
+                    continue;
+                };
+                if start <= t && t < end {
+                    first = first.min(t);
+                } else if t >= end {
+                    room = room.min(t);
+                }
+            }
+        }
+        let after = at - first;
+        let whole = (end - first).max(1);
+        let room = (room - end).max(0);
+        // Whole seconds: a moment is one, and is compared as one.
+        let after = if room >= whole {
+            after
+        } else {
+            (after as i128 * room as i128 / whole as i128) as i64
+        };
+        end + after / 1000 * 1000
+    }
 }
 
 enum Kind {
@@ -382,6 +505,14 @@ fn ends(c: &Cron) -> Option<(i64, i64)> {
     ))
 }
 
+/// The times of day of a cron, in minutes.
+fn times(c: &Cron) -> Vec<i64> {
+    c.hours
+        .iter()
+        .flat_map(|h| c.minutes.iter().map(|m| i64::from(*h) * 60 + i64::from(*m)))
+        .collect()
+}
+
 fn works(crons: &[Cron]) -> [bool; 7] {
     let mut on = [false; 7];
     for c in crons {
@@ -414,6 +545,7 @@ pub fn hours<'a>(
         zone: written,
         own_zone: false,
         spread: schedule::offset_ms(s, tenant),
+        quiet: None,
     };
     let Some(decl) = s
         .shift
@@ -428,11 +560,21 @@ pub fn hours<'a>(
         h.zone = z;
         h.own_zone = true;
     }
-    h.kind = if own.off {
-        Kind::Never
-    } else {
-        kind(file, decl, own, s, written).unwrap_or(Kind::Never)
+    let (kind, day) = match kind(file, decl, own, s, written) {
+        Some(found) if !own.off => found,
+        _ => (Kind::Never, vec![]),
     };
+    h.kind = kind;
+    h.quiet = own.quiet.as_ref().map(|q| Held {
+        from: q.from,
+        to: q.to,
+        zone: q
+            .zone
+            .as_deref()
+            .and_then(|z| z.parse::<Tz>().ok())
+            .unwrap_or(h.zone),
+        day,
+    });
     if let Kind::Every(step) = &h.kind {
         // A tenant may ask for an interval shorter than the spread.
         h.spread %= step;
@@ -440,12 +582,13 @@ pub fn hours<'a>(
     h
 }
 
-fn kind(file: &File, decl: &ShiftDecl, own: &Own, s: &Schedule, written: Tz) -> Option<Kind> {
-    if s.at_shift {
-        if let Some(d) = &own.every {
-            return Some(Kind::Every(schedule::duration(d).ok()?));
-        }
-    }
+fn kind(
+    file: &File,
+    decl: &ShiftDecl,
+    own: &Own,
+    s: &Schedule,
+    written: Tz,
+) -> Option<(Kind, Vec<i64>)> {
     let own_crons: Vec<Cron> = own
         .cron
         .iter()
@@ -490,6 +633,31 @@ fn kind(file: &File, decl: &ShiftDecl, own: &Own, s: &Schedule, written: Tz) -> 
             last: 0,
         },
     };
+    // The times of day of the whole shift, where the tenant has them.
+    let mut day: Vec<i64> = vec![];
+    for x in file
+        .workflows
+        .iter()
+        .flat_map(|w| &w.body.schedules)
+        .filter(|x| x.shift.as_ref() == Some(&decl.name))
+    {
+        if x.at_shift && own.every.is_some() {
+            continue;
+        }
+        if x.at_shift && !own_crons.is_empty() {
+            day.extend(own_crons.iter().flat_map(times).map(|t| t * 60));
+        } else if let When::Cron(c) = &x.when {
+            let c = schedule::cron(c).ok()?;
+            day.extend(times(&c).into_iter().map(|t| shift.second(t)));
+        }
+    }
+    day.sort_unstable();
+    day.dedup();
+    if s.at_shift {
+        if let Some(d) = &own.every {
+            return Some((Kind::Every(schedule::duration(d).ok()?), vec![]));
+        }
+    }
     let mut off = [false; 7];
     if !own_crons.is_empty() {
         let theirs = works(&own_crons);
@@ -501,25 +669,32 @@ fn kind(file: &File, decl: &ShiftDecl, own: &Own, s: &Schedule, written: Tz) -> 
         }
     }
     if s.at_shift && !own_crons.is_empty() {
-        return Some(Kind::Days(Days {
-            crons: own_crons,
-            written,
-            own: true,
-            base,
-            shift,
-            off: [false; 7],
-        }));
+        return Some((
+            Kind::Days(Days {
+                crons: own_crons,
+                written,
+                own: true,
+                base,
+                shift,
+                off: [false; 7],
+            }),
+            day,
+        ));
     }
     Some(match &s.when {
-        When::Every(d) => Kind::Every(schedule::duration(d).ok()?),
-        When::Cron(c) => Kind::Days(Days {
-            crons: vec![schedule::cron(c).ok()?],
-            written,
-            own: false,
-            base,
-            shift,
-            off,
-        }),
+        // An interval held back goes on at the end of the quiet hours.
+        When::Every(d) => (Kind::Every(schedule::duration(d).ok()?), vec![]),
+        When::Cron(c) => (
+            Kind::Days(Days {
+                crons: vec![schedule::cron(c).ok()?],
+                written,
+                own: false,
+                base,
+                shift,
+                off,
+            }),
+            day,
+        ),
         When::At(_) => return None,
     })
 }
@@ -527,6 +702,86 @@ fn kind(file: &File, decl: &ShiftDecl, own: &Own, s: &Schedule, written: Tz) -> 
 impl Hours<'_> {
     /// The moments after `after` and before `until`, in order, `most` at most.
     pub fn following(&self, after: i64, until: i64, most: usize) -> Vec<Moment> {
+        match &self.quiet {
+            None => self.written(after, until, most, self.spread),
+            Some(q) => self.held(q, after, until, most),
+        }
+    }
+
+    /// The same, those that fall in the quiet hours held back to their end:
+    /// one of each schedule for the hours, however many fell in them.
+    fn held(&self, q: &Held, after: i64, until: i64, most: usize) -> Vec<Moment> {
+        /// How many written moments are looked at a time.
+        const SOME: usize = 64;
+        let mut out: Vec<Moment> = vec![];
+        // Quiet hours last a day at most.
+        let mut from = after - self.spread - 2 * 86_400_000;
+        // The end of the last quiet hours one was held back by, and the last
+        // moment, not kept until the one after it is known: its place, whether
+        // it was held back, and the run.
+        let mut done = None;
+        let mut last: Option<(i64, bool, String)> = None;
+        let mut keep = |(base, held, run): (i64, bool, String)| {
+            // Its share of the spread takes it neither past its day nor into
+            // the next quiet hours.
+            let mut share = self.spread;
+            if !held {
+                if let Some(t) = q.next(base) {
+                    share = share.min((t - base - 1000).max(0));
+                }
+                if let Some(t) = Utc.timestamp_millis_opt(base).single() {
+                    let day = t.with_timezone(&self.zone).date_naive();
+                    if let Some(end) = instant(day, LAST_SECOND, self.zone) {
+                        share = share.min((end - base).max(0));
+                    }
+                }
+            }
+            let at = base + share;
+            if at > after && at < until {
+                out.push(Moment { at, run });
+            }
+            at < until && out.len() < most
+        };
+        'all: loop {
+            let some = self.written(from, until, SOME, 0);
+            let whole = some.len() < SOME;
+            for m in some {
+                from = m.at;
+                let (base, held) = match q.around(m.at) {
+                    None => (m.at, false),
+                    Some(w) if done == Some(w.1) => continue,
+                    Some(w) => {
+                        done = Some(w.1);
+                        (q.after(m.at, w, self.zone), true)
+                    }
+                };
+                match &last {
+                    // Held back to the very moment of the next one: that one.
+                    Some((b, true, _)) if *b == base => {}
+                    Some((b, false, _)) if *b == base => continue,
+                    _ => {
+                        if let Some(l) = last.take() {
+                            if !keep(l) {
+                                break 'all;
+                            }
+                        }
+                    }
+                }
+                last = Some((base, held, m.run));
+            }
+            if whole {
+                if let Some(l) = last.take() {
+                    keep(l);
+                }
+                break;
+            }
+        }
+        out
+    }
+
+    /// The moments as they are written for the tenant, each put off by
+    /// `spread`.
+    fn written(&self, after: i64, until: i64, most: usize, spread: i64) -> Vec<Moment> {
         let mut out = vec![];
         if most == 0 {
             return out;
@@ -534,29 +789,29 @@ impl Hours<'_> {
         match &self.kind {
             Kind::Never => {}
             Kind::Written => {
-                let mut at = after - self.spread;
+                let mut at = after - spread;
                 while let Some(t) = schedule::next_after(self.s, at) {
-                    if t + self.spread >= until || out.len() >= most {
+                    if t + spread >= until || out.len() >= most {
                         break;
                     }
                     out.push(Moment {
-                        at: t + self.spread,
+                        at: t + spread,
                         run: self.name(t),
                     });
                     at = t;
                 }
             }
             Kind::Every(step) => {
-                let mut t = (after - self.spread).div_euclid(*step) * step + step;
-                while t + self.spread < until && out.len() < most {
+                let mut t = (after - spread).div_euclid(*step) * step + step;
+                while t + spread < until && out.len() < most {
                     out.push(Moment {
-                        at: t + self.spread,
+                        at: t + spread,
                         run: self.name(t),
                     });
                     t += step;
                 }
             }
-            Kind::Days(d) => self.days(d, after, until, most, &mut out),
+            Kind::Days(d) => self.days(d, (after, until, most), spread, &mut out),
         }
         out
     }
@@ -569,7 +824,13 @@ impl Hours<'_> {
         schedule::run_id(self.workflow, self.index, at)
     }
 
-    fn days(&self, d: &Days, after: i64, until: i64, most: usize, out: &mut Vec<Moment>) {
+    fn days(
+        &self,
+        d: &Days,
+        (after, until, most): (i64, i64, usize),
+        spread: i64,
+        out: &mut Vec<Moment>,
+    ) {
         let Some(start) = Utc.timestamp_millis_opt(after).single() else {
             return;
         };
@@ -605,7 +866,7 @@ impl Hours<'_> {
                 }
                 let (_, run) = e.remove();
                 // A share of the spread never takes a moment past its day.
-                let share = self.spread.min((LAST_SECOND - second).max(0) * 1000);
+                let share = spread.min((LAST_SECOND - second).max(0) * 1000);
                 let Some(at) = instant(on, second, self.zone).map(|t| t + share) else {
                     continue;
                 };

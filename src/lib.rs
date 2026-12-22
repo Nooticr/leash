@@ -15,6 +15,7 @@ pub mod builtin;
 pub mod catalogue;
 pub mod chain;
 pub mod check;
+pub mod choice;
 pub mod code;
 pub mod container;
 pub mod costs;
@@ -209,7 +210,8 @@ pub fn verify(file: &mut ast::File) -> Vec<String> {
     // A schedule that names no zone keeps the program's clock: its
     // `cron "0 9 * * *"` is nine where the program's day is.
     // What begins at a shift's own moments is given them first.
-    let errs = shift::settle(file);
+    let mut errs = shift::settle(file);
+    errs.extend(choice::check(file));
     if !errs.is_empty() {
         return errs;
     }
@@ -2476,6 +2478,21 @@ impl<'a> Engine<'a> {
         // A run belongs to what it was started with. Resuming it under other
         // inputs or another role would play a different run on the same record.
         let recorded = journal.events.first().map(|e| e["data"].clone());
+        // What its tenant chose for the agents, kept beside its runs.
+        let chosen = match (
+            &recorded,
+            self.journal
+                .as_deref()
+                .and_then(|j| std::path::Path::new(j).parent()),
+        ) {
+            (None, Some(folder)) => choice::kept(&self.program.file, folder)
+                .unwrap_or_else(|m| {
+                    // The program's own models are always a right answer.
+                    eprintln!("leash: what the tenant chose for its agents cannot be read, the program's are used: {m}");
+                    Value::Null
+                }),
+            _ => Value::Null,
+        };
         let (wf, inputs, context, role) = match &recorded {
             Some(d) => {
                 let same =
@@ -2517,6 +2534,7 @@ impl<'a> Engine<'a> {
         rt.wanted = self.wanted;
         rt.tenant = tenant_id;
         rt.profile = profile;
+        rt.chosen = chosen;
         rt.frozen = self.frozen;
         if let Some(s) = self.spawner {
             rt.spawner(s);

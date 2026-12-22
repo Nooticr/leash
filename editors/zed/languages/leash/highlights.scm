@@ -98,7 +98,7 @@
   (#any-of? @keyword
     "access" "acts" "add" "after" "against" "agent" "allow" "always" "and" "anyway" "api" "approve"
     "approves" "as" "ask" "asked" "at" "auto" "autonomy" "await" "back" "backoff" "because" "before" "best"
-    "budget" "by" "call" "called" "calls" "cancel" "cascade" "cases" "change" "changed" "check"
+    "budget" "by" "call" "called" "calls" "cancel" "cascade" "cases" "change" "changed" "check" "choices"
     "close" "context" "cron" "decide" "defer" "deny" "disclose" "edits" "egress" "emit" "emitted" "ensure"
     "eval" "event" "expect" "explore" "expose" "finalize" "follow" "forbid" "from" "gate" "gather"
     "given" "goal" "handlers" "held" "hold" "hour" "idempotent" "injection_scan" "input" "isolated" "journals" "judge"

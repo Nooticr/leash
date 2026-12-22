@@ -893,6 +893,9 @@ pub struct Runtime<'a, 'h> {
     /// program): both on the run's first line, read back from it on replay.
     pub tenant: String,
     pub profile: Value,
+    /// What its tenant chose for the program's agents, for a run that begins
+    /// (`choice::kept`): said on its first line, and read from there.
+    pub chosen: Value,
     /// The moment the gates weigh the call in hand at, from the journal.
     call_at: Option<u64>,
     /// Whether the program has any policy of an agent's own: then each
@@ -1037,6 +1040,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             who: None,
             tenant: String::new(),
             profile: Value::Null,
+            chosen: Value::Null,
             call_at: None,
             scoped: crate::policy_scope::scoped(file),
             spawner: None,
@@ -1295,6 +1299,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             who: self.who.clone(),
             tenant: self.tenant.clone(),
             profile: self.profile.clone(),
+            chosen: self.chosen.clone(),
             call_at: None,
             scoped: self.scoped,
             spawner: self.spawner.clone(),
@@ -1501,6 +1506,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 data["tenant"] = json!(if self.tenant.is_empty() { crate::tenant::DEFAULT } else { &self.tenant });
                 if self.file.tenant.is_some() {
                     data["profile"] = self.profile.clone();
+                }
+                // The models its tenant chose, where the program lets it: the
+                // run keeps them, whatever is chosen while it waits.
+                if self.chosen.as_object().is_some_and(|c| !c.is_empty()) {
+                    data["agents"] = self.chosen.clone();
                 }
                 // The time zone of the run's day: said here, so the run reads
                 // the same `today` whatever the program says when it is
@@ -2785,6 +2795,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
         values: HashMap<String, Value>,
     ) -> Result<Arc<Bound>, String> {
         let mut agent = decl.clone();
+        // What the run's tenant chose for it, as the first line says it.
+        let chosen = self.journal.with(|j| {
+            j.events
+                .first()
+                .map(|e| e["data"]["agents"][&decl.name].clone())
+        });
+        if let Some(own) = chosen.filter(|c| c.is_object()) {
+            crate::choice::put(self.file, &mut agent, &own);
+        }
         // Read with its inputs alone (and the imported texts): an agent
         // sees nothing of the workflow that names it but what it is given.
         if let Some(parts) = &decl.system_parts {

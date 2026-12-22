@@ -267,6 +267,96 @@ fn a_tenant_may_have_more_times_an_interval_or_no_work() {
 }
 
 #[test]
+fn what_falls_in_the_quiet_hours_waits_for_their_end_once_and_in_order() {
+    let p = load("quiet", DESK).unwrap();
+    let at = |wf: &str, own: Value, days: i64| {
+        read(&from_monday(&p, wf, &set(own), days), "Europe/Paris")
+    };
+    let night = json!({"analyst": {"quiet": {"from": "20:00", "to": "08:00"}},
+        "triage": {"quiet": {"from": "20:00", "to": "08:30"}}});
+    // The build of 6:00 at eight, the run of 7:30 after it; the letter of
+    // 9:40 was not held, and still follows them.
+    assert_eq!(at("build", night.clone(), 1), ["Mon 08:00"]);
+    assert_eq!(at("daily", night.clone(), 1), ["Mon 09:15"]);
+    assert_eq!(at("letter", night.clone(), 1), ["Mon 09:40"]);
+    assert_eq!(at("evening", night.clone(), 1), ["Mon 17:00"]);
+    // An interval: every one of the night is one, at its end. Written at
+    // 1:00, 5:00, 9:00, 13:00, 17:00 and 21:00 in Paris.
+    assert_eq!(
+        at("sweep", night.clone(), 2),
+        [
+            "Mon 08:30",
+            "Mon 09:00",
+            "Mon 13:00",
+            "Mon 17:00",
+            "Tue 08:30",
+            "Tue 09:00",
+            "Tue 13:00",
+            "Tue 17:00"
+        ]
+    );
+    // One whose end is a moment of its own: that one, and not both.
+    let nine = json!({"triage": {"quiet": {"from": "20:00", "to": "09:00"}}});
+    assert_eq!(
+        at("sweep", nine.clone(), 1),
+        ["Mon 09:00", "Mon 13:00", "Mon 17:00"]
+    );
+    let own = from_monday(&p, "sweep", &Shifts::default(), 1);
+    assert_eq!(from_monday(&p, "sweep", &set(nine), 1)[0].run, own[2].run);
+    // In the zone the hours say, not the shift's: 20:00 to 8:00 in New York is
+    // 2:00 to 14:00 in Paris.
+    let away =
+        json!({"analyst": {"quiet": {"from": "20:00", "to": "08:00", "zone": "America/New_York"}}});
+    assert_eq!(at("build", away.clone(), 1), ["Mon 14:00"]);
+    assert_eq!(at("evening", away, 1), ["Mon 17:00"]);
+    // The run is the one written; asked from any moment, the same answer.
+    let own = set(night);
+    let w = p.file.workflow("daily").unwrap();
+    let hours = leash::shift::hours(&p.file, w, 0, &w.body.schedules[0], &own, "acme");
+    let all = from_monday(&p, "daily", &own, 10);
+    let plain = from_monday(&p, "daily", &Shifts::default(), 10);
+    assert_eq!(all.len(), 10);
+    let mut from = all[0].at - 1;
+    for (m, p) in all.iter().zip(&plain) {
+        assert_eq!((hours.next(from).as_ref(), &m.run), (Some(m), &p.run));
+        from = m.at;
+    }
+    // A share of the spread keeps out of the quiet hours too.
+    let spread = DESK.replace(
+        "schedule cron \"0 17 * * *\" in shift analyst as owner",
+        "schedule cron \"0 17 * * *\" in shift analyst as owner spread 3h",
+    );
+    let p = load("quiet-spread", &spread).unwrap();
+    let w = p.file.workflow("evening").unwrap();
+    let own = set(json!({"analyst": {"quiet": {"from": "17:20", "to": "08:00"}}}));
+    for t in 0..50 {
+        let id = format!("shop-{t}");
+        let m = leash::shift::hours(&p.file, w, 0, &w.body.schedules[0], &own, &id)
+            .next(all[0].at)
+            .unwrap();
+        let at = read(&[m], "Europe/Paris")[0].clone();
+        assert!(
+            at.as_str() >= "Mon 17:00" && at.as_str() < "Mon 17:20",
+            "{at}"
+        );
+    }
+    for (quiet, why) in [
+        (json!({"from": "22:00"}), "has a `to`"),
+        (
+            json!({"from": "22:00", "to": "22:00"}),
+            "ends when it starts",
+        ),
+        (
+            json!({"from": "22:00", "to": "07:00", "zone": "Paris"}),
+            "Europe/Paris",
+        ),
+    ] {
+        let e = Shifts::read(&json!({"shifts": {"analyst": {"quiet": quiet}}})).unwrap_err();
+        assert!(e.contains(why), "{e}");
+    }
+}
+
+#[test]
 fn what_does_not_hold_is_refused_by_name() {
     let wrong = |from: &str, to: &str| {
         load("wrong", &DESK.replace(from, to))
