@@ -1258,6 +1258,9 @@ fn arm_json(a: &crate::ast::RuleArm) -> Value {
     }
     if a.queued {
         v["queued"] = json!(true);
+        if a.as_asked {
+            v["as_asked"] = json!(true);
+        }
     }
     v
 }
@@ -1452,6 +1455,9 @@ pub fn command(
                     }
                     if a["queued"] == true {
                         line.push_str(", queued");
+                        if a["as_asked"] == true {
+                            line.push_str(" as asked");
+                        }
                     }
                     println!("{line}");
                 }

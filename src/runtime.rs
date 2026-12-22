@@ -21,7 +21,7 @@ mod hold;
 mod kept;
 mod learn;
 mod once;
-mod queued;
+pub mod queued;
 mod rubric;
 
 pub enum Stop {
@@ -897,6 +897,9 @@ pub struct Runtime<'a, 'h> {
     /// program): both on the run's first line, read back from it on replay.
     pub tenant: String,
     pub profile: Value,
+    /// What its tenant chose for the program's agents, for a run that begins
+    /// (`choice::kept`): said on its first line, and read from there.
+    pub chosen: Value,
     /// The moment the gates weigh the call in hand at, from the journal.
     call_at: Option<u64>,
     /// Whether the program has any policy of an agent's own: then each
@@ -1042,6 +1045,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             who: None,
             tenant: String::new(),
             profile: Value::Null,
+            chosen: Value::Null,
             call_at: None,
             scoped: crate::policy_scope::scoped(file),
             spawner: None,
@@ -1201,6 +1205,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
     }
 
+    /// The origin of a run this one begins to go on with its work: in the
+    /// day of the shift that began this one, where a tenant's shift did.
+    fn in_its_day(&self, mut origin: Value) -> Value {
+        let zone = self.journal.with(|j| {
+            j.events
+                .first()
+                .map(|e| e["data"]["origin"]["zone"].clone())
+        });
+        if let Some(z @ Value::String(_)) = zone {
+            origin["zone"] = z;
+        }
+        origin
+    }
+
     /// How this run begins the runs its `spawn` steps ask for.
     pub fn spawner(&mut self, s: Spawner<'a>) {
         self.spawner = Some(s);
@@ -1287,6 +1305,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             who: self.who.clone(),
             tenant: self.tenant.clone(),
             profile: self.profile.clone(),
+            chosen: self.chosen.clone(),
             call_at: None,
             scoped: self.scoped,
             spawner: self.spawner.clone(),
@@ -1494,10 +1513,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 if self.file.tenant.is_some() {
                     data["profile"] = self.profile.clone();
                 }
+                // The models its tenant chose, where the program lets it: the
+                // run keeps them, whatever is chosen while it waits.
+                if self.chosen.as_object().is_some_and(|c| !c.is_empty()) {
+                    data["agents"] = self.chosen.clone();
+                }
                 // The time zone of the run's day: said here, so the run reads
                 // the same `today` whatever the program says when it is
                 // played again. Unsaid is UTC.
-                if let Some(z) = crate::zone::of_run(self.file, &self.profile) {
+                // A run a tenant's own shift began has that shift's day.
+                let own = self.origin["zone"].as_str().map(str::to_string);
+                if let Some(z) = own.or_else(|| crate::zone::of_run(self.file, &self.profile)) {
                     data["zone"] = json!(z);
                 }
                 if let Some(who) = &self.who {
@@ -2775,6 +2801,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
         values: HashMap<String, Value>,
     ) -> Result<Arc<Bound>, String> {
         let mut agent = decl.clone();
+        // What the run's tenant chose for it, as the first line says it.
+        let chosen = self.journal.with(|j| {
+            j.events
+                .first()
+                .map(|e| e["data"]["agents"][&decl.name].clone())
+        });
+        if let Some(own) = chosen.filter(|c| c.is_object()) {
+            crate::choice::put(self.file, &mut agent, &own);
+        }
         // Read with its inputs alone (and the imported texts): an agent
         // sees nothing of the workflow that names it but what it is given.
         if let Some(parts) = &decl.system_parts {
@@ -3994,7 +4029,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         workflow: target.name.clone(),
                         inputs: Value::Object(inputs),
                         role: self.role.clone(),
-                        origin: json!({"run": self.run_id, "step": a, "spawn": true}),
+                        origin: self
+                            .in_its_day(json!({"run": self.run_id, "step": a, "spawn": true})),
                     };
                     let begun = match &self.spawner {
                         Some(begin) => begin(&req),
@@ -9646,6 +9682,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             if arm.queued {
                 data["queued"] = json!(true);
+                if arm.as_asked {
+                    data["as_asked"] = json!(true);
+                }
             }
         }
         data["key"] = json!(key);
@@ -9730,6 +9769,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         .map(|(t, a)| (t.to_string(), a.to_string())),
                     skip: d["skip"].as_str().map(String::from),
                     queued: false,
+                    as_asked: false,
                     rule: Some(rule.clone()),
                     line: 0,
                 };

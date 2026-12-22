@@ -16,6 +16,7 @@ pub mod builtin;
 pub mod catalogue;
 pub mod chain;
 pub mod check;
+pub mod choice;
 pub mod code;
 pub mod container;
 pub mod costs;
@@ -100,6 +101,7 @@ pub mod serve_ops;
 pub mod serve_tls;
 pub mod server_build;
 mod shared;
+pub mod shift;
 pub mod skills;
 pub mod snapshot;
 pub mod stackless;
@@ -213,6 +215,12 @@ pub fn verify(file: &mut ast::File) -> Vec<String> {
     }
     // A schedule that names no zone keeps the program's clock: its
     // `cron "0 9 * * *"` is nine where the program's day is.
+    // What begins at a shift's own moments is given them first.
+    let mut errs = shift::settle(file);
+    errs.extend(choice::check(file));
+    if !errs.is_empty() {
+        return errs;
+    }
     if let Some((z, _)) = file.zone.clone().filter(|(z, _)| zone::parse(z).is_ok()) {
         for w in &mut file.workflows {
             for s in &mut w.body.schedules {
@@ -1256,6 +1264,7 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
         merged.queues.extend(f.queues);
         merged.locks.extend(f.locks);
         merged.shared_notes.extend(f.shared_notes);
+        merged.shifts.extend(f.shifts);
         for (mine, theirs, what) in [
             (
                 merged.tenant.is_some(),
@@ -1491,6 +1500,7 @@ fn package_file(
     f.live_evals.clear();
     f.packages.clear();
     f.zone = None;
+    f.shifts.clear();
     f.sandbox = None;
     f.team = None;
     f.tenant = None;
@@ -2474,6 +2484,21 @@ impl<'a> Engine<'a> {
         // A run belongs to what it was started with. Resuming it under other
         // inputs or another role would play a different run on the same record.
         let recorded = journal.events.first().map(|e| e["data"].clone());
+        // What its tenant chose for the agents, kept beside its runs.
+        let chosen = match (
+            &recorded,
+            self.journal
+                .as_deref()
+                .and_then(|j| std::path::Path::new(j).parent()),
+        ) {
+            (None, Some(folder)) => choice::kept(&self.program.file, folder)
+                .unwrap_or_else(|m| {
+                    // The program's own models are always a right answer.
+                    eprintln!("leash: what the tenant chose for its agents cannot be read, the program's are used: {m}");
+                    Value::Null
+                }),
+            _ => Value::Null,
+        };
         let (wf, inputs, context, role) = match &recorded {
             Some(d) => {
                 let same =
@@ -2515,6 +2540,7 @@ impl<'a> Engine<'a> {
         rt.wanted = self.wanted;
         rt.tenant = tenant_id;
         rt.profile = profile;
+        rt.chosen = chosen;
         rt.frozen = self.frozen;
         if let Some(s) = self.spawner {
             rt.spawner(s);
@@ -2620,6 +2646,38 @@ pub fn answer_as(
         j.record_answer_as(id, answer, value, role, who)
     })();
     out
+}
+
+/// Approves a queued call with some of its inputs changed (`edits`: each
+/// input changed with its value, `null` to drop an optional one). The edits
+/// are held here to the tool's contract and to the policy, so whoever gave
+/// them is told what is wrong with them; the run holds the call to all of it
+/// again before it makes it. `program`: the run's, or a later version of it
+/// (its own is read from beside the journal).
+pub fn answer_edited(
+    program: &Program,
+    journal: &str,
+    id: &str,
+    answer: &str,
+    edits: &Value,
+    role: &str,
+    who: Option<&str>,
+) -> Result<(), String> {
+    let on = versions::on(program, journal)?;
+    let file = &on.as_ref().unwrap_or(program).file;
+    // The settings the rules were given, kept beside the runs.
+    let beside = std::path::Path::new(journal)
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."));
+    let stored = autonomy::stored(&board::FileBoard(beside.join("board.json")));
+    let _turn = journal::take_turn(journal)?;
+    let mut j = Journal::existing_for_writing(journal)?;
+    if j.events.is_empty() {
+        return Err(format!("{journal}: no run in this journal"));
+    }
+    runtime::queued::check_edits(file, &j, id, edits, role, &stored)?;
+    j.record_answer_edited(id, answer, None, Some(edits), role, who)
 }
 
 /// Where the word to stop a run is left: beside its journal.
@@ -2808,6 +2866,7 @@ pub fn status(journal: &str) -> Result<Value, String> {
     let mut cancelled = Value::Null;
     // What a run that ended took as it was handed in.
     let mut unchecked = Value::Null;
+    let mut times: std::collections::HashMap<String, (u64, Option<u64>)> = Default::default();
     for ev in &j.events {
         let p = ev["path"].as_str().unwrap_or("").to_string();
         match ev["kind"].as_str().unwrap_or("") {
@@ -2860,6 +2919,12 @@ pub fn status(journal: &str) -> Result<Value, String> {
         }
         if !state.contains_key(&addr) {
             order.push(addr.clone());
+        }
+        // When it began, and when it last ended: a step that goes on again
+        // (an answer came) has not ended.
+        if let Some(ts) = ev["ts"].as_u64() {
+            let t = times.entry(addr.clone()).or_insert((ts, None));
+            t.1 = matches!(s, "done" | "failed" | "cancelled").then_some(ts);
         }
         state.insert(addr, (s, p));
     }
@@ -2967,6 +3032,12 @@ pub fn status(journal: &str) -> Result<Value, String> {
                 _ => state[a].0,
             };
             let mut step = json!({"addr": a, "path": state[a].1, "state": rests(now)});
+            if let Some((began, ended)) = times.get(a) {
+                step["started_at"] = json!(began);
+                if let Some(ended) = ended {
+                    step["ended_at"] = json!(ended);
+                }
+            }
             if let (Some(f), "retrying" | "failed") = (failed_with.get(a), state[a].0) {
                 step["failure"] = f.clone();
             }
@@ -3096,8 +3167,19 @@ pub fn queued_of(journal: &str, events: &[Value]) -> Vec<Value> {
         if out.iter().any(|q| q["child"] == child) {
             continue;
         }
+        // What its approver changed before letting it through, by input.
+        let mut edited = Value::Null;
         let state = match Journal::existing(&dir.join(format!("{child}.jsonl")).to_string_lossy()) {
             Ok(cj) => {
+                edited = cj
+                    .events
+                    .iter()
+                    .find(|e| e["kind"] == "approval.edited" && e["data"]["ok"] == true)
+                    .map(|e| {
+                        json!({"by": e["data"]["by"], "who": e["data"]["who"],
+                        "changed": e["data"]["changed"], "args": e["data"]["args"]})
+                    })
+                    .unwrap_or(Value::Null);
                 let decided = cj
                     .events
                     .iter()
@@ -3113,10 +3195,12 @@ pub fn queued_of(journal: &str, events: &[Value]) -> Vec<Value> {
             }
             Err(_) => "unknown".to_string(),
         };
-        out.push(
-            json!({"child": child, "tool": d["tool"], "args": d["args"], "roles": d["roles"],
-            "task": d["task"], "collapsed": d["collapsed"] == true, "state": state}),
-        );
+        let mut q = json!({"child": child, "tool": d["tool"], "args": d["args"], "roles": d["roles"],
+            "task": d["task"], "collapsed": d["collapsed"] == true, "state": state});
+        if !edited.is_null() {
+            q["edited"] = edited;
+        }
+        out.push(q);
     }
     out
 }

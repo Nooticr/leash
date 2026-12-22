@@ -90,12 +90,16 @@ class Run:
         who: Optional[str] = None,
         resume: bool = True,
         timeout: Optional[float] = None,
+        edits: Optional[dict[str, Any]] = None,
     ) -> "Run":
         """Answers a question (`approve`, `reject`, `retry`, `provide`,
-        `abort`), then plays the run on from where it waited."""
+        `abort`), then plays the run on from where it waited. `edits`, with
+        `approve`: the inputs of a queued call to change before it is made."""
         args = [binary(), "answer", self.journal, ask_id, choice, "--as", role, "--program", self.program]
         if value is not None:
             args += ["--value", json.dumps(value)]
+        if edits is not None:
+            args += ["--edits", json.dumps(edits)]
         if who:
             args += ["--who", who]
         done = subprocess.run(args, capture_output=True, text=True, timeout=timeout)

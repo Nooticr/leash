@@ -189,7 +189,8 @@ recorded: owner answered `approve` to 1.2. Run again with the same journal to co
 
 The form is `leash answer <journal> <ask-id> <answer> --as <role>`. The
 answer is one of `approve`, `reject`, `retry`, `provide` and `abort`, as the
-question allows; `provide` takes the value with `--value JSON`. `--who
+question allows; `provide` takes the value with `--value JSON`, and an
+`approve` of a queued call the inputs to change in it with `--edits JSON`. `--who
 NAME` names the person, for a policy that keeps who asked apart from who
 approved ([Approvals and gates](ch09-02-approvals.md)). `--always` with
 `approve` also says "from now on, calls like this go alone", within what

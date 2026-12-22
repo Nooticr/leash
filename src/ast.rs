@@ -1632,6 +1632,8 @@ pub struct Duty {
     /// `queued`: the call is not awaited. It is handed to a run of its own
     /// that asks the person and makes the call on a yes; this run goes on.
     pub queued: bool,
+    /// `queued as asked`: whoever approves the call may not change its inputs.
+    pub as_asked: bool,
     pub line: usize,
 }
 
@@ -1793,6 +1795,8 @@ pub struct RuleArm {
     /// `queued`: the question is not awaited; a run of its own asks it and
     /// makes the call on a yes.
     pub queued: bool,
+    /// `queued as asked`: whoever approves the call may not change its inputs.
+    pub as_asked: bool,
     pub line: usize,
 }
 
@@ -1960,6 +1964,23 @@ pub struct Schedule {
     /// that is its own and never changes, so that a hundred thousand
     /// tenants do not all begin at nine o'clock sharp.
     pub spread: Option<String>,
+    /// `schedule shift pricing ...` or `... in shift pricing`: the shift it
+    /// belongs to, whose hours a tenant may set (`shift.rs`).
+    pub shift: Option<String>,
+    /// `schedule shift pricing`: it begins at the shift's own moments (`when`
+    /// holds them once the program is verified). False for one written with
+    /// moments of its own, which moves with its shift.
+    pub at_shift: bool,
+    pub line: usize,
+}
+
+/// `shift pricing cron "30 7 * * *"`: the hours a part of the program works,
+/// as the program writes them. A tenant may set others for itself.
+#[derive(Debug, Clone)]
+pub struct ShiftDecl {
+    pub name: String,
+    pub when: When,
+    pub zone: Option<String>,
     pub line: usize,
 }
 
@@ -1973,12 +1994,22 @@ pub enum When {
     At(String),
 }
 
-impl Schedule {
+impl When {
     pub fn src(&self) -> String {
-        let when = match &self.when {
+        match self {
             When::Cron(c) => format!("cron \"{c}\""),
             When::Every(d) => format!("every {d}"),
             When::At(t) => format!("at \"{t}\""),
+        }
+    }
+}
+
+impl Schedule {
+    pub fn src(&self) -> String {
+        let when = match (&self.shift, self.at_shift) {
+            (Some(name), true) => format!("shift {name}"),
+            (Some(name), false) => format!("{} in shift {name}", self.when.src()),
+            (None, _) => self.when.src(),
         };
         let zone = self
             .zone
@@ -3205,6 +3236,10 @@ pub struct AgentDecl {
     /// a Claude model's own share of the input price, and the whole input
     /// price for any other model.
     pub cached_price: Option<i64>,
+    /// `choices { model: ["claude-a", "claude-b"]  thinking: [low, high] }`:
+    /// what a tenant may choose for this agent in place of its own
+    /// (`choice.rs`), and the line it is written on.
+    pub choices: Option<(crate::choice::Offered, usize)>,
     /// How the model asks for a tool: `native` (the provider's own tool
     /// calls) or `json` (one JSON object in its answer, read by the engine),
     /// for small models and servers that have no tool calls of their own.
@@ -3636,7 +3671,9 @@ pub enum TestStep {
     Answer(String, String, Option<Expr>),
     /// `answer queued mail.send with approve`: the question of the run a
     /// queued call to that tool (its full or short name) was handed to.
-    AnswerQueued(String, String, usize),
+    /// `with approve edits (body: "...")`: let through with these inputs
+    /// changed.
+    AnswerQueued(String, String, Vec<(String, Expr)>, usize),
     /// `tenant acme`, or `tenant acme = Shop { name: "Acme" }`: the client
     /// business the run is for, with its profile from `tenants/acme.json` or
     /// as written here.
@@ -3868,6 +3905,8 @@ pub struct File {
     pub locks: Vec<LockDecl>,
     /// `notes care { ... }`: notes kept under a name, for every workflow.
     pub shared_notes: Vec<SharedNotes>,
+    /// `shift pricing cron "30 7 * * *"`: the hours a tenant may move.
+    pub shifts: Vec<ShiftDecl>,
     /// `tenant Shop { name: Text  refund_limit_cents: Int = 5000 }`: what the
     /// program must know of each client business it serves.
     pub tenant: Option<TenantDecl>,
@@ -4342,6 +4381,9 @@ impl AgentDecl {
         if !writes(self, "price") {
             self.price = base.price.clone();
             self.cached_price = base.cached_price;
+        }
+        if !writes(self, "choices") {
+            self.choices = base.choices.clone();
         }
         if !writes(self, "on") {
             self.on_fail = base.on_fail.clone();

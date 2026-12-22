@@ -240,6 +240,13 @@ fn status_as_json_says_what_each_step_did() {
     assert_eq!(s["state"], "waiting");
     assert!(s.get("graph").is_none(), "no program named, none here");
     let steps = s["steps"].as_array().unwrap();
+    // Each says when it began, and when it ended only once it has.
+    for x in steps {
+        let began = x["started_at"].as_u64().expect("when it began");
+        let over = matches!(x["state"].as_str(), Some("done" | "failed" | "cancelled"));
+        assert_eq!(x["ended_at"].as_u64().is_some(), over, "{x}");
+        assert!(x["ended_at"].as_u64().is_none_or(|e| e >= began), "{x}");
+    }
     let draft = steps.iter().find(|x| x["addr"] == "1.1").unwrap();
     assert_eq!(draft["state"], "done");
     assert_eq!(draft["attempts"], 2);

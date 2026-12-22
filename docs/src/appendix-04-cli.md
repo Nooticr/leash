@@ -77,8 +77,9 @@ leash: a workflow language for agents
                With no program, the one in this directory; with no workflow,
                `main`; with no role, the first that may run it.
   leash answer <RUN.jsonl> <ask-id> <approve|reject|retry|provide|abort>
-                --as ROLE [--who NAME] [--value JSON]
+                --as ROLE [--who NAME] [--value JSON] [--edits JSON]
                 [--always] [--when COND] [--program DIR]
+                                         `--edits`: a queued call approved with these inputs changed
                                          `approve --always`: yes, and from now on calls like it go
                                          alone (`reject --always`: never), as far as the rule lets
   leash cancel <program> <RUN.jsonl> --as ROLE [--reason TEXT] [--spawned yes]

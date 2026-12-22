@@ -748,6 +748,19 @@ fn a_person_reads_edits_and_clears_notes_and_items() {
     );
     assert_eq!(s, 200);
     assert!(d.items().iter().all(|i| i["id"] != "moon"));
+    // A key a path cannot hold, and a closed item: both go with the queue.
+    leash::keep_admin::add(f, &b, "fixes", &fix("a b/c"), Some("2099-01-01"), "").unwrap();
+    leash::keep_admin::add(f, &b, "fixes", &fix("sun"), None, "").unwrap();
+    leash::keep_admin::act(f, &b, "fixes", "sun", "close", true, "").unwrap();
+    let there = d.items().len();
+    assert!(there >= 2);
+    for (queue, code, dropped) in [("fixes", 200, there), ("fixes", 200, 0), ("nope", 400, 0)] {
+        let (s, body) =
+            leash::keep_admin::route(f, &b, None, "DELETE", &["carried", queue], "", &Value::Null);
+        assert_eq!(s, code, "{body}");
+        assert_eq!(body["dropped"].as_u64().unwrap_or(0) as usize, dropped);
+    }
+    assert!(d.items().is_empty());
     let (s, _) = leash::keep_admin::route(
         f,
         &b,

@@ -1003,6 +1003,7 @@ workflow on_nudge(n: Text) -> Text {
     let (code, v) = get(&format!("{base}/runs/{own}?as=owner"));
     assert_eq!(code, 200, "read by its own id while it goes: {v}");
     assert_eq!(v["workflow"], "on_nudge", "{v}");
+    assert_eq!(v["id"], json!(listed), "it says the name it is listed by");
     // A made-up id is still no run.
     let (code, _) = get(&format!("{base}/runs/1a00000000-1-1?as=owner"));
     assert_eq!(code, 404);

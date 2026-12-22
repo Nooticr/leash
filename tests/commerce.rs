@@ -1293,3 +1293,118 @@ fn a_mandate_goes_with_a_person_who_is_asked_and_shown_what_is_bought() {
         .join("\n");
     assert!(said(&bare).contains("it goes with a `mandate { ... }`"));
 }
+
+/// Its model asks for one purchase, of the checkout the shop had shown.
+struct Clerk;
+
+impl leash::host::Host for Clerk {
+    fn turn(&mut self, r: &leash::host::TurnRequest) -> Result<leash::host::Turn, String> {
+        let (name, args) = match r.turn {
+            0 => (
+                "complete_checkout",
+                json!({"id": "chk_1", "total": {"money": "49.90", "currency": "EUR"},
+                    "terms": {"id": "chk_1", "status": "ready_for_complete", "currency": "EUR",
+                        "line_items": [{"item": {"id": "grinder"}, "quantity": 1}],
+                        "totals": [{"type": "total", "amount": 4990}]},
+                    "checkout": {"payment": {"instruments": [
+                        {"id": "i1", "handler_id": "w", "type": "card", "credential": {"type": "AP2"}}]}}}),
+            ),
+            _ => ("submit", json!({"said": "asked for"})),
+        };
+        Ok(leash::host::Turn {
+            calls: vec![leash::host::ToolCall {
+                id: format!("c{}", r.turn),
+                name: name.into(),
+                args,
+            }],
+            ..Default::default()
+        })
+    }
+    fn tool_spec(&mut self, full: &str) -> leash::host::ToolSpec {
+        leash::host::open_spec(full)
+    }
+    fn tool(&mut self, full: &str, _: &Value) -> Result<Value, String> {
+        panic!("{full}: this run only asks")
+    }
+    fn judge(&mut self, _: &leash::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+        None
+    }
+    fn handler(&mut self, _: &leash::host::Call) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// A purchase an agent asks for and nobody waits on: the run it is handed to
+/// asks the person, takes no change to it, and signs for it.
+#[test]
+fn a_queued_purchase_is_signed_for_as_it_was_shown() {
+    buyers_key();
+    let (url, seen) = signing_shop(Signs::Fair);
+    let src = signed_purchase(&url, &format!("{ASKS} queued"));
+    let src = format!(
+        r#"{}
+agent clerk {{ provider: http  url: "http://agent.invalid" }}
+workflow main() -> Text {{
+  agent: clerk
+  access {{ run: [buyer]  decide: [buyer] }}
+  task buy -> said: Text {{ goal: "Buy the grinder."  tools: [complete_checkout]  ensure said.exists }}
+  return said
+}}
+"#,
+        &src[..src.find("workflow main()").unwrap()]
+    );
+    let p = parse(&src);
+    let dir = std::env::temp_dir().join(format!("leash-commerce-queued-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let at = |name: &str| dir.join(name).to_str().unwrap().to_string();
+    let begun = Arc::new(Mutex::new(vec![]));
+    let b = begun.clone();
+    let end = Engine::new(&p, Clerk)
+        .journal(&at("parent.jsonl"))
+        .on_spawn(move |r| {
+            b.lock().unwrap().push(r.clone());
+            Ok(())
+        })
+        .run(None, &json!({}), &json!({}), "buyer")
+        .unwrap()
+        .outcome;
+    assert!(matches!(&end, Outcome::Done(_)), "{end:?}");
+    let child = begun.lock().unwrap()[0].clone();
+    let journal = at("child.jsonl");
+    let play = || {
+        Engine::new(&p, LiveHost::new(&p.file))
+            .without_sleeping()
+            .journal(&journal)
+            .origin(child.origin.clone())
+            .run(
+                Some(&child.workflow),
+                &child.inputs,
+                &json!({}),
+                &child.role,
+            )
+            .unwrap()
+            .outcome
+    };
+    play();
+    let open = leash::pending(&journal).unwrap();
+    assert_eq!(open.len(), 1, "{open:?}");
+    assert!(open[0]["data"]["context"]["edits"].is_null());
+    let id = open[0]["data"]["id"].as_str().unwrap();
+    leash::answer_as(&journal, id, "approve", None, "buyer", Some("ada")).unwrap();
+    let end = play();
+    assert!(
+        matches!(&end, Outcome::Done(v) if v["decision"] == "made"),
+        "{end:?}"
+    );
+    let sent = completed(&seen);
+    assert_eq!(sent.len(), 1);
+    let (_, m) = opened(
+        sent[0]["checkout"]["ap2"]["checkout_mandate"]
+            .as_str()
+            .unwrap(),
+        buyers_key(),
+    );
+    assert_eq!(m["vct"], "mandate.checkout.1");
+    let _ = std::fs::remove_dir_all(&dir);
+}

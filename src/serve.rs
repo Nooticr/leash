@@ -73,6 +73,10 @@ struct Server {
     /// For each endpoint that has a `key`, by its path: the token its
     /// callers present, read from the variable it names as the server began.
     keys: std::collections::HashMap<String, String>,
+    /// The hours the tenant set for the program's shifts, and the moments it
+    /// skips. The clock holds it while it begins a run, so that a moment
+    /// answered as skipped has not begun and does not.
+    shifts: Mutex<TenantShifts>,
     /// How many runs each caller of an endpoint has begun lately.
     limiter: Mutex<endpoint::Limiter>,
     /// What the ids of runs begun from outside are made from: nobody can
@@ -103,6 +107,31 @@ struct Server {
     /// from durable consumers. None: members of one process hand signals over
     /// by a call.
     remote: Option<RemoteState>,
+}
+
+/// What a tenant set of its shifts, as this process knows it.
+struct TenantShifts {
+    set: crate::shift::Shifts,
+    /// Counted at each change: what the clock worked out from the ones before
+    /// is worked out again.
+    version: u64,
+    /// Why what the folder keeps could not be read: the schedules of a shift
+    /// then begin nothing, since the program's hours may not be the tenant's.
+    unread: Option<String>,
+}
+
+impl TenantShifts {
+    fn load(folder: &std::path::Path) -> TenantShifts {
+        let (set, unread) = match crate::shift::Shifts::load(folder) {
+            Ok(set) => (set, None),
+            Err(why) => (Default::default(), Some(why)),
+        };
+        TenantShifts {
+            set,
+            version: 0,
+            unread,
+        }
+    }
 }
 
 /// What a member that talks over a transport holds.
@@ -939,6 +968,7 @@ fn build_for(
         token,
         counter: AtomicU64::new(0),
         keys,
+        shifts: Mutex::new(TenantShifts::load(std::path::Path::new(runs))),
         limiter: Mutex::new(endpoint::Limiter::default()),
         secret,
         stream,
@@ -1256,12 +1286,21 @@ fn look_at_locks(server: &Arc<Server>) {
 
 /// What the clock remembers of one tenant between its ticks.
 struct ClockState {
-    /// When the clock first looked at this tenant: what was due before is
-    /// not made up for.
-    began: i64,
-    /// The last moment looked at, as written (before the tenant's spread),
-    /// by workflow and schedule.
-    last: std::collections::HashMap<(String, usize), i64>,
+    /// Until when the moments have been looked at.
+    looked: i64,
+    /// The next moment of each schedule, by workflow and schedule, with the
+    /// version of the tenant's shifts it was worked out from: a tick reads a
+    /// number for each, not a cron.
+    due: std::collections::HashMap<(String, usize), (u64, Option<crate::shift::Moment>)>,
+    /// The soonest of them, with that version: until then a tick of this
+    /// tenant is one comparison, however many schedules the program has.
+    soonest: Option<(u64, i64)>,
+    /// Until when the tenant's profile, which could not be read, is not asked
+    /// for again: its moments wait, they are not passed over.
+    asks_again: i64,
+    /// The first of the moments that wait for it: a process that takes over
+    /// meanwhile looks from there.
+    waits: Option<i64>,
     /// The run each schedule last began: whether it has ended is read from
     /// that one journal, not from every journal the schedule ever made.
     previous: std::collections::HashMap<(String, usize), String>,
@@ -1280,7 +1319,8 @@ struct ClockState {
 }
 
 impl ClockState {
-    fn new(server: &Arc<Server>, tag: &str, now: i64) -> ClockState {
+    /// `from`: the moments after it are looked at.
+    fn new(server: &Arc<Server>, tag: &str, from: i64) -> ClockState {
         let unserved = server
             .program
             .file
@@ -1299,9 +1339,15 @@ impl ClockState {
                 eprintln!("leash: {tag}its schedules do not run: {why}");
             }
         }
+        if let Some(why) = &lock(&server.shifts).unread {
+            eprintln!("leash: {tag}what it set of its shifts cannot be read, so the schedules of a shift do not run until it is set again: {why}");
+        }
         ClockState {
-            began: now,
-            last: Default::default(),
+            looked: from,
+            due: Default::default(),
+            soonest: None,
+            asks_again: 0,
+            waits: None,
             previous: Default::default(),
             unserved,
             when_said: Default::default(),
@@ -1321,10 +1367,40 @@ pub fn passed_over() -> u64 {
     PASSED_OVER.load(Ordering::Relaxed)
 }
 
+/// How long after a moment its run is still begun: a quarter of an hour
+/// (`LEASH_SCHEDULE_GRACE_SECS`). A server replaced by its next version, or a
+/// clock kept waiting by a slow profile, loses no run; one down for the night
+/// does not begin the night's.
+fn schedule_grace_ms() -> i64 {
+    std::env::var("LEASH_SCHEDULE_GRACE_SECS")
+        .ok()
+        .and_then(|v| v.parse::<i64>().ok())
+        .filter(|n| *n >= 0)
+        .unwrap_or(900)
+        * 1000
+}
+
+/// How long a profile that could not be read is left before it is asked for
+/// again.
+const PROFILE_AGAIN_MS: i64 = 30_000;
+
+/// Where the clock keeps until when it has looked, so that the next process
+/// goes on from there. One for each shard, which share a runs folder.
+fn clock_file(runs: &str) -> std::path::PathBuf {
+    let (i, n) = *lock(&SHARD);
+    let name = if n == 1 {
+        ".clock".to_string()
+    } else {
+        format!(".clock-{i}-of-{n}")
+    };
+    std::path::Path::new(runs).join(name)
+}
+
 /// One tick of one tenant's clock: every scheduled workflow begins at its
-/// moments, from the moment the clock first looked. What was due while the
-/// server was down is not made up for; a moment it has already begun (same
-/// id) is not begun twice. A schedule with a `spread` begins at the moment
+/// moments, from the moment the clock last looked, in this process or the one
+/// before. A moment missed by less than the grace is made up for, the last one
+/// of each schedule; a moment it has already begun (same id) is not begun
+/// twice. A schedule with a `spread` begins at the moment
 /// written plus this tenant's own share of it; one with a `when` begins
 /// only if it holds, read before anything else is made.
 fn clock_tick(
@@ -1362,27 +1438,66 @@ fn clock_tick(
     // The tenant's profile, read once in a tick and only if a schedule due
     // now asks for it.
     let mut profile: Option<Result<Value, String>> = None;
+    if now < st.asks_again {
+        return;
+    }
+    let grace = schedule_grace_ms();
+    // From the first moment that waited for the profile, where one did.
+    let looked = st.waits.take().map_or(st.looked, |t| st.looked.min(t - 1));
+    st.looked = now;
+    let (version, unread) = {
+        let t = lock(&clock.shifts);
+        (t.version, t.unread.is_some())
+    };
+    if matches!(st.soonest, Some((v, at)) if v == version && at > now) {
+        return;
+    }
     for w in &clock.program.file.workflows {
         for (i, s) in w.body.schedules.iter().enumerate() {
-            let key = (w.name.clone(), i);
-            let off = crate::schedule::offset_ms(s, &clock.tenant);
-            let from = *st.last.get(&key).unwrap_or(&(st.began - off));
-            let Some(at) = crate::schedule::next_after(s, from) else {
-                continue;
-            };
-            if at + off > now {
+            if unread && s.shift.is_some() {
                 continue;
             }
-            st.last.insert(key.clone(), at);
+            let key = (w.name.clone(), i);
+            let known = st.due.get(&key).filter(|(v, _)| *v == version);
+            if matches!(known, Some((_, m)) if m.as_ref().is_none_or(|m| m.at > now)) {
+                continue;
+            }
+            let known = known.and_then(|(_, m)| m.clone());
+            let hours = crate::shift::hours(
+                &clock.program.file,
+                w,
+                i,
+                s,
+                &lock(&clock.shifts).set,
+                &clock.tenant,
+            );
+            let first = known.or_else(|| hours.next(looked));
+            let Some(first) = first.filter(|m| m.at <= now) else {
+                st.due.insert(key, (version, hours.next(now.max(looked))));
+                continue;
+            };
+            st.due.insert(key.clone(), (version, hours.next(now)));
             // A moment long past (the machine slept, the process was
-            // stopped) is not made up for, one tick after another.
-            if now - (at + off) > 90_000 {
-                st.last.insert(key.clone(), now - off);
+            // stopped) is not made up for; of several missed, the last is.
+            if now - first.at > grace {
                 eprintln!(
                     "leash: schedule of `{}`: the moment of {} is past, it is not made up for",
                     w.name,
-                    crate::schedule::show(s, at)
+                    hours.show(first.at)
                 );
+            }
+            let missed = hours.following((first.at - 1).max(now - grace - 1), now + 1, 2_000);
+            let Some(moment) = missed.into_iter().next_back() else {
+                continue;
+            };
+            let moment = lock(&clock.shifts).set.run(moment);
+            let at = moment.at;
+            // The zone of a tenant's own shift is its day.
+            let day_in = hours.own_zone.then(|| hours.zone.name().to_string());
+            // Begun already: before the hours were changed the same day, or
+            // by the process before this one.
+            let journal = std::path::Path::new(&clock.runs).join(format!("{}.jsonl", moment.run));
+            if std::fs::metadata(&journal).is_ok_and(|m| m.len() > 0) {
                 continue;
             }
             // `when`: read before the run is made, so that a moment it
@@ -1415,12 +1530,20 @@ fn clock_tick(
                     Err(m) => {
                         if st.profile_said.as_ref() != Some(m) {
                             eprintln!(
-                                "leash: {}its profile cannot be read, so its schedules with a `when` are passed over until it can (said once): {m}",
+                                "leash: {}its profile cannot be read, so its schedules with a `when` wait up to a quarter of an hour for it, then are passed over (said once): {m}",
                                 st.tag
                             );
                             st.profile_said = Some(m.clone());
                         }
-                        PASSED_OVER.fetch_add(1, Ordering::Relaxed);
+                        // The application that serves it may be restarting:
+                        // asked again until the moment is too old to begin.
+                        if now - at + PROFILE_AGAIN_MS <= grace {
+                            st.due.insert(key, (version, Some(moment)));
+                            st.asks_again = now + PROFILE_AGAIN_MS;
+                            st.waits = Some(st.waits.map_or(at, |t| t.min(at)));
+                        } else {
+                            PASSED_OVER.fetch_add(1, Ordering::Relaxed);
+                        }
                         continue;
                     }
                     Ok(_) => {
@@ -1433,7 +1556,10 @@ fn clock_tick(
                     }
                 }
                 let held = p.clone().and_then(|p| {
-                    crate::schedule::holds(&clock.program.file, w, s, &p, Some(&board), now)
+                    let file = &clock.program.file;
+                    let zone = day_in.clone().or_else(|| crate::zone::of_run(file, &p));
+                    crate::schedule::Asked::new(file, w, s, &p, Some(&board), now)?
+                        .at(at, zone.as_deref())
                 });
                 match held {
                     Ok(true) => {
@@ -1449,7 +1575,7 @@ fn clock_tick(
                             eprintln!(
                                 "leash: schedule of `{}`: its `when` cannot be read, the moment of {} is passed over: {m}",
                                 w.name,
-                                crate::schedule::show(s, at)
+                                hours.show(at)
                             );
                             st.when_said.insert(key.clone(), m);
                         }
@@ -1457,7 +1583,7 @@ fn clock_tick(
                     }
                 }
             }
-            let id = crate::schedule::run_id(&w.name, i, at);
+            let id = moment.run;
             // Whether the last run has ended is read from its journal, not
             // from memory; a clock that has not begun one yet (the server
             // started again) looks for it among the schedule's journals once.
@@ -1472,12 +1598,15 @@ fn clock_tick(
                     eprintln!(
                         "leash: schedule of `{}` skipped at {}: its last run has not ended",
                         w.name,
-                        crate::schedule::show(s, at)
+                        hours.show(at)
                     );
                     continue;
                 }
             }
-            let origin = json!({"schedule": s.src(), "at": crate::schedule::show(s, at)});
+            let mut origin = json!({"schedule": s.src(), "at": hours.show(at)});
+            if let Some(z) = &day_in {
+                origin["zone"] = json!(z);
+            }
             // What the schedule gives the run, since nobody is there to.
             let inputs = match crate::runtime::plain_inputs(&clock.program.file, w, &s.inputs) {
                 Ok(inputs) => inputs,
@@ -1486,6 +1615,18 @@ fn clock_tick(
                     continue;
                 }
             };
+            // Held until the run has its journal: a moment is skipped or
+            // begun, never both.
+            let its = lock(&clock.shifts);
+            if its.set.skipped.contains_key(&id) {
+                eprintln!(
+                    "leash: {}schedule of `{}`: the moment of {} is skipped, as asked",
+                    st.tag,
+                    w.name,
+                    hours.show(at)
+                );
+                continue;
+            }
             // A profile a tool served for the `when` is the run's own: it is
             // not asked for a second time as the run begins.
             if let (Some(Ok(p)), Some(true)) = (
@@ -1505,6 +1646,234 @@ fn clock_tick(
                 }
             }
         }
+    }
+    st.soonest = Some((
+        version,
+        st.due
+            .values()
+            .filter_map(|(_, m)| m.as_ref().map(|m| m.at))
+            .min()
+            .unwrap_or(i64::MAX),
+    ));
+}
+
+/// How far ahead a moment is looked for, to be told or skipped.
+const AHEAD_MS: i64 = 93 * 86_400_000;
+
+/// What `GET /shifts` answers: the program's shifts, each with what the
+/// tenant set of it, and the names it set that the program does not declare
+/// (kept: the next version may).
+fn shifts_json(server: &Arc<Server>) -> Value {
+    let t = lock(&server.shifts);
+    let own = t.set.json();
+    let own = &own["shifts"];
+    let file = &server.program.file;
+    let list: Vec<Value> = file
+        .shifts
+        .iter()
+        .map(|d| {
+            json!({"name": d.name, "written": d.when.src(),
+                "zone": d.zone.clone().or(file.zone.as_ref().map(|(z, _)| z.clone())),
+                "own": own.get(&d.name)})
+        })
+        .collect();
+    let unknown: Vec<&String> = t
+        .set
+        .own
+        .keys()
+        .filter(|n| !file.shifts.iter().any(|d| &d.name == *n))
+        .collect();
+    let mut v = json!({"shifts": list, "unknown": unknown, "skipped": t.set.skipped});
+    if let Some(why) = &t.unread {
+        v["error"] = json!(why);
+    }
+    v
+}
+
+/// Whether the run of a moment has begun: a moment that has is not one to
+/// come, whatever the hours were changed to since.
+fn has_begun(server: &Server, run: &str) -> bool {
+    std::path::Path::new(&server.runs)
+        .join(format!("{run}.jsonl"))
+        .exists()
+}
+
+/// `GET /schedules`: when each schedule begins next for this tenant, as things
+/// stand now: its own hours, the moments it skips left out, and its `when`
+/// asked of each moment to come with the profile and the notes of now.
+/// `?from=&to=` (milliseconds) lists the moments of that window too.
+fn schedules(server: &Arc<Server>, query: &str) -> (u16, Value) {
+    let now = chrono::Utc::now().timestamp_millis();
+    let window = match (query_value(query, "from"), query_value(query, "to")) {
+        (None, None) => None,
+        (Some(from), Some(to)) => match (from.parse::<i64>(), to.parse::<i64>()) {
+            (Ok(from), Ok(to)) if from < to && to - from <= AHEAD_MS => Some((from.max(now), to)),
+            _ => {
+                return (
+                    400,
+                    json!({"error": "`from` and `to` are milliseconds since 1970, 93 days apart at most"}),
+                )
+            }
+        },
+        _ => return (400, json!({"error": "a window has a `from` and a `to`"})),
+    };
+    let file = &server.program.file;
+    let (set, unread) = {
+        let t = lock(&server.shifts);
+        (t.set.clone(), t.unread.clone())
+    };
+    let all = file.workflows.iter().flat_map(|w| &w.body.schedules);
+    // The profile, read once for the call, and only if a `when` may ask.
+    let profile = match &file.tenant {
+        Some(d) if all.clone().any(|s| s.cond.is_some()) => {
+            if d.tool.is_some() {
+                let mut h = crate::live::LiveHost::new(file);
+                crate::host::Host::act_for(
+                    &mut h,
+                    &server.tenant,
+                    Some(std::path::Path::new(&server.runs)),
+                );
+                crate::tenant::fetch(file, &server.tenant, &mut h)
+            } else {
+                crate::tenant::from_file(file, &server.tenant)
+            }
+        }
+        _ => Ok(Value::Null),
+    };
+    let board = crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
+    let mut list = vec![];
+    for w in &file.workflows {
+        for (i, s) in w.body.schedules.iter().enumerate() {
+            let hours = crate::shift::hours(file, w, i, s, &set, &server.tenant);
+            let stopped = unread.is_some() && s.shift.is_some();
+            let zone = if hours.own_zone {
+                Some(hours.zone.name().to_string())
+            } else {
+                profile
+                    .as_ref()
+                    .ok()
+                    .and_then(|p| crate::zone::of_run(file, p))
+            };
+            let mut asked = profile
+                .clone()
+                .and_then(|p| crate::schedule::Asked::new(file, w, s, &p, Some(&board), now));
+            let mut why = asked.as_ref().err().filter(|_| s.cond.is_some()).cloned();
+            let mut comes = |m: &crate::shift::Moment| {
+                if set.skipped.contains_key(&m.run) || has_begun(server, &m.run) {
+                    return false;
+                }
+                match asked.as_mut().map(|a| a.at(m.at, zone.as_deref())) {
+                    Ok(Ok(holds)) => holds,
+                    Ok(Err(m)) => {
+                        why = Some(m);
+                        true
+                    }
+                    // Said below: the moments are then those of its hours.
+                    Err(_) => true,
+                }
+            };
+            let mut next = None;
+            let mut moments = vec![];
+            if !stopped {
+                next = hours
+                    .following(now, i64::MAX, 1)
+                    .into_iter()
+                    .chain(hours.following(now, now + AHEAD_MS, 2_400))
+                    .map(|m| set.run(m))
+                    .find(&mut comes);
+                if let Some((from, to)) = window {
+                    moments = hours
+                        .following(from - 1, to, 2_400)
+                        .into_iter()
+                        .map(|m| set.run(m))
+                        .filter(&mut comes)
+                        .map(|m| json!({"at": m.at, "run": m.run}))
+                        .collect();
+                }
+            }
+            let mut v = json!({
+                "workflow": w.name, "schedule": s.src(), "as": s.role, "overlap": s.overlap,
+                "next": next.as_ref().map(|m| hours.show(m.at)), "next_ms": next.as_ref().map(|m| m.at),
+                "next_run": next.map(|m| m.run),
+                "offset_ms": crate::schedule::offset_ms(s, &server.tenant),
+                "when": (!s.cond_src.is_empty()).then(|| s.cond_src.clone()),
+            });
+            if let Some(name) = &s.shift {
+                v["shift"] = json!(name);
+                v["at_shift"] = json!(s.at_shift);
+                v["zone"] = json!(hours.zone.name());
+            }
+            if window.is_some() {
+                v["moments"] = json!(moments);
+            }
+            if let Some(why) = unread.clone().filter(|_| stopped).or(why) {
+                v["unread"] = json!(why);
+            }
+            list.push(v);
+        }
+    }
+    (200, json!({"schedules": list}))
+}
+
+/// `POST /schedules/skip` `{"run": "<next_run>"}`: that moment begins no run,
+/// wherever its hours are moved to; `"skip": false` takes it back. The same
+/// call again changes nothing.
+fn skip(server: &Arc<Server>, body: &Value) -> (u16, Value) {
+    let Some(run) = body["run"].as_str() else {
+        return (
+            400,
+            json!({"error": "the body is {\"run\": \"sched-...\"}: the `next_run` of a schedule"}),
+        );
+    };
+    let undo = body["skip"] == json!(false);
+    let now = chrono::Utc::now().timestamp_millis();
+    let file = &server.program.file;
+    // Held to the end: the clock begins no run meanwhile.
+    let mut t = lock(&server.shifts);
+    let already = t.set.skipped.contains_key(run);
+    if undo != already {
+        return (200, json!({"run": run, "skipped": !undo, "changed": false}));
+    }
+    let mut set = t.set.clone();
+    if undo {
+        set.skipped.remove(run);
+    } else {
+        let coming = file.workflows.iter().find_map(|w| {
+            w.body.schedules.iter().enumerate().find_map(|(i, s)| {
+                // The ids of a schedule begin with its workflow and place.
+                let prefix = crate::schedule::run_id(&w.name, i, 0);
+                let (prefix, _) = prefix.rsplit_once('-')?;
+                if !run.starts_with(&format!("{prefix}-")) {
+                    return None;
+                }
+                crate::shift::hours(file, w, i, s, &t.set, &server.tenant)
+                    .following(now, now + AHEAD_MS, 2_400)
+                    .into_iter()
+                    .map(|m| t.set.run(m))
+                    .find(|m| m.run == run)
+            })
+        });
+        if has_begun(server, run) {
+            return (
+                409,
+                json!({"error": format!("the run `{run}` has begun: it can be cancelled, not skipped")}),
+            );
+        }
+        let Some(m) = coming else {
+            return (
+                404,
+                json!({"error": format!("no schedule of this tenant has a moment to come for `{run}`")}),
+            );
+        };
+        set.skipped.insert(run.to_string(), m.at);
+    }
+    match set.keep(std::path::Path::new(&server.runs), now) {
+        Ok(()) => {
+            t.set = set;
+            t.version += 1;
+            (200, json!({"run": run, "skipped": !undo, "changed": true}))
+        }
+        Err(m) => (500, json!({"error": m})),
     }
 }
 
@@ -1619,6 +1988,16 @@ fn start_loops(root: &Arc<Server>, tag: &str) {
     });
     let clock = root.clone();
     let tag = tag.to_string();
+    // The tenants there before this process: their clocks go on from where
+    // the last one stopped. One made since begins from now: a client hired at
+    // 7:35 is not given the run of 7:30.
+    let before: HashSet<String> = crate::tenant::ids(std::path::Path::new(&root.runs))
+        .into_iter()
+        .collect();
+    let mark = clock_file(&root.runs);
+    let stopped: Option<i64> = std::fs::read_to_string(&mark)
+        .ok()
+        .and_then(|t| t.trim().parse().ok());
     std::thread::spawn(move || {
         let mut states: std::collections::HashMap<String, ClockState> = Default::default();
         let mut host: Option<crate::live::LiveHost> = None;
@@ -1628,7 +2007,9 @@ fn start_loops(root: &Arc<Server>, tag: &str) {
                 continue;
             }
             let all = looked_after(&clock);
-            states.retain(|id, _| all.iter().any(|s| &s.tenant == id));
+            let began = chrono::Utc::now().timestamp_millis();
+            let ids: HashSet<&str> = all.iter().map(|s| s.tenant.as_str()).collect();
+            states.retain(|id, _| ids.contains(id.as_str()));
             for server in &all {
                 let now = chrono::Utc::now().timestamp_millis();
                 let st = states.entry(server.tenant.clone()).or_insert_with(|| {
@@ -1637,9 +2018,22 @@ fn start_loops(root: &Arc<Server>, tag: &str) {
                     } else {
                         format!("{tag}[tenant {}] ", server.tenant)
                     };
-                    ClockState::new(server, &tag, now)
+                    let from = stopped
+                        .filter(|_| before.contains(&server.tenant))
+                        .map_or(now, |t| t.clamp(now - schedule_grace_ms(), now));
+                    ClockState::new(server, &tag, from)
                 });
                 clock_tick(server, st, &mut host, now);
+            }
+            // Written once every tenant has been looked at: a process stopped
+            // before that leaves the next one the same moments to look at.
+            let until = states
+                .values()
+                .filter_map(|st| st.waits.map(|t| t - 1))
+                .fold(began, i64::min);
+            let tmp = mark.with_extension("tmp");
+            if crate::private::write(&tmp, until.to_string()).is_ok() {
+                let _ = std::fs::rename(&tmp, &mark);
             }
         }
     });
@@ -2659,23 +3053,71 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
             }
         }
         ("GET", ["schedules"]) => {
-            let now = chrono::Utc::now().timestamp_millis();
-            let mut list = vec![];
-            for w in &server.program.file.workflows {
-                for s in &w.body.schedules {
-                    // This tenant's moments: the ones written, put off by its
-                    // share of the `spread`.
-                    let off = crate::schedule::offset_ms(s, &server.tenant);
-                    let next = crate::schedule::next_after(s, now - off).map(|t| t + off);
-                    list.push(json!({
-                        "workflow": w.name, "schedule": s.src(), "as": s.role, "overlap": s.overlap,
-                        "next": next.map(|t| crate::schedule::show(s, t)), "next_ms": next,
-                        "offset_ms": off,
-                        "when": (!s.cond_src.is_empty()).then(|| s.cond_src.clone()),
-                    }));
-                }
+            let (status, body) = schedules(server, &req.query);
+            respond(&stream, status, &body)
+        }
+        // One moment of a schedule that begins no run, or does after all.
+        ("POST", ["schedules", "skip"]) => {
+            let (status, body) = skip(server, &req.body);
+            respond(&stream, status, &body)
+        }
+        // What the tenant chose for the program's agents.
+        ("GET", ["agents"]) => respond(
+            &stream,
+            200,
+            &crate::choice::shown(file, std::path::Path::new(&server.runs)),
+        ),
+        ("PUT", ["agents"]) => {
+            let chosen = match crate::choice::read(&req.body) {
+                Ok(c) => c,
+                Err(m) => return respond(&stream, 400, &json!({"error": m})),
+            };
+            let folder = std::path::Path::new(&server.runs);
+            let same = crate::choice::given(folder).is_ok_and(|g| g == chosen);
+            // One at a time, as the shifts are: two at once would write the
+            // same file.
+            let its = lock(&server.shifts);
+            let kept = if same {
+                Ok(())
+            } else {
+                crate::choice::keep(folder, &chosen)
+            };
+            drop(its);
+            match kept {
+                Ok(()) => respond(&stream, 200, &crate::choice::shown(file, folder)),
+                Err(m) => respond(&stream, 500, &json!({"error": m})),
             }
-            respond(&stream, 200, &json!({"schedules": list}))
+        }
+        // The hours the tenant set for the program's shifts.
+        ("GET", ["shifts"]) => respond(&stream, 200, &shifts_json(server)),
+        ("PUT", ["shifts"]) => {
+            let own = match crate::shift::Shifts::read(&req.body) {
+                Ok(own) => own,
+                Err(m) => return respond(&stream, 400, &json!({"error": m})),
+            };
+            let kept = {
+                let mut t = lock(&server.shifts);
+                if t.set.own == own && t.unread.is_none() {
+                    Ok(())
+                } else {
+                    let mut set = t.set.clone();
+                    let now = chrono::Utc::now().timestamp_millis();
+                    if req.body["again"] == json!(true) {
+                        set.moved(own, file, &server.tenant, now, |run| has_begun(server, run));
+                    } else {
+                        set.own = own;
+                    }
+                    set.keep(std::path::Path::new(&server.runs), now).map(|_| {
+                        t.set = set;
+                        t.version += 1;
+                        t.unread = None;
+                    })
+                }
+            };
+            match kept {
+                Ok(()) => respond(&stream, 200, &shifts_json(server)),
+                Err(m) => respond(&stream, 500, &json!({"error": m})),
+            }
         }
         // The workflows that begin when work is ready in a queue: whether there
         // is some now, and whether runs that failed in a row hold it back.
@@ -2886,7 +3328,13 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
         ("GET", ["runs", id]) => match readable(server, id, &req) {
             Ok(path) => match crate::status(&path) {
                 Ok(mut s) => {
-                    s["id"] = json!(id);
+                    // The name it is listed by, whichever of its two it was asked
+                    // for by: an application told its own id back took the two for
+                    // two runs.
+                    let listed = std::path::Path::new(&path)
+                        .file_stem()
+                        .map(|n| n.to_string_lossy().to_string());
+                    s["id"] = json!(listed.as_deref().unwrap_or(id));
                     // On which version it is: the newest, or an earlier one
                     // it finishes on unless a person moves it.
                     s["newest"] = json!(s["plan"] == server.program.plan);
@@ -3001,11 +3449,15 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
             // a loop asks one question again, and an answer late for its asking must never
             // answer the next one.
             if let Some(n) = b["n"].as_u64() {
-                if let Some((code, body)) = asking_mismatch(&path, ask, n, answer, &b["value"]) {
+                if let Some((code, body)) =
+                    asking_mismatch(&path, ask, n, answer, &b["value"], &b["edits"])
+                {
                     return respond(&stream, code, &body);
                 }
             }
-            let done = if b["always"] == true {
+            let done = if b["always"] == true && !b["edits"].is_null() {
+                Err("`edits` changes this one call, and `always` speaks of calls like it: give one or the other".into())
+            } else if b["always"] == true {
                 let board =
                     crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
                 crate::autonomy::answer_always(
@@ -3018,6 +3470,17 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                     role,
                 )
                 .map(|_| ())
+            } else if !b["edits"].is_null() {
+                // The call let through with some of its inputs changed.
+                crate::answer_edited(
+                    &server.program,
+                    &path,
+                    ask,
+                    answer,
+                    &b["edits"],
+                    role,
+                    b["who"].as_str(),
+                )
             } else {
                 crate::answer_as(&path, ask, answer, value, role, b["who"].as_str())
             };
@@ -3030,10 +3493,10 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                 // it is recorded already, and that is what is said. Another
                 // answer to a question already answered is a conflict.
                 Err(m) => match answered_before(&path, ask) {
-                    Some((a, v)) if a == answer && v == b["value"] => {
+                    Some((a, v, e)) if a == answer && v == b["value"] && e == b["edits"] => {
                         respond(&stream, 200, &json!({"recorded": true, "again": true}))
                     }
-                    Some((a, _)) => respond(
+                    Some((a, ..)) => respond(
                         &stream,
                         409,
                         &json!({"error": format!("question `{ask}` was already answered `{a}`")}),
@@ -3138,6 +3601,7 @@ fn asking_mismatch(
     n: u64,
     answer: &str,
     value: &Value,
+    edits: &Value,
 ) -> Option<(u16, Value)> {
     let open = crate::pending(journal)
         .ok()?
@@ -3159,7 +3623,11 @@ fn asking_mismatch(
         .filter(|e| e["kind"] == "ask.answered" && e["data"]["id"] == ask)
         .nth(n as usize);
     Some(match given {
-        Some(e) if e["data"]["answer"] == answer && e["data"]["value"] == *value => {
+        Some(e)
+            if e["data"]["answer"] == answer
+                && e["data"]["value"] == *value
+                && e["data"]["edits"] == *edits =>
+        {
             (200, json!({"recorded": true, "again": true}))
         }
         Some(e) => (
@@ -3174,8 +3642,8 @@ fn asking_mismatch(
 }
 
 /// The last answer recorded to a question no longer open: what was answered,
-/// and its value.
-fn answered_before(journal: &str, ask: &str) -> Option<(String, Value)> {
+/// its value, and the inputs it changed.
+fn answered_before(journal: &str, ask: &str) -> Option<(String, Value, Value)> {
     if ask.is_empty() {
         return None;
     }
@@ -3192,6 +3660,7 @@ fn answered_before(journal: &str, ask: &str) -> Option<(String, Value)> {
             (
                 e["data"]["answer"].as_str().unwrap_or("").to_string(),
                 e["data"]["value"].clone(),
+                e["data"]["edits"].clone(),
             )
         })
 }
@@ -4917,7 +5386,8 @@ fn exposed(
                         b["ask"].as_str().unwrap_or(""),
                         b["answer"].as_str().unwrap_or(""),
                     );
-                    if let Some((code, body)) = asking_mismatch(&path, ask, n, answer, &b["value"])
+                    if let Some((code, body)) =
+                        asking_mismatch(&path, ask, n, answer, &b["value"], &b["edits"])
                     {
                         return respond_with(stream, code, &body, &headers);
                     }
@@ -4928,13 +5398,17 @@ fn exposed(
                         let ask = b["ask"].as_str().unwrap_or("");
                         let answer = b["answer"].as_str().unwrap_or("");
                         match answered_before(&path, ask) {
-                            Some((a, v)) if a == answer && v == b["value"] => respond_with(
-                                stream,
-                                200,
-                                &json!({"recorded": true, "again": true}),
-                                &headers,
-                            ),
-                            Some((a, _)) => respond_with(
+                            Some((a, v, e))
+                                if a == answer && v == b["value"] && e == b["edits"] =>
+                            {
+                                respond_with(
+                                    stream,
+                                    200,
+                                    &json!({"recorded": true, "again": true}),
+                                    &headers,
+                                )
+                            }
+                            Some((a, ..)) => respond_with(
                                 stream,
                                 409,
                                 &json!({"error": format!("question `{ask}` was already answered `{a}`")}),
@@ -4997,7 +5471,19 @@ fn answer_exposed(
         return Err("an answer is {\"ask\": ..., \"answer\": ..., \"value\": ...}".into());
     };
     let value = (!b["value"].is_null()).then(|| b["value"].clone());
-    crate::answer(path, ask, answer, value, &e.role)?;
+    if b["edits"].is_null() {
+        crate::answer(path, ask, answer, value, &e.role)?;
+    } else {
+        crate::answer_edited(
+            &server.program,
+            path,
+            ask,
+            answer,
+            &b["edits"],
+            &e.role,
+            None,
+        )?;
+    }
     spawn_run(server, id.to_string(), None);
     Ok(())
 }
@@ -5083,7 +5569,7 @@ fn caller_events(
 ///   -> {"type": "auth", "token": "..."}           where the endpoint has a key
 ///   -> {"type": "start", "inputs": {...}, "key"?}  <- {"type": "started", "run"}
 ///   -> {"type": "watch", "run", "after"?}
-///   -> {"type": "answer", "run", "ask", "answer", "value"?}
+///   -> {"type": "answer", "run", "ask", "answer", "value"?, "edits"?}
 ///   -> {"type": "cancel", "run", "reason"?}        <- {"type": "cancelling", "run"}
 ///   -> {"type": "ping"}                            <- {"type": "pong"}
 ///   <- {"type": "said" | "step" | "ask" | "waiting" | "answered" | "done"
@@ -5252,7 +5738,7 @@ fn socket(
                                 m["ask"].as_str().unwrap_or(""),
                                 m["answer"].as_str().unwrap_or(""),
                             );
-                            asking_mismatch(&path, ask, n, answer, &m["value"])
+                            asking_mismatch(&path, ask, n, answer, &m["value"], &m["edits"])
                         }) {
                             // The same answer again to its asking: already recorded.
                             Some((200, _)) => Ok(()),

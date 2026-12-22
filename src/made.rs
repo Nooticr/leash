@@ -211,6 +211,7 @@ fn besides(f: &File) -> Vec<&'static str> {
         "a `tenant` or a `quota`",
     );
     say(f.zone.is_some(), "a `zone`");
+    say(!f.shifts.is_empty(), "a `shift`");
     say(f.team.is_some(), "a `team`");
     say(
         !f.memories.is_empty() || !f.knowledge.is_empty() || !f.sessions.is_empty(),

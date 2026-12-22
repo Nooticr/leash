@@ -215,6 +215,59 @@ async fn a_run_is_stopped_and_its_feed_ends_with_it() {
     assert!(e.is_conflict(), "{e}");
 }
 
+/// A queued call is approved with an input changed: the call is made with it,
+/// once. Edits the tool does not take are refused in the server's words, and
+/// other edits to a question already answered are a conflict.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_queued_call_is_approved_with_edits() {
+    let s = Served::start(None);
+    let leash = s.client().as_role("owner");
+    let to = "ann@edits.example";
+    let id = leash.start_run("mails", json!({"to": to})).await.unwrap();
+    let st = leash.wait_until_ended(&id, WAIT).await.unwrap();
+    assert_eq!(st.state, RunState::Done, "{st:?}\n{}", s.log());
+    let whole = leash
+        .get_json(&format!("/runs/{id}?as=owner"))
+        .await
+        .unwrap();
+    let child = whole["queued"][0]["child"].as_str().unwrap().to_string();
+    let st = leash
+        .wait_until_done_or_waiting(&child, WAIT)
+        .await
+        .unwrap();
+    let q = &st.pending[0];
+    assert_eq!(q.context["edits"], json!(true));
+    let yes = |edits| Answer::approve(&q.id).who("ana").edits(edits);
+    let e = leash
+        .answer_with(&child, yes(json!({"cc": "x"})))
+        .await
+        .unwrap_err();
+    assert_eq!(e.status(), Some(400), "{e}");
+    assert!(e.server_message().unwrap().contains("takes no `cc`"), "{e}");
+    for _ in 0..2 {
+        // Sent again, as after a lost response: the same answer.
+        leash
+            .answer_with(&child, yes(json!({"body": "Tomorrow"})))
+            .await
+            .unwrap();
+    }
+    let st = leash.wait_until_ended(&child, WAIT).await.unwrap();
+    assert_eq!(st.state, RunState::Done, "{st:?}");
+    let e = leash
+        .answer_with(&child, yes(json!({"body": "Never"})))
+        .await
+        .unwrap_err();
+    assert!(e.is_conflict(), "{e}");
+    let sent: Vec<_> = common::MAILED
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|m| m["to"] == to)
+        .cloned()
+        .collect();
+    assert_eq!(sent, [json!({"to": to, "body": "Tomorrow"})]);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_server_says_what_it_refuses_and_why() {
     let s = Served::start(None);

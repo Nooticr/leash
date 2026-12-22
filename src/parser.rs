@@ -1423,6 +1423,7 @@ impl<'s> Parser<'s> {
                     timeout: None,
                     skip: None,
                     queued: false,
+                    as_asked: false,
                     line: l,
                 };
                 // `, else admin after 4h, timeout 20h skip "why"`: as on an
@@ -1471,6 +1472,7 @@ impl<'s> Parser<'s> {
                         // its own asks it and makes the call on a yes.
                         self.bump();
                         arm.queued = true;
+                        arm.as_asked = self.as_asked(l)?;
                     } else {
                         let _ = comma;
                         break;
@@ -1616,6 +1618,13 @@ impl<'s> Parser<'s> {
                     ));
                 }
                 f.zone = Some((z, line));
+            } else if self.is_kw("shift")
+                && matches!(self.peek_n(1), Tok::Ident(_))
+                && matches!(self.peek_n(2), Tok::Ident(k) if k == "cron" || k == "every")
+            {
+                // `shift pricing cron "30 7 * * *"`: hours a tenant may set.
+                let s = self.shift_decl()?;
+                f.shifts.push(s);
             } else if (self.is_kw("tenant")
                 && matches!(self.peek_n(1), Tok::Ident(_))
                 && matches!(self.peek_n(2), Tok::Sym("{")))
@@ -2485,6 +2494,14 @@ impl<'s> Parser<'s> {
                 a.cached_price = cached;
                 continue;
             }
+            if key == "choices" && self.is_sym("{") {
+                if a.choices.is_some() {
+                    return Err(format!("line {line}: agent `{}` has two `choices`", a.name));
+                }
+                a.choices = Some((self.agent_choices()?, line));
+                self.eat_sym(",");
+                continue;
+            }
             // `on fail { retry 2  notify owner "..."  abort }`: what happens
             // when a task this agent performs is out of attempts.
             if key == "on" && self.is_kw("fail") {
@@ -2762,14 +2779,14 @@ impl<'s> Parser<'s> {
                 },
                 _ => {
                     return Err(format!(
-                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `system`, `thinking`, `tool_calls`, `tools`, `skills`, `context`, `max_tokens`, `max_turns`, `temperature`, `top_p`, `stop`, `seed`, `timeout`, `price`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `{key}`{}",
+                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `system`, `thinking`, `tool_calls`, `tools`, `skills`, `context`, `max_tokens`, `max_turns`, `temperature`, `top_p`, `stop`, `seed`, `timeout`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `{key}`{}",
                         self.line(),
                         crate::check::near(
                             &key,
                             [
                                 "provider", "model", "does", "serve", "url", "key", "system",
                                 "thinking", "tool_calls", "tools", "skills", "context", "max_tokens", "max_turns", "timeout",
-                                "price", "voice", "size", "language", "takes", "hears", "max_file", "max_turn_files", "temperature", "top_p", "stop", "seed", "rules", "quarantined", "spotlight"
+                                "price", "choices", "voice", "size", "language", "takes", "hears", "max_file", "max_turn_files", "temperature", "top_p", "stop", "seed", "rules", "quarantined", "spotlight"
                             ]
                             .into_iter()
                         )
@@ -3054,6 +3071,37 @@ impl<'s> Parser<'s> {
     /// `price { input: "4.00" output: "20.00" currency: USD }`, per million
     /// tokens; `cached: "0.40"` for an input token read back from the
     /// provider's cache.
+    /// `{ model: ["claude-a", "claude-b"]  thinking: [low, high] }`: what a
+    /// tenant may choose for an agent.
+    fn agent_choices(&mut self) -> PResult<crate::choice::Offered> {
+        let line = self.line();
+        self.expect_sym("{")?;
+        let mut o = crate::choice::Offered::default();
+        while !self.is_sym("}") {
+            let key = self.ident()?;
+            self.expect_sym(":")?;
+            match key.as_str() {
+                "model" => {
+                    self.expect_sym("[")?;
+                    while !self.is_sym("]") {
+                        o.models.push(self.string()?);
+                        self.eat_sym(",");
+                    }
+                    self.expect_sym("]")?;
+                }
+                "thinking" => o.thinking = self.ident_list()?,
+                _ => {
+                    return Err(format!(
+                        "line {line}: `choices` takes `model` and `thinking`, not `{key}`"
+                    ))
+                }
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        Ok(o)
+    }
+
     fn price(&mut self) -> PResult<(i64, i64, String, Option<i64>)> {
         let line = self.line();
         self.expect_sym("{")?;
@@ -4270,7 +4318,19 @@ impl<'s> Parser<'s> {
                             "line {l}: a queued call is answered `approve` or `reject`"
                         ));
                     }
-                    t.steps.push(TestStep::AnswerQueued(tool, choice, l));
+                    // `with approve edits (body: "...")`: let through with
+                    // these inputs changed.
+                    let edits = if self.eat_kw("edits") {
+                        if choice != "approve" {
+                            return Err(format!(
+                                "line {l}: `edits` goes with `approve`: a call refused is not made, so there is nothing to change in it"
+                            ));
+                        }
+                        self.named_args()?
+                    } else {
+                        vec![]
+                    };
+                    t.steps.push(TestStep::AnswerQueued(tool, choice, edits, l));
                     continue;
                 }
                 self.expect_kw("with")?;
@@ -6557,6 +6617,8 @@ impl<'s> Parser<'s> {
                 cond: None,
                 cond_src: String::new(),
                 spread: None,
+                shift: None,
+                at_shift: false,
                 line,
             }],
             steps: vec![watch, Step::Return(Expr::Var("sent".into()), line)],
@@ -6581,12 +6643,53 @@ impl<'s> Parser<'s> {
         })
     }
 
+    /// `shift pricing cron "30 7 * * *" zone "Europe/Paris"`, `shift sweep
+    /// every 4h`: the hours a part of the program works, which a tenant may
+    /// set for itself.
+    fn shift_decl(&mut self) -> PResult<ShiftDecl> {
+        let line = self.line();
+        self.bump();
+        let name = self.ident()?;
+        let when = match (self.ident()?.as_str(), self.peek().clone()) {
+            ("cron", Tok::Str(_)) => When::Cron(self.string()?),
+            ("every", Tok::Dur(d)) => {
+                self.bump();
+                When::Every(d)
+            }
+            _ => {
+                return Err(format!(
+                    "line {line}: a shift says its hours: `shift {name} cron \"30 7 * * *\"`, or `shift {name} every 4h`"
+                ))
+            }
+        };
+        let zone = if self.is_kw("zone") && matches!(self.peek_n(1), Tok::Str(_)) {
+            self.bump();
+            Some(self.string()?)
+        } else {
+            None
+        };
+        Ok(ShiftDecl {
+            name,
+            when,
+            zone,
+            line,
+        })
+    }
+
     fn schedule(&mut self) -> PResult<Schedule> {
         let line = self.line();
         self.bump();
+        let (mut shift, mut at_shift) = (None, false);
         let when = match self.ident()?.as_str() {
             "cron" => When::Cron(self.string()?),
             "at" => When::At(self.string()?),
+            "shift" => {
+                // The shift's own moments, written with it: put here once
+                // every file is read (`shift::settle`).
+                shift = Some(self.ident()?);
+                at_shift = true;
+                When::Cron(String::new())
+            }
             _ => match self.bump() {
                 Tok::Dur(d) => When::Every(d),
                 _ => {
@@ -6618,6 +6721,15 @@ impl<'s> Parser<'s> {
             } else if self.is_kw("as") && role.is_none() {
                 self.bump();
                 role = Some(self.ident()?);
+            } else if self.is_kw("in")
+                && matches!(self.peek_n(1), Tok::Ident(k) if k == "shift")
+                && matches!(self.peek_n(2), Tok::Ident(_))
+                && shift.is_none()
+            {
+                // `in shift pricing`: it moves with the shift.
+                self.bump();
+                self.bump();
+                shift = Some(self.ident()?);
             } else if self.is_kw("overlap")
                 && matches!(self.peek_n(1), Tok::Ident(k) if k == "allow")
             {
@@ -6651,6 +6763,8 @@ impl<'s> Parser<'s> {
             cond,
             cond_src,
             spread,
+            shift,
+            at_shift,
             line,
         })
     }
@@ -6785,7 +6899,7 @@ impl<'s> Parser<'s> {
                 self.bump();
                 b.budget = Some(self.budget()?);
             } else if self.is_kw("schedule")
-                && matches!(self.peek_n(1), Tok::Ident(k) if matches!(k.as_str(), "cron" | "every" | "at"))
+                && matches!(self.peek_n(1), Tok::Ident(k) if matches!(k.as_str(), "cron" | "every" | "at" | "shift"))
             {
                 b.schedules.push(self.schedule()?);
             } else if self.is_kw("notes") && matches!(self.peek_n(1), Tok::Sym("{")) {
@@ -7238,7 +7352,7 @@ impl<'s> Parser<'s> {
             role = Some(self.ident()?);
         }
         let (mut not_starter, mut quorum, mut limit) = (false, None, None);
-        let (mut backup, mut skip, mut queued) = (None, None, false);
+        let (mut backup, mut skip, mut queued, mut as_asked) = (None, None, false, false);
         loop {
             let comma = self.eat_sym(",");
             if self.is_kw("else") && backup.is_none() {
@@ -7312,6 +7426,7 @@ impl<'s> Parser<'s> {
                 // the person; this run goes on.
                 self.bump();
                 queued = true;
+                as_asked = self.as_asked(line)?;
             } else {
                 let _ = comma;
                 break;
@@ -7340,10 +7455,25 @@ impl<'s> Parser<'s> {
                 backup,
                 skip,
                 queued,
+                as_asked,
                 line,
             })));
         }
         Ok(out)
+    }
+
+    /// `as asked`, right after `queued`: the call is approved with the inputs
+    /// it was asked with, or not at all.
+    fn as_asked(&mut self, line: usize) -> PResult<bool> {
+        if !self.eat_kw("as") {
+            return Ok(false);
+        }
+        if !self.eat_kw("asked") {
+            return Err(format!(
+                "line {line}: `queued as asked` says that whoever approves the call may not change its inputs: `as` is followed by `asked`"
+            ));
+        }
+        Ok(true)
     }
 
     /// The kinds of data a line of the data policy names: `emails, cards`,

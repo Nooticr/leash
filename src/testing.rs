@@ -1386,7 +1386,7 @@ pub fn run_test_debugged<'f>(
                     }
                     given.push(id);
                 }
-                TestStep::AnswerQueued(tool, choice, _) => {
+                TestStep::AnswerQueued(tool, choice, edits, _) => {
                     let mut hit = None;
                     for (n, child) in children.iter().enumerate() {
                         for ask in child.1.pending() {
@@ -1403,7 +1403,23 @@ pub fn run_test_debugged<'f>(
                     let Some((n, id, role)) = hit else { continue };
                     used[i] = true;
                     moved = true;
-                    if let Err(m) = children[n].1.record_answer(&id, choice, None, &role) {
+                    let done = match edits.is_empty() {
+                        true => children[n].1.record_answer(&id, choice, None, &role),
+                        false => edits
+                            .iter()
+                            .map(|(k, e)| eval_in(file, e, &Value::Null).map(|v| (k.clone(), v)))
+                            .collect::<Result<serde_json::Map<String, Value>, String>>()
+                            .map(Value::Object)
+                            .and_then(|given| {
+                                let stored = crate::autonomy::stored(&*board);
+                                let j = &mut children[n].1;
+                                crate::runtime::queued::check_edits(
+                                    file, j, &id, &given, &role, &stored,
+                                )?;
+                                j.record_answer_edited(&id, choice, None, Some(&given), &role, None)
+                            }),
+                    };
+                    if let Err(m) = done {
                         fail(&mut report, format!("answer queued `{tool}`: {m}"));
                     }
                     given.push(id);
@@ -1603,7 +1619,7 @@ pub fn run_test_debugged<'f>(
                 .failures
                 .push(format!("`answer {name} with {choice}` was never asked for"));
         }
-        if let (TestStep::AnswerQueued(tool, choice, _), false) = (s, used[i]) {
+        if let (TestStep::AnswerQueued(tool, choice, ..), false) = (s, used[i]) {
             report.failures.push(format!(
                 "`answer queued {tool} with {choice}` was never asked for: no queued call to it waited"
             ));

@@ -61,8 +61,13 @@ fn scratch(name: &str) -> PathBuf {
     d
 }
 
+/// The mails the stand-in service was given, whoever asked: a test finds its
+/// own by whom it wrote to.
+pub static MAILED: std::sync::Mutex<Vec<serde_json::Value>> = std::sync::Mutex::new(Vec::new());
+
 /// A stand-in for a model behind an `http` agent: every turn is answered by
-/// handing in `draft`, a greeting for the run's `name`.
+/// handing in `draft`, a greeting for the run's `name`; one that is to write
+/// to somebody calls `send` first. `/send` is the mail service it calls.
 pub fn fake_model() -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!(
@@ -82,11 +87,13 @@ pub fn fake_model() -> String {
 fn answer_turn(stream: TcpStream) -> std::io::Result<()> {
     let mut reader = BufReader::new(&stream);
     let mut length = 0usize;
+    let mut mail = false;
     loop {
         let mut line = String::new();
         if reader.read_line(&mut line)? == 0 {
             return Ok(());
         }
+        mail |= line.starts_with("POST /send ");
         if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
             length = v.trim().parse().unwrap_or(0);
         }
@@ -98,10 +105,21 @@ fn answer_turn(stream: TcpStream) -> std::io::Result<()> {
     reader.read_exact(&mut body)?;
     let turn: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
     let name = turn["inputs"]["name"].as_str().unwrap_or("you");
-    let reply = serde_json::json!({
-        "text": "",
-        "calls": [{"name": "submit", "args": {"draft": format!("Hello {name}")}}],
-    })
+    let first = turn["messages"].as_array().map_or(true, |m| m.len() < 2);
+    let reply = match turn["inputs"]["to"].as_str() {
+        _ if mail => {
+            MAILED.lock().unwrap().push(turn);
+            serde_json::json!("sent")
+        }
+        Some(to) if first => serde_json::json!({
+            "text": "",
+            "calls": [{"name": "send", "args": {"to": to, "body": "Soon"}}],
+        }),
+        _ => serde_json::json!({
+            "text": "",
+            "calls": [{"name": "submit", "args": {"draft": format!("Hello {name}")}}],
+        }),
+    }
     .to_string();
     let mut out = &stream;
     write!(
@@ -114,12 +132,31 @@ fn answer_turn(stream: TcpStream) -> std::io::Result<()> {
 /// The program the tests serve: a task, an approval, a signal that begins a
 /// run, a run that waits for one.
 pub fn program(model_url: &str) -> String {
+    let service = model_url.trim_end_matches("/turn");
     format!(
         r#"use roles {{ owner, viewer }}
 
 signal ping: Text
 
 agent writer {{ provider: http  url: "{model_url}" }}
+
+api mail {{
+  url: "{service}"
+  tool send(to: Text, body: Text) -> Text post "/send" "Send an email."
+}}
+
+policy {{ approve tool_call mail.send by owner queued }}
+
+workflow mails(to: Text) -> Text {{
+  access {{ run: [owner]  watch: [owner]  decide: [owner] }}
+  agent: writer
+  task ask -> draft: Text {{
+    goal:  "Write to {{to}}, then say so."
+    tools: [send]
+    ensure draft.len > 0
+  }}
+  return draft
+}}
 
 workflow reply(name: Text) -> Text {{
   access {{ run: [owner]  watch: [owner]  decide: [owner] }}

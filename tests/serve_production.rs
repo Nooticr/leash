@@ -257,7 +257,8 @@ fn raw(port: u16, bytes: &[u8]) -> String {
 /// `content-length` says, or to the end if it says none.
 fn one_answer(c: &mut TcpStream) -> Vec<u8> {
     let mut out = vec![];
-    let mut buf = [0u8; 4096];
+    // Never past the answer: the next one of the connection may be in the same packet.
+    let mut buf = [0u8; 1];
     loop {
         if let Some(end) = out.windows(4).position(|w| w == b"\r\n\r\n") {
             let head = String::from_utf8_lossy(&out[..end]).to_ascii_lowercase();
@@ -1445,4 +1446,152 @@ fn a_question_in_words_says_what_it_takes() {
     assert_eq!(code, 200, "{body}");
     let failed = until_state(&s, &id, "failed");
     assert!(failed.to_string().contains("declined by owner"), "{failed}");
+}
+
+/// A service and an agent in one, on a port of its own: `/agent` asks for one mail and then
+/// hands in, `/send` keeps what it is given.
+fn mail_and_agent() -> (u16, std::sync::Arc<std::sync::Mutex<Vec<Value>>>) {
+    let sent: std::sync::Arc<std::sync::Mutex<Vec<Value>>> = Default::default();
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    let kept = sent.clone();
+    std::thread::spawn(move || {
+        let mut turns = 0;
+        for c in l.incoming() {
+            let Ok(mut c) = c else { continue };
+            let mut got = vec![];
+            let mut buf = [0u8; 4096];
+            let (path, body) = loop {
+                let n = c.read(&mut buf).unwrap_or(0);
+                got.extend_from_slice(&buf[..n]);
+                let text = String::from_utf8_lossy(&got).to_string();
+                if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                    let len = head
+                        .lines()
+                        .filter_map(|l| l.split_once(':'))
+                        .find(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+                        .and_then(|(_, v)| v.trim().parse::<usize>().ok())
+                        .unwrap_or(0);
+                    if body.len() >= len {
+                        let path = head.split(' ').nth(1).unwrap_or("").to_string();
+                        break (path, body.to_string());
+                    }
+                }
+                if n == 0 {
+                    break (String::new(), String::new());
+                }
+            };
+            let answer = if path == "/agent" {
+                turns += 1;
+                match turns {
+                    1 => json!({"text": "", "calls": [{"name": "send",
+                        "args": {"to": "ann@example.com", "body": "Soon"}}]}),
+                    _ => {
+                        json!({"text": "", "calls": [{"name": "submit", "args": {"said": "done"}}]})
+                    }
+                }
+            } else {
+                kept.lock()
+                    .unwrap()
+                    .push(serde_json::from_str(&body).unwrap_or(Value::Null));
+                json!("sent")
+            }
+            .to_string();
+            let _ = write!(
+                c,
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}",
+                answer.len()
+            );
+        }
+    });
+    (port, sent)
+}
+
+#[test]
+fn edits_given_with_a_yes_survive_a_kill_before_the_call_and_reach_the_tool_once() {
+    let dir = project("edits");
+    let (port, sent) = mail_and_agent();
+    let more = format!(
+        r#"
+agent writer {{ provider: http  url: "http://127.0.0.1:{port}/agent" }}
+api mail {{
+  url: "http://127.0.0.1:{port}"
+  tool send(to: Text, body: Text) -> Text post "/send" "Send an email."
+}}
+policy {{ approve tool_call mail.send by owner queued }}
+workflow writes() -> Text {{
+  agent: writer
+  access {{ run: [owner]  decide: [owner] }}
+  task write -> said: Text {{
+    goal: "Write to Ann."
+    tools: [send]
+    ensure said.exists
+  }}
+  return said
+}}
+"#
+    );
+    std::fs::write(dir.join("main.leash"), format!("{PROGRAM}{more}")).unwrap();
+    let runs = dir.join("runs");
+    let one = ["--max-runs", "1"];
+    let mut a = serve(&dir, &runs, &one, &[]);
+    let id = start(&a, "writes", json!({}));
+    let parent = until_state(&a, &id, "done");
+    let child = parent["queued"][0]["child"].as_str().unwrap().to_string();
+    let at = until_state(&a, &child, "waiting");
+    let ask = &at["pending"][0];
+    assert_eq!(ask["context"]["edits"], true, "{at}");
+    // The one place is taken, so the decision is recorded and the call waits behind.
+    start(&a, "slow", json!({"secs": "20"}));
+    std::thread::sleep(Duration::from_millis(500));
+    let url = a.url(&format!("/runs/{child}/answers"));
+    let say = |edits: Value| {
+        try_call(
+            "POST",
+            &url,
+            &[],
+            Some(
+                json!({"ask": ask["id"], "n": 0, "as": "owner", "who": "ana",
+                "answer": "approve", "edits": edits}),
+            ),
+        )
+        .unwrap()
+    };
+    // Edits the tool does not take are refused, and the question stays open.
+    let (code, body, _) = say(json!({"cc": "x"}));
+    assert_eq!(code, 400, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("takes no `cc`"));
+    let (code, body, _) = say(json!({"body": "Tomorrow"}));
+    assert_eq!((code, &body["recorded"]), (200, &json!(true)), "{body}");
+    // The same again (a retry) is the same answer; other edits are another.
+    let (code, body, _) = say(json!({"body": "Tomorrow"}));
+    assert_eq!((code, &body["again"]), (200, &json!(true)), "{body}");
+    assert_eq!(say(json!({"body": "Never"})).0, 409);
+    assert!(sent.lock().unwrap().is_empty(), "not made yet");
+    a.signal(libc::SIGKILL);
+    a.ended_within(5).unwrap();
+    let journal = runs.join(format!("{child}.jsonl"));
+    assert!(!kinds(&journal).contains(&"tool.called".to_string()));
+    let b = serve(&dir, &runs, &[], &[]);
+    let done = until_state(&b, &child, "done");
+    assert_eq!(done["output"]["edited"], json!(["body"]), "{done}");
+    drop(b);
+    let c = serve(&dir, &runs, &[], &[]);
+    until_state(&c, &child, "done");
+    assert_eq!(
+        *sent.lock().unwrap(),
+        vec![json!({"to": "ann@example.com", "body": "Tomorrow"})]
+    );
+    let audit = Command::new(env!("CARGO_BIN_EXE_leash"))
+        .args(["audit"])
+        .arg(&dir)
+        .arg(&journal)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&audit.stdout).to_string();
+    assert!(
+        said.contains("mail.send(to: ann@example.com, body: Tomorrow)  approved by ana (owner), who changed body (was: Soon)"),
+        "{said}"
+    );
+    assert!(said.contains("chain: intact"), "{said}");
 }

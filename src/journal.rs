@@ -1172,6 +1172,23 @@ impl Journal {
         role: &str,
         who: Option<&str>,
     ) -> Result<(), String> {
+        self.record_answer_edited(id, answer, value, None, role, who)
+    }
+
+    /// As `record_answer_as`; `edits`: the inputs of a queued call its
+    /// approver changed (`runtime::queued`). Taken with a yes to a question
+    /// that says it takes them (`context.edits`), and never let go in
+    /// silence: a yes given with edits the question does not take is refused,
+    /// or the call would go out as the person did not want it.
+    pub fn record_answer_edited(
+        &mut self,
+        id: &str,
+        answer: &str,
+        value: Option<Value>,
+        edits: Option<&Value>,
+        role: &str,
+        who: Option<&str>,
+    ) -> Result<(), String> {
         let person = who.filter(|w| !w.is_empty()).unwrap_or(role).to_string();
         let pending = self.pending();
         let Some(ask) = pending.iter().find(|e| e["data"]["id"] == id) else {
@@ -1220,6 +1237,19 @@ impl Journal {
         if answer == "provide" && value.is_none() {
             return Err("`provide` needs a value".into());
         }
+        if edits.is_some() {
+            if answer != "approve" {
+                return Err(format!(
+                    "`edits` goes with `approve`, not `{answer}`: they change the call that is made"
+                ));
+            }
+            if d["context"]["edits"] != true {
+                return Err(
+                    "this question takes no edits: only a queued call that waits for one person's yes may be changed by them, where the policy does not say `queued as asked`. Approve it as it was asked, or reject it"
+                        .into(),
+                );
+            }
+        }
         // Separation of duties: a yes from the person who began the run, or
         // from one who already said yes to this call, is not taken.
         let duty = &d["context"]["duty"];
@@ -1245,17 +1275,16 @@ impl Journal {
         );
         // Keyed by the question, not by this process's walk of the plan.
         self.ord.remove(&format!("{addr}|ask.answered|{n}"));
-        self.emit(
-            &addr,
-            &path,
-            "ask.answered",
-            n,
+        self.emit(&addr, &path, "ask.answered", n, {
+            let mut data = json!({"id": id, "answer": answer, "value": value, "by": role});
             if who.is_some_and(|w| !w.is_empty()) {
-                json!({"id": id, "answer": answer, "value": value, "by": role, "who": person})
-            } else {
-                json!({"id": id, "answer": answer, "value": value, "by": role})
-            },
-        );
+                data["who"] = json!(person);
+            }
+            if let Some(e) = edits {
+                data["edits"] = e.clone();
+            }
+            data
+        });
         Ok(())
     }
 
@@ -1755,6 +1784,18 @@ pub fn fmt_event(ev: &Value) -> String {
             s(&d["tool"]),
             short(&d["child"], 60)
         ),
+        "approval.edited" if d["ok"] == true => format!(
+            "{}: {} changed by {} before letting it through",
+            s(&d["tool"]),
+            list(&d["changed"]),
+            s(&d["by"])
+        ),
+        "approval.edited" => format!(
+            "{} as edited by {} may not be made: {}",
+            s(&d["tool"]),
+            s(&d["by"]),
+            short(&d["why"], 120)
+        ),
         "approval.decided" => format!(
             "{} {}",
             s(&d["tool"]),
@@ -1854,7 +1895,16 @@ pub fn fmt_event(ev: &Value) -> String {
             s(&d["message"]),
             list(&d["choices"])
         ),
-        "ask.answered" => format!("{}: {}", s(&d["by"]), s(&d["answer"])),
+        "ask.answered" => format!(
+            "{}: {}{}",
+            s(&d["by"]),
+            s(&d["answer"]),
+            if d["edits"].is_object() {
+                format!(" with edits {}", short(&d["edits"], 80))
+            } else {
+                String::new()
+            }
+        ),
         "notify.sent" => format!("-> {}: {}", s(&d["to"]), s(&d["message"])),
         "handler.called" => format!("{}: call {}", s(&d["hook"]), s(&d["handler"])),
         "hook.fired" => format!("{}: log {}", s(&d["hook"]), s(&d["log"])),

@@ -779,6 +779,40 @@ its inputs there. Those values are read from where the policy is written:
 an agent's inputs in an agent's `on fail`, what the workflow reads as it
 begins in a workflow's, what the task can read in a task's.
 
+### A model a tenant chooses: `choices`
+
+A program that serves many (§*One program, many client businesses*) may let each
+have another model for an agent, among those it says:
+
+```
+agent writer {
+  provider: anthropic  model: "claude-large"  key: ANTHROPIC_API_KEY
+  price { input: "2.00" output: "10.00" currency: USD }
+  choices { model: ["claude-large", "claude-small"]  thinking: [low, medium, high] }
+}
+agent helper from writer { model: "claude-small"  price { input: "0.10" output: "0.50" currency: USD } }
+```
+
+```
+PUT /tenants/{id}/agents   {"agents": {"writer": {"model": "claude-small", "thinking": "low"}}}
+```
+
+- A tenant is given a word of the lists, for the agent it is written for, and
+  nothing else: no provider, address, key, nor a model the program does not
+  name. An agent that starts from another has its `choices`, and is chosen for
+  by its own name: above, `helper` keeps its model whatever is set for `writer`.
+- It is kept in the tenant's folder (`.agents.json`) and read as each run
+  begins, which writes on its first line what of it the program offers
+  (`agents`). A run waiting, resumed, played again or audited keeps the model
+  it began with; a choice changed meanwhile is the next run's.
+- What it does not offer (a word taken off the list, an agent renamed) changes
+  nothing: the program's own is used, and `GET /tenants/{id}/agents` lists it
+  under `not_offered`, beside the agents there is a choice for.
+- A turn is counted at the price of the model asked. So where the agent has a
+  `price`, each other model of its list needs an agent of the program that is
+  on it and gives one; the compiler says which has none.
+- `leash serve --model` moves an agent for every tenant, and leaves no choice.
+
 ### An agent handed to a workflow
 
 A workflow run by another names its own agents. To work with one its
@@ -5321,17 +5355,27 @@ workflow digest(topic: Text = "the week") -> Text {
   every input either given there or with a default, a role that may run the
   workflow, and a program that reads no context. Two schedules of one
   workflow can give it different things.
-- `leash serve` is what begins them, from the moment it starts: what was due
-  while it was down is not made up for. The run's id is made from the workflow
-  and the moment, so a server started again begins that moment once.
+- `leash serve` is what begins them. A moment missed by a quarter of an hour at
+  most (the server was being replaced, the profile a `when` reads did not
+  answer) is made up for, the last one of each schedule; an older one is not
+  (`LEASH_SCHEDULE_GRACE_SECS` sets how long, 0 for never). A server that never
+  ran on this runs folder, and a tenant made since it started, begin from now.
+  The run's id is made from the workflow and the moment, so a server started
+  again begins that moment once.
 - While the last run a schedule began has not ended (it may be waiting on a
   person), the next moment is skipped and the server says so. Add
   `overlap allow` to begin it anyway. A call whose approval is `queued`
   does not hold the run (§8, *A question that does not hold the run*): the
   run ends, and the next moment begins.
-- `leash schedule <program>` and `GET /schedules` give the next moments
-  (for a tenant, `GET /tenants/{id}/schedules`: its own, with `offset_ms` and
-  `when`).
+- `leash schedule <program>` gives the next moments as the program writes them.
+  `GET /schedules` (for a tenant, `GET /tenants/{id}/schedules`) gives those to
+  come, as things stand now: the hours the tenant set (*A tenant's own hours*,
+  below) and its share of the spread, a moment it skips or whose run has begun
+  left out, and the `when` asked of each moment with the profile and the notes
+  of now. `next` is none when nothing is to come. With
+  `?from=<ms>&to=<ms>` (93 days at most) each schedule also lists its `moments`
+  in that window. A `when` that cannot be read is said (`unread`), and the
+  moments are then those of the hours alone.
 
 **For many tenants: `spread` and `when`.** A program that serves thousands of
 tenants (§*One program, many client businesses*) has thousands of runs due at
@@ -5361,13 +5405,87 @@ schedule every 1h as owner spread 50m when tenant.hired.contains("support") && l
   zone), the workflow's own notes and the shared sets of notes (their values on
   the tenant's board, or their start), and call functions; nothing else exists
   before a run (no input, no `check`, no agent, no rule), and the compiler says
-  so, naming what it may read. A `when` that cannot be read (the profile tool
-  fails) passes the moment over and says why, once until the reason changes.
+  so, naming what it may read. A profile that cannot be read (its tool fails)
+  is asked for again every half a minute until the moment is too old to begin
+  (a quarter of an hour), and a `when` that cannot be read passes the moment
+  over; each says why, once until the reason changes.
   It is written last: it runs to the end of the line.
 - One clock, one sweeper and one look at carried work serve all the tenants
   of a server, each remembering what it needs of a tenant by its id: a tenant
   costs no thread. Whether a schedule's last run has ended is read from the
   journal of the run it began, not from every journal it ever made.
+
+### A tenant's own hours: `shift`
+
+A schedule is the program's. A tenant may want the same work at another hour,
+on other days, in another zone, or not at all, and a program that serves many
+cannot be written for each. A `shift` names the hours a part of the program
+works, and the operator may set others for one tenant:
+
+```
+shift pricing cron "30 7 * * *"                       // or `every 4h`; `zone "..."` may follow
+
+workflow daily() -> Text {
+  schedule shift pricing as owner spread 30m          // at the shift's own moments
+  …
+}
+workflow letter() -> Text {
+  schedule cron "40 9 * * mon" in shift pricing as owner spread 30m   // moves with it
+  …
+}
+```
+
+```
+PUT /tenants/{id}/shifts   {"shifts": {"pricing": {"time": "09:15", "zone": "America/New_York"}}}
+```
+
+- What a tenant sets of a shift, each part unsaid staying the program's:
+  `time`, the time of day its first moment is moved to; or `cron`, one or a
+  list, or `every`, its moments in place of the program's; `zone`; and `off`,
+  true when it does not work: none of its schedules has a moment. `quiet`,
+  `{"from": "20:00", "to": "07:00", "zone": "Europe/Paris"}` (the shift's zone
+  when it names none), is said below. The body is
+  all the tenant sets: a shift it leaves out is the program's again. It is
+  kept in the tenant's folder (`.shifts.json`) and never asked of its profile,
+  which may be a call: to know whether a moment has come the clock would make
+  one for every tenant at every look.
+- **The day of a shift moves as one.** `schedule cron … in shift` is moved by as
+  much as the shift's first time of day is, so what is written to follow
+  another still does: with the shift above at 9:15, the letter is at 11:25.
+  When that would take some of a day past midnight, that side of the day is
+  drawn closer instead, in the same order: a moment never changes day, and its
+  share of the `spread` never takes it past midnight. An `every` in a shift
+  keeps its own interval.
+- **A day the shift no longer works** (the program's shift works it, the
+  tenant's `cron` does not) begins nothing. What a schedule of its own wrote
+  for that day comes on the next day that is worked: Monday's letter on
+  Tuesday, once.
+- **Quiet hours.** Nothing of a shift begins in its `quiet` hours: what falls in
+  them begins at their end, once for each schedule however many of its moments
+  fell there, or as the moment the schedule has at that very time. What was
+  held of one day keeps its order and its distances, drawn closer where a
+  moment that was not held follows. The share of the `spread` is added after,
+  and takes no moment into quiet hours. A schedule in no shift, a signal, work
+  made ready and a run begun by hand do not wait.
+- **A moment keeps the run it was written for.** The run's id is made from the
+  moment the program wrote, wherever it is moved to. So a run that began at
+  7:30 is not begun again when the shift is moved to 9:15 the same day (the
+  next is the day after's), and one skipped stays skipped.
+  `PUT … {"shifts": …, "again": true}` asks for the other reading: a shift this
+  call moves (its `time`, `cron`, `every` or `zone`), whose own run of the day
+  has begun and whose moment is now to come, begins that run again there, once
+  for each such change, as `<run>-again1`. What follows it in the shift does
+  not begin again.
+- `POST /tenants/{id}/schedules/skip` `{"run": "<next_run>"}` skips one moment,
+  by the `next_run` that `GET …/schedules` gives; `"skip": false` takes it back.
+  Asked again, it changes nothing more; a run that has begun is a `409`.
+- A run begun by a shift given a `zone` reads `today` there, as does its
+  `when`, and so does a run it `spawn`s.
+- `GET /tenants/{id}/shifts` gives the program's shifts with what the tenant set
+  of each, the moments it skips, and the names it set that the program does
+  not declare (kept: its next version may).
+- A name no `shift` declares, a shift declared twice, and an `at` in a shift are
+  refused by the compiler. A package declares none.
 
 ### Whose day it is: `zone`
 
@@ -6142,7 +6260,8 @@ policy {
   a call by, and hold whenever the call is asked, whatever the setting. A
   program can so replace its `approve` lines by one rule and lose none of
   their behaviour. `, queued` hands the call to a run of its own instead of
-  waiting for the answer (*A question that does not hold the run*, below).
+  waiting for the answer, and `, queued as asked` keeps whoever approves it
+  from changing its inputs (*A question that does not hold the run*, below).
   A `call` step is refused a tool an arm may skip or queue, as with
   `approve`; `not starter` and `quorum` stay `approve`'s.
 - *Scopes.* A setting speaks of every call of the rule, or of one scope: a
@@ -6253,6 +6372,35 @@ policy {
   journal. A call with other inputs is a question of its own, and so is
   the same call after 7 days. A call nobody answered in time (`skipped`) is
   not a refusal: the next run's call is asked again.
+- *A yes may change the call: `edits`.* Whoever approves a queued call may
+  change its inputs first: `leash answer RUN ask-id approve --edits
+  '{"body": "..."}'`, or `"edits": {"body": "..."}` beside `"answer":
+  "approve"` on the server's answers route. Each input named takes the value
+  given (`null` drops an optional one); the others stay as they were asked.
+  The call is then made once, by the run it was handed to, under the key it
+  was asked with. It is held again to all a call is held to, as if it had
+  been asked so: the tool's contract with its `require`s, the policy's
+  `deny` and `egress` lines, its limits (the call as edited is counted
+  beside the one that was asked), and its rules: a call that, as edited, a
+  rule never allows, or gives to another role to approve, is not made. What
+  can be told where the answer is given is told there, and nothing is
+  recorded, so the question stays open; what only the run can tell ends it
+  `failed`, with nothing sent. The answer keeps the edits (`ask.answered`),
+  and `approval.edited` says what was asked, what is made, which inputs
+  changed and who changed them; a run stopped between the answer and the
+  call makes the edited one when it goes on. `leash audit` prints them
+  after who approved the call (`approved by ana (owner), who changed body
+  (was: Hello)`), and `leash status` on the run that queued it. A question
+  that takes edits says so in its `context` (`"edits": true`). One does not
+  when more than one person must say yes to the call (a `quorum`, or a line
+  and a rule that ask different roles): each would have approved another
+  call. Nor does one whose line or arm says `queued as asked`: there the
+  call is approved with the inputs it was asked with, or not at all. Nor
+  does a purchase signed for by a `mandate` (§3): what is signed is that the
+  person agreed to what they were shown. An
+  answer whose edits are not taken is refused, never recorded without them.
+  A question that holds its run (`approve` without `queued`) takes none:
+  there the agent makes the call it asked for.
 - *What names a waiting call: `pending`.* `pending: [draft by thread]` in a
   set of tools says that two calls of `draft` with the same `thread` are one
   while the first waits for its approval: two drafts of a reply to one thread
@@ -6266,7 +6414,9 @@ policy {
   `tool`, `inputs`, `decision` (`made`, `refused`, `skipped`, `failed`),
   `result` (what the tool answered, or why not), `run` (the run that queued
   it), `id` (the run that asked), `agent` (the agent that asked for the
-  call, `""` for none) and `task` (the task it was in); each is given as a
+  call, `""` for none), `task` (the task it was in), `edited` (the names of
+  the inputs whoever approved it changed, `[]` for none; below) and `asked`
+  (the inputs as they were asked); each is given as a
   value of the field's type, or as text (`inputs` as JSON text in a
   `Text`). `agent` says whose proposal a person refused when one tool is
   offered to several agents. A refused post is
@@ -6285,7 +6435,8 @@ policy {
 - *In a test.* The run a queued call is handed to is played beside the
   test's run, with the same tools, board and clock. `answer queued
   mail.send with approve` (or `reject`; the tool's full or short name)
-  answers its question, `later 3d` lets it time out, and `expect event` and
+  answers its question (`with approve edits (body: "Hi")` changes the call
+  as its approver would), `later 3d` lets it time out, and `expect event` and
   `expect emitted` read its journal with the run's: `expect event
   approval.queued`, `expect event approval.decided`, `expect emitted
   approval_decided`, `expect begun` the workflow that listens.
@@ -7443,7 +7594,7 @@ board is `--runs DIR`'s `board.json`.
 | the items of a queue (priority, due, responsible, stage, next, evidence, handoff), who handled each last, with history | `leash carried <program> <queue> [state\|overdue]` | `GET /carried/{queue}[?state=]` |
 | work figures of each queue and owner, and approval delays | `leash carried <program> --figures` | `GET /carried/figures` |
 | hand work in from outside | `… <queue> add JSON [until DATE]` | `POST /carried/{queue}` `{"item": …, "until"?, "reason"?}` |
-| let go, make ready, close, drop | `… <queue> release\|ready\|drop ID`, `close ID done\|blocked [why]` | `POST /carried/{queue}/{id}/release\|ready\|close`, `DELETE /carried/{queue}/{id}` |
+| let go, make ready, close, drop | `… <queue> release\|ready\|drop ID`, `close ID done\|blocked [why]` | `POST /carried/{queue}/{id}/release\|ready\|close`, `DELETE /carried/{queue}/{id}` (or `/carried/{queue}`: every item of it, open and closed) |
 
 **What is kept, for how long.** The `policy` says it, as for journals:
 
@@ -8117,6 +8268,7 @@ test "a note that is too long goes up to the owner" {
   answer ok with approve
   answer ok with approve as finance who dana        // a named person of a role (§8, *Separation of duties*)
   answer queued mail.send with approve              // a queued call's question (§8, *A question that does not hold the run*)
+  answer queued mail.send with approve edits (body: "Hi")   // ... let through with an input changed
   clock "2026-03-02T10:00:00Z"                      // the run's clock stands here when it begins
   later 49h                                         // time goes by, if nobody answers
   cancel as owner "wrong customer"                  // the run is told to stop, where it waits
@@ -9758,7 +9910,13 @@ it came from is not touched, and is not forked while a process plays it.
 leash serve my-program/ --port 7700 --runs runs/      # --host 0.0.0.0 to listen beyond this machine
 
 GET  /workflows                 what the program can start
-GET  /schedules                 the scheduled workflows and when each begins next
+GET  /schedules                 the scheduled workflows and when each begins next; `?from=&to=` (ms): each
+                                one's moments in that window (§6)
+POST /schedules/skip            {run, skip?}  that moment begins no run (`skip: false`: it does after all)
+GET  /shifts                    the hours set for the program's shifts, and the moments skipped (§6)
+PUT  /shifts                    {shifts: {name: {time | cron | every, zone, quiet, off}}}  sets them, all at once
+GET  /agents                    the agents whose model a tenant may choose, with what is chosen (§3, `choices`)
+PUT  /agents                    {agents: {name: {model, thinking}}}  chooses, all at once
 GET  /team                      the team's goal, figures, targets, spending and runs
 POST /signals                   {signal, value, as}   -> the runs it began
 GET  /runs?as=role&state=       the runs this role may watch; `&called=NAME`: only those in which an
@@ -10176,7 +10334,7 @@ that holds it.
 | `leash trace <journal> [--to URL] [--out FILE] [--service NAME]` | a run as OpenTelemetry spans (§11, "A run as a trace"): printed as OTLP/JSON, written to a file, or sent to a collector |
 | `leash plan`, `status`, `audit` | the plan, the state of a run, the proof everything was played |
 | `leash plan <program> [--workflow NAME] --format json` | the plan as data: `{"plan", "workflows": [...]}`, each workflow a tree of steps, each step with its `addr`, `name`, `kind` (`task`, `ask`, `call`, `run`, `workflow`, `spawn`, `if`, `match arm`, `branch`, `for`, `repeat`, `parallel`, `start`, `follow`, `watch`, `say`, `wait`, `emit`, `keep`, `post`, `break`, `continue`), `file`, `line`, what its kind says (a task's `agent`, `ensure` count, `ensures` and `tools`; an ask's `role` and `type`; a call's `tool`; an `if`'s `condition`) and its `children`; an `if` holds one `branch` for each side (below, *The plan and a run as data*) |
-| `leash status <journal> [program] --format json` | the state of a run as data: each step played with its `state`, `attempts`, `agent`, `model`, `turns`, tokens, `ms`, `ensures` (each with its verdict), `output` (cut to 500 characters) and the questions open at it (`asks`); with its program known, `graph`: the whole plan with each step's state, `skipped` for a branch not taken and `not played` for what the run has not reached |
+| `leash status <journal> [program] --format json` | the state of a run as data: each step played with its `state`, when it began and last ended (`started_at`, `ended_at`, in ms; no `ended_at` while it is going), `attempts`, `agent`, `model`, `turns`, tokens, `ms`, `ensures` (each with its verdict), `output` (cut to 500 characters) and the questions open at it (`asks`); with its program known, `graph`: the whole plan with each step's state, `skipped` for a branch not taken and `not played` for what the run has not reached |
 | `leash audit <program> <journal> --verify [--pubkey HEX] [--format json]` | also checks the journal's chain of hashes and its signatures: the first line edited, removed or added; exit 1 when it does not hold (§11), and on a journal that is not chained or not checked; 2 for a run not ended |
 | `leash policy check <program> --against RUNS [--format json] [--settings code\|board]` | the policy put to the journals of real runs: which calls it would now refuse, ask about, notify or let through, against what happened; nothing is called (§8) |
 | `leash costs <program> [--runs DIR] [--by workflow\|step\|agent\|model\|version\|tenant\|day] [--since DATE] [--until DATE] [--format text\|json\|csv]` | what runs spent across every run in DIR: per group the runs, model turns, input, output and cache-read tokens, money (each currency apart) and tool calls, most money first, with a total (read-only; no model) |

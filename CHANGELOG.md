@@ -87,6 +87,64 @@ before: no check, value or instruction is left out.
 - `compare/fair` plays the third and fourth races again with the same
   settings for every side, and says what each run cost.
 
+- **A queue emptied: `DELETE /carried/{queue}`.** An item is dropped by its key, written in the
+  path, and a key with a space or a `/` could not be named there: an application that starts a
+  client's work afresh had no way to empty a queue. Every item goes, open and closed.
+- **`GET /runs/{id}` answers the name a run is listed by.** A going run is read by that name or
+  by the id it names itself by in its tool calls, and the answer's `id` was whichever was asked
+  for: an application could not learn that the two are one run.
+- **A run's status says when each step ran.** `leash status --format json` and `GET /runs/{id}`
+  give each step's `started_at` and, once it ended, `ended_at`. An application that draws a
+  run's steps had only how long each took (`ms`), and no time to show beside it.
+- **A model a tenant chooses: `choices`.** An agent's model was the program's for every client,
+  so a platform whose customers pick one had to ignore it. An agent may now say which models and
+  which depths of thinking stand in place of its own (`choices { model: ["a", "b"]  thinking:
+  [low, high] }`), and the operator sets a tenant's among them (`PUT /tenants/{id}/agents`). No
+  tenant names a provider, an address or a key. The run writes the choice on its first line and
+  keeps it to its end, and each turn is counted at the price of the model asked. A program that
+  says no `choices` is played as before.
+- **A shift's quiet hours.** `"quiet": {"from": "20:00", "to": "07:00"}` in a tenant's shift holds
+  back what falls in them to their end, once for each schedule and in the order of the day.
+- **A tenant's own hours: `shift`.** A schedule was the program's alone: a client who wanted its
+  analyst at 9:15, in New York, not on Sundays, or not tomorrow, had no way to say so. A program
+  now names the hours a part of it works (`shift pricing cron "30 7 * * *"`), a schedule begins at
+  them (`schedule shift pricing as owner`) or moves with them (`schedule cron "40 9 * * mon" in
+  shift pricing as owner`), and the operator sets a tenant's own over HTTP: `PUT
+  /tenants/{id}/shifts` with a `time`, a `cron` or an `every`, a `zone`, or `off`. The whole day of
+  the shift moves as one and stays in its day; what was written for a day no longer worked comes
+  the next worked one. `POST /tenants/{id}/schedules/skip` skips one moment. All of it is kept in
+  the tenant's folder, so the clock asks no profile for it. A run keeps the id of the moment the
+  program wrote: hours changed after the day's run do not begin it twice,
+  unless the change is sent with `"again": true`: then the day's run begins again at its new time. Tenants that set nothing
+  keep the same moments and the same ids.
+- **`GET /schedules` says what will begin.** The next moment is the one of the tenant's own hours,
+  its `when` asked as things stand, without those it skips or that have begun; `next_run` is its
+  id. Before, a tenant whose `when` held for nothing was given a next moment all the same.
+  `?from=&to=` lists every moment of a window, for a calendar.
+- **A moment missed by under a quarter of an hour is made up for.** A server restarted at 7:29 and
+  back at 7:31 did not begin the runs of 7:30 at all, and neither did one whose profile tool did
+  not answer in that second (an application and Leash deployed together). The clock now goes on
+  from where the last process stopped looking (`<runs>/.clock`), asks for an unread profile again
+  every half a minute, and begins the last missed moment of each schedule, once.
+  `LEASH_SCHEDULE_GRACE_SECS` sets how long (0: as before). A tick of a tenant with nothing due is
+  now one comparison instead of a cron read for each of its schedules.
+- **Whoever approves a queued call may change its inputs.** A reply that was right but for one
+  sentence could only be approved as it was, or refused, drafted again and asked about again.
+  `leash answer RUN ask-id approve --edits '{"body": "..."}'`, and `"edits"` on the server's
+  answers route, let the call through with the inputs changed. It is made once, by the run it
+  was handed to, and is held again to the tool's contract, the policy's data and address lines,
+  its limits and its rules: an edit the tool does not take is refused where it is given, and a
+  call that as edited is another role's to approve, or nobody's, is not made. The answer, what
+  was asked and what is made are on the journal (`approval.edited`), so a run stopped between
+  the yes and the call makes the edited one, and `leash audit` and `leash status` say who
+  changed what. `approval_decided` may name `edited` and `asked`. A question that takes edits
+  says so in its `context`; one that several people must approve does not, nor one whose policy
+  line or arm says `queued as asked`. In a test: `answer queued send with approve edits (body:
+  "...")`. A yes that carries edits to a question that takes none is refused, never recorded
+  without them.
+- **The analyzer reads a `shift`.** `leash analyze`, and an editor through `leash lsp`, said of every
+  `schedule shift x` that its cron was empty; `leash check` said it too beside any other mistake.
+
 ## 2.8.0 (2026-12-22)
 
 Many runs at once, kept apart: `lock` and `hold` say what one run does at a

@@ -454,7 +454,7 @@ main.leash:5:3: `on ready fixes`: a run begun by ready work is given no inputs, 
 | queues, what is in each state, and the owner | `leash carried <program>` | `GET /carried` |
 | the items of a queue, who handled each last, with history | `leash carried <program> <queue> [state]` | `GET /carried/{queue}[?state=]` |
 | hand work in from outside | `… <queue> add JSON [until DATE]` | `POST /carried/{queue}` |
-| let go, make ready, close, drop | `… <queue> release\|ready\|drop ID`, `close ID done\|blocked [why]` | `POST /carried/{queue}/{id}/release\|ready\|close`, `DELETE /carried/{queue}/{id}` |
+| let go, make ready, close, drop | `… <queue> release\|ready\|drop ID`, `close ID done\|blocked [why]` | `POST /carried/{queue}/{id}/release\|ready\|close`, `DELETE /carried/{queue}/{id}` (or `/carried/{queue}`: every item of it, open and closed) |
 
 In a test, `expect fixes.first.state == "done"` reads the queue as a list of
 its items, each with its fields and `id`, `state`, `attempts` and `reason`.

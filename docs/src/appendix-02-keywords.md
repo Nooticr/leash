@@ -194,6 +194,8 @@ anywhere else: a value may be called `note` or `limit`.
 | `gate` | a condition every matching tool call must meet | [Approvals and gates](ch09-02-approvals.md) |
 | `limit`, `to`, `per`, `total` | a ceiling on calls, money, tokens or rounds, by window or key | [Approvals and gates](ch09-02-approvals.md) |
 | `starter` | `not starter`: the person who started the run may not approve | [Approvals and gates](ch09-02-approvals.md) |
+| `queued`, `as asked` | the call is put to its approver by a run of its own; `queued as asked`: they may not change its inputs | [Approvals and gates](ch09-02-approvals.md) |
+| `edits` | in a test, `answer queued … with approve edits (…)`: the inputs an approver changed | [Approvals and gates](ch09-02-approvals.md) |
 | `else … after` | `else admin after 4h`: a backup role for a question nobody answered | [Approvals and gates](ch09-02-approvals.md) |
 | `skip`, `fail` | after `timeout`: an unanswered call is let go with a reason, or is a no | [Approvals and gates](ch09-02-approvals.md) |
 | `keep`, `redact`, `after` | how long journals and notes are kept; what is scrubbed | [Approvals and gates](ch09-02-approvals.md) |

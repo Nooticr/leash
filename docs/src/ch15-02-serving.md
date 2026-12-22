@@ -284,7 +284,9 @@ feed sent five more events (`ask.answered`, `ask.done`, `said`,
 `"refunded 4500 cents on A-17"`. The same answer sent again, as a client
 that lost the response would, is `{"recorded":true,"again":true}`; another
 answer to a question already answered is a 409. The body also takes `value` for a
-`provide`, and `always` and `when` for an approval that should stand for
+`provide`, `edits` for a queued call approved with some of its inputs
+changed ([Approvals and gates](ch09-02-approvals.md)), and `always` and
+`when` for an approval that should stand for
 calls like it ([Autonomy rules](ch09-03-autonomy.md)).
 
 ## Signals
@@ -431,7 +433,7 @@ curl localhost:7700/ready
 | `POST /runs` | `{workflow, inputs, context, as}`: begins a run, answers its id |
 | `GET /runs/{id}?as=role` | the state, every step, the open questions, the cost |
 | `GET /runs/{id}/events?as=role` | the live feed (server-sent events) |
-| `POST /runs/{id}/answers` | `{ask, answer, value, as, always, when}` |
+| `POST /runs/{id}/answers` | `{ask, answer, value, edits, as, always, when}` |
 | `POST /runs/{id}/cancel` | `{as, reason, spawned}`; `DELETE /runs/{id}` does the same |
 | `POST /runs/{id}/migrate` | `{as, dry_run}`: carries a parked run to the newest version |
 | `GET /locks` | the locks held and waited for: by which run, since when |

@@ -510,6 +510,10 @@ pub struct Action {
     pub args: Value,
     /// What the person who was asked answered, and who: `("approve", "owner")`.
     pub asked: Option<(String, String)>,
+    /// The inputs the person who approved it changed, and what they were:
+    /// empty and null for a call made as it was asked.
+    pub edited: Vec<String>,
+    pub was: Value,
 }
 
 /// Every call a run made to a tool that changes something outside the
@@ -541,6 +545,15 @@ pub fn actions(file: &File, events: &[Value]) -> Vec<Action> {
         let addr = ev["addr"].as_str().unwrap_or("").to_string();
         let args = ev["data"]["args"].clone();
         let prefix = format!("{addr}!");
+        // Made as its approver changed it: the question was of the call as
+        // it was asked.
+        let edit = events.iter().find(|e| {
+            e["kind"] == "approval.edited"
+                && e["data"]["ok"] == true
+                && e["data"]["tool"] == tool
+                && e["data"]["args"] == args
+        });
+        let was = edit.map_or(args.clone(), |e| e["data"]["asked"].clone());
         // Every question put of this call (the policy's, an agent's, each
         // seat of a quorum), and who answered: a named person is named, with
         // the role.
@@ -552,7 +565,7 @@ pub fn actions(file: &File, events: &[Value]) -> Vec<Action> {
                     .as_str()
                     .is_some_and(|i| i.starts_with(&prefix))
                     && e["data"]["context"]["tool"] == tool
-                    && e["data"]["context"]["args"] == args
+                    && e["data"]["context"]["args"] == was
             })
             .filter_map(|e| {
                 let id = e["data"]["id"].as_str()?;
@@ -592,6 +605,13 @@ pub fn actions(file: &File, events: &[Value]) -> Vec<Action> {
             tool: tool.to_string(),
             args,
             asked,
+            edited: edit
+                .and_then(|e| e["data"]["changed"].as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(|n| n.as_str().map(String::from))
+                .collect(),
+            was: if edit.is_some() { was } else { Value::Null },
         });
     }
     out
@@ -617,7 +637,20 @@ pub fn actions_said(all: &[Action]) -> Vec<String> {
             Some((answer, by)) => format!("  {answer} by {by}"),
             None => String::new(),
         };
-        out.push(format!("  {}  {}({args}){said}", a.addr, a.tool));
+        let edited = if a.edited.is_empty() {
+            String::new()
+        } else {
+            let was: Vec<String> = a
+                .edited
+                .iter()
+                .map(|n| match a.was.get(n) {
+                    Some(v) => format!("{n} (was: {})", crate::expr::short(v, 40)),
+                    None => format!("{n} (was not given)"),
+                })
+                .collect();
+            format!(", who changed {}", was.join(", "))
+        };
+        out.push(format!("  {}  {}({args}){said}{edited}", a.addr, a.tool));
     }
     out
 }

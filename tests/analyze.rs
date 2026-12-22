@@ -1051,3 +1051,27 @@ fn the_program_of_a_file_is_found_as_the_editors_find_it() {
         dir.join("loose.leash")
     );
 }
+
+/// A schedule at a shift has its moments from there: the analyzer said its
+/// `cron` was empty, on every program that has one.
+#[test]
+fn a_schedule_at_a_shift_is_not_said_to_have_no_moment() {
+    let at = |shift: &str, last: &str| {
+        format!(
+            "use roles {{ owner }}\n\nshift day cron \"30 7 * * *\"\n\nworkflow a() -> Text {{\n  schedule shift {shift} as owner\n  return {last}\n}}\n"
+        )
+    };
+    let sound = said(&program("shift", &at("day", "\"x\"")));
+    assert!(!sound.iter().any(|s| s.contains("error")), "{sound:#?}");
+    // Nor beside another mistake, which is the one to read.
+    let other = said(&program("shift-other", &at("day", "nobody")));
+    has(&other, "nobody");
+    assert!(
+        !other.iter().any(|s| s.contains("five fields")),
+        "{other:#?}"
+    );
+    has(
+        &said(&program("shift-unknown", &at("night", "\"x\""))),
+        "no shift `night` is declared",
+    );
+}

@@ -16,6 +16,9 @@
 //! - A call a person refused (that tool, those very inputs) is not queued
 //!   again for 7 days: the run that asks for it is told it was refused, and
 //!   begins nothing. A call nobody answered is no refusal, and is asked again.
+//! - Whoever says yes may change the call's inputs (`edits` of the answer),
+//!   unless the policy says `queued as asked`: the call is then made with
+//!   them, held again to everything a call is held to, the change on record.
 
 use super::*;
 
@@ -57,7 +60,7 @@ fn refused_when(now: u64, at: u64) -> String {
 fn need_json(n: &crate::policy_scope::Need) -> Value {
     json!({"tag": n.tag, "roles": n.roles, "people": n.people, "not_starter": n.not_starter,
         "timeout": n.timeout, "backup": n.backup.as_ref().map(|(t, a)| json!([t, a])),
-        "skip": n.skip, "rule": n.rule, "line": n.line})
+        "skip": n.skip, "rule": n.rule, "line": n.line, "as_asked": n.as_asked})
 }
 
 fn need_of(v: &Value) -> crate::policy_scope::Need {
@@ -80,6 +83,7 @@ fn need_of(v: &Value) -> crate::policy_scope::Need {
         skip: s("skip"),
         // Asked here, by the run the call was handed to: not queued again.
         queued: false,
+        as_asked: v["as_asked"] == true,
         rule: s("rule"),
         line: v["line"].as_u64().unwrap_or(0) as usize,
     }
@@ -135,7 +139,211 @@ pub struct Queued {
     pub refused: Option<String>,
 }
 
+/// The inputs `edits` changes in a call asked with `asked`, by name.
+pub fn changed(asked: &Value, now: &Value) -> Vec<String> {
+    let none = serde_json::Map::new();
+    let (a, b) = (
+        asked.as_object().unwrap_or(&none),
+        now.as_object().unwrap_or(&none),
+    );
+    let mut out: Vec<String> = a
+        .keys()
+        .chain(b.keys())
+        .filter(|k| a.get(*k) != b.get(*k))
+        .cloned()
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// The call `spec` was queued with, as the person of role `by` who approves
+/// it changed it: each input `edits` names takes that value (`null` drops an
+/// optional one). It is held to what any call is held to, as if it had been
+/// asked so: the tool's contract with its `require`s, the policy's word on
+/// data and on addresses, and the rules of the policy, where the call as it
+/// now is may be nobody's to make, or another role's to approve.
+/// `stored`: the settings of the rules, as the board keeps them.
+pub fn edited(
+    file: &File,
+    spec: &Value,
+    edits: &Value,
+    by: &str,
+    stored: &Value,
+) -> Result<Value, String> {
+    let full = spec["tool"].as_str().unwrap_or("");
+    let agent = spec["agent"].as_str();
+    let Some(edits) = edits.as_object() else {
+        return Err("`edits` is an object: each input changed, with its value".into());
+    };
+    let mut args = match &spec["args"] {
+        Value::Object(m) => m.clone(),
+        _ => serde_json::Map::new(),
+    };
+    for (k, v) in edits {
+        match v {
+            Value::Null => args.remove(k),
+            v => args.insert(k.clone(), v.clone()),
+        };
+    }
+    let args = Value::Object(args);
+    if let Some(c) = file.contract(full) {
+        expr::conform_args(&args, c, file).map_err(|why| format!("`{full}` as edited: {why}"))?;
+    }
+    crate::data_policy::Fence::new(file, agent, false)
+        .call(file, agent, full, &args)
+        .map_err(|r| format!("`{full}` as edited is blocked by {}: {}", r.by(), r.why))?;
+    let at = crate::autonomy::At {
+        agent,
+        workflow: spec["rule"]["workflow"].as_str(),
+    };
+    if let Some(d) = crate::autonomy::decide_all_at(file, full, &args, stored, at) {
+        match &d.level {
+            crate::ast::Level::Never => {
+                return Err(format!(
+                    "`{full}` as edited: rule `{}` does not allow this call",
+                    d.rule
+                ))
+            }
+            crate::ast::Level::Ask(role) => {
+                let backup = d.arm_at.and_then(|i| {
+                    crate::autonomy::rule(file, &d.rule)
+                        .ok()
+                        .and_then(|r| r.arms[i].backup.as_ref().map(|(to, _)| to.clone()))
+                });
+                if role != by && backup.as_deref() != Some(by) {
+                    return Err(format!(
+                        "`{full}` as edited is {role}'s to approve (rule `{}`), not {by}'s",
+                        d.rule
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(args)
+}
+
+/// Whether the edits given with an answer to `id` may be recorded: refused
+/// where they are given, so the person who gave them can mend them. The run
+/// holds the call to all of it again, and to what only it can tell (the
+/// limits, the address a name answers), before it makes it.
+pub fn check_edits(
+    file: &File,
+    journal: &Journal,
+    id: &str,
+    edits: &Value,
+    by: &str,
+    stored: &Value,
+) -> Result<(), String> {
+    let pending = journal.pending();
+    let Some(ask) = pending.iter().find(|e| e["data"]["id"] == id) else {
+        // Nothing waits there: what records the answer says so.
+        return Ok(());
+    };
+    let d = &ask["data"];
+    if d["context"]["edits"] != true
+        || !d["roles"]
+            .as_array()
+            .is_some_and(|r| r.contains(&json!(by)))
+    {
+        return Ok(());
+    }
+    let spec = journal
+        .events
+        .first()
+        .map(|e| e["data"]["origin"]["queued"].clone())
+        .unwrap_or(Value::Null);
+    edited(file, &spec, edits, by, stored).map(|_| ())
+}
+
 impl<'a, 'h> Runtime<'a, 'h> {
+    /// The call the person let through: as it was asked, or as they changed
+    /// it, held again to what a call is held to. `Err`: as edited it may not
+    /// be made, and is not. What was decided is on the journal
+    /// (`approval.edited`), so a run played again after a stop makes the
+    /// same call.
+    fn as_let_through(
+        &mut self,
+        a: &str,
+        p: &str,
+        spec: &Value,
+        key: &str,
+        full: &str,
+        asked: &Value,
+    ) -> Result<Value, String> {
+        let refused =
+            |why: &str| format!("the call as edited by who approved it was not made: {why}");
+        if let Some(ev) = self.journal.recorded(a, "approval.edited", 0) {
+            let d = &ev["data"];
+            return match d["ok"] == true {
+                true => Ok(d["args"].clone()),
+                false => Err(refused(d["why"].as_str().unwrap_or(""))),
+            };
+        }
+        let said = self.journal.with(|j| {
+            j.events
+                .iter()
+                .find(|e| {
+                    e["kind"] == "ask.answered"
+                        && e["data"]["answer"] == "approve"
+                        && e["data"]["edits"].is_object()
+                })
+                .map(|e| e["data"].clone())
+        });
+        let Some(said) = said else {
+            return Ok(asked.clone());
+        };
+        let by = said["by"].as_str().unwrap_or("");
+        let stored = match &self.board {
+            Some(b) => crate::autonomy::stored(&**b),
+            None => json!({}),
+        };
+        let mut now = edited(self.file, spec, &said["edits"], by, &stored);
+        if let Ok(args) = &now {
+            // An input no contract speaks of is one the tool itself lists.
+            if self.file.contract(full).is_none() {
+                let takes = self.host.tool_spec(full).schema;
+                let unknown = takes["properties"]
+                    .as_object()
+                    .filter(|p| !p.is_empty() && takes["additionalProperties"] != true)
+                    .and_then(|p| {
+                        changed(asked, args)
+                            .into_iter()
+                            .find(|k| args.get(k).is_some() && !p.contains_key(k))
+                    });
+                if let Some(k) = unknown {
+                    now = Err(format!("`{full}` takes no `{k}`"));
+                }
+            }
+        }
+        if let Ok(args) = &now {
+            // Counted beside the call as it was asked, under a key of its
+            // own: a limit on what an input adds up to must see the new sum.
+            let agent = spec["agent"].as_str().map(String::from);
+            let counted = format!("edited~{key}");
+            if let Some(why) = self.limits_say(a, p, &counted, full, args, agent.as_deref()) {
+                now = Err(why);
+            }
+        }
+        let mut data = json!({"tool": full, "asked": asked, "by": by, "ok": now.is_ok()});
+        if said["who"].is_string() {
+            data["who"] = said["who"].clone();
+        }
+        match &now {
+            Ok(args) => {
+                data["args"] = args.clone();
+                data["changed"] = json!(changed(asked, args));
+            }
+            Err(why) => {
+                data["edits"] = said["edits"].clone();
+                data["why"] = json!(why);
+            }
+        }
+        self.emit(a, p, "approval.edited", 0, data);
+        now.map_err(|why| refused(&why))
+    }
+
     /// The run that waits for this call to be approved, if this run, or an
     /// earlier one, already queued it.
     fn queued_before(&self, call: &str) -> Option<Value> {
@@ -355,10 +563,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         .map(|(t, a)| (t.to_string(), a.to_string())),
                     skip: d["skip"].as_str().map(String::from),
                     queued: false,
+                    as_asked: d["as_asked"] == true,
                     rule: Some(rule),
                     line: usize::MAX,
                 });
             }
+        }
+        // One person's yes is all it waits on, and the policy does not hold
+        // the call to what was asked: they may change it. With more than one
+        // yes, each is to the call the others saw. Nor may a purchase that is
+        // signed for: what is signed is that they agreed to what they saw.
+        let takes_edits = matches!(&needs[..], [n] if n.people == 1 && !n.as_asked)
+            && spec["rule"]["as_asked"] != true
+            && !crate::ap2::covers(self.file, &full);
+        if takes_edits {
+            context["edits"] = json!(true);
         }
         for need in &needs {
             let mut ctx = context.clone();
@@ -379,6 +598,26 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
         }
         self.stop_here()?;
+        let asked = args;
+        let args = match self.as_let_through(a, &p, spec, &key, &full, &asked) {
+            Ok(args) => args,
+            Err(why) => return self.decide_queued(a, &p, spec, "failed", json!(why)),
+        };
+        // Where an edited call goes is held as it leaves, its address pinned:
+        // the run that queued it held the one it asked for.
+        let _pin = if args == asked {
+            None
+        } else {
+            let agent = spec["agent"].as_str();
+            let fence = crate::data_policy::Fence::new(self.file, agent, self.host.live());
+            match fence.call(self.file, agent, &full, &args) {
+                Ok(pin) => pin,
+                Err(r) => {
+                    let why = format!("`{full}` as edited is blocked by {}: {}", r.by(), r.why);
+                    return self.decide_queued(a, &p, spec, "failed", json!(why));
+                }
+            }
+        };
         // Done once by an input: the child honours it as any call does.
         let name = full.rsplit('.').next().unwrap_or(&full).to_string();
         let mut key = key;
@@ -479,8 +718,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
         result: Value,
     ) -> R<Value> {
         let full = spec["tool"].as_str().unwrap_or("");
-        let data = json!({"tool": full, "args": spec["args"], "decision": decision,
+        let mut data = json!({"tool": full, "args": spec["args"], "decision": decision,
             "result": result, "run": spec["parent"], "agent": spec["agent"], "task": spec["task"]});
+        // Made as the person changed it: what was made, and what was asked.
+        if let Some(ev) = self.journal.recorded(a, "approval.edited", 0) {
+            let d = &ev["data"];
+            if d["ok"] == true {
+                data["args"] = d["args"].clone();
+                data["asked"] = d["asked"].clone();
+                data["edited"] = d["changed"].clone();
+            }
+        }
         self.emit(a, p, "approval.decided", 0, data.clone());
         if decision == "refused" {
             if let Some(board) = self.board.clone() {
@@ -531,15 +779,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 d["result"].as_str().unwrap_or("")
             )));
         }
-        Ok(json!({"decision": d["decision"], "tool": d["tool"], "result": d["result"]}))
+        let mut out = json!({"decision": d["decision"], "tool": d["tool"], "result": d["result"]});
+        if d["edited"].is_array() {
+            out["args"] = d["args"].clone();
+            out["edited"] = d["edited"].clone();
+        }
+        Ok(out)
     }
 }
 
 /// The value of the signal `approval_decided`, in the shape the program
 /// declares: each field it names among `tool`, `inputs`, `decision`,
 /// `result`, `run` (the run that queued it), `id` (the run that asked),
-/// `agent` and `task` (who asked for the call, and in which task), as a
-/// value of the field's type, or as text. `agent` and `task` are there
+/// `agent` and `task` (who asked for the call, and in which task), `edited`
+/// (the inputs the person changed before letting it through) and `asked`
+/// (the inputs as they were asked), as a value of the field's type, or as
+/// text. `agent` and `task` are there
 /// because one tool is often offered to several agents: a listener that
 /// keeps what a person refused must know whose proposal it was.
 fn decided_value(file: &File, ty: &Type, d: &Value, me: &str) -> Value {
@@ -566,6 +821,10 @@ fn decided_value(file: &File, ty: &Type, d: &Value, me: &str) -> Value {
             "id" => json!(me),
             "agent" => d["agent"].clone(),
             "task" => d["task"].clone(),
+            "edited" if d["edited"].is_array() => d["edited"].clone(),
+            "edited" => json!([]),
+            "asked" if d["asked"].is_null() => d["args"].clone(),
+            "asked" => d["asked"].clone(),
             _ => continue,
         };
         let v = if conform(&v, &fty, file).is_ok() {

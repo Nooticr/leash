@@ -120,6 +120,8 @@ pub struct Need {
     pub skip: Option<String>,
     /// `queued`: the question is put to a run of its own, not awaited.
     pub queued: bool,
+    /// `queued as asked`: whoever says yes may not change the call's inputs.
+    pub as_asked: bool,
     /// The adjustable rule that asks, when one does (`ask owner` of a
     /// `rule`), not an `approve` line.
     pub rule: Option<String>,
@@ -153,6 +155,7 @@ fn need_of(lines: &[Policy], full: &str, tag: &str) -> Vec<Need> {
             backup: duty.and_then(|d| d.backup.clone()),
             skip: duty.and_then(|d| d.skip.clone()),
             queued: duty.is_some_and(|d| d.queued),
+            as_asked: duty.is_some_and(|d| d.as_asked),
             rule: None,
             line: *line,
         });
@@ -1042,6 +1045,9 @@ pub fn show(file: &File) -> Vec<String> {
                     }
                     if d.queued {
                         said.push_str(" queued (the run goes on; a run of its own asks)");
+                        if d.as_asked {
+                            said.push_str(", as asked (no edits)");
+                        }
                     }
                     out.push(said);
                 }
