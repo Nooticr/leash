@@ -11,6 +11,7 @@ language's types is:
 |---|---|---|
 | `Text` | a text | [Text](text.md) |
 | `Int` | a whole number, 64 bits | [Int](numbers.md) |
+| `Money` | an amount with its currency, `18.50 EUR` | [Money](money.md) |
 | `Bool` | `true` or `false` | [Bool](bool.md) |
 | `List<T>` | values of one type, in order | [List](list.md) |
 | `Map<Text, T>` | values of one type under texts, in the order the keys came | [Map](map.md) |
@@ -30,7 +31,8 @@ for why, and what to use.
 
 The names of the built-in types are taken: a program's own type cannot be
 called `Text`, `Int`, `Bool`, `Url`, `Audio`, `Image`, `Video`, `Document`,
-`Model3D`, `File`, `Approval`, `List` or `Map`.
+`Model3D`, `File`, `Approval`, `List` or `Map`. `Money` is not: a type the
+program gives that name is used in place of the built-in one.
 
 ## Approval
 

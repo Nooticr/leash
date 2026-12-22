@@ -921,24 +921,24 @@ fn weigh(
     };
     for rule in &file.policy {
         match rule {
-            Policy::LimitTotal(tool, input, most, _) if tool == full => {
+            Policy::LimitTotal(tool, input, most, _, money) if tool == full => {
+                use crate::policy_scope::{adds_up, amount};
                 let Some(args) = &call.args else {
                     unknown.get_or_insert("the arguments of this call are not on record".into());
                     continue;
                 };
-                let now = args[input.as_str()].as_i64().unwrap_or(0);
+                let now = adds_up(&args[input.as_str()], money);
                 let so_far: i64 = others()
                     .filter(|(_, t, _)| t == full)
-                    .map(|(_, _, a)| {
-                        a.as_ref()
-                            .and_then(|a| a[input.as_str()].as_i64())
-                            .unwrap_or(0)
-                    })
+                    .map(|(_, _, a)| a.as_ref().map_or(0, |a| adds_up(&a[input.as_str()], money)))
                     .sum();
-                if so_far + now > *most {
+                if so_far.saturating_add(now) > *most && (now != 0 || money.is_none()) {
                     return refused(
                         format!(
-                            "the policy allows {most} in all for `{input}` of {tool} per run: {so_far} is spent, and this call asks {now}"
+                            "the policy allows {} in all for `{input}` of {tool} per run: {} is spent, and this call asks {}",
+                            amount(*most, money),
+                            amount(so_far, money),
+                            amount(now, money)
                         ),
                         unknown,
                     );

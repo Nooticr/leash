@@ -59,7 +59,7 @@ pub fn language_method(name: &str) -> bool {
     OWN_METHODS.contains(&name)
         || LAMBDA_METHODS.contains(&name)
         || crate::members::FIELDS.contains(&name)
-        || crate::members::known(name)
+        || crate::members::reserved(name)
         || name == "zip"
 }
 
@@ -274,6 +274,7 @@ fn methods(file: &mut File, errs: &mut Vec<String>) {
                 | "Int"
                 | "Bool"
                 | "Url"
+                | "Money"
                 | "Audio"
                 | "Image"
                 | "Video"
@@ -299,7 +300,8 @@ fn methods(file: &mut File, errs: &mut Vec<String>) {
             }
         }
         for m in &i.methods {
-            if language_method(m) {
+            let of_money = i.of == "Money" && !declared && crate::members::of_money(m);
+            if language_method(m) || of_money {
                 errs.push(format!(
                     "line {}: `.{m}(...)` is the language's own: give the method another name",
                     i.line

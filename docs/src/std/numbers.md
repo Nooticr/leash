@@ -3,7 +3,8 @@
 `Int` is Leash's one kind of number: a whole number, signed, 64 bits wide,
 from −9,223,372,036,854,775,808 to 9,223,372,036,854,775,807. It counts
 things (words, items, days, attempts) and holds amounts of money in their
-smallest unit: 18.50 euros is the `Int` 1850.
+smallest unit: 18.50 euros is the `Int` 1850. An amount that carries its
+currency is a [`Money`](money.md).
 
 ## There is no Float
 
@@ -20,10 +21,11 @@ main {
 ```
 
 ```text
-main.leash:2:15: `18.50`: decimal numbers are not part of the language: use whole numbers
+main.leash:2:15: `18.50`: decimal numbers are not part of the language: use whole numbers, or, for an amount of money, write its currency: `18.50 EUR`
 ```
 
-The fix is to say what unit the number counts. An amount in euros becomes a
+If it is a price, the fix is to write its currency, `18.50 EUR`, and hold a
+[`Money`](money.md). Otherwise it is to say what unit the number counts. An amount in euros becomes a
 number of cents (`1850`); a rate of 12.5% becomes a number of tenths of a
 percent (`125`), or of basis points. The methods below then do what a
 decimal would have done, exactly:

@@ -763,7 +763,7 @@ fn what_a_run_may_add_up_to_is_held_by_the_policy() {
     );
     refused(
         &total("limit total shop.refund.order to 5000"),
-        "only a whole number adds up",
+        "only a whole number or an amount of money adds up",
     );
     refused(
         &total("limit total shop.* to 5000"),

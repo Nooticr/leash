@@ -32,6 +32,8 @@ pub enum Kind {
     Rows,
     TextList,
     Bool,
+    Money,
+    MaybeMoney,
     /// Any value at all.
     Any,
 }
@@ -47,6 +49,8 @@ impl Kind {
             Kind::Rows => Type::List(Box::new(Type::List(Box::new(Type::Text)))),
             Kind::TextList => Type::List(Box::new(Type::Text)),
             Kind::Bool => Type::Bool,
+            Kind::Money => Type::Money,
+            Kind::MaybeMoney => Type::Optional(Box::new(Type::Money)),
             Kind::Any => Type::Param("T".into()),
         }
     }
@@ -65,6 +69,8 @@ pub const FUNCTIONS: &[Function] = &[
     Function { name: "scaled", params: &[("text", Text), ("places", Int)], gives: MaybeInt, says: "the number a text writes, times ten to the places: scaled(\"1 060,50 €\", 2) is 106050; none if it writes no number, or one with more decimals than that" },
     Function { name: "decimal", params: &[("n", Int), ("places", Int)], gives: Text, says: "a whole number written with so many decimals: decimal(106050, 2) is \"1060.50\"" },
     Function { name: "grouped", params: &[("n", Int), ("places", Int)], gives: Text, says: "the same, with a comma between thousands: grouped(106050, 2) is \"1,060.50\"" },
+    Function { name: "money", params: &[("minor", Int), ("currency", Text)], gives: Money, says: "an amount of money from a count of its currency's smallest unit: money(1850, \"EUR\") is 18.50 EUR, money(1500, \"JPY\") is 1500 JPY; a currency that is not in ISO 4217 stops the run" },
+    Function { name: "money_in", params: &[("text", Text), ("currency", Text)], gives: MaybeMoney, says: "the amount a text writes, however it is written, in a currency the program names: money_in(\"1 060,50 €\", \"EUR\") is 1060.50 EUR; none if it writes no amount, or one with more decimals than the currency has" },
     Function { name: "add_days", params: &[("date", Text), ("days", Int)], gives: Text, says: "the date (YYYY-MM-DD) so many days after another; before it, for a number below zero" },
     Function { name: "days_between", params: &[("from", Text), ("to", Text)], gives: Int, says: "how many days from one date (YYYY-MM-DD) to another; below zero when the second comes first" },
     Function { name: "weekday", params: &[("date", Text)], gives: Text, says: "the day of the week of a date (YYYY-MM-DD), in English: \"Monday\"" },
@@ -146,6 +152,16 @@ pub fn call(name: &str, args: &[Value]) -> Result<Value, String> {
             Value::Array((a..=b).map(Value::from).collect())
         }
         "abs" => Value::from(int(0)?.checked_abs().ok_or_else(big)?),
+        "money" => crate::money::Money::new(int(0)?, &text(1)?)?.value(),
+        "money_in" => {
+            let currency = text(1)?;
+            let places = crate::money::decimals(&currency)
+                .ok_or_else(|| crate::money::unknown(&currency))?;
+            match call("scaled", &[args[0].clone(), Value::from(places)])?.as_i64() {
+                Some(n) => crate::money::Money::new(n, &currency)?.value(),
+                None => Value::Null,
+            }
+        }
         "pow" => {
             let (n, e) = (int(0)?, int(1)?);
             let e =

@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+**Money with its currency.** `18.50 EUR` and `1500 JPY` are values of a new
+type, `Money`: exact, with the decimals each currency of ISO 4217 has, and never
+added to or compared with an amount in another currency. `.converted("0.0061",
+"EUR")`, `.times("0.20")` and `.shares(3)` do the rest, each rounded once.
+
+- **A policy speaks of amounts**: `auto when amount <= 500 EUR`, `limit total
+  bank.pay.amount to 2000.00 EUR per day`. A payment in a currency the policy
+  keeps no total of is refused, and one below zero; a rule that cannot be worked
+  out because it compares two currencies is held to its strictest arm.
+- `money(1850, "EUR")` makes one from a count of cents, `money_in("1 060,50 €",
+  "EUR")` reads one out of a text.
+- A program that has a type of its own named `Money` keeps it, and what only an
+  amount is asked (`.amount`, `.times`, `.shares`) may still name a program's
+  methods.
+
 A loop over Claude costs less to run. Measured on Claude Haiku 5.5 against
 2.8.0, from an empty cache, five runs of each and every one right: 15% less a
 run on the loans of `compare/race4` (0.0171 dollar before, 0.0146 now) and

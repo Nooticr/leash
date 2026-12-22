@@ -9,6 +9,7 @@
 
 use crate::ast::*;
 use crate::board::Board;
+use crate::money::Money;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -332,7 +333,8 @@ impl Counting {
     pub fn said(&self) -> String {
         match self {
             Counting::Calls(p) => format!("call(s) to {p}"),
-            Counting::Total(t, i) => format!("in all for `{i}` of {t}"),
+            Counting::Total(t, i, None) => format!("in all for `{i}` of {t}"),
+            Counting::Total(t, i, Some(c)) => format!("in all for `{i}` of {t}, in {c}"),
             Counting::Turns => "model turn(s)".into(),
             Counting::Money(c, text) => format!("{text} {c}"),
         }
@@ -345,7 +347,8 @@ impl Counted {
     pub fn id(&self) -> String {
         let what = match &self.what {
             Counting::Calls(p) => format!("calls {p}"),
-            Counting::Total(t, i) => format!("total {t}.{i}"),
+            Counting::Total(t, i, None) => format!("total {t}.{i}"),
+            Counting::Total(t, i, Some(c)) => format!("total {t}.{i} {c}"),
             Counting::Turns => "turns".into(),
             Counting::Money(c, _) => format!("money {c}"),
         };
@@ -370,7 +373,9 @@ impl Counted {
     pub fn said(&self) -> String {
         let head = match &self.what {
             Counting::Calls(p) => format!("limit tool_call {p} to {}", self.most),
-            Counting::Total(t, i) => format!("limit total {t}.{i} to {}", self.most),
+            Counting::Total(t, i, money) => {
+                format!("limit total {t}.{i} to {}", amount(self.most, money))
+            }
             Counting::Turns => format!("limit turns {}", self.most),
             Counting::Money(c, text) => format!("limit money \"{text}\" {c}"),
         };
@@ -392,10 +397,15 @@ impl Counted {
     }
 
     /// Whether a call to `full` is one this limit counts.
-    pub fn counts(&self, full: &str) -> bool {
+    pub fn counts(&self, full: &str, args: &Value) -> bool {
         match &self.what {
             Counting::Calls(p) => tool_matches(p, full),
-            Counting::Total(t, _) => t == full,
+            Counting::Total(t, _, None) => t == full,
+            // Only the calls in its currency: one in another is held to the
+            // limit of that one, or to none and refused (`uncapped`).
+            Counting::Total(t, input, Some(c)) => {
+                t == full && Money::read(&args[input.as_str()]).is_ok_and(|m| m.currency == *c)
+            }
             _ => false,
         }
     }
@@ -403,10 +413,91 @@ impl Counted {
     /// What the call adds to the count: 1 call, or the input it carries.
     pub fn adds(&self, args: &Value) -> i64 {
         match &self.what {
-            Counting::Total(_, input) => args[input.as_str()].as_i64().unwrap_or(0),
+            Counting::Total(_, input, money) => adds_up(&args[input.as_str()], money),
             _ => 1,
         }
     }
+}
+
+/// What one input of a call adds to a total: a whole number, or an amount of
+/// money in the currency the total is kept in, in its smallest unit.
+pub fn adds_up(v: &Value, money: &Option<String>) -> i64 {
+    match money {
+        None => v.as_i64().unwrap_or(0),
+        Some(c) => Money::read(v)
+            .ok()
+            .filter(|m| m.currency == *c)
+            .map_or(0, |m| m.minor),
+    }
+}
+
+/// A count as a person reads it: `2000`, or `20.00 EUR`.
+pub fn amount(n: i64, money: &Option<String>) -> String {
+    match money.as_ref().and_then(|c| Money::new(n, c).ok()) {
+        Some(m) => m.to_string(),
+        None => n.to_string(),
+    }
+}
+
+/// Whether a total may be kept of an input of this type, to a most written
+/// this way; if not, why.
+pub fn total_fits(t: &Type, money: &Option<String>) -> Result<(), String> {
+    match (t, money) {
+        (Type::Int, None) | (Type::Money, Some(_)) => Ok(()),
+        (Type::Money, None) => {
+            Err("is an amount of money: say the most with its currency, `to 2000.00 EUR`".into())
+        }
+        (Type::Int, Some(_)) => {
+            Err("is a whole number: say the most as one, or make the input a `Money`".into())
+        }
+        (t, _) => Err(format!(
+            "is a {}: only a whole number or an amount of money adds up",
+            crate::expr::type_name(t)
+        )),
+    }
+}
+
+/// A payment no limit speaks for. Where the policy keeps a total of an
+/// input in some currencies, a call in another one is refused: it would
+/// otherwise go past every limit by changing currency. And an amount below
+/// zero is refused: it would make room for a larger one.
+pub fn uncapped(file: &File, full: &str, args: &Value, by: Option<&str>) -> Option<String> {
+    let counted = counted_for(file, by);
+    let kept: Vec<(&String, &String)> = file
+        .policy
+        .iter()
+        .filter_map(|p| match p {
+            Policy::LimitTotal(t, i, _, _, Some(c)) if t == full => Some((i, c)),
+            _ => None,
+        })
+        .chain(counted.iter().filter_map(|c| match &c.what {
+            Counting::Total(t, i, Some(c)) if t == full => Some((i, c)),
+            _ => None,
+        }))
+        .collect();
+    kept.iter().find_map(|(input, _)| {
+        let m = Money::read(&args[input.as_str()]).ok()?;
+        if m.minor < 0 {
+            return Some(format!(
+                "`{input}` of {full} is {m}: an amount below zero does not count against a limit"
+            ));
+        }
+        let mut have: Vec<&str> = kept
+            .iter()
+            .filter(|(i, _)| i == input)
+            .map(|(_, c)| c.as_str())
+            .collect();
+        have.sort_unstable();
+        have.dedup();
+        (!have.contains(&m.currency.as_str())).then(|| {
+            format!(
+                "the policy keeps a total of `{input}` of {full} in {} and none in {}: a payment in {} has no limit, so it is not made",
+                have.join(", "),
+                m.currency,
+                m.currency
+            )
+        })
+    })
 }
 
 /// The key a limit keeps its count under for a call: what `customer(to)`
@@ -1049,15 +1140,15 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                                 out.push(at(format!("`{p}` matches no declared tool (write `set.tool` or `set.*`)")));
                             }
                         }
-                        Counting::Total(tool, input) => match f.contract(tool).filter(|_| known_tool(tool)) {
+                        Counting::Total(tool, input, money) => match f.contract(tool).filter(|_| known_tool(tool)) {
                             None => out.push(at(format!(
                                 "`{tool}` is no declared tool with a contract: give it one, so there is an `{input}` to add up"
                             ))),
                             Some(k) => match k.inputs.iter().find(|(i, _)| i == input) {
-                                Some((_, Type::Int)) => {}
+                                Some((_, t)) if total_fits(t, money).is_ok() => {}
                                 Some((_, t)) => out.push(at(format!(
-                                    "`{input}` of `{tool}` is a {}: only a whole number adds up",
-                                    crate::expr::type_name(t)
+                                    "`{input}` of `{tool}` {}",
+                                    total_fits(t, money).unwrap_err()
                                 ))),
                                 None => out.push(at(format!("`{tool}` takes no `{input}`"))),
                             },
@@ -1098,7 +1189,7 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                             }
                         }
                     }
-                    if let (Some((_, e, src)), Counting::Calls(p) | Counting::Total(p, _)) =
+                    if let (Some((_, e, src)), Counting::Calls(p) | Counting::Total(p, ..)) =
                         (&c.key, &c.what)
                     {
                         if !p.ends_with('*') {

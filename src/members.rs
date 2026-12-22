@@ -9,6 +9,7 @@
 
 use crate::ast::Type;
 use crate::math;
+use crate::money::Money;
 use serde_json::Value;
 
 /// What a member is asked of.
@@ -16,6 +17,7 @@ use serde_json::Value;
 enum On {
     Text,
     Int,
+    Money,
     List,
     Any,
 }
@@ -38,6 +40,8 @@ enum G {
     Chunked,
     /// The value itself.
     Same,
+    /// The value, so many times.
+    Many,
 }
 
 #[derive(Clone, Copy)]
@@ -162,6 +166,20 @@ const MEMBERS: &[M] = &[
     M { name: "to_grouped", on: On::Int, params: &[P::Int], gives: G::Text, says: "the same, a comma between thousands: \"1,060.50\"" },
     M { name: "to_money", on: On::Int, params: &[], gives: G::Text, says: "an amount in hundredths, written as one: 106050.to_money is \"1,060.50\"" },
     M { name: "padded", on: On::Int, params: &[P::Int], gives: G::Text, says: "with zeros in front up to a width: 7.padded(3) is \"007\"" },
+    // Amounts of money.
+    M { name: "minor", on: On::Money, params: &[], gives: G::Int, says: "how many of its currency's smallest unit: 18.50 EUR is 1850, 1500 JPY is 1500" },
+    M { name: "currency", on: On::Money, params: &[], gives: G::Text, says: "its currency's ISO 4217 code: \"EUR\"" },
+    M { name: "amount", on: On::Money, params: &[], gives: G::Text, says: "the amount alone, with its currency's decimals: \"1060.50\"" },
+    M { name: "grouped", on: On::Money, params: &[], gives: G::Text, says: "written with a comma between thousands: \"1,060.50 EUR\"" },
+    M { name: "abs", on: On::Money, params: &[], gives: G::Same, says: "without its sign" },
+    M { name: "is_zero", on: On::Money, params: &[], gives: G::Bool, says: "it is nothing" },
+    M { name: "is_positive", on: On::Money, params: &[], gives: G::Bool, says: "it is above zero" },
+    M { name: "is_negative", on: On::Money, params: &[], gives: G::Bool, says: "it is below zero" },
+    M { name: "min", on: On::Money, params: &[P::Same], gives: G::Same, says: "the smaller of it and another amount in its currency" },
+    M { name: "max", on: On::Money, params: &[P::Same], gives: G::Same, says: "the larger of it and another amount in its currency" },
+    M { name: "times", on: On::Money, params: &[P::Text], gives: G::Same, says: "at a rate written in decimals, to the nearest (a half away from zero): (19.99 EUR).times(\"0.20\") is 4.00 EUR" },
+    M { name: "converted", on: On::Money, params: &[P::Text, P::Text], gives: G::Same, says: "in another currency, at the rate one of its units is worth there: (1500 JPY).converted(\"0.0061\", \"EUR\") is 9.15 EUR" },
+    M { name: "shares", on: On::Money, params: &[P::Int], gives: G::Many, says: "so many shares that add up to it exactly: (10.00 EUR).shares(3) is 3.34, 3.33 and 3.33 EUR" },
     // Lists.
     M { name: "is_empty", on: On::List, params: &[], gives: G::Bool, says: "it has no item" },
     M { name: "min", on: On::List, params: &[], gives: G::MaybeItem, says: "its smallest number, or none" },
@@ -192,6 +210,7 @@ fn on_of(t: &Type) -> On {
         | Type::Model3D
         | Type::File => On::Text,
         Type::Int => On::Int,
+        Type::Money => On::Money,
         Type::List(_) => On::List,
         _ => On::Any,
     }
@@ -233,6 +252,18 @@ pub const FIELDS: [&str; 19] = [
 /// knows the name before it knows the type.
 pub fn known(name: &str) -> bool {
     MEMBERS.iter().any(|m| m.name == name)
+}
+
+/// Whether no method of a program may have this name. What only an amount of
+/// money is asked (`.amount`, `.times`, `.shares`) is left to programs: they
+/// had those names first, on types of their own.
+pub fn reserved(name: &str) -> bool {
+    MEMBERS.iter().any(|m| m.name == name && m.on != On::Money)
+}
+
+/// Whether an amount of money is asked this.
+pub fn of_money(name: &str) -> bool {
+    MEMBERS.iter().any(|m| m.name == name && m.on == On::Money)
 }
 
 /// Every name a value can be asked.
@@ -425,7 +456,7 @@ fn gives(m: &M, recv: &Type) -> Type {
             },
             _ => Type::hole(),
         },
-        G::Chunked => Type::List(Box::new(recv.clone())),
+        G::Chunked | G::Many => Type::List(Box::new(recv.clone())),
         G::Same => recv.clone(),
     }
 }
@@ -437,7 +468,7 @@ pub fn typed(name: &str, recv: &Type, given: usize) -> Option<Result<(Vec<Type>,
     let m = find(name, on_of(recv))?;
     if m.on == On::List && matches!(name, "min" | "max" | "average") {
         if let Type::List(inner) = recv {
-            if **inner != Type::Int {
+            if **inner != Type::Int && !(**inner == Type::Money && name != "average") {
                 return Some(Err(format!("`.{name}` is asked of a list of numbers")));
             }
         }
@@ -473,6 +504,10 @@ pub fn call(name: &str, recv: &Value, args: &[Value]) -> Option<Result<Value, St
         Value::String(_) => On::Text,
         Value::Number(n) if n.is_i64() || n.is_u64() => On::Int,
         Value::Array(_) => On::List,
+        Value::Object(m) if m.len() == 2 && m.contains_key("money") => match Money::read(recv) {
+            Ok(_) => On::Money,
+            Err(_) => On::Any,
+        },
         _ => On::Any,
     };
     let m = find(name, on)?;
@@ -509,6 +544,29 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
             "to_json" => serde_json::to_string_pretty(recv).unwrap_or_default(),
             _ => crate::expr::text(recv),
         }));
+    }
+    if m.on == On::Money {
+        let it = Money::read(recv)?;
+        let other = || Money::read(&args[0]);
+        return Ok(match name {
+            "minor" => Value::from(it.minor),
+            "currency" => Value::from(it.currency),
+            "amount" => Value::from(it.amount()),
+            "grouped" => Value::from(it.grouped()),
+            "is_zero" => Value::Bool(it.minor == 0),
+            "is_positive" => Value::Bool(it.minor > 0),
+            "is_negative" => Value::Bool(it.minor < 0),
+            "abs" => it.by(if it.minor < 0 { -1 } else { 1 })?.value(),
+            "min" | "max" => {
+                let o = other()?;
+                let less = it.order(&o)? == std::cmp::Ordering::Less;
+                if less == (name == "min") { it } else { o }.value()
+            }
+            "times" => it.converted(&text_arg(0)?, &it.currency)?.value(),
+            "converted" => it.converted(&text_arg(0)?, &text_arg(1)?)?.value(),
+            "shares" => Value::Array(it.shares(int_arg(0)?)?.iter().map(Money::value).collect()),
+            _ => return Err(format!("an amount of money has no `.{name}`")),
+        });
     }
     if let Value::String(s) = recv {
         let t = s.as_str();
@@ -884,6 +942,21 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
                     .filter(|n| *n > 0)
                     .ok_or("`.chunks` takes a number from 1")?;
                 Value::Array(items.chunks(n).map(|c| Value::Array(c.to_vec())).collect())
+            }
+            "min" | "max" if items.first().is_some_and(Value::is_object) => {
+                let all = items
+                    .iter()
+                    .map(Money::read)
+                    .collect::<Result<Vec<_>, _>>()?;
+                let all = crate::money::sorted(all)?;
+                some(
+                    if name == "min" {
+                        all.first()
+                    } else {
+                        all.last()
+                    }
+                    .cloned(),
+                )
             }
             "min" | "max" => {
                 let ns: Vec<i64> = items.iter().filter_map(Value::as_i64).collect();

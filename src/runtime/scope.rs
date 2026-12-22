@@ -152,7 +152,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     continue;
                 }
                 let tool = e["data"]["tool"].as_str().unwrap_or("");
-                if !c.counts(tool) || tool.is_empty() {
+                if tool.is_empty() || !c.counts(tool, &e["data"]["args"]) {
                     continue;
                 }
                 let Some(k) = e["data"]["key"].as_str().filter(|k| *k != key) else {
@@ -210,7 +210,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     ) -> Option<String> {
         let file: &'a File = self.file;
         for c in ps::counted_for(file, agent) {
-            if c.window.is_some() || !c.counts(full) {
+            if c.window.is_some() || !c.counts(full, args) {
                 continue;
             }
             let used = self.run_used(c, full, key, args);
@@ -237,7 +237,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         args: &Value,
         agent: Option<&str>,
     ) -> Option<String> {
-        if let Some(why) = self.over_calls(full, key, args) {
+        if let Some(why) =
+            ps::uncapped(self.file, full, args, agent).or_else(|| self.over_calls(full, key, args))
+        {
             return Some(why);
         }
         if let Some(why) = self.counted_over_run(full, key, args, agent) {
@@ -265,7 +267,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let mut todo: Vec<(&'a Counted, String, u32, &'a Window)> = vec![];
         for c in ps::counted_for(file, agent) {
             let Some(w) = &c.window else { continue };
-            if !c.counts(full) {
+            if !c.counts(full, args) {
                 continue;
             }
             let id = c.id();

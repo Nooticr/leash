@@ -9416,14 +9416,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// Whether one more call to a tool would pass a `limit tool_call`.
     fn over_calls(&self, full: &str, key: &str, args: &Value) -> Option<String> {
         self.file.policy.iter().find_map(|rule| match rule {
-            Policy::LimitTotal(tool, input, most, _) if tool == full => {
-                let now = args[input.as_str()].as_i64().unwrap_or(0);
-                let so_far = self.journal.total_of(full, input, key);
-                (so_far + now > *most).then(|| {
-                    format!(
-                        "the policy allows {most} in all for `{input}` of {tool} per run: {so_far} is spent, and this call asks {now}"
-                    )
-                })
+            Policy::LimitTotal(tool, input, most, _, money) if tool == full => {
+                use crate::policy_scope::{adds_up, amount};
+                let now = adds_up(&args[input.as_str()], money);
+                let so_far = self.journal.total_of(full, input, key, money);
+                (now != 0 || money.is_none())
+                    .then_some(())
+                    .filter(|_| so_far.saturating_add(now) > *most)
+                    .map(|_| {
+                        format!(
+                            "the policy allows {} in all for `{input}` of {tool} per run: {} is spent, and this call asks {}",
+                            amount(*most, money),
+                            amount(so_far, money),
+                            amount(now, money)
+                        )
+                    })
             }
             Policy::LimitCalls(pattern, most, _)
                 if tool_matches(pattern, full) && self.journal.calls_to(pattern, key) >= *most =>

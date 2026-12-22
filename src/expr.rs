@@ -4,6 +4,7 @@
 
 use crate::ast::*;
 use crate::host::Host;
+use crate::money::Money;
 use crate::shared::{Fields, Kept, Val};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
@@ -73,6 +74,11 @@ pub fn text(v: &Value) -> String {
         {
             m["agent"].as_str().unwrap_or_default().to_string()
         }
+        // An amount of money as a person writes it: 18.50 EUR.
+        Value::Object(m) if m.len() == 2 && m.contains_key("money") => match Money::read(v) {
+            Ok(amount) => amount.to_string(),
+            Err(_) => v.to_string(),
+        },
         other => other.to_string(),
     }
 }
@@ -151,7 +157,10 @@ pub(crate) fn field(v: &Val, name: &str) -> Result<Val, String> {
                 return Ok(x.clone());
             }
             // What any value answers (`.to_json`), or nothing at all.
-            if name != "exists" && crate::members::call(name, &Value::Null, &[]).is_none() {
+            if name != "exists"
+                && crate::members::call(name, &Value::Null, &[]).is_none()
+                && money(v).is_none()
+            {
                 return Ok(Val::Null);
             }
         }
@@ -224,6 +233,8 @@ fn field_of(v: &Value, name: &str) -> Result<Value, String> {
             let mut out = a.clone();
             if out.iter().all(|x| x.is_i64()) {
                 out.sort_by_key(|x| x.as_i64().unwrap_or(0));
+            } else if let Some(amounts) = amounts(&out) {
+                out = crate::money::sorted(amounts)?;
             } else if out.iter().all(|x| x.is_string()) {
                 out.sort_by(|x, y| x.as_str().cmp(&y.as_str()));
             }
@@ -231,6 +242,7 @@ fn field_of(v: &Value, name: &str) -> Result<Value, String> {
         }
         // The sum of an empty list is 0; one too large to hold stops the
         // run, as `+` does.
+        ("sum", Value::Array(a)) if amounts(a).is_some() => crate::money::sum(a)?,
         ("sum", Value::Array(a)) => {
             let mut total = 0i64;
             for x in a {
@@ -267,6 +279,13 @@ fn field_of(v: &Value, name: &str) -> Result<Value, String> {
 pub(crate) fn by_key(method: &str, keyed: Vec<(Val, Val)>) -> Result<Val, String> {
     use std::cmp::Ordering;
     match method {
+        "sum_by" if keyed.first().is_some_and(|(k, _)| money(k).is_some()) => {
+            let keys: Vec<Value> = keyed
+                .iter()
+                .map(|(k, _)| k.out())
+                .collect::<Result<_, _>>()?;
+            Ok(Val::from(crate::money::sum(&keys)?))
+        }
         "sum_by" => {
             let mut total = 0i64;
             for (k, _) in &keyed {
@@ -286,6 +305,10 @@ pub(crate) fn by_key(method: &str, keyed: Vec<(Val, Val)>) -> Result<Val, String
                         Ok(a.as_i64().unwrap_or(0).cmp(&b.as_i64().unwrap_or(0)))
                     }
                     (Val::Text(x), Val::Text(y)) => Ok(x.cmp(y)),
+                    _ if money(a).is_some() && money(b).is_some() => {
+                        let (x, y) = (money(a).unwrap(), money(b).unwrap());
+                        x.order(&y)
+                    }
                     _ => Err(format!(
                         "`.{method}` compares numbers or texts, and was given {a} and {b}"
                     )),
@@ -700,6 +723,11 @@ pub(crate) fn binary(
         let none = a.is_null() && b.is_null();
         return Ok(Val::Bool(if op == "==" { none } else { !none }));
     }
+    if op != "==" && op != "!=" && (matches!(a, Val::Object(_)) || matches!(b, Val::Object(_))) {
+        if let Some(made) = of_money(op, &a, &b) {
+            return made;
+        }
+    }
     Ok(match op {
         // Two values that do not exist are not "equal": a misspelt
         // field on both sides must not make a check pass.
@@ -772,8 +800,57 @@ fn counted(op: &str, a: &Val, b: &Val) -> Result<Val, String> {
     }))
 }
 
+/// The amount of money a value is, if it is one.
+pub(crate) fn money(v: &Val) -> Option<Money> {
+    let Val::Object(o) = v else { return None };
+    if o.len() != 2 || o.get("money").is_none() {
+        return None;
+    }
+    Money::read(&v.out().ok()?).ok()
+}
+
+/// The amounts a list holds, when it holds nothing else and is not empty.
+fn amounts(items: &[Value]) -> Option<Vec<Money>> {
+    if !items.first()?.is_object() {
+        return None;
+    }
+    items.iter().map(|x| Money::read(x).ok()).collect()
+}
+
+/// An operator with an amount of money on one side: None where neither is
+/// one, and the operator means what it means for any other value.
+fn of_money(op: &str, a: &Val, b: &Val) -> Option<Result<Val, String>> {
+    use std::cmp::Ordering::*;
+    let made = |m: Result<Money, String>| m.map(|m| Val::from(m.value()));
+    Some(match (op, money(a), money(b)) {
+        (_, None, None) => return None,
+        ("+", Some(x), Some(y)) => made(x.plus(&y)),
+        ("-", Some(x), Some(y)) => made(x.minus(&y)),
+        (">" | "<" | ">=" | "<=", Some(x), Some(y)) => x.order(&y).map(|o| {
+            Val::Bool(match op {
+                ">" => o == Greater,
+                "<" => o == Less,
+                ">=" => o != Less,
+                _ => o != Greater,
+            })
+        }),
+        ("*", Some(m), None) if b.as_i64().is_some() => made(m.by(b.as_i64().unwrap_or(0))),
+        ("*", None, Some(m)) if a.as_i64().is_some() => made(m.by(a.as_i64().unwrap_or(0))),
+        // Written into a text beside it, as anything else is.
+        ("+", ..) if matches!(a, Val::Text(_)) || matches!(b, Val::Text(_)) => return None,
+        _ => Err(format!(
+            "`{op}` of {} and {}: an amount of money goes with another amount in its currency",
+            a.text().unwrap_or_default(),
+            b.text().unwrap_or_default()
+        )),
+    })
+}
+
 /// `-x`.
 pub(crate) fn negated(v: Val) -> Result<Val, String> {
+    if let Some(m) = money(&v) {
+        return Ok(Val::from(m.by(-1)?.value()));
+    }
     Ok(match v.as_i64() {
         Some(i) => Val::from(-i),
         None => Val::from(-number(&v)?),
@@ -1136,6 +1213,7 @@ pub fn from_cell(_: &Type, cell: &str, ty: &Type, f: &File) -> Option<Result<Val
         }
         Type::Optional(inner) => return from_cell(&Type::Text, c, inner, f),
         Type::Text | Type::Url => Ok(Value::String(cell.to_string())),
+        Type::Money => Money::parse(c).map(|m| m.value()),
         Type::Int => c
             .parse::<i64>()
             .map(Value::from)
@@ -1206,6 +1284,7 @@ pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
         Type::Int => v.is_i64() || v.is_u64(),
         Type::Bool | Type::Approval => v.is_boolean(),
         Type::Agent => return agent_given(v, f).map(|_| ()),
+        Type::Money => return Money::read(v).map(|_| ()),
         // An address has no space and no line break in it: a "URL" followed
         // by a paragraph is a paragraph.
         Type::Url => v.as_str().is_some_and(|s| {
@@ -1563,6 +1642,8 @@ pub fn conform_answer(answer: &Value, ty: &Type, f: &File) -> Result<Value, Stri
             v,
         ) => Value::String(text(v)),
         (_, v) if chosen => Value::String(text(v)),
+        // `18.50 EUR`, as a tool that answers in text writes it.
+        (Type::Money, Value::String(t)) if Money::parse(t).is_ok() => Money::parse(t)?.value(),
         (_, Value::String(t)) => serde_json::from_str(t).unwrap_or_else(|_| answer.clone()),
         _ => answer.clone(),
     };
@@ -1909,6 +1990,16 @@ fn schema_named(t: &Type, f: &File, full: bool, inside: &mut Vec<String>) -> Val
         Type::Bool | Type::Approval => json!({"type": "boolean"}),
         Type::Agent => agent_schema(f, full),
         Type::Url => json!({"type": "string", "description": "An http(s) URL"}),
+        Type::Money => json!({
+            "type": "object",
+            "description": "An amount of money with its currency",
+            "properties": {
+                "money": {"type": "string",
+                    "description": "The amount, with exactly the decimals of its currency and nothing between thousands: \"1018.50\" in EUR, \"1500\" in JPY"},
+                "currency": {"type": "string", "description": "Its ISO 4217 code: EUR, USD, JPY"},
+            },
+            "required": ["money", "currency"],
+        }),
         Type::Audio => {
             json!({"type": "string", "description": "The path of a recording (.wav, .mp3, ...)"})
         }
@@ -2000,6 +2091,7 @@ pub fn type_name(t: &Type) -> String {
         Type::Int => "Int".into(),
         Type::Bool => "Bool".into(),
         Type::Url => "Url".into(),
+        Type::Money => "Money".into(),
         Type::Audio => "Audio".into(),
         Type::Image => "Image".into(),
         Type::Video => "Video".into(),

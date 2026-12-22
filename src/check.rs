@@ -742,7 +742,7 @@ impl<'a> Checker<'a> {
                         self.err(*line, "policy: a limit is zero or more".into());
                     }
                 }
-                Policy::LimitTotal(tool, input, n, line) => {
+                Policy::LimitTotal(tool, input, n, line, money) => {
                     match self.f.contract(tool).filter(|_| known(self, tool)) {
                         None if !known(self, tool) => self.err(
                             *line,
@@ -753,14 +753,11 @@ impl<'a> Checker<'a> {
                             format!("policy: `{tool}` has no contract, so there is no `{input}` to add up: give it one"),
                         ),
                         Some(c) => match c.inputs.iter().find(|(i, _)| i == input) {
-                            Some((_, Type::Int)) => {}
-                            Some((_, t)) => self.err(
-                                *line,
-                                format!(
-                                    "policy: `{input}` of `{tool}` is a {}: only a whole number adds up",
-                                    crate::expr::type_name(t)
-                                ),
-                            ),
+                            Some((_, t)) => {
+                                if let Err(why) = crate::policy_scope::total_fits(t, money) {
+                                    self.err(*line, format!("policy: `{input}` of `{tool}` {why}"));
+                                }
+                            }
                             None => {
                                 let hint = near(input, c.inputs.iter().map(|(i, _)| i.as_str()));
                                 self.err(

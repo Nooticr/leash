@@ -67,6 +67,7 @@ pub mod media;
 pub mod members;
 pub mod memory;
 pub mod migrate;
+pub mod money;
 pub mod names;
 pub mod nats;
 pub mod natsauth;

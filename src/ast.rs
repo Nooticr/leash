@@ -9,6 +9,9 @@ pub enum Type {
     Int,
     Bool,
     Url,
+    /// An amount of money with its currency (`18.50 EUR`): exact, and
+    /// never put together with an amount in another one (see `money`).
+    Money,
     /// A recording, by the path of its file: what a model that reads a
     /// text aloud hands in, and what one that writes down speech is given.
     Audio,
@@ -1509,8 +1512,10 @@ pub enum Policy {
     /// `limit tool_call mail.* to 20`: calls per run.
     LimitCalls(String, i64, usize),
     /// `limit total shop.refund.cents to 100000`: what one input of a tool
-    /// adds up to over the calls of a run: the tool, the input, the most.
-    LimitTotal(String, String, i64, usize),
+    /// adds up to over the calls of a run: the tool, the input, the most,
+    /// and the currency of an input that is an amount of money (the most is
+    /// then in its smallest unit).
+    LimitTotal(String, String, i64, usize, Option<String>),
     /// `limit turns 300`: model turns per run.
     LimitTurns(i64, usize),
     /// `limit tokens input 200000`, `limit tokens output 20000`, `limit
@@ -1583,8 +1588,9 @@ pub enum Window {
 pub enum Counting {
     /// Calls to the tools a pattern speaks of.
     Calls(String),
-    /// What one whole-number input of one tool adds up to: tool, input.
-    Total(String, String),
+    /// What one input of one tool adds up to: tool, input, and the currency
+    /// of an input that is an amount of money.
+    Total(String, String, Option<String>),
     /// Model turns.
     Turns,
     /// Money in a currency, in millionths: currency, the amount as written.
@@ -3957,6 +3963,7 @@ impl File {
             | Type::Int
             | Type::Bool
             | Type::Url
+            | Type::Money
             | Type::Audio
             | Type::Image
             | Type::Video

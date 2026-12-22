@@ -296,6 +296,7 @@ fn key_of(t: &Type) -> Option<String> {
         | Type::Int
         | Type::Bool
         | Type::Url
+        | Type::Money
         | Type::Audio
         | Type::Image
         | Type::Video
@@ -821,6 +822,41 @@ fn article(t: &Type) -> String {
 }
 
 impl<'a> Typer<'a> {
+    /// What an operator gives when one side is an amount of money.
+    fn money_op(&mut self, op: &str, a: &Ty, b: &Ty, line: usize) -> Ty {
+        let (Some(x), Some(y)) = (a, b) else {
+            return match op {
+                ">" | "<" | ">=" | "<=" => Some(Type::Bool),
+                _ => Some(Type::Money),
+            };
+        };
+        let why = match (op, x, y) {
+            (">" | "<" | ">=" | "<=", Type::Money, Type::Money) => return Some(Type::Bool),
+            ("+" | "-", Type::Money, Type::Money)
+            | ("*", Type::Money, Type::Int)
+            | ("*", Type::Int, Type::Money) => return Some(Type::Money),
+            ("+" | "-", Type::Optional(_), _) | ("+" | "-", _, Type::Optional(_)) => {
+                "one of them may be none: say what stands for none with `??`"
+            }
+            ("*", ..) => {
+                "an amount is multiplied by a whole number; for a rate or a share, `.times(\"0.20\")`"
+            }
+            ("/" | "%", ..) => {
+                "an amount is not divided: `.shares(3)` gives shares that add up to it, `.times(\"0.25\")` a part of it, rounded"
+            }
+            _ => "an amount goes with another amount: write its currency, `18.50 EUR`",
+        };
+        self.err(
+            line,
+            format!("`{op}` of {} and {}: {why}", article(x), article(y)),
+        );
+        Some(if matches!(op, "+" | "-" | "*" | "/" | "%") {
+            Type::Money
+        } else {
+            Type::Bool
+        })
+    }
+
     /// A declared type by its name: one the program declares, or one made
     /// from a type that takes types, whether the program writes it or not.
     fn decl(&self, name: &str) -> Option<std::borrow::Cow<'a, TypeDecl>> {
@@ -1893,6 +1929,7 @@ impl<'a> Typer<'a> {
                 .collect::<Option<Vec<String>>>()
         };
         Some(match e {
+            Expr::Lit(v @ serde_json::Value::Object(_)) => crate::expr::text(v),
             Expr::Lit(v) => v.to_string(),
             Expr::Str(parts) => {
                 let mut out = String::from("\"");
@@ -2447,8 +2484,10 @@ impl<'a> Typer<'a> {
             // Numbers by size and texts by the alphabet; anything else
             // has no order of its own, and says by what with `.sort_by`.
             ("sort", Type::List(inner))
-                if !matches!(plain(inner), Type::Int | Type::Text | Type::Url)
-                    && choices_of(inner).is_none()
+                if !matches!(
+                    plain(inner),
+                    Type::Int | Type::Text | Type::Url | Type::Money
+                ) && choices_of(inner).is_none()
                     && !inner.is_hole() =>
             {
                 self.err(
@@ -2467,6 +2506,10 @@ impl<'a> Typer<'a> {
                 _ => Type::Optional(inner.clone()),
             }),
             ("sum", Type::List(inner)) if **inner == Type::Int => Some(Type::Int),
+            // Of no amounts there is no sum: it would be in no currency.
+            ("sum", Type::List(inner)) if **inner == Type::Money => {
+                Some(Type::Optional(Box::new(Type::Money)))
+            }
             ("host", Type::Url | Type::Text) => Some(Type::Text),
             // `.is_empty`, `.to_cents`, `.abs`: the language's own members,
             // with no value given, read like fields.
@@ -2540,6 +2583,8 @@ impl<'a> Typer<'a> {
                 serde_json::Value::Number(_) => Some(Type::Int),
                 serde_json::Value::String(_) => Some(Type::Text),
                 serde_json::Value::Null => Some(Type::nothing()),
+                // `18.50 EUR`: the one record written without its type.
+                serde_json::Value::Object(_) => Some(Type::Money),
                 _ => None,
             },
             Expr::Str(parts) => {
@@ -2634,6 +2679,9 @@ impl<'a> Typer<'a> {
             }
             Expr::Neg(x) => {
                 let t = self.expr(x, scopes, locals, line);
+                if t == Some(Type::Money) {
+                    return t;
+                }
                 self.fits(&t, &Type::Int, line, "what follows `-`");
                 Some(Type::Int)
             }
@@ -3160,6 +3208,19 @@ impl<'a> Typer<'a> {
                         }
                         Some(Type::Bool)
                     }
+                    ">" | "<" | ">=" | "<=" | "+" | "-" | "*" | "/" | "%"
+                        if a == Some(Type::Money) || b == Some(Type::Money) =>
+                    {
+                        // Two currencies written out: known before any run.
+                        if let ("+" | "-" | ">" | "<" | ">=" | "<=", Expr::Lit(x), Expr::Lit(y)) =
+                            (*op, &**l, &**r)
+                        {
+                            if let Some(why) = crate::money::two_currencies(x, y) {
+                                self.err(line, why);
+                            }
+                        }
+                        self.money_op(op, &a, &b, line)
+                    }
                     ">" | "<" | ">=" | "<=" => {
                         self.fits(&a, &Type::Int, line, &format!("the left of `{op}`"));
                         self.fits(&b, &Type::Int, line, &format!("the right of `{op}`"));
@@ -3501,13 +3562,16 @@ impl<'a> Typer<'a> {
                                     Some(Type::Optional(Box::new(Type::Int)))
                                 }
                             }
+                            "sum_by" if made == Some(Type::Money) => {
+                                Some(Type::Optional(Box::new(Type::Money)))
+                            }
                             "sum_by" => {
                                 self.fits(&made, &Type::Int, line, &what);
                                 Some(Type::Int)
                             }
                             _ => {
                                 if let Some(k) = made.as_ref().map(plain) {
-                                    if !matches!(k, Type::Int | Type::Text) {
+                                    if !matches!(k, Type::Int | Type::Text | Type::Money) {
                                         self.err(
                                             line,
                                             format!(

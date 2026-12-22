@@ -41,6 +41,8 @@ pub struct Parser<'s> {
     self_ty: Option<Type>,
     /// The types made from a type that takes types, as they are written.
     applied: Applied,
+    /// The program declares a type named `Money`: the name is that type's.
+    own_money: bool,
     /// Steps a step stood for more than one of (`let (a, b) = ...`): those
     /// after the first, for whoever gathers the steps.
     queued: Vec<Step>,
@@ -846,6 +848,11 @@ impl<'s> Parser<'s> {
         resolve: Option<&'s Resolve<'s>>,
         str_locals: StrLocals,
     ) -> Parser<'s> {
+        let own_money = resolve.is_some_and(|r| r("Money", 0).is_some())
+            || toks.windows(2).any(|w| {
+                matches!((&w[0].tok, &w[1].tok), (Tok::Ident(k), Tok::Ident(n))
+                    if matches!(k.as_str(), "type" | "enum") && n == "Money")
+            });
         Parser {
             src,
             toks,
@@ -863,6 +870,7 @@ impl<'s> Parser<'s> {
             type_params: vec![],
             self_ty: None,
             applied: Default::default(),
+            own_money,
             queued: vec![],
             out_types: vec![],
             returned: 0,
@@ -1151,11 +1159,53 @@ impl<'s> Parser<'s> {
         })
     }
 
+    /// `18.50 EUR`, `1500 JPY`: a number and the code of a currency on one
+    /// line, that is not the head of an arm (`USD => 2  EUR => 3`).
+    fn money_ahead(&self) -> bool {
+        let (n, c) = (&self.toks[self.pos], self.toks.get(self.pos + 1));
+        matches!(n.tok, Tok::Int(_) | Tok::Dec(_))
+            && c.is_some_and(|c| {
+                c.line == n.line
+                    && matches!(&c.tok, Tok::Ident(w) if crate::money::decimals(w).is_some())
+            })
+            && !arm_follows(&self.toks, self.pos + 2)
+            && !matches!(self.peek_n(2), Tok::Sym("(" | "::" | ":"))
+    }
+
+    /// The amount `money_ahead` saw.
+    fn money(&mut self) -> PResult<crate::money::Money> {
+        let line = self.line();
+        let n = match self.bump() {
+            Tok::Dec(d) => d,
+            Tok::Int(n) => n.to_string(),
+            _ => String::new(),
+        };
+        let currency = self.ident()?;
+        crate::money::Money::parse(&format!("{n} {currency}"))
+            .map_err(|why| format!("line {line}: {why}"))
+    }
+
+    /// The most of a `limit total`: a whole number, or an amount of money,
+    /// in the smallest unit of its currency.
+    fn most(&mut self) -> PResult<(i64, Option<String>)> {
+        if self.money_ahead() {
+            let m = self.money()?;
+            return Ok((m.minor, Some(m.currency)));
+        }
+        Ok((self.int()?, None))
+    }
+
     /// `shop.refund.cents`: the tool and the input a total is kept of.
-    fn total(path: &str, most: i64, line: usize) -> PResult<Policy> {
+    fn total(path: &str, most: i64, money: Option<String>, line: usize) -> PResult<Policy> {
         match path.rsplit_once('.') {
             Some((tool, input)) if tool.contains('.') && !tool.ends_with('*') => {
-                Ok(Policy::LimitTotal(tool.into(), input.into(), most, line))
+                Ok(Policy::LimitTotal(
+                    tool.into(),
+                    input.into(),
+                    most,
+                    line,
+                    money,
+                ))
             }
             _ => Err(format!(
                 "line {line}: a total is kept of one input of one tool: `limit total shop.refund.cents to 100000`"
@@ -2028,14 +2078,28 @@ impl<'s> Parser<'s> {
                     }
                 };
                 let whole = amount.parse::<i64>().ok();
-                if self.eat_kw("in") {
+                // `at most 2000.00 EUR in total for bank.pay.amount`: beside
+                // `at most 2.00 USD`, which is what the models may cost.
+                if matches!(self.peek(), Tok::Ident(w) if crate::money::decimals(w).is_some())
+                    && matches!(self.peek_n(1), Tok::Ident(w) if w == "in")
+                {
+                    let currency = self.ident()?;
+                    let most = crate::money::Money::parse(&format!("{amount} {currency}"))
+                        .map_err(|why| format!("line {line}: {why}"))?;
+                    self.bump();
+                    self.expect_kw("total")?;
+                    self.expect_kw("for")?;
+                    let path = self.dotted()?;
+                    f.policy
+                        .push(Self::total(&path, most.minor, Some(currency), line)?);
+                } else if self.eat_kw("in") {
                     // `at most 100000 in total for shop.refund.cents`
                     self.expect_kw("total")?;
                     self.expect_kw("for")?;
                     let path = self.dotted()?;
                     let n =
                         whole.ok_or(format!("line {line}: a total of calls is a whole number"))?;
-                    f.policy.push(Self::total(&path, n, line)?);
+                    f.policy.push(Self::total(&path, n, None, line)?);
                 } else if self.eat_kw("calls") {
                     self.expect_kw("to")?;
                     let pattern = self.dotted()?;
@@ -4886,7 +4950,7 @@ impl<'s> Parser<'s> {
         };
         // The type the methods are looked up under.
         let of = match &target {
-            Type::Text | Type::Int | Type::Bool | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File => {
+            Type::Text | Type::Int | Type::Bool | Type::Url | Type::Money | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File => {
                 crate::expr::type_name(&target)
             }
             Type::Named(n) => match self.applied.get(n) {
@@ -5692,6 +5756,8 @@ impl<'s> Parser<'s> {
             "Int" => Type::Int,
             "Bool" => Type::Bool,
             "Url" => Type::Url,
+            // A type the program declares by that name is its own.
+            "Money" if !self.own_money => Type::Money,
             "Audio" => Type::Audio,
             "Image" => Type::Image,
             "Video" => Type::Video,
@@ -6820,15 +6886,17 @@ impl<'s> Parser<'s> {
             // `limit total shop.refund.cents to 100000 per 30d per customer(id)`
             let path = self.dotted()?;
             self.expect_kw("to")?;
-            let most = self.int()?;
+            let (most, money) = self.most()?;
             let tail = self.limit_tail(line)?;
-            let Policy::LimitTotal(tool, input, _, _) = Self::total(&path, most, line)? else {
+            let Policy::LimitTotal(tool, input, _, _, money) =
+                Self::total(&path, most, money, line)?
+            else {
                 unreachable!()
             };
             if tail.0.is_none() && tail.2.is_none() && tail.3.is_none() && scope.is_none() {
-                return Ok(Policy::LimitTotal(tool, input, most, line));
+                return Ok(Policy::LimitTotal(tool, input, most, line, money));
             }
-            return Ok(counted(Counting::Total(tool, input), most, tail));
+            return Ok(counted(Counting::Total(tool, input, money), most, tail));
         }
         if self.eat_kw("turns") {
             let n = self.int()?;
@@ -9781,6 +9849,10 @@ impl<'s> Parser<'s> {
         if self.eat_sym("-") {
             // `-5.abs` is 5: a number written with its sign is one value,
             // and what follows the `.` is asked of it.
+            if self.money_ahead() {
+                let e = Expr::Neg(Box::new(Expr::Lit(self.money()?.value())));
+                return self.postfix_on(e);
+            }
             if let Tok::Int(n) = self.peek().clone() {
                 self.bump();
                 let e = Expr::Neg(Box::new(Expr::Lit(Value::from(n))));
@@ -9943,6 +10015,9 @@ impl<'s> Parser<'s> {
         let line = self.line();
         self.a_value_can_begin()?;
         match self.peek().clone() {
+            Tok::Int(_) | Tok::Dec(_) if self.money_ahead() => {
+                Ok(Expr::Lit(self.money()?.value()))
+            }
             Tok::Int(n) => {
                 self.bump();
                 Ok(Expr::Lit(Value::from(n)))
@@ -9999,7 +10074,7 @@ impl<'s> Parser<'s> {
                 Ok(Expr::Struct(String::new(), items))
             }
             Tok::Dec(d) => self.stop(&format!(
-                "`{d}`: decimal numbers are not part of the language: use whole numbers"
+                "`{d}`: decimal numbers are not part of the language: use whole numbers, or, for an amount of money, write its currency: `{d} EUR`"
             )),
             Tok::Sym("[") => {
                 self.bump();

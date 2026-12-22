@@ -3114,7 +3114,7 @@ is not handed everything that happens to exist around it.
 **System prompt.** A task receives, in this order: its agent's, those of the
 workflows around it (outermost first), its own.
 
-Types: `Text`, `Int`, `Bool`, `Url`, the files `Audio`, `Image`, `Video`,
+Types: `Text`, `Int`, `Bool`, `Url`, `Money` (below, *Money*), the files `Audio`, `Image`, `Video`,
 `Document`, `Model3D` and `File` (§3), `List<T>`, `Approval`, `Agent` (§2),
 those declared with `type Name { field: Type }` or
 `type Name = "one" | "other"`, an `enum` (§5), and any of them followed by
@@ -3868,6 +3868,8 @@ functions of the language do the rest:
 | Function | Gives |
 |---|---|
 | `abs(n)`, `pow(n, e)` | `Int` |
+| `money(minor, currency)` | `Money`: an amount from a count of the currency's smallest unit, `money(1850, "EUR")`; a currency that is not in ISO 4217 stops the run |
+| `money_in(text, currency)` | `Money?`: the amount a text writes, read as `scaled` reads it, in a currency the program names: `money_in("1 060,50 €", "EUR")` |
 | `div_round(a, b)` | `Int`: a / b to the nearest, a half away from zero, as accounts round (`div_round(5, 2)` is 3) |
 | `scaled(text, places)` | `Int?`: the number a text writes, times ten to the places, however it is written: `scaled("1 060,00 €", 2)`, `scaled("£1,340.00", 2)` and `scaled("CHF 1'250.50", 2)` are 106000, 134000 and 125050. Of a comma and a dot, the last is the decimal mark; one alone is, unless exactly three digits follow it and the number does not start with 0. None when there is no number, or one with more decimals than `places` |
 | `decimal(n, places)`, `grouped(n, places)` | `Text`: `decimal(106050, 2)` is `"1060.50"`, `grouped(106050, 2)` is `"1,060.50"` |
@@ -3886,6 +3888,28 @@ functions of the language do the rest:
 A program's own `fn` of the same name comes first (`range`, `min` and `max`
 cannot be taken).
 
+**Money.** An amount that carries its currency is a `Money`, written as a
+number and a code of ISO 4217 on one line: `18.50 EUR`, `1500 JPY`. It is held
+in the currency's smallest unit, with the decimals that currency has (two for
+euros, none for yen, three for Kuwaiti dinars): `18 EUR` is 18.00 EUR, and
+`18.505 EUR` and `1.5 JPY` do not compile. Amounts in one currency are added,
+taken away and compared (`+` `-` `<` `<=` `>` `>=`), and multiplied by an
+`Int`. Two currencies are never put together: the compiler refuses it where
+both are written out, and the run stops where it is only known then. An
+amount is not divided: `.shares(n)` gives shares that add up to it,
+`.times("0.20")` a part of it, `.converted(rate, currency)` its worth in
+another currency, each rounded once, a half away from zero. A rate is a text,
+since it has decimals, and comes from the program: the language knows none.
+`==` of two currencies is false. The sum of an empty list of amounts is none
+(`xs.sum ?? 0 EUR`): it would be in no currency.
+
+Outside the program an amount is `{"money": "18.50", "currency": "EUR"}`, with
+exactly the decimals of its currency, in tools' arguments, journals, inputs
+and what a model hands in; one written otherwise is refused with what is
+wrong. A cell of a CSV file, an input on the command line and a tool that
+answers in text may write `18.50 EUR`. Written into a text it is `18.50 EUR`.
+A type a program itself names `Money` is used in place of this one.
+
 **`.to_*` and `.is_*`.** As in Rust, what a value turns into and what can be
 asked of it are written after it, with `()` or without when nothing is
 given (`t.is_empty` or `t.is_empty()`). So are all the language's methods
@@ -3900,7 +3924,8 @@ program's method takes none of these names (§5, *Methods*).
 | moment (a text in RFC 3339, as `started`) | `.is_moment` | `.add_minutes(n)`, `.add_hours(n)` (in UTC), `.minutes_until(other)` (`Int`), `.day_in(zone)`, `.time_in(zone)` (`HH:MM`; an IANA zone) |
 | IBAN (a text) | `.is_iban` (its country's length and its check digits, mod 97) | `.to_iban` (`Text?`: the first IBAN a text writes, checked, compact: `"Pay to: de89 3704 0044 0532 0130 00"` is `"DE89370400440532013000"`), `.iban_country`, `.iban_printed` (in groups of four) |
 | `Int` | `.is_zero`, `.is_positive`, `.is_negative`, `.is_even`, `.is_odd` | `.abs`, `.signum`, `.pow(e)`, `.div_round(b)`, `.min(b)`, `.max(b)`, `.clamp(lo, hi)`, `.to_decimal(places)`, `.to_grouped(places)`, `.to_money` (cents written `"4,920.09"`), `.padded(width)` |
-| `List<Int>` | `.is_empty` (any list) | `.min`, `.max` (`Int?`) |
+| `Money` | `.is_zero`, `.is_positive`, `.is_negative` | `.minor` (`Int`), `.currency`, `.amount` (`"1060.50"`), `.grouped` (`"1,060.50 EUR"`), `.abs`, `.min(b)`, `.max(b)`, `.times(rate)`, `.converted(rate, currency)`, `.shares(n)` (`List<Money>`) |
+| `List<Int>`, `List<Money>` | `.is_empty` (any list) | `.min`, `.max` (`Int?`, `Money?`) |
 | anything | | `.to_text`, `.to_json` (a record as an object: `{ state: "done", ...doc, total: t.to_money }.to_json`) |
 
 Lists also take, as Rust's iterators do: `.find(x => …)` (the first item a
@@ -5722,11 +5747,17 @@ for` that agent (below).
   gate would. A call is counted by its key: made again after a refused
   attempt or a crash, it is the same call and counts once. A gate that is shut, or a limit that is reached, is not tried
   again: the task fails on it at once.
-- **`limit total`** keeps the sum of one whole-number input of one tool over
-  the calls of a run: `limit total shop.refund.cents to 50000`. A call that
+- **`limit total`** keeps the sum of one input of one tool over the calls of a
+  run: a whole number, `limit total shop.refund.cents to 50000`, or an amount
+  of money in the currency the line writes, `limit total bank.pay.amount to
+  2000.00 EUR`. A call that
   would take the sum past the limit is refused as a limit on calls is, and a
   call made again after a crash counts once. The tool must have a contract
-  that names that input, of type `Int`, or the compiler refuses the line. A
+  that names that input, of type `Int` or `Money`, or the compiler refuses the
+  line. A total in euros adds up euros: a call whose amount is in a currency
+  the policy keeps no total of is refused, or a change of currency would go
+  past every limit, and so is one below zero, which would make room for a
+  larger one. A
   `require` (§3) holds one call, this holds the run: together they say a
   refund is at most 200.00, and 500.00 in all.
 - **`limit tokens`** counts what the models of one run have read and written,
@@ -6254,7 +6285,7 @@ policy {
   `order.customer`, `email.lower`); `customer` is a name for the reader of the
   program. A call that does not give it, or gives something the expression
   cannot read, is counted under one shared name: what cannot be told apart is
-  not let through. `limit total` adds up one whole-number input as before, but
+  not let through. `limit total` adds up one input as before, but
   now per window and key. A limit on turns or money has no key.
 - *`for`.* `limit money "300.00" USD per month for support` counts only what
   agent `support` and the agents that start from it spend (a `policy for

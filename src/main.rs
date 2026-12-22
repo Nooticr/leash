@@ -4241,6 +4241,9 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
             Value::String(v)
         } else if let Some(shape) = shape {
             shape
+        } else if let (Some(leash::ast::Type::Money), Ok(m)) = (ty, leash::money::Money::parse(&v))
+        {
+            m.value()
         } else {
             serde_json::from_str(&v).unwrap_or(Value::String(v))
         };

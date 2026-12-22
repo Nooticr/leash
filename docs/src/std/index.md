@@ -23,6 +23,7 @@ checked by `leash check` and played by `leash test`.
 |---|---|
 | [Text](text.md) | texts: size, case, searching, cutting, reading numbers, amounts and dates out of them, languages, IBANs, large texts; `Url`, `Audio`, `Image` and the other file types share its methods |
 | [Int](numbers.md) | whole numbers, why there is no `Float`, and how money is computed without one |
+| [Money](money.md) | amounts with their currency, `18.50 EUR`: adding, converting, sharing them out, and limits on what is spent |
 | [Bool](bool.md) | `true` and `false`, `!`, `&&`, `\|\|` |
 | [List](list.md) | lists and every method on them: `map`, `filter`, `sort_by`, `group_by` and the rest |
 | [Map](map.md) | `Map<Text, T>`: values under texts, `get`, `with`, `to_map` and the rest; and when a record is better |

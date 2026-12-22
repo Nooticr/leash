@@ -1033,7 +1033,7 @@ impl Journal {
     /// What the whole numbers given as `input` to a tool add up to, over
     /// the calls of this run (a call is counted once, by its key); `but`
     /// is the call being weighed now.
-    pub fn total_of(&self, tool: &str, input: &str, but: &str) -> i64 {
+    pub fn total_of(&self, tool: &str, input: &str, but: &str, money: &Option<String>) -> i64 {
         let mut seen: HashSet<&str> = HashSet::new();
         let mut sum = 0i64;
         for e in &self.events {
@@ -1047,7 +1047,10 @@ impl Journal {
                 continue;
             };
             if seen.insert(key) {
-                sum += e["data"]["args"][input].as_i64().unwrap_or(0);
+                sum = sum.saturating_add(crate::policy_scope::adds_up(
+                    &e["data"]["args"][input],
+                    money,
+                ));
             }
         }
         sum
@@ -1390,8 +1393,8 @@ impl Shared {
     pub fn calls_to(&self, pattern: &str, but: &str) -> i64 {
         self.with(|j| j.calls_to(pattern, but))
     }
-    pub fn total_of(&self, tool: &str, input: &str, but: &str) -> i64 {
-        self.with(|j| j.total_of(tool, input, but))
+    pub fn total_of(&self, tool: &str, input: &str, but: &str, money: &Option<String>) -> i64 {
+        self.with(|j| j.total_of(tool, input, but, money))
     }
     pub fn approvals(&self, addr: &str) -> Vec<Approval> {
         self.with(|j| j.approvals(addr))
