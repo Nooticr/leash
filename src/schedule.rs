@@ -9,15 +9,15 @@ use chrono::{DateTime, Datelike, Duration, LocalResult, NaiveDate, NaiveDateTime
 use chrono_tz::Tz;
 
 /// Five fields, each the set of values it lets through.
-struct Cron {
-    minutes: Vec<u32>,
-    hours: Vec<u32>,
+pub(crate) struct Cron {
+    pub(crate) minutes: Vec<u32>,
+    pub(crate) hours: Vec<u32>,
     days: Vec<u32>,
     months: Vec<u32>,
-    weekdays: Vec<u32>,
+    pub(crate) weekdays: Vec<u32>,
     /// Whether the day of month and the day of week were written as `*`.
     any_day: bool,
-    any_weekday: bool,
+    pub(crate) any_weekday: bool,
 }
 
 const MONTHS: [&str; 12] = [
@@ -75,7 +75,7 @@ fn field(text: &str, min: u32, max: u32, names: &[&str], what: &str) -> Result<V
     Ok(out)
 }
 
-fn cron(text: &str) -> Result<Cron, String> {
+pub(crate) fn cron(text: &str) -> Result<Cron, String> {
     let f: Vec<&str> = text.split_whitespace().collect();
     if f.len() != 5 {
         return Err(format!(
@@ -95,7 +95,7 @@ fn cron(text: &str) -> Result<Cron, String> {
 }
 
 impl Cron {
-    fn day(&self, d: NaiveDate) -> bool {
+    pub(crate) fn day(&self, d: NaiveDate) -> bool {
         if !self.months.contains(&d.month()) {
             return false;
         }
@@ -110,7 +110,11 @@ impl Cron {
 }
 
 fn zone(s: &Schedule) -> Result<Tz, String> {
-    match &s.zone {
+    zone_of(s.zone.as_deref())
+}
+
+fn zone_of(zone: Option<&str>) -> Result<Tz, String> {
+    match zone {
         None => Ok(Tz::UTC),
         Some(z) => z.parse::<Tz>().map_err(|_| {
             format!("`{z}` is not a time zone (write it as Europe/Paris, America/New_York)")
@@ -118,7 +122,7 @@ fn zone(s: &Schedule) -> Result<Tz, String> {
     }
 }
 
-fn duration(d: &str) -> Result<i64, String> {
+pub(crate) fn duration(d: &str) -> Result<i64, String> {
     match crate::expr::duration_ms(d) {
         Some(ms) if ms >= 60_000 => Ok(ms),
         _ => Err(format!("`every {d}`: a minute at least (1m, 15m, 6h, 1d)")),
@@ -143,22 +147,27 @@ fn moment(text: &str, tz: Tz) -> Result<i64, String> {
     }
 }
 
-/// What is wrong with a schedule, if anything.
-pub fn validate(s: &Schedule) -> Result<(), String> {
-    let tz = zone(s)?;
-    (match &s.when {
+/// What is wrong with the moments of a schedule or of a shift, if anything.
+pub fn validate_when(when: &When, zone: Option<&str>) -> Result<(), String> {
+    let tz = zone_of(zone)?;
+    match when {
         When::Cron(c) => {
             let c = cron(c)?;
             // 31 February never comes.
-            if next_after(s, 0).is_none() {
-                let _ = c;
+            let from = NaiveDate::from_ymd_opt(2027, 1, 1).unwrap_or_default();
+            if !(0..366 * 5).any(|n| c.day(from + Duration::days(n))) {
                 return Err("this cron never comes".into());
             }
             Ok(())
         }
         When::Every(d) => duration(d).map(|_| ()),
         When::At(t) => moment(t, tz).map(|_| ()),
-    })?;
+    }
+}
+
+/// What is wrong with a schedule, if anything.
+pub fn validate(s: &Schedule) -> Result<(), String> {
+    validate_when(&s.when, s.zone.as_deref())?;
     if let Some(d) = &s.spread {
         let ms = crate::expr::duration_ms(d)
             .filter(|ms| *ms >= 1000)
@@ -359,79 +368,108 @@ pub fn holds(
     board: Option<&dyn crate::board::Board>,
     now: i64,
 ) -> Result<bool, String> {
-    use serde_json::Value;
-    let Some(cond) = &s.cond else {
-        return Ok(true);
-    };
-    let mut read = vec![];
-    crate::expr::reads(cond, &mut vec![], &mut read);
-    let mut globals: std::collections::HashMap<String, Value> = Default::default();
-    if file.tenant.is_some() {
-        globals.insert("tenant".into(), profile.clone());
-    }
     let zone = crate::zone::of_run(file, profile);
-    if let Some(day) = crate::zone::day_at(now, zone.as_deref()) {
-        globals.insert("today".into(), Value::String(day));
-    }
-    let notes_of = |holder: &str,
-                    decls: &[crate::ast::NoteDecl]|
-     -> Result<serde_json::Map<String, Value>, String> {
-        let held = match board {
-            Some(b) => crate::board::kept(
-                b,
-                "",
-                &crate::keep::Op::Notes {
-                    workflow: holder.to_string(),
-                },
-                now.max(0) as u64,
-            )
-            .map_err(|m| format!("the notes of `{holder}`: {m}"))?,
-            None => Value::Null,
+    Asked::new(file, workflow, s, profile, board, now)?.at(now, zone.as_deref())
+}
+
+/// A schedule's `when` with what it reads read once: asked of one moment, or
+/// of many to come as things stand now.
+pub struct Asked<'a> {
+    file: &'a crate::ast::File,
+    s: &'a Schedule,
+    globals: std::collections::HashMap<String, serde_json::Value>,
+}
+
+impl<'a> Asked<'a> {
+    pub fn new(
+        file: &'a crate::ast::File,
+        workflow: &crate::ast::Workflow,
+        s: &'a Schedule,
+        profile: &serde_json::Value,
+        board: Option<&dyn crate::board::Board>,
+        now: i64,
+    ) -> Result<Asked<'a>, String> {
+        use serde_json::Value;
+        let mut globals: std::collections::HashMap<String, Value> = Default::default();
+        let Some(cond) = &s.cond else {
+            return Ok(Asked { file, s, globals });
         };
-        let none = std::collections::HashMap::new();
+        let mut read = vec![];
+        crate::expr::reads(cond, &mut vec![], &mut read);
+        if file.tenant.is_some() {
+            globals.insert("tenant".into(), profile.clone());
+        }
+        let notes_of = |holder: &str,
+                        decls: &[crate::ast::NoteDecl]|
+         -> Result<serde_json::Map<String, Value>, String> {
+            let held = match board {
+                Some(b) => crate::board::kept(
+                    b,
+                    "",
+                    &crate::keep::Op::Notes {
+                        workflow: holder.to_string(),
+                    },
+                    now.max(0) as u64,
+                )
+                .map_err(|m| format!("the notes of `{holder}`: {m}"))?,
+                None => Value::Null,
+            };
+            let none = std::collections::HashMap::new();
+            let env = crate::expr::Env {
+                file,
+                globals: &none,
+                scopes: &[],
+                agents: &[],
+            };
+            let mut out = serde_json::Map::new();
+            for n in decls {
+                let v = match held.get(&n.name) {
+                    Some(h) if !h["value"].is_null() => h["value"].clone(),
+                    _ => crate::expr::eval(&n.default, &env, &mut vec![], &mut crate::host::NoHost)
+                        .map_err(|m| format!("note `{}`: its start: {m}", n.name))?,
+                };
+                out.insert(n.name.clone(), v);
+            }
+            Ok(out)
+        };
+        let own: Vec<_> = workflow
+            .body
+            .notes
+            .iter()
+            .filter(|n| read.contains(&n.name))
+            .cloned()
+            .collect();
+        if !own.is_empty() {
+            globals.extend(notes_of(&workflow.name, &own)?);
+        }
+        for set in file.shared_notes.iter().filter(|x| read.contains(&x.name)) {
+            let v = notes_of(&set.name, &set.notes)?;
+            globals.insert(set.name.clone(), Value::Object(v));
+        }
+        Ok(Asked { file, s, globals })
+    }
+
+    /// Whether it holds at a moment, `today` being the day it is then in
+    /// `zone`.
+    pub fn at(&mut self, at: i64, zone: Option<&str>) -> Result<bool, String> {
+        use serde_json::Value;
+        let Some(cond) = &self.s.cond else {
+            return Ok(true);
+        };
+        if let Some(day) = crate::zone::day_at(at, zone) {
+            self.globals.insert("today".into(), Value::String(day));
+        }
         let env = crate::expr::Env {
-            file,
-            globals: &none,
+            file: self.file,
+            globals: &self.globals,
             scopes: &[],
             agents: &[],
         };
-        let mut out = serde_json::Map::new();
-        for n in decls {
-            let v = match held.get(&n.name) {
-                Some(h) if !h["value"].is_null() => h["value"].clone(),
-                _ => crate::expr::eval(&n.default, &env, &mut vec![], &mut crate::host::NoHost)
-                    .map_err(|m| format!("note `{}`: its start: {m}", n.name))?,
-            };
-            out.insert(n.name.clone(), v);
+        let src = &self.s.cond_src;
+        match crate::expr::eval(cond, &env, &mut vec![], &mut crate::host::NoHost) {
+            Ok(Value::Bool(b)) => Ok(b),
+            Ok(v) => Err(format!("`when {src}` gives {v}, not true or false")),
+            Err(m) => Err(format!("`when {src}`: {m}")),
         }
-        Ok(out)
-    };
-    let own: Vec<_> = workflow
-        .body
-        .notes
-        .iter()
-        .filter(|n| read.contains(&n.name))
-        .cloned()
-        .collect();
-    if !own.is_empty() {
-        globals.extend(notes_of(&workflow.name, &own)?);
-    }
-    for set in file.shared_notes.iter().filter(|x| read.contains(&x.name)) {
-        let v = notes_of(&set.name, &set.notes)?;
-        globals.insert(set.name.clone(), Value::Object(v));
-    }
-    let env = crate::expr::Env {
-        file,
-        globals: &globals,
-        scopes: &[],
-        agents: &[],
-    };
-    match crate::expr::eval(cond, &env, &mut vec![], &mut crate::host::NoHost) {
-        Ok(Value::Bool(b)) => Ok(b),
-        Ok(v) => Err(format!(
-            "`when {}` gives {v}, not true or false",
-            s.cond_src
-        )),
-        Err(m) => Err(format!("`when {}`: {m}", s.cond_src)),
     }
 }

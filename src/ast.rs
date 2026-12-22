@@ -1951,6 +1951,23 @@ pub struct Schedule {
     /// that is its own and never changes, so that a hundred thousand
     /// tenants do not all begin at nine o'clock sharp.
     pub spread: Option<String>,
+    /// `schedule shift pricing ...` or `... in shift pricing`: the shift it
+    /// belongs to, whose hours a tenant may set (`shift.rs`).
+    pub shift: Option<String>,
+    /// `schedule shift pricing`: it begins at the shift's own moments (`when`
+    /// holds them once the program is verified). False for one written with
+    /// moments of its own, which moves with its shift.
+    pub at_shift: bool,
+    pub line: usize,
+}
+
+/// `shift pricing cron "30 7 * * *"`: the hours a part of the program works,
+/// as the program writes them. A tenant may set others for itself.
+#[derive(Debug, Clone)]
+pub struct ShiftDecl {
+    pub name: String,
+    pub when: When,
+    pub zone: Option<String>,
     pub line: usize,
 }
 
@@ -1964,12 +1981,22 @@ pub enum When {
     At(String),
 }
 
-impl Schedule {
+impl When {
     pub fn src(&self) -> String {
-        let when = match &self.when {
+        match self {
             When::Cron(c) => format!("cron \"{c}\""),
             When::Every(d) => format!("every {d}"),
             When::At(t) => format!("at \"{t}\""),
+        }
+    }
+}
+
+impl Schedule {
+    pub fn src(&self) -> String {
+        let when = match (&self.shift, self.at_shift) {
+            (Some(name), true) => format!("shift {name}"),
+            (Some(name), false) => format!("{} in shift {name}", self.when.src()),
+            (None, _) => self.when.src(),
         };
         let zone = self
             .zone
@@ -3668,6 +3695,8 @@ pub struct File {
     pub queues: Vec<QueueDecl>,
     /// `notes care { ... }`: notes kept under a name, for every workflow.
     pub shared_notes: Vec<SharedNotes>,
+    /// `shift pricing cron "30 7 * * *"`: the hours a tenant may move.
+    pub shifts: Vec<ShiftDecl>,
     /// `tenant Shop { name: Text  refund_limit_cents: Int = 5000 }`: what the
     /// program must know of each client business it serves.
     pub tenant: Option<TenantDecl>,

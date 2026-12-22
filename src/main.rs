@@ -2519,6 +2519,9 @@ fn cmd_schedule(path: &str) -> Result<i32, String> {
         for s in &w.body.schedules {
             any = true;
             println!("{}   schedule {}", w.name, s.src());
+            if let (Some(name), true) = (&s.shift, s.at_shift) {
+                println!("    (the hours of shift {name}: {})", s.when.src());
+            }
             let mut at = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_millis() as i64)
@@ -2534,6 +2537,9 @@ fn cmd_schedule(path: &str) -> Result<i32, String> {
             }
             if let Some(d) = &s.spread {
                 println!("    (each tenant begins up to {d} after these, at its own share of it, the same each time)");
+            }
+            if s.shift.is_some() {
+                println!("    (at a tenant's own hours, where it set some: GET /tenants/<id>/schedules says them)");
             }
             if s.cond.is_some() {
                 println!("    (for a tenant whose `when` holds at that moment; none is begun for the others)");

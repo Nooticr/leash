@@ -1564,6 +1564,13 @@ impl<'s> Parser<'s> {
                     ));
                 }
                 f.zone = Some((z, line));
+            } else if self.is_kw("shift")
+                && matches!(self.peek_n(1), Tok::Ident(_))
+                && matches!(self.peek_n(2), Tok::Ident(k) if k == "cron" || k == "every")
+            {
+                // `shift pricing cron "30 7 * * *"`: hours a tenant may set.
+                let s = self.shift_decl()?;
+                f.shifts.push(s);
             } else if (self.is_kw("tenant")
                 && matches!(self.peek_n(1), Tok::Ident(_))
                 && matches!(self.peek_n(2), Tok::Sym("{")))
@@ -6162,6 +6169,8 @@ impl<'s> Parser<'s> {
                 cond: None,
                 cond_src: String::new(),
                 spread: None,
+                shift: None,
+                at_shift: false,
                 line,
             }],
             steps: vec![watch, Step::Return(Expr::Var("sent".into()), line)],
@@ -6186,12 +6195,53 @@ impl<'s> Parser<'s> {
         })
     }
 
+    /// `shift pricing cron "30 7 * * *" zone "Europe/Paris"`, `shift sweep
+    /// every 4h`: the hours a part of the program works, which a tenant may
+    /// set for itself.
+    fn shift_decl(&mut self) -> PResult<ShiftDecl> {
+        let line = self.line();
+        self.bump();
+        let name = self.ident()?;
+        let when = match (self.ident()?.as_str(), self.peek().clone()) {
+            ("cron", Tok::Str(_)) => When::Cron(self.string()?),
+            ("every", Tok::Dur(d)) => {
+                self.bump();
+                When::Every(d)
+            }
+            _ => {
+                return Err(format!(
+                    "line {line}: a shift says its hours: `shift {name} cron \"30 7 * * *\"`, or `shift {name} every 4h`"
+                ))
+            }
+        };
+        let zone = if self.is_kw("zone") && matches!(self.peek_n(1), Tok::Str(_)) {
+            self.bump();
+            Some(self.string()?)
+        } else {
+            None
+        };
+        Ok(ShiftDecl {
+            name,
+            when,
+            zone,
+            line,
+        })
+    }
+
     fn schedule(&mut self) -> PResult<Schedule> {
         let line = self.line();
         self.bump();
+        let (mut shift, mut at_shift) = (None, false);
         let when = match self.ident()?.as_str() {
             "cron" => When::Cron(self.string()?),
             "at" => When::At(self.string()?),
+            "shift" => {
+                // The shift's own moments, written with it: put here once
+                // every file is read (`shift::settle`).
+                shift = Some(self.ident()?);
+                at_shift = true;
+                When::Cron(String::new())
+            }
             _ => match self.bump() {
                 Tok::Dur(d) => When::Every(d),
                 _ => {
@@ -6223,6 +6273,15 @@ impl<'s> Parser<'s> {
             } else if self.is_kw("as") && role.is_none() {
                 self.bump();
                 role = Some(self.ident()?);
+            } else if self.is_kw("in")
+                && matches!(self.peek_n(1), Tok::Ident(k) if k == "shift")
+                && matches!(self.peek_n(2), Tok::Ident(_))
+                && shift.is_none()
+            {
+                // `in shift pricing`: it moves with the shift.
+                self.bump();
+                self.bump();
+                shift = Some(self.ident()?);
             } else if self.is_kw("overlap")
                 && matches!(self.peek_n(1), Tok::Ident(k) if k == "allow")
             {
@@ -6256,6 +6315,8 @@ impl<'s> Parser<'s> {
             cond,
             cond_src,
             spread,
+            shift,
+            at_shift,
             line,
         })
     }
@@ -6390,7 +6451,7 @@ impl<'s> Parser<'s> {
                 self.bump();
                 b.budget = Some(self.budget()?);
             } else if self.is_kw("schedule")
-                && matches!(self.peek_n(1), Tok::Ident(k) if matches!(k.as_str(), "cron" | "every" | "at"))
+                && matches!(self.peek_n(1), Tok::Ident(k) if matches!(k.as_str(), "cron" | "every" | "at" | "shift"))
             {
                 b.schedules.push(self.schedule()?);
             } else if self.is_kw("notes") && matches!(self.peek_n(1), Tok::Sym("{")) {

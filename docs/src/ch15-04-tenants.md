@@ -470,16 +470,61 @@ workflow inbox_sweep() -> Text {
   anything else, since nothing else exists before a run.
 
 A tenant whose profile cannot be read at a moment (its profile tool refuses
-its key, or does not answer) has each schedule with a `when` passed over, and
+its key, or does not answer) has it asked for again every half a minute; a
+quarter of an hour later each schedule with a `when` is passed over, and
 counted. The server says so once for the tenant, with the reason, not once for
 each schedule at each moment. It says it again only if the reason changes, and
 once more when the profile can be read again. The `default` tenant of a server
 that serves many is often one of these: it asks with the operator's key, which
 a platform's profile tool does not take.
 
-`GET /tenants/acme/schedules` says Acme's own next moment, its `offset_ms`
-and its `when`. One clock, one sweeper and one look at carried work serve all
+`GET /tenants/acme/schedules` says Acme's own next moment, as its `when` stands
+now, and its `offset_ms`. One clock, one sweeper and one look at carried work serve all
 the tenants: a tenant costs no thread.
+
+### A client's own hours
+
+Acme wants its pricing analyst at 9:15, in New York, and not on Sundays. The
+program names the hours each part of it works, and says which schedules are
+part of them:
+
+```leash
+shift pricing cron "30 7 * * *"
+
+workflow pricing_day() -> Text {
+  access { run: [owner] }
+  schedule shift pricing as owner spread 30m
+  return "done"
+}
+workflow pricing_letter() -> Text {
+  access { run: [owner] }
+  schedule cron "40 9 * * mon" in shift pricing as owner spread 30m
+  return "done"
+}
+```
+
+`schedule shift pricing` begins at the shift's own moments. A schedule `in
+shift pricing` has moments of its own, and moves with it. Your application then
+sets Acme's, and only Acme's:
+
+```sh
+curl -X PUT $LEASH/tenants/acme/shifts -d '{"shifts": {"pricing":
+  {"time": "09:15", "zone": "America/New_York"}}}'
+```
+
+The day moves as one: the run of 7:30 is at 9:15 and Monday's letter, written
+at 9:40, at 11:25. Moved late, a day is drawn closer rather than past midnight.
+Instead of a `time`, `"cron": "15 9 * * 1-6"` (or a list) gives the shift other
+moments and other days, and `"every": "2h"` an interval; what a schedule wrote
+for a day no longer worked comes the next day that is. `"off": true` gives it
+none: say so when the employee is paused, and no profile is asked for it.
+
+To skip one moment, take the `next_run` of `GET /tenants/acme/schedules` and
+post it: `POST /tenants/acme/schedules/skip` with `{"run": "sched-..."}`.
+
+All of this is kept in Acme's folder, across restarts. A run is named for the
+moment the program wrote, wherever it is moved to, so changing the hours after
+the day's run has begun does not begin it twice.
 
 A tenant whose profile a tool serves has no file the server can find at
 start. Whoever hires says so: `PUT /tenants/acme` makes its folder and starts

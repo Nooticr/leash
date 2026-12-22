@@ -8,6 +8,28 @@
 - **A run's status says when each step ran.** `leash status --format json` and `GET /runs/{id}`
   give each step's `started_at` and, once it ended, `ended_at`. An application that draws a
   run's steps had only how long each took (`ms`), and no time to show beside it.
+- **A tenant's own hours: `shift`.** A schedule was the program's alone: a client who wanted its
+  analyst at 9:15, in New York, not on Sundays, or not tomorrow, had no way to say so. A program
+  now names the hours a part of it works (`shift pricing cron "30 7 * * *"`), a schedule begins at
+  them (`schedule shift pricing as owner`) or moves with them (`schedule cron "40 9 * * mon" in
+  shift pricing as owner`), and the operator sets a tenant's own over HTTP: `PUT
+  /tenants/{id}/shifts` with a `time`, a `cron` or an `every`, a `zone`, or `off`. The whole day of
+  the shift moves as one and stays in its day; what was written for a day no longer worked comes
+  the next worked one. `POST /tenants/{id}/schedules/skip` skips one moment. All of it is kept in
+  the tenant's folder, so the clock asks no profile for it. A run keeps the id of the moment the
+  program wrote: hours changed after the day's run do not begin it twice. Tenants that set nothing
+  keep the same moments and the same ids.
+- **`GET /schedules` says what will begin.** The next moment is the one of the tenant's own hours,
+  its `when` asked as things stand, without those it skips or that have begun; `next_run` is its
+  id. Before, a tenant whose `when` held for nothing was given a next moment all the same.
+  `?from=&to=` lists every moment of a window, for a calendar.
+- **A moment missed by under a quarter of an hour is made up for.** A server restarted at 7:29 and
+  back at 7:31 did not begin the runs of 7:30 at all, and neither did one whose profile tool did
+  not answer in that second (an application and Leash deployed together). The clock now goes on
+  from where the last process stopped looking (`<runs>/.clock`), asks for an unread profile again
+  every half a minute, and begins the last missed moment of each schedule, once.
+  `LEASH_SCHEDULE_GRACE_SECS` sets how long (0: as before). A tick of a tenant with nothing due is
+  now one comparison instead of a cron read for each of its schedules.
 - **A ready-listener whose runs keep failing is held back.** `on ready q` began a run whenever
   `q` had an item ready and no run of it was going. A run that failed before it took the item
   (a tool refused because the role was paused, say) left the item ready, and nothing counted

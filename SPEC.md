@@ -5107,17 +5107,27 @@ workflow digest(topic: Text = "the week") -> Text {
   every input either given there or with a default, a role that may run the
   workflow, and a program that reads no context. Two schedules of one
   workflow can give it different things.
-- `leash serve` is what begins them, from the moment it starts: what was due
-  while it was down is not made up for. The run's id is made from the workflow
-  and the moment, so a server started again begins that moment once.
+- `leash serve` is what begins them. A moment missed by a quarter of an hour at
+  most (the server was being replaced, the profile a `when` reads did not
+  answer) is made up for, the last one of each schedule; an older one is not
+  (`LEASH_SCHEDULE_GRACE_SECS` sets how long, 0 for never). A server that never
+  ran on this runs folder, and a tenant made since it started, begin from now.
+  The run's id is made from the workflow and the moment, so a server started
+  again begins that moment once.
 - While the last run a schedule began has not ended (it may be waiting on a
   person), the next moment is skipped and the server says so. Add
   `overlap allow` to begin it anyway. A call whose approval is `queued`
   does not hold the run (§8, *A question that does not hold the run*): the
   run ends, and the next moment begins.
-- `leash schedule <program>` and `GET /schedules` give the next moments
-  (for a tenant, `GET /tenants/{id}/schedules`: its own, with `offset_ms` and
-  `when`).
+- `leash schedule <program>` gives the next moments as the program writes them.
+  `GET /schedules` (for a tenant, `GET /tenants/{id}/schedules`) gives those to
+  come, as things stand now: the hours the tenant set (*A tenant's own hours*,
+  below) and its share of the spread, a moment it skips or whose run has begun
+  left out, and the `when` asked of each moment with the profile and the notes
+  of now. `next` is none when nothing is to come. With
+  `?from=<ms>&to=<ms>` (93 days at most) each schedule also lists its `moments`
+  in that window. A `when` that cannot be read is said (`unread`), and the
+  moments are then those of the hours alone.
 
 **For many tenants: `spread` and `when`.** A program that serves thousands of
 tenants (§*One program, many client businesses*) has thousands of runs due at
@@ -5147,13 +5157,73 @@ schedule every 1h as owner spread 50m when tenant.hired.contains("support") && l
   zone), the workflow's own notes and the shared sets of notes (their values on
   the tenant's board, or their start), and call functions; nothing else exists
   before a run (no input, no `check`, no agent, no rule), and the compiler says
-  so, naming what it may read. A `when` that cannot be read (the profile tool
-  fails) passes the moment over and says why, once until the reason changes.
+  so, naming what it may read. A profile that cannot be read (its tool fails)
+  is asked for again every half a minute until the moment is too old to begin
+  (a quarter of an hour), and a `when` that cannot be read passes the moment
+  over; each says why, once until the reason changes.
   It is written last: it runs to the end of the line.
 - One clock, one sweeper and one look at carried work serve all the tenants
   of a server, each remembering what it needs of a tenant by its id: a tenant
   costs no thread. Whether a schedule's last run has ended is read from the
   journal of the run it began, not from every journal it ever made.
+
+### A tenant's own hours: `shift`
+
+A schedule is the program's. A tenant may want the same work at another hour,
+on other days, in another zone, or not at all, and a program that serves many
+cannot be written for each. A `shift` names the hours a part of the program
+works, and the operator may set others for one tenant:
+
+```
+shift pricing cron "30 7 * * *"                       // or `every 4h`; `zone "..."` may follow
+
+workflow daily() -> Text {
+  schedule shift pricing as owner spread 30m          // at the shift's own moments
+  …
+}
+workflow letter() -> Text {
+  schedule cron "40 9 * * mon" in shift pricing as owner spread 30m   // moves with it
+  …
+}
+```
+
+```
+PUT /tenants/{id}/shifts   {"shifts": {"pricing": {"time": "09:15", "zone": "America/New_York"}}}
+```
+
+- What a tenant sets of a shift, each part unsaid staying the program's:
+  `time`, the time of day its first moment is moved to; or `cron`, one or a
+  list, or `every`, its moments in place of the program's; `zone`; and `off`,
+  true when it does not work: none of its schedules has a moment. The body is
+  all the tenant sets: a shift it leaves out is the program's again. It is
+  kept in the tenant's folder (`.shifts.json`) and never asked of its profile,
+  which may be a call: to know whether a moment has come the clock would make
+  one for every tenant at every look.
+- **The day of a shift moves as one.** `schedule cron … in shift` is moved by as
+  much as the shift's first time of day is, so what is written to follow
+  another still does: with the shift above at 9:15, the letter is at 11:25.
+  When that would take some of a day past midnight, that side of the day is
+  drawn closer instead, in the same order: a moment never changes day, and its
+  share of the `spread` never takes it past midnight. An `every` in a shift
+  keeps its own interval.
+- **A day the shift no longer works** (the program's shift works it, the
+  tenant's `cron` does not) begins nothing. What a schedule of its own wrote
+  for that day comes on the next day that is worked: Monday's letter on
+  Tuesday, once.
+- **A moment keeps the run it was written for.** The run's id is made from the
+  moment the program wrote, wherever it is moved to. So a run that began at
+  7:30 is not begun again when the shift is moved to 9:15 the same day (the
+  next is the day after's), and one skipped stays skipped.
+- `POST /tenants/{id}/schedules/skip` `{"run": "<next_run>"}` skips one moment,
+  by the `next_run` that `GET …/schedules` gives; `"skip": false` takes it back.
+  Asked again, it changes nothing more; a run that has begun is a `409`.
+- A run begun by a shift given a `zone` reads `today` there, as does its
+  `when`, and so does a run it `spawn`s.
+- `GET /tenants/{id}/shifts` gives the program's shifts with what the tenant set
+  of each, the moments it skips, and the names it set that the program does
+  not declare (kept: its next version may).
+- A name no `shift` declares, a shift declared twice, and an `at` in a shift are
+  refused by the compiler. A package declares none.
 
 ### Whose day it is: `zone`
 
@@ -9356,7 +9426,11 @@ it came from is not touched, and is not forked while a process plays it.
 leash serve my-program/ --port 7700 --runs runs/      # --host 0.0.0.0 to listen beyond this machine
 
 GET  /workflows                 what the program can start
-GET  /schedules                 the scheduled workflows and when each begins next
+GET  /schedules                 the scheduled workflows and when each begins next; `?from=&to=` (ms): each
+                                one's moments in that window (§6)
+POST /schedules/skip            {run, skip?}  that moment begins no run (`skip: false`: it does after all)
+GET  /shifts                    the hours set for the program's shifts, and the moments skipped (§6)
+PUT  /shifts                    {shifts: {name: {time | cron | every, zone, off}}}  sets them, all at once
 GET  /team                      the team's goal, figures, targets, spending and runs
 POST /signals                   {signal, value, as}   -> the runs it began
 GET  /runs?as=role&state=       the runs this role may watch; `&called=NAME`: only those in which an
