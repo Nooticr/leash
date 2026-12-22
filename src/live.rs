@@ -2144,6 +2144,91 @@ impl LiveHost {
         s.request(method, params, limit)
     }
 
+    /// One call to a tool of an MCP server, by the server's name for it.
+    fn mcp(
+        &mut self,
+        set: &str,
+        name: &str,
+        remote: &str,
+        args: &Value,
+        key: &str,
+    ) -> Result<Value, String> {
+        // Where MCP carries what is about the call and not part of it: the
+        // run and step that made it, so that a server which charges or
+        // audits its calls knows whose they are, and the key that makes a
+        // second sending of it the same call.
+        let mut params = json!({"name": remote, "arguments": args, "_meta": {"leash": self.from}});
+        if !key.is_empty() {
+            params["_meta"]["idempotencyKey"] = json!(key);
+        }
+        let r = self.rpc(set, "tools/call", params)?;
+        let text: Vec<&str> = r["content"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|c| c["text"].as_str())
+            .collect();
+        if r["isError"] == true {
+            return Err(text.join("\n"));
+        }
+        // A server built on the official SDKs wraps a tool that returns a
+        // plain value as `{"result": value}`: the value is what the tool said.
+        match &r["structuredContent"] {
+            Value::Null => {}
+            Value::Object(m) if m.len() == 1 && m.contains_key("result") => {
+                return Ok(m["result"].clone())
+            }
+            other => return Ok(other.clone()),
+        }
+        // A picture, a recording or a file in the answer is kept under
+        // `out/files/`: the answer names it by its path, and the agent that
+        // called the tool is shown it.
+        let root = self.file.root.clone();
+        let files = crate::seen::mcp_parts(&r["content"], root.as_deref(), name)?;
+        let words = text.join("\n");
+        Ok(match (files.len(), words.trim().is_empty()) {
+            (0, _) => Value::String(words),
+            (1, true) => Value::String(files[0].clone()),
+            (_, true) => json!(files),
+            _ => json!({"text": words, "files": files}),
+        })
+    }
+
+    /// One call to a shop (`ucp:`): with who buys and the call's key, and a
+    /// checkout completed only for what was agreed.
+    fn shop(
+        &mut self,
+        set: &str,
+        name: &str,
+        remote: &str,
+        profile: &str,
+        args: &Value,
+        key: &str,
+    ) -> Result<Value, String> {
+        let mut args = args.clone();
+        if remote == crate::ucp::COMPLETE {
+            let total = args
+                .as_object_mut()
+                .and_then(|m| m.shift_remove(crate::ucp::TOTAL))
+                .unwrap_or(Value::Null);
+            let agreed = crate::money::Money::read(&total)?;
+            let asked = crate::ucp::stamped(&json!({"id": args["id"]}), profile, "");
+            let now = self.mcp(set, name, crate::ucp::GET, &asked, "")?;
+            if let Some(why) = crate::ucp::refused(&now) {
+                return Err(why);
+            }
+            if crate::ucp::ready(&now, &agreed)? == crate::ucp::Ready::Placed {
+                return Ok(now);
+            }
+        }
+        let sent = crate::ucp::stamped(&args, profile, key);
+        let answer = self.mcp(set, name, remote, &sent, key)?;
+        match crate::ucp::refused(&answer) {
+            Some(why) => Err(why),
+            None => Ok(answer),
+        }
+    }
+
     fn rpc(&mut self, set: &str, method: &str, params: Value) -> Result<Value, String> {
         match self.rpc_once(set, method, params.clone()) {
             Err(e) if e.contains("HTTP 404 ") || e.contains("HTTP 400 ") => {
@@ -2585,45 +2670,10 @@ impl Host for LiveHost {
             .get(set)
             .map(|e| e.remote_name(name).to_string())
             .unwrap_or_else(|| name.to_string());
-        // Where MCP carries what is about the call and not part of it: the
-        // run and step that made it, so that a server which charges or
-        // audits its calls knows whose they are, and the key that makes a
-        // second sending of it the same call.
-        let mut params = json!({"name": remote, "arguments": args, "_meta": {"leash": self.from}});
-        if !key.is_empty() {
-            params["_meta"]["idempotencyKey"] = json!(key);
+        if let Some(profile) = self.tools.get(set).and_then(|e| e.ucp.clone()) {
+            return self.shop(set, name, &remote, &profile, args, key);
         }
-        let r = self.rpc(set, "tools/call", params)?;
-        let text: Vec<&str> = r["content"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|c| c["text"].as_str())
-            .collect();
-        if r["isError"] == true {
-            return Err(text.join("\n"));
-        }
-        // A server built on the official SDKs wraps a tool that returns a
-        // plain value as `{"result": value}`: the value is what the tool said.
-        match &r["structuredContent"] {
-            Value::Null => {}
-            Value::Object(m) if m.len() == 1 && m.contains_key("result") => {
-                return Ok(m["result"].clone())
-            }
-            other => return Ok(other.clone()),
-        }
-        // A picture, a recording or a file in the answer is kept under
-        // `out/files/`: the answer names it by its path, and the agent that
-        // called the tool is shown it.
-        let root = self.file.root.clone();
-        let files = crate::seen::mcp_parts(&r["content"], root.as_deref(), name)?;
-        let words = text.join("\n");
-        Ok(match (files.len(), words.trim().is_empty()) {
-            (0, _) => Value::String(words),
-            (1, true) => Value::String(files[0].clone()),
-            (_, true) => json!(files),
-            _ => json!({"text": words, "files": files}),
-        })
+        self.mcp(set, name, &remote, args, key)
     }
 
     fn judge(

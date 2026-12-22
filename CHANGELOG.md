@@ -17,6 +17,14 @@ added to or compared with an amount in another currency. `.converted("0.0061",
   amount is asked (`.amount`, `.times`, `.shares`) may still name a program's
   methods.
 
+**A program can buy from a shop.** `ucp: "https://…/profile.json"` in a `tools`
+block says that an MCP server speaks the Universal Commerce Protocol. The
+engine writes what the protocol asks of a buyer, and will only complete a
+checkout for the `total: Money` the program, its policy and its approvals saw:
+a price that moved in between is not paid, and an order whose answer was lost is
+not placed twice. See `examples/shop-checkout`. Tried against a stand-in held to
+the protocol's published schemas, not against a real shop.
+
 A loop over Claude costs less to run. Measured on Claude Haiku 5.5 against
 2.8.0, from an empty cache, five runs of each and every one right: 15% less a
 run on the loans of `compare/race4` (0.0171 dollar before, 0.0146 now) and

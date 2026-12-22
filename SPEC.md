@@ -1276,6 +1276,48 @@ program addressed it (see *What the engine fetches, sends and keeps*, §3): to
 `https://`, or to this machine; and a redirect is not followed, so the service
 that answered does not choose where the key goes next.
 
+### A shop: `ucp`
+
+```
+tools shop {
+  url: SHOP_MCP                                       // where the shop's profile says it speaks MCP
+  ucp: "https://buyer.example.com/ucp-profile.json"   // who buys
+  tool create_checkout(checkout: Cart) -> Checkout  acts  "Open a checkout."
+  tool complete_checkout(id: Text, total: Money, checkout: Payment) -> Checkout  once by id  "Pay."
+}
+```
+
+`ucp:` says that an MCP server is a shop that speaks the Universal Commerce
+Protocol (ucp.dev, its MCP binding of 2026-08-25), and gives the address of
+the profile that says who buys, on `https://`, which shops read. The tools are
+the protocol's (`create_checkout`, `get_checkout`, `update_checkout`,
+`complete_checkout`, `cancel_checkout`, the carts, the catalogue), with a
+contract like any other. What changes is what the engine does:
+
+- **`meta` is the engine's.** Each call carries the profile and a key that is a
+  UUID, the same each time the same call is sent again. A contract that takes
+  `meta` does not compile. Fields that are null are left out, since the
+  protocol's schemas know no null.
+- **`complete_checkout` says what it pays.** Its contract must take `total:
+  Money`, or the program does not compile: the protocol's own call names no
+  amount, so no rule, limit or person could weigh it. `total` is not sent.
+  Before the call, the engine asks the shop how the checkout stands
+  (`get_checkout`), and completes it only if it is `ready_for_complete` and
+  comes to exactly `total`, in its currency. Otherwise nothing is paid, and the
+  failure says why: another price, what is missing, or where the buyer must go
+  in person (`requires_escalation`).
+- **An order is not placed twice.** A checkout already `completed`, or being
+  so, when the call is sent again after a lost answer, is not completed again:
+  the shop's answer is the call's.
+- **A refusal is a failure**, with the shop's words: an answer whose
+  `ucp.status` is `error` holds no checkout.
+
+What the protocol leaves to others is left to them: the program is given the
+endpoint (the engine does not read `/.well-known/ucp`), the profile is hosted
+by whoever runs the program, requests are not signed (a shop that asks for HTTP
+Message Signatures refuses them), and the token that pays comes from a wallet
+the program names. `examples/shop-checkout` is a whole purchase.
+
 ### A database, read only: `db`
 
 A `db` is a set of tools each of which is one query on a database the program

@@ -896,6 +896,46 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// A shop (`ucp:`): what pays says what is paid, so that the policy, its
+    /// limits and whoever approves see the amount, and the engine holds the
+    /// shop to it.
+    fn shop(&mut self, e: &'a Endpoint) {
+        for t in &e.contracts {
+            if t.inputs.iter().any(|(n, _)| n == "meta") {
+                self.err(
+                    t.line,
+                    format!(
+                        "tool `{}` takes `meta`: the engine writes it for a shop (`ucp:`), leave it out",
+                        t.name
+                    ),
+                );
+            }
+        }
+        let paying = e
+            .names
+            .iter()
+            .find(|n| e.remote_name(n) == crate::ucp::COMPLETE);
+        let contract = e
+            .contracts
+            .iter()
+            .find(|t| e.remote_name(&t.name) == crate::ucp::COMPLETE);
+        let line = match (contract, paying) {
+            (Some(t), _)
+                if t.inputs
+                    .contains(&(crate::ucp::TOTAL.to_string(), Type::Money)) =>
+            {
+                return
+            }
+            (Some(t), _) => t.line,
+            (None, Some(_)) => e.line,
+            _ => return,
+        };
+        self.err(
+            line,
+            "`complete_checkout` pays: write what it takes, with `total: Money` among it (`tool complete_checkout(id: Text, total: Money, checkout: Payment) -> Checkout once by id \"...\"`). The policy, its limits and who approves read it, and the engine completes the checkout only if the shop asks just that".into(),
+        );
+    }
+
     /// What the program says of its tools, and, under `tools verified only`,
     /// that it says it of every one of them.
     fn contracts(&mut self) {
@@ -930,6 +970,9 @@ impl<'a> Checker<'a> {
             }
         }
         for e in &self.f.tools {
+            if e.ucp.is_some() {
+                self.shop(e);
+            }
             let mut names = HashSet::new();
             for t in &e.contracts {
                 if !names.insert(&t.name) {

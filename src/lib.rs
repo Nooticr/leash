@@ -112,6 +112,7 @@ pub mod trace;
 pub mod transport;
 pub mod travel;
 pub mod types;
+pub mod ucp;
 pub mod unchecked;
 pub mod unsaid;
 pub mod uuid;

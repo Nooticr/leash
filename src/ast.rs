@@ -3365,6 +3365,10 @@ pub struct Endpoint {
     /// one contract for each, built from its inputs and its result. `remote`
     /// holds, for each, the tool's name and the workflow's full path.
     pub workflows: bool,
+    /// `ucp: "https://me.example/profile.json"`: the set is a shop that
+    /// speaks the Universal Commerce Protocol, and this is the address of
+    /// the profile that says who buys (`src/ucp.rs`).
+    pub ucp: Option<String>,
     /// `command: "uvx"`: an MCP server that is a program of this machine,
     /// started by the engine and spoken to over its standard input and
     /// output, with these `args`, in `root`.

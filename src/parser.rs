@@ -3505,6 +3505,15 @@ impl<'s> Parser<'s> {
                     let what = format!("`{}`", e.name);
                     (e.url, e.url_var) = self.address(&what)?;
                 }
+                "ucp" if !handlers => {
+                    let p = self.string()?;
+                    if !(p.starts_with("https://") || p.starts_with("http://") && crate::net::is_local(&p)) {
+                        return Err(format!(
+                            "line {key_line}: `ucp` is the address of the profile that says who buys, on `https://`: shops read it (`ucp: \"https://example.com/ucp-profile.json\"`)"
+                        ));
+                    }
+                    e.ucp = Some(p);
+                }
                 // An MCP server that is a program of this machine.
                 "command" if !handlers => {
                     served = true;
@@ -3681,7 +3690,7 @@ impl<'s> Parser<'s> {
                 },
                 _ => {
                     return Err(format!(
-                        "line {}: expected `url`, `command`, `args`, `env`, `key`, `use`, `reads`, `untrusted`, `once`, `timeout`, `allow`, `root` or a `tool`, not `{key}`",
+                        "line {}: expected `url`, `ucp`, `command`, `args`, `env`, `key`, `use`, `reads`, `untrusted`, `once`, `timeout`, `allow`, `root` or a `tool`, not `{key}`",
                         self.line()
                     ))
                 }

@@ -176,6 +176,10 @@ fn declarations(file: &File) -> u32 {
                     .as_ref()
                     .map(|t| format!(" timeout {t}"))
                     .unwrap_or_default()
+                    + &e.ucp
+                        .as_ref()
+                        .map(|p| format!(" ucp {p}"))
+                        .unwrap_or_default()
                     + &if e.apis.is_empty() {
                         String::new()
                     } else {
