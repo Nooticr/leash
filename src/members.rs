@@ -405,6 +405,15 @@ pub fn hint(t: Option<&Type>, name: &str) -> String {
     if matches!(lower.as_str(), "push" | "append" | "add" | "concat") {
         return " (a list with one more item is `xs + [x]`)".into();
     }
+    // What a map has, asked of a list: of its pairs, as `.group_by` gives.
+    if let (Some(Type::List(item)), true) = (t, crate::maps::has_method(&lower)) {
+        return match &**item {
+            Type::Tuple(parts) if parts.len() == 2 => {
+                format!(" (a map has it: `.to_map` makes one of these pairs, `xs.to_map.{lower}`)")
+            }
+            _ => format!(" (a map has it: `xs.to_map(x => key)` makes one, each item under the key it gives)"),
+        };
+    }
     if let Some((_, real)) = ALIASES.iter().find(|(a, _)| *a == lower) {
         if have.contains(real) {
             return format!(" (did you mean `{real}`?)");

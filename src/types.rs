@@ -3865,7 +3865,17 @@ impl<'a> Typer<'a> {
                                     }
                                 };
                             }
-                            if crate::members::known(method) {
+                            // A method of a map, or one that goes through a
+                            // list, asked of a value that is neither: the run
+                            // would refuse it, so it is refused here. One the
+                            // program writes was looked for before this.
+                            let ours = self.f.methods(method).is_empty()
+                                && !self
+                                    .f
+                                    .traits
+                                    .iter()
+                                    .any(|t| t.methods.iter().any(|m| &m.name == method));
+                            if crate::members::known(method) || ours {
                                 self.err(
                                     line,
                                     format!(
@@ -3874,9 +3884,17 @@ impl<'a> Typer<'a> {
                                         crate::members::hint(Some(recv), method)
                                     ),
                                 );
-                                return None;
                             }
                         }
+                        // What it was given is still read.
+                        for a in args {
+                            if let Arg::Lambda(p, body) = a {
+                                locals.push((p.clone(), None));
+                                self.expr(body, scopes, locals, line);
+                                locals.pop();
+                            }
+                        }
+                        return None;
                     }
                 }
                 Some(Type::Bool)

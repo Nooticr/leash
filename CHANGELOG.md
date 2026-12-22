@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+**`leash check` and a run agree on every method.** Methods of a map asked of a
+value that is none, `.split_by(x => …)`, `.with` given one value: a program that
+could only stop was accepted. A test now plays every method the language has on
+every kind of value, and holds the two to the same answer. `.map_values` asked
+of what `.group_by` gives says to make it a map first, with `.to_map`.
+
 **Money with its currency.** `18.50 EUR` and `1500 JPY` are values of a new
 type, `Money`: exact, with the decimals each currency of ISO 4217 has, and never
 added to or compared with an amount in another currency. `.converted("0.0061",

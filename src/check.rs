@@ -6146,7 +6146,9 @@ impl<'a> Checker<'a> {
                     }
                     // `.matches(r"\\d+")`: a pattern written in the program is
                     // read now, not when the run reaches it.
-                    m if crate::members::PATTERNS.contains(&m) => {
+                    m if crate::members::PATTERNS.contains(&m)
+                        && !args.iter().any(|a| matches!(a, Arg::Lambda(..))) =>
+                    {
                         if let Some(Arg::Expr(Expr::Str(parts))) = args.first() {
                             if let [crate::ast::Part::Lit(p)] = parts.as_slice() {
                                 let p: String = p
