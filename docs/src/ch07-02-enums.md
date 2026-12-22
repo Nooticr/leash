@@ -145,7 +145,7 @@ test "a bug is a bug" {
     then returns "bug"
   expect done
   expect result == "bug"
-  expect event task.attempt_failed in sort
+  expect event output.rejected in sort
 }
 ```
 
@@ -186,17 +186,19 @@ main/sort  (agent desk, attempt 1)
   the test has the agent answer
     | submit({"kind":"crash"})
 
-main/sort  (agent desk, attempt 2)
-  sent again, with this added
-    | Your earlier attempts at this task were rejected:
-    | - attempt 1: `kind` is not a Kind: expected a Kind, one of "billing", "bug", "question", got crash
-    | The result must get past all of these at once.
+main/sort  (agent desk, attempt 1, turn 2)
+  then, from the tool
+    | submit: Not taken yet, for its form alone: `kind` is not a Kind: expected a Kind, one of "billing", "bug", "question", got crash.
+    | You handed in (as JSON): "crash"
+    | Keep what you have and put this right alone: hand `kind` in again, whole, with `submit`.
   the test has the agent answer
     | submit({"kind":"bug"})
 ```
 
 The choice type became a JSON Schema `enum`. The wrong word was refused and
-said back to the model, and the second attempt passed.
+said back to the model in the same conversation, and the second word passed.
+A wrong form is put right this way once in each attempt; the next one fails
+the attempt.
 
 A choice matters for safety too. A model that reads a customer's mail can be
 told by the mail what to write. When what it hands in can only be one of the
@@ -384,7 +386,7 @@ test "a shape the desk does not have is refused" {
     then returns { kind: "bug", verdict: { is: "Escalate", to: "engineering", why: "crash on start" } }
   expect done
   expect result == "bug: Escalate"
-  expect event task.attempt_failed in sort
+  expect event output.rejected in sort
 }
 ```
 

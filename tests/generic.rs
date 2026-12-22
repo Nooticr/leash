@@ -862,10 +862,10 @@ test "what does not fit the shape is handed back" {
     then returns { value: 7 }
   expect done
   expect result.0 == "Ana=10 | 1 | Ana:10 | 1 | 1 | Ana 4 | 7 | ok 3 quiet no: x | start1 | 0"
-  expect event task.attempt_failed in grow
-  expect event task.attempt_failed in list
+  expect event output.rejected in grow
+  expect event output.rejected in list
   expect event task.attempt_failed in pick
-  expect event task.attempt_failed in link
+  expect event output.rejected in link
 }
 "##,
     );
@@ -1087,9 +1087,9 @@ test "what an agent hands in is held to the type it was given" {
     then returns [{ name: "Cy", size: 9 }, 4]
   expect done
   expect result == "1 Ana (5) 7 Cy (9) 4 ANA (5) no Zed <Cy (9)> <number 4> NUMBER 4"
-  expect event task.attempt_failed in flows::count::gather
-  expect event task.attempt_failed in flows::count::grow
-  expect event task.attempt_failed in flows::count::both
+  expect event output.rejected in flows::count::gather
+  expect event output.rejected in flows::count::grow
+  expect event output.rejected in flows::count::both
 }
 "##;
 

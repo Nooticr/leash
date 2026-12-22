@@ -796,7 +796,7 @@ ok    a question is answered  (10 events)
 FAIL  a small refund goes out by itself
         examples/triage/main.leash:112: new snapshot, not yet accepted: snapshots/a-small-refund-goes-out-by-itself.snap.new written (`leash test --snapshots accept` keeps it)
 ok    a large refund waits for the owner  (14 events)
-ok    a shape the desk does not have is refused, and the task tried again  (17 events)
+ok    a shape the desk does not have is refused, and asked for again  (15 events)
 snapshots: 1 checked, 1 new
 4 test(s), 1 failed
 ```
@@ -810,7 +810,7 @@ $ leash test examples/triage --snapshots accept --holes off
 ok    a question is answered  (10 events)
 ok    a small refund goes out by itself  (12 events)
 ok    a large refund waits for the owner  (14 events)
-ok    a shape the desk does not have is refused, and the task tried again  (17 events)
+ok    a shape the desk does not have is refused, and asked for again  (15 events)
 snapshots: 1 checked, 1 accepted
 4 test(s), 0 failed
 ```

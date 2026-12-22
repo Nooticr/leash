@@ -104,7 +104,10 @@ fn the_task_said_again_beside_a_result_is_kept_and_said() {
             r#""Write one short sentence that welcomes Ana: Welcome, Ana!""#.to_string(),
         ),
         (QUALIFY, lead("the company is named as it is written")),
-        (QUALIFY, lead("lead.reason.words >= 4")),
+        (
+            &QUALIFY.replace("words >= 4", "words >= 3"),
+            lead("lead.reason.words >= 3"),
+        ),
         (
             &QUALIFY.replace("ensure lead.reason.words >= 4", ""),
             lead("reason"),

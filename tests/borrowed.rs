@@ -557,7 +557,7 @@ test "a shape the enum does not have is refused, then one it has is taken" {
     then returns { outcome: { is: "Bounced", reason: "full" }, note: "four", kinds: ["bug"] }
   expect done
   expect result == "bounced once: full / bounced full false / 4 / 5"
-  expect event task.attempt_failed in look
+  expect event output.rejected in look
 }
 
 test "a part of a shape of the wrong type is refused" {
@@ -566,7 +566,7 @@ test "a part of a shape of the wrong type is refused" {
     then returns { outcome: { is: "Bounced", reason: "full", retry: true }, kinds: ["bug"] }
   expect done
   expect result == "bounced full true / bounced full true / 0 / 5"
-  expect event task.attempt_failed in look
+  expect event output.rejected in look
 }
 
 test "an fn that never ends is stopped" {

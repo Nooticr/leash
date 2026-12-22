@@ -133,5 +133,5 @@ test "a part with no title is not a section" {
   task draft returns { title: "Bad", parts: [{ title: "A", parts: [{ parts: [] }] }, { title: "B", parts: [] }] }
     then returns { title: "Right", parts: [{ title: "A", parts: [] }, { title: "B", parts: [] }] }
   expect done
-  expect event task.attempt_failed in draft
+  expect event output.rejected in draft
 }

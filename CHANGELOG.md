@@ -22,7 +22,9 @@
 - **A form is put right without spending an attempt.** A result with a field missing or of another
   type, or an empty text, is given back once an attempt, in the same conversation, with every fault
   at once, what was handed in, and the last result of an earlier attempt that had the form
-  (`output.rejected`, `again: true`).
+  (`output.rejected`, `again: true`). A test that scripts one misshapen result and then a good one
+  sees no failed attempt any more: it says `expect event output.rejected in t` in the place of
+  `task.attempt_failed`.
 - **A record sent as text is read.** Its JSON in a string, or the parts of a tool call written out
   (`<parameter name="note">...`), for the whole result or a field of it, is taken when it then has
   exactly the type declared; `output.fixed` says it was repaired. When it cannot be, the agent is

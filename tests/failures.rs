@@ -282,6 +282,8 @@ fn a_kind_with_no_section_is_not_taken_from_the_plain_policy_and_a_plain_one_cou
         call("add", json!({"id": 1})),
         call("add", json!({"id": 1})),
         call("add", json!({"id": 1})),
+        // Empty, corrected once within the attempt, and empty again.
+        submit(""),
         submit(""),
         submit("fine"),
     ]);
@@ -580,7 +582,14 @@ workflow main() -> Text {{
 #[test]
 fn a_result_an_ensure_refused_is_an_output_failure_and_has_its_own_section() {
     let (crm, _) = service(|_, _| said(200, "\"x\""));
-    let (m, _) = model(vec![submit(""), submit(""), submit("fine")]);
+    let (m, _) = model(vec![
+        // Each attempt is corrected once in its own conversation.
+        submit(""),
+        submit(""),
+        submit(""),
+        submit(""),
+        submit("fine"),
+    ]);
     let policy = "  on fail output { retry 2 }\n  on fail { retry 0 notify owner \"x\" abort }";
     let src = program(&m, &crm, "", policy);
     let r = play(&src, "output.jsonl");
