@@ -393,6 +393,39 @@ pub fn act(
     kept(board, "", &op, now())
 }
 
+/// Every item of a queue dropped, open and closed: the queue starts again
+/// empty. An item is named by its key in a path, which a key with a space or
+/// a `/` cannot be; this names none.
+pub fn empty(file: &File, board: &dyn Board, queue: &str) -> Result<Value, String> {
+    if file.queue(queue).is_none() {
+        return Err(format!("no queue `{queue}`"));
+    }
+    let queue = queue.to_string();
+    let now = now();
+    let items = kept(
+        board,
+        "",
+        &Op::Items {
+            queue: queue.clone(),
+        },
+        now,
+    )?;
+    let mut dropped = 0;
+    for id in items
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|i| i["id"].as_str())
+    {
+        let op = Op::ItemDrop {
+            queue: queue.clone(),
+            id: id.into(),
+        };
+        dropped += kept(board, "", &op, now)?["dropped"].as_u64().unwrap_or(0);
+    }
+    Ok(json!({"dropped": dropped}))
+}
+
 /// Work handed to a queue from outside: the application says there is
 /// something to do. Held to the queue's type, named as every item is.
 pub fn add(
@@ -440,7 +473,8 @@ fn failed(m: String) -> (u16, Value) {
 /// (or `/{name}`); `GET /carried`, `GET /carried/{queue}[?state=]`, `POST
 /// /carried/{queue}` `{"item": ..., "until"?, "reason"?}`, `POST
 /// /carried/{queue}/{id}/release|ready|close` (`{"outcome": "done"|"blocked",
-/// "reason"}`), `DELETE /carried/{queue}/{id}`.
+/// "reason"}`), `DELETE /carried/{queue}/{id}` (or `/{queue}`, every item of
+/// it).
 #[allow(clippy::too_many_arguments)]
 pub fn route(
     file: &File,
@@ -501,6 +535,7 @@ pub fn route(
                 body["reason"].as_str().unwrap_or(""),
             ))
         }
+        ("DELETE", ["carried", q]) => ok(empty(file, board, q)),
         ("DELETE", ["carried", q, id]) => ok(act(file, board, q, id, "drop", true, "")),
         ("GET", ["locks"]) => ok(locks(board).map(|l| json!({"locks": l}))),
         ("POST", ["locks", name, "release"]) => {

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **A queue emptied: `DELETE /carried/{queue}`.** An item is dropped by its key, written in the
+  path, and a key with a space or a `/` could not be named there: an application that starts a
+  client's work afresh had no way to empty a queue. Every item goes, open and closed.
 - **`GET /runs/{id}` answers the name a run is listed by.** A going run is read by that name or
   by the id it names itself by in its tool calls, and the answer's `id` was whichever was asked
   for: an application could not learn that the two are one run.
