@@ -11,6 +11,9 @@
   a record of one `Text`, the answer is the result when it is long, passes every check, and is
   framed by nothing said to anyone (`output.taken`, `from: "the answer's text"`); in any doubt
   ("I'll now submit it", "Here is the report: ...") the agent is asked for it as before.
+- **`leash costs <RUN.jsonl>`: a run's dearest steps.** Step by step, the dearest first: turns,
+  tokens read afresh, written to and read back from the provider's cache, tokens written, money.
+  `--turns yes` lists every turn.
 - **A run that goes on no longer says that it stopped.** A step that failed in an `isolated` loop
   played the workflow's own `on fail`: the owner read "the daily run stopped before its note", once
   for each such step, of a run that ended well. The `notify` of a workflow's `on fail` is now held

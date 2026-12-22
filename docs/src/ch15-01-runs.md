@@ -166,6 +166,24 @@ or `csv`. Money is counted only for agents with a `price`, each currency apart;
 an agent with none shows its tokens and "no price", as above. Nothing is
 called: the journals are only read.
 
+For one run, name its journal: its steps come with the dearest first, and
+`--turns yes` gives every turn in the order it was taken.
+
+```console
+$ leash costs run.jsonl
+step                 turns  input  cache write  cache read  output  money
+main/report              3     57          900         900    9003  0.110100 USD
+main/read (2 items)      4     30         2400        2000     140  0.007600 USD
+--------------------------------------------------------------------------------
+total                    7     87         3300        2900    9143  0.117700 USD
+```
+
+`input` is what the model read afresh, `cache write` what the provider kept of
+it for the next turn (a quarter dearer over Anthropic's API), `cache read` what
+it read back (a tenth of the price, or less), `output` what it wrote, the
+dearest of the four. The table above says where to look: a report written
+twice.
+
 ## Answering: `leash answer`
 
 ```bash

@@ -139,6 +139,11 @@ const USAGE: &str = "leash: a workflow language for agents
                                          model turns, tokens, money (each currency apart) and tool
                                          calls, the most expensive first. DATE: 2026-03-01 (UTC) or a
                                          duration ago like 7d. Reads journals only; no model is called
+  leash costs  <RUN.jsonl> [--turns yes] [--format text|json|csv]
+                                         what one run spent, step by step, the dearest first: model
+                                         turns, tokens read afresh, written to and read back from the
+                                         provider's cache, tokens written, money. --turns: every turn
+                                         in the order it was taken
   leash learn  <program> [list | show ID | approve ID | reject ID | apply ID]
                [--runs DIR] [--since 30d] [--min 3] [--workflow NAME] [--all-versions yes]
                [--judge AGENT] [--json yes]
@@ -6041,7 +6046,16 @@ fn cmd_scores(path: &str, flags: &HashMap<String, String>) -> Result<i32, String
 
 /// `leash costs <program> [--runs DIR] [--by ...] [--since DATE] [--until DATE]
 /// [--format text|json|csv]`: what the runs in a folder spent.
+///
+/// `leash costs <RUN.jsonl> [--turns yes] [--format text|json|csv]`: one run,
+/// its steps with the dearest first, or its turns in order.
 fn cmd_costs(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+    if path.ends_with(".jsonl") {
+        return cmd_costs_of_run(path, flags);
+    }
+    if flags.contains_key("turns") {
+        return Err("--turns is of one run: leash costs <RUN.jsonl> --turns yes".into());
+    }
     let program = load(path)?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -6085,6 +6099,37 @@ fn cmd_costs(path: &str, flags: &HashMap<String, String>) -> Result<i32, String>
         ),
         "csv" => print!("{}", leash::costs::csv(&r)),
         _ => print!("{}", leash::costs::text(&r)),
+    }
+    Ok(0)
+}
+
+fn cmd_costs_of_run(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+    tenant_guard(path, flags)?;
+    // Said, not passed over: these choose among runs, and this is one.
+    if let Some(f) = ["by", "runs", "since", "until"]
+        .iter()
+        .find(|f| flags.contains_key(**f))
+    {
+        return Err(format!(
+            "--{f} is of the runs of a program (`leash costs <program> --{f} ...`), not of one run"
+        ));
+    }
+    let by_turn = flags
+        .get("turns")
+        .is_some_and(|v| !matches!(v.as_str(), "no" | "false" | "off"));
+    let r = leash::costs::run_report(path)?;
+    match flags.get("format").map(String::as_str) {
+        None | Some("text") => print!("{}", leash::costs::run_text(&r, by_turn)),
+        Some("json") => println!(
+            "{}",
+            serde_json::to_string_pretty(&r).map_err(|e| e.to_string())?
+        ),
+        Some("csv") => print!("{}", leash::costs::run_csv(&r, by_turn)),
+        Some(other) => {
+            return Err(format!(
+                "--format is `text`, `json` or `csv`, not `{other}`"
+            ))
+        }
     }
     Ok(0)
 }

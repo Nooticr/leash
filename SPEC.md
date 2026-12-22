@@ -5964,6 +5964,12 @@ for` that agent (below).
   is now still has it; `--by version` says which version is the current one.
   A run counts on the day it began (UTC); `--since` and `--until` take a date
   or a duration ago (`7d`), a date for `--until` being included.
+  `leash costs <RUN.jsonl>` is of one run: its steps, the dearest first, with
+  the tokens of each as the provider bills them (read afresh, written to its
+  cache, read back from it, written by the model), the items of a loop counted
+  as one step; `--turns yes` gives every turn in the order it was taken. They
+  are what `agent.turn` holds: `input_tokens`, `cache_write`, `cache_read`,
+  `output_tokens`, `money`.
 
 - **`limit rounds`**, **`limit steps`**, **`limit depth`** are what makes
   computing without a bound safe to leave running: the rounds of a `repeat
@@ -10237,6 +10243,7 @@ that holds it.
 | `leash audit <program> <journal> --verify [--pubkey HEX] [--format json]` | also checks the journal's chain of hashes and its signatures: the first line edited, removed or added; exit 1 when it does not hold (§11), and on a journal that is not chained or not checked; 2 for a run not ended |
 | `leash policy check <program> --against RUNS [--format json] [--settings code\|board]` | the policy put to the journals of real runs: which calls it would now refuse, ask about, notify or let through, against what happened; nothing is called (§8) |
 | `leash costs <program> [--runs DIR] [--by workflow\|step\|agent\|model\|version\|tenant\|day] [--since DATE] [--until DATE] [--format text\|json\|csv]` | what runs spent across every run in DIR: per group the runs, model turns, input, output and cache-read tokens, money (each currency apart) and tool calls, most money first, with a total (read-only; no model) |
+| `leash costs <RUN.jsonl> [--turns yes] [--format text\|json\|csv]` | what one run spent, step by step, the dearest first: turns, tokens read afresh, written to and read back from the provider's cache, tokens written, money; `--turns`: every turn in order |
 | `leash score <program> [--runs DIR] [--eval NAME]`, `leash scores <program> [--runs DIR] [--format json]` | score the share of finished runs an `eval live` names, with its judge; what the scoring found (§9) |
 | `leash learn <program> [list\|show ID\|approve ID\|reject ID\|apply ID] [--runs DIR] [--since 30d] [--min 3] [--judge AGENT]` | what keeps being refused, and one proposed change for each group: a computed `ensure`, or a criterion; nothing applies until approved (§9) |
 | `leash judges <program> [--runs DIR] [--since 30d] [--max-false-yes 10] [--min 5] [--check yes]` | each judge, and each criterion, against what the owner decided: agreement, false yes, false no; flags a judge that passes what the owner rejects (§9) |

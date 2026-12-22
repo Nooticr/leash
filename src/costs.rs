@@ -716,3 +716,262 @@ pub fn csv(r: &Value) -> String {
     }
     out
 }
+
+// ---- one run ----
+
+/// The tokens a turn is billed by, as the provider counts them: what it read
+/// afresh, what it wrote to the provider's cache, what it read back from it,
+/// and what it wrote.
+const COUNTED: [&str; 4] = ["input_tokens", "cache_write", "cache_read", "output_tokens"];
+
+/// Where one step stands in the run, for a person: its path with the items
+/// of loops taken out, and a name said twice running said once.
+fn place(path: &str, addr: &str) -> String {
+    let mut out: Vec<String> = vec![];
+    for part in strip(path).split('/') {
+        if !part.is_empty() && out.last().is_none_or(|p| p != part) {
+            out.push(part.to_string());
+        }
+    }
+    if out.is_empty() {
+        strip(addr)
+    } else {
+        out.join("/")
+    }
+}
+
+/// What each step of one run spent, the dearest first, and each of its turns
+/// in the order they were taken. The items of a loop are one step: `items`
+/// says over how many it was played. A turn read back from the journal when
+/// a run goes on was paid for once, and is not here a second time.
+pub fn run_report(path: &str) -> Result<Value, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let events: Vec<Value> = text
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|e| e.is_object() && e["kind"].is_string())
+        .collect();
+    let Some(first) = events.first().filter(|e| e["kind"] == "run.started") else {
+        return Err(format!("{path} is not the journal of a run"));
+    };
+    struct Step {
+        name: String,
+        items: BTreeSet<String>,
+        n: [u64; 4],
+        spend: Spend,
+    }
+    let mut steps: BTreeMap<String, Step> = BTreeMap::new();
+    let mut all = ([0u64; 4], Spend::default());
+    let mut turns: Vec<Value> = vec![];
+    // The attempt and the agent a task is on.
+    let mut at: HashMap<&str, (&Value, &Value)> = HashMap::new();
+    for e in &events {
+        let d = &e["data"];
+        let addr = e["addr"].as_str().unwrap_or("");
+        if e["kind"] == "task.started" {
+            at.insert(addr, (&d["attempt"], &d["agent"]));
+        }
+        if e["kind"] != "agent.turn" || d["replayed"] == true {
+            continue;
+        }
+        let name = place(e["path"].as_str().unwrap_or(""), addr);
+        let n = COUNTED.map(|k| d[k].as_u64().unwrap_or(0));
+        let step = steps.entry(strip(addr)).or_insert_with(|| Step {
+            name: name.clone(),
+            items: BTreeSet::new(),
+            n: [0; 4],
+            spend: Spend::default(),
+        });
+        step.items.insert(addr.to_string());
+        step.spend.turn("", d);
+        all.1.turn("", d);
+        for (i, x) in n.iter().enumerate() {
+            step.n[i] += x;
+            all.0[i] += x;
+        }
+        let (attempt, agent) = at
+            .get(addr)
+            .copied()
+            .unwrap_or((&Value::Null, &Value::Null));
+        let mut turn = json!({
+            "step": name,
+            "addr": addr,
+            "attempt": attempt,
+            "turn": d["turn"],
+            "agent": if d["agent"].is_string() { &d["agent"] } else { agent },
+            "calls": d["calls"],
+            "ms": d["ms"],
+            "money": money_json(&one(d)),
+        });
+        for (k, x) in COUNTED.iter().zip(n) {
+            turn[*k] = json!(x);
+        }
+        turns.push(turn);
+    }
+    let row = |name: &str, n: &[u64; 4], s: &Spend| {
+        let mut r = json!({
+            "step": name,
+            "turns": s.turns,
+            "money": money_json(&s.money),
+            "unpriced_turns": s.unpriced_turns,
+        });
+        for (k, x) in COUNTED.iter().zip(n) {
+            r[*k] = json!(x);
+        }
+        r
+    };
+    let mut rows: Vec<Step> = steps.into_values().collect();
+    // As across runs: each currency by itself, then the tokens.
+    let order: Vec<String> = all.1.money.keys().cloned().collect();
+    rows.sort_by_key(|s| {
+        let money: Vec<i64> = order
+            .iter()
+            .map(|c| s.spend.money.get(c).copied().unwrap_or(0))
+            .collect();
+        (std::cmp::Reverse((money, s.spend.tokens())), s.name.clone())
+    });
+    Ok(json!({
+        "run": crate::scoring::run_id(first),
+        "workflow": first["data"]["workflow"],
+        "steps": rows
+            .iter()
+            .map(|s| {
+                let mut r = row(&s.name, &s.n, &s.spend);
+                r["items"] = json!(s.items.len());
+                r
+            })
+            .collect::<Vec<_>>(),
+        "turns": turns,
+        "totals": row("total", &all.0, &all.1),
+    }))
+}
+
+/// The money of one turn, by currency.
+fn one(d: &Value) -> BTreeMap<String, i64> {
+    let mut s = Spend::default();
+    s.add_money("", d);
+    s.money
+}
+
+const RUN_HEAD: [&str; 6] = [
+    "turns",
+    "input",
+    "cache write",
+    "cache read",
+    "output",
+    "money",
+];
+
+/// One run as text: a line per step, or per turn, then the total.
+pub fn run_text(r: &Value, by_turn: bool) -> String {
+    let list = r[if by_turn { "turns" } else { "steps" }]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    if list.is_empty() {
+        return "no model turn in this run: it spent nothing\n".into();
+    }
+    let counted = |g: &Value| COUNTED.map(|k| g[k].to_string());
+    let mut rows: Vec<Vec<String>> = vec![];
+    let mut head = vec!["step".to_string()];
+    head.extend(RUN_HEAD.map(String::from));
+    if by_turn {
+        head[1] = "turn".into();
+    }
+    rows.push(head);
+    for g in &list {
+        let mut name = g["step"].as_str().unwrap_or("").to_string();
+        let mut row = vec![];
+        let turn = if by_turn {
+            // Attempts are counted from 1 and turns from 0, as in the journal.
+            // (A judge's has no number: it is a question of its own.)
+            match g["turn"].as_i64() {
+                Some(t) => format!("{}.{t}", g["attempt"].as_i64().unwrap_or(1)),
+                None => "judge".into(),
+            }
+        } else {
+            let items = g["items"].as_u64().unwrap_or(1);
+            if items > 1 {
+                name.push_str(&format!(" ({items} items)"));
+            }
+            g["turns"].to_string()
+        };
+        row.push(name);
+        row.push(turn);
+        row.extend(counted(g));
+        let mut g = g.clone();
+        if by_turn {
+            g["model_turns"] = json!(1);
+        } else {
+            g["model_turns"] = g["turns"].clone();
+        }
+        row.push(money_cell(&g));
+        rows.push(row);
+    }
+    let t = &r["totals"];
+    let mut total = vec!["total".to_string(), t["turns"].to_string()];
+    total.extend(counted(t));
+    let mut g = t.clone();
+    g["model_turns"] = g["turns"].clone();
+    total.push(money_cell(&g));
+    rows.push(total);
+    let n = RUN_HEAD.len() + 1;
+    let widths: Vec<usize> = (0..n)
+        .map(|i| rows.iter().map(|r| r[i].chars().count()).max().unwrap_or(0))
+        .collect();
+    let mut out = String::new();
+    for (at, row) in rows.iter().enumerate() {
+        if at + 1 == rows.len() {
+            out.push_str(&"-".repeat(widths.iter().sum::<usize>() + 2 * (n - 1)));
+            out.push('\n');
+        }
+        let line: Vec<String> = row
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                if i == 0 || i == n - 1 {
+                    format!("{c:<w$}", w = widths[i])
+                } else {
+                    format!("{c:>w$}", w = widths[i])
+                }
+            })
+            .collect();
+        out.push_str(line.join("  ").trim_end());
+        out.push('\n');
+    }
+    out
+}
+
+/// One run as CSV: a row per step (or turn) and currency.
+pub fn run_csv(r: &Value, by_turn: bool) -> String {
+    let mut out = String::from(if by_turn {
+        "step,attempt,turn"
+    } else {
+        "step,items,turns"
+    });
+    out.push_str(",input_tokens,cache_write,cache_read,output_tokens,currency,money\n");
+    let keys = if by_turn {
+        ["attempt", "turn"]
+    } else {
+        ["items", "turns"]
+    };
+    let list = &r[if by_turn { "turns" } else { "steps" }];
+    for g in list.as_array().into_iter().flatten() {
+        let money = g["money"].as_object().cloned().unwrap_or_default();
+        let mut each: Vec<(String, String)> = money
+            .iter()
+            .map(|(c, m)| (c.clone(), m.as_str().unwrap_or("").to_string()))
+            .collect();
+        if each.is_empty() {
+            each.push(Default::default());
+        }
+        for (c, m) in each {
+            let mut row = vec![csv_cell(g["step"].as_str().unwrap_or(""))];
+            row.extend(keys.iter().chain(&COUNTED).map(|k| g[*k].to_string()));
+            row.extend([c, m]);
+            out.push_str(&row.join(","));
+            out.push('\n');
+        }
+    }
+    out
+}
