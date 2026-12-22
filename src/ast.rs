@@ -3770,6 +3770,30 @@ pub struct ScriptAttempt {
     /// `wait` of that long: `later` moves the time.
     pub takes: Option<String>,
     pub returns: Option<Expr>,
+    /// `fails "529 overloaded"`: the model itself does not answer, and why.
+    pub fails: Option<Expr>,
+}
+
+/// What a tool a test stands in for does on one call.
+#[derive(Debug, Clone)]
+pub enum ToolSays {
+    Returns(Expr),
+    /// The call fails, with these words, read as a live tool's are: "503 ..."
+    /// passes, "401 ..." is a credential.
+    Fails(Expr),
+}
+
+impl ToolSays {
+    pub fn expr(&self) -> &Expr {
+        match self {
+            ToolSays::Returns(e) | ToolSays::Fails(e) => e,
+        }
+    }
+    pub fn expr_mut(&mut self) -> &mut Expr {
+        match self {
+            ToolSays::Returns(e) | ToolSays::Fails(e) => e,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -3814,8 +3838,10 @@ pub enum TestStep {
     GivenKept(String, Expr, Expr),
     /// `tool fetch_page when url.contains("acme") returns "..."`: what the
     /// tool answers, when the call's arguments, read by name, make the
-    /// condition hold (always, without one).
-    Tool(String, Expr, Option<Expr>),
+    /// condition hold (always, without one). `fails "503" then returns "..."`:
+    /// what each call made with the same arguments gets in turn, the last one
+    /// again and again.
+    Tool(String, Vec<ToolSays>, Option<Expr>),
     /// `judge write by critic returns false "too long"`: what a judge says
     /// of a task's result (the judge `by` an agent, or any), with its
     /// reason. Several lines for one judge are its answers in turn, the last

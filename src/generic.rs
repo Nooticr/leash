@@ -508,9 +508,12 @@ pub fn each_expr(file: &mut File, f: &mut dyn FnMut(&mut Expr)) {
         }
         for s in &mut t.steps {
             match s {
-                TestStep::Given(_, e)
-                | TestStep::Tool(_, e, _)
-                | TestStep::Answer(_, _, Some(e), _) => go(e, f),
+                TestStep::Given(_, e) | TestStep::Answer(_, _, Some(e), _) => go(e, f),
+                TestStep::Tool(_, says, _) => {
+                    for s in says {
+                        go(s.expr_mut(), f);
+                    }
+                }
                 TestStep::GivenKept(_, k, e) => {
                     go(k, f);
                     go(e, f);
@@ -522,7 +525,7 @@ pub fn each_expr(file: &mut File, f: &mut dyn FnMut(&mut Expr)) {
                                 go(e, f);
                             }
                         }
-                        if let Some(e) = &mut a.returns {
+                        for e in a.returns.iter_mut().chain(&mut a.fails) {
                             go(e, f);
                         }
                     }

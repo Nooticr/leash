@@ -668,9 +668,13 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         for s in &test.steps {
             match s {
                 TestStep::Given(_, e)
-                | TestStep::Tool(_, e, _)
                 | TestStep::Signal(_, e, _)
                 | TestStep::Answer(_, _, Some(e), _) => read(e, test.line, &mut t),
+                TestStep::Tool(_, says, _) => {
+                    for s in says {
+                        read(s.expr(), test.line, &mut t);
+                    }
+                }
                 TestStep::GivenKept(_, k, e) => {
                     read(k, test.line, &mut t);
                     read(e, test.line, &mut t);
@@ -680,7 +684,7 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
                         for (_, e) in a.calls.iter().flat_map(|(_, args)| args) {
                             read(e, test.line, &mut t);
                         }
-                        if let Some(e) = &a.returns {
+                        for e in a.returns.iter().chain(&a.fails) {
                             read(e, test.line, &mut t);
                         }
                     }

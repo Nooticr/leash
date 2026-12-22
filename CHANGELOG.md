@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+**A run that happened becomes a test.** `leash test <program> --from RUN.jsonl`
+writes a recorded run as a `test`: what each agent, tool, judge and person answered,
+in their order, and what came of it. It is played before it is given; one that does
+not pass is not kept. `--into tests.leash` adds it to the program.
+
+- **A test says what fails.** `task write fails "529 overloaded" then returns "..."`
+  is a model that was down once, `tool charge fails "503"` a service that is.
+- **A tool answers in turn**: `tool job returns "running" then returns "done"`,
+  counted for each set of arguments by itself.
+- Fixed: a judge's answers in turn began again from the first after the run had
+  waited for a person.
+
 **A workflow is a tool for any assistant.** `mcp: yes` in an `expose` offers it over
 the Model Context Protocol, at `/mcp` of `leash serve`: Claude, an editor or an agent
 of another framework is given the address and calls it.

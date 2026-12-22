@@ -632,6 +632,21 @@ fn guarded(toks: &[Token], at: usize) -> bool {
 
 /// One condition, read on its own: what a person writes after `when` on
 /// the command line, or what the store keeps of it.
+/// A type by its name, as [`crate::expr::type_name`] says it.
+pub fn parse_type(src: &str) -> PResult<Type> {
+    let wrapped = format!("rule __t(v: {src}) = true");
+    let f = parse_file(&wrapped)?;
+    match f
+        .rules
+        .into_iter()
+        .next()
+        .and_then(|r| r.params.into_iter().next())
+    {
+        Some(p) => Ok(p.ty),
+        None => Err(format!("`{src}` is not a type")),
+    }
+}
+
 pub fn parse_condition(src: &str) -> PResult<Expr> {
     let wrapped = format!("rule __c() = {src}");
     let f = parse_file(&wrapped)?;
@@ -4274,8 +4289,20 @@ impl<'s> Parser<'s> {
                 } else {
                     None
                 };
-                self.expect_kw("returns")?;
-                t.steps.push(TestStep::Tool(n, self.expr()?, when));
+                let mut says = vec![];
+                loop {
+                    says.push(if self.eat_kw("fails") {
+                        ToolSays::Fails(self.expr()?)
+                    } else if self.eat_kw("returns") {
+                        ToolSays::Returns(self.expr()?)
+                    } else {
+                        return self.err("expected `returns` or `fails`");
+                    });
+                    if !self.eat_kw("then") {
+                        break;
+                    }
+                }
+                t.steps.push(TestStep::Tool(n, says, when));
             } else if self.eat_kw("judge") {
                 let n = self.ident()?;
                 let by = if self.eat_kw("by") {
@@ -4353,6 +4380,8 @@ impl<'s> Parser<'s> {
                     }
                     if self.eat_kw("returns") {
                         a.returns = Some(self.expr()?);
+                    } else if self.eat_kw("fails") {
+                        a.fails = Some(self.expr()?);
                     }
                     attempts.push(a);
                     if !self.eat_kw("then") {

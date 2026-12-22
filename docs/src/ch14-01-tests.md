@@ -446,6 +446,23 @@ Inside a `for` loop, each item begins the count again, so a line that is
 refused once is refused once for each item; inside a `repeat`, each round
 does.
 
+A model can also not answer at all, and a tool can fail. `fails`, in the
+place of `returns`, says so, with the words of the failure:
+
+```leash,fragment
+task answer fails "529 overloaded" then returns "Order A-17 is on its way, Ana."
+tool refund_order fails "503 service unavailable" then returns "refunded"
+tool job_state returns "queued" then returns "running" then returns "done"
+```
+
+Leash reads the kind of the failure from the words, as it does from a real
+one ([Kinds of failure](ch10-02-kinds.md)): the first line plays the `on fail
+transient` of the task, if it has one, then its second attempt. The last line
+shows that a tool's answers go on in turn as well, which is how a loop that
+asks until a job is done is tested. A tool's answers are counted for each set
+of arguments by itself: ten jobs asked about side by side are each queued,
+then running, then done.
+
 ## How a run can end
 
 `expect done` is one of five outcomes, the same five a real run has:
@@ -860,6 +877,59 @@ snapshot in any more (a test renamed, a line removed) is said as a warning,
 `warning: snapshots/old-name.snap is kept by no test`, and `--snapshots
 accept` removes it. The last lines say how many snapshots were checked, and
 how many were new, changed, accepted or unused.
+
+## A run that happened, as a test
+
+The best test of a program is often a run that already happened: the one a
+customer complained about, or the one where a service was down. Its journal
+says what each agent, each tool, each judge and each person answered, so
+Leash can write the test:
+
+```bash
+leash test examples/welcome --from runs/r-1.jsonl --name "too long the first time"
+```
+
+```text
+test "too long the first time" {
+  run welcome(name: "Nora Field", company: "Loire Bikes") as owner
+  clock "2026-12-22T23:38:55Z"
+  task draft
+    returns "Hi Nora Field, and a very warm welcome to everybody at Loire Bikes. We are all so happy, so proud and so excited to have you with us at last, and we truly hope that you will enjoy each and every day that you spend here with the team, in the workshop and on the road."
+    then returns "Welcome to Loire Bikes, Nora Field. Your bench is by the window, and Paul will show you round at nine."
+  answer ok with approve
+  expect done
+  expect result == "Welcome to Loire Bikes, Nora Field. Your bench is by the window, and Paul will show you round at nine."
+  expect event ensure.failed in draft
+}
+played with the program: it passes. It holds what the run read (names, messages, amounts): read it before you share it
+```
+
+The first note was too long and was refused; the second passed, and the owner
+said yes. `--into main.leash` adds the test at the end of that file of the
+program instead of printing it.
+
+It is made in two steps. The run is played once more from its recorded
+answers, with no model and no tool, which tells what each task could read
+where it stood; that is how a task that ran for three orders gets a line for
+each, `task sort when o.id == "A-2" returns "lost"`. Then the test is played as
+it is written. One that does not pass is never added to a file: the command
+prints it with the reasons, and exits with 1.
+
+To pin a bug, write the test, change its `expect` lines to what should have
+happened, see it fail, then mend the program.
+
+What to know before relying on it:
+
+- The test holds what the run read. Read it before you share it, and change
+  the names if they are a customer's. What the program masks
+  ([What a program says of its data](ch08-03-data.md)) is masked in the journal, and so in the test.
+- It says what cannot be the same twice, an id made for the run for example:
+  a note names what the test does not hold.
+- A run that had not ended gives a test that ends where the run waited.
+- The calls of a `queued` rule are runs of their own, with journals of their
+  own: they are named in a note, and answered by hand (`answer queued`).
+- If the program has changed since the run, the test plays it as it is now,
+  and says so.
 
 ## Tests in a build
 

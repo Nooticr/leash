@@ -47,6 +47,11 @@ const USAGE: &str = "leash: a workflow language for agents
                                        program's snapshots/ (a new or changed one fails and
                                        is written beside as .snap.new); `accept`: write them
                                        for each test that passes, and remove the unused ones
+  leash test   <program> --from RUN.jsonl [--name \"...\"] [--into FILE]
+                                         write the run of this journal as a test of the program:
+                                         what each agent, tool, judge and person answered, in their
+                                         order, and what came of it. Played before it is printed;
+                                         `--into`: added at the end of that file of the program
   leash eval   <program> [--eval NAME] [--times N] [--parallel N] [--model MODEL] [--against A,B,C] [--out REPORT.json]
                                          play the program's `eval` blocks on the real models: each case,
                                          as many times as asked, scored; how often each score held, what
@@ -666,6 +671,12 @@ fn real_main() -> i32 {
             }
             code
         }),
+        Some("test") if pos.len() == 2 && flags.contains_key("from") => {
+            cmd_test_from(&pos[1], &flags)
+        }
+        Some("test") if flags.contains_key("into") || flags.contains_key("name") => {
+            Err("--into and --name go with `--from RUN.jsonl`, which writes a recorded run as a test".into())
+        }
         Some("test") if pos.len() == 2 && leash::workspace::is_workspace(&pos[1]) => {
             TestAsk::of(&flags).and_then(|ask| cmd_test_workspace(&pos[1], &ask))
         }
@@ -3331,6 +3342,62 @@ fn tests_said(ran: usize, failed: usize, all: usize) -> String {
     } else {
         format!("{ran} test(s), {failed} failed")
     }
+}
+
+/// `leash test <program> --from run.jsonl`: the run, written as a test.
+fn cmd_test_from(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+    if leash::workspace::is_workspace(path) {
+        return Err(format!(
+            "{path} is a workspace: name the member the run is of (`leash test {}/<member> --from ...`)",
+            path.trim_end_matches('/')
+        ));
+    }
+    let said = |flag: &str, what: &str| match flags.get(flag).map(String::as_str) {
+        Some("yes" | "") => Err(format!("--{flag} takes {what}")),
+        other => Ok(other),
+    };
+    let journal = said("from", "the journal of a run: `--from runs/r-1.jsonl`")?.unwrap_or("");
+    let name = said(
+        "name",
+        "the name of the test: `--name \"a refund is approved\"`",
+    )?;
+    let into = said("into", "a file of the program: `--into tests.leash`")?;
+    for f in flags.keys() {
+        if !["from", "name", "into"].contains(&f.as_str()) {
+            return Err(format!("--{f} does not go with --from"));
+        }
+    }
+    let events = leash::trace::read(journal)?;
+    let w = leash::recorded::written(path, &events, name, into)?;
+    if !w.failures.is_empty() {
+        eprintln!("{}", w.text);
+        eprintln!("this test of {journal} does not pass, and is not kept:");
+        for f in &w.failures {
+            eprintln!("  {f}");
+        }
+        for n in &w.notes {
+            eprintln!("  note: {n}");
+        }
+        return Ok(1);
+    }
+    match into {
+        None => println!("{}", w.text.trim_end()),
+        Some(_) => {
+            let before =
+                std::fs::read_to_string(&w.file).map_err(|e| format!("{}: {e}", w.file))?;
+            let whole = format!("{}\n\n{}", before.trim_end(), w.text);
+            leash::durable::replace(std::path::Path::new(&w.file), whole.as_bytes())
+                .map_err(|e| format!("{}: {e}", w.file))?;
+            eprintln!("test {:?} added to {}", w.name, w.file);
+        }
+    }
+    for n in &w.notes {
+        eprintln!("note: {n}");
+    }
+    eprintln!(
+        "played with the program: it passes. It holds what the run read (names, messages, amounts): read it before you share it"
+    );
+    Ok(0)
 }
 
 fn cmd_test(path: &str, ask: &TestAsk) -> Result<i32, String> {

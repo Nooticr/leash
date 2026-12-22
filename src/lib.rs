@@ -92,6 +92,7 @@ pub mod policy_scope;
 pub mod private;
 pub mod process;
 pub mod race;
+pub mod recorded;
 pub mod redact;
 pub mod repl;
 mod repl_line;

@@ -6651,9 +6651,11 @@ never asked for.
 | `task t returns v` | what the agent hands in for task `t` |
 | `task t returns v then returns w` | by attempt: the first, the next, the last for every attempt after |
 | `task t calls tool(a: v) returns v` | the agent calls a tool, then hands in |
+| `task t fails "<words>" then returns v` | its model does not answer, with these words (`529 overloaded`): the kind of the failure is read from them; then it does |
 | `task t takes <duration> returns v` | the answer comes after so long, when a `later` brings it on; without it, at once |
 | `task t when <condition> returns v` | answers only when the condition holds (the loop's item, `round` …) |
 | `tool x [when <condition>] returns v` | what a tool answers (the condition reads its arguments) |
+| `tool x returns v then returns w` | in turn, for each set of arguments: the first call, the next, the last for every call after; `fails "<words>"` in the place of a `returns`: that call fails |
 | `judge t returns true \| false ["why"]` | what the `judge` of task `t` says, with the reason for a no; several lines are its answers in turn |
 | `judge t by critic returns true \| false ["why"]` | what that judge says, when `ensure judge by` names several |
 | `judge t by critic returns true unsure` | a cascade's judge says yes and is not sure |
@@ -7500,6 +7502,7 @@ no program, `leash run` uses the current directory.
 | `leash dap` | a step debugger, for an editor: a test or a run, step by step ([Debugging](ch14-03-debugging.md)) |
 | `leash repl [program]` | Leash a line at a time: an expression's value and type; `let`, `fn`, `type`, `enum` kept; the program's declarations there; no model, tool or person reached |
 | `leash test <program-or-workspace> [--holes fail\|off\|ask]` | plays the `test` blocks (every member's, for a workspace), then says which wrong results the checks would let through |
+| `leash test <program> --from RUN.jsonl [--name NAME] [--into FILE]` | writes the run of that journal as a `test`: what each agent, tool, judge and person answered, and what came of it. It is played before it is given, and one that does not pass is not kept (exit 1). `--into`: added at the end of that file of the program ([A run that happened, as a test](ch14-01-tests.md#a-run-that-happened-as-a-test)) |
 | `leash test <program-or-workspace> [--filter TEXT] [--coverage yes\|json] [--coverage-out FILE] [--coverage-min N]` | `--filter`: only the tests whose name holds the text, and how many were left out; `--coverage`: what of the plan the tests played, each workflow's steps never played and branches never taken (`if`, `else`, `match` arm, loop, `break`, `continue`, `on fail`, `on error`, an approval never answered no) at file:line, and a total percentage; `json` alone on stdout, `--coverage-out` to a file; `--coverage-min N` exits 1 under N percent |
 | `leash eval <program> [--eval NAME] [--times N] [--parallel N] [--model MODEL] [--against A,B] [--out FILE]` | plays the `eval` blocks on real models; exits 1 when a score is under its `at least` |
 | `leash run [program] [workflow] [name=value ...]` | runs a workflow (`main` by default); flags below |

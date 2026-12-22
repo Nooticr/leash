@@ -3386,10 +3386,8 @@ impl<'a> Checker<'a> {
                     // What touches the machine's files may be: a test then
                     // reads and writes nothing.
                     TestStep::Tool(n, _, _)
-                        if self.f.full_tool(n).is_some_and(|f| f.starts_with("leash."))
-                            && !crate::files::NAMES.contains(&n.as_str())
-                            && !crate::builtin::answers_in_test_as_told(n)
-                            && !crate::code::SCRIPTED.contains(&n.as_str()) =>
+                        if self.f.offered_workflow(n).is_none()
+                            && !crate::recorded::said_for(self.f, n) =>
                     {
                         self.err(
                             t.line,
@@ -3716,8 +3714,8 @@ impl<'a> Checker<'a> {
                     TestStep::GivenQueue(_, e, line)
                     | TestStep::Signal(_, e, line)
                     | TestStep::Tenant(_, Some(e), line) => values.push((e, *line)),
-                    TestStep::Tool(n, e, when) => {
-                        values.push((e, t.line));
+                    TestStep::Tool(n, says, when) => {
+                        values.extend(says.iter().map(|s| (s.expr(), t.line)));
                         let Some(when) = when else { continue };
                         // The arguments of the call, by name: those of the
                         // tool's contract, or whichever it is called with.
@@ -3756,7 +3754,7 @@ impl<'a> Checker<'a> {
                             .iter()
                             .flat_map(|a| {
                                 let args = a.calls.iter().flat_map(|(_, args)| args);
-                                args.map(|(_, e)| e).chain(&a.returns)
+                                args.map(|(_, e)| e).chain(&a.returns).chain(&a.fails)
                             })
                             .chain(when);
                         for e in given {

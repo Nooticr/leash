@@ -15,7 +15,7 @@ enum In {
 }
 
 /// Words that continue the step above them, in a test's script.
-const CONTINUES: [&str; 3] = ["calls", "returns", "then"];
+const CONTINUES: [&str; 4] = ["calls", "returns", "fails", "then"];
 
 pub fn format(src: &str) -> Result<String, String> {
     let mut out = String::new();
@@ -71,7 +71,10 @@ pub fn format(src: &str) -> Result<String, String> {
         out.push_str(line);
         out.push('\n');
         inside = scan(line, &mut depth, In::Code);
-        hanging = inside == In::Code && code_part(line).trim_end().ends_with("returns");
+        hanging = inside == In::Code
+            && ["returns", "fails"]
+                .iter()
+                .any(|w| code_part(line).trim_end().ends_with(w));
     }
     while out.ends_with("\n\n") {
         out.pop();

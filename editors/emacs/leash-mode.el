@@ -318,7 +318,7 @@ one that ends on `returns' two.  Nil inside a string."
                               (forward-char))
                             n)))
                (extra (cond
-                       ((looking-at-p "^\\s-*\\(?:calls\\|returns\\|then\\)\\_>") 1)
+                       ((looking-at-p "^\\s-*\\(?:calls\\|returns\\|fails\\|then\\)\\_>") 1)
                        ((and (leash--previous-code-line)
                              (leash--code-line-end-p "returns"))
                         2)

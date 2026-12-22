@@ -76,17 +76,28 @@ struct TestHost<'a> {
     said: Arc<Mutex<Vec<Exchange>>>,
     /// The `task` and `tool` lines that answered at least once.
     played: Arc<Mutex<Vec<usize>>>,
-    /// How many times each judge was asked about each task.
+    /// How many times each judge was asked about each task, and each `tool`
+    /// line with the same arguments, over the whole test.
     asked: Arc<Mutex<HashMap<String, usize>>>,
     /// Of each question, by its id, the `answer` lines whose `when` holds
     /// where it is asked; or why one could not be read there.
     open: Open,
+    /// The answers of a recorded run, in the place of the test's lines.
+    tape: Option<Arc<Mutex<crate::recorded::Tape>>>,
 }
 
 type Open = Arc<Mutex<HashMap<String, Result<Vec<usize>, String>>>>;
 
 pub(crate) fn eval_in(file: &File, e: &Expr, vars: &Value) -> Result<Value, String> {
     eval_with(file, e, vars, &mut NoHost)
+}
+
+/// Why a scripted tool or model fails, as a text.
+fn text_in(file: &File, e: &Expr, vars: &Value) -> Result<String, String> {
+    eval_in(file, e, vars).map(|v| match v {
+        Value::String(t) => t,
+        other => other.to_string(),
+    })
 }
 
 /// The same, with a host of the caller's: `leash repl` says what an
@@ -127,6 +138,9 @@ impl TestHost<'_> {
     /// What the test's `judge` lines make this judge say about this task,
     /// in turn: yes or no, why, and whether it is sure.
     fn scripted_judge(&mut self, agent: &AgentDecl, task: &str) -> Option<(bool, String, bool)> {
+        if let Some(tape) = &self.tape {
+            return tape.lock().unwrap().judge(&agent.name, task);
+        }
         let lines: Vec<(&Option<String>, bool, &Option<String>, bool)> = self
             .test
             .steps
@@ -197,8 +211,40 @@ impl TestHost<'_> {
         Ok(rest)
     }
 
+    /// Which of a task's answers this turn is for, from 0.
+    fn which(&self, req: &TurnRequest) -> usize {
+        // A task that makes candidates takes the lines of its script one
+        // for each candidate it makes, over all of its attempts.
+        let makes_candidates = crate::memory::tasks(self.file)
+            .iter()
+            .any(|t| t.name == req.task && t.best.is_some());
+        let mut asked = self.asked.lock().unwrap();
+        if makes_candidates {
+            let n = asked
+                .entry(format!("{}\u{0}candidate", req.task))
+                .or_insert(0usize);
+            if req.turn == 0 {
+                *n += 1;
+            }
+            return n.saturating_sub(1);
+        }
+        // Asked once more for what a `should` says: the next line of the
+        // script answers, as it does for an attempt that was refused.
+        let n = asked
+            .entry(format!("{}\u{0}again", req.path))
+            .or_insert(0usize);
+        if crate::runtime::asked_again(req.messages) {
+            *n += 1;
+        }
+        req.attempt as usize - 1 + *n
+    }
+
     /// What the test says this agent does on this turn.
     fn scripted(&mut self, req: &TurnRequest) -> Result<Turn, String> {
+        if let Some(tape) = &self.tape {
+            let nth = self.which(req);
+            return tape.lock().unwrap().turn(req, nth);
+        }
         let lines = self
             .test
             .steps
@@ -222,32 +268,7 @@ impl TestHost<'_> {
                 }
                 format!("this test does not say what task `{}` does", req.task)
             })?;
-        // A task that makes candidates takes the lines of its script one
-        // for each candidate it makes, over all of its attempts.
-        let makes_candidates = crate::memory::tasks(self.file)
-            .iter()
-            .any(|t| t.name == req.task && t.best.is_some());
-        let nth = if makes_candidates {
-            let mut asked = self.asked.lock().unwrap();
-            let n = asked
-                .entry(format!("{}\u{0}candidate", req.task))
-                .or_insert(0usize);
-            if req.turn == 0 {
-                *n += 1;
-            }
-            n.saturating_sub(1)
-        } else {
-            // Asked once more for what a `should` says: the next line of the
-            // script answers, as it does for an attempt that was refused.
-            let mut asked = self.asked.lock().unwrap();
-            let n = asked
-                .entry(format!("{}\u{0}again", req.path))
-                .or_insert(0usize);
-            if crate::runtime::asked_again(req.messages) {
-                *n += 1;
-            }
-            req.attempt as usize - 1 + *n
-        };
+        let nth = self.which(req);
         let script = &attempts[nth.min(attempts.len() - 1)];
         // First the scripted tool calls, then the result on the next turn.
         if req.turn == 0 && !script.calls.is_empty() {
@@ -268,6 +289,10 @@ impl TestHost<'_> {
                 calls,
                 ..Default::default()
             });
+        }
+        // The model itself did not answer.
+        if let Some(e) = &script.fails {
+            return Err(text_in(self.file, e, req.scope)?);
         }
         let Some(e) = &script.returns else {
             return Ok(Turn {
@@ -328,6 +353,7 @@ impl Host for TestHost<'_> {
             played: self.played.clone(),
             asked: self.asked.clone(),
             open: self.open.clone(),
+            tape: self.tape.clone(),
         }))
     }
 
@@ -426,6 +452,9 @@ impl Host for TestHost<'_> {
     }
 
     fn takes(&mut self, task: &str, attempt: u32, scope: &Value) -> u64 {
+        if let Some(tape) = &self.tape {
+            return tape.lock().unwrap().takes(task);
+        }
         let line = |s: &TestStep| matches!(s, TestStep::Task(n, ..) if n == task);
         let lines = self.test.steps.iter().enumerate();
         let lines = lines.filter(|(_, s)| line(s)).filter_map(|(i, s)| match s {
@@ -452,6 +481,9 @@ impl Host for TestHost<'_> {
 
     fn answers_for(&self, full: &str) -> bool {
         let short = full.rsplit('.').next().unwrap_or(full);
+        if let Some(tape) = &self.tape {
+            return tape.lock().unwrap().answers_for(short);
+        }
         self.test
             .steps
             .iter()
@@ -460,6 +492,9 @@ impl Host for TestHost<'_> {
 
     fn tool(&mut self, full: &str, args: &Value) -> Result<Value, String> {
         let short = full.rsplit('.').next().unwrap_or(full);
+        if let Some(tape) = &self.tape {
+            return tape.lock().unwrap().tool(short, args);
+        }
         let lines = self
             .test
             .steps
@@ -473,7 +508,21 @@ impl Host for TestHost<'_> {
         // A tool's `when` reads the call's arguments by name.
         let at = self.pick(lines, args, &format!("tool {short}"))?;
         match at.map(|i| &self.test.steps[i]) {
-            Some(TestStep::Tool(_, e, _)) => eval_in(self.file, e, &Value::Null),
+            Some(TestStep::Tool(_, says, _)) => {
+                // Each call made with the same arguments takes the next: an
+                // item of a `parallel` loop has its own, whichever comes first.
+                let nth = {
+                    let mut asked = self.asked.lock().unwrap();
+                    let line = at.unwrap_or(0);
+                    let n = asked.entry(format!("{line}\u{0}{args}")).or_insert(0usize);
+                    *n += 1;
+                    *n - 1
+                };
+                match &says[nth.min(says.len() - 1)] {
+                    ToolSays::Returns(e) => eval_in(self.file, e, &Value::Null),
+                    ToolSays::Fails(e) => Err(text_in(self.file, e, &Value::Null)?),
+                }
+            }
             _ => Err(match at {
                 None if self.answers_for(full) => format!(
                     "no `tool {short}` line of this test answers this call ({})",
@@ -522,6 +571,9 @@ impl Host for TestHost<'_> {
         _: &str,
         _: &[Value],
     ) -> Option<(usize, String)> {
+        if let Some(tape) = &self.tape {
+            return tape.lock().unwrap().pick(&agent.name, task);
+        }
         let lines: Vec<(&Option<String>, usize, &Option<String>)> = self
             .test
             .steps
@@ -908,7 +960,7 @@ fn scope_after(
 
 /// A step's address as numbers, so `1.2[2].3` comes after `1.2[1].3` and
 /// `1.10` after `1.9`.
-fn plan_order(addr: &str) -> Vec<u64> {
+pub(crate) fn plan_order(addr: &str) -> Vec<u64> {
     addr.split(|c: char| !c.is_ascii_digit())
         .filter(|p| !p.is_empty())
         .map(|p| p.parse().unwrap_or(u64::MAX))
@@ -1002,12 +1054,33 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
     run_test_debugged(file, plan, test, None)
 }
 
+/// A test that says how a run begins, played from the answers of a run that
+/// was recorded (see `recorded`).
+pub(crate) fn run_recorded(
+    file: &File,
+    plan: &str,
+    test: &TestDecl,
+    tape: Arc<Mutex<crate::recorded::Tape>>,
+) -> TestReport {
+    play(file, plan, test, None, Some(tape))
+}
+
 /// A test played with a debugger told of each step and event: `leash dap`.
 pub fn run_test_debugged<'f>(
     file: &'f File,
     plan: &str,
     test: &'f TestDecl,
     debug: Option<Arc<dyn crate::runtime::Debugger + 'f>>,
+) -> TestReport {
+    play(file, plan, test, debug, None)
+}
+
+fn play<'f>(
+    file: &'f File,
+    plan: &str,
+    test: &'f TestDecl,
+    debug: Option<Arc<dyn crate::runtime::Debugger + 'f>>,
+    tape: Option<Arc<Mutex<crate::recorded::Tape>>>,
 ) -> TestReport {
     let mut report = TestReport {
         name: test.name.clone(),
@@ -1260,6 +1333,9 @@ pub fn run_test_debugged<'f>(
     let mut outcome;
     let said: Arc<Mutex<Vec<Exchange>>> = Arc::default();
     let played: Arc<Mutex<Vec<usize>>> = Arc::default();
+    // What was answered in turn goes on where it was when the run had to
+    // wait for someone.
+    let asked: Arc<Mutex<HashMap<String, usize>>> = Arc::default();
     // The runs queued calls were handed to: each with its journal and where
     // it stands.
     let queued_asked: Arc<Mutex<Vec<crate::runtime::Spawn>>> = Arc::default();
@@ -1273,8 +1349,9 @@ pub fn run_test_debugged<'f>(
             unscripted: Arc::default(),
             said: said.clone(),
             played: played.clone(),
-            asked: Arc::default(),
+            asked: asked.clone(),
             open: open.clone(),
+            tape: tape.clone(),
         };
         let mut rt = Runtime::new(file, &mut host, journal, vec![]);
         if let Some(d) = &debug {
@@ -1335,8 +1412,9 @@ pub fn run_test_debugged<'f>(
                 unscripted: Arc::default(),
                 said: said.clone(),
                 played: played.clone(),
-                asked: Arc::default(),
+                asked: asked.clone(),
                 open: Arc::default(),
+                tape: tape.clone(),
             };
             let j = std::mem::replace(
                 &mut child.1,
@@ -1379,9 +1457,20 @@ pub fn run_test_debugged<'f>(
                 TestStep::Answer(_, _, _, Some(_)) | TestStep::AnswerBy(_, _, _, _, Some(_))
             )
         };
+        // From a recorded run, what came next is said as it is reached.
+        let next_on_tape: Vec<TestStep> = match &tape {
+            Some(t) => {
+                let now = crate::inbox::now_ms() + skew;
+                t.lock().unwrap().next(file, &journal, now)
+            }
+            None => vec![],
+        };
+        used.resize(test.steps.len(), false);
+        used.resize(test.steps.len() + next_on_tape.len(), false);
         let script: Vec<(usize, &TestStep)> = test
             .steps
             .iter()
+            .chain(&next_on_tape)
             .enumerate()
             .flat_map(|(i, s)| {
                 let times = if picks(s) { pending.len() } else { 1 };

@@ -1,0 +1,50 @@
+// A shop's orders, sorted and refunded: `run.jsonl` is one run of it, kept as
+// it was written down. The model and the shop were stand-ins on this machine:
+// the model was down for one order, and the shop refused a refund once.
+use roles { owner, clerk }
+
+type Order { id: Text, cents: Int, say: Text }
+type Kind = "broken" | "lost" | "other"
+
+agent desk {
+  provider: anthropic
+  url: "http://127.0.0.1:9482"
+  model: "m"
+}
+
+api shop {
+  url: "http://127.0.0.1:9482"
+  tool orders() -> List<Order>                    get "/orders"                 "The orders to look at."
+  tool refund(order: Text, cents: Int) -> Text    once post "/orders/{order}/refund"  "Refund an order."
+  tool state(order: Text) -> Text                 get "/orders/{order}/state"   "Where a refund stands."
+}
+
+workflow main(day: Text) -> Text {
+  agent: desk
+  call orders() -> all: List<Order>
+  let done = for o in all parallel 2 {
+    task sort -> kind: Kind {
+      goal: "Sort order {o.id}: {o.say}"
+      ensure kind.exists else "one of the three"
+      on fail { retry 1 then ask owner "Sort {o.id} by hand" { provide | abort } }
+    }
+    if kind != "other" {
+      task settle -> said: Text {
+        goal: "Settle order {o.id}: {o.cents} cents"
+        tools: [refund]
+        requires: [refund]
+        on fail { retry 2 then notify owner "No refund" then abort }
+        ensure said.contains(o.id) else "it names the order"
+      }
+    }
+    yield o.id
+  }
+  ask owner -> ok: Approval { label: "One order is left to you" }
+  wait 2s
+  call state(order: "A-2") -> stands: Text
+  task sum -> text: Text {
+    goal: "Sum up {day}"
+    ensure text.words <= 10 else "short"
+  }
+  return "{text} ({stands})"
+}

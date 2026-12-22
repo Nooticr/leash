@@ -8652,6 +8652,16 @@ before and after the answer.
 Each item of a `for` and each round of a `repeat` begins the sequence again,
 so a result refused once is refused once an item.
 
+`fails "529 overloaded"` in the place of `returns` says that the model, or the
+tool, did not answer, and with which words: the kind of the failure is read
+from them (§7), and the `on fail` of that kind is played. `task write fails
+"529 overloaded" then returns "…"` is a model that was down once. A tool's
+answers go on in turn too: `tool job returns "running" then returns "done"`
+answers the first call with one and every later one with the other, `tool
+charge fails "503" then returns "ok"` fails once. They are counted for each
+set of arguments by itself, so the items of a loop that asks about its own job
+each begin at the first.
+
 A task or a tool may have several lines, each with a `when`: the first whose
 condition holds answers, and the line without one answers the rest. A
 task's `when` reads what stands where the task runs (the loop's item,
@@ -8857,6 +8867,40 @@ snapshots: 1 checked, 1 new
 
 `leash::build_check` and `leash deploy --check yes` compare the snapshots as
 `leash test` does, and accept none. `examples/triage` keeps one.
+
+### A run that happened, as a test: `leash test --from`
+
+`leash test <program> --from RUN.jsonl` writes the run of a journal as a
+`test` of the program, and prints it; `--into FILE` adds it at the end of that
+file of the program, `--name "..."` names it (else the workflow and the moment
+it began). It asks no model and no tool.
+
+The run is played from its recorded answers first, which tells what each task
+could read where it ran, then the test is written, and played as any test. One
+that does not pass is not kept: it is printed with the reasons, and the
+command exits with 1. So is one of a program that no longer does the same.
+
+What the lines say comes from the journal alone:
+
+- `run`, `as`, `who`, `tenant`, `clock` and `given`: how the run was begun, and
+  what it found: context, metrics, notes, memories, the items of its queues,
+  the locks others held, the settings of its rules, what was done `once by`.
+- `tool` and `task`: what each answered or how it failed, in turn. Where the
+  same task or tool answered differently from one place to another, each line
+  has a `when` on what tells them apart, what names an item before what it
+  holds (`o.id` before `o.cents`). When nothing that is read there does, the
+  line is left out and a note says so.
+- `judge`, `answer`, `signal`, `later`, `cancel`: what came from judges and
+  from outside, in its order, with the time that went by.
+- `expect`: how the run ended, its result, and the refusals, failures, signals
+  and workflows begun on the way. A field of the result that is another each
+  time (an id made for the run) is left out, and named in a note.
+
+What it does not write: the runs of queued calls, which have journals of their
+own; what a memory recalled by likeness; the edits a person made to a call
+they let through; what a tool answered beyond what its journal holds. A note
+says which. The test holds what the run read, masked where the journal masks
+it (§8): it is to be read before it is shared.
 
 ### Evals: how often the models get it right
 
@@ -10791,6 +10835,7 @@ that holds it.
 | `leash dap` | a step debugger for an editor (the Debug Adapter Protocol, on standard input and output): a test played with its script, or a run on its models, stopped at breakpoints and stepped through, its values read where it stands (below, *Debugging*) |
 | `leash repl [program]` | Leash a line at a time: an expression is printed with its value and its type, `let` names a value for the lines after it, `fn`, `type` and `enum` are kept (declared again, replaced); the program's declarations are there. Nothing reaches a model, a tool or a person (below, *At the prompt*) |
 | `leash test [--holes fail\|off\|ask]` | plays the program's tests, then says which wrong results each task's checks would let through (§9); `ask` puts them to the program's judges, for real |
+| `leash test <program> --from RUN.jsonl [--name NAME] [--into FILE]` | writes the run of that journal as a `test`: what each agent, tool, judge and person answered, and what came of it. It is played before it is given, and one that does not pass is not kept (exit 1). `--into`: added at the end of that file of the program (§9) |
 | `leash test [--snapshots check\|accept]` | `expect snapshot`: compares each with its file of `snapshots/`; a new or changed one fails, and is written beside as `.snap.new`; `accept` writes them for every test that passes otherwise, and removes the files no test keeps (§9, *Snapshots*) |
 | `leash fmt <file-or-dir>... [--check yes]` | one layout for every program; only moves the start of lines. `leash fmt -` lays out its standard input on its standard output (with `--check yes`, prints nothing and ends with 1 if it would change) |
 | `leash doc [program] [--out DIR] [--format md\|html] [--all yes] [--check]` | the program's documentation, a page for each module and an index, from its declarations and their `///` lines; `--check` exits 1 on a `public` declaration with no `///` (below, *Documentation*) |

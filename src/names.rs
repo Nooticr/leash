@@ -295,7 +295,7 @@ fn literal(toks: &[Seen], o: usize) -> bool {
         ),
         Tok::Ident(w) => matches!(
             w.as_str(),
-            "returns" | "return" | "yield" | "with" | "provide" | "given"
+            "returns" | "fails" | "return" | "yield" | "with" | "provide" | "given"
         ),
         _ => false,
     }

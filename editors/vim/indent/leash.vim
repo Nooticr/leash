@@ -14,7 +14,7 @@ endif
 let b:did_indent = 1
 
 setlocal indentexpr=LeashIndent(v:lnum)
-setlocal indentkeys=0{,0},0),0],!^F,o,O,e,=calls,=returns,=then
+setlocal indentkeys=0{,0},0),0],!^F,o,O,e,=calls,=returns,=fails,=then
 setlocal nolisp
 setlocal autoindent
 
@@ -74,11 +74,11 @@ function! s:Above(lnum) abort
 endfunction
 
 " How many steps a line stands further in than its brackets say: in a
-" test's script, `calls`, `returns` and `then` continue the step above
+" test's script, `calls`, `returns`, `fails` and `then` continue the step above
 " them (one step), and what follows a line ending on `returns` hangs under
 " it (two steps).
 function! s:Extra(lnum, above) abort
-  if getline(a:lnum) =~# '^\s*\%(calls\|returns\|then\)\>'
+  if getline(a:lnum) =~# '^\s*\%(calls\|returns\|fails\|then\)\>'
     return 1
   endif
   if a:above > 0 && s:Code(getline(a:above)) =~# 'returns\s*$'
