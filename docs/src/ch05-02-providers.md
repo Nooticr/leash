@@ -53,6 +53,52 @@ later turn. Nothing has to be said for it; `leash status` shows how many
 tokens were read back from the cache and written to it, and the money
 counts them at their own prices.
 
+A task in a loop shares more than that from one item to the next: its
+checks, and the words its goal begins with. How much depends on how the goal
+is written, since only what comes *before* the first value of the item can
+be read back. This task says what is always asked first, and the item last:
+
+*Listing 5-15: a goal whose instructions every item shares (desk/main.leash)*
+
+```leash
+agent writer {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  key:      ANTHROPIC_API_KEY
+}
+
+type Kind = "refund" | "delivery" | "other"
+
+main(letters: List<Text> = ["Where is my parcel?", "I want my money back."]) {
+  let policy = "Refunds are paid within 30 days, to the card that paid."
+  let kinds = for letter in letters parallel 4 {
+    kind: Kind = task sort_letter {
+      goal: """
+        Sort a customer's letter. One that asks for money back is a refund;
+        one that asks when a parcel comes is a delivery; anything else is
+        other. When a letter asks for both, it is a refund.
+        The shop's policy: {policy}
+
+        The letter:
+        {letter}
+        """
+      unchecked: ok
+    }
+    yield kind
+  }
+  return kinds.join(", ")
+}
+```
+
+The policy is read outside the loop, so it is the same for every letter and
+is shared along with the instructions. Had the goal opened with
+`Sort this letter: {letter}`, nothing after those words would be. An opening
+under 200 characters is not kept apart: it would save next to nothing.
+
+In a `parallel` loop, the first call goes ahead of the others by the time
+its answer takes to begin, two seconds at the most: they then read back what
+it wrote, instead of each writing it.
+
 ## `openai`, and the servers that speak its protocol
 
 The `openai` door is the most general. OpenAI's own API is one server behind
@@ -60,7 +106,7 @@ it; so is any program that answers `POST /v1/chat/completions`. Most local
 model servers do: Ollama, LM Studio, llama.cpp's `llama-server`, vLLM. Point
 `url:` at the server and give the model the name the server knows it by:
 
-*Listing 5-15: a model served by Ollama on this machine (desk/main.leash)*
+*Listing 5-16: a model served by Ollama on this machine (desk/main.leash)*
 
 ```leash
 agent office {
@@ -99,7 +145,7 @@ vLLM for Neuron (or optimum-neuron's server), which speaks the OpenAI
 protocol. It loads a compiled model onto the chip, which takes minutes, so it
 is started once and kept running, apart from the program:
 
-*Listing 5-16: Qwen3 4B on an Inferentia chip, through vLLM (desk/main.leash)*
+*Listing 5-17: Qwen3 4B on an Inferentia chip, through vLLM (desk/main.leash)*
 
 ```leash
 agent neuron {
@@ -130,7 +176,7 @@ When the "model" is a program of your own, a rules engine, a model behind a
 gateway with its own protocol, a stub for a demonstration, the `http` door
 sends it each turn as one JSON document and reads its answer.
 
-*Listing 5-17: an agent that is a program of your own (desk/main.leash)*
+*Listing 5-18: an agent that is a program of your own (desk/main.leash)*
 
 ```leash
 use roles { owner }
@@ -282,7 +328,7 @@ The same command lists `hub::speech_to_text`, `hub::text_to_speech` and
 `hub::text_to_image`, covered at the end of this section. A name the catalogue
 does not have is refused, with the names it has:
 
-*Listing 5-18: a model the catalogue does not have*
+*Listing 5-19: a model the catalogue does not have*
 
 ```leash,fails
 agent writer { provider: local  model: hub::text::qwen_9b }
@@ -302,7 +348,7 @@ Any other model of the hub is written out by its repository and a part of its
 file name; a model several agents share is named once at the top of the file
 with `let`:
 
-*Listing 5-19: local models three ways (desk/main.leash)*
+*Listing 5-20: local models three ways (desk/main.leash)*
 
 ```leash
 use roles { owner }
@@ -400,7 +446,7 @@ another Leash server exposes (see [Serving](ch15-02-serving.md)). The task is
 handed over whole, done there with that program's own model, tools, checks
 and people, and what comes back is the task's result here.
 
-*Listing 5-20: a task handed to another program (desk/main.leash)*
+*Listing 5-21: a task handed to another program (desk/main.leash)*
 
 ```leash
 use roles { owner }
@@ -455,7 +501,7 @@ A model that writes down a recording, one that reads a text aloud and one
 that draws are agents too, and their work is a task like any other, with a
 result, `ensure` and `on fail`. Their catalogue paths say what they do:
 
-*Listing 5-21: a voice memo answered aloud (desk/main.leash)*
+*Listing 5-22: a voice memo answered aloud (desk/main.leash)*
 
 ```leash
 agent ear    { provider: local  model: hub::speech_to_text::whisper_tiny }

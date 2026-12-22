@@ -8841,12 +8841,37 @@ written.
 API, the start of every call (the tools, the system text and the result's
 shape) is marked for the provider to keep, and read back at a tenth of the
 price (a twentieth on Claude Opus 5.5 and Sonnet 5.5, a fortieth on Fable
-5.1 and 5.2); writing it the first time costs a quarter more. A task's
-checks follow the system text there, instead of closing the message, when
-they read the same for every item the task is played on; checks written
-with the item's values stay in the message, where no other item would read
-them back. What changes stays in the message: the task, what it reads, and
-every refusal so far.
+5.1 and 5.2); writing it the first time costs a quarter more. What changes
+stays in the message: the task, what it reads, and every refusal so far.
+
+- *A task's checks* follow the system text there, instead of closing the
+  message, when they read the same for every item the task is played on. A
+  check with a value of the item written in it, in its condition or in its
+  words (`else "it is written in {lang}"`), closes the message, under a line
+  of its own: kept with the others, it would have every item write the whole
+  list anew.
+- *How the goal begins* is kept too, up to the first value that is the
+  item's own, when that is 200 characters or more. In a `for` or a `repeat`,
+  a value read from outside the loop (a policy, a price list) is the same
+  for every item, and is kept with the words around it. Outside a loop, only
+  the goal's own words are, and only once the process has sent them before
+  (a served program). So a goal that says first what is always asked, and
+  the item's values after, costs less than one that opens with them.
+- *A `parallel` loop sends one call ahead.* Calls that leave together find
+  nothing kept, and each would write what the others are writing. The first
+  call of a start goes alone, and the others follow when its answer begins,
+  or two seconds after it left at the most. (At Anthropic's own address that
+  one call is streamed, so its beginning is seen; behind another `url` the
+  others wait for the whole answer, within the same two seconds.) Within the
+  five minutes a provider keeps a start, nobody waits again; nobody waits
+  either for a start too short to be kept, for a loop played one item after
+  the other, or for a first call that failed (the next one goes ahead).
+- *A `system` on the task* that holds a value of the item is not marked.
+
+None of this changes what the model is told: the same words, values, checks
+and tools are sent, some of them in another place. A list or a record that
+holds only plain values takes one line of what a task can read, not one line
+a value; the models on this machine are shown it as before.
 
 Within a task, every turn sends the whole conversation again: the task's
 message, the instructions of a skill the model loaded, every tool's answer.
@@ -8855,8 +8880,9 @@ too, and the next turn reads everything before its own new part back
 instead of sending it afresh; the message the turn before ended on keeps
 its mark, so that a long turn in between does not lose the place the
 provider reads back from. That is four marks at most (the tools, the
-system text, two in the conversation), the most the API takes, and only
-on the engine's own messages: the model's turns go back as it wrote them.
+system text, two in the conversation; on a first turn, how the goal begins
+is one of those two), the most the API takes, and only on the engine's own
+messages: the model's turns go back as it wrote them.
 A first turn is marked only where the model has a tool to work with
 besides the one it answers through (`submit`, a judge's `verdict`) and
 `calc`; without one, it mostly answers in that turn, and what it wrote to
@@ -8866,18 +8892,28 @@ next turn (a tenth of the price or less for what is read back, against a
 quarter more for what is written once). A run's `cost` counts what was
 read back (`cache_read`) and written (`cache_write`) apart, `leash status`
 says both under the money when there are any, and its money prices them
-as the provider does. Measured on the fourth race (`compare/race4`,
-Claude Haiku 5.5, five runs to the end, every mark right): a run sent
+as the provider does. Under the provider's least length (512 tokens on the
+current models), nothing is kept and nothing more is paid.
+
+Measured on the fourth race (`compare/race4`, Claude Haiku 5.5, five runs to
+the end, every mark right), before the list above was as it is: a run sent
 55,000 tokens afresh and read 65,000 back, where it had sent 121,000, and
-cost 0.0148 dollar where it had cost 0.021; the same workflow by hand in
-Python cost 0.019, in LangGraph 0.016. Under the provider's least length
-(512 tokens on the current models), nothing is kept and nothing more is
-paid.
+cost 0.0148 dollar where it had cost 0.021. Those five runs found everything
+already kept from the runs before them. For a run that starts with nothing
+kept, the figures are worked out, not measured on the model: the race's
+program, played whole against a stand-in that answers rightly, counts tokens
+as the model counted them in the race, and keeps and prices them by the
+provider's rules.
+
+| A run that starts with nothing kept | sent afresh | written | read back | input | the run |
+|---|---|---|---|---|---|
+| before | 53,700 | 35,700 | 28,300 | 0.0101 dollar | 0.0187 dollar |
+| now | 44,300 | 8,400 | 65,300 | 0.0061 dollar | 0.0147 dollar |
 
 The other providers keep the start of a prompt they have seen without
 being asked, so what they need is a start that does not change: the checks
-follow the system text over the `openai` door too, to OpenAI and to any
-server of its shape. OpenAI is also told which calls belong together (one
+that read the same for every item follow the system text over the `openai`
+door too, to OpenAI and to any server of its shape. OpenAI is also told which calls belong together (one
 key for an agent on a task, which says nothing of either), so that they go
 where their start is held. What each server held is read in its own words
 (`prompt_tokens_details` for OpenAI, vLLM and most others,

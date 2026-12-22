@@ -159,9 +159,22 @@ price. Five runs to the end on the same harness, every mark right:
 | | input sent afresh | input read back | $ a run |
 |---|---|---|---|
 | Leash in the race | 121k | 0 | 0.021 |
-| Leash now | 55k | 65k | 0.0148 |
+| Leash after it | 55k | 65k | 0.0148 |
 | Python in the race | 40k | 0 | 0.019 |
 | LangGraph in the race | 45k | 0 | 0.016 |
+
+Read this table with two things in mind:
+
+- **The five runs found the cache already filled** by the runs before them:
+  none of them wrote to it. A run that starts with nothing kept cost more,
+  about $0.0187, worked out by playing the program against a stand-in for the
+  model that counts, keeps and prices tokens by the provider's rules. An
+  engine fixed since then brings such a run to about $0.0147, worked out the
+  same way (SPEC §11, *What is the same from one call to the next is kept*).
+- **The sides did not think alike.** The Leash program says `thinking: off`;
+  the Python and LangGraph programs leave the model's default, which is on,
+  and pay for that reasoning as output. The race does not show what they
+  would cost without it.
 
 The relay now prices cached input as the API bills it, and can write each
 request it forwards to a folder (`RELAY_CAPTURE`), which is how the part

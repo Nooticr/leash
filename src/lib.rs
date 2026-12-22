@@ -49,6 +49,7 @@ pub mod journal;
 pub mod judges;
 pub mod keep;
 pub mod keep_admin;
+mod kept;
 pub mod knowledge;
 pub mod language;
 pub mod learn;

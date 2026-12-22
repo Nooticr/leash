@@ -44,6 +44,9 @@ pub struct LiveHost {
     /// In a test: time is said, not spent. The engine's own waits between
     /// tries of a busy service return at once.
     quick: bool,
+    /// In a test: a first call is streamed to any server, not to Anthropic's
+    /// own address alone.
+    stream_ahead: bool,
     /// The program has an `on fail quota`: a service that asks for a long
     /// wait (`Retry-After` past the engine's own limit) is not waited for
     /// here, the failure is the program's to handle.
@@ -275,6 +278,7 @@ impl LiveHost {
             cards: Default::default(),
             stream: None,
             quick: false,
+            stream_ahead: false,
             hold_waits: false,
             procs: crate::process::Processes::new(),
         }
@@ -692,6 +696,7 @@ impl LiveHost {
         url: &str,
         headers: &[(&str, String)],
         body: &Value,
+        begun: &dyn Fn(),
     ) -> Result<Value, String> {
         let mut body = body.clone();
         body["stream"] = json!(true);
@@ -701,6 +706,7 @@ impl LiveHost {
         self.post_events(url, headers, &body, |_, v| {
             match v["type"].as_str().unwrap_or("") {
                 "message_start" => {
+                    begun();
                     for k in [
                         "input_tokens",
                         "cache_read_input_tokens",
@@ -1018,7 +1024,7 @@ impl LiveHost {
             .url
             .as_deref()
             .or(from_env.as_deref())
-            .unwrap_or("https://api.anthropic.com")
+            .unwrap_or(ANTHROPIC)
             .trim_end_matches('/');
         // A task with no tool of its own has one thing to produce. It is
         // asked for under its shape, not through a tool to hand it in:
@@ -1078,11 +1084,29 @@ impl LiveHost {
         shape: Option<&Value>,
     ) -> Result<Turn, String> {
         let a = req.agent;
+        // How the message begins for every item of a loop is a block of its
+        // own, so that it can be marked to be kept without what follows. It
+        // is one on every turn: the conversation is sent as it was sent.
+        let opening = match req.messages.first() {
+            Some(Msg::User(t))
+                if req.media.is_empty()
+                    && req.same.opening.len() >= WORTH_KEEPING
+                    && req.same.opening.len() < t.len()
+                    && t.starts_with(req.same.opening) =>
+            {
+                req.same.opening
+            }
+            _ => "",
+        };
         let messages: Vec<Value> = req
             .messages
             .iter()
             .enumerate()
             .map(|(i, m)| match m {
+                Msg::User(t) if i == 0 && !opening.is_empty() => json!({"role": "user", "content": [
+                    {"type": "text", "text": opening},
+                    {"type": "text", "text": &t[opening.len()..]},
+                ]}),
                 Msg::User(t) if i == 0 && !req.media.is_empty() => {
                     let mut blocks: Vec<Value> = req.media.iter().map(anthropic_part).collect();
                     blocks.push(json!({"type": "text", "text": t}));
@@ -1150,7 +1174,11 @@ impl LiveHost {
             last["cache_control"] = kept.clone();
         }
         if !req.system.is_empty() {
-            body["system"] = json!([{"type": "text", "text": req.system, "cache_control": kept}]);
+            body["system"] = json!([{"type": "text", "text": req.system}]);
+            // One that holds a value of this item is read by no other.
+            if !req.same.own_system {
+                body["system"][0]["cache_control"] = kept.clone();
+            }
         }
         if let Some(messages) = body["messages"].as_array_mut() {
             keep_conversation(messages, req.messages, req.tools);
@@ -1175,11 +1203,61 @@ impl LiveHost {
             headers.push(("x-api-key", k));
         }
         let url = format!("{base}/v1/messages");
-        let v = if self.stream.is_some() {
-            self.anthropic_streamed(req, &url, &headers, &body)?
-        } else {
-            self.post_json(&url, &headers, &body)?
+        // A task's first turn begins as the first turn of every other item
+        // does. The call that sends that start first goes ahead of the rest
+        // of a `parallel` loop, which then read it back instead of each
+        // writing it (SPEC §11).
+        let first_turn = !req
+            .messages
+            .iter()
+            .any(|m| matches!(m, Msg::Assistant { .. }));
+        let mut ahead = None;
+        if first_turn {
+            let starts = STARTS.get_or_init(Default::default);
+            let mut key = start_of(&url, &headers, &body, "");
+            // Marked where it is about to be read again: in a loop, or when
+            // this process has sent this very start in the last minutes (a
+            // served program). Written for nobody, it costs a quarter more.
+            let with_opening = start_of(&url, &headers, &body, opening);
+            if !opening.is_empty() {
+                if req.same.looped || starts.knows(with_opening) {
+                    body["messages"][0]["content"][0]["cache_control"] = kept.clone();
+                }
+                key = with_opening;
+            }
+            if !req.same.own_system && likely_tokens(&body, opening) >= crate::kept::least(&a.model)
+            {
+                let wait = if self.quick {
+                    Duration::ZERO
+                } else {
+                    crate::kept::AHEAD
+                };
+                ahead = starts.take(key, wait);
+            }
+        }
+        let begun = || {
+            if let Some(first) = &ahead {
+                first.begun();
+            }
         };
+        let whole = || self.post_json(&url, &headers, &body);
+        let v = if self.stream.is_some() {
+            self.anthropic_streamed(req, &url, &headers, &body, &begun)?
+        } else if ahead.is_some() && req.same.looped && (base == ANTHROPIC || self.stream_ahead) {
+            // Others wait for this answer to begin, which only a stream
+            // tells. (Another server behind `url` may not stream: there
+            // they wait for the whole answer, within the same two seconds.)
+            // An answer that began and breaks off is asked for again, whole.
+            let began = || ahead.as_ref().is_some_and(|first| first.has_begun());
+            match self.anthropic_streamed(req, &url, &headers, &body, &begun) {
+                Err(_) if began() => whole()?,
+                Ok(v) if v["stop_reason"].is_null() => whole()?,
+                other => other?,
+            }
+        } else {
+            whole()?
+        };
+        begun();
         match v["stop_reason"].as_str() {
             Some("refusal") => {
                 return Err(format!(
@@ -2390,6 +2468,7 @@ impl Host for LiveHost {
                     key: req.key,
                     halt: req.halt,
                     media: req.media,
+                    same: req.same,
                 };
                 self.openai_json(&asked)
             }
@@ -2593,6 +2672,7 @@ impl Host for LiveHost {
                 key: "",
                 halt: &Default::default(),
                 media: &[],
+                same: Default::default(),
             })
             .ok()?;
         self.judged = (turn.input_tokens, turn.output_tokens);
@@ -2660,6 +2740,7 @@ impl Host for LiveHost {
                 key: "",
                 halt: &Default::default(),
                 media: &kit.media,
+                same: Default::default(),
             })
             .ok()?;
         self.judged = (turn.input_tokens, turn.output_tokens);
@@ -2721,6 +2802,7 @@ impl Host for LiveHost {
                 key: "",
                 halt: &Default::default(),
                 media: &[],
+                same: Default::default(),
             })
             .ok()?;
         self.judged = (turn.input_tokens, turn.output_tokens);
@@ -3150,6 +3232,165 @@ mod tests {
         assert_eq!(m[6]["content"][0]["text"], "Answer again.");
     }
 
+    /// A request, when it came, and when its answer ended.
+    type Asked = (Value, std::time::Instant, std::time::Instant);
+
+    /// A model server that streams: each answer begins at once and ends
+    /// after `takes`; its first one breaks off before the end if `breaks`.
+    /// What it was sent, with when it came and when its answer ended.
+    fn streams(
+        takes: Duration,
+        breaks: bool,
+    ) -> (String, std::sync::Arc<std::sync::Mutex<Vec<Asked>>>) {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let heard: std::sync::Arc<std::sync::Mutex<Vec<_>>> = Default::default();
+        let sink = heard.clone();
+        std::thread::spawn(move || {
+            for (i, stream) in listener.incoming().flatten().enumerate() {
+                let sink = sink.clone();
+                std::thread::spawn(move || {
+                    let came = std::time::Instant::now();
+                    let mut reader = BufReader::new(&stream);
+                    let mut length = 0;
+                    loop {
+                        let mut line = String::new();
+                        reader.read_line(&mut line).unwrap();
+                        if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                            length = v.trim().parse().unwrap();
+                        }
+                        if line.trim().is_empty() {
+                            break;
+                        }
+                    }
+                    let mut body = vec![0u8; length];
+                    reader.read_exact(&mut body).unwrap();
+                    let body: Value = serde_json::from_slice(&body).unwrap();
+                    let mut out = &stream;
+                    let text = json!({"kind": "other"}).to_string();
+                    if body["stream"] == true {
+                        write!(out, "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n").unwrap();
+                        let mut say = |v: Value| write!(out, "data: {v}\n\n").unwrap();
+                        say(
+                            json!({"type": "message_start", "message": {"usage": {"input_tokens": 9}}}),
+                        );
+                        std::thread::sleep(takes);
+                        if !(breaks && i == 0) {
+                            say(
+                                json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+                            );
+                            say(
+                                json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}}),
+                            );
+                            say(
+                                json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 3}}),
+                            );
+                        }
+                    } else {
+                        std::thread::sleep(takes);
+                        let v = json!({"content": [{"type": "text", "text": text}], "stop_reason": "end_turn",
+                            "usage": {"input_tokens": 9, "output_tokens": 3}})
+                        .to_string();
+                        write!(
+                            out,
+                            "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{v}",
+                            v.len()
+                        )
+                        .unwrap();
+                    }
+                    sink.lock()
+                        .unwrap()
+                        .push((body, came, std::time::Instant::now()));
+                });
+            }
+        });
+        (url, heard)
+    }
+
+    /// Plays the first turn of three items of a loop, side by side.
+    fn three_items(url: &str) -> Vec<Result<Turn, String>> {
+        let p = crate::Program::parse(&format!(
+            r#"agent a {{ provider: anthropic url: "{url}" model: "claude-haiku-5-5" system: "You sort letters." }}
+main() {{ return "x" }}"#
+        ))
+        .unwrap();
+        let mut host = LiveHost::new(&p.file);
+        host.stream_ahead = true;
+        let agent = p.file.agent("a").unwrap();
+        let tools = [ToolSpec {
+            name: "submit".into(),
+            description: String::new(),
+            schema: json!({"type": "object", "properties": {"kind": {"type": "string"}}, "required": ["kind"]}),
+        }];
+        let opening = "Sort this letter. ".repeat(80);
+        std::thread::scope(|s| {
+            let all: Vec<_> = (0..3)
+                .map(|i| {
+                    let (mut host, tools, opening) = (host.clone(), &tools, &opening);
+                    s.spawn(move || {
+                        // They leave in this order, and close together.
+                        std::thread::sleep(Duration::from_millis(40 * i));
+                        host.turn(&TurnRequest {
+                            agent,
+                            path: "main/sort",
+                            task: "sort",
+                            attempt: 1,
+                            turn: 0,
+                            system: "You sort letters.",
+                            goal: "",
+                            reads: &[],
+                            wants: &crate::ast::Type::Text,
+                            messages: &[Msg::User(format!("{opening}Letter {i}"))],
+                            tools,
+                            inputs: &Value::Null,
+                            scope: &Value::Null,
+                            stuck: 0,
+                            given: &Value::Null,
+                            key: "k",
+                            halt: &Default::default(),
+                            media: &[],
+                            same: crate::host::Same {
+                                opening,
+                                looped: true,
+                                own_system: false,
+                            },
+                        })
+                    })
+                })
+                .collect();
+            all.into_iter().map(|t| t.join().unwrap()).collect()
+        })
+    }
+
+    /// The items that follow leave as soon as the first answer has begun,
+    /// well before it has ended; and only the call that goes ahead streams.
+    #[test]
+    fn the_rest_of_a_loop_leaves_when_the_first_answer_begins() {
+        let (url, heard) = streams(Duration::from_millis(900), false);
+        for turn in three_items(&url) {
+            let turn = turn.unwrap();
+            assert_eq!((turn.input_tokens, turn.output_tokens), (9, 3));
+        }
+        let mut heard = heard.lock().unwrap();
+        heard.sort_by_key(|h| h.1);
+        assert_eq!(heard.len(), 3);
+        let streamed: Vec<bool> = heard.iter().map(|h| h.0["stream"] == true).collect();
+        assert_eq!(streamed, [true, false, false]);
+        assert!(heard[1..].iter().all(|h| h.1 < heard[0].2));
+    }
+
+    /// A stream that breaks off is no failed attempt: the call is made again
+    /// and answered whole.
+    #[test]
+    fn a_first_answer_that_breaks_off_is_asked_for_again() {
+        let (url, heard) = streams(Duration::ZERO, true);
+        assert!(three_items(&url).iter().all(Result::is_ok));
+        let heard = heard.lock().unwrap();
+        assert_eq!(heard.len(), 4);
+        assert_eq!(heard.iter().filter(|h| h.0["stream"] == true).count(), 1);
+    }
+
     #[test]
     fn a_field_is_drawn_with_what_the_program_says_of_it() {
         let s = json!({"type": "object", "properties": {
@@ -3161,6 +3402,47 @@ mod tests {
             r#"{"vendor": "<text: as printed at the top>", "days": <whole number>}"#
         );
     }
+}
+
+/// Anthropic's own address.
+const ANTHROPIC: &str = "https://api.anthropic.com";
+
+/// The starts of the calls this process has sent, whichever run they are of.
+static STARTS: std::sync::OnceLock<crate::kept::Starts> = std::sync::OnceLock::new();
+
+/// The shortest beginning of a message, in bytes, that is kept apart: under
+/// it, a mark saves next to nothing.
+const WORTH_KEEPING: usize = 200;
+
+/// What a provider keeps of a first turn, as a fingerprint: whom it is sent
+/// to and under which key, the model, the tools, the system text, the shape
+/// of the result, and how the message begins.
+fn start_of(url: &str, headers: &[(&str, String)], body: &Value, opening: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (url, headers).hash(&mut h);
+    for part in ["model", "tools", "system", "output_config", "thinking"] {
+        body[part].to_string().hash(&mut h);
+    }
+    opening.hash(&mut h);
+    h.finish()
+}
+
+/// About how many tokens the start of a first turn comes to: five
+/// characters for two tokens (checks and shapes are dense: two characters a
+/// token on the fourth race, as Claude Haiku 5.5 counted them), and what the
+/// API adds of its own to a call with tools and to one under a shape. Taken
+/// for too long, a short start costs a wait of a second or two once; for too
+/// short, a long one is written by every call that leaves with the first.
+fn likely_tokens(body: &Value, opening: &str) -> usize {
+    let words = |v: &Value| match v {
+        Value::Null => 0,
+        v => v.to_string().len(),
+    };
+    let shape = words(&body["output_config"]["format"]["schema"]);
+    (words(&body["tools"]) + words(&body["system"]) + shape + opening.len()) * 2 / 5
+        + if body["tools"].is_null() { 0 } else { 250 }
+        + if shape == 0 { 0 } else { 100 }
 }
 
 /// Within a task, every turn sends the whole conversation again: the task's

@@ -833,6 +833,10 @@ pub struct Runtime<'a, 'h> {
     raised: Vec<(usize, Arc<Bound>)>,
     globals: HashMap<String, Value>,
     scopes: Vec<HashMap<String, Value>>,
+    /// Inside a `for` or a `repeat`: which of `scopes` holds the item (the
+    /// round) being played. What stands before it is the same for every
+    /// item; what stands from it on is this item's own.
+    item_at: Option<usize>,
     /// Hooks of every enclosing workflow, outermost first.
     hooks: Vec<&'a Hook>,
     /// The `on fail` of each level the task being played can fail under,
@@ -1000,6 +1004,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .map(|t| (t.name.clone(), Value::String(t.content.clone())))
                 .collect(),
             scopes: vec![],
+            item_at: None,
             hooks: vec![],
             levels: vec![],
             autonomy: vec![Autonomy::Auto],
@@ -1254,6 +1259,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             raised: self.raised.clone(),
             globals: self.globals.clone(),
             scopes: self.scopes.clone(),
+            item_at: self.item_at,
             hooks: self.hooks.clone(),
             levels: self.levels.clone(),
             autonomy: self.autonomy.clone(),
@@ -2872,6 +2878,35 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .unwrap_or_default()
     }
 
+    /// Whether an expression has the same value for every item of the loop
+    /// being played, as far as the names it reads tell: none is the item's
+    /// own. Outside a loop nothing is known of the next time, and a value
+    /// is taken to change. Only what a call costs rests on this, never what
+    /// it says.
+    fn same_for_items(&self, e: &Expr) -> bool {
+        let Some(at) = self.item_at else {
+            return false;
+        };
+        let mut names = vec![];
+        expr::reads(e, &mut vec![], &mut names);
+        let own = self.scopes.get(at..).unwrap_or(&[]);
+        !names.iter().any(|n| own.iter().any(|s| s.contains_key(n)))
+    }
+
+    /// How a text begins for every item of the loop being played: its own
+    /// words, and the values read from outside the loop, up to the first
+    /// value that is the item's.
+    fn opening_of(&mut self, parts: &[Part]) -> String {
+        let same = parts
+            .iter()
+            .take_while(|p| match p {
+                Part::Lit(_) => true,
+                Part::Expr(e) => self.same_for_items(e),
+            })
+            .count();
+        self.render(&parts[..same])
+    }
+
     fn snapshot(&self) -> Value {
         let mut m = serde_json::Map::new();
         for (k, v) in &self.globals {
@@ -4003,8 +4038,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let p = format!("{path}/{}{idx}", target.name);
                     // A workflow run by name sees its arguments, not its caller's scope.
                     let saved = std::mem::replace(&mut self.scopes, vec![scope]);
+                    // Called for an item, all it is given is that item's.
+                    let around = self.item_at;
+                    self.item_at = around.map(|_| 0);
                     let res = self.workflow(target, &a, &p);
                     self.scopes = saved;
+                    self.item_at = around;
                     let v = res?;
                     self.bind(&r.out_name, v);
                 }
@@ -4180,6 +4219,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         let mut scope = carry(&left);
                         scope.insert("round".to_string(), json!(round + 1));
                         self.scopes.push(scope);
+                        let around = self.item_at.replace(self.scopes.len() - 1);
                         self.yields.push(vec![]);
                         // An agent cannot aim at a condition it was never shown.
                         let mut note = if measures.is_empty() {
@@ -4246,6 +4286,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             }
                         }
                         left = self.scopes.pop().unwrap_or_default();
+                        self.item_at = around;
                         let out = self.yields.pop().unwrap();
                         body?;
                         met = match verdict {
@@ -4471,6 +4512,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                             f.var.clone(),
                                             items[i].clone(),
                                         )]));
+                                        w.item_at = Some(w.scopes.len() - 1);
                                         w.yields.push(vec![]);
                                         let r =
                                             w.steps(&f.steps, addr, path, &format!("{idx}[{i}]"));
@@ -4604,6 +4646,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             let mut scope = carry(&left);
                             scope.insert(f.var.clone(), item);
                             self.scopes.push(scope);
+                            let around = self.item_at.replace(self.scopes.len() - 1);
                             let had = self.yields.last().map_or(0, |y| y.len());
                             let r = self.steps(&f.steps, addr, path, &format!("{idx}[{i}]"));
                             if f.trip != Trip::Never && matches!(r, Ok(_) | Err(Stop::Failed(_))) {
@@ -4616,6 +4659,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 );
                             }
                             let now = self.scopes.pop().unwrap_or_default();
+                            self.item_at = around;
                             if !matches!(r, Err(Stop::Failed(_))) {
                                 left = now;
                             }
@@ -5490,6 +5534,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 key: &key,
                 halt: &self.halt.clone(),
                 media: &[],
+                same: Default::default(),
             })
             .map_err(|e| {
                 format!(
@@ -6463,6 +6508,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let as_written = as_written.map_err(|m| Fault::Attempt(m, 0))?;
         self.scopes.push(places);
         let goal = self.text_of(&t.goal, &format!("the goal of task `{}`", t.name));
+        // What of all this the next item will be told in the same words: a
+        // provider keeps it, and reads it back for a fraction of the price.
+        let opening = self.opening_of(&t.goal);
+        let own_system = t.system.iter().flatten().any(|p| match p {
+            Part::Lit(_) => false,
+            Part::Expr(e) => self.item_at.is_some() && !self.same_for_items(e),
+        });
         self.scopes.pop();
         let goal = goal.map_err(|m| Fault::Attempt(m, 0))?;
         let mut system: Vec<String> = agent.system.iter().cloned().collect();
@@ -6789,7 +6841,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         let can_read = format!(
             "\n\nWhat you can read:\n{}{}{}",
-            serde_json::to_string_pretty(&read).unwrap_or_default(),
+            if plain {
+                serde_json::to_string_pretty(&read).unwrap_or_default()
+            } else {
+                laid_out(&read, 0)
+            },
             self.know_text(),
             self.lessons_text(t)
         );
@@ -6845,17 +6901,19 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 json!({t.out_name.clone(): v})
             ));
         }
-        let mut contract = String::new();
-        // Whether the checks are written with values of this item in them.
-        let mut checks_vary = false;
+        // Each check as the agent is told it, and whether it reads the same
+        // for every item the task is played on: not where a value of this
+        // item is written in it, in its condition or in its words.
+        let mut contract: Vec<(String, bool)> = vec![];
+        let mut head = String::new();
         if !t.ensures.is_empty() {
-            contract.push_str(&format!(
+            head.push_str(&format!(
                 "\n\n`{}` is accepted only if every one of these holds:",
                 t.out_name
             ));
             if !t.fixes.is_empty() {
                 let all: Vec<String> = t.fixes.iter().map(|(_, src)| format!("`{src}`")).collect();
-                contract.push_str(&format!(
+                head.push_str(&format!(
                     "\n(Before these are looked at, `{}` is replaced by {}.)",
                     t.out_name,
                     all.join(", then ")
@@ -6868,10 +6926,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 if let Ensure::Judge(_, _, Some(by), _) = en {
                     if let Some(r) = by.rubric.as_ref().and_then(|r| self.file.rubric(r)) {
                         for c in &r.criteria {
-                            contract.push_str(&format!(
-                                "\n- {}{}",
-                                if c.must { "" } else { "(preferably) " },
-                                expr::one_line(&c.text)
+                            contract.push((
+                                format!(
+                                    "\n- {}{}",
+                                    if c.must { "" } else { "(preferably) " },
+                                    expr::one_line(&c.text)
+                                ),
+                                true,
                             ));
                         }
                         continue;
@@ -6885,13 +6946,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // (it asked for the page of `https://{company}.example`).
                 let mut shown = en.src();
                 let mut below = vec![];
+                let mut same = true;
                 if let Ensure::Expr(e, _, _) = en {
                     expr::rules_asked(e, &mut asked);
                     let mut found = vec![];
                     expr::templates(e, &mut found);
-                    checks_vary |= !found.is_empty();
                     for (text, x) in &found {
+                        // (One over the result has no value yet: it is
+                        // shown as it is written, to every item alike.)
                         let Ok(v) = self.eval(x) else { continue };
+                        same &= self.same_for_items(x);
                         // As a text, quoted: a value that holds a quote
                         // or a line break stays one value, and cannot
                         // write lines of its own into the list of checks.
@@ -6917,31 +6981,42 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // The check's words may speak of the result, which is not
                 // there yet: it is named, not shown as missing.
                 let words = self.said_before(en, &t.out_name);
+                same &= en.words().is_none_or(|parts| {
+                    parts.iter().all(|p| match p {
+                        Part::Lit(_) => true,
+                        Part::Expr(e) => {
+                            let mut read = vec![];
+                            expr::reads(e, &mut vec![], &mut read);
+                            read.contains(&t.out_name) || self.same_for_items(e)
+                        }
+                    })
+                });
                 if let (true, Some(said)) = (plain, words.strip_prefix(": ")) {
-                    contract.push_str(&format!("\n- {}", expr::one_line(said)));
+                    contract.push((format!("\n- {}", expr::one_line(said)), same));
                     continue;
                 }
-                contract.push_str(&format!(
-                    "\n- {}",
-                    expr::one_line(&format!("{shown}{words}"))
-                ));
-                for line in below {
-                    contract.push_str(&format!("\n  where {line}"));
+                let mut line = format!("\n- {}", expr::one_line(&format!("{shown}{words}")));
+                for value in below {
+                    line.push_str(&format!("\n  where {value}"));
                 }
+                contract.push((line, same));
             }
             // A rule's name says nothing to an agent: its condition does.
             for name in asked {
                 if let Some(r) = self.file.rule(&name) {
-                    contract.push_str(&format!("\n  where {}", r.meaning()));
+                    contract.push((format!("\n  where {}", r.meaning()), true));
                 }
             }
             if t.ensures
                 .iter()
                 .any(|en| en.src().contains(crate::types::WORKED_OUT))
             {
-                contract.push_str(&format!(
-                    "\n  where `{}` is everything your tools answered in this task: what a tool worked out for you counts as given",
-                    crate::types::WORKED_OUT
+                contract.push((
+                    format!(
+                        "\n  where `{}` is everything your tools answered in this task: what a tool worked out for you counts as given",
+                        crate::types::WORKED_OUT
+                    ),
+                    true,
                 ));
             }
             // What a type lists is part of the contract, and is said in
@@ -6952,9 +7027,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let mut places = vec![];
             choice_places(self.file, &t.out_type, &t.out_name, 0, &mut places);
             for (place, choices) in places {
-                contract.push_str(&format!(
-                    "\n- `{place}` is one of these, written exactly: {}",
-                    choices.join(", ")
+                contract.push((
+                    format!(
+                        "\n- `{place}` is one of these, written exactly: {}",
+                        choices.join(", ")
+                    ),
+                    true,
                 ));
             }
         }
@@ -6965,27 +7043,45 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // (the provider caches it): measured on Claude Haiku 5.5 on the
         // fourth race, a third of what each message held was its checks and
         // the line before them. What changes stays in the message: the
-        // task, what it reads, and every refusal so far. And so do checks
-        // written with this item's values, which no other item would read
-        // back. A model asked for one JSON object (`tool_calls: json`, and
-        // the models on this machine) keeps them where it was taught to
-        // read them: its system text ends with how to answer.
+        // task, what it reads, and every refusal so far. And so does a
+        // check written with this item's values, which no other item would
+        // read back: kept with the others, it would have every item write
+        // the whole list anew, for a quarter more than sending it. A model
+        // asked for one JSON object (`tool_calls: json`, and the models on
+        // this machine) keeps its checks where it was taught to read them:
+        // its system text ends with how to answer.
         let checks_apart = !says_checks
-            && !checks_vary
             && !plain
-            && !contract.is_empty()
+            && contract.iter().any(|(_, same)| *same)
             && (agent.provider == "anthropic" || agent.provider == "openai")
             && agent.does.is_none()
             && agent.tool_calls.is_none();
+        let told = |same: bool| -> String {
+            contract
+                .iter()
+                .filter(|(_, s)| *s == same)
+                .map(|(line, _)| line.as_str())
+                .collect()
+        };
+        let whole: String = contract.iter().map(|(line, _)| line.as_str()).collect();
         let system = if checks_apart {
-            format!("{system}\n\n{}", contract.trim_start())
+            format!("{system}\n\n{}{}", head.trim_start(), told(true))
                 .trim_start()
                 .to_string()
         } else {
             system
         };
-        if !says_checks && !checks_apart {
-            prompt.push_str(&contract);
+        if checks_apart {
+            let own = told(false);
+            if !own.is_empty() {
+                prompt.push_str(&format!(
+                    "\n\nAnd here `{}` is accepted only if these hold too:{own}",
+                    t.out_name
+                ));
+            }
+        } else if !says_checks {
+            prompt.push_str(&head);
+            prompt.push_str(&whole);
         }
         // Every refusal so far, not the last alone: told only the last, an
         // agent mends one rule and breaks the one it had mended before.
@@ -7037,7 +7133,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         if says_checks {
             // The list alone: the goal has its own words to lead into it.
-            let list = contract
+            let told = format!("{head}{whole}");
+            let list = told
                 .trim_start()
                 .split_once('\n')
                 .map(|(_, rest)| rest)
@@ -7504,6 +7601,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         key: &key,
                         halt: &self.halt.clone(),
                         media: &task_media,
+                        same: crate::host::Same {
+                            opening: &opening,
+                            looped: self.item_at.is_some(),
+                            own_system,
+                        },
                     })
                     .map_err(|m| {
                         // Said once, whoever said it first.
@@ -8865,6 +8967,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // What it is given: the call's arguments, held to its inputs, and
         // the defaults of those the call leaves out, worked out in turn.
         let saved = std::mem::replace(&mut self.scopes, vec![HashMap::new()]);
+        let around = self.item_at;
+        self.item_at = around.map(|_| 0);
         let mut given: R<()> = Ok(());
         for param in &wf.params {
             let agent = crate::expr::holds_agent(&param.ty, self.file);
@@ -8919,6 +9023,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         self.last_vote = last_vote;
         self.picking = picking;
         self.scopes = saved;
+        self.item_at = around;
         match &res {
             Ok(v) => {
                 self.emit(
@@ -11341,6 +11446,41 @@ fn sentences(text: &str) -> Vec<String> {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .collect()
+}
+
+/// The values a task reads, as JSON: a value to a line, and a list or a
+/// record that holds only plain values on the line it begins. A list of
+/// forty numbers is one line, not forty-two: the same is read, and the line
+/// breaks and spaces of a layout made for a screen are not paid for.
+fn laid_out(v: &Value, depth: usize) -> String {
+    let plain = |x: &Value| !x.is_array() && !x.is_object();
+    let word = |x: &str| Value::from(x).to_string();
+    let (pad, end) = ("  ".repeat(depth + 1), "  ".repeat(depth));
+    match v {
+        Value::Array(items) if items.iter().all(plain) => {
+            let all: Vec<String> = items.iter().map(Value::to_string).collect();
+            format!("[{}]", all.join(", "))
+        }
+        Value::Object(m) if depth > 0 && m.values().all(plain) => {
+            let all: Vec<String> = m.iter().map(|(k, x)| format!("{}: {x}", word(k))).collect();
+            format!("{{{}}}", all.join(", "))
+        }
+        Value::Array(items) => {
+            let all: Vec<String> = items
+                .iter()
+                .map(|x| format!("{pad}{}", laid_out(x, depth + 1)))
+                .collect();
+            format!("[\n{}\n{end}]", all.join(",\n"))
+        }
+        Value::Object(m) if !m.is_empty() => {
+            let all: Vec<String> = m
+                .iter()
+                .map(|(k, x)| format!("{pad}{}: {}", word(k), laid_out(x, depth + 1)))
+                .collect();
+            format!("{{\n{}\n{end}}}", all.join(",\n"))
+        }
+        other => other.to_string(),
+    }
 }
 
 /// What one turn asks the model, as a fingerprint: the same task asking the

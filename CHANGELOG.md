@@ -1,5 +1,37 @@
 # Changelog
 
+## Unreleased
+
+A loop over Claude costs less to run. On the fourth race of `compare/`, a
+run that starts with nothing in the provider's cache pays about 40% less for
+what it sends, and about 21% less in all (0.0187 dollar before, 0.0147 now).
+These figures are worked out with a stand-in for the model that applies the
+provider's caching rules, not measured on the model itself. The model is
+told the same as before: no check, value or instruction is left out.
+
+- **A task's checks are kept by the provider when they are the same for
+  every item, and only then.** The engine had it wrong both ways. A check
+  that shows a value of the result (`text.contains("{form.term}")`) reads
+  the same for every item, and kept all the task's checks from being cached.
+  A check with a value of the item in its words (`else "it is written in
+  {lang}"`) had every item write the whole list to the cache, a quarter
+  dearer than sending it, for nobody to read. Each check is now looked at by
+  itself: those with a value of the item close the message.
+- **How a goal begins is cached in a loop**, up to the first value that is
+  the item's own. Values read from outside the loop are part of it.
+- **A `parallel` loop sends one call ahead of the others**, until its answer
+  begins and by two seconds at the most, so that they read back what it wrote
+  instead of each writing it. A loop takes that much longer, once.
+- A list or a record of plain values takes one line in what a task can read,
+  not a line for each value.
+- For a host written in Rust: `TurnRequest` has a new field, `same`, which
+  says what the next item will be sent again. `Default::default()` knows of
+  nothing, and is always right.
+- The page of the fourth race said a Leash run costs $0.0148 without saying
+  that those runs found the cache already filled. It says so now, and that
+  the Leash program had the model's thinking turned off, which the Python
+  and LangGraph programs left on.
+
 ## 2.8.0 (2026-12-22)
 
 Many runs at once, kept apart: `lock` and `hold` say what one run does at a

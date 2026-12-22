@@ -171,6 +171,22 @@ pub struct ToolSpec {
     pub schema: Value,
 }
 
+/// What of a turn is the same from one item of a loop to the next, as far as
+/// the program tells: a provider keeps the start of a prompt it has read and
+/// reads it back for a fraction of the price. Nothing the model is told rests
+/// on it. The default knows of nothing.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Same<'c> {
+    /// How the first message begins, up to the first value that is this
+    /// item's own.
+    pub opening: &'c str,
+    /// The task is played in a loop: what is the same is about to be read
+    /// again.
+    pub looped: bool,
+    /// The system text holds a value of this item: no other will read it.
+    pub own_system: bool,
+}
+
 /// One model turn: what the agent is told, what it has seen, what it may call.
 pub struct TurnRequest<'c> {
     pub agent: &'c AgentDecl,
@@ -206,6 +222,8 @@ pub struct TurnRequest<'c> {
     pub halt: &'c Halt,
     /// Pictures that go with the first message (a judge shown media).
     pub media: &'c [Attachment],
+    /// What of it the next item of the loop will be sent again.
+    pub same: Same<'c>,
 }
 
 #[derive(Debug, Clone, Default)]

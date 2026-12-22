@@ -848,6 +848,7 @@ fn a_turn_asked_twice_begins_one_run() {
                 key,
                 halt: &Default::default(),
                 media: &[],
+                same: Default::default(),
             })
             .unwrap()
     };
