@@ -8241,7 +8241,7 @@ checks of task `t` have their record already (and that so many runs have gone
 by without being judged), so that a test can play a run that is passed over. `expect event` takes the journal's names: `task.done`,
 `task.attempt_failed`, `task.failed`, `ensure.failed`, `ensure.passed`, `should.asked`, `should.unmet`, `judge.voted`,
 `judge.sampled`, `task.candidate`, `candidate.dropped`, `candidate.picked`,
-`output.rejected`, `output.fixed`, `tool.called`, `tool.denied`,
+`output.rejected`, `output.fixed`, `output.taken`, `tool.called`, `tool.denied`,
 `gate.blocked`, `notify.sent`, `branch.taken`, `memory.read`,
 `memory.written`, `knowledge.retrieved`, `data.masked`, `data.denied`,
 `spotlight.applied`, `task.made`, `workflow.made`, `made.refused`. `expect told describe "text"` holds if the agent of task
@@ -9058,6 +9058,22 @@ model turn at a time.
    last result of an earlier attempt that had the form (`output.rejected` with
    `again: true`). It is a turn and no attempt, and is not asked of an agent
    with no turn left. The form still wrong, the attempt has failed.
+   **A result written out, and not handed in, is taken.** A model with tools
+   sometimes ends on its finished text and never calls `submit`; told to call
+   it, it writes the whole text again (5,186 tokens, once). For a task whose
+   result is a `Text`, or a record of one `Text` field, that answer is the
+   result (`output.taken`, `from: "the answer's text"`) when all of this holds:
+   it has a hundred words or more; it is not framed as something said to
+   someone (a first paragraph that ends in `:`, a line `---` that sets a word
+   apart from the text, an opening like "Here is" or "Let me", an end that is
+   a question, a mention of `submit` or of the result's name where it opens or
+   closes); it is no call or code block written out; it does not say its task
+   again; every tool the task `requires` has answered; and every `ensure`
+   holds, a `check` or a `judge` among them leaving the matter open. In any
+   doubt it is not taken, and the agent is asked to call `submit`, as for any
+   answer with no call: that costs a turn, and a remark taken for a result
+   would cost the run. Once taken it is a result like another: `fix`, the
+   checks and each `should` apply to it.
    The engine compares the output with its type (a
    text with nothing in it is not a result, whatever the checks say, and
    neither is the task said again: §5), then evaluates each `ensure`. All that fails is reported at once, with what was

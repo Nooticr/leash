@@ -4811,7 +4811,7 @@ on event <event name> { <actions> }
 
 **Meaning.** Listens to what happens inside the workflow, by the journal's
 event names: `task.done`, `task.attempt_failed`, `task.failed`,
-`ensure.failed`, `ensure.passed`, `should.asked`, `should.unmet`, `judge.voted`, `judge.sampled`, `candidate.dropped`, `candidate.picked`, `output.rejected`, `output.fixed`,
+`ensure.failed`, `ensure.passed`, `should.asked`, `should.unmet`, `judge.voted`, `judge.sampled`, `candidate.dropped`, `candidate.picked`, `output.rejected`, `output.fixed`, `output.taken`,
 `tool.called`, `tool.denied`, `gate.blocked`, `notify.sent`, `branch.taken`
 and others. It does not see the run begin or end (use `before workflow`,
 `on finalize`, `on error`, `on cancel`). An event that does not exist is

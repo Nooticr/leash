@@ -6,6 +6,11 @@
   words had the whole report written a second time to lose 25. An upper bound on the words or the
   characters of a text, in a `should`, passed by a tenth or less, is now kept at once and journaled
   (`should.unmet`, with `slight: true`). An `ensure` has no margin, as before.
+- **A result written out without `submit` is taken.** A model with tools that ended on its finished
+  text was told to call `submit`, and wrote the text again. For a task whose result is a `Text`, or
+  a record of one `Text`, the answer is the result when it is long, passes every check, and is
+  framed by nothing said to anyone (`output.taken`, `from: "the answer's text"`); in any doubt
+  ("I'll now submit it", "Here is the report: ...") the agent is asked for it as before.
 - **A run that goes on no longer says that it stopped.** A step that failed in an `isolated` loop
   played the workflow's own `on fail`: the owner read "the daily run stopped before its note", once
   for each such step, of a run that ended well. The `notify` of a workflow's `on fail` is now held

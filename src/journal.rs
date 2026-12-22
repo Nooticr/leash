@@ -1896,6 +1896,7 @@ pub fn fmt_event(ev: &Value) -> String {
                     .join("; "))
                 .unwrap_or_default()
         ),
+        "output.taken" => format!("from {}: {}", s(&d["from"]), short(&d["output"], 60)),
         "output.fixed" if d["by"].is_string() => {
             format!("repaired by {}: {}", s(&d["by"]), short(&d["to"], 60))
         }

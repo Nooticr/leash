@@ -8064,7 +8064,28 @@ impl<'a, 'h> Runtime<'a, 'h> {
             {
                 return Err(Fault::Attempt("nothing was handed in again".into(), turns));
             }
-            if reply.calls.is_empty() {
+            // The result written out as the answer, with no call to hand it
+            // in: taken when it surely is one. Asked for again, a model
+            // writes the whole text a second time.
+            let written = if reply.calls.is_empty()
+                && owed.is_empty()
+                && !shaped
+                && self.picking.kept.is_none()
+                && sieve.masker.unknown_in(&reply.text).is_empty()
+            {
+                self.written_out(t, agent, &sieve.masker.restore(&reply.text))
+            } else {
+                None
+            };
+            if let Some(v) = &written {
+                self.emit(
+                    a,
+                    p,
+                    "output.taken",
+                    attempt,
+                    json!({"from": "the answer's text", "output": v}),
+                );
+            } else if reply.calls.is_empty() {
                 failed_last = None;
                 stuck = 0;
                 messages.push(Msg::User(if owed.is_empty() {
@@ -8082,7 +8103,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // cannot change: what "going round" is counted on.
             let mut certain = false;
             let mut calc_now = false;
-            let mut submitted = None;
+            let as_text = written.is_some();
+            let mut submitted = written;
             // The result as the agent sent it, before it was read.
             let mut sent_as: Option<Value> = None;
             // The calls that handed it in, to be answered if it is asked for
@@ -9209,7 +9231,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 return Ok((k.output, turns));
                             }
                         } else if unmet.iter().any(|u| !u.slight)
-                            && !handed_in.is_empty()
+                            && (as_text || !handed_in.is_empty())
                             && turn + 1 < max_turns
                         {
                             self.emit(
@@ -9234,7 +9256,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 turns,
                                 unmet,
                             });
-                            messages.push(Msg::ToolResults(results));
+                            // Written out, it has no call to answer.
+                            messages.push(if as_text {
+                                Msg::User(said)
+                            } else {
+                                Msg::ToolResults(results)
+                            });
                             continue;
                         }
                         self.find_holes(t, Some(agent), &output, &inputs, p);
@@ -11457,6 +11484,54 @@ impl<'a, 'h> Runtime<'a, 'h> {
         ok
     }
 
+    /// The result a model wrote out as its answer, without calling `submit`:
+    /// for a task whose result is a text, or a record of one text. Looked at
+    /// quietly, and taken only where nothing speaks against it, since a
+    /// remark on the work must not become the result: the text is long and
+    /// is not framed as something said to the engine (`finished_text`), the
+    /// task said again is nowhere in it, and every `ensure` holds. A check
+    /// that only a model can answer is not asked here: were its answer no,
+    /// an attempt would be lost for what may never have been handed in.
+    fn written_out(&mut self, t: &'a Task, agent: &AgentDecl, said: &str) -> Option<Value> {
+        let field = match &t.out_type {
+            Type::Text => None,
+            Type::Named(n) => match self.file.type_decl(n)?.fields.as_slice() {
+                [(name, Type::Text)] => Some(name.clone()),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let text = finished_text(said, &t.out_name)?;
+        let v = match field {
+            Some(f) => json!({f: text}),
+            None => Value::from(text),
+        };
+        // Judged as it would be handed in: after the task's `fix`.
+        let fixed = self.fix_quietly(t, v.clone());
+        if conform(&fixed, &t.out_type, self.file).is_err()
+            || self.own_words(t, Some(agent), &fixed).is_some()
+        {
+            return None;
+        }
+        self.scopes.push(HashMap::from([
+            (
+                crate::types::WORKED_OUT.to_string(),
+                Value::String(self.worked.join("\n")),
+            ),
+            (t.out_name.clone(), fixed),
+        ]));
+        let ok = t.ensures.iter().all(|en| match en {
+            // Refuses nothing: asked about once more, as of any result.
+            Ensure::Should(..) => true,
+            Ensure::Expr(e, _, _) if !expr::has_check(e) => {
+                matches!(self.eval(e), Ok(Value::Bool(true)))
+            }
+            _ => false,
+        });
+        self.scopes.pop();
+        ok.then_some(v)
+    }
+
     /// Whether `v`, handed in, would be the task's result: its type, and
     /// every check, which for a task that takes its answer from a tool cost
     /// nothing (the compiler sees to it). Nothing is written down.
@@ -12181,6 +12256,101 @@ fn empty_text(t: &Task, v: &Value) -> Option<String> {
             t.out_name
         )
     })
+}
+
+/// The fewest words an answer has to be taken as the result it was meant to
+/// hand in. Below it, writing it again costs next to nothing, and a remark
+/// ("I have what I need, I'll now submit it") looks the same as a result.
+const WRITTEN_OUT: usize = 100;
+
+/// An answer that is a finished text and nothing else: long, with no word to
+/// whoever reads it before or after. In doubt it is none, and the model is
+/// asked to hand its result in, as it always was: that costs a turn, and a
+/// wrong result costs the run.
+fn finished_text<'t>(said: &'t str, out: &str) -> Option<&'t str> {
+    let text = said.trim();
+    if text.split_whitespace().count() < WRITTEN_OUT {
+        return None;
+    }
+    // A call written out in words, a result in a wrapping of its own, or a
+    // place left for it.
+    if text.starts_with(['{', '[', '<', '`'])
+        || ["<invoke", "<parameter", "</"]
+            .iter()
+            .any(|x| text.contains(x))
+        || text.contains(&format!("<{out}>"))
+    {
+        return None;
+    }
+    // Left unfinished, or a question to a person.
+    if text.ends_with([':', '?', ',']) {
+        return None;
+    }
+    let blocks: Vec<&str> = text
+        .split("\n\n")
+        .map(str::trim)
+        .filter(|b| !b.is_empty())
+        .collect();
+    let (first, last) = (*blocks.first()?, *blocks.last()?);
+    let title = first.starts_with('#');
+    // "Here is the report:", in any language.
+    let line = first.lines().next().unwrap_or(first).trim();
+    if !title && (first.ends_with(':') || line.ends_with(':')) {
+        return None;
+    }
+    // A line drawn between the text and what is said about it.
+    let ruled = |b: &str| matches!(b.trim(), "---" | "***" | "___");
+    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    let (_, second) = (lines.next(), lines.next());
+    let (_, before_last) = (lines.next_back(), lines.next_back());
+    if (!title && second.is_some_and(ruled)) || before_last.is_some_and(ruled) {
+        return None;
+    }
+    // Where it opens or closes, it speaks of handing in, or of itself.
+    let named = format!("`{out}`");
+    if [first, last]
+        .iter()
+        .any(|b| b.to_lowercase().contains("submit") || b.contains(&named))
+    {
+        return None;
+    }
+    let opens = [
+        "here is",
+        "here's",
+        "here are",
+        "let me",
+        "now let me",
+        "i'll",
+        "i will",
+        "i now have",
+        "i have everything",
+        "i have all",
+        "i have enough",
+        "i've got",
+        "now i",
+        "okay",
+        "ok,",
+        "sure",
+        "certainly",
+        "great",
+        "perfect",
+    ];
+    let closes = [
+        "let me know",
+        "shall i",
+        "would you",
+        "i'll now",
+        "i will now",
+        "let me ",
+    ];
+    let begins = |b: &str, with: &[&str]| {
+        let b = b.replace('\u{2019}', "'").to_lowercase();
+        with.iter().any(|w| b.starts_with(w))
+    };
+    if begins(first, &opens) || begins(last, &closes) {
+        return None;
+    }
+    Some(text)
 }
 
 /// What the agent reads when it is asked once more: what its result falls
