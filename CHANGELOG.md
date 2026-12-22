@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **An `fn` that walks a list costs the list's length once, not at each call.** A value inside an
+  expression is shared, where it was copied each time a name was read, a list cut (`.skip`, `.take`,
+  `.slice`), added to (`+`), handed to a call or held to its type. A walk down 8 000 items took 1.8 s
+  and takes 11 ms; down a chain of 8 000 cells (`enum Cells`), over 50 s, and 22 ms; a map of 8 000
+  keys read key by key, 6.9 s, and 18 ms. Answers, errors, and what counts against `limit steps` and
+  `limit depth` are the same. A call that is only given numbers is about a fifth slower (0.28 µs for
+  0.22). A map made one key at a time with `.with` still pays for all its keys at each.
+- **A value with more than 2 000 others inside one another does not leave the expression that made
+  it** (a `let` or a `return` of a chain of so many cells): the run fails and says so. It took
+  seconds, and past about 3 000 under `leash serve` it ended the process, and every run in it. Inside
+  an expression a chain is as long as it is made.
 - **What one run does at a time: `lock` and `hold`.** `lock account(id: Text)` at the top of a file,
   and `hold account(id) { ... }` in a workflow: the block is played by one run at a time for each
   account, whichever process plays it (the lock is on the board, in the runs folder). `lock gpu at most 2`

@@ -115,7 +115,7 @@ pub(crate) fn eval_with(
         scopes: &scopes,
         agents: &[],
     };
-    expr::eval(e, &env, &mut Vec::new(), host)
+    expr::eval(e, &env, &[], host)
 }
 
 impl TestHost<'_> {

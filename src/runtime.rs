@@ -573,7 +573,7 @@ pub fn plain_inputs(file: &File, wf: &Workflow, given: &[(String, Expr)]) -> Res
         if !wf.params.iter().any(|p| &p.name == name) {
             continue;
         }
-        let v = expr::eval(e, &env, &mut Vec::new(), &mut crate::host::NoHost)
+        let v = expr::eval(e, &env, &[], &mut crate::host::NoHost)
             .map_err(|m| format!("input `{name}`: {m}"))?;
         inputs.insert(name.clone(), v);
     }
@@ -654,7 +654,7 @@ impl Here<'_> {
             scopes: self.scopes,
             agents: self.agents,
         };
-        expr::eval(e, &env, &mut Vec::new(), &mut crate::host::NoHost)
+        expr::eval(e, &env, &[], &mut crate::host::NoHost)
     }
 }
 
@@ -1867,12 +1867,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             agents: &self.bound_values,
         };
         if self.winding {
-            return expr::eval(e, &env, &mut Vec::new(), self.host);
+            return expr::eval(e, &env, &[], self.host);
         }
         // A computation that goes on for long looks for the word to stop.
-        crate::stackless::halting(&self.halt, || {
-            expr::eval(e, &env, &mut Vec::new(), self.host)
-        })
+        crate::stackless::halting(&self.halt, || expr::eval(e, &env, &[], self.host))
     }
 
     /// Evaluates an `ensure`. A `check tool(...)` in it is a tool call like
@@ -1915,7 +1913,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             file: self.file,
             fence,
         };
-        let out = expr::eval(e, &env, &mut Vec::new(), &mut guard);
+        let out = expr::eval(e, &env, &[], &mut guard);
         // The time a check takes is the workflow's time too.
         for b in &self.budgets {
             b.lock().unwrap().used_ms += ms;

@@ -906,6 +906,7 @@ dependencies = [
  "flate2",
  "globset",
  "html2text",
+ "indexmap",
  "libc",
  "mysql",
  "pdf-extract",

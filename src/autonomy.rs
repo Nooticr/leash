@@ -211,7 +211,7 @@ pub fn rule<'f>(file: &'f File, name: &str) -> Result<&'f AutoRule, String> {
 /// Whether a condition holds on a call's arguments, read by name. `Err`:
 /// it could not be read.
 pub fn holds(file: &File, e: &Expr, args: &Value) -> Result<bool, String> {
-    let mut locals: Vec<(String, Value)> = args
+    let locals: Vec<(String, Value)> = args
         .as_object()
         .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
         .unwrap_or_default();
@@ -222,7 +222,7 @@ pub fn holds(file: &File, e: &Expr, args: &Value) -> Result<bool, String> {
         scopes: &[],
         agents: &[],
     };
-    match crate::expr::eval(e, &env, &mut locals, &mut crate::host::NoHost) {
+    match crate::expr::eval(e, &env, &locals, &mut crate::host::NoHost) {
         Ok(Value::Bool(b)) => Ok(b),
         Ok(v) => Err(format!("it gives {v}, not true or false")),
         Err(m) => Err(m),

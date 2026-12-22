@@ -1371,7 +1371,7 @@ impl<'a> Checker<'a> {
                     scopes: &[],
                     agents: &[],
                 };
-                match crate::expr::eval(def, &env, &mut Vec::new(), &mut crate::host::NoHost) {
+                match crate::expr::eval(def, &env, &[], &mut crate::host::NoHost) {
                     Ok(v) => {
                         if let Err(m) = crate::expr::conform(&v, &p.ty, self.f) {
                             self.err(

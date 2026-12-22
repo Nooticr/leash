@@ -209,7 +209,7 @@ pub fn resolve(file: &File, id: &str, given: &Value) -> Result<Value, String> {
     for f in &decl.fields {
         let v = match (obj.get(&f.name), &f.default) {
             (Some(v), _) if !v.is_null() => v.clone(),
-            (_, Some(d)) => crate::expr::eval(d, &env, &mut Vec::new(), &mut crate::host::NoHost)
+            (_, Some(d)) => crate::expr::eval(d, &env, &[], &mut crate::host::NoHost)
                 .map_err(|m| format!("{shown}: the default of `{}`: {m}", f.name))?,
             _ if matches!(f.ty, Type::Optional(_)) => Value::Null,
             _ => {
