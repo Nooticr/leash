@@ -135,6 +135,8 @@ What to notice:
 | `handlers` | the application's own hooks, reached by POST | [handlers](#handlers) |
 | `hand` | give a work item to another queue, with terms to take and finish it | [Work items](#work-items-mark-hand-refuse) |
 | `helped by` | after a queue: agents that add evidence and comments to its items | [queue](#queue) |
+| `held` | in a test: `given account("A") held`, another run holds a lock | [lock](#lock) |
+| `hold` | play a block while this run holds a lock | [hold](#hold) |
 | `deny` | in a `policy for` an agent: tools it may not use; in a policy, data a model or a tool may not have | [Policy for one agent](#policy-for-one-agent), [Data in flight](#data-in-flight) |
 | `if` | a branch, or a value | [if](#if), [if and match as values](#if-and-match-as-values) |
 | `impl` | methods of a type | [impl](#impl) |
@@ -149,6 +151,7 @@ What to notice:
 | `lessons` | what was refused, kept for the task that learns from it | [lessons](#lessons) |
 | `knows` | a task setting: the knowledge it is given | [Task settings](#task-settings), [knowledge](#knowledge) |
 | `limit` | in a policy: a ceiling on calls, turns, money, rounds | [policy](#policy) |
+| `lock` | what one run holds at a time, or a few | [lock](#lock) |
 | `makes` | a task setting: how many tasks and workflows its agent may make | [Task settings](#task-settings), [Tasks and workflows an agent makes](#tasks-and-workflows-an-agent-makes) |
 | `match` | choose by pattern, as a step or a value | [match](#match), [if and match as values](#if-and-match-as-values) |
 | `mark` | change what a work item says (priority, due, stage, next, evidence…) without taking it | [Work items](#work-items-mark-hand-refuse) |
@@ -201,6 +204,7 @@ What to notice:
 | `say` | a line for whoever follows the run | [say](#say) |
 | `schedule` | begin a workflow on a clock | [schedule](#schedule) |
 | `session` | the last turns of each conversation | [session](#session) |
+| `shared` | hold a lock with others who only read | [hold](#hold) |
 | `signal` | something that can happen, with a type | [signal](#signal) |
 | `skill` | declare a skill: a folder with a SKILL.md, in the format of Agent Skills | [skill](#skill) |
 | `skills` | an agent's setting: the skills it may load | [skill](#skill) |
@@ -217,9 +221,11 @@ What to notice:
 | `type` | a record, or one of a few words | [type](#type), [Choice types](#choice-types) |
 | `untrusted` | text written by someone outside the program | [untrusted, acts and reads](#untrusted-acts-and-reads) |
 | `use` | declare roles, context values, the engine's tools | [use roles and use context](#use-roles-and-use-context), [use tools](#use-tools) |
+| `uuid()` | an id nobody else has, the same when the run is played again | [uuid()](#uuid) |
 | `wait` | do nothing for a while; wait for a signal | [wait](#wait), [wait for signal](#wait-for-signal) |
 | `watch` | look at a tool on a clock and emit what is new | [watch](#watch) |
 | `web_search` | where the engine's `web_search` tool asks, and the protocol it speaks | [web_search](#web_search) |
+| `within` | how long a `hold` waits for its locks; how long a handoff may take | [hold](#hold), [Work items](#work-items-mark-hand-refuse) |
 | `workflow` | a container of steps with a typed result | [workflow](#workflow) |
 | `yield` | the value a block hands out | [return and yield](#return-and-yield) |
 | `zone` | at the top: the time zone of the run's day (`today`); in a schedule, the zone of its clock | [zone](#zone), [schedule](#schedule) |
@@ -4281,6 +4287,68 @@ workflow desk() -> Text {
 
 [SPEC §8, What outlives a run](https://github.com/nooticr/leash/blob/main/SPEC.md#what-outlives-a-run-notes-and-work-carried)
 
+### hold
+
+```leash,fragment
+[<name> =] hold <lock>[(<key>, ...)] [shared], ... [within <duration>] { ... } [else { ... }]
+```
+
+**Meaning.** Plays the block while this run holds every [lock](#lock) named,
+and lets go as it ends, whichever way it ends. It waits until they are free,
+an hour or as long as `within` says (`within 0s`: not at all); not had in
+time, the `else` is played, or the step fails and says who holds them.
+`shared` holds a lock with others who hold it `shared`. Several are taken
+together, or none is. A name the block makes is read after it, unless there
+is an `else`; with a name of its own, a `hold` is what its blocks `yield`. A
+`hold` inside another takes only locks declared after those around it, and a
+`return` inside one is refused. Journal: `lock.waiting`, `lock.taken`,
+`lock.timeout`, `lock.released`.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+lock account(id: Text)
+lock deploy
+
+workflow pay(from: Text, to: Text) -> Text {
+  hold account(from), account(to) within 10m {
+    say "{from} to {to}"
+  }
+  let said = hold deploy within 0s {
+    yield "deployed"
+  } else {
+    yield "another run deploys"
+  }
+  return said
+}
+```
+
+[SPEC §8, What one run does at a time](https://github.com/nooticr/leash/blob/main/SPEC.md#what-one-run-does-at-a-time-lock-and-hold)
+
+### uuid()
+
+```leash,fragment
+let <name> = uuid()
+```
+
+**Meaning.** A version 7 UUID, as a `Text`: random, and beginning with the
+time. A step of its own, written on the journal (`uuid.made`): a run played
+again reads the same one. It stands alone in a `let` of a workflow, not in
+an `fn`, a rule or another value. In a test it is the same each time.
+
+**Example.**
+
+```leash
+workflow order(store: Text) -> Text {
+  let id = uuid()
+  return "{store}/{id}"
+}
+```
+
+[SPEC §8, A name nobody else has](https://github.com/nooticr/leash/blob/main/SPEC.md#a-name-nobody-else-has-uuid)
+
 ### Queue steps: add, defer, close
 
 ```leash,fragment
@@ -5897,6 +5965,37 @@ main(store: Text = "north") {
 
 [SPEC §8, What outlives a run](https://github.com/nooticr/leash/blob/main/SPEC.md#what-outlives-a-run-notes-and-work-carried)
 
+### lock
+
+```leash,fragment
+lock <name>[(<key>: <type>, ...)] [at most <N>]
+```
+
+**Meaning.** At the top of a file: what one run of the program holds at a
+time, or `at most` so many. With a key (each part a `Text`, an `Int` or a type
+of a few texts) there is one for each value: `account("A")` and `account("B")`
+are two. A workflow holds it with [hold](#hold). Every process that shares the
+runs folder shares its locks, and each tenant has its own. `leash locks <program>`
+shows who holds what, and lets go of one whose run is gone.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+lock account(id: Text)
+lock gpu at most 2
+
+main(id: Text = "A") {
+  hold account(id), gpu {
+    say "one run for {id}, and two in all"
+  }
+  return "done"
+}
+```
+
+[SPEC §8, What one run does at a time](https://github.com/nooticr/leash/blob/main/SPEC.md#what-one-run-does-at-a-time-lock-and-hold)
+
 ### memory
 
 ```leash,fragment
@@ -6844,7 +6943,7 @@ main {
 ```
 
 ```text
-main.leash:4:3: expected a step (`task`, `call`, `let`, `say`, `run`, `ask`, `for`, `if`, `repeat`, `parallel`, `ensure`, `return`, ...), found `notify`
+main.leash:4:3: `notify` is no step, but an action of a hook or an `on fail`: `say` tells whoever follows the run, `ask` asks a person
        4 |   notify owner "Done"
 ```
 
@@ -6985,7 +7084,7 @@ main {
 ```
 
 ```text
-main.leash:3:17: expected a step (`task`, `call`, `let`, `say`, `run`, `ask`, `for`, `if`, `repeat`, `parallel`, `ensure`, `return`, ...), found `while`
+main.leash:3:3: there is no `while`: `repeat until <condition> { ... }` goes round until it holds, `for x in xs { ... }` goes over a list
        3 |   while n < 3 { say "{n}" }
 ```
 
@@ -7256,6 +7355,7 @@ no program, `leash run` uses the current directory.
 | `leash tick <program> [--runs DIR]` | begins the runs of gathered signals |
 | `leash notes <program> [workflow] [set NAME JSON \| clear [NAME]]` | what workflows keep between runs |
 | `leash carried <program> [queue [state]] [--figures]` | work carried to later runs; `add`, `release`, `ready`, `drop`, `close`; `--figures`: work figures |
+| `leash locks <program> [release NAME [KEY]]` | the locks runs hold and wait for; `release`: lets go of one whose run is gone |
 | `leash doctor <program>` | the keys and addresses this machine must hold, and the model servers |
 | `leash models` | the catalogue of models a program can name |
 | `leash models lock\|check <program>` | writes `models.lock`; says whether a locked model changed |

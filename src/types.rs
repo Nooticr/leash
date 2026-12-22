@@ -2006,6 +2006,7 @@ impl<'a> Typer<'a> {
         match steps.last() {
             Some(Step::Return(..) | Step::Fail(..) | Step::Break(_) | Step::Continue(_)) => true,
             Some(Step::If(i)) => Self::leaves(&i.then) && Self::leaves(&i.els),
+            Some(s @ Step::Hold(_)) => s.blocks().into_iter().all(Self::leaves),
             _ => false,
         }
     }
@@ -4975,6 +4976,58 @@ impl<'a> Typer<'a> {
         }
     }
 
+    /// The key of a lock is held to what its declaration says; how many
+    /// values it takes is said in `lock.rs`.
+    fn held(&mut self, on: &HoldOn, scopes: &Scopes, line: usize) {
+        let params = self.f.lock(&on.lock).map(|l| l.params.clone());
+        for (i, a) in on.args.iter().enumerate() {
+            let got = self.expr(a, scopes, &mut vec![], line);
+            if let Some((name, ty)) = params.as_ref().and_then(|p| p.get(i)) {
+                self.member(a, &Some(ty.clone()), line);
+                self.fits(&got, ty, line, &format!("`{name}` of `{}`", on.lock));
+            }
+        }
+    }
+
+    fn hold(&mut self, h: &Hold, scopes: &mut Scopes, out: &Type, wf: &str) {
+        for on in &h.on {
+            self.held(on, scopes, h.line);
+        }
+        // With no name, what it yields is the block's around it.
+        if h.bind.is_some() {
+            self.yields.push(vec![]);
+            self.yield_mix.push(None);
+        }
+        match &h.els {
+            None => self.steps(&h.steps, scopes, out, wf),
+            Some(els) => {
+                for b in [&h.steps, els] {
+                    scopes.push(HashMap::new());
+                    self.steps(b, scopes, out, wf);
+                    scopes.pop();
+                }
+            }
+        }
+        let Some(name) = &h.bind else {
+            return;
+        };
+        let types = self.yields.pop().unwrap_or_default();
+        let mut mixed = self.yield_mix.pop().flatten();
+        let known: Vec<&Type> = types.iter().flatten().collect();
+        if let Some(first) = known.first() {
+            let said = |other: &Type| {
+                let (a, b) = (article(first), article(other));
+                format!("one `yield` of `{name}` gives {a}, another {b}")
+            };
+            if let Some(other) = known.iter().find(|t| two_kinds_deep(t, first)) {
+                mixed = Some(said(other));
+            } else if let Some(other) = known.iter().find(|t| !compatible(t, first)) {
+                self.err(h.line, said(other));
+            }
+        }
+        bind(scopes, name, Self::yielded(types), mixed);
+    }
+
     fn steps(&mut self, steps: &[Step], scopes: &mut Scopes, out: &Type, wf: &str) {
         for s in steps {
             match s {
@@ -5281,6 +5334,8 @@ impl<'a> Typer<'a> {
                     bind(scopes, "sent", Some(Type::Int), None);
                 }
                 Step::Seq(list) => self.steps(list, scopes, out, wf),
+                Step::Hold(h) => self.hold(h, scopes, out, wf),
+                Step::Uuid(u) => bind(scopes, &u.name, Some(Type::Text), None),
                 Step::Let(name, e, line, ty) => {
                     let got = self.expr(e, scopes, &mut vec![], *line);
                     let got = self.apart(name, got, *line);

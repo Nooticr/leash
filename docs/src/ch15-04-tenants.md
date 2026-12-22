@@ -8,8 +8,8 @@ shop must not hold the others back.
 
 Each such client business is a **tenant**. A run belongs to exactly one
 tenant, from its first line to its last, and everything the program keeps
-(journals, notes, figures, memory, lessons, questions, versions, the owner's
-settings of rules, the windows of its limits) is that tenant's and no
+(journals, notes, figures, memory, lessons, locks, questions, versions, the
+owner's settings of rules, the windows of its limits) is that tenant's and no
 other's. A program that says nothing of tenants serves one, called
 `default`, and is exactly as the previous sections described.
 
@@ -235,13 +235,14 @@ quota.starts
 
 **Isolation is the folder.** A tenant's state is `<runs>/tenants/<id>/`:
 its journals, its `board.json` (notes, figures, memory, sessions, lessons,
-rule settings, the windows of its limits), its signals, its versions, its
+locks, rule settings, the windows of its limits), its signals, its versions, its
 quota counts. The engine finds all of it beside the journals, so the folder
 is chosen once, from the id, where a run, a server or a command begins, and
 nothing inside the engine ever builds a path from a tenant again. A program
 has no word for a path or for another tenant: no step can name or read
 another tenant's data. Acme's `refunds` note above counts Acme's refunds;
-Bolt has its own.
+Bolt has its own. And `account("A-17")` held by a run of Acme's keeps none of
+Bolt's runs waiting ([Locks](ch12-04-locks.md)).
 
 The `default` tenant is the runs folder itself, so a folder of runs written
 before tenants existed is the default tenant's, unchanged. A program that
@@ -343,7 +344,9 @@ failed `spawn` step. A run past `concurrent` is not refused by the server: it
 is accepted, kept, and waits until one of the tenant's own runs ends, the
 other tenants' runs going by it meanwhile. A burst (a dozen mails at once,
 six hires) is played a few at a time, and the caller does not have to send it
-again. With `runs 2 per hour`, the third run of the hour for Acme:
+again. A run parked until a person answers, a signal comes, a
+[lock](ch12-04-locks.md) is free or a `wait` of more than an hour is over is not
+being played, and does not count. With `runs 2 per hour`, the third run of the hour for Acme:
 
 ```text
 tenant `acme`: 2 run(s) begun this hour, and the quota is 2 (the window ends 2026-12-14 20:00 UTC)
@@ -449,7 +452,7 @@ A platform where anyone can hire an employee has thousands of tenants, and
 most of them have nothing to do at most moments of most schedules. Two words
 at the end of a schedule keep that from costing anything:
 
-```leash
+```leash,fragment
 workflow inbox_sweep() -> Text {
   access { run: [owner] }
   notes { last: Text = "" }

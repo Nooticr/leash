@@ -406,11 +406,19 @@ impl<'f> Walk<'f> {
                 }
                 Step::Watch(w) => self.steps(&w.look, at),
                 Step::Parallel(list, _) | Step::Seq(list) => self.steps(list, at),
+                Step::Hold(h) => {
+                    let mut inner = at.clone();
+                    inner.yields = h.bind.clone().or(at.yields.clone());
+                    for b in s.blocks() {
+                        self.steps(b, &inner);
+                    }
+                }
                 Step::Ensure(..)
                 | Step::Say(_)
                 | Step::Wait(_)
                 | Step::WaitSignal(_)
                 | Step::Fail(..)
+                | Step::Uuid(_)
                 | Step::Keep(_)
                 | Step::Post(_) => {}
             }

@@ -213,6 +213,14 @@ event name: `expect event ensure.failled` is refused with
 `` `ensure.failled` is not an event a run writes ``. Rename `task reply` to
 `task answer` and the test compiles.
 
+The same holds for every name a value of the test reads. `run main(order: A17, ...)`,
+with the quotes forgotten, is refused under the word itself: ``test "a
+question is answered": `A17` is not defined here: a text is written in
+quotes, `"A17"`, and nothing of the run is read here``. What `run`, `given`,
+`signal`, `answer ... provide` and a tool's `returns` are given is written
+out; the `when` of a tool reads the call's arguments; a `task` line reads
+what the task can read.
+
 Three more mistakes compile and then fail. Each is shown here on the desk of
 Listing 14-1, with one test changed.
 
@@ -615,6 +623,8 @@ test "a note that is too long goes up to the owner" {
 
 - `given name = value` sets a value of the run's context (`use context`),
   one of the team's figures, or a note, as it stands when the run begins.
+- `given account("A") held` says that another run holds a [lock](ch12-04-locks.md#testing)
+  as the run begins (`held shared`, `held for 5m`);
 - `given refund("A-17") = "refunded"` says that a tool done `once by` an
   input was done for that value before the run, with that answer: the run
   is given it and sends nothing (`expect event once.found`;

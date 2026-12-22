@@ -610,6 +610,17 @@ impl Gate {
             .map(|(t, _, n)| (t, n))
     }
 
+    /// Whether a run waits for the place one of `tenant`'s would leave: any
+    /// tenant's where the server is full, its own where it is at its
+    /// `concurrent`.
+    pub fn wanted(&self, tenant: &str) -> bool {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let full = self.capacity.is_some_and(|c| st.playing >= c);
+        st.tenants
+            .iter()
+            .any(|(t, l)| !l.waiting.is_empty() && (full || t == tenant))
+    }
+
     /// How many runs of a tenant are being played, and how many wait.
     pub fn load(&self, tenant: &str) -> (usize, usize) {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());

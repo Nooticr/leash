@@ -2,6 +2,55 @@
 
 ## Unreleased
 
+- **What one run does at a time: `lock` and `hold`.** `lock account(id: Text)` at the top of a file,
+  and `hold account(id) { ... }` in a workflow: the block is played by one run at a time for each
+  account, whichever process plays it (the lock is on the board, in the runs folder). `lock gpu at most 2`
+  lets two hold it; `hold prices shared { ... }` lets everyone who reads in together, and whoever
+  writes alone; `hold account(a), account(b)` takes both or neither; `within 10m` says how long to
+  wait (an hour, unsaid), and `else { ... }` what to do instead. `said = hold ... { yield ... }`
+  hands a value out, as an `if` does. The lock is let go of whichever way the block ends. Runs have
+  it in the order they came. Two runs cannot wait for each other for ever: a `hold` inside another
+  takes only locks declared after it, and `leash check` says so, through what the block runs too. A
+  run that dies holds its locks until it is played again, or until a person lets go of them (`leash
+  locks <program> release NAME [KEY]`, `POST /locks/{name}/release`); `leash locks` and `GET /locks`
+  show who holds what and who waits. Under `leash serve` a run that waits is parked after five
+  seconds and gives its place to another, or at once where another waits for that place (a server
+  at its `--max-runs`, a tenant at its `concurrent`). `lock.waiting`, `lock.taken`, `lock.timeout` and
+  `lock.released` are on the journal, in `leash status` and in `leash trace`. In a test, `given
+  account("A") held [shared] [for 5m]`. `lock` and `hold` are still names a program may use.
+  `examples/locks`, and a chapter of the book.
+- **A name nobody else has: `let id = uuid()`.** A version 7 UUID, written on the journal: a run
+  played again reads the same one, so what was sent under it before a crash is found under it
+  after. It is a step, and refused inside an `fn` or another value; in a test it is the same each
+  time. A program with an `fn uuid` of its own keeps it.
+- **`HashMap`, `Mutex`, `RwLock`, `Semaphore`, `Set`, `Uuid`, `Channel` and `AtomicInt`** are answered
+  with what Leash has for each (`Map`, `lock` and `hold`, `.unique`, `uuid()`, a `signal` or a
+  `queue`, `note x += 1`), as types and where they are called.
+- **A field of a type nobody declared is said to be that, and nothing more.** `type Desk { m: Mutex }`
+  was also refused as a type that "contains itself with no way to end", first.
+- **A program that cannot be read is refused at the right place, with what to write instead.** The
+  mark under a syntax error stands under the very characters the reader stopped on. Before, it was
+  put under the first word of the line that the message happened to quote: `0 < n < 10` had its
+  `let` marked, and a `while` the `say` inside it. A mistake inside a text (`"{n +}"`) is marked in
+  the text, on its own line of a text of several; a bracket left open is marked where it opens (the
+  indentation says which), and a text left open at its first quote rather than lines below. What
+  another language writes is answered with the form Leash has for the same thing, in place of the
+  list of the words that begin a step: `while`, `x = x + 1`, `n++`, `a and b`, `not a`, `xs[0]`,
+  `a ? b : c`, `0 < n < 10`, `n ** 2`, `|x| ...`, `print(...)`, `elif`, `try`, `throw`, `def`,
+  `class`, `;`, `#`, `/* */`, `'text'`, curled quotes, `null`, `len(xs)`, `.push(...)`, and the
+  types `String`, `int`, `bool`, `Array<T>`, `T[]`, `Float`. A type or a value among them is
+  proposed as `did you mean`, which an editor offers as a fix. `return`, `let`, `yield`, `else`,
+  `not` and `and` where a value is read are refused there and not on the line below (`let x =`
+  with nothing after it). `leash check`, `leash analyze`, the language server and `leash repl` say
+  the same. No program that could be played is refused: one of those reserved words given as a
+  value in a `test` (`run main(message: not)`), which `leash check` let through and `leash test`
+  always failed, is now refused by both. `tests/habits.rs` holds each answer to its place, and each
+  form an answer gives to the compiler.
+- **A name nobody declared is refused in a `test` too.** `run main(message: nonsense)` passed
+  `leash check` and failed in `leash test`, or never, where the line it stood on answered no call.
+  Every value a test writes (the inputs of `run`, `given`, `signal`, `tenant`, `answer ... provide`,
+  what a `tool` or a `task` line returns, calls and asks in its `when`) is now read where it stands,
+  marked under the name, with what can be read there or the name it resembles.
 - **A ready-listener whose runs keep failing is held back.** `on ready q` began a run whenever
   `q` had an item ready and no run of it was going. A run that failed before it took the item
   (a tool refused because the role was paused, say) left the item ready, and nothing counted
