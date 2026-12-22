@@ -1,6 +1,26 @@
 # Changelog
 
-## Unreleased
+## 2.8.0 (2026-12-22)
+
+Many runs at once, kept apart: `lock` and `hold` say what one run does at a
+time, `uuid()` names a thing for good, a tenant's runs wait their turn, and
+each tenant may have a token of its own on `leash serve`, over HTTPS. A
+program that computes over long lists no longer pays for their length at each
+step. A program that cannot be read is told what to write instead, and tests
+are stepped through with a debugger. 2.7.0 was never published: its changes,
+below, come with this one.
+
+To know before changing over:
+
+- Every process that shares a runs folder is upgraded together, never one at
+  a time: an older one and a newer one do not wait for each other's writes.
+- A run past its tenant's `concurrent` is accepted and waits, where it was
+  answered 429.
+- `leash check` refuses some programs it let through: a name nobody declared,
+  or a reserved word used as a value, in a `test`; a type with a method of its
+  own beside a trait's default method of the same name.
+- A value with more than 2 000 others inside one another does not leave the
+  expression that made it.
 
 - **A chain of methods, a lambda in a lambda, a walk down a tree: no thread for each item.** What a
   method is asked of, is given, and asks of each item (`x => …`) was worked out by the engine's own
