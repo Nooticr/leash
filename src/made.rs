@@ -526,7 +526,7 @@ fn build(base: &Arc<File>, src: &str, allowed: &Allowed) -> Result<(File, String
         return Err(refused);
     }
     // Read on its own first: what it declares.
-    let alone = crate::parser::parse_file_at(src, SPAN).map_err(|e| vec![e])?;
+    let alone = crate::parser::parse_whole(src, SPAN, None)?;
     let other = besides(&alone);
     if !other.is_empty() {
         return Err(vec![format!(

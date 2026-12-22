@@ -5892,6 +5892,18 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The agent an expression names, when that is all it is.
+    fn an_agent(&self, e: &Expr, locals: &[String]) -> Option<String> {
+        let name = match e {
+            Expr::Var(n) if !locals.contains(n) => n,
+            // An agent named alone is read as one made with nothing.
+            Expr::Rule(n, given) if given.is_empty() => n,
+            Expr::Agent(r) => &r.name,
+            _ => return None,
+        };
+        self.f.agent(name).map(|a| a.name.clone())
+    }
+
     /// Every name an expression reads was produced above it.
     fn names(&mut self, e: &Expr, scopes: &Scopes, locals: &mut Vec<String>, line: usize) {
         match e {
@@ -6221,9 +6233,20 @@ impl<'a> Checker<'a> {
                             ),
                         )
                     }
+                    _ if self.an_agent(o, locals).is_some() => {
+                        let agent = self.an_agent(o, locals).unwrap_or_default();
+                        self.err(
+                            line,
+                            format!("`{agent}` is an agent, and is not asked for `.{method}(...)`: what a model does is a task, `task reply -> answer: Text {{ by: {agent}  goal: \"...\" }}`"),
+                        )
+                    }
+                    _ if !crate::members::hint(None, method).is_empty() => self.err(
+                        line,
+                        format!("`.{method}(...)` does not exist{}", crate::members::hint(None, method)),
+                    ),
                     _ => self.err(
                         line,
-                        format!("`.{method}(...)` does not exist{}: a text has len, words, upper, lower, trim, lines, split, replace, contains, starts_with, ends_with; a list has len, first, last, at, sum, sort, reverse, unique, contains, all, any, count, filter, map, join, take, skip, to_map; a map has get, has, keys, values, entries, len, with, without, merge, map_values, filter; any value has or; and there are the `.to_*` and `.is_*` of texts, numbers and lists (to_int, to_cents, to_date, to_money, is_empty, is_digits, abs, clamp, ...). Those that take nothing are written with `()` or without", crate::members::hint(None, method)),
+                        format!("`.{method}(...)` does not exist: a text has len, words, upper, lower, trim, lines, split, replace, contains, starts_with, ends_with; a list has len, first, last, at, sum, sort, reverse, unique, contains, all, any, count, filter, map, join, take, skip, to_map; a map has get, has, keys, values, entries, len, with, without, merge, map_values, filter; any value has or; and there are the `.to_*` and `.is_*` of texts, numbers and lists (to_int, to_cents, to_date, to_money, is_empty, is_digits, abs, clamp, ...). Those that take nothing are written with `()` or without"),
                     ),
                 }
                 self.names(o, scopes, locals, line);

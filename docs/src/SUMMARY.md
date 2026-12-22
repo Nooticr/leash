@@ -88,6 +88,7 @@
 - [Standard library](std/index.md)
   - [Text](std/text.md)
   - [Int](std/numbers.md)
+  - [Number](std/number.md)
   - [Money](std/money.md)
   - [Bool](std/bool.md)
   - [List](std/list.md)

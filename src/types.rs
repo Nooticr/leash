@@ -60,6 +60,9 @@ struct Typer<'a> {
     /// A value a question settled is read once more as written, to say
     /// which `fn` its method calls are calls of.
     again: bool,
+    /// The words of a test are read: what may be none is asked there as if it
+    /// were not, since a test that meets none fails, and says so.
+    tests: bool,
     /// Where the call of a method being settled is (its address): a method
     /// of a map that takes nothing is written again there.
     site: usize,
@@ -294,6 +297,7 @@ fn key_of(t: &Type) -> Option<String> {
         Type::Named(n) => Some(origin(n).map(|(base, _)| base).unwrap_or_else(|| n.clone())),
         Type::Text
         | Type::Int
+        | Type::Number
         | Type::Bool
         | Type::Url
         | Type::Money
@@ -395,6 +399,7 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         given: vec![],
         written_out: Default::default(),
         again: false,
+        tests: false,
         site: 0,
         origin: None,
         current: None,
@@ -646,23 +651,16 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         t.workflow(w, &mut scopes);
     }
     ITEM.with(|i| i.set(0));
-    // A test's values are read where a method is called in them, to say
-    // which `fn` it is a call of. What they name (`result`, a step) is the
-    // run's, known when it is played.
+    // What a test says is held to the types too: what a run gives has one,
+    // and so has what is asked of it. What it says a model or a tool answers
+    // is not held to the answer's type: a test may show what becomes of a
+    // wrong one.
+    t.tests = true;
     for test in &f.tests {
         let out = f.workflow(&test.workflow).map(|w| w.out_type.clone());
         let scopes: Scopes = vec![[("result".to_string(), out)].into_iter().collect()];
         let read = |e: &Expr, line: usize, t: &mut Typer| {
-            if holds_site(e) {
-                t.expr(e, &scopes, &mut vec![], line);
-            } else if recording() || reads_bare(e) {
-                // For an editor, which asks what each field is read of;
-                // and for a map's methods that take nothing, which are
-                // written again once the types say they are a map's.
-                let said = t.errs.len();
-                t.expr(e, &scopes, &mut vec![], line);
-                t.errs.truncate(said);
-            }
+            t.expr(e, &scopes, &mut vec![], line);
         };
         for (_, e) in &test.args {
             read(e, test.line, &mut t);
@@ -695,6 +693,24 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
             }
         }
     }
+    // So is what an eval reads of a run. A case is whatever its file holds.
+    for ev in &f.evals {
+        let out = f.workflow(&ev.workflow).map(|w| w.out_type.clone());
+        let scopes: Scopes = vec![[("result".to_string(), out), ("case".to_string(), None)]
+            .into_iter()
+            .collect()];
+        let given = ev.args.iter().map(|(_, e)| e);
+        let answers = ev.answers.iter().filter_map(|(_, _, e)| e.as_ref());
+        let listed = match &ev.cases {
+            EvalCases::List(e) => Some(e),
+            EvalCases::File(_) => None,
+        };
+        let scores = ev.scores.iter().map(|s| &s.cond);
+        for e in given.chain(answers).chain(listed).chain(scores) {
+            t.expr(e, &scopes, &mut vec![], ev.line);
+        }
+    }
+    t.tests = false;
     // The `fn`s written out for a type are read like any other: what they
     // call is settled in turn.
     while let Some((d, found)) = t.queue.pop() {
@@ -726,17 +742,6 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         }
     }
     (t.errs, t.settled)
-}
-
-/// Whether an expression reads, somewhere in it, a name that is one of a
-/// map's methods that take nothing (`m.keys`): its types say whether it is.
-fn reads_bare(e: &Expr) -> bool {
-    let here = match e {
-        Expr::Field(_, n) => crate::maps::BARE.contains(&n.as_str()),
-        Expr::Call(_, n, args) => args.is_empty() && crate::maps::BARE.contains(&n.as_str()),
-        _ => false,
-    };
-    here || e.inner().into_iter().any(|(x, _)| reads_bare(x))
 }
 
 /// What a method of a map that takes nothing gives.
@@ -805,8 +810,36 @@ fn compatible(a: &Type, b: &Type) -> bool {
             a.is_nothing() || b.is_nothing() || compatible(x, y)
         }
         (x, Type::Optional(y)) => compatible(x, y),
+        // A whole number is a number; the other way it says how it is
+        // made whole (`.round`, `.floor`).
+        (Type::Int, Type::Number) => true,
         (x, y) => x == y,
     }
+}
+
+/// Whether two values may be the same one, whichever is asked of the other.
+fn comparable(a: &Type, b: &Type) -> bool {
+    compatible(a, b) || compatible(b, a)
+}
+
+fn texts(t: &Ty) -> bool {
+    t.as_ref().is_some_and(|t| *plain(t) == Type::Text)
+}
+
+/// Whether a type is `Number`, or a list or a map of them: `[1, 2.5]` is of
+/// the one that is not whole, whichever comes first.
+fn of_number(t: &Type) -> bool {
+    match plain(t) {
+        Type::Number => true,
+        Type::List(i) | Type::Map(i) | Type::Optional(i) => of_number(i),
+        Type::Tuple(parts) => parts.iter().any(of_number),
+        _ => false,
+    }
+}
+
+/// Whether a type is one of a number, whole or not.
+fn numeric(t: &Type) -> bool {
+    matches!(plain(t), Type::Int | Type::Number)
 }
 
 fn article(t: &Type) -> String {
@@ -833,16 +866,16 @@ impl<'a> Typer<'a> {
         let why = match (op, x, y) {
             (">" | "<" | ">=" | "<=", Type::Money, Type::Money) => return Some(Type::Bool),
             ("+" | "-", Type::Money, Type::Money)
-            | ("*", Type::Money, Type::Int)
-            | ("*", Type::Int, Type::Money) => return Some(Type::Money),
+            | ("*", Type::Money, Type::Int | Type::Number)
+            | ("*", Type::Int | Type::Number, Type::Money) => return Some(Type::Money),
             ("+" | "-", Type::Optional(_), _) | ("+" | "-", _, Type::Optional(_)) => {
                 "one of them may be none: say what stands for none with `??`"
             }
             ("*", ..) => {
-                "an amount is multiplied by a whole number; for a rate or a share, `.times(\"0.20\")`"
+                "an amount is multiplied by a number: `price * 3`, `price * 0.2`"
             }
             ("/" | "%", ..) => {
-                "an amount is not divided: `.shares(3)` gives shares that add up to it, `.times(\"0.25\")` a part of it, rounded"
+                "an amount is not divided: `.shares(3)` gives shares that add up to it, `price * 0.25` a part of it, rounded"
             }
             _ => "an amount goes with another amount: write its currency, `18.50 EUR`",
         };
@@ -2486,7 +2519,7 @@ impl<'a> Typer<'a> {
             ("sort", Type::List(inner))
                 if !matches!(
                     plain(inner),
-                    Type::Int | Type::Text | Type::Url | Type::Money
+                    Type::Int | Type::Number | Type::Text | Type::Url | Type::Money
                 ) && choices_of(inner).is_none()
                     && !inner.is_hole() =>
             {
@@ -2505,7 +2538,7 @@ impl<'a> Typer<'a> {
                 Type::Optional(_) => (**inner).clone(),
                 _ => Type::Optional(inner.clone()),
             }),
-            ("sum", Type::List(inner)) if **inner == Type::Int => Some(Type::Int),
+            ("sum", Type::List(inner)) if numeric(inner) => Some(plain(inner).clone()),
             // Of no amounts there is no sum: it would be in no currency.
             ("sum", Type::List(inner)) if **inner == Type::Money => {
                 Some(Type::Optional(Box::new(Type::Money)))
@@ -2545,7 +2578,15 @@ impl<'a> Typer<'a> {
         locals: &mut Vec<(String, Ty)>,
         line: usize,
     ) -> Ty {
-        let t = self.typed(e, scopes, locals, line);
+        let mut t = self.typed(e, scopes, locals, line);
+        if self.tests {
+            while let Some(Type::Optional(inner)) = &t {
+                if inner.is_hole() {
+                    break;
+                }
+                t = Some((**inner).clone());
+            }
+        }
         // Said last, so that it speaks of this expression and not of one
         // inside it.
         self.lit = written(e);
@@ -2580,6 +2621,7 @@ impl<'a> Typer<'a> {
         match e {
             Expr::Lit(v) => match v {
                 serde_json::Value::Bool(_) => Some(Type::Bool),
+                serde_json::Value::Number(n) if n.is_f64() => Some(Type::Number),
                 serde_json::Value::Number(_) => Some(Type::Int),
                 serde_json::Value::String(_) => Some(Type::Text),
                 serde_json::Value::Null => Some(Type::nothing()),
@@ -2670,6 +2712,7 @@ impl<'a> Typer<'a> {
                 if name == "to_map" && matches!(of, Some(Type::List(_))) {
                     return self.pairs_to_map(&of, line);
                 }
+                self.mean(e, &of, name);
                 self.field(&of, name, line)
             }
             Expr::Not(x) => {
@@ -2679,7 +2722,7 @@ impl<'a> Typer<'a> {
             }
             Expr::Neg(x) => {
                 let t = self.expr(x, scopes, locals, line);
-                if t == Some(Type::Money) {
+                if matches!(t, Some(Type::Money | Type::Number)) {
                     return t;
                 }
                 self.fits(&t, &Type::Int, line, "what follows `-`");
@@ -2749,7 +2792,11 @@ impl<'a> Typer<'a> {
                     }
                 }
                 // A list of one known kind; anything else is left to the run.
-                match types.first().cloned().flatten() {
+                let widest = types
+                    .iter()
+                    .flatten()
+                    .find(|t| of_number(t) && types.iter().flatten().all(|x| compatible(x, t)));
+                match widest.or(types.first().and_then(Option::as_ref)).cloned() {
                     Some(first)
                         if types
                             .iter()
@@ -3112,7 +3159,7 @@ impl<'a> Typer<'a> {
                             }
                         }
                         Some(t) => {
-                            self.err(
+                            self.never_none(
                                     line,
                                     format!(
                                         "the left of `??` is {}, which is never none: `??` has nothing to stand in for",
@@ -3127,7 +3174,7 @@ impl<'a> Typer<'a> {
                         let other = if none_written(l) { &b } else { &a };
                         if let Some(t) = other {
                             if !matches!(t, Type::Optional(_)) {
-                                self.err(
+                                self.never_none(
                                     line,
                                     format!(
                                         "`{op} none` is asked of {}, which is never none: only a type written with `?` may be",
@@ -3195,7 +3242,7 @@ impl<'a> Typer<'a> {
                         // Two agents are the same when they are the same
                         // agent, given the same things.
                         if let (Some(x), Some(y)) = (&a, &b) {
-                            if !compatible(x, y) {
+                            if !comparable(x, y) {
                                 self.err(
                                     line,
                                     format!(
@@ -3221,6 +3268,26 @@ impl<'a> Typer<'a> {
                         }
                         self.money_op(op, &a, &b, line)
                     }
+                    // One of them a number that need not be whole: worked
+                    // out in decimal, and so is what comes of it.
+                    ">" | "<" | ">=" | "<=" | "-" | "*" | "/" | "%"
+                        if a == Some(Type::Number) || b == Some(Type::Number) =>
+                    {
+                        self.fits(&a, &Type::Number, line, &format!("the left of `{op}`"));
+                        self.fits(&b, &Type::Number, line, &format!("the right of `{op}`"));
+                        if matches!(*op, ">" | "<" | ">=" | "<=") {
+                            return Some(Type::Bool);
+                        }
+                        self.settled.numbers.insert(e as *const Expr as usize);
+                        Some(Type::Number)
+                    }
+                    ">" | "<" | ">=" | "<=" if texts(&a) && texts(&b) => {
+                        self.err(
+                            line,
+                            format!("`{op}` puts numbers and amounts in order, not texts: of two days, `a.days_until(b) > 0` says that `b` is later, of two moments `a.minutes_until(b) > 0`; texts are put in order by `xs.sort`"),
+                        );
+                        Some(Type::Bool)
+                    }
                     ">" | "<" | ">=" | "<=" => {
                         self.fits(&a, &Type::Int, line, &format!("the left of `{op}`"));
                         self.fits(&b, &Type::Int, line, &format!("the right of `{op}`"));
@@ -3245,6 +3312,7 @@ impl<'a> Typer<'a> {
                     }
                     "+" => match (&a, &b) {
                         (Some(Type::Int), Some(Type::Int)) => Some(Type::Int),
+                        (Some(x), Some(y)) if numeric(x) && numeric(y) => Some(Type::Number),
                         // One of a few texts joined with any text: texts.
                         (Some(Type::List(x)), Some(Type::List(y))) if compatible(x, y) => {
                             if two_kinds_deep(x, y) {
@@ -3565,13 +3633,17 @@ impl<'a> Typer<'a> {
                             "sum_by" if made == Some(Type::Money) => {
                                 Some(Type::Optional(Box::new(Type::Money)))
                             }
+                            "sum_by" if made == Some(Type::Number) => made,
                             "sum_by" => {
                                 self.fits(&made, &Type::Int, line, &what);
                                 Some(Type::Int)
                             }
                             _ => {
                                 if let Some(k) = made.as_ref().map(plain) {
-                                    if !matches!(k, Type::Int | Type::Text | Type::Money) {
+                                    if !matches!(
+                                        k,
+                                        Type::Int | Type::Number | Type::Text | Type::Money
+                                    ) {
                                         self.err(
                                             line,
                                             format!(
@@ -3849,7 +3921,14 @@ impl<'a> Typer<'a> {
                             {
                                 return match found {
                                     Ok((params, gives)) => {
+                                        self.mean(e, &of, method);
                                         for (i, (g, p)) in given.iter().zip(&params).enumerate() {
+                                            if i == 0
+                                                && crate::members::a_rate(method)
+                                                && *g == Some(Type::Text)
+                                            {
+                                                continue;
+                                            }
                                             self.fits(
                                                 g,
                                                 p,
@@ -3899,6 +3978,23 @@ impl<'a> Typer<'a> {
                 }
                 Some(Type::Bool)
             }
+        }
+    }
+
+    /// What is asked whether it is none, or given something in place of
+    /// none, and never is. Not said in a test, where every value is read as
+    /// if it were there.
+    fn never_none(&mut self, line: usize, m: String) {
+        if !self.tests {
+            self.err(line, m);
+        }
+    }
+
+    /// `.average` of `Number`s: never brought to a whole number, whatever
+    /// its items are held as.
+    fn mean(&mut self, e: &Expr, of: &Ty, method: &str) {
+        if method == "average" && matches!(of, Some(Type::List(inner)) if **inner == Type::Number) {
+            self.settled.numbers.insert(e as *const Expr as usize);
         }
     }
 
@@ -3972,7 +4068,12 @@ impl<'a> Typer<'a> {
             .find(|t| two_kinds_deep(t, &first))
             .map(|other| format!("{what} give {} and {}", article(&first), article(other)));
         let same = solid.iter().all(|t| *t == first);
-        let one = if same { first } else { plain(&first).clone() };
+        // `[1, 2.5]` is of numbers, whichever comes first.
+        let widest = solid
+            .iter()
+            .find(|t| of_number(t) && solid.iter().all(|o| compatible(o, t)))
+            .unwrap_or(&first);
+        let one = if same { first } else { plain(widest).clone() };
         Some(if maybe {
             Type::Optional(Box::new(one))
         } else {
@@ -4063,7 +4164,7 @@ impl<'a> Typer<'a> {
                 match v {
                     serde_json::Value::Null => {
                         if !matches!(t, Type::Optional(_)) {
-                            self.err(
+                            self.never_none(
                                 line,
                                 format!(
                                     "this arm takes `none`, and what is matched is {}, which is never none",
@@ -4116,7 +4217,7 @@ impl<'a> Typer<'a> {
                         }
                     }
                     _ => {
-                        if *solid != Type::Int {
+                        if !numeric(solid) {
                             self.err(
                                 line,
                                 format!(
@@ -4217,7 +4318,7 @@ impl<'a> Typer<'a> {
             if matches!(pats.as_slice(), [Pattern::Bind(n)] if n == crate::parser::MAYBE));
         if chained {
             if let Some(t) = whole.as_ref().filter(|t| !matches!(t, Type::Optional(_))) {
-                self.err(
+                self.never_none(
                     line,
                     format!(
                         "`?.` is asked of {}, which is never none: a plain `.` reads it",

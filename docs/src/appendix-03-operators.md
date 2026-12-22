@@ -73,8 +73,8 @@ a text) is refused, and so is comparing a `T?` with a value: ask
 `== none` first, or give a fallback with `??`. See
 [Optional values](std/optional.md#what-the-compiler-refuses).
 
-**`<`, `<=`, `>`, `>=`** order whole numbers, and only them. Texts are not
-ordered (`"b" > "a"` is refused); compare dates with
+**`<`, `<=`, `>`, `>=`** order numbers, whole or not, and amounts of
+[`Money`](std/money.md) in one currency. Texts are not ordered (`"b" > "a"` is refused); compare dates with
 [`days_until`](std/time.md#comparing-dates) and put texts in order with
 [`sort`](std/list.md#sortself---listt).
 
@@ -99,12 +99,14 @@ comparisons and looser than `+`: `n ?? 0 + 1` is `n ?? (0 + 1)`, and
 refused. See [Optional values](std/optional.md#a--b).
 
 **`+`** adds two numbers, puts two texts end to end, and puts two lists of
-one type end to end. When either side is a text, the other is written as
-text: `"n=" + 3` is `"n=3"`, `1 + 2 + "a"` is `"3a"`. Adding a `Bool` to a
-number, or two lists of different types, is refused.
+one type end to end. A text and a number are not added: write the number into
+the text, `"n={3}"`. Adding a `Bool` to a number, or two lists of different
+types, is refused.
 
-**`-`, `*`, `/`, `%`** take whole numbers. `/` drops what is left, towards
-zero (`-7 / 2` is −3); `%` is what is left, with the sign of the left side.
+**`-`, `*`, `/`, `%`** take numbers. Of two `Int`s, `/` drops what is left,
+towards zero (`-7 / 2` is −3); with a [`Number`](std/number.md) on either side
+it does not (`7.0 / 2` is 3.5). `%` is what is left, with the sign of the left
+side. An amount of [`Money`](std/money.md) may be multiplied by a number.
 Dividing by zero stops the run, and so does a result too large for an `Int`:
 nothing wraps around. Rounded division is
 [`div_round`](std/numbers.md#div_roundself-b-int---int). See

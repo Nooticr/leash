@@ -3337,7 +3337,7 @@ is not handed everything that happens to exist around it.
 **System prompt.** A task receives, in this order: its agent's, those of the
 workflows around it (outermost first), its own.
 
-Types: `Text`, `Int`, `Bool`, `Url`, `Money` (below, *Money*), the files `Audio`, `Image`, `Video`,
+Types: `Text`, `Int`, `Number` (below, *Number*), `Bool`, `Url`, `Money` (below, *Money*), the files `Audio`, `Image`, `Video`,
 `Document`, `Model3D` and `File` (§3), `List<T>`, `Approval`, `Agent` (§2),
 those declared with `type Name { field: Type }` or
 `type Name = "one" | "other"`, an `enum` (§5), and any of them followed by
@@ -4074,7 +4074,7 @@ Expressions are pure and small. Anything heavier is a tool.
 | On | What there is |
 |---|---|
 | anything | `==  !=`, `&& || !`, `.exists` |
-| numbers | `+ - * / %` (whole numbers: `7 / 2` is 3), `< <= > >=` |
+| numbers | `+ - * / %` (of two `Int`s, whole: `7 / 2` is 3; with a `Number`, not: `7.0 / 2` is 3.5), `< <= > >=` |
 | text | `.len`, `.words`, `.lower`, `.upper`, `.trim`, `.host`, `.contains(x)`, `.contains_any(list)`, `.starts_with(x)`, `.ends_with(x)`, `.language` (`"de"`, or `"und"` when it cannot be told), `.in_language(code)`, `"… {value} …"` |
 | lists | `.len`, `.first`, `.last`, `.at(n)` (from 1), `.sum`, `.contains(x)`, `.all(x => …)`, `.any(x => …)`, `.filter(x => …)`, `.map(x => …)`, `.join(", ")` |
 | types | `Type { ...source, field: v }` |
@@ -4084,9 +4084,26 @@ and `started` (the day and the moment the run began, the same however often it
 is played: the day in the run's time zone, *Whose day it is: `zone`* in §6,
 the moment in UTC).
 
-**Math.** Numbers in a program are whole: an amount is held in cents (or
-any unit), so nothing is ever a float, and nothing is ever 0.1 short. The
-functions of the language do the rest:
+**Number.** An `Int` is whole and counts; a `Number` need not be, and
+measures: a score, a rate, a share. It is written with a point and digits on
+both sides, `0.87`, `3.0`, and worked out in decimal: `0.1 + 0.2` is 0.3 and
+nothing is ever a binary float. It keeps 15 digits, at most 18 of them after
+the point, and is under 10^15: what needs more digits is rounded, a half away
+from zero (`1 / 3.0` is 0.333333333333333), and what would be too large stops
+the run. A literal of more than 15 digits does not compile.
+
+An `Int` may be given where a `Number` is expected, in a list of them too
+(`[1, 2.5]` is a `List<Number>`), and an operator with a `Number` on either
+side gives one. The other way is refused: `.round`, `.floor` and `.ceil` say
+how it is made whole. The *types* of the two sides say what `/`, `%` and
+`.average` do, not the values: `score / 2` is 1.5 where `score` is a `Number`
+that is 3, whichever way a model or a tool wrote it. A `Money` may be
+multiplied by a `Number`, rounded once to its smallest unit. Outside the
+program a `Number` is a JSON number, `{"type": "number"}` in a schema; written
+into a text it has the digits it needs (`3`, not `3.0`). A type a program
+itself names `Number` is used in place of this one.
+
+**Math.** The functions of the language do the rest:
 
 | Function | Gives |
 |---|---|
@@ -4105,7 +4122,7 @@ functions of the language do the rest:
 | `labelled(text, label)` | `Text?`: what follows a label, whole, and its `:` (or `=`) on the first line that has them: `labelled("From: a\nReceived: 2027-03-09", "Received")` is `"2027-03-09"`; `"Received by: Ana"` is not that label |
 | `read(path)` | `Text`: a file of the program's directory, read where it is needed: a text file as it is, a PDF by the text it shows, a Word `.docx` by its paragraphs. Kept to the program's directory, as the engine's file tools are |
 | `files(pattern)`, `file_exists(path)` | `List<Text>`, `Bool`: the program's files that match a pattern (`files("data/invoices/*.pdf")`), and whether one exists |
-| `T.from_csv(text)` | `List<T>`: a CSV text as records of a type, each field from the column of its name (capitals, spaces and dashes aside; other columns left out). A field is a `Text`, an `Int`, a `Bool` (yes/no, true/false), one of a few texts, or optional (an empty cell, or no column, is none). A cell that is not what its field is stops the run, naming the row and the field: `OrderLine.from_csv(read("data/orders.csv"))` |
+| `T.from_csv(text)` | `List<T>`: a CSV text as records of a type, each field from the column of its name (capitals, spaces and dashes aside; other columns left out). A field is a `Text`, an `Int`, a `Number`, a `Bool` (yes/no, true/false), one of a few texts, or optional (an empty cell, or no column, is none). A cell that is not what its field is stops the run, naming the row and the field: `OrderLine.from_csv(read("data/orders.csv"))` |
 | `T.from_json(text)` | `T`: a JSON text as a value of a type, held to it: `Rates.from_json(read("rates.json"))` |
 
 A program's own `fn` of the same name comes first (`range`, `min` and `max`
@@ -4117,12 +4134,13 @@ in the currency's smallest unit, with the decimals that currency has (two for
 euros, none for yen, three for Kuwaiti dinars): `18 EUR` is 18.00 EUR, and
 `18.505 EUR` and `1.5 JPY` do not compile. Amounts in one currency are added,
 taken away and compared (`+` `-` `<` `<=` `>` `>=`), and multiplied by an
-`Int`. Two currencies are never put together: the compiler refuses it where
+`Int` or, at a rate, by a `Number` (`price * 0.2`). Two currencies are never put together: the compiler refuses it where
 both are written out, and the run stops where it is only known then. An
 amount is not divided: `.shares(n)` gives shares that add up to it,
-`.times("0.20")` a part of it, `.converted(rate, currency)` its worth in
-another currency, each rounded once, a half away from zero. A rate is a text,
-since it has decimals, and comes from the program: the language knows none.
+`.times(0.2)`, as `* 0.2`, a part of it, `.converted(rate, currency)` its worth
+in another currency, each rounded once, a half away from zero. A rate is a
+`Number`, or a text that writes one, and comes from the program: the language
+knows none.
 `==` of two currencies is false. The sum of an empty list of amounts is none
 (`xs.sum ?? 0 EUR`): it would be in no currency.
 
@@ -4142,13 +4160,14 @@ program's method takes none of these names (§5, *Methods*).
 
 | On | Asks | Turns into |
 |---|---|---|
-| text | `.is_empty`, `.is_blank`, `.is_digits`, `.is_decimal(places)` (`"18.50".is_decimal(2)`), `.is_int`, `.is_number` (any written number, `"1 060,00 €"`), `.is_date` (`YYYY-MM-DD`, a real day), `.is_email`, `.is_url`, `.is_upper`, `.is_lower` | `.to_int` (`Int?`), `.to_cents` (`Int?`, as `scaled(t, 2)`), `.to_scaled(places)` (`Int?`), `.to_date` (`Text?`, as `date_in`), `.to_upper`, `.to_lower`, `.to_words`, `.to_chars`, `.digits` (the digits alone), `.without(chars)` (`"1'060,00".without("',")`), `.trim_start`, `.trim_end`, `.strip_prefix(p)` / `.strip_suffix(s)` (`Text?`), `.find(t)` (`Int?`, from 1), `.count_of(t)`, `.repeat(n)`, `.labelled(label)` (`Text?`), `.currencies` (`List<Text>`: the currencies it mentions, by code: `"£1,340.00 (EUR 1,567.80)"` gives `["GBP", "EUR"]`) |
+| text | `.is_empty`, `.is_blank`, `.is_digits`, `.is_decimal(places)` (`"18.50".is_decimal(2)`), `.is_int`, `.is_number` (any written number, `"1 060,00 €"`), `.is_date` (`YYYY-MM-DD`, a real day), `.is_email`, `.is_url`, `.is_upper`, `.is_lower` | `.to_int` (`Int?`), `.to_number` (`Number?`, written with a point: `"0.87"`, `"1e-4"`), `.to_cents` (`Int?`, as `scaled(t, 2)`), `.to_scaled(places)` (`Int?`), `.to_date` (`Text?`, as `date_in`), `.to_upper`, `.to_lower`, `.to_words`, `.to_chars`, `.digits` (the digits alone), `.without(chars)` (`"1'060,00".without("',")`), `.trim_start`, `.trim_end`, `.strip_prefix(p)` / `.strip_suffix(s)` (`Text?`), `.find(t)` (`Int?`, from 1), `.count_of(t)`, `.repeat(n)`, `.labelled(label)` (`Text?`), `.currencies` (`List<Text>`: the currencies it mentions, by code: `"£1,340.00 (EUR 1,567.80)"` gives `["GBP", "EUR"]`) |
 | date (a text `YYYY-MM-DD`) | `.is_weekend` | `.add_days(n)`, `.days_until(other)` (`Int`), `.weekday`, `.add_months(n)` (the day kept, or the month's last), `.add_years(n)`, `.add_workdays(n)` (Monday to Friday), `.workdays_until(other)` (`Int`), `.month_start`, `.month_end`, `.week_start` (its Monday), `.year_of`, `.month_of`, `.day_of`, `.iso_week` (`Int`), `.formatted(pattern)` (`YYYY`, `YY`, `MMMM`, `MMM`, `MM`, `M`, `DD`, `D`, `dddd`, `ddd`; names in English) |
 | moment (a text in RFC 3339, as `started`) | `.is_moment` | `.add_minutes(n)`, `.add_hours(n)` (in UTC), `.minutes_until(other)` (`Int`), `.day_in(zone)`, `.time_in(zone)` (`HH:MM`; an IANA zone) |
 | IBAN (a text) | `.is_iban` (its country's length and its check digits, mod 97) | `.to_iban` (`Text?`: the first IBAN a text writes, checked, compact: `"Pay to: de89 3704 0044 0532 0130 00"` is `"DE89370400440532013000"`), `.iban_country`, `.iban_printed` (in groups of four) |
-| `Int` | `.is_zero`, `.is_positive`, `.is_negative`, `.is_even`, `.is_odd` | `.abs`, `.signum`, `.pow(e)`, `.div_round(b)`, `.min(b)`, `.max(b)`, `.clamp(lo, hi)`, `.to_decimal(places)`, `.to_grouped(places)`, `.to_money` (cents written `"4,920.09"`), `.padded(width)` |
+| `Int` | `.is_zero`, `.is_positive`, `.is_negative`, `.is_even`, `.is_odd` | `.abs`, `.signum`, `.pow(e)`, `.div_round(b)`, `.min(b)`, `.max(b)`, `.clamp(lo, hi)`, `.to_decimal(places)`, `.to_grouped(places)`, `.to_money` (cents written `"4,920.09"`), `.padded(width)`, `.to_number` |
+| `Number` | `.is_zero`, `.is_positive`, `.is_negative` | `.rounded(places)`, `.round`, `.floor`, `.ceil` (`Int`), `.fixed(places)` (`"1060.50"`), `.grouped(places)` (`"1,060.50"`), `.percent(places)` (`0.875.percent(1)` is `"87.5%"`), `.abs`, `.min(b)`, `.max(b)`, `.clamp(lo, hi)`, `.pow(e)`, `.sqrt` (`Number?`) |
 | `Money` | `.is_zero`, `.is_positive`, `.is_negative` | `.minor` (`Int`), `.currency`, `.amount` (`"1060.50"`), `.grouped` (`"1,060.50 EUR"`), `.abs`, `.min(b)`, `.max(b)`, `.times(rate)`, `.converted(rate, currency)`, `.shares(n)` (`List<Money>`) |
-| `List<Int>`, `List<Money>` | `.is_empty` (any list) | `.min`, `.max` (`Int?`, `Money?`) |
+| `List<Int>`, `List<Number>`, `List<Money>` | `.is_empty` (any list) | `.min`, `.max` (`Int?`, `Number?`, `Money?`) |
 | anything | | `.to_text`, `.to_json` (a record as an object: `{ state: "done", ...doc, total: t.to_money }.to_json`) |
 
 Lists also take, as Rust's iterators do: `.find(x => …)` (the first item a
@@ -10413,7 +10432,12 @@ not checked until these are fixed: where each agent's failure goes, where text f
 
 A pass that cannot be made on what an earlier one refused (where an
 agent's failure goes is followed only among names that all resolve) is
-named on the line before the count. An error a later pass finds on a line
+named on the line before the count. A file that cannot be read as Leash holds
+up every pass, so what cannot be read is said first and alone, all of it, in
+every file: past an error the reader takes the step, the setting or the
+declaration it stopped in for unread, and goes on after it. An error that is
+there only because of another is not said. A block whose first line cannot be
+read is not looked into, and at most fifty errors of a file are said. An error a later pass finds on a line
 an earlier one refused is most often the same mistake seen again, and waits
 for that one to be fixed. Every command that reads a program says its
 refusal so.

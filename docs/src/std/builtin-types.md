@@ -11,6 +11,7 @@ language's types is:
 |---|---|---|
 | `Text` | a text | [Text](text.md) |
 | `Int` | a whole number, 64 bits | [Int](numbers.md) |
+| `Number` | a number that need not be whole, `0.87`, worked out in decimal | [Number](number.md) |
 | `Money` | an amount with its currency, `18.50 EUR` | [Money](money.md) |
 | `Bool` | `true` or `false` | [Bool](bool.md) |
 | `List<T>` | values of one type, in order | [List](list.md) |
@@ -26,12 +27,13 @@ language's types is:
 Every other type is declared by the program: a record (`type Lead { … }`), a
 choice of a few texts (`type Kind = "bug" | "billing"`), an `enum`. See
 [Custom types](../ch07-00-custom-types.md). There is no `Float` and no date
-or duration type: see [Int](numbers.md) and [Time and durations](time.md)
+or duration type: see [Number](number.md) and [Time and durations](time.md)
 for why, and what to use.
 
 The names of the built-in types are taken: a program's own type cannot be
 called `Text`, `Int`, `Bool`, `Url`, `Audio`, `Image`, `Video`, `Document`,
-`Model3D`, `File`, `Approval`, `List` or `Map`. `Money` is not: a type the
+`Model3D`, `File`, `Approval`, `List` or `Map`. `Money` and
+`Number` are not: a type the
 program gives that name is used in place of the built-in one.
 
 ## Approval

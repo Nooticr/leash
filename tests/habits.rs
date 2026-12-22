@@ -208,6 +208,82 @@ fn a_habit_of_another_language_is_answered_with_the_form_of_this_one() {
             "let go of where the block of its `hold` ends",
         ),
         ("uuid-step", "§uuid§() -> id", "`let id = uuid()`"),
+        (
+            "index-by-text",
+            "let y = xs§[§\"a\"]",
+            "a value of a map `m.get(\"key\")`, and what a JSON text holds",
+        ),
+        ("a-day-later", "let y = today + §30d§", "`day.add_days(30)`"),
+        (
+            "repeat-for-ever",
+            "repeat §{§ say \"x\" }",
+            "`repeat until done { ... }`",
+        ),
+        (
+            "repeat-times",
+            "repeat §3§ times { say \"x\" }",
+            "`for i in range(1, 3) { ... }`",
+        ),
+        (
+            "repeat-while",
+            "repeat §while§ n > 0 { say \"x\" }",
+            "`repeat until done { ... }`",
+        ),
+        (
+            "parallel-for",
+            "let y = §parallel§ for x in xs { yield x }",
+            "`let notes = for x in xs parallel 4 { ... yield ... }`",
+        ),
+        (
+            "parallel-for-step",
+            "§parallel§ for x in xs { say \"x\" }",
+            "`let notes = for x in xs parallel 4 { ... yield ... }`",
+        ),
+        (
+            "f-text",
+            "say f§\"n is {n}\"§",
+            "a text takes no letter before it",
+        ),
+        (
+            "a-choice-written-inline",
+            "§kind§: \"a\" | \"b\" = task route { goal: \"x\" }",
+            "`type Kind = \"new\" | \"known\"`",
+        ),
+        (
+            "a-typed-value",
+            "§size§: Int = n + 1",
+            "a value is named with `let`: `let size: Int = ...`",
+        ),
+        (
+            "task-of-nothing",
+            "task hello §{§ goal: \"x\" }",
+            "`task draft -> reply: Text { goal: \"...\" }`",
+        ),
+        (
+            "prompt",
+            "task hello -> a: Text { §prompt§: \"x\" }",
+            "the task's `goal: \"...\"`",
+        ),
+        (
+            "task-agent",
+            "task hello -> a: Text { goal: \"x\" §agent§: w }",
+            "`by: writer`",
+        ),
+        (
+            "task-model",
+            "task hello -> a: Text { goal: \"x\" §model§: \"m\" }",
+            "settings of an `agent`",
+        ),
+        (
+            "task-schema",
+            "task hello -> a: Text { goal: \"x\" §output_schema§: \"m\" }",
+            "stands after its name",
+        ),
+        (
+            "task-guardrail",
+            "task hello -> a: Text { goal: \"x\" §guardrail§: \"m\" }",
+            "`ensure reply.words < 80 else",
+        ),
     ] {
         in_main(name, step, why);
     }
@@ -240,6 +316,16 @@ fn a_file_that_declares_as_another_language_does_is_answered_too() {
             "`export` is written `public`",
         ),
         (
+            "a-field-with-a-value",
+            "type Lead { name: Text, age: Int §=§ 3 }",
+            "`age: Int?` may be left out",
+        ),
+        (
+            "does-a-text",
+            "agent a { provider: http url: \"http://a.invalid\" does: §\"bills\"§ }",
+            "what the agent is for is said in its `system: \"...\"`",
+        ),
+        (
             "a-step",
             "§say§ \"x\"",
             "`say` is a step, and stands in a workflow",
@@ -253,7 +339,7 @@ fn a_file_that_declares_as_another_language_does_is_answered_too() {
         (
             "float",
             "fn f(n: §Float§) -> Int { 1 }",
-            "numbers are whole, `Int`",
+            "a number that need not be whole is a `Number`",
         ),
         (
             "optional",
@@ -349,6 +435,11 @@ fn a_value_or_a_method_by_its_name_elsewhere_is_named_as_it_is_here() {
         ),
         ("push", "let y = xs§.push§(3)", "`xs + [x]`"),
         (
+            "days-in-order",
+            "let y = today §<§ \"2027-01-01\"",
+            "`a.days_until(b) > 0`",
+        ),
+        (
             "new-map",
             "let y = §HashMap§()",
             "a map is written `Map {}`",
@@ -369,12 +460,40 @@ fn a_value_or_a_method_by_its_name_elsewhere_is_named_as_it_is_here() {
     ] {
         in_main(name, step, why);
     }
+    points(
+        "an-agent-asked",
+        "agent a { provider: http url: \"http://a.invalid\" }\nmain { let x = §a§.ask(\"hello\") say x }\n",
+        "is an agent, and is not asked for `.ask(...)`: what a model does is a task",
+    );
     // A name of the program's own that is a letter away comes first.
     points(
         "own-rule",
         "rule lens(n: Int) = n > 1\nmain { if §len§(3) { say \"x\" } }\n",
         "(did you mean `lens`?)",
     );
+}
+
+/// What the values of a type that is not declared can do is not known: one
+/// error says so, not one for each place they are used.
+#[test]
+fn a_type_that_is_not_declared_is_said_once() {
+    let src = "type Lead { score: Float }\nmain(lead: Lead, xs: List<Float>) {\n  let big = lead.score > 3\n  let more = lead.score + 1\n  let first = xs.at(1)\n  say \"{big} {more} {first}\"\n}\n";
+    let dir = scratch("unknown-type");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("main.leash"), src).unwrap();
+    let report = leash::analyze::refusal(&dir.to_string_lossy(), &[]);
+    let said: Vec<(usize, &str)> = report
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .map(|d| (d.line, d.message.as_str()))
+        .collect();
+    assert!(
+        said.iter()
+            .all(|(l, m)| *l < 3 && m.starts_with("type `Float` is not declared")),
+        "{said:?}"
+    );
+    assert!(!said.is_empty());
 }
 
 #[test]
@@ -559,6 +678,7 @@ fn every_form_the_compiler_answers_with_is_one_it_accepts() {
         dir.join("main.leash"),
         r#"use roles { owner }
 agent a { provider: http url: "http://agent.invalid" on fail { retry 2 notify owner "x" abort } }
+agent writer { provider: http url: "http://agent.invalid" does: text system: "You write the notes of a shop." }
 tools shop {
   url: "http://shop.invalid"
   tool ping(input: Int) -> Text "Says that it is there."
@@ -569,6 +689,7 @@ lock gpu at most 2
 type Lead { name: Text, note: Text? }
 impl Lead { fn label(self) -> Text { self.name } }
 fn most() -> Int { 30 }
+fn lead_of(name: Text) -> Lead { Lead { name, note: none } }
 fn twice(n: Int) -> Int { n * 2 }
 task welcome(name: Text) -> note: Text { goal: "greet {name}" ensure note.words < 30 else "short" }
 workflow count(n: Int) -> Int { return n }
@@ -587,6 +708,18 @@ main(n: Int = 5, xs: List<Int> = [1, 2], kind: Text = "a", late: Bool = false, m
   tries = repeat until n > 3 { yield n }
   match kind { "a" => { say "a" }, _ => { say "b" } }
   let next = n + 1
+  notes = for x in xs parallel 4 { yield x }
+  for i in range(1, 3) { say "{i}" }
+  repeat until done { let done = n > 3 }
+  repeat up to 5 until done { let done = n > 3 }
+  let day = today
+  let later = day.add_days(30)
+  let moment = started
+  let sooner = [moment.add_hours(-2), moment.add_minutes(30)].sort
+  if day.days_until(later) > 0 && moment.minutes_until(started) > 0 { say "later" }
+  let rate = json_at(kind, "a.b")
+  let age = lead_of("x").note ?? "none"
+  task draft -> reply: Text { by: writer tools: [ping] goal: "..." ensure reply.words < 80 else "under 80 words" }
   let when = if late { "soon" } else { "now" }
   if n > 9 { fail "nothing to send" } else if n > 8 { say "x" }
   ensure n > 0 else "n is over zero"

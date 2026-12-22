@@ -17,8 +17,9 @@ a list of messages. It is deliberately small, and it is strict:
 - **A name is given once.** There is no assignment and no `mut`. A value
   never changes after it is named, so a run played again from its journal
   computes the same values in the same order.
-- **Numbers are whole.** There are no floating-point numbers. Amounts of
-  money are held in cents, where they are exact.
+- **Numbers are exact.** There are no floating-point numbers. A number that
+  is not whole is worked out in decimal, and an amount of money carries its
+  currency.
 - **Types are checked before anything runs.** A misspelt field, a number
   compared with a text, a value that may be missing read as if it were there:
   each is refused by the compiler, not discovered halfway through a run that

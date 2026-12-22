@@ -577,13 +577,6 @@ impl Val {
         }
     }
 
-    pub fn as_f64(&self) -> Option<f64> {
-        match self {
-            Val::Num(n) => n.as_f64(),
-            _ => None,
-        }
-    }
-
     pub fn get(&self, field: &str) -> Option<&Val> {
         match self {
             Val::Object(o) => o.get(field),
@@ -708,7 +701,7 @@ pub(crate) fn same(a: &Val, b: &Val, f: &File) -> bool {
     match (a, b) {
         (Val::Null, Val::Null) => return true,
         (Val::Bool(x), Val::Bool(y)) => return x == y,
-        (Val::Num(x), Val::Num(y)) => return x == y,
+        (Val::Num(x), Val::Num(y)) => return crate::number::same(x, y),
         (Val::Text(x), Val::Text(y)) => return x == y,
         _ => {}
     }
@@ -722,7 +715,7 @@ pub(crate) fn same(a: &Val, b: &Val, f: &File) -> bool {
             },
             (Val::Null, Val::Null) => true,
             (Val::Bool(x), Val::Bool(y)) => x == y,
-            (Val::Num(x), Val::Num(y)) => x == y,
+            (Val::Num(x), Val::Num(y)) => crate::number::same(x, y),
             (Val::Text(x), Val::Text(y)) => x == y,
             (Val::List(x), Val::List(y)) if x.is(y) => true,
             (Val::List(x), Val::List(y)) if x.len == y.len => {

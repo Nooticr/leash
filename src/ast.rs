@@ -7,6 +7,8 @@ use serde_json::Value;
 pub enum Type {
     Text,
     Int,
+    /// A number that need not be whole, worked out in decimal.
+    Number,
     Bool,
     Url,
     /// An amount of money with its currency (`18.50 EUR`): exact, and
@@ -4082,6 +4084,7 @@ impl File {
             }),
             Type::Text
             | Type::Int
+            | Type::Number
             | Type::Bool
             | Type::Url
             | Type::Money

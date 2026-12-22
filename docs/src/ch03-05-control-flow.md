@@ -695,7 +695,7 @@ needs an unknown number of steps, while every run still ends with a reason.
 This chapter covered the part of Leash that is common to programming
 languages, with the choices that make it fit for workflows. A `let` names a
 value once, and there is no assignment. Types are checked before the run,
-numbers are whole, values that may be missing are marked `?`, and choice
+numbers are worked out in decimal, values that may be missing are marked `?`, and choice
 types hold a text to a few words. A function is pure and typed at both
 ends. Comments are for people, and `///` descriptions for models. `if` and
 `match` give values and, when they hold steps, are branches of the plan

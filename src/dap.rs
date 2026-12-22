@@ -339,7 +339,7 @@ fn type_of(v: &Value) -> &'static str {
         Value::Null => "none",
         Value::Bool(_) => "Bool",
         Value::Number(n) if n.is_i64() || n.is_u64() => "Int",
-        Value::Number(_) => "Float",
+        Value::Number(_) => "Number",
         Value::String(_) => "Text",
         Value::Array(_) => "List",
         Value::Object(_) => "Record",

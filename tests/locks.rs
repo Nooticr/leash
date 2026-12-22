@@ -1009,7 +1009,7 @@ workflow w() -> List<Text> {
   }
   return ids
 }
-test "t" { run w()  expect result.unique.length == 2  expect result[0] == "nothing" }
+test "t" { run w()  expect result.unique.len == 2  expect result[0] == "nothing" }
 "#;
     let said = || {
         let p = Program::parse(&src.replace("result[0]", "result.first")).unwrap();

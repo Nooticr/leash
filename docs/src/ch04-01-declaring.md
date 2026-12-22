@@ -88,8 +88,8 @@ workflow <name>(<input>: <type> [untrusted] [= <default>], ...) -> <type> {
 ## Totalling an order
 
 Now make the desk do some work. An order is a list of lines, each with an item
-and a price in cents. Leash has no floating-point numbers: amounts are whole
-numbers of the smallest unit, so nothing is ever a cent short.
+and a price in cents. The desk deals in one currency, so its amounts are whole
+numbers of the smallest unit, and nothing is ever a cent short.
 
 *Listing 4-3: an order total, with a discount (desk/main.leash)*
 

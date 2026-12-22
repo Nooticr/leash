@@ -2,6 +2,39 @@
 
 ## Unreleased
 
+**Numbers that are not whole.** `0.87` is a value of a new type, `Number`, for a
+score, a rate, a share. It is worked out in decimal, so `0.1 + 0.2` is 0.3, and
+keeps fifteen digits. An `Int` goes wherever a `Number` does; the other way says
+how, with `.round`, `.floor` or `.ceil`.
+
+- What `/` does is said by the types, never by how a value happened to be
+  written: half of a score that is 3 is 1.5. `7 / 2` is still 3.
+- `.rounded(2)`, `.fixed(2)`, `.grouped(2)`, `.percent(1)`, `.pow(10)`,
+  `.sqrt`, and `.to_number` of a text or an `Int`. `price * 0.2` takes an amount
+  at a rate.
+- A model's answer, a tool's, a database's `numeric` and a CSV cell are read
+  into one; `leash check` says to use it in place of `Float` or `Decimal`.
+- A program that has a type of its own named `Number` keeps it.
+
+**Every syntax error is said in one run.** `leash check` stopped at the first
+line it could not read: a program with ten slips took ten runs to put right. All
+are said now, in every file, each at its place, and none that is there only
+because of another (one mistake made in a real program gives one error 99 times
+in 100). A line that lacks its end is named: `(line 9 seems to lack its end)`.
+
+- What a newcomer writes out of habit is answered with the form Leash has:
+  `xs["key"]`, `today + 30d`, `repeat { }`, `repeat 3 times`, `parallel for`,
+  `f"..."`, `prompt:`, `output_schema:` or `model:` in a task, a field with a
+  default, `agent.ask("...")`, two dates compared with `<`.
+- A type that is not declared is said where it is written, and not again at each
+  place a value of it is used.
+- Values written many deep inside one another take far less of the stack to read.
+
+**What a test and an eval say is held to the types.** `expect result.lenn > 2`
+compiled, and failed when the test was played; it is an error of `leash check`
+now, with the name that was meant. What a test says a model or a tool answers is
+left alone: a test may show what becomes of a wrong one.
+
 **`leash check` and a run agree on every method.** Methods of a map asked of a
 value that is none, `.split_by(x => …)`, `.with` given one value: a program that
 could only stop was accepted. A test now plays every method the language has on

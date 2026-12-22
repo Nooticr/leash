@@ -16,8 +16,8 @@ that seems to change a text gives a new one and leaves the old one as it was.
 A text is written between double quotes. Inside it, `{...}` holds any
 expression, and its value is written in. A text between three quotes spans
 several lines; the margin its lines share is not part of it. `+` puts two
-texts end to end, and a text and any other value too (`"n=" + 3` is
-`"n=3"`).
+texts end to end; any other value is written into the text that holds it
+(`"n={3}"`, not `"n=" + 3`, which the compiler refuses).
 
 ```leash
 main(name: Text = "Ana", count: Int = 3) {
@@ -35,7 +35,7 @@ test "texts are made by quotes, braces and +" {
   run main()
   expect "Hello, {"Ana"}!" == "Hello, Ana!"
   expect "Dear " + "Ana" + "," == "Dear Ana,"
-  expect "n=" + 3 == "n=3"
+  expect "n={3}" == "n=3"
 }
 ```
 
@@ -709,9 +709,10 @@ test "repeat" {
 
 ## Reading numbers and amounts
 
-Leash has no decimal numbers (see [Int](numbers.md)). An amount is held as a
-whole number of its smallest unit, cents for a euro. These methods read a
-number out of a text however a person or a model wrote it.
+These methods read a number out of a text, some as a machine writes it, some
+however a person or a model wrote it. An amount in a single currency may be
+held as a whole number of its smallest unit, cents for a euro; one that keeps
+its currency is a [`Money`](money.md).
 
 ### `to_int(self) -> Int?`
 
@@ -823,6 +824,30 @@ test "is_decimal" {
   expect "18".is_decimal(0)
   expect !"18.505".is_decimal(2)
   expect !"-1.5".is_decimal(2)
+}
+```
+
+### `to_number(self) -> Number?`
+
+The [`Number`](number.md) the text spells, as a program or a machine writes
+it: digits, perhaps a point and more digits, perhaps a sign in front and an
+exponent. `none` for anything else, spaces around it aside. A number written
+for people, with a comma or a currency, is read by
+[`to_scaled`](#to_scaledself-places-int---int) or by
+[`money_in`](money.md#reading-an-amount).
+
+```leash
+main(answer: Text = "0.87") {
+  say "{(answer.to_number ?? 0) > 0.8}"
+}
+
+test "to_number" {
+  run main()
+  expect "0.87".to_number == 0.87
+  expect "-3".to_number == -3
+  expect "1e-4".to_number == 0.0001
+  expect "1,340".to_number == none
+  expect "high".to_number == none
 }
 ```
 

@@ -564,6 +564,62 @@ pub fn each_expr(file: &mut File, f: &mut dyn FnMut(&mut Expr)) {
     }
 }
 
+/// The expressions `each_expr` leaves out, since no method of the program is
+/// called in them: those of the policy, of the team's targets, of what a note
+/// is before it is written, of an agent's own words, of evals.
+fn each_other(file: &mut File, f: &mut dyn FnMut(&mut Expr)) {
+    let mut all: Vec<&mut Expr> = vec![];
+    let gates = file.policy_gates.iter_mut().chain(
+        file.agent_policies
+            .iter_mut()
+            .flat_map(|p| p.gates.iter_mut().map(|(gate, _)| gate)),
+    );
+    all.extend(gates.filter_map(|h| match h {
+        Hook::Gate(_, e, _) => Some(e),
+        _ => None,
+    }));
+    for r in &mut file.autonomy_rules {
+        let arms = r.arms.iter_mut().filter_map(|a| a.when.as_mut());
+        let bounds = r.bounds.iter_mut().filter_map(|b| b.when.as_mut());
+        all.extend(arms.chain(bounds).map(|w| &mut w.0));
+    }
+    if let Some(team) = &mut file.team {
+        all.extend(team.targets.iter_mut().map(|t| &mut t.0));
+    }
+    for set in &mut file.shared_notes {
+        all.extend(set.notes.iter_mut().map(|n| &mut n.default));
+    }
+    for a in &mut file.agents {
+        let own = a.system_parts.iter_mut().flatten();
+        let house = a.house.persona.iter_mut().flat_map(|p| p.parts.iter_mut());
+        all.extend(own.chain(house).filter_map(|p| match p {
+            Part::Expr(e) => Some(e),
+            Part::Lit(_) => None,
+        }));
+    }
+    for w in &mut file.workflows {
+        all.extend(w.body.notes.iter_mut().map(|n| &mut n.default));
+        all.extend(w.body.schedules.iter_mut().filter_map(|s| s.cond.as_mut()));
+    }
+    for ev in &mut file.evals {
+        all.extend(ev.args.iter_mut().map(|(_, e)| e));
+        all.extend(ev.answers.iter_mut().filter_map(|(_, _, e)| e.as_mut()));
+        if let EvalCases::List(e) = &mut ev.cases {
+            all.push(e);
+        }
+        all.extend(ev.scores.iter_mut().map(|s| &mut s.cond));
+    }
+    fn go(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
+        for (inner, _) in e.inner_mut() {
+            go(inner, f);
+        }
+        f(e);
+    }
+    for e in all {
+        go(e, f);
+    }
+}
+
 /// Every expression of one `fn`, those inside it first.
 pub fn fn_exprs(d: &mut FnDecl, f: &mut dyn FnMut(&mut Expr)) {
     fn go(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
@@ -680,6 +736,10 @@ pub struct Settled {
     /// `m.len()`), by the place of the expression: each is written again
     /// as a call no record field can be (`crate::maps::MARK`).
     pub maps: HashSet<usize>,
+    /// Where a division, or the mean of a list, is one of `Number`s, by the
+    /// place of the expression: 3 is held as a whole number is, and only its
+    /// type says that a half of it is 1.5.
+    pub numbers: HashSet<usize>,
     /// For each task (`name@line`), the names its `reads:` lists whose
     /// values are files (`Image`, `Audio`, `Video`, `Document`, `Model3D`,
     /// `File`, or a list of them): what its model is shown.
@@ -691,6 +751,8 @@ pub struct Settled {
 pub fn settle(file: &mut File, mut settled: Settled) {
     file.files_read = std::mem::take(&mut settled.files_read);
     let maps = std::mem::take(&mut settled.maps);
+    let numbers = std::mem::take(&mut settled.numbers);
+    let mut placed = 0;
     let place = |e: &mut Expr| {
         if maps.contains(&(e as *const Expr as usize)) {
             // A program's method of the same name was numbered: as written.
@@ -702,6 +764,18 @@ pub fn settle(file: &mut File, mut settled: Settled) {
                 }
                 other => other,
             };
+            return;
+        }
+        if numbers.contains(&(e as *const Expr as usize)) {
+            placed += 1;
+            unmark(e);
+            if let Expr::Binary(_, op, _) = e {
+                *op = crate::expr::as_numbers(op);
+            }
+            if let Expr::Field(of, name) | Expr::Call(of, name, _) = e {
+                let of = std::mem::replace(of, Box::new(Expr::Lit(serde_json::Value::Null)));
+                *e = Expr::Call(of, crate::members::of_numbers(name).into(), vec![]);
+            }
             return;
         }
         if let Expr::Agent(r) = e {
@@ -717,5 +791,8 @@ pub fn settle(file: &mut File, mut settled: Settled) {
         fn_exprs(d, &mut place);
     }
     each_expr(file, &mut place);
+    each_other(file, &mut place);
+    // One left as written would be cut to a whole number, and nobody told.
+    debug_assert_eq!(placed, numbers.len(), "a division was not reached");
     file.fns.extend(settled.fns.into_iter().map(|d| *d));
 }

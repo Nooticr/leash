@@ -255,8 +255,8 @@ fn declarations_the_compiler_refuses() {
         "`resultat` is read before",
     );
     refused(
-        "workflow w() -> Text { ensure 1.5 > 1 return \"x\" }",
-        "decimal numbers",
+        "workflow w() -> Text { ensure 1.2345678901234567 > 1 return \"x\" }",
+        "a Number keeps 15 digits",
     );
     refused("workflow w() -> Text { return \"x", "unterminated string");
     refused("workflow w() -> Text { task", "expected a name");
@@ -9425,10 +9425,7 @@ fn the_same_program_in_the_words_a_person_would_use() {
         ),
         "written like a function",
     );
-    refused(
-        &READABLE.replace("ensure out.words <= 3 ", "ensure out.words <= 3.5 "),
-        "decimal numbers",
-    );
+    accepted(&READABLE.replace("ensure out.words <= 3 ", "ensure out.words <= 3.5 "));
     // The older spelling of each still reads, and means the same.
     accepted(
         &READABLE

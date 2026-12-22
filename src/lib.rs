@@ -74,6 +74,7 @@ pub mod names;
 pub mod nats;
 pub mod natsauth;
 pub mod net;
+pub mod number;
 pub mod oauth;
 pub mod offered;
 pub mod offers;
@@ -594,6 +595,24 @@ pub(crate) fn merge(path: &str, locking: bool) -> Result<Merged, Vec<String>> {
 /// use each other.
 pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged, Vec<String>> {
     SYNTAX.with(|s| s.set(false));
+    // What the reader cannot read is said first and alone, of every file:
+    // the rest is not known until it can.
+    let mut unread = vec![];
+    let merged = merge_read(path, locking, uses, &mut unread);
+    if unread.is_empty() {
+        return merged;
+    }
+    SYNTAX.with(|s| s.set(true));
+    Err(unread)
+}
+
+/// `unread`: the syntax errors of the files, each a file left out of the rest.
+fn merge_read(
+    path: &str,
+    locking: bool,
+    uses: bool,
+    unread: &mut Vec<String>,
+) -> Result<Merged, Vec<String>> {
     let entry = if Path::new(path).is_dir() {
         let main = Path::new(path).join("main.leash");
         if !main.exists() && workspace::is_workspace(path) {
@@ -766,11 +785,13 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
             &shown,
         )?;
         given_texts.extend(texts);
-        let f =
-            parser::parse_file_at(&read_as, (found_files.len() - 1) * FILE_SPAN).map_err(|e| {
-                SYNTAX.with(|s| s.set(true));
-                vec![locate(&e, &found_files)]
-            })?;
+        let f = match parser::parse_whole(&read_as, (found_files.len() - 1) * FILE_SPAN, None) {
+            Ok(f) => f,
+            Err(errors) => {
+                unread.extend(errors.iter().map(|e| locate(e, &found_files)));
+                continue;
+            }
+        };
         let full = |name: &str| {
             if module.is_empty() {
                 name.to_string()
@@ -860,6 +881,9 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
             }
         }
         order.push((p, src, module, read_as, pkg));
+    }
+    if !unread.is_empty() {
+        return Err(vec![]);
     }
     // A package is not named like the program's own folders and names.
     for m in &mounts {

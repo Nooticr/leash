@@ -1,34 +1,19 @@
 # Int
 
-`Int` is Leash's one kind of number: a whole number, signed, 64 bits wide,
+`Int` is a whole number, signed, 64 bits wide,
 from −9,223,372,036,854,775,808 to 9,223,372,036,854,775,807. It counts
-things (words, items, days, attempts) and holds amounts of money in their
-smallest unit: 18.50 euros is the `Int` 1850. An amount that carries its
-currency is a [`Money`](money.md).
+things: words, items, days, attempts. A number that need not be whole, a
+score or a rate, is a [`Number`](number.md). An amount of money that carries
+its currency is a [`Money`](money.md); one in a program that deals in a single
+currency may be an `Int` too, in the currency's smallest unit: 18.50 euros is
+1850 cents.
 
 ## There is no Float
 
-Leash has no `Float` and no decimal numbers at all. A program that handles
-money, quantities and due dates needs its sums to be exact, and a binary
-floating-point number is not: `4.35 * 100` is `434.99999999999994` in most
-languages. So a decimal written in code is refused:
-
-```leash,fails
-main {
-  let price = 18.50
-  say "{price}"
-}
-```
-
-```text
-main.leash:2:15: `18.50`: decimal numbers are not part of the language: use whole numbers, or, for an amount of money, write its currency: `18.50 EUR`
-```
-
-If it is a price, the fix is to write its currency, `18.50 EUR`, and hold a
-[`Money`](money.md). Otherwise it is to say what unit the number counts. An amount in euros becomes a
-number of cents (`1850`); a rate of 12.5% becomes a number of tenths of a
-percent (`125`), or of basis points. The methods below then do what a
-decimal would have done, exactly:
+A `Float`, a binary floating-point number, is the one kind of number Leash
+does not have. It cannot hold 0.10 exactly, and `4.35 * 100` is
+`434.99999999999994` in most languages. A `Number` holds decimals and is
+worked out in decimal; an `Int` is always exact:
 
 - [`to_cents`](text.md#to_centsself---int) and
   [`to_scaled`](text.md#to_scaledself-places-int---int) read a decimal
@@ -38,13 +23,14 @@ decimal would have done, exactly:
 - [`to_decimal`](#to_decimalself-places-int---text),
   [`to_grouped`](#to_groupedself-places-int---text) and
   [`to_money`](#to_moneyself---text) write the whole number back with its
-  decimals.
+  decimals;
+- [`to_number`](#to_numberself---number) goes on with it as a `Number`.
 
 Listing N-1 does a whole computation this way: a price read from a text, a
 VAT rate in tenths of a percent, the tax rounded to the cent, and the total
 written back.
 
-*Listing N-1: VAT on a price, without a decimal (main.leash)*
+*Listing N-1: VAT on a price, in whole numbers (main.leash)*
 
 ```leash
 fn with_vat(price_cents: Int, rate_tenths: Int) -> Int {
@@ -73,12 +59,6 @@ total 22.20
 `with_vat(999, 55)`: 5.5% of 9.99 is 0.54945, which rounds to 0.55, so the
 total is 10.54, held as 1054.
 
-A decimal still appears in two places of a program, both outside
-expressions: an agent's `price` and a policy's money limit (`limit money
-"2.00" USD`). They are written as texts. The engine's `calc` tool, which a
-model uses for its own arithmetic, also works in exact fractions; see
-[Built-in functions](functions.md#the-engines-tools).
-
 ## Making an Int
 
 A whole number is written with its digits: `42`, `-7`, `0`. There is no `_`
@@ -93,7 +73,7 @@ the engine before any `ensure` reads it.
 | Written | Gives | Notes |
 |---|---|---|
 | `a + b`, `a - b`, `a * b` | `Int` | a result past the limits stops the run: `… is too large a number` |
-| `a / b` | `Int` | whole division, towards zero: `7 / 2` is 3, `-7 / 2` is −3 |
+| `a / b` | `Int` | whole division, towards zero: `7 / 2` is 3, `-7 / 2` is −3 (`7.to_number / 2` is 3.5) |
 | `a % b` | `Int` | what is left, with the sign of `a`: `-7 % 2` is −1, `7 % -2` is 1 |
 | `-a` | `Int` | minus |
 | `a == b`, `a != b` | `Bool` | |
@@ -467,6 +447,24 @@ test "padded" {
 }
 ```
 
+### `to_number(self) -> Number`
+
+The same number as a [`Number`](number.md), which is not cut to a whole one
+when it is divided. An `Int` may be given where a `Number` is expected without
+it.
+
+```leash
+main(right: Int = 7, asked: Int = 8) {
+  say "{(right.to_number / asked).percent(1)}"
+}
+
+test "to_number" {
+  run main()
+  expect 7.to_number / 2 == 3.5
+  expect 7 / 2 == 3
+}
+```
+
 ---
 
 ## Methods every value has
@@ -479,6 +477,7 @@ described in [the standard library's index](index.md#methods-on-every-value).
 
 - [Text](text.md#reading-numbers-and-amounts) for reading numbers and amounts
   out of a text.
+- [Number](number.md) for numbers that need not be whole.
 - [List](list.md) for `sum`, `min`, `max` and `sum_by` over many numbers.
 - [Built-in functions](functions.md) for `range`, `min`, `max`, `abs`,
   `pow`, `div_round`, `scaled`, `decimal`, `grouped` and `padded`.

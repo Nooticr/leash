@@ -856,6 +856,7 @@ impl<'f> Taint<'f> {
         match e {
             Expr::Lit(x) => V::clean(match x {
                 serde_json::Value::Bool(_) => Some(Type::Bool),
+                serde_json::Value::Number(n) if n.is_f64() => Some(Type::Number),
                 serde_json::Value::Number(_) => Some(Type::Int),
                 serde_json::Value::String(_) => Some(Type::Text),
                 _ => None,

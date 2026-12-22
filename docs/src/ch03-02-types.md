@@ -19,6 +19,7 @@ with every method; here we look at what each is for and how it behaves.
 |---|---|---|
 | `Text` | a text, of any length, in any alphabet | `"Ana"` |
 | `Int` | a whole number, 64 bits | `42`, `-7` |
+| `Number` | a number that need not be whole | `0.87`, `-2.5` |
 | `Bool` | `true` or `false` | `true` |
 | `Url` | an address, read as a text | `"https://shop.example"`, where a `Url` is expected |
 
@@ -61,35 +62,41 @@ written in a text (`.to_cents`), for the language a text is in
 (`.language`), for the sections of a long Markdown text (`.section("Risks")`).
 They are all listed, with examples, in [Text](std/text.md).
 
-### Numbers are whole
+### Numbers
 
-`Int` is a whole number of 64 bits, from about minus nine billion billion
-to plus nine billion billion. It is the only kind of number in Leash: there
-is no floating-point type, and the compiler refuses a number with a decimal
-point:
+There are two kinds of number. `Int` is a whole number of 64 bits, from about
+minus nine billion billion to plus nine billion billion: it counts things.
+`Number` need not be whole: it measures, and holds a score, a rate, a share.
 
-*Listing 3-14: a price written with decimals (price/main.leash)*
+*Listing 3-14: a share of answers (share/main.leash)*
 
-```leash,fails
-main {
-  let price = 12.50
-  return "{price}"
+```leash
+main(right: Int = 7, asked: Int = 8, enough: Number = 0.8) {
+  let share = right.to_number / asked
+  say "{share}, or {share.percent(1)}"
+  say "in whole numbers: {right / asked}"
+  return "{share >= enough}"
 }
 ```
 
 ```text
-main.leash:2:15: `12.50`: decimal numbers are not part of the language: use whole numbers
-       2 |   let price = 12.50
-         |               ^^^^^
-not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
-1 error(s): nothing was run
+0.875, or 87.5%
+in whole numbers: 0
+true
 ```
 
-The reason is money. Most numbers a workflow handles are amounts, and a
-floating-point number cannot hold 0.10 exactly: add ten of them and you do
-not get 1.00. So Leash holds amounts as whole numbers of the smallest unit,
-cents, where every sum is exact, and gives you the methods to read amounts
-from texts and write them back:
+`/` of two `Int`s is a whole division, and drops what is left: `7 / 8` is 0.
+With a `Number` on either side it is not. `right.to_number` makes one of an
+`Int`, and a number written with a point, `7.0`, is one already.
+
+A `Number` is worked out in decimal, so `0.1 + 0.2` is 0.3. Leash has no
+binary floating-point number, the `float` of other languages: it cannot hold
+0.10 exactly, and ten of them do not make 1.00.
+
+An amount of money has its own type, [`Money`](std/money.md), which carries
+its currency: `18.50 EUR`. A program that deals in a single currency may also
+hold amounts as whole numbers of the smallest unit, cents. An `Int` has the
+methods to read amounts from texts and write them back:
 
 *Listing 3-15: amounts held in cents (cents/main.leash)*
 
@@ -122,9 +129,10 @@ true
   `places` digits from the right.
 
 A model asked for an `Int` must hand in a whole number, and is told so. If
-you need a model to read a price, ask it for the cents (`total_cents: Int`),
-or for the text as printed and read it with `.to_cents`. The other methods
-and functions of numbers are in [Int](std/numbers.md) and
+you need a model to read a price, ask it for a `Money`, for the cents
+(`total_cents: Int`), or for the text as printed and read it with
+`.to_cents`. The other methods and functions of numbers are in
+[Int](std/numbers.md), [Number](std/number.md) and
 [Built-in functions](std/functions.md).
 
 An arithmetic result too large for 64 bits is not wrapped round to a
@@ -528,8 +536,8 @@ types, with the rules for each, is in the
 
 ## Summary
 
-`Text`, `Int`, `Bool` and `Url` are the simple types; numbers are whole, and
-money is held in cents. `List<T>` holds values of one type, counted from 1;
+`Text`, `Int`, `Number`, `Bool` and `Url` are the simple types; an `Int` is
+whole, a `Number` need not be, and an amount of money has its currency. `List<T>` holds values of one type, counted from 1;
 a tuple holds a few of different types, counted from 0; a record holds
 named fields. `T?` is a value that may be none, and the compiler refuses to
 read it until you say what stands for none. A choice type is a text that is

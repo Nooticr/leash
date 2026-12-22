@@ -545,8 +545,8 @@ fn members(f: &ast::File, t: &Type, out: &mut Out) {
                 ("unique", "the list"),
                 ("sort", "the list"),
             ];
-            if **inner == Type::Int {
-                fields.push(("sum", "Int"));
+            if matches!(**inner, Type::Int | Type::Number) {
+                fields.push(("sum", item.as_str()));
             }
             own(
                 out,

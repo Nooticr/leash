@@ -383,6 +383,7 @@ fn read_only_as(sql: &str, kind: Kind) -> Result<(), String> {
 #[derive(Debug, Clone)]
 enum Bound {
     Int(Option<i64>),
+    Number(Option<crate::number::Num>),
     Bool(Option<bool>),
     Text(Option<String>),
 }
@@ -390,7 +391,7 @@ enum Bound {
 /// The types an input of a query may have: a value the database binds.
 pub fn bindable(ty: &Type, f: &File) -> bool {
     match ty {
-        Type::Text | Type::Int | Type::Bool | Type::Url => true,
+        Type::Text | Type::Int | Type::Number | Type::Bool | Type::Url => true,
         Type::Optional(t) => !matches!(**t, Type::Optional(_)) && bindable(t, f),
         Type::Named(n) => f
             .types
@@ -416,6 +417,15 @@ fn bind(name: &str, ty: &Type, v: Option<&Value>, tool: &str) -> Result<Bound, S
                 v.as_i64()
                     .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
                     .ok_or_else(|| format!("`{tool}`: `{name}` is a whole number, not {v}"))?,
+            ),
+        }),
+        Type::Number => Bound::Number(match v {
+            None => None,
+            Some(v) => Some(
+                crate::number::Num::read(v)
+                    .ok()
+                    .or_else(|| v.as_str().and_then(crate::number::Num::parse))
+                    .ok_or_else(|| format!("`{tool}`: `{name}` is a number, not {v}"))?,
             ),
         }),
         Type::Bool => Bound::Bool(match v {
@@ -603,7 +613,9 @@ fn fit(v: Value, ty: &Type) -> Value {
             .filter(|x| x.fract() == 0.0 && x.abs() < 9.0e15)
             .map(|x| Value::from(x as i64))
             .unwrap_or(v),
-        (Type::Text | Type::Url, Value::Number(n)) => Value::String(n.to_string()),
+        (Type::Number, Value::String(s)) => crate::number::Num::parse(s).map_or(v, |n| n.value()),
+        (Type::Number, Value::Number(n)) => crate::number::Num::of(n).map_or(v, |n| n.value()),
+        (Type::Text | Type::Url, Value::Number(n)) => Value::String(crate::number::shown(n)),
         (Type::Text | Type::Url, Value::Bool(b)) => Value::String(b.to_string()),
         (Type::List(t), Value::Array(a)) => {
             Value::Array(a.iter().cloned().map(|x| fit(x, t)).collect())
@@ -777,6 +789,7 @@ impl postgres::types::ToSql for Loose {
         use bytes::BufMut;
         let text = match &self.0 {
             Bound::Int(v) => v.map(|v| v.to_string()),
+            Bound::Number(v) => v.map(|v| v.to_string()),
             Bound::Bool(v) => v.map(|v| v.to_string()),
             Bound::Text(v) => v.clone(),
         };
@@ -921,6 +934,8 @@ fn mysql(
         .iter()
         .map(|b| match b {
             Bound::Int(Some(i)) => mysql::Value::Int(*i),
+            // As it is written: a decimal column compares it in decimal.
+            Bound::Number(Some(n)) => mysql::Value::Bytes(n.to_string().into_bytes()),
             Bound::Bool(Some(b)) => mysql::Value::Int(*b as i64),
             Bound::Text(Some(s)) => mysql::Value::Bytes(s.clone().into_bytes()),
             _ => mysql::Value::NULL,
@@ -946,7 +961,8 @@ fn mysql(
                 mysql::Value::NULL => Value::Null,
                 mysql::Value::Int(i) => Value::from(i),
                 mysql::Value::UInt(u) => Value::from(u),
-                mysql::Value::Float(x) => Value::from(x as f64),
+                // By its shortest writing: 0.87, not 0.8700000047683716.
+                mysql::Value::Float(x) => Value::from(x.to_string().parse::<f64>().unwrap_or(0.0)),
                 mysql::Value::Double(x) => Value::from(x),
                 mysql::Value::Bytes(b) => {
                     let s = String::from_utf8_lossy(&b).to_string();
@@ -1042,6 +1058,12 @@ fn sqlite(
         .iter()
         .map(|b| match b {
             Bound::Int(Some(i)) => rusqlite::types::Value::Integer(*i),
+            Bound::Number(Some(n)) => match n.value() {
+                Value::Number(n) if n.is_i64() => {
+                    rusqlite::types::Value::Integer(n.as_i64().unwrap_or(0))
+                }
+                n => rusqlite::types::Value::Real(n.as_f64().unwrap_or(0.0)),
+            },
             Bound::Bool(Some(b)) => rusqlite::types::Value::Integer(*b as i64),
             Bound::Text(Some(s)) => rusqlite::types::Value::Text(s.clone()),
             _ => rusqlite::types::Value::Null,

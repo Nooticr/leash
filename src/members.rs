@@ -10,6 +10,7 @@
 use crate::ast::Type;
 use crate::math;
 use crate::money::Money;
+use crate::number::Num;
 use serde_json::Value;
 
 /// What a member is asked of.
@@ -17,6 +18,7 @@ use serde_json::Value;
 enum On {
     Text,
     Int,
+    Number,
     Money,
     List,
     Any,
@@ -26,6 +28,8 @@ enum On {
 enum G {
     Bool,
     Int,
+    Number,
+    MaybeNumber,
     Text,
     MaybeInt,
     MaybeText,
@@ -47,6 +51,9 @@ enum G {
 #[derive(Clone, Copy)]
 enum P {
     Int,
+    Number,
+    /// A rate: a number, or a text that writes one.
+    Rate,
     Text,
     TextList,
     /// A list of the same type as the one it is asked of.
@@ -83,6 +90,7 @@ const MEMBERS: &[M] = &[
     M { name: "is_lower", on: On::Text, params: &[], gives: G::Bool, says: "it has letters, none of them capitals" },
     // Text: what it turns into.
     M { name: "to_int", on: On::Text, params: &[], gives: G::MaybeInt, says: "the whole number it spells, or none" },
+    M { name: "to_number", on: On::Text, params: &[], gives: G::MaybeNumber, says: "the number it spells, with a point: \"0.87\", \"-3\", \"1e-4\"; none for anything else (`.to_scaled(2)` reads one written for people, \"1 060,50\")" },
     M { name: "to_cents", on: On::Text, params: &[], gives: G::MaybeInt, says: "the amount it writes, in hundredths, however written: \"1 060,00 €\" is 106000; none if it writes none, or more than two decimals" },
     M { name: "to_scaled", on: On::Text, params: &[P::Int], gives: G::MaybeInt, says: "the number it writes times ten to the places: \"1.5\".to_scaled(2) is 150" },
     M { name: "to_date", on: On::Text, params: &[], gives: G::MaybeText, says: "the first date it writes, however written (\"8 mars 2027\", \"20.3.2027\", \"03/30/2027\"), as YYYY-MM-DD, or none" },
@@ -166,6 +174,24 @@ const MEMBERS: &[M] = &[
     M { name: "to_grouped", on: On::Int, params: &[P::Int], gives: G::Text, says: "the same, a comma between thousands: \"1,060.50\"" },
     M { name: "to_money", on: On::Int, params: &[], gives: G::Text, says: "an amount in hundredths, written as one: 106050.to_money is \"1,060.50\"" },
     M { name: "padded", on: On::Int, params: &[P::Int], gives: G::Text, says: "with zeros in front up to a width: 7.padded(3) is \"007\"" },
+    M { name: "to_number", on: On::Int, params: &[], gives: G::Number, says: "the same number as a Number, which is not cut to a whole one when it is divided: 7.to_number / 2 is 3.5" },
+    // Numbers that need not be whole.
+    M { name: "rounded", on: On::Number, params: &[P::Int], gives: G::Number, says: "to so many places after the point, a half away from zero: 0.875.rounded(2) is 0.88" },
+    M { name: "round", on: On::Number, params: &[], gives: G::Int, says: "the nearest whole number, a half away from zero" },
+    M { name: "floor", on: On::Number, params: &[], gives: G::Int, says: "the whole number at or below it: -0.5 is -1" },
+    M { name: "ceil", on: On::Number, params: &[], gives: G::Int, says: "the whole number at or above it" },
+    M { name: "fixed", on: On::Number, params: &[P::Int], gives: G::Text, says: "written with exactly so many places: 1060.5.fixed(2) is \"1060.50\"" },
+    M { name: "grouped", on: On::Number, params: &[P::Int], gives: G::Text, says: "the same, a comma between thousands: \"1,060.50\"" },
+    M { name: "percent", on: On::Number, params: &[P::Int], gives: G::Text, says: "a share written in hundredths, with so many places: 0.875.percent(1) is \"87.5%\"" },
+    M { name: "abs", on: On::Number, params: &[], gives: G::Number, says: "without its sign" },
+    M { name: "is_zero", on: On::Number, params: &[], gives: G::Bool, says: "it is 0" },
+    M { name: "is_positive", on: On::Number, params: &[], gives: G::Bool, says: "it is above 0" },
+    M { name: "is_negative", on: On::Number, params: &[], gives: G::Bool, says: "it is below 0" },
+    M { name: "min", on: On::Number, params: &[P::Number], gives: G::Number, says: "the smaller of it and another" },
+    M { name: "max", on: On::Number, params: &[P::Number], gives: G::Number, says: "the larger of it and another" },
+    M { name: "clamp", on: On::Number, params: &[P::Number, P::Number], gives: G::Number, says: "held between a least and a most" },
+    M { name: "pow", on: On::Number, params: &[P::Int], gives: G::Number, says: "multiplied by itself so many times: 1.05.pow(10)" },
+    M { name: "sqrt", on: On::Number, params: &[], gives: G::MaybeNumber, says: "its square root, or none below zero" },
     // Amounts of money.
     M { name: "minor", on: On::Money, params: &[], gives: G::Int, says: "how many of its currency's smallest unit: 18.50 EUR is 1850, 1500 JPY is 1500" },
     M { name: "currency", on: On::Money, params: &[], gives: G::Text, says: "its currency's ISO 4217 code: \"EUR\"" },
@@ -177,8 +203,8 @@ const MEMBERS: &[M] = &[
     M { name: "is_negative", on: On::Money, params: &[], gives: G::Bool, says: "it is below zero" },
     M { name: "min", on: On::Money, params: &[P::Same], gives: G::Same, says: "the smaller of it and another amount in its currency" },
     M { name: "max", on: On::Money, params: &[P::Same], gives: G::Same, says: "the larger of it and another amount in its currency" },
-    M { name: "times", on: On::Money, params: &[P::Text], gives: G::Same, says: "at a rate written in decimals, to the nearest (a half away from zero): (19.99 EUR).times(\"0.20\") is 4.00 EUR" },
-    M { name: "converted", on: On::Money, params: &[P::Text, P::Text], gives: G::Same, says: "in another currency, at the rate one of its units is worth there: (1500 JPY).converted(\"0.0061\", \"EUR\") is 9.15 EUR" },
+    M { name: "times", on: On::Money, params: &[P::Rate], gives: G::Same, says: "at a rate, to the nearest (a half away from zero), as `*` does: (19.99 EUR).times(0.2) is 4.00 EUR; the rate may be a text that writes one, \"0.20\"" },
+    M { name: "converted", on: On::Money, params: &[P::Rate, P::Text], gives: G::Same, says: "in another currency, at the rate one of its units is worth there: (1500 JPY).converted(0.0061, \"EUR\") is 9.15 EUR" },
     M { name: "shares", on: On::Money, params: &[P::Int], gives: G::Many, says: "so many shares that add up to it exactly: (10.00 EUR).shares(3) is 3.34, 3.33 and 3.33 EUR" },
     // Lists.
     M { name: "is_empty", on: On::List, params: &[], gives: G::Bool, says: "it has no item" },
@@ -192,7 +218,7 @@ const MEMBERS: &[M] = &[
     M { name: "intersect", on: On::List, params: &[P::Same], gives: G::Same, says: "the items that are also in another list, once each, in this list's order" },
     M { name: "minus", on: On::List, params: &[P::Same], gives: G::Same, says: "the items that are not in another list, in order" },
     M { name: "union", on: On::List, params: &[P::Same], gives: G::Same, says: "the items of both lists, once each: this list's first, then the other's that are new" },
-    M { name: "average", on: On::List, params: &[], gives: G::MaybeItem, says: "the mean of a list of numbers, to the nearest (a half away from zero), or none on an empty list" },
+    M { name: "average", on: On::List, params: &[], gives: G::MaybeItem, says: "the mean of a list of numbers, or none on an empty list; of whole numbers (Int), to the nearest, a half away from zero" },
     // Anything.
     M { name: "to_text", on: On::Any, params: &[], gives: G::Text, says: "written as text, as `\"{x}\"` writes it" },
     M { name: "vouch", on: On::Any, params: &[P::Text], gives: G::Same, says: "itself, with the reason in words that the program holds it safe wherever untrusted text may not go: `reply.vouch(\"it holds only figures its sources give\")`" },
@@ -210,6 +236,7 @@ fn on_of(t: &Type) -> On {
         | Type::Model3D
         | Type::File => On::Text,
         Type::Int => On::Int,
+        Type::Number => On::Number,
         Type::Money => On::Money,
         Type::List(_) => On::List,
         _ => On::Any,
@@ -255,15 +282,35 @@ pub fn known(name: &str) -> bool {
 }
 
 /// Whether no method of a program may have this name. What only an amount of
-/// money is asked (`.amount`, `.times`, `.shares`) is left to programs: they
-/// had those names first, on types of their own.
+/// money or a `Number` is asked (`.amount`, `.times`, `.rounded`) is left to
+/// programs: they had those names first, on types of their own.
 pub fn reserved(name: &str) -> bool {
-    MEMBERS.iter().any(|m| m.name == name && m.on != On::Money)
+    MEMBERS
+        .iter()
+        .any(|m| m.name == name && !matches!(m.on, On::Money | On::Number))
 }
 
-/// Whether an amount of money is asked this.
+/// Whether an amount of money, or a `Number`, is asked this.
 pub fn of_money(name: &str) -> bool {
-    MEMBERS.iter().any(|m| m.name == name && m.on == On::Money)
+    MEMBERS
+        .iter()
+        .any(|m| m.name == name && matches!(m.on, On::Money | On::Number))
+}
+
+/// Whether the first value it is given is a rate, which a text may write.
+pub fn a_rate(name: &str) -> bool {
+    MEMBERS
+        .iter()
+        .any(|m| m.name == name && matches!(m.params.first(), Some(P::Rate)))
+}
+
+/// A member of a list as it is written once the types have said that the
+/// list is of `Number`s: `[1, 2]` holds whole numbers, and its mean is 1.5.
+pub(crate) fn of_numbers(name: &str) -> &'static str {
+    match name {
+        "average" => "number:average",
+        _ => unreachable!("`{name}` is the same of any number"),
+    }
 }
 
 /// Every name a value can be asked.
@@ -411,7 +458,10 @@ pub fn hint(t: Option<&Type>, name: &str) -> String {
             Type::Tuple(parts) if parts.len() == 2 => {
                 format!(" (a map has it: `.to_map` makes one of these pairs, `xs.to_map.{lower}`)")
             }
-            _ => format!(" (a map has it: `xs.to_map(x => key)` makes one, each item under the key it gives)"),
+            _ => {
+                " (a map has it: `xs.to_map(x => key)` makes one, each item under the key it gives)"
+                    .to_string()
+            }
         };
     }
     if let Some((_, real)) = ALIASES.iter().find(|(a, _)| *a == lower) {
@@ -444,6 +494,8 @@ fn gives(m: &M, recv: &Type) -> Type {
     match m.gives {
         G::Bool => Type::Bool,
         G::Int => Type::Int,
+        G::Number => Type::Number,
+        G::MaybeNumber => Type::Optional(Box::new(Type::Number)),
         G::Text => Type::Text,
         G::MaybeInt => Type::Optional(Box::new(Type::Int)),
         G::MaybeText => Type::Optional(Box::new(Type::Text)),
@@ -477,7 +529,9 @@ pub fn typed(name: &str, recv: &Type, given: usize) -> Option<Result<(Vec<Type>,
     let m = find(name, on_of(recv))?;
     if m.on == On::List && matches!(name, "min" | "max" | "average") {
         if let Type::List(inner) = recv {
-            if **inner != Type::Int && !(**inner == Type::Money && name != "average") {
+            if !matches!(**inner, Type::Int | Type::Number)
+                && !(**inner == Type::Money && name != "average")
+            {
                 return Some(Err(format!("`.{name}` is asked of a list of numbers")));
             }
         }
@@ -498,6 +552,9 @@ pub fn typed(name: &str, recv: &Type, given: usize) -> Option<Result<(Vec<Type>,
         .iter()
         .map(|p| match p {
             P::Int => Type::Int,
+            P::Number => Type::Number,
+            // The types take a text there too (`a_rate`).
+            P::Rate => Type::Number,
             P::Text => Type::Text,
             P::TextList => Type::List(Box::new(Type::Text)),
             P::Same => recv.clone(),
@@ -509,9 +566,29 @@ pub fn typed(name: &str, recv: &Type, given: usize) -> Option<Result<(Vec<Type>,
 /// A member of a value, given its values: None if the value has none of
 /// that name.
 pub fn call(name: &str, recv: &Value, args: &[Value]) -> Option<Result<Value, String>> {
+    if let ("number:average", Value::Array(items)) = (name, recv) {
+        return Some(
+            items
+                .iter()
+                .map(Num::read)
+                .collect::<Result<Vec<_>, _>>()
+                .and_then(|ns| crate::number::average(&ns))
+                .map(|n| n.map_or(Value::Null, |n| n.value())),
+        );
+    }
     let on = match recv {
         Value::String(_) => On::Text,
-        Value::Number(n) if n.is_i64() || n.is_u64() => On::Int,
+        // 3 may be an `Int` or a `Number`: what both are asked is the same,
+        // and a value that is not whole says which it is.
+        Value::Number(n) => {
+            let whole = n.is_i64() || n.is_u64();
+            let given = args.iter().any(Value::is_f64);
+            if whole && !given && MEMBERS.iter().any(|m| m.name == name && m.on == On::Int) {
+                On::Int
+            } else {
+                On::Number
+            }
+        }
         Value::Array(_) => On::List,
         Value::Object(m) if m.len() == 2 && m.contains_key("money") => match Money::read(recv) {
             Ok(_) => On::Money,
@@ -557,6 +634,10 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
     if m.on == On::Money {
         let it = Money::read(recv)?;
         let other = || Money::read(&args[0]);
+        let at = |currency: &str| match &args[0] {
+            Value::Number(_) => it.at(&Num::read(&args[0])?, currency),
+            _ => it.converted(&text_arg(0)?, currency),
+        };
         return Ok(match name {
             "minor" => Value::from(it.minor),
             "currency" => Value::from(it.currency),
@@ -571,10 +652,63 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
                 let less = it.order(&o)? == std::cmp::Ordering::Less;
                 if less == (name == "min") { it } else { o }.value()
             }
-            "times" => it.converted(&text_arg(0)?, &it.currency)?.value(),
-            "converted" => it.converted(&text_arg(0)?, &text_arg(1)?)?.value(),
+            "times" => at(&it.currency)?.value(),
+            "converted" => at(&text_arg(1)?)?.value(),
             "shares" => Value::Array(it.shares(int_arg(0)?)?.iter().map(Money::value).collect()),
             _ => return Err(format!("an amount of money has no `.{name}`")),
+        });
+    }
+    if m.on == On::Number {
+        let it = Num::read(recv)?;
+        let other = |i: usize| Num::read(&args[i]);
+        let half = |n: Num| n.rounded(0).and_then(|n| n.whole());
+        let whole =
+            |n: i128| i64::try_from(n).map_err(|_| format!("`.{name}`: the number is too large"));
+        return Ok(match name {
+            "rounded" => it.rounded(int_arg(0)?)?.value(),
+            "round" => Value::from(half(it)?),
+            "floor" => Value::from(whole(it.floor())?),
+            "ceil" => Value::from(whole(-it.negated().floor())?),
+            "fixed" => Value::from(it.fixed(int_arg(0)?, false)?),
+            "grouped" => Value::from(it.fixed(int_arg(0)?, true)?),
+            "percent" => {
+                let hundred = Num::read(&Value::from(100))?;
+                Value::from(format!(
+                    "{}%",
+                    it.times(&hundred)?.fixed(int_arg(0)?, false)?
+                ))
+            }
+            "abs" if it.sign() < 0 => it.negated().value(),
+            "abs" => it.value(),
+            "is_zero" => Value::Bool(it.sign() == 0),
+            "is_positive" => Value::Bool(it.sign() > 0),
+            "is_negative" => Value::Bool(it.sign() < 0),
+            "min" | "max" => {
+                let o = other(0)?;
+                if it.order(&o).is_lt() == (name == "min") {
+                    it
+                } else {
+                    o
+                }
+                .value()
+            }
+            "clamp" => {
+                let (lo, hi) = (other(0)?, other(1)?);
+                if lo.order(&hi).is_gt() {
+                    return Err(format!("`.clamp({lo}, {hi})`: the least is above the most"));
+                }
+                if it.order(&lo).is_lt() {
+                    lo
+                } else if it.order(&hi).is_gt() {
+                    hi
+                } else {
+                    it
+                }
+                .value()
+            }
+            "pow" => it.power(int_arg(0)?)?.value(),
+            "sqrt" => some(it.root().map(|n| n.value())),
+            _ => return Err(format!("a number has no `.{name}`")),
         });
     }
     if let Value::String(s) = recv {
@@ -645,6 +779,7 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
                 Value::Bool(!letters.is_empty() && letters.iter().all(|c| !c.is_uppercase()))
             }
             "to_int" => some(t.trim().parse::<i64>().ok().map(Value::from)),
+            "to_number" => some(Num::parse(t).map(|n| n.value())),
             "to_cents" => some(math::scaled(t, 2).map(Value::from)),
             "to_scaled" => some(math::scaled(t, int_arg(0)?).map(Value::from)),
             "to_date" => some(math::date_in(t).map(Value::String)),
@@ -830,6 +965,7 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
     if let Some(n) = recv.as_i64() {
         let big = || format!("`.{name}`: the number is too large");
         return Ok(match name {
+            "to_number" => recv.clone(),
             "abs" => Value::from(n.checked_abs().ok_or_else(big)?),
             "signum" => Value::from(n.signum()),
             "is_zero" => Value::Bool(n == 0),
@@ -928,6 +1064,10 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
                 }
                 Value::Array(out)
             }
+            "average" if items.iter().any(Value::is_f64) => {
+                let ns = items.iter().map(Num::read).collect::<Result<Vec<_>, _>>()?;
+                some(crate::number::average(&ns)?.map(|n| n.value()))
+            }
             "average" => {
                 let ns: Vec<i64> = items.iter().filter_map(Value::as_i64).collect();
                 if ns.is_empty() {
@@ -966,6 +1106,11 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
                     }
                     .cloned(),
                 )
+            }
+            "min" | "max" if items.iter().any(Value::is_f64) => {
+                let mut ns = items.iter().map(Num::read).collect::<Result<Vec<_>, _>>()?;
+                ns.sort_by(|a, b| a.order(b));
+                some(if name == "min" { ns.first() } else { ns.last() }.map(Num::value))
             }
             "min" | "max" => {
                 let ns: Vec<i64> = items.iter().filter_map(Value::as_i64).collect();

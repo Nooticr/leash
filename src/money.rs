@@ -145,7 +145,7 @@ impl Money {
             return Ok(());
         }
         Err(format!(
-            "{self} and {other} are in two currencies: they cannot be {doing}. Convert one first, `.converted(\"0.92\", \"{}\")`, at a rate the program gives",
+            "{self} and {other} are in two currencies: they cannot be {doing}. Convert one first, `.converted(0.92, \"{}\")`, at a rate the program gives",
             self.currency
         ))
     }
@@ -172,13 +172,23 @@ impl Money {
     /// The amount at a rate written in decimals, in another currency: to the
     /// nearest of its smallest unit, a half away from zero.
     pub fn converted(&self, rate: &str, currency: &str) -> Result<Money, String> {
-        let to = decimals(currency).ok_or_else(|| unknown(currency))?;
         let (n, scale) = ratio(rate)?;
+        self.at_rate(n.into(), scale, rate, currency)
+    }
+
+    /// The amount at a rate that is a number.
+    pub fn at(&self, rate: &crate::number::Num, currency: &str) -> Result<Money, String> {
+        let (n, scale) = rate.parts();
+        self.at_rate(n, scale, &rate.to_string(), currency)
+    }
+
+    fn at_rate(&self, n: i128, scale: u32, rate: &str, currency: &str) -> Result<Money, String> {
+        let to = decimals(currency).ok_or_else(|| unknown(currency))?;
         let big = || format!("{self} at {rate} is too large an amount");
         let ten = |p: u32| 10i128.checked_pow(p);
         // minor / 10^from * n / 10^scale * 10^to, in one division.
         let top = i128::from(self.minor)
-            .checked_mul(i128::from(n))
+            .checked_mul(n)
             .and_then(|x| x.checked_mul(ten(to)?))
             .ok_or_else(big)?;
         let under = ten(self.places() + scale).ok_or_else(big)?;

@@ -175,8 +175,10 @@ not checked until these are fixed: where each agent's failure goes, where text f
 
 The compiler names the file, the line and the column, shows the line with
 the mistake marked, and says what is wrong in plain words, with the closest
-name it knows. It says every error it finds, not only the first; the line
-before the count names the checks that wait for these to be fixed. Every
+name it knows. It says every error it finds, in every file, not only the first;
+the line before the count names the checks that wait for these to be fixed. A
+line that cannot be read at all, a `;` or a bracket left open, holds up every
+other check, so those are said first and by themselves. Every
 refusal in Leash has that shape. Put the name back before going on.
 
 ## Looking at the plan

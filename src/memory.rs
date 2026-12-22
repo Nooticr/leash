@@ -235,7 +235,7 @@ pub fn blank(ty: &Type, f: &File, depth: usize) -> Option<Value> {
     }
     match ty {
         Type::Text => Some(json!("")),
-        Type::Int => Some(json!(0)),
+        Type::Int | Type::Number => Some(json!(0)),
         Type::Bool => Some(json!(false)),
         Type::List(_) => Some(json!([])),
         Type::Map(_) => Some(json!({})),
@@ -411,9 +411,13 @@ pub fn asks(f: &File) -> Vec<&crate::ast::AskStep> {
 
 fn blank_why(ty: &Type, f: &File, depth: usize) -> Option<String> {
     match ty {
-        Type::Text | Type::Int | Type::Bool | Type::List(_) | Type::Map(_) | Type::Optional(_) => {
-            None
-        }
+        Type::Text
+        | Type::Int
+        | Type::Number
+        | Type::Bool
+        | Type::List(_)
+        | Type::Map(_)
+        | Type::Optional(_) => None,
         Type::Named(n) => match f.type_decl(n) {
             Some(d) if !d.choices.is_empty() => Some(format!(
                 "`{n}` is one of a few texts, which has no value before one is written: make it `{n}?`"

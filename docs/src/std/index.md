@@ -22,7 +22,8 @@ checked by `leash check` and played by `leash test`.
 | Page | What it covers |
 |---|---|
 | [Text](text.md) | texts: size, case, searching, cutting, reading numbers, amounts and dates out of them, languages, IBANs, large texts; `Url`, `Audio`, `Image` and the other file types share its methods |
-| [Int](numbers.md) | whole numbers, why there is no `Float`, and how money is computed without one |
+| [Int](numbers.md) | whole numbers, why there is no `Float`, and how amounts are computed without one |
+| [Number](number.md) | numbers that need not be whole, a score or a rate, worked out in decimal |
 | [Money](money.md) | amounts with their currency, `18.50 EUR`: adding, converting, sharing them out, and limits on what is spent |
 | [Bool](bool.md) | `true` and `false`, `!`, `&&`, `\|\|` |
 | [List](list.md) | lists and every method on them: `map`, `filter`, `sort_by`, `group_by` and the rest |

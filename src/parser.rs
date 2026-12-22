@@ -4,7 +4,10 @@ use serde_json::Value;
 
 pub(crate) mod habits;
 mod kept;
+mod recover;
 mod sandbox;
+
+pub use recover::parse_whole;
 
 pub type PResult<T> = Result<T, String>;
 
@@ -43,6 +46,8 @@ pub struct Parser<'s> {
     applied: Applied,
     /// The program declares a type named `Money`: the name is that type's.
     own_money: bool,
+    /// The same of `Number`.
+    own_number: bool,
     /// Steps a step stood for more than one of (`let (a, b) = ...`): those
     /// after the first, for whoever gathers the steps.
     queued: Vec<Step>,
@@ -59,6 +64,9 @@ pub struct Parser<'s> {
     str_at: usize,
     /// The source is a value written inside a text, between its braces.
     in_text: bool,
+    /// The tokens of the whole file, when some were taken out to read on
+    /// after an error: what they declare is still declared.
+    whole: Option<std::rc::Rc<Vec<Token>>>,
 }
 
 /// The name `lead?.company` gives the lead while it reads its field: one
@@ -853,6 +861,11 @@ impl<'s> Parser<'s> {
                 matches!((&w[0].tok, &w[1].tok), (Tok::Ident(k), Tok::Ident(n))
                     if matches!(k.as_str(), "type" | "enum") && n == "Money")
             });
+        let own_number = resolve.is_some_and(|r| r("Number", 0).is_some())
+            || toks.windows(2).any(|w| {
+                matches!((&w[0].tok, &w[1].tok), (Tok::Ident(k), Tok::Ident(n))
+                    if matches!(k.as_str(), "type" | "enum") && n == "Number")
+            });
         Parser {
             src,
             toks,
@@ -871,13 +884,19 @@ impl<'s> Parser<'s> {
             self_ty: None,
             applied: Default::default(),
             own_money,
+            own_number,
             queued: vec![],
             out_types: vec![],
             returned: 0,
             value_end: 0,
             str_at: 0,
             in_text: false,
+            whole: None,
         }
+    }
+    /// The tokens of the file, all of them.
+    fn all_tokens(&self) -> &[Token] {
+        self.whole.as_ref().map_or(&self.toks, |w| w)
     }
     fn peek(&self) -> &Tok {
         &self.toks[self.pos].tok
@@ -2598,6 +2617,16 @@ impl<'s> Parser<'s> {
                 // `does: speech_to_text`: what a model that is not of the
                 // hub does.
                 "does" => {
+                    if let Tok::Str(_) = self.peek() {
+                        return self.stop(&format!(
+                            "`does` is the kind of model, a word without quotes ({}): what the agent is for is said in its `system: \"...\"`",
+                            crate::catalogue::KINDS
+                                .iter()
+                                .map(|k| format!("`{}`", k.word()))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ));
+                    }
                     let word = self.ident()?;
                     let Some(kind) = crate::catalogue::Kind::of(&word) else {
                         return Err(format!(
@@ -4893,6 +4922,13 @@ impl<'s> Parser<'s> {
             let f = self.ident()?;
             self.expect_sym(":")?;
             fields.push((f.clone(), self.ty()?));
+            if self.is_sym("=") {
+                let ty = crate::expr::type_name(&fields[fields.len() - 1].1);
+                return self.stop(&format!(
+                    "a field has no value until one is given: `{f}: {}?` may be left out, and `??` says what stands in for it where it is read, `x.{f} ?? ...`",
+                    ty.trim_end_matches('?')
+                ));
+            }
             let (marked, labels) = self.eat_marks()?;
             if marked {
                 untrusted.push(f.clone());
@@ -5271,7 +5307,7 @@ impl<'s> Parser<'s> {
         };
         // The type the methods are looked up under.
         let of = match &target {
-            Type::Text | Type::Int | Type::Bool | Type::Url | Type::Money | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File => {
+            Type::Text | Type::Int | Type::Number | Type::Bool | Type::Url | Type::Money | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File => {
                 crate::expr::type_name(&target)
             }
             Type::Named(n) => match self.applied.get(n) {
@@ -6075,6 +6111,8 @@ impl<'s> Parser<'s> {
         Ok(match name.as_str() {
             "Text" => Type::Text,
             "Int" => Type::Int,
+            // A type the program declares by that name is its own.
+            "Number" if !self.own_number => Type::Number,
             "Bool" => Type::Bool,
             "Url" => Type::Url,
             // A type the program declares by that name is its own.
@@ -8245,6 +8283,9 @@ impl<'s> Parser<'s> {
             None
         };
         self.expect_sym("=")?;
+        if self.is_kw("parallel") && matches!(self.peek_n(1), Tok::Ident(w) if w == "for") {
+            return self.stop(habits::PARALLEL);
+        }
         if let Some(made) = self.let_made(&name, &ty, start, n, line)? {
             return Ok(*made);
         }
@@ -9149,7 +9190,9 @@ impl<'s> Parser<'s> {
             self.expect_kw("to")?;
             self.int()?
         };
-        self.expect_kw("until")?;
+        if !self.eat_kw("until") {
+            return self.no_end();
+        }
         let (until, src) = self.expr_src()?;
         let steps = self.block(n)?;
         // The whole of it: once a round has been played, its body is history.
@@ -9297,7 +9340,7 @@ impl<'s> Parser<'s> {
     /// Whether `name` is declared a queue anywhere in the file being read.
     fn is_queue(&self, name: &str) -> bool {
         ELSEWHERE.with(|e| e.borrow().0.contains(name))
-            || self.toks.windows(3).any(|w| {
+            || self.all_tokens().windows(3).any(|w| {
                 matches!(&w[0].tok, Tok::Ident(k) if k == "queue")
                     && matches!(&w[1].tok, Tok::Ident(q) if q == name)
                     && w[2].tok == Tok::Sym(":")
@@ -9318,13 +9361,13 @@ impl<'s> Parser<'s> {
     /// one it takes from another (`use ids { uuid }`).
     fn has_fn(&self, name: &str) -> bool {
         let is = |t: &Tok, w: &str| matches!(t, Tok::Ident(k) if k == w);
-        self.toks
-            .windows(2)
+        let toks = self.all_tokens();
+        toks.windows(2)
             .any(|w| is(&w[0].tok, "fn") && is(&w[1].tok, name))
-            || self.toks.iter().enumerate().any(|(i, t)| {
+            || toks.iter().enumerate().any(|(i, t)| {
                 is(&t.tok, "use")
-                    && matches!(self.toks.get(i + 2), Some(b) if b.tok == Tok::Sym("{"))
-                    && self.toks[i + 2..]
+                    && matches!(toks.get(i + 2), Some(b) if b.tok == Tok::Sym("{"))
+                    && toks[i + 2..]
                         .iter()
                         .take_while(|t| t.tok != Tok::Sym("}"))
                         .any(|t| is(&t.tok, name))
@@ -9334,7 +9377,7 @@ impl<'s> Parser<'s> {
     /// Whether `name` is declared a rule anywhere in the file being read.
     fn is_rule(&self, name: &str) -> bool {
         ELSEWHERE.with(|e| e.borrow().1.contains(name))
-            || self.toks.windows(3).any(|w| {
+            || self.all_tokens().windows(3).any(|w| {
                 matches!(&w[0].tok, Tok::Ident(k) if k == "rule")
                     && matches!(&w[1].tok, Tok::Ident(q) if q == name)
                     && w[2].tok == Tok::Sym("(")
@@ -9689,6 +9732,9 @@ impl<'s> Parser<'s> {
                 said
             }
             None => {
+                if self.is_sym("{") || self.is_sym(":") {
+                    return self.stop("a task says what it hands in, and its type: `task draft -> reply: Text { goal: \"...\" }`");
+                }
                 self.expect_sym("->")?;
                 let out_name = self.ident()?;
                 self.expect_sym(":")?;
@@ -9865,6 +9911,9 @@ impl<'s> Parser<'s> {
                 self.fail_into(&mut held, &who, line)?;
                 t.on_fail = held;
             } else {
+                if let Some(meant) = self.a_setting_meant() {
+                    return self.stop(&meant);
+                }
                 let hint = match self.peek() {
                     Tok::Ident(k) => crate::check::near(
                         k,
@@ -10233,6 +10282,22 @@ impl<'s> Parser<'s> {
         }
     }
 
+    /// `0.87`: a number that is not whole. Written `3.0` it is one too: it
+    /// is divided as they are.
+    fn decimal(&mut self, d: &str) -> PResult<Expr> {
+        let digits = d.trim_start_matches(['0', '.']).replace('.', "");
+        let read =
+            crate::number::Num::parse(d).filter(|_| digits.trim_end_matches('0').len() <= 15);
+        let Some(n) = read else {
+            return self.stop(&format!(
+                "`{d}`: a Number keeps 15 digits, and is under 1,000,000,000,000,000"
+            ));
+        };
+        self.bump();
+        let held = n.to_string().parse::<f64>().unwrap_or(0.0);
+        Ok(Expr::Lit(Value::from(held)))
+    }
+
     fn unary(&mut self) -> PResult<Expr> {
         if self.eat_sym("!") {
             return Ok(Expr::Not(Box::new(self.unary()?)));
@@ -10247,6 +10312,10 @@ impl<'s> Parser<'s> {
             if let Tok::Int(n) = self.peek().clone() {
                 self.bump();
                 let e = Expr::Neg(Box::new(Expr::Lit(Value::from(n))));
+                return self.postfix_on(e);
+            }
+            if let Tok::Dec(d) = self.peek().clone() {
+                let e = Expr::Neg(Box::new(self.decimal(&d)?));
                 return self.postfix_on(e);
             }
             return Ok(Expr::Neg(Box::new(self.unary()?)));
@@ -10402,195 +10471,192 @@ impl<'s> Parser<'s> {
         Ok(e)
     }
 
+    /// One value and what is written in it. The parts are functions of their
+    /// own: values are read inside one another, and each level takes the room
+    /// of what it reads alone.
     fn primary(&mut self) -> PResult<Expr> {
         let line = self.line();
         self.a_value_can_begin()?;
+        if self.money_ahead() {
+            return Ok(Expr::Lit(self.money()?.value()));
+        }
         match self.peek().clone() {
-            Tok::Int(_) | Tok::Dec(_) if self.money_ahead() => {
-                Ok(Expr::Lit(self.money()?.value()))
-            }
             Tok::Int(n) => {
                 self.bump();
                 Ok(Expr::Lit(Value::from(n)))
             }
+            Tok::Dec(d) => self.decimal(&d),
             Tok::Str(s) => {
                 self.bump();
                 Ok(Expr::Str(self.parts(&s, line)?))
             }
-            Tok::Sym("(") => {
-                self.bump();
-                let e = self.expr()?;
-                // `(lead, 3)`: with a comma, a few values side by side.
-                if self.is_sym(",") {
-                    let mut items = vec![e];
-                    while self.eat_sym(",") {
-                        if self.is_sym(")") {
-                            break;
-                        }
-                        items.push(self.expr()?);
-                    }
-                    self.expect_sym(")")?;
-                    if items.len() < 2 {
-                        return Err(format!(
-                            "line {line}: a tuple holds two values or more: `(lead, 3)`"
-                        ));
-                    }
-                    return Ok(Expr::Tuple(items));
-                }
-                self.expect_sym(")")?;
-                Ok(e)
-            }
+            Tok::Sym("(") => self.in_brackets(line),
             // `{ week: 120 }`: a value with no declared type.
-            Tok::Sym("{") => {
-                self.bump();
-                let mut items = vec![];
-                while !self.is_sym("}") {
-                    // `{ ...doc, file: f }`: every field of a value, then more.
-                    if self.eat_sym("...") {
-                        items.push(StructItem::Spread(self.expr()?));
-                        self.eat_sym(",");
-                        continue;
-                    }
-                    let f = self.field_name()?;
-                    // `{ rule, detail }`: a field and the name it is read from.
-                    let v = if self.eat_sym(":") {
-                        self.expr()?
-                    } else {
-                        Expr::Var(f.clone())
-                    };
-                    items.push(StructItem::Field(f, v));
-                    self.eat_sym(",");
-                }
-                self.expect_sym("}")?;
-                Ok(Expr::Struct(String::new(), items))
-            }
-            Tok::Dec(d) => self.stop(&format!(
-                "`{d}`: decimal numbers are not part of the language: use whole numbers, or, for an amount of money, write its currency: `{d} EUR`"
-            )),
-            Tok::Sym("[") => {
-                self.bump();
-                let mut items = vec![];
-                while !self.is_sym("]") {
-                    items.push(self.expr()?);
-                    self.eat_sym(",");
-                }
-                self.expect_sym("]")?;
-                Ok(Expr::List(items))
-            }
+            Tok::Sym("{") => Ok(Expr::Struct(String::new(), self.fields_written()?)),
+            Tok::Sym("[") => self.list_written(),
             Tok::Ident(name) => {
                 self.bump();
-                match name.as_str() {
-                    "true" => return Ok(Expr::Lit(Value::Bool(true))),
-                    "false" => return Ok(Expr::Lit(Value::Bool(false))),
-                    "if" if self.value_follows() => return self.if_expr(),
-                    "match" if self.value_follows() => return self.match_expr(),
-                    "check" if matches!(self.peek(), Tok::Ident(_)) => {
-                        let tool = self.ident()?;
-                        return Ok(Expr::Check(tool, self.named_args()?));
-                    }
-                    "business_hours" if self.opens_call() => return self.business_hours(line),
-                    _ => {}
-                }
-                // `name(a, b)`: a rule of the file, asked about these values.
-                if self.opens_call() {
-                    let (args, names) = self.given(&name)?;
-                    // Given a value by name, it is an agent handed to a
-                    // workflow: `review(text, checker: senior(effort: "high"))`.
-                    if !names.is_empty() {
-                        return Ok(Expr::Agent(AgentRef {
-                            name,
-                            args,
-                            names,
-                            handed: false,
-                            path: vec![],
-                            line,
-                        }));
-                    }
-                    return Ok(Expr::Rule(name, args));
-                }
-                // A capitalised name followed by `{` builds a value of that type.
-                // (By the last of its path: in a module `Lead` is
-                // `model::Lead`.)
-                let upper = name
-                    .rsplit("::")
-                    .next()
-                    .and_then(|n| n.chars().next())
-                    .is_some_and(|c| c.is_uppercase());
-                // `OrderLine.from_csv(text)`, `Rates.from_json(text)`: values of
-                // a type read out of a file's text, field by field.
-                if upper
-                    && self.is_sym(".")
-                    && matches!(self.peek_n(1), Tok::Ident(m) if m == "from_csv" || m == "from_json")
-                    && matches!(self.peek_n(2), Tok::Sym("("))
-                {
-                    self.bump();
-                    let Tok::Ident(how) = self.bump() else {
-                        unreachable!()
-                    };
-                    self.expect_sym("(")?;
-                    let text = self.expr()?;
-                    self.expect_sym(")")?;
-                    return Ok(Expr::Rule(how, vec![Expr::Lit(Value::String(name)), text]));
-                }
-                // `Map { "nord": 3, "{name}": 4 }`: values under texts,
-                // in the order they are written. Read as the list of its
-                // pairs made a map: `[("nord", 3), (name, 4)].to_map`.
-                if name == "Map" && self.is_sym("{") {
-                    self.bump();
-                    let mut pairs = vec![];
-                    while !self.is_sym("}") {
-                        let at = self.line();
-                        let key = match self.peek().clone() {
-                            Tok::Str(s) => {
-                                self.bump();
-                                Expr::Str(self.parts(&s, at)?)
-                            }
-                            _ => {
-                                return Err(format!(
-                                    "line {at}: a key of a map is a text in quotes: `Map {{ \"nord\": 3 }}`, or `Map {{ \"{{name}}\": 3 }}` for the value of a name"
-                                ))
-                            }
-                        };
-                        if !self.eat_sym(":") {
-                            return Err(format!(
-                                "line {at}: a key of a map is followed by `:` and its value: `Map {{ \"nord\": 3 }}`"
-                            ));
-                        }
-                        let value = self.expr()?;
-                        pairs.push(Expr::Tuple(vec![key, value]));
-                        self.eat_sym(",");
-                    }
-                    self.expect_sym("}")?;
-                    return Ok(Expr::Call(
-                        Box::new(Expr::List(pairs)),
-                        "to_map".into(),
-                        vec![],
-                    ));
-                }
-                if upper && self.is_sym("{") {
-                    self.bump();
-                    let mut items = vec![];
-                    while !self.is_sym("}") {
-                        if self.eat_sym("...") {
-                            items.push(StructItem::Spread(self.expr()?));
-                        } else {
-                            let f = self.field_name()?;
-                            let v = if self.eat_sym(":") {
-                                self.expr()?
-                            } else {
-                                Expr::Var(f.clone())
-                            };
-                            items.push(StructItem::Field(f, v));
-                        }
-                        self.eat_sym(",");
-                    }
-                    self.expect_sym("}")?;
-                    return Ok(Expr::Struct(name, items));
-                }
-                Ok(Expr::Var(name))
+                self.a_name(name, line)
             }
             _ => self.no_value(),
         }
+    }
+
+    /// `(a + b)`, and with a comma, a few values side by side: `(lead, 3)`.
+    fn in_brackets(&mut self, line: usize) -> PResult<Expr> {
+        self.bump();
+        let e = self.expr()?;
+        if !self.is_sym(",") {
+            self.expect_sym(")")?;
+            return Ok(e);
+        }
+        let mut items = vec![e];
+        while self.eat_sym(",") {
+            if self.is_sym(")") {
+                break;
+            }
+            items.push(self.expr()?);
+        }
+        self.expect_sym(")")?;
+        if items.len() < 2 {
+            return Err(format!(
+                "line {line}: a tuple holds two values or more: `(lead, 3)`"
+            ));
+        }
+        Ok(Expr::Tuple(items))
+    }
+
+    fn list_written(&mut self) -> PResult<Expr> {
+        self.bump();
+        let mut items = vec![];
+        while !self.is_sym("]") {
+            items.push(self.expr()?);
+            self.eat_sym(",");
+        }
+        self.expect_sym("]")?;
+        Ok(Expr::List(items))
+    }
+
+    /// `{ ...doc, file: f, rule }`: every field of a value, then more. A field
+    /// alone is also the name it is read from.
+    fn fields_written(&mut self) -> PResult<Vec<StructItem>> {
+        self.bump();
+        let mut items = vec![];
+        while !self.is_sym("}") {
+            if self.eat_sym("...") {
+                items.push(StructItem::Spread(self.expr()?));
+            } else {
+                let f = self.field_name()?;
+                let v = if self.eat_sym(":") {
+                    self.expr()?
+                } else {
+                    Expr::Var(f.clone())
+                };
+                items.push(StructItem::Field(f, v));
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        Ok(items)
+    }
+
+    /// What a name begins: a value of that name, a call, a value of a type.
+    fn a_name(&mut self, name: String, line: usize) -> PResult<Expr> {
+        match name.as_str() {
+            "true" => return Ok(Expr::Lit(Value::Bool(true))),
+            "false" => return Ok(Expr::Lit(Value::Bool(false))),
+            "if" if self.value_follows() => return self.if_expr(),
+            "match" if self.value_follows() => return self.match_expr(),
+            "check" if matches!(self.peek(), Tok::Ident(_)) => {
+                let tool = self.ident()?;
+                return Ok(Expr::Check(tool, self.named_args()?));
+            }
+            "business_hours" if self.opens_call() => return self.business_hours(line),
+            _ => {}
+        }
+        // `name(a, b)`: a rule of the file, asked about these values.
+        if self.opens_call() {
+            let (args, names) = self.given(&name)?;
+            // Given a value by name, it is an agent handed to a
+            // workflow: `review(text, checker: senior(effort: "high"))`.
+            if !names.is_empty() {
+                return Ok(Expr::Agent(AgentRef {
+                    name,
+                    args,
+                    names,
+                    handed: false,
+                    path: vec![],
+                    line,
+                }));
+            }
+            return Ok(Expr::Rule(name, args));
+        }
+        // A capitalised name followed by `{` builds a value of that type.
+        // (By the last of its path: in a module `Lead` is `model::Lead`.)
+        let upper = name
+            .rsplit("::")
+            .next()
+            .and_then(|n| n.chars().next())
+            .is_some_and(|c| c.is_uppercase());
+        // `OrderLine.from_csv(text)`, `Rates.from_json(text)`: values of
+        // a type read out of a file's text, field by field.
+        if upper
+            && self.is_sym(".")
+            && matches!(self.peek_n(1), Tok::Ident(m) if m == "from_csv" || m == "from_json")
+            && matches!(self.peek_n(2), Tok::Sym("("))
+        {
+            self.bump();
+            let Tok::Ident(how) = self.bump() else {
+                unreachable!()
+            };
+            self.expect_sym("(")?;
+            let text = self.expr()?;
+            self.expect_sym(")")?;
+            return Ok(Expr::Rule(how, vec![Expr::Lit(Value::String(name)), text]));
+        }
+        if name == "Map" && self.is_sym("{") {
+            return self.map_written();
+        }
+        if upper && self.is_sym("{") {
+            return Ok(Expr::Struct(name, self.fields_written()?));
+        }
+        Ok(Expr::Var(name))
+    }
+
+    /// `Map { "nord": 3, "{name}": 4 }`: values under texts, in the order they
+    /// are written. Read as the list of its pairs made a map:
+    /// `[("nord", 3), (name, 4)].to_map`.
+    fn map_written(&mut self) -> PResult<Expr> {
+        self.bump();
+        let mut pairs = vec![];
+        while !self.is_sym("}") {
+            let at = self.line();
+            let key = match self.peek().clone() {
+                Tok::Str(s) => {
+                    self.bump();
+                    Expr::Str(self.parts(&s, at)?)
+                }
+                _ => {
+                    return Err(format!(
+                        "line {at}: a key of a map is a text in quotes: `Map {{ \"nord\": 3 }}`, or `Map {{ \"{{name}}\": 3 }}` for the value of a name"
+                    ))
+                }
+            };
+            if !self.eat_sym(":") {
+                return Err(format!(
+                    "line {at}: a key of a map is followed by `:` and its value: `Map {{ \"nord\": 3 }}`"
+                ));
+            }
+            let value = self.expr()?;
+            pairs.push(Expr::Tuple(vec![key, value]));
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        Ok(Expr::Call(
+            Box::new(Expr::List(pairs)),
+            "to_map".into(),
+            vec![],
+        ))
     }
 
     /// Splits `"Bonjour {lead.name}"` into text and expressions.

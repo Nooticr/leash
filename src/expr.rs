@@ -5,6 +5,7 @@
 use crate::ast::*;
 use crate::host::Host;
 use crate::money::Money;
+use crate::number::Num;
 use crate::shared::{Fields, Kept, Val};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
@@ -79,6 +80,8 @@ pub fn text(v: &Value) -> String {
             Ok(amount) => amount.to_string(),
             Err(_) => v.to_string(),
         },
+        // Without the `.0` or the exponent JSON writes.
+        Value::Number(n) => crate::number::shown(n),
         other => other.to_string(),
     }
 }
@@ -233,6 +236,9 @@ fn field_of(v: &Value, name: &str) -> Result<Value, String> {
             let mut out = a.clone();
             if out.iter().all(|x| x.is_i64()) {
                 out.sort_by_key(|x| x.as_i64().unwrap_or(0));
+            } else if let Some(mut ns) = crate::number::all(&out) {
+                ns.sort_by(|x, y| x.order(y));
+                out = ns.iter().map(Num::value).collect();
             } else if let Some(amounts) = amounts(&out) {
                 out = crate::money::sorted(amounts)?;
             } else if out.iter().all(|x| x.is_string()) {
@@ -243,6 +249,12 @@ fn field_of(v: &Value, name: &str) -> Result<Value, String> {
         // The sum of an empty list is 0; one too large to hold stops the
         // run, as `+` does.
         ("sum", Value::Array(a)) if amounts(a).is_some() => crate::money::sum(a)?,
+        ("sum", Value::Array(a)) if a.iter().any(|x| x.is_f64()) => {
+            let ns = a.iter().map(Num::read).collect::<Result<Vec<_>, _>>()?;
+            crate::number::sum(&ns)
+                .map_err(|e| format!("`.sum`: {e}"))?
+                .value()
+        }
         ("sum", Value::Array(a)) => {
             let mut total = 0i64;
             for x in a {
@@ -286,6 +298,15 @@ pub(crate) fn by_key(method: &str, keyed: Vec<(Val, Val)>) -> Result<Val, String
                 .collect::<Result<_, _>>()?;
             Ok(Val::from(crate::money::sum(&keys)?))
         }
+        "sum_by" if keyed.iter().any(|(k, _)| fraction(k)) => {
+            let ns = keyed
+                .iter()
+                .map(|(k, _)| num(k))
+                .collect::<Result<Vec<_>, _>>()?;
+            crate::number::sum(&ns)
+                .map(|n| Val::from(n.value()))
+                .map_err(|e| format!("`.sum_by`: {e}"))
+        }
         "sum_by" => {
             let mut total = 0i64;
             for (k, _) in &keyed {
@@ -301,9 +322,10 @@ pub(crate) fn by_key(method: &str, keyed: Vec<(Val, Val)>) -> Result<Val, String
         _ => {
             let order = |a: &Val, b: &Val| -> Result<Ordering, String> {
                 match (a, b) {
-                    (Val::Num(_), Val::Num(_)) => {
-                        Ok(a.as_i64().unwrap_or(0).cmp(&b.as_i64().unwrap_or(0)))
-                    }
+                    (Val::Num(_), Val::Num(_)) => match (a.as_i64(), b.as_i64()) {
+                        (Some(x), Some(y)) => Ok(x.cmp(&y)),
+                        _ => Ok(num(a)?.order(&num(b)?)),
+                    },
                     (Val::Text(x), Val::Text(y)) => Ok(x.cmp(y)),
                     _ if money(a).is_some() && money(b).is_some() => {
                         let (x, y) = (money(a).unwrap(), money(b).unwrap());
@@ -357,8 +379,17 @@ pub(crate) fn boolean(v: Val, what: &str) -> Result<bool, String> {
     }
 }
 
-fn number(v: &Val) -> Result<f64, String> {
-    v.as_f64().ok_or_else(|| format!("{v} is not a number"))
+/// The number a value is, whole or not.
+fn num(v: &Val) -> Result<Num, String> {
+    match v {
+        Val::Num(n) => Num::of(n).ok_or_else(|| format!("{n} is too large a Number")),
+        other => Err(format!("{other} is not a number")),
+    }
+}
+
+/// Whether a value is held as a number that is not whole.
+fn fraction(v: &Val) -> bool {
+    matches!(v, Val::Num(n) if n.is_f64())
 }
 
 /// `30s`, `10m`, `48h`, `2d` in milliseconds.
@@ -748,6 +779,10 @@ pub(crate) fn binary(
             }
             _ => counted(op, &a, &b)?,
         },
+        // One of them a `Number`, as the types say (`DIVIDED`) or as it is
+        // held: `7.0 / 2` is 3.5.
+        "/." | "%." => divided(op, &a, &b)?,
+        "/" | "%" if fraction(&a) || fraction(&b) => divided(op, &a, &b)?,
         // Whole numbers: `7 / 2` is 3, and `7 % 2` is what is left, 1.
         "/" | "%" => {
             let (Some(x), Some(y)) = (a.as_i64(), b.as_i64()) else {
@@ -767,15 +802,18 @@ pub(crate) fn binary(
         }
         "-" | "*" => counted(op, &a, &b)?,
         _ => {
-            let (x, y) = (
-                number(&a).map_err(|m| format!("cannot compare: {m}"))?,
-                number(&b).map_err(|m| format!("cannot compare: {m}"))?,
-            );
+            let order = match (a.as_i64(), b.as_i64()) {
+                (Some(x), Some(y)) => x.cmp(&y),
+                _ => {
+                    let read = |v: &Val| num(v).map_err(|m| format!("cannot compare: {m}"));
+                    read(&a)?.order(&read(&b)?)
+                }
+            };
             Val::Bool(match op {
-                ">=" => x >= y,
-                "<=" => x <= y,
-                ">" => x > y,
-                _ => x < y,
+                ">=" => order.is_ge(),
+                "<=" => order.is_le(),
+                ">" => order.is_gt(),
+                _ => order.is_lt(),
             })
         }
     })
@@ -792,12 +830,36 @@ fn counted(op: &str, a: &Val, b: &Val) -> Result<Val, String> {
         .map(Val::from)
         .ok_or_else(|| format!("{x} {op} {y} is too large a number"));
     }
-    let (x, y) = (number(a)?, number(b)?);
-    Ok(Val::from(match op {
-        "+" => x + y,
-        "-" => x - y,
-        _ => x * y,
-    }))
+    let (x, y) = (num(a)?, num(b)?);
+    match op {
+        "+" => x.plus(&y),
+        "-" => x.minus(&y),
+        _ => x.times(&y),
+    }
+    .map(|n| Val::from(n.value()))
+    .map_err(|e| format!("{x} {op} {y}: {e}"))
+}
+
+/// `a / b` and `a % b` where one of them is a `Number`: worked out in
+/// decimal, never cut to a whole number.
+fn divided(op: &str, a: &Val, b: &Val) -> Result<Val, String> {
+    let (x, y) = (num(a)?, num(b)?);
+    let made = if op.starts_with('/') {
+        x.over(&y)
+    } else {
+        x.left_by(&y)
+    };
+    made.map(|n| Val::from(n.value()))
+}
+
+/// A division as it is written once the types have said that one side is a
+/// `Number`: 3 is held as a whole number is, and `3 / 2` would be 1.
+pub(crate) fn as_numbers(op: &'static str) -> &'static str {
+    match op {
+        "/" => "/.",
+        "%" => "%.",
+        other => other,
+    }
 }
 
 /// The amount of money a value is, if it is one.
@@ -836,6 +898,9 @@ fn of_money(op: &str, a: &Val, b: &Val) -> Option<Result<Val, String>> {
         }),
         ("*", Some(m), None) if b.as_i64().is_some() => made(m.by(b.as_i64().unwrap_or(0))),
         ("*", None, Some(m)) if a.as_i64().is_some() => made(m.by(a.as_i64().unwrap_or(0))),
+        // At a rate: to the nearest of the currency's smallest unit.
+        ("*", Some(m), None) if fraction(b) => made(num(b).and_then(|n| m.at(&n, &m.currency))),
+        ("*", None, Some(m)) if fraction(a) => made(num(a).and_then(|n| m.at(&n, &m.currency))),
         // Written into a text beside it, as anything else is.
         ("+", ..) if matches!(a, Val::Text(_)) || matches!(b, Val::Text(_)) => return None,
         _ => Err(format!(
@@ -852,8 +917,8 @@ pub(crate) fn negated(v: Val) -> Result<Val, String> {
         return Ok(Val::from(m.by(-1)?.value()));
     }
     Ok(match v.as_i64() {
-        Some(i) => Val::from(-i),
-        None => Val::from(-number(&v)?),
+        Some(i) => Val::from(i.checked_neg().ok_or("the number is too large")?),
+        None => Val::from(num(&v)?.negated().value()),
     })
 }
 
@@ -1214,6 +1279,9 @@ pub fn from_cell(_: &Type, cell: &str, ty: &Type, f: &File) -> Option<Result<Val
         Type::Optional(inner) => return from_cell(&Type::Text, c, inner, f),
         Type::Text | Type::Url => Ok(Value::String(cell.to_string())),
         Type::Money => Money::parse(c).map(|m| m.value()),
+        Type::Number => Num::parse(c)
+            .map(|n| n.value())
+            .ok_or_else(|| format!("`{c}` is not a number")),
         Type::Int => c
             .parse::<i64>()
             .map(Value::from)
@@ -1285,6 +1353,10 @@ pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
         Type::Bool | Type::Approval => v.is_boolean(),
         Type::Agent => return agent_given(v, f).map(|_| ()),
         Type::Money => return Money::read(v).map(|_| ()),
+        Type::Number if v.is_number() => {
+            return Num::read(v).and_then(|n| n.plus(&Num::ZERO)).map(|_| ())
+        }
+        Type::Number => false,
         // An address has no space and no line break in it: a "URL" followed
         // by a paragraph is a paragraph.
         Type::Url => v.as_str().is_some_and(|s| {
@@ -1663,6 +1735,8 @@ fn only_declared(v: Value, ty: &Type, f: &File) -> Value {
                 .collect(),
         ),
         (Type::Optional(inner), v) if !v.is_null() => only_declared(v, inner, f),
+        // 3.0 is held as 3, and 0.30000000000000004 as 0.3.
+        (Type::Number, v) => Num::read(&v).map(|n| n.value()).unwrap_or(v),
         (Type::Map(inner), Value::Object(m)) => Value::Object(
             m.into_iter()
                 .map(|(k, x)| (k, only_declared(x, inner, f)))
@@ -1882,6 +1956,7 @@ pub fn same(a: &Value, b: &Value, f: &File) -> bool {
                 && x.iter()
                     .all(|(k, p)| y.get(k).is_some_and(|q| same(p, q, f)))
         }
+        (Value::Number(x), Value::Number(y)) => crate::number::same(x, y),
         _ => a == b,
     }
 }
@@ -1990,6 +2065,7 @@ fn schema_named(t: &Type, f: &File, full: bool, inside: &mut Vec<String>) -> Val
         Type::Bool | Type::Approval => json!({"type": "boolean"}),
         Type::Agent => agent_schema(f, full),
         Type::Url => json!({"type": "string", "description": "An http(s) URL"}),
+        Type::Number => json!({"type": "number"}),
         Type::Money => json!({
             "type": "object",
             "description": "An amount of money with its currency",
@@ -2091,6 +2167,7 @@ pub fn type_name(t: &Type) -> String {
         Type::Int => "Int".into(),
         Type::Bool => "Bool".into(),
         Type::Url => "Url".into(),
+        Type::Number => "Number".into(),
         Type::Money => "Money".into(),
         Type::Audio => "Audio".into(),
         Type::Image => "Image".into(),

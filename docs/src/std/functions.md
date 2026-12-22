@@ -586,7 +586,8 @@ a date, `2027-04-05 - 2027-03-30` a number of days, `weekday(2027-04-05)` a
 day's name. Every answer is exact: numbers are held as fractions, so
 `(1340 - 26.80) * 1.17` is `1536.444`, and `7 / 2` is `3.5`. That last one
 differs from `7 / 2` in a program, which is whole division and gives 3: the
-tool is for a model's arithmetic in decimals, the program keeps whole numbers.
+tool is for a model's arithmetic, and a program that wants 3.5 divides a
+[`Number`](number.md), `7.0 / 2`.
 
 ```leash
 use tools { calc, sum, word_count, char_count, first_words, contains }

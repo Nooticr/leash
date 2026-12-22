@@ -139,6 +139,10 @@ test "<what it shows>" {
 - **`expect`** lines say what must hold once the run has gone as far as it
   can. A test needs at least one.
 
+What a test says is held to the types by `leash check`, as the program is:
+`expect result.lenn == 2` is refused before the test is played, where it would
+otherwise fail as if the program were wrong.
+
 ### Scripted answers
 
 `task sort returns "refund"` says what the agent of task `sort` hands in.

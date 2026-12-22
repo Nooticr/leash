@@ -144,10 +144,9 @@ fn what_an_amount_is_not_is_said_before_the_run() {
         ("5 EUR <= 3 USD", "in two currencies"),
         ("5 EUR > 3", "`>` of a Money and an Int"),
         ("5 EUR / 2", ".shares(3)"),
-        ("5 EUR * 5 EUR", "multiplied by a whole number"),
+        ("5 EUR * 5 EUR", "multiplied by a number"),
         ("18.505 EUR", "more decimals"),
         ("1.5 JPY", "more decimals"),
-        ("1.5", "write its currency"),
         ("(5 EUR).cents", "cents"),
         ("[5 EUR].sum + 1 EUR", "may be none"),
     ] {

@@ -506,7 +506,9 @@ heavier is a task or a tool.
 ### Literals
 
 ```leash,fragment
-42   -7                         // Int: whole numbers only
+42   -7                         // Int: a whole number
+0.87   -2.5                     // Number: one that need not be whole
+18.50 EUR                       // Money: an amount and its currency
 "text with {value} inside"      // Text
 """
   several lines
@@ -522,9 +524,10 @@ Lead { name: "Ana", size: 3 }   // a value of the type Lead
 
 **Meaning.**
 
-- Numbers are whole (`Int`, 64 bits). `7 / 2` is `3`. There are no
-  decimals: hold an amount in cents. A decimal like `2.50` is refused in
-  code; it appears only in an agent's `price` and a policy's money limit.
+- An `Int` is whole, 64 bits, and `7 / 2` is `3`. A `Number` is written with
+  a point and worked out in decimal: `7.0 / 2` is `3.5` and `0.1 + 0.2` is
+  `0.3`. It keeps 15 digits. An `Int` may stand where a `Number` is expected;
+  the other way takes `.round`, `.floor` or `.ceil`.
 - A record is written `Type { field: value, ... }`. A field named alone
   takes the value of the name: `{ name }` is `{ name: name }`.
   `{ ...other, field: v }` copies every field of `other`, then sets more. A
@@ -934,6 +937,28 @@ main(cents: Int = 492009) {
 
 [SPEC §5](https://github.com/nooticr/leash/blob/main/SPEC.md#5-ensure-what-ready-means)
 
+### Methods on Number
+
+| Method | Gives |
+|---|---|
+| `.is_zero`, `.is_positive`, `.is_negative` | `Bool` |
+| `.round`, `.floor`, `.ceil` | `Int` |
+| `.rounded(places)`, `.abs`, `.min(b)`, `.max(b)`, `.clamp(lo, hi)`, `.pow(e)` | `Number` |
+| `.sqrt` | `Number?` |
+| `.fixed(places)`, `.grouped(places)` | `Text`: `1060.5.grouped(2)` is `"1,060.50"` |
+| `.percent(places)` | `Text`: `0.875.percent(1)` is `"87.5%"` |
+
+**Example.**
+
+```leash
+main(right: Int = 7, asked: Int = 8) {
+  let share = right.to_number / asked
+  say "{share.percent(1)}, {share.rounded(2)}, {share.round}"
+}
+```
+
+[Number](std/number.md) has them all, with what each does at its limits.
+
 ### Methods on lists
 
 Lists count from 1: `.at(1)` is the first item.
@@ -1050,6 +1075,8 @@ main(doc: Text = "First part.\n\nSecond part.") {
 |---|---|
 | `Text` | a text |
 | `Int` | a whole number, 64 bits |
+| `Number` | a number that need not be whole, worked out in decimal |
+| `Money` | an amount with its currency |
 | `Bool` | `true` or `false` |
 | `Url` | an address; reads as a text, `.host` gives its host |
 | `Audio`, `Image` | a recording, a picture: the path of a file (`.wav`, `.png` …) |
@@ -7062,23 +7089,24 @@ main.leash:2:14: an `if` that gives a value has an `else`: there is a value eith
 
 Fix: `if n > 2 { "big" } else { "small" }`.
 
-### A decimal number
+### A Number where an Int is expected
 
-Numbers are whole. Hold amounts in cents.
+A `Number` need not be whole, and what is lost when it is made so is for the
+program to say.
 
 ```leash,fails
-main {
-  let price = 2.50
-  say "{price}"
+main(names: List<Text> = ["Ana", "Bo", "Cy", "Di"], share: Number = 0.5) {
+  let middle = names.len * share
+  say names.at(middle)
 }
 ```
 
 ```text
-main.leash:2:15: `2.50`: decimal numbers are not part of the language: use whole numbers
-       2 |   let price = 2.50
+main.leash:3:12: the number given to `.at` is a Number, where an Int is expected
+       3 |   say names.at(middle)
 ```
 
-Fix: `let price_cents = 250`, and show it with `price_cents.to_money`.
+Fix: `names.at(middle.round)`, or `.floor`, or `.ceil`.
 
 ### A while loop
 

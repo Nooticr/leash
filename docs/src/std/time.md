@@ -92,7 +92,7 @@ main(a: Text = "2027-03-30", b: Text = "2027-04-05") {
 ```
 
 ```text
-main.leash:2:17: the left of `<` is a Text, where an Int is expected
+main.leash:2:17: `<` puts numbers and amounts in order, not texts: of two days, `a.days_until(b) > 0` says that `b` is later, of two moments `a.minutes_until(b) > 0`; texts are put in order by `xs.sort`
 ```
 
 ### Dates that are not dates

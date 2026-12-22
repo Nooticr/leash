@@ -33,7 +33,7 @@ main(rate: Text = "0.0061") {
 
 test "an amount keeps its currency" {
   run main()
-  expect (1500 JPY).converted("0.0061", "EUR") == 9.15 EUR
+  expect (1500 JPY).converted(0.0061, "EUR") == 9.15 EUR
   expect (18.50 EUR).minor == 1850
   expect (1500 JPY).minor == 1500
   expect 18.5 EUR == 18.50 EUR
@@ -66,7 +66,7 @@ gives way to it.
 
 `a / 3` does not compile: a third of 10.00 EUR is no amount of euros. Say
 which you mean: [`.shares(3)`](#sharesself-n-int---listmoney), which add up to
-the whole, or [`.times("0.3333")`](#timesself-rate-text---money), which is
+the whole, or [`* 0.3333`](#timesself-rate-number---money), which is
 rounded.
 
 Two currencies are never put together. Written out, they do not compile:
@@ -79,7 +79,7 @@ main {
 ```
 
 ```text
-main.leash:2:3: 5.00 EUR and 3.00 USD are in two currencies: they cannot be put together. Convert one first, `.converted("0.92", "EUR")`, at a rate the program gives
+main.leash:2:3: 5.00 EUR and 3.00 USD are in two currencies: they cannot be put together. Convert one first, `.converted(0.92, "EUR")`, at a rate the program gives
 ```
 
 When the currencies are only known as the program runs, an amount in one
@@ -111,17 +111,20 @@ method, an amount has both: `"{total}"` is `"1060.50 EUR"`.
 
 For a person to read: `"1,060.50 EUR"`.
 
-### converted(self, rate: Text, currency: Text) -> Money
+### converted(self, rate: Number, currency: Text) -> Money
 
 The amount in another currency, `rate` being what one unit of its own is worth
-there. The rate is a text, because it has decimals: `"0.0061"`, up to twelve
-of them. The result is worked out in one step and rounded once, to the
-nearest smallest unit, a half away from zero.
+there: `(1500 JPY).converted(0.0061, "EUR")` is 9.15 EUR. The result is worked
+out in one step and rounded once, to the nearest smallest unit, a half away
+from zero.
 
-### times(self, rate: Text) -> Money
+### times(self, rate: Number) -> Money
 
-The amount at a rate, in its own currency, rounded the same way: 20% of
-19.99 EUR is `(19.99 EUR).times("0.20")`, 4.00 EUR.
+The amount at a rate, in its own currency, rounded the same way, as
+`price * rate` is: 20% of 19.99 EUR is `(19.99 EUR).times(0.2)`, 4.00 EUR.
+
+Both also take a rate written in a text, `"0.0061"`, as a file or a setting
+may hold it, with up to twelve decimals.
 
 ### shares(self, n: Int) -> List&lt;Money&gt;
 

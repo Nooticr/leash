@@ -252,8 +252,9 @@ main {
 Ana
 ```
 
-- **Whole numbers**: `42`, `-7`. They are of type `Int`, 64 bits. There are
-  no decimal numbers in Leash (see [Types](ch03-02-types.md#numbers-are-whole)).
+- **Whole numbers**: `42`, `-7`. They are of type `Int`, 64 bits.
+- **Numbers that are not whole**: `0.87`, `-2.5`. They are of type `Number`
+  (see [Types](ch03-02-types.md#numbers)).
 - **Texts**: between double quotes, `"Ana"`. A text of several lines is
   written between three double quotes, [below](#texts-of-several-lines).
 - **Booleans**: `true` and `false`.

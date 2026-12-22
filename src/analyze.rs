@@ -388,8 +388,26 @@ pub fn refusal(path: &str, compiler: &[String]) -> Report {
         .iter()
         .map(|d| (d.file.clone(), d.line, pass_of(d.code)))
         .collect();
+    // Nor is anything said of the values of a type that is not declared:
+    // what they can do is not known before it is.
+    let unknown: Vec<String> = report
+        .diagnostics
+        .iter()
+        .filter(|d| pass_of(d.code) == 0)
+        .filter_map(|d| d.message.split("type `").nth(1))
+        .filter_map(|rest| rest.split_once("` is not declared"))
+        .map(|(name, _)| name.to_string())
+        .collect();
+    let of_an_unknown = |d: &Diagnostic| {
+        d.message
+            .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .any(|w| unknown.iter().any(|u| u == w))
+    };
     report.diagnostics.retain(|d| {
         let mine = pass_of(d.code);
+        if mine == 1 && of_an_unknown(d) {
+            return false;
+        }
         d.line == 0
             || !earlier
                 .iter()

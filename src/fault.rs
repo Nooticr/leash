@@ -9,11 +9,12 @@
 //! word that is right.
 //!
 //! So the lexer and the parser say here where they stopped, as they make the
-//! error, and [`place`] gives it back to who shows that same error. Only the
-//! last one is kept: a file is read until its first error.
+//! error, and [`place`] gives it back to who shows that same error. The last
+//! one is kept, and those the reader goes on after ([`keep`]).
 
 use std::cell::RefCell;
 
+#[derive(Clone)]
 struct Fault {
     /// The error, without its `line N: `.
     message: String,
@@ -25,6 +26,7 @@ struct Fault {
 }
 
 /// A stretch of a text as it is shown: the row, and columns from 1.
+#[derive(Clone)]
 struct Seen {
     line: usize,
     column: usize,
@@ -35,6 +37,7 @@ struct Seen {
 
 thread_local! {
     static LAST: RefCell<Option<Fault>> = const { RefCell::new(None) };
+    static KEPT: RefCell<Vec<Fault>> = const { RefCell::new(vec![]) };
 }
 
 /// `line N: message`, about the bytes `span` of `src`. `line` is the line as
@@ -74,19 +77,59 @@ pub(crate) fn said_of(line: usize, message: &str) -> String {
     format!("line {line}: {message}")
 }
 
-/// Where the error `message`, said of `line` of the file `text`, points: its
-/// line and its columns, from 1. None when it is not the last one the reader
-/// made, or when the file does not hold that row as it was read (a text
-/// imported with inputs is read as the `fn` it stands for).
-pub(crate) fn place(text: &str, line: usize, message: &str) -> Option<(usize, usize, usize)> {
+/// The reader says the last error and goes on: its place is kept, with those
+/// of the errors before it.
+pub(crate) fn keep() {
+    let Some(f) = LAST.with(|l| l.borrow().clone()) else {
+        return;
+    };
+    KEPT.with(|k| {
+        let mut k = k.borrow_mut();
+        if k.len() >= 1000 {
+            k.drain(..500);
+        }
+        k.push(f);
+    });
+}
+
+/// The error `line N: message`, kept, is worded otherwise from now on.
+pub(crate) fn reworded(error: &str, better: &str) -> String {
+    let message = |e: &str| e.split_once(": ").map(|(_, m)| m.to_string());
+    if let (Some(old), Some(new)) = (message(error), message(better)) {
+        KEPT.with(|k| {
+            if let Some(f) = k.borrow_mut().iter_mut().rev().find(|f| f.message == old) {
+                f.message = new;
+            }
+        });
+    }
+    better.to_string()
+}
+
+/// The bytes the error `line N: message` is about, when it is the last one
+/// made with its place.
+pub(crate) fn span_of(error: &str) -> Option<(usize, usize)> {
+    let (line, message) = error.strip_prefix("line ")?.split_once(": ")?;
+    let line = line.parse::<usize>().ok()? % crate::FILE_SPAN;
     LAST.with(|l| {
         let l = l.borrow();
         let f = l.as_ref()?;
+        (f.message == message && f.line == line).then_some(f.span)
+    })
+}
+
+/// Where the error `message`, said of `line` of the file `text`, points: its
+/// line and its columns, from 1. None when the reader made no such error, or
+/// when the file does not hold that row as it was read (a text imported with
+/// inputs is read as the `fn` it stands for).
+pub(crate) fn place(text: &str, line: usize, message: &str) -> Option<(usize, usize, usize)> {
+    let at = |f: &Fault| {
         let same = f.message == message
             && f.line == line
             && text.lines().nth(f.seen.line - 1) == Some(f.seen.row.as_str());
         same.then_some((f.seen.line, f.seen.column, f.seen.end_column))
-    })
+    };
+    LAST.with(|l| l.borrow().as_ref().and_then(at))
+        .or_else(|| KEPT.with(|k| k.borrow().iter().rev().find_map(at)))
 }
 
 /// The columns of the error `message` in `part`, a stretch of the row it is

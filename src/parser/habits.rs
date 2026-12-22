@@ -47,6 +47,9 @@ const ITEMS: [&str; 26] = [
     "lock",
 ];
 
+/// How the rounds of a loop are played side by side.
+pub(super) const PARALLEL: &str = "the rounds of a loop go side by side with `parallel` after what it goes over: `let notes = for x in xs parallel 4 { ... yield ... }`; `parallel { ... }` holds a few tasks";
+
 const NO_COMMENT_BLOCK: &str =
     "there is no `/* ... */`: a comment begins with `//` and ends with its line";
 
@@ -130,7 +133,7 @@ pub(crate) fn a_type(name: &str) -> Option<String> {
         ),
         "url" | "URL" | "Uri" | "URI" => meant("Url"),
         "Float" | "float" | "Double" | "double" | "Decimal" | "decimal" | "f32" | "f64" => {
-            Some(": numbers are whole, `Int` (an amount of money is held in cents)".into())
+            Some(": a number that need not be whole is a `Number`, worked out in decimal (an amount of money is a `Money`)".into())
         }
         "Optional" | "Option" | "Maybe" => {
             Some(": a value that may be none has a `?` after its type, as in `Text?`".into())
@@ -244,6 +247,9 @@ impl Parser<'_> {
             Tok::Sym("?") => {
                 "there is no `a ? b : c`: an `if` gives a value, `if late { \"soon\" } else { \"now\" }`"
             }
+            Tok::Sym("[") if matches!(self.peek_n(1), Tok::Str(_)) => {
+                "a field of a record is `doc.name`, a value of a map `m.get(\"key\")`, and what a JSON text holds `json_at(text, \"a.b\")`"
+            }
             Tok::Sym("[") => {
                 "an item of a list is `xs.at(1)`, counted from 1, and a value of a map `m.get(\"key\")`"
             }
@@ -272,6 +278,11 @@ impl Parser<'_> {
             (_, Tok::Sym("->")) => {
                 "what is made of each item is written with `=>`, as in `xs.map(x => x + 1)`"
             }
+            (Some(Tok::Sym("+" | "-")), Tok::Dur(d)) => {
+                return self.stop(&format!(
+                    "`{d}` is a time, and is not added: a later day is `day.add_days(30)`, a later moment `moment.add_hours(2)` or `.add_minutes(30)`, and an earlier one takes a number below 0"
+                ))
+            }
             (_, Tok::Dur(d)) if crate::expr::duration_ms(d).is_some() => {
                 return self.stop(&format!(
                     "`{d}` is a time, and no value: it stands where a step or a setting waits, `wait {d}`"
@@ -294,6 +305,10 @@ impl Parser<'_> {
             Tok::Ident(_) => self.written(),
             Tok::Sym("/") if matches!(next, Tok::Sym("*")) => return self.stop(NO_COMMENT_BLOCK),
             Tok::Sym(",") => return self.stop("no `,` stands between two steps: one to a line"),
+            // `say f"n is {n}"`
+            Tok::Str(_) if self.a_letter_before() => return self.stop(
+                "a text takes no letter before it: `\"n is {n}\"` holds the value of `n` as it is",
+            ),
             Tok::Str(_) | Tok::Int(_) => {
                 return self.stop(
                     "a value is not a step: `say \"...\"` writes it, `let name = ...` names it",
@@ -303,6 +318,13 @@ impl Parser<'_> {
             _ => return self.expected(&a_step()),
         };
         let meant: String = match w {
+            // `kind: "a" | "b" = task ...`, `n: Int = 3`
+            _ if matches!(next, Tok::Sym(":"))
+                && matches!(self.peek_n(2), Tok::Ident(_) | Tok::Str(_))
+                && !STEPS.contains(&w) =>
+            {
+                self.a_typed_name(w)
+            }
             // Whatever the word, it names a value, or something declared.
             _ if matches!(next, Tok::Sym("=")) && !STEPS.contains(&w) => format!(
                 "`{w} = ...` is no step: a name is made by `let {w} = ...`, once, and is never given another value"
@@ -353,6 +375,7 @@ impl Parser<'_> {
                 ),
                 _ => "`let` is followed by a name: `let name = ...`".into(),
             },
+            "parallel" => PARALLEL.into(),
             "lock" | "mutex" | "acquire" | "synchronized" => ONE_AT_A_TIME.into(),
             "unlock" | "release" => format!(
                 "there is no `{w}`: a lock is let go of where the block of its `hold` ends, whichever way it ends"
@@ -382,6 +405,89 @@ impl Parser<'_> {
             },
         };
         self.stop(&meant)
+    }
+
+    /// `f"..."`: whether a name of one letter touches the text being read.
+    fn a_letter_before(&self) -> bool {
+        self.pos > 0 && {
+            let before = &self.toks[self.pos - 1];
+            before.end == self.toks[self.pos].start && before.end == before.start + 1
+        }
+    }
+
+    /// `name: Type = ...` where no task is given the name.
+    #[cold]
+    #[inline(never)]
+    fn a_typed_name(&self, w: &str) -> String {
+        if matches!(self.peek_n(2), Tok::Str(_)) {
+            return format!(
+                "one of a few texts is a type with a name, declared at the top of a file: `type Kind = \"new\" | \"known\"`, then `{w}: Kind = task ...` or `let {w}: Kind = ...`"
+            );
+        }
+        let mut n = 3;
+        while n < 40 && !matches!(self.peek_n(n), Tok::Sym("=" | "{" | "}" | ":") | Tok::Eof) {
+            n += 1;
+        }
+        if matches!(self.peek_n(n), Tok::Sym("=")) {
+            let Tok::Ident(ty) = self.peek_n(2) else {
+                return a_step();
+            };
+            return format!(
+                "a value is named with `let`: `let {w}: {ty} = ...` (without it, `{w}: {ty} = task ...` names what a task hands in)"
+            );
+        }
+        format!("`{w}:` is no setting of a workflow, and no step")
+    }
+
+    /// A setting of a task under the name another tool gives it.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn a_setting_meant(&self) -> Option<String> {
+        let Tok::Ident(w) = self.peek() else {
+            return None;
+        };
+        if !matches!(self.peek_n(1), Tok::Sym(":")) {
+            return None;
+        }
+        let meant = match w.as_str() {
+            "prompt" | "instructions" | "instruction" | "description" | "ask" | "question"
+            | "message" | "input" => "what a model is asked is the task's `goal: \"...\"`",
+            "agent" | "agents" | "performed_by" => "a task names who does it with `by: writer`",
+            "model" | "temperature" | "max_tokens" | "provider" => {
+                "the model and how it is asked are settings of an `agent`, which the task names: `by: writer`"
+            }
+            "output" | "output_schema" | "schema" | "response_format" | "returns" | "expected_output" => {
+                "what a task hands in stands after its name: `task draft -> reply: Reply { ... }`"
+            }
+            "retry" | "retries" | "max_retries" => {
+                "a task is tried again from its `on fail { retry 2 }`"
+            }
+            "guardrail" | "guardrails" | "validate" | "check" | "assert" => {
+                "an answer is held to a condition with `ensure reply.words < 80 else \"under 80 words\"`"
+            }
+            "tool" => "the tools of a task are `tools: [search, fetch]`",
+            _ => return None,
+        };
+        Some(format!("there is no `{w}:` in a task: {meant}"))
+    }
+
+    /// `repeat { ... }`, `repeat 3 times { ... }`: how many times, or until
+    /// when, is said first.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn no_end<T>(&self) -> PResult<T> {
+        match self.peek() {
+            Tok::Int(n) => self.stop(&format!(
+                "to do something {n} times: `for i in range(1, {n}) {{ ... }}`; `repeat up to {n} until done {{ ... }}` goes round until a condition holds, {n} times at the most"
+            )),
+            Tok::Ident(w) if w == "while" => self.stop(
+                "`repeat` goes round until something holds, not while it does: `repeat until done { ... }`",
+            ),
+            Tok::Sym("{") => self.stop(
+                "a `repeat` says when it ends: `repeat until done { ... }`, where `done` is named in it; with a ceiling, `repeat up to 5 until done { ... }`",
+            ),
+            _ => self.expected("expected `until`"),
+        }
     }
 
     fn no_change(&self, name: &str) -> String {
