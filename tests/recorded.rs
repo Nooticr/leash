@@ -322,3 +322,55 @@ fn a_journal_with_no_run_is_refused() {
     let e = leash::recorded::written("tests/fixtures/recorded", &[] as &[Value], None, None);
     assert!(e.unwrap_err().contains("run.started"));
 }
+
+/// Two branches of a run want the same lock, and one waits for the other: no
+/// other run held it, and the test does not say that one did.
+#[test]
+fn a_run_that_waited_for_itself_was_kept_waiting_by_nobody() {
+    let dir = std::env::temp_dir().join(format!("leash-recorded-own-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("main.leash"),
+        r#"
+use roles { clerk }
+
+lock parcel(order: Text)
+
+workflow main(order: Text) -> Text {
+  parallel {
+    hold parcel(order) {
+      wait 1s
+      say "one"
+    }
+  } and {
+    hold parcel(order) {
+      wait 1s
+      say "two"
+    }
+  }
+  return "both"
+}
+"#,
+    )
+    .unwrap();
+    let (path, run) = (dir.to_str().unwrap(), dir.join("r.jsonl"));
+    let run = run.to_str().unwrap();
+    let (code, out, err) = leash(&[
+        "run",
+        path,
+        "main",
+        "order=A-1",
+        "--as",
+        "clerk",
+        "--journal",
+        run,
+    ]);
+    assert_eq!(code, 0, "{out}{err}");
+    let journal = std::fs::read_to_string(run).unwrap();
+    assert!(journal.contains("lock.waiting"), "{journal}");
+    let (code, out, err) = leash(&["test", path, "--from", run]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(!out.contains("held") && !out.contains("later"), "{out}");
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -1278,3 +1278,31 @@ workflow asks(id: Text = "A") -> Text {
         assert!(locks().contains("no lock is held"), "{}", locks());
     }
 }
+
+/// A branch that sees its lock held by another of its run, which lets go of
+/// it at that very moment, takes it: it does not find that nobody is left to
+/// let go of it, and leave the whole run waiting. Many branches, many times,
+/// and more at once than the machine has places.
+#[test]
+fn a_branch_that_lets_go_as_another_looks_keeps_nobody_waiting() {
+    let hold = |n: usize| format!("    hold desk {{ say \"{n}\" }}\n");
+    let src = format!(
+        "use roles {{ clerk }}\nlock desk\nworkflow main() -> Text {{\n  parallel {{\n{}  }}\n  return \"all\"\n}}\ntest \"all\" {{\n  run main() as clerk\n  expect done\n}}\n",
+        (0..8).map(hold).collect::<String>()
+    );
+    let program = Program::parse(&src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let program = std::sync::Arc::new(program);
+    let hands: Vec<_> = (0..8)
+        .map(|_| {
+            let program = program.clone();
+            std::thread::spawn(move || {
+                (0..150)
+                    .flat_map(|_| program.test())
+                    .flat_map(|r| r.failures)
+                    .collect::<Vec<_>>()
+            })
+        })
+        .collect();
+    let failed: Vec<String> = hands.into_iter().flat_map(|h| h.join().unwrap()).collect();
+    assert!(failed.is_empty(), "{} of 1200: {}", failed.len(), failed[0]);
+}

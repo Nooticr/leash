@@ -261,6 +261,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let mut taken = self.journal.recorded(a, "lock.taken", n).is_some();
         let began = Instant::now();
         let (mut nap, mut beat) = (20, Instant::now());
+        let mut idle = HashSet::new();
         loop {
             let now = self.clock();
             let (run, by) = (self.holder(at), self.kept_wf.clone());
@@ -339,7 +340,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
                 return Err(late_said(h, &got["by"]));
             }
-            if self.parks(&got["by"], began, &run) {
+            if self.parks(&got["by"], began, &run, &mut idle) {
                 // Its place is kept for as long as whoever plays parked runs
                 // takes to come back to it.
                 match self.lock_op(at, take(Some(now + crate::lock::PARKED))) {
@@ -367,16 +368,23 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// the run is played again when the lock is free. In a test no
     /// time goes by here: only a step of the run that is being played now
     /// can let go.
-    fn parks(&self, by: &Value, began: Instant, me: &str) -> bool {
+    ///
+    /// `idle` is who was in the way and no longer played when it was last
+    /// looked at. A step lets go of its locks, and then is played no longer:
+    /// one that ended just after the board was asked is seen as if it held
+    /// them parked. So the board is asked again, and only one that has them
+    /// still is.
+    fn parks(&self, by: &Value, began: Instant, me: &str, idle: &mut HashSet<String>) -> bool {
         let by = by.as_array().map(Vec::as_slice).unwrap_or(&[]);
-        let played = self.active.with(|l| {
-            by.iter()
-                .any(|h| h["id"].as_str().is_some_and(|i| l.contains(i)))
-        });
+        let id = |h: &Value| h["id"].as_str().unwrap_or("").to_string();
+        let sure = by.iter().all(|h| idle.contains(&id(h)));
+        *idle = by.iter().map(id).collect();
+        self.active.with(|l| idle.retain(|i| !l.contains(i)));
+        let played = by.iter().any(|h| !idle.contains(&id(h)));
         let others = by.iter().any(|h| h["run"] != me);
         let time = !self.no_sleep && others;
         let long = began.elapsed().as_millis() as u64 >= self.stay_ms;
-        !(played || time) || long || self.wanted.is_some_and(|w| w())
+        !(played || time) && sure || long || self.wanted.is_some_and(|w| w())
     }
 
     /// `let id = uuid()`, `let at = now()`: made once; a run played again

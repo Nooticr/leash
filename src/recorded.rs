@@ -164,6 +164,8 @@ impl Tape {
         let mut limits: HashMap<String, String> = HashMap::new();
         let mut held: HashSet<String> = HashSet::new();
         let began = events.first().and_then(|e| e["ts"].as_u64()).unwrap_or(0);
+        let started = events.iter().find(|e| e["kind"] == "run.started");
+        let own = started.map_or("", |e| text(&e["data"]["id"]));
         let mut voted: HashSet<String> = HashSet::new();
         let mut sampled: HashSet<String> = HashSet::new();
         let mut signals: HashSet<String> = HashSet::new();
@@ -443,7 +445,7 @@ impl Tape {
                         data: d.clone(),
                     });
                 }
-                "lock.waiting" => {
+                "lock.waiting" if !others(e, own).is_empty() => {
                     held.insert(addr);
                 }
                 // Another run let go of it: so long after this one began.
@@ -784,6 +786,18 @@ fn due(journal: &Journal, kind: &str, addr: &str, data: &Value) -> Option<u64> {
         }
         _ => since(),
     }
+}
+
+/// The other runs a step found holding what it wanted. Another branch of the
+/// run `own` is none: it holds and lets go when the run is played again too.
+/// In a workspace a run is named after its member (`desk/<run>`).
+fn others<'a>(e: &'a Value, own: &str) -> Vec<&'a Value> {
+    let its_own = |h: &Value| {
+        let run = text(&h["run"]);
+        !own.is_empty() && run.rsplit('/').next() == Some(own)
+    };
+    let by = e["data"]["by"].as_array().into_iter().flatten();
+    by.filter(|h| !its_own(h)).collect()
 }
 
 /// `48h`, `20m`, `95s`: at least so long, in the largest unit that says it.
@@ -1516,7 +1530,8 @@ fn beginning(file: &File, events: &[Value], w: &mut Writer) -> Result<Vec<String
             && !events[..i]
                 .iter()
                 .any(|x| x["addr"] == e["addr"] && x["kind"] == "lock.waiting");
-        if e["kind"] != "lock.waiting" && !at_once {
+        let by = others(e, text(&d["id"]));
+        if e["kind"] != "lock.waiting" && !at_once || by.is_empty() {
             continue;
         }
         let end = events[i..].iter().find(|x| {
@@ -1530,8 +1545,8 @@ fn beginning(file: &File, events: &[Value], w: &mut Writer) -> Result<Vec<String
             }
             None => String::new(),
         };
-        let by = e["data"]["by"].as_array().into_iter().flatten();
         let lines: Vec<String> = by
+            .iter()
             .map(|h| format!("given {} held{long}", text(&h["lock"])))
             .collect();
         if !lines.first().is_some_and(|l| held.contains(l)) {
