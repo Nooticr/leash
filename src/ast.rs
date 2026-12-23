@@ -665,6 +665,8 @@ impl Step {
                 for f in &mut t.fixed {
                     out.extend(f.args.iter_mut().map(|(_, e)| e));
                 }
+                let sometimes = t.tools_when.iter_mut().chain(&mut t.without);
+                out.extend(sometimes.filter_map(|s| s.when.as_mut().map(|(e, _)| e)));
                 for e in &mut t.ensures {
                     e.exprs_mut(&mut out);
                 }
@@ -2450,6 +2452,16 @@ pub struct Workflow {
     pub rests: Vec<String>,
 }
 
+/// What a task offers only sometimes: a tool (`refund when verified`), or a
+/// form of its result it may not hand in (`Handoff when last`).
+#[derive(Debug, Clone)]
+pub struct Sometimes {
+    pub name: String,
+    /// The condition, and its words. Always, when nothing is said.
+    pub when: Option<(Expr, String)>,
+    pub line: usize,
+}
+
 /// A tool of a task with some of its inputs given by the program.
 #[derive(Debug, Clone)]
 pub struct Fixed {
@@ -2471,6 +2483,12 @@ pub struct Task {
     /// `history: chat`: what was said before, sent as the messages they
     /// were, and the value as written (`crate::history`).
     pub history: Option<(Expr, String)>,
+    /// `tools: [refund when verified]`: the tools of the task that are
+    /// offered under a condition.
+    pub tools_when: Vec<Sometimes>,
+    /// `without: [Handoff when last]`: the shapes, or the choices, of its
+    /// result that the agent may not hand in (`crate::narrow`).
+    pub without: Vec<Sometimes>,
     pub tools: Vec<String>,
     /// `tools: [refund(customer: order.customer)]`: what the program gives
     /// a tool itself. The agent is not told of these inputs, and what it

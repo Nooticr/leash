@@ -77,6 +77,7 @@ pub mod memory;
 pub mod migrate;
 pub mod money;
 pub mod names;
+pub mod narrow;
 pub mod nats;
 pub mod natsauth;
 pub mod net;

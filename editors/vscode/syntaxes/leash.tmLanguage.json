@@ -230,7 +230,7 @@
     },
     "action": {
       "name": "keyword.other.leash",
-      "match": "\\b(run|call|start|spawn|ask|expose|ensure|forbid|disclose|persona|check|judge|rubric|lessons|learns|reuse|teaches|told|must|should|by|emit|post|notify|escalate|backoff|replacing|jitter|fails|schedule|cron|every|webhook|zone|shift|choices|overlap|moderation|injection_scan|web_search|sandbox|delegates|makes|on|before|after|gate|approve|approves|limit|require|log|expect|cancel|given|returns|takes|calls|called|as|allow|deny|quorum|starter|queued|asked|edits|per|who|clock|mask|egress|private|spotlight|quarantined|pii|secret|datamark|delimit|cascade|trial|sample|best|picks|trusted|snapshot|unsure|with|tenant|quota|resource(?=\\s*\\\")|one(?=\\s+per\\b)|tell(?=\\s+[\\w:]+\\s*\\()|shows(?=\\s+\\p{Lu})|show(?=\\s+[\\p{L}\"]))\\b"
+      "match": "\\b(run|call|start|spawn|ask|expose|ensure|forbid|disclose|persona|check|judge|rubric|lessons|learns|reuse|history(?=\\s*:)|without(?=\\s*:)|teaches|told|must|should|by|emit|post|notify|escalate|backoff|replacing|jitter|fails|schedule|cron|every|webhook|zone|shift|choices|overlap|moderation|injection_scan|web_search|sandbox|delegates|makes|on|before|after|gate|approve|approves|limit|require|log|expect|cancel|given|returns|takes|calls|called|as|allow|deny|quorum|starter|queued|asked|edits|per|who|clock|mask|egress|private|spotlight|quarantined|pii|secret|datamark|delimit|cascade|trial|sample|best|picks|trusted|snapshot|unsure|with|tenant|quota|resource(?=\\s*\\\")|one(?=\\s+per\\b)|tell(?=\\s+[\\w:]+\\s*\\()|shows(?=\\s+\\p{Lu})|show(?=\\s+[\\p{L}\"]))\\b"
     },
     "macro": {
       "name": "entity.name.function.macro.leash",

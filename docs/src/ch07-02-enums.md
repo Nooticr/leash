@@ -187,8 +187,8 @@ main/sort  (agent desk, attempt 1)
     | submit({"kind":"crash"})
 
 main/sort  (agent desk, attempt 1, turn 2)
-  then, from the tool
-    | submit: Not taken yet, for its form alone: `kind` is not a Kind: expected a Kind, one of "billing", "bug", "question", got crash.
+  then, of what it handed in
+    | Not taken yet, for its form alone: `kind` is not a Kind: expected a Kind, one of "billing", "bug", "question", got crash.
     | You handed in (as JSON): "crash"
     | Keep what you have and put this right alone: hand `kind` in again, whole, with `submit`.
   the test has the agent answer
@@ -459,3 +459,43 @@ does, and can hold itself, as a tree does. Both are in
 [Generics, traits and methods](ch07-04-traits.md). The full rules are in the
 Reference under [Choice types](appendix-01-reference.md#choice-types) and
 [enum](appendix-01-reference.md#enum).
+
+### Leaving a shape out: `without`
+
+An agent that chooses its next move does not have every move every time. On the last round
+it may not search again; a desk does not hand a customer over to itself. `without` leaves
+those out of what the agent may hand in:
+
+*Listing 7-40: no third handover (main.leash)*
+
+```leash
+use roles { owner }
+
+agent desk { provider: local  model: hub::text::qwen3_4b }
+
+type Team = "front" | "refunds" | "repairs"
+enum Move { Reply(text: Text)  Handoff(to: Team, why: Text) }
+
+main(message: Text, hops: Int = 0) -> Text {
+  agent: desk
+  on fail { retry 1  notify owner "A customer waits"  abort }
+  move: Move = task act {
+    goal:    "Answer the customer, or hand them to the team that can:\n{message}"
+    without: [Handoff when hops >= 2]
+    ensure move.to_json.len <= 600 else "keep it short"
+  }
+  return match move { Reply(text) => text  Handoff(to, why) => "to {to}: {why}" }
+}
+
+test "after two handovers, somebody answers" {
+  run main(message: "The glaze is chipped.", hops: 2) as owner
+  task act returns Handoff(to: "repairs", why: "a chip")
+    then returns Reply(text: "Send us a photo and we will mend it.")
+  expect result == "Send us a photo and we will mend it."
+  expect told act "`move` may not be `Handoff` here: it is `Reply`"
+}
+```
+
+The model is given a shape with `Reply` alone and is not told of the other. That is cheaper
+than an `ensure`, which would refuse a handover after it was written. A form with no `when` is
+left out every time, and a choice is named in quotes: `without: ["front"]`.

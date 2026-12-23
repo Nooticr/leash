@@ -532,6 +532,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         after: usize,
         asked: &HashMap<String, u32>,
         attempt: u32,
+        offered: &[String],
     ) {
         let file: &'a File = self.file;
         let who = Some(agent.name.as_str());
@@ -553,6 +554,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 _ => false,
             };
             let plain = one
+                && offered.contains(&call.name)
                 && t.tools
                     .iter()
                     .any(|x| file.full_tool(x).as_ref() == Some(&full))

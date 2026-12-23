@@ -7551,6 +7551,24 @@ impl<'a, 'h> Runtime<'a, 'h> {
         {
             task_tools.retain(|n| n != "calc");
         }
+        // Nor is a tool whose condition does not hold.
+        if !t.tools_when.is_empty() {
+            let mut told = HashMap::new();
+            self.tell_attempt(&mut told, attempt);
+            self.scopes.push(told);
+            let mut now = Ok(vec![]);
+            for n in &task_tools {
+                match (&mut now, self.offered_now(t, n)) {
+                    (Ok(now), Ok(true)) => now.push(n.clone()),
+                    (Ok(_), Ok(false)) => {}
+                    (Ok(_), Err(m)) => now = Err(m),
+                    (Err(_), _) => {}
+                }
+            }
+            self.scopes.pop();
+            task_tools = now.map_err(|m| Fault::Attempt(m, 0))?;
+        }
+        let left_out = self.left_out(t).map_err(|m| Fault::Attempt(m, 0))?;
         // A quarantined agent is offered nothing but the words it answers in.
         if agent.quarantined {
             task_tools.retain(|n| n == "submit");
@@ -7561,6 +7579,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let mut said = json!({"attempt": attempt, "agent": agent.name, "model": agent.model, "system": system, "goal": as_written, "tools": task_tools});
             if !fixed.is_empty() {
                 said["fixed"] = json!(fixed);
+            }
+            if !left_out.is_empty() {
+                said["without"] = json!(left_out);
             }
             self.emit(a, p, "task.started", attempt, said);
         }
@@ -8075,7 +8096,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // first sent every ticket to one team).
             let mut places = vec![];
             choice_places(self.file, &t.out_type, &t.out_name, 0, &mut places);
-            for (place, choices) in places {
+            for (place, mut choices) in places {
+                if place.trim_end_matches("[]") == t.out_name {
+                    choices.retain(|c| !left_out.contains(c));
+                }
                 contract.push((
                     format!(
                         "\n- `{place}` is one of these, written exactly: {}",
@@ -9227,8 +9251,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
                 if !task_tools.contains(&call.name) {
                     self.emit(a, p, "tool.denied", attempt, json!({"tool": call.name}));
+                    let when = t.tools_when.iter().find(|s| s.name == call.name);
+                    let why = match when.and_then(|s| s.when.as_ref()) {
+                        Some((_, src)) => format!("does not offer now (only when {src})"),
+                        None => "may not use".to_string(),
+                    };
                     return Err(Fault::Attempt(
-                        format!("called `{}`, which this task may not use", call.name),
+                        format!("called `{}`, which this task {why}", call.name),
                         turns,
                     ));
                 }
@@ -9693,7 +9722,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         Err(Held::Stop(_)) => {
                             if need.refused.is_some() && !sieve.masker.active() {
                                 let all = whole(&reply.calls);
-                                self.ask_ahead(t, agent, a, p, &all, i, &asked, attempt);
+                                self.ask_ahead(
+                                    t,
+                                    agent,
+                                    a,
+                                    p,
+                                    &all,
+                                    i,
+                                    &asked,
+                                    attempt,
+                                    &task_tools,
+                                );
                             }
                             return Err(Fault::Waiting);
                         }
@@ -9778,7 +9817,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         let heard = d.is_some_and(|d| d["refused"].is_object());
                         if heard && !sieve.masker.active() {
                             let all = whole(&reply.calls);
-                            self.ask_ahead(t, agent, a, p, &all, i, &asked, attempt);
+                            self.ask_ahead(t, agent, a, p, &all, i, &asked, attempt, &task_tools);
                         }
                         return Err(Fault::Waiting);
                     }
@@ -11469,6 +11508,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// all the same.
     fn result_schema(&self, t: &Task, shaped: bool) -> Value {
         let mut schema = expr::schema(&t.out_type, self.file);
+        let left_out = self.left_out(t).unwrap_or_default();
+        crate::narrow::prune(&mut schema, &t.out_type, &left_out);
         // A fix stands between what is written and what is checked: what the
         // checks say then is about the fixed result, not about the reply.
         if !t.fixes.is_empty() {
@@ -11963,12 +12004,81 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
     }
 
+    /// Whether a tool of the task is offered as things stand: what its
+    /// `when` says, and every other tool always.
+    fn offered_now(&self, t: &Task, tool: &str) -> Result<bool, String> {
+        let Some(s) = t.tools_when.iter().find(|s| s.name == tool) else {
+            return Ok(true);
+        };
+        self.holds_now(t, "tools", s)
+    }
+
+    /// The forms of its result a task leaves out as things stand.
+    fn left_out(&self, t: &Task) -> Result<Vec<String>, String> {
+        let mut out = vec![];
+        for s in &t.without {
+            if self.holds_now(t, "without", s)? {
+                out.push(s.name.clone());
+            }
+        }
+        let forms = crate::narrow::forms(&t.out_type, self.file).unwrap_or_default();
+        if !out.is_empty() && forms.iter().all(|n| out.contains(n)) {
+            return Err(format!(
+                "`without` leaves nothing for `{}` to be: {} are all left out",
+                t.out_name,
+                out.join(", ")
+            ));
+        }
+        Ok(out)
+    }
+
+    fn holds_now(&self, t: &Task, what: &str, s: &crate::ast::Sometimes) -> Result<bool, String> {
+        let Some((e, src)) = &s.when else {
+            return Ok(true);
+        };
+        let said = |m| {
+            format!(
+                "`{what}: [{} when {src}]` of task `{}`: {m}",
+                s.name, t.name
+            )
+        };
+        let env = Env {
+            file: self.file,
+            globals: &self.globals,
+            scopes: &self.scopes,
+            agents: &self.bound_values,
+        };
+        match expr::eval(e, &env, &[], &mut crate::host::NoHost).map_err(said)? {
+            Value::Bool(yes) => Ok(yes),
+            other => Err(said(format!("gave {other}, not true or false"))),
+        }
+    }
+
+    /// Why a result of the right type is refused for its form: the task
+    /// leaves that one out.
+    fn is_left_out(&self, t: &Task, v: &Value) -> Option<String> {
+        let out = self.left_out(t).ok()?;
+        let given = crate::narrow::found(v, &out)?;
+        let forms = crate::narrow::forms(&t.out_type, self.file)?;
+        let left: Vec<String> = (forms.iter().filter(|n| !out.contains(n)))
+            .map(|n| format!("`{n}`"))
+            .collect();
+        Some(format!(
+            "`{}` may not be `{given}` here: it is {}",
+            t.out_name,
+            match &left[..] {
+                [only] => only.clone(),
+                all => format!("one of {}", all.join(", ")),
+            }
+        ))
+    }
+
     /// Why a result does not have the form of the task's type: every field
     /// that is missing or of another type, or a text with nothing in it.
     fn misshapen(&self, t: &Task, v: &Value) -> Option<String> {
         let faults = expr::misfits(v, &t.out_type, self.file);
         if faults.is_empty() {
-            return empty_text(t, v);
+            return self.is_left_out(t, v).or_else(|| empty_text(t, v));
         }
         Some(format!(
             "`{}` is not a {}: {}",

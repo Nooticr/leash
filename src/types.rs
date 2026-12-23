@@ -5392,6 +5392,22 @@ impl<'a> Typer<'a> {
     /// their types; the keys and queries are typed where the task stands.
     fn kept_names(&mut self, t: &Task, scopes: &mut Scopes) -> HashMap<String, Ty> {
         let mut names = HashMap::new();
+        for (s, what) in (t.tools_when.iter().map(|s| (s, "tools")))
+            .chain(t.without.iter().map(|s| (s, "without")))
+        {
+            if let Some((e, src)) = &s.when {
+                // Which try this is, for its tools.
+                let tries = match what {
+                    "tools" => attempt_in(scopes),
+                    _ => HashMap::new(),
+                };
+                scopes.push(tries);
+                let got = self.expr(e, scopes, &mut vec![], s.line);
+                scopes.pop();
+                let what = format!("`{what}: [{} when {src}]`", s.name);
+                self.fits(&got, &Type::Bool, s.line, &what);
+            }
+        }
         for r in &t.kept.reads {
             if let Some(w) = &r.when {
                 let got = self.expr(w, scopes, &mut vec![], r.line);

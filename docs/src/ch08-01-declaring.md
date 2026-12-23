@@ -513,8 +513,8 @@ main/settle  (agent desk, attempt 1, turn 2)
     | submit({"said":"Order A-17 is refunded."})
 
 main/settle  (agent desk, attempt 1, turn 3)
-  then, from the tool
-    | submit: Not yet: this task is done by calling `refund` first. Call it, then hand in the result.
+  then, of what it handed in
+    | Not yet: this task is done by calling `refund` first. Call it, then hand in the result.
 ```
 
 The refusal reached the agent as the tool's answer, with the words of the
@@ -593,6 +593,27 @@ It goes for any tool: one of an `api` block, of an MCP server, or a
 the type of the input, and is read as each attempt begins. A text that came from outside
 is refused there, as in a `call`
 ([Untrusted text and acting tools](ch08-02-untrusted.md)).
+
+### A tool under a condition: `refund when verified`
+
+A desk may look an order up for anybody, and give money back only to a customer who proved
+who they are. `when` after a tool offers it only then:
+
+```leash,fragment
+task settle -> said: Text {
+  goal:  "{message}"
+  tools: [find_order, refund(customer: order.customer) when verified, search_policy when attempt > 1]
+  ensure said.words <= 60
+}
+```
+
+Where the condition does not hold, the agent does not know of the tool, so it promises
+nothing it cannot do. If it calls `refund` all the same, nothing goes out. The condition is
+read as each attempt begins, and `attempt` in it is 1 the first time: a desk whose first
+answer was refused gets the search as well.
+
+A condition is no safety rule for text from outside. The compiler asks of the task what it
+would ask if every tool were there.
 
 ## When a tool fails: `fails`
 

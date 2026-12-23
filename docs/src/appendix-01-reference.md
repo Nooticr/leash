@@ -3398,6 +3398,8 @@ main(name: Text = "Ana") {
 | `system: "…"` | added to the system prompt |
 | `tools: [a, b]` | the tools the agent is offered; `[]` for none |
 | `tools: [refund(customer: order.customer)]` | the program gives that input: the agent is not told of it, and the call that is checked, asked about and sent holds it ([Declaring tools](ch08-01-declaring.md#what-the-program-gives-itself-refundcustomer-ordercustomer)) |
+| `tools: [refund when verified]` | the tool is offered only where the condition holds, read as each attempt begins; it may read `attempt` ([Under a condition](ch08-01-declaring.md#a-tool-under-a-condition-refund-when-verified)) |
+| `without: [Handoff when hops >= 2]` | shapes of an enum, or choices, the agent may not hand in here, always or under a condition ([Leaving a shape out](ch07-02-enums.md#leaving-a-shape-out-without)) |
 | `history: turns` | what was said before, sent as the messages they were: a list of records with `user` and `assistant` (a session's turns), or with `role` and `text`, oldest first ([What was said before](ch05-03-variants.md#what-was-said-before-history)) |
 | `reads: [x, y]` | more values for the agent to read; `customer(c.id)` reads a [memory](#memory) or a [session](#session) for one subject; an `Image` (or a list of them) is shown to a model that can see, as the picture itself |
 | `remembers: customer(c.id) { f, g: expr }` | what the task proposes to write to a [memory](#memory), kept once every `ensure` has passed |
@@ -6990,7 +6992,7 @@ never asked for.
 | `expect called <tool or handler>[(<input>: <value>, ...)] [then <another> ...]` | the call went out, with these inputs; `then`: one after the other |
 | `expect called <tool> <N> times`, `expect !called <tool>` | so many went out, or none; one made again because it failed is one |
 | `expect begun <workflow>[(<input>: <value>, ...)]` | a `spawn`, a signal or a `begin again` began that workflow, with these inputs |
-| `expect told <task> "text"`, `expect !told <task> "text"` | the agent of that task was sent this text in its first message (what it is shown of `lessons`, a rubric's criteria), or was not |
+| `expect told <task> "text"`, `expect !told <task> "text"` | the agent of that task was sent this text in its first message (what it is shown of `lessons`, a rubric's criteria), or when a result it handed in was not taken, or was not |
 | `expect cancelled <workflow>(<which>) ["<why>"]`, `expect told <workflow>(<which>) "<text>"` | the run stopped that other one, or said this to its agents; `!` and `<N> times` as for a call |
 | `expect loaded <skill>` | the run loaded that skill (`load_skill`) |
 | `expect read <skill> "<path>"` | the run read that file of the skill (`read_skill_file`) |

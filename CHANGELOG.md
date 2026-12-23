@@ -112,6 +112,11 @@ of records with `user` and `assistant`, or `role` and `text`. Until now a conver
 in the goal, and once more among the values the task reads. It is sent once now, and a Claude model
 reads the turns before the last back at a tenth of the price or less. `.take_last(n)` is new on lists.
 
+**What an agent may do depends on where it stands.** `tools: [look, refund when verified, search when
+attempt > 1]` offers a tool under a condition, and `without: [Handoff when hops >= 2]` leaves shapes of an
+enum, or choices, out of what the agent may hand in: the last round of a loop that must end, a desk that
+does not hand a customer to itself. It took a task written out once for each case.
+
 **A failure is handled by what it says.** `on fail transient when
 failure_reason.contains("deadlock") { retry 5 backoff 200ms jitter }`: a condition of the
 program's own, beside the kind, and waits that do not bring a thousand runs back at once.

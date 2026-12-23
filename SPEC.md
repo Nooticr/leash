@@ -2001,6 +2001,24 @@ task settle -> done: Text {
 - Values are read at the start of each attempt, and are part of what `reuse:`
   compares.
 
+### A tool under a condition: `refund when verified`
+
+```
+task act -> move: Move {
+  goal:  "What next? {asked}"
+  tools: [policy, refund(customer: order.customer) when verified, search when attempt > 1]
+}
+```
+
+`when` after a tool, and after the inputs it is given, offers it only where the
+condition holds. It is read at the start of each attempt and may read `attempt`, 1 the
+first time. Where it does not hold the agent is not told of the tool; if it calls it all
+the same, the call is not made and the attempt ends, as with any tool that is not the
+task's. A tool named in `requires:` or `answer:` is there every time, and takes no
+condition. Everything the compiler asks of a task is asked as if each of its tools were
+offered: a condition is no reason to give a tool that acts to an agent that reads text
+from outside.
+
 ### Text from outside, and what acts
 
 An agent reads text it did not choose: a customer's mail, a page, a file,
@@ -3903,6 +3921,29 @@ result holds a file, which belongs to the run that made it; and one that
 reads a memory a person may ask to have erased, which a kept result would
 outlive. A task that reads files is played each time (a file can change under
 the same path), and so is one an agent of another program does.
+
+### A form left out: `without`
+
+A task whose result is an `enum`, or a choice (`type Desk = "sales" | "refunds"`), a list
+of them, or one that may be none, can leave some of its forms out:
+
+```
+task act -> move: Move {
+  goal:    "What next? {asked}"
+  without: [Handoff when hops >= 2, Close when !verified]
+}
+```
+
+- Each is a shape of the enum by its name, or a text of the choice in quotes, always or
+  `when` a condition holds, which is read at the start of each attempt.
+- The model is held to a shape without them, and is not told that they exist. One that
+  hands such a form in all the same is refused, and told which are left. A person who
+  gives the result in its place is held to the same.
+- The compiler refuses a form the type does not have, one named twice, and a `without`
+  that leaves nothing. Where conditions leave nothing in a run, the attempt fails before
+  the model is asked, and says so.
+- The type stays what it is: a `match` on the result has an arm for every form.
+- `task.started` holds what was left out (`without`).
 
 ### What was said before: `history`
 
@@ -9452,7 +9493,8 @@ by without being judged), so that a test can play a run that is passed over. `ex
 `context.trimmed`, `task.reused`, `gate.blocked`, `notify.sent`, `branch.taken`, `memory.read`,
 `memory.written`, `knowledge.retrieved`, `data.masked`, `data.denied`,
 `spotlight.applied`, `task.made`, `workflow.made`, `made.refused`. `expect told describe "text"` holds if the agent of task
-`describe` was sent that text in its first message of any attempt. A judge of a
+`describe` was sent that text in its first message of any attempt, or as the answer to a
+result it handed in (`Not taken yet, ...`). A judge of a
 rubric is asked once for each criterion and answers its lines in turn, so a
 rubric of three criteria takes three lines for each attempt, in the order
 written.

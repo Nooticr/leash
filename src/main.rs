@@ -4071,8 +4071,14 @@ fn cmd_explain(path: &str, flags: &HashMap<String, String>) -> Result<i32, Strin
                 before.insert(x.path.as_str(), first);
             } else {
                 // Later turns of an attempt: what came back since.
-                for (who, m) in x.messages.iter().rev().take(1) {
-                    lines(&format!("then, from the {who}"), m);
+                // A turn that called tools and handed in is answered on both.
+                let since = x.messages.iter().rev();
+                let since: Vec<_> = since.take_while(|(who, _)| *who != "agent").collect();
+                for (who, m) in since.into_iter().rev() {
+                    match *who {
+                        "submit" => lines("then, of what it handed in", m),
+                        who => lines(&format!("then, from the {who}"), m),
+                    }
                 }
             }
             lines("the test has the agent answer", &x.answer);

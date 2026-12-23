@@ -6324,6 +6324,7 @@ impl<'a> Checker<'a> {
         // What the task reads of memory, sessions and knowledge: the keys
         // and queries are read where the task stands; the names are the
         // task's own, for its goal, its checks and what it remembers.
+        self.sometimes(t, scopes);
         for r in &t.kept.reads {
             self.names(&r.key, scopes, &mut vec![], r.line);
             if let Some(w) = &r.when {
@@ -6493,6 +6494,84 @@ impl<'a> Checker<'a> {
             scopes.pop();
         }
         self.bind(scopes, &t.out_name, t.line);
+    }
+
+    /// What the task offers under a condition: a tool it does not also ask
+    /// for every time, and forms its result has, not all of them.
+    fn sometimes(&mut self, t: &Task, scopes: &mut Scopes) {
+        for (s, what) in (t.tools_when.iter().map(|s| (s, "tools")))
+            .chain(t.without.iter().map(|s| (s, "without")))
+        {
+            let Some((e, src)) = &s.when else { continue };
+            if crate::expr::has_check(e) {
+                self.err(
+                    s.line,
+                    format!("`{what}: [{} when {src}]` calls a tool: call it before the task, and say what came of it", s.name),
+                );
+            }
+            // Which try this is, for its tools: an agent that failed may be
+            // offered more.
+            let tries = what == "tools";
+            if tries {
+                scopes.push(HashSet::from([crate::types::ATTEMPT.to_string()]));
+            }
+            self.names(e, scopes, &mut vec![], s.line);
+            if tries {
+                scopes.pop();
+            }
+        }
+        for s in &t.tools_when {
+            for (word, names) in [("requires", &t.requires), ("answer", &t.answer_from)] {
+                if names.contains(&s.name) {
+                    self.err(
+                        s.line,
+                        format!(
+                            "task `{}` offers `{}` only sometimes, and `{word}: [{}]` rests on it every time: take the condition or that line away",
+                            t.name, s.name, s.name
+                        ),
+                    );
+                }
+            }
+        }
+        if t.without.is_empty() {
+            return;
+        }
+        let of = crate::expr::type_name(&t.out_type);
+        let Some(forms) = crate::narrow::forms(&t.out_type, self.f) else {
+            self.err(
+                t.without[0].line,
+                format!("`without` leaves out shapes of an `enum` or choices of a type like `type Desk = \"sales\" | \"refunds\"`, and `{}` is {of}: what it may not be is an `ensure`", t.out_name),
+            );
+            return;
+        };
+        for (i, s) in t.without.iter().enumerate() {
+            if !forms.contains(&s.name) {
+                let hint = near(&s.name, forms.iter().map(String::as_str));
+                self.err(
+                    s.line,
+                    format!(
+                        "`without: [{}]`: {of} has no such form{hint}: it is one of {}",
+                        s.name,
+                        forms.join(", ")
+                    ),
+                );
+            } else if t.without[..i].iter().any(|o| o.name == s.name) {
+                self.err(
+                    s.line,
+                    format!(
+                        "`without` names `{}` twice: join the conditions with `||`",
+                        s.name
+                    ),
+                );
+            }
+        }
+        let always = |n: &String| t.without.iter().any(|s| s.name == *n && s.when.is_none());
+        if forms.iter().all(always) {
+            self.err(
+                t.without[0].line,
+                format!("`without` leaves nothing of {of}: the agent could hand in no result"),
+            );
+        }
     }
 
     /// What the program gives a tool of the task itself: inputs the tool

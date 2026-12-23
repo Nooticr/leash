@@ -4929,8 +4929,18 @@ impl<'s> Parser<'s> {
                     } else if self.eat_kw("fails") {
                         a.fails = Some(self.expr()?);
                     }
+                    let answers = a.returns.is_some() || a.fails.is_some();
                     attempts.push(a);
-                    if !self.eat_kw("then") {
+                    let more = self.eat_kw("then");
+                    // `returns "a", "b"`, `returns "a" then "b"`.
+                    let begins = matches!(self.peek(), Tok::Str(_) | Tok::Int(_) | Tok::Sym("["))
+                        || matches!(self.peek(), Tok::Ident(k) if k.starts_with(char::is_uppercase));
+                    if answers && (self.is_sym(",") || more && begins) {
+                        return self.stop(&format!(
+                            "what the next attempt hands in is said with its own `returns`: `task {n} returns \"a\" then returns \"b\"`"
+                        ));
+                    }
+                    if !more {
                         break;
                     }
                 }
@@ -5589,9 +5599,10 @@ impl<'s> Parser<'s> {
 
     /// `[search, refund(customer: order.customer)]`: the tools of a task,
     /// some with inputs the program gives them itself.
-    fn offered_list(&mut self) -> PResult<(Vec<String>, Vec<Fixed>)> {
+    #[allow(clippy::type_complexity)]
+    fn offered_list(&mut self) -> PResult<(Vec<String>, Vec<Fixed>, Vec<Sometimes>)> {
         self.expect_sym("[")?;
-        let (mut tools, mut fixed) = (vec![], vec![]);
+        let (mut tools, mut fixed, mut sometimes) = (vec![], vec![], vec![]);
         while !self.is_sym("]") {
             let line = self.line();
             let tool = self.ident()?;
@@ -5608,11 +5619,43 @@ impl<'s> Parser<'s> {
                     line,
                 });
             }
+            if self.eat_kw("when") {
+                sometimes.push(Sometimes {
+                    name: tool.clone(),
+                    when: Some(self.expr_src()?),
+                    line,
+                });
+            }
             tools.push(tool);
             self.eat_sym(",");
         }
         self.expect_sym("]")?;
-        Ok((tools, fixed))
+        Ok((tools, fixed, sometimes))
+    }
+
+    /// `[Handoff, "refunds" when desk == "refunds"]`: the forms of a result
+    /// left out, each always or under a condition.
+    fn left_out(&mut self) -> PResult<Vec<Sometimes>> {
+        self.expect_sym("[")?;
+        let mut out = vec![];
+        while !self.is_sym("]") {
+            let line = self.line();
+            let name = match self.peek() {
+                Tok::Str(_) => self.string()?,
+                _ => self.ident()?,
+            };
+            let when = match self.eat_kw("when") {
+                true => Some(self.expr_src()?),
+                false => None,
+            };
+            out.push(Sometimes { name, when, line });
+            self.eat_sym(",");
+        }
+        if out.is_empty() {
+            return self.err("`without: []` leaves nothing out: name a shape or a choice of the result, or take the line away");
+        }
+        self.expect_sym("]")?;
+        Ok(out)
     }
 
     fn type_decl(&mut self) -> PResult<TypeDecl> {
@@ -11228,6 +11271,8 @@ impl<'s> Parser<'s> {
             system: t.system.clone(),
             goal,
             history: t.history.clone(),
+            tools_when: vec![],
+            without: vec![],
             tools: vec![],
             reads: vec![list.clone()],
             fixed: vec![],
@@ -11340,6 +11385,8 @@ impl<'s> Parser<'s> {
             label: None,
             goal: vec![],
             history: None,
+            tools_when: vec![],
+            without: vec![],
             by: None,
             system: None,
             tools: vec![],
@@ -11424,7 +11471,12 @@ impl<'s> Parser<'s> {
                 }
                 t.history = Some(self.expr_src()?);
             } else if self.setting("tools")? {
-                (t.tools, t.fixed) = self.offered_list()?;
+                (t.tools, t.fixed, t.tools_when) = self.offered_list()?;
+            } else if self.setting("without")? {
+                if !t.without.is_empty() {
+                    return self.err("a task says `without:` once");
+                }
+                t.without = self.left_out()?;
             } else if self.setting("reads")? {
                 t.reads = self.reads_list(&mut t.kept)?;
             } else if self.setting("remembers")? {
@@ -11525,6 +11577,7 @@ impl<'s> Parser<'s> {
                             "goal",
                             "history",
                             "tools",
+                            "without",
                             "requires",
                             "delegates",
                             "makes",
@@ -11556,7 +11609,7 @@ impl<'s> Parser<'s> {
                     return self.stop("the `system` of a task is a text in quotes: `system: \"{expert()}\"` for one worked out");
                 }
                 return self.err(&format!(
-                    "a task takes `label`, `by`, `system`, `goal`, `history`, `tools`, `requires`, `delegates`, `makes`, `reads`, `remembers`, `knows`, `learns`, `autonomy`, `fix`, `example`, `empty: ok`, `unchecked: ok`, `reuse`, `within`, `best of`, `ensure`, `should` and `on fail`{}",
+                    "a task takes `label`, `by`, `system`, `goal`, `history`, `tools`, `without`, `requires`, `delegates`, `makes`, `reads`, `remembers`, `knows`, `learns`, `autonomy`, `fix`, `example`, `empty: ok`, `unchecked: ok`, `reuse`, `within`, `best of`, `ensure`, `should` and `on fail`{}",
                     hint
                 ));
             }

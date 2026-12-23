@@ -676,25 +676,35 @@ impl Host for TestHost<'_> {
         let messages = req
             .messages
             .iter()
-            .map(|m| match m {
-                Msg::User(text) => ("engine", text.clone()),
-                Msg::Earlier { agent, text } => (crate::history::side(*agent), text.clone()),
+            .flat_map(|m| match m {
+                Msg::User(text) => vec![("engine", text.clone())],
+                Msg::Earlier { agent, text } => {
+                    vec![(crate::history::side(*agent), text.clone())]
+                }
                 Msg::Assistant { text, calls, .. } => {
                     let mut said: Vec<String> = vec![];
                     if !text.trim().is_empty() {
                         said.push(text.clone());
                     }
                     said.extend(calls.iter().map(|c| format!("{}({})", c.name, c.args)));
-                    ("agent", said.join("\n"))
+                    vec![("agent", said.join("\n"))]
                 }
-                Msg::ToolResults(results) => (
-                    "tool",
-                    results
-                        .iter()
-                        .map(|r| format!("{}: {}", r.name, r.content))
-                        .collect::<Vec<_>>()
-                        .join("\n"),
-                ),
+                // What a tool answered, and what the engine says of a result
+                // handed in: that it is not taken yet, and why.
+                Msg::ToolResults(results) => [("tool", false), ("submit", true)]
+                    .into_iter()
+                    .filter_map(|(side, engine)| {
+                        let of: Vec<String> = results
+                            .iter()
+                            .filter(|r| (r.name == "submit") == engine)
+                            .map(|r| match engine {
+                                true => r.content.clone(),
+                                false => format!("{}: {}", r.name, r.content),
+                            })
+                            .collect();
+                        (!of.is_empty()).then(|| (side, of.join("\n")))
+                    })
+                    .collect(),
             })
             .collect();
         let answer = match &answered {
@@ -2804,7 +2814,8 @@ fn play_run<'f>(
                 let hears = |x: &&&Exchange| {
                     let mut all = x.messages.iter();
                     all.any(|(who, m)| {
-                        ["engine", "user", "assistant"].contains(who) && m.contains(text.as_str())
+                        ["engine", "submit", "user", "assistant"].contains(who)
+                            && m.contains(text.as_str())
                     })
                 };
                 let times = told.iter().filter(hears).count();
