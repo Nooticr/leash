@@ -7618,6 +7618,8 @@ no program, `leash run` uses the current directory.
 | `leash cancel <program> <RUN.jsonl> --as ROLE [--reason TEXT] [--spawned yes]` | tells a run to stop |
 | `leash pause <program> [RUN.jsonl] --as ROLE [--reason TEXT] [--workflow NAME] [--runs DIR]` | a run, a workflow's or the program's do nothing new until resumed; with no `--as`, says what is paused |
 | `leash resume <program> [RUN.jsonl] --as ROLE [--workflow NAME] [--runs DIR]` | lets it go on, each run from where it was |
+| `leash tell <program> <RUN.jsonl> TEXT --as ROLE [--step NAME] [--by PERSON]` | says something to the agents at work in a run, read before their next turn |
+| `leash runs [DIR] [--state STATE] [--workflow NAME] [--since 7d] [--last 50] [--json yes]` | the runs of a folder: where each stands, what it waits for or why it ended, what it cost |
 | `leash audit <program> <RUN.jsonl> [--verify] [--pubkey HEX] [--head HASH] [--format json]` | was the whole plan played? and is the journal as the run wrote it (a chain of hashes, signatures where the policy signs, and the head kept beside it in `.heads/`, or the one given with `--head`); exits 1 on the first line edited, removed or added, or on a journal cut back behind its head (`--verify`: also on a journal not chained, or signed and not checked), 2 for a run not ended |
 | `leash policy check <program> --against RUNS [--format json] [--settings code\|board]` | what the policy would have done to the calls of real past runs (refused, asked, notified, let through) against what happened; nothing is called |
 | `leash trial <program> [name] [--runs DIR] [--since DATE] [--format json]` | what each agent of a `trial` gave on the runs that drew it, and whether more than chance tells them apart |

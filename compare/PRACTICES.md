@@ -40,7 +40,7 @@ worded as what they are known for.
 | Retries with backoff, per step | Temporal, Inngest, Prefect | **has, for tasks**: `on fail transient { retry 3 backoff 2s ... }`, a section for each kind of failure, `escalate to`; the service's own 429 and 5xx are retried honouring `Retry-After`. A plain `call` step has the engine's retries only: a tool to be tried again under a policy is given to a task |
 | One item failing without stopping the batch | Prefect mapped tasks, Inngest per-step errors, Temporal try/catch around a child | **lacked** (the first failure ended the loop and the run; `care` worked around it with a value). **Now has**: `for ... isolated as lost` |
 | Traces in OpenTelemetry | Pydantic AI + Logfire, OpenAI Agents tracing, Mastra, Prefect | **lacked** (the journal was readable only by Leash's own tools). **Now has**: `leash trace`, OTLP/JSON with `gen_ai.*` attributes |
-| A live view of a run | Prefect and Dagster UIs, LangGraph Studio, Temporal UI | **has, smaller**: the tree in the terminal, `leash status --watch`, the server's SSE feed, `GET /runs`, and a page served by `leash serve --view yes`: the runs, each step as it goes, the questions answered there, a run started or stopped. No graph of the program, and no figures over many runs |
+| A live view of a run | Prefect and Dagster UIs, LangGraph Studio, Temporal UI | **has, smaller**: the tree in the terminal, `leash status --watch`, the server's SSE feed, `GET /runs`, and a page served by `leash serve --view yes`: the runs, each step as it goes, the questions answered there, its agent told something, a run started, paused or stopped. `leash runs` lists them in the terminal. No graph of the program, and no figures over many runs |
 | Cost, tokens and limits per run | Logfire, Prefect, OpenAI usage | **has**: per run in `status`, `limit money/turns`, `budget` |
 | Data-quality checks on what a step produced | Dagster asset checks | **has**: `ensure`, and `leash test` says which wrong results the checks let through |
 | Cross-run memory (what was said to this customer before) | LangGraph store, Mastra memory, OpenAI sessions, MCP resources | **has**: `memory` and `session`, by subject, read and written on the journal, erased on request; notes a workflow keeps between runs |
@@ -49,6 +49,7 @@ worded as what they are known for.
 | Evals over datasets, scored | Pydantic Evals, Mastra scorers, DSPy metrics | **has**: `eval` with `cases from file`, `score ... at least 90%`, exit code 1 when under |
 | Tools from MCP servers | all of them | **has, held**: contracts, `tools.lock` (a changed tool stops the run), call keys as idempotency |
 | One run, or every agent at once, held and let go on by a person | Restate, Temporal (pause a workflow, an activity) | **lacked** (a run could only be stopped, for good). **Now has**: `leash pause` and `leash resume`, and the same over HTTP and on the page: a run, a workflow, a program, a workspace; what comes meanwhile is taken and waits; an agent goes on from the turn it was in |
+| A word to an agent while it works | Claude Agent SDK (messages sent while it runs), LangGraph (state updates), Temporal (signals) | **lacked** (a run could be answered, or stopped). **Now has**: `leash tell`: read before the next turn and before a result is taken, the checks and approvals as they were, said again at the same turn when the run is played again |
 | What an agent did before it waited for a person, kept when it goes on | Temporal and Restate (steps are recorded); in LangGraph the node is played again from its start | **lacked, and it was a fault**: the turns and the calls before an approval were asked and made again. **Now has**: both are read back from the journal, after an approval, a pause or a crash |
 | A run begun by another service's call (GitHub, Stripe, Slack) | Restate, Inngest; 12-factor agents, factor 11 ("trigger from anywhere") | **lacked** (somebody's own server had to check the call and say the signal). **Now has**: `webhook "/github" from github key ...`: the signature checked, the body read as a type, one call sent twice taken once, what a stranger wrote in it kept from what acts |
 | A workflow offered as an MCP server (tools, and resources, prompts) | MCP spec; Mastra, Pydantic AI can serve agents | **has**: `expose ... mcp: yes`, over HTTP or started by an assistant on the same machine (`leash mcp`), in the old and the new version of the protocol, with the questions to a person asked at the other end; each workflow is a prompt its user can fill, and each run a resource to read again. The other way, a tool reads a server's resource by its address. No subscription to a change |
@@ -112,6 +113,17 @@ runs, a check that stops the work it runs beside, a search over prompts, and a w
 view of runs (`leash serve --view yes`). So are the resources and prompts of MCP,
 added to it since. What is left is in the rows above that say **smaller**, and
 what follows.
+
+Three things others list are left out on purpose, or for now:
+
+- **Records encrypted by the engine** (Temporal's payload codecs). They hide what
+  runs hold from whoever runs the server. A Leash server is your own: an encrypted
+  disk covers all it keeps, and the engine promises nothing about it.
+- **Searching among very many tools** (tool search in the Claude API). A task names
+  the tools it may call, so that a person can read what an agent may do; a model
+  that looked for its own would undo that.
+- **Speaking with an agent in real time**, by voice. An agent hears and speaks files
+  (`does: speech_to_text`, `text_to_speech`); there is no live line.
 
 What has not been tried on the real thing is not on this list but matters as
 much: see [Project status](../docs/src/appendix-06-status.md).

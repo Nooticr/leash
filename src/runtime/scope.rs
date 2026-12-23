@@ -147,8 +147,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         self.journal.with(|j| {
             let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
             let mut sum = 0i64;
-            for e in &j.events {
-                if e["kind"] != "tool.called" || !e["data"]["by"].is_null() {
+            for e in j.of_kind("tool.called") {
+                if !e["data"]["by"].is_null() {
                     continue;
                 }
                 let tool = e["data"]["tool"].as_str().unwrap_or("");
@@ -304,12 +304,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     .map(|it| {
                         let used = self.journal.with(|j| {
                             let mut seen = std::collections::HashSet::new();
-                            j.events
-                                .iter()
-                                .filter(|e| {
-                                    e["kind"] == "limit.window"
-                                        && e["data"]["limit"] == it.id.as_str()
-                                })
+                            j.of_kind("limit.window")
+                                .filter(|e| e["data"]["limit"] == it.id.as_str())
                                 .filter(|e| {
                                     let inside = match it.now {
                                         // Sliding: each call by its own moment.
@@ -411,7 +407,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 None => {
                     let (turns, micros) = self.journal.with(|j| {
                         let (mut t, mut m) = (0i64, 0i64);
-                        for e in j.events.iter().filter(|e| e["kind"] == "agent.turn") {
+                        for e in j.of_kind("agent.turn") {
                             if !e["data"]["agent"]
                                 .as_str()
                                 .is_some_and(|by| ps::covers(file, &c.agent, by))

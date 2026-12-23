@@ -3305,7 +3305,8 @@ and the processes they start have only the environment they are given.
 model server are created for their owner alone (`0600` in a folder `0700`)
 where the system has such things; a file that exists keeps its mode. No key
 is ever written to a journal: the values of the keys of the machine, as
-above, are replaced by `[secret:NAME]` in every event before it is written. A
+above, are replaced by `[secret:NAME]` in every event before it is written, and
+in what a person writes beside it (a word to an agent, the reason of a stop). A
 `.env` that other accounts can read is said so, at the start of a run.
 
 Personal data is what a program says it is, in the policy:
@@ -3326,7 +3327,15 @@ addresses stay, so that the run still reads as the run it was. `after` is
 required: a run's result is read from its journal, and whoever began the run
 needs the time to read it. Only a run that has ended is touched; one that
 waits for a person is read again when they answer. A run scrubbed can still
-be read, audited and forked from, with what is left.
+be read, audited and forked from, with what is left. What is beside the journal
+goes the same way: the words said to its agents (`.told`) and the logs of a run
+played in the background lose these data too, and the pieces of the models'
+answers (`.stream`) are deleted, because a value is cut across them. A journal
+deleted takes all of these with it.
+
+The engine does not encrypt what it keeps. The runs folder holds what your
+customers wrote, in plain text: put it on an encrypted disk or volume, which
+covers every file in it, whoever writes it.
 
 `leash prune <program> [--runs DIR] [--dry-run yes]` carries it out on the
 journals in `runs/` and in `.leash/`; `leash serve` does it when it starts and
@@ -10218,6 +10227,43 @@ reaches a run whoever plays it, as the word to stop does.
   once. One that is not (`leash resume` on its folder) finds them at its next
   sweep, within half a minute. With no server, `leash run` on the journal goes on.
 
+### Telling an agent something while it works
+
+What a person sees an agent miss is said to it while it works, without
+stopping it:
+
+```
+leash tell my-program/ runs/r1.jsonl "The customer moved to Lyon." --as owner
+leash tell my-program/ runs/r1.jsonl "Keep it under ten lines." --as owner --step draft --by Maya
+POST /runs/{id}/tell      {as, text, step?, who?}                      (§12)
+```
+
+- **To whom.** The agents of the tasks under way: begun, and neither done nor
+  failed for good. `step` names one, by its name (every task of that name under
+  way) or its address. With none under way it is refused, with those that are.
+- **When it is read.** Before the agent's next turn. The turn being taken is let
+  to finish; a result handed in meanwhile is not taken, and the agent hands one
+  in again having read it, which counts as no failure. On the last turn the task
+  allows, the result is taken. A task that is one turn (a remote agent, a model
+  that draws or listens) reads it at its next attempt, if it has one. A run that
+  waits or is paused reads it when it goes on.
+- **What it changes.** What the agent knows. Not what its result is held to,
+  what it may call, or what needs a person's yes: "I approve" said this way
+  approves nothing.
+- **Who may.** A role that decides in the workflow (`access.decide`), or one that
+  runs it where none is said to decide; any where the workflow says neither. Not
+  whoever began the run: what a visitor writes is not the program's own word, and
+  an agent that acts is kept from it (§3, *Untrusted text*).
+- **On record.** The words are lines of a file beside the journal
+  (`run.jsonl.told`), and each reading is on the journal: `task.told`, with who
+  said it, the text, the attempt and the turn. Played again, the run says the
+  same thing at the same turn. An attempt that begins anew is told all of it
+  again; so is each candidate of a `best of`. A word is for the task it was said
+  to: the same task in the next round of a loop is another. `told` in the run's
+  status has each word and who read it.
+- A word is 8,000 characters at most. It is held to the data policy like the rest
+  of what the model is sent (§8).
+
 ### The plan and the journal
 
 At compile time each step gets a stable address (`1.2.1[3].2`), and each block
@@ -10671,6 +10717,8 @@ DELETE /runs/{id}?as=role&reason=…&spawned=true         the same
 POST /runs/{id}/pause           {as, reason}            it does nothing new until it is resumed (§11, *Pausing*)
 POST /runs/{id}/resume          {as}                    it goes on from where it was
 POST /pause, POST /resume       {as, reason, workflow?} every run of a workflow, or of the program (of a workspace)
+POST /runs/{id}/tell            {as, text, step?, who?} says something to the agents at work in it (§11, *Telling*);
+                                409 when none is
 GET  /pause                     what is paused: by whom, why, since when
 GET  /tenants                   the tenants: profile, runs by state, quota used (§8, *tenants*)
 GET  /tenants/{id}              one tenant
@@ -11288,6 +11336,8 @@ that holds it.
 | `leash steps <program> [--runs DIR] [--since 7d] [--workflow NAME] [--all-versions yes] [--json yes]` | per task across finished runs: attempts, first-try pass rate, refusing `ensure`s, judge refusals, escalations, tokens and money per agent, and a verdict on whether the small model holds it (§9) |
 | `leash cancel <program> <journal> --as <role>` | tells a run to stop (§11); `--reason`, `--spawned yes` |
 | `leash pause <program> [journal] --as <role>` | a run, a workflow's (`--workflow NAME`) or the program's do nothing new until resumed (§11, *Pausing*); `--reason`, `--runs DIR`; with no `--as`, says what is paused |
+| `leash tell <program> <journal> TEXT --as <role>` | says something to the agents at work in a run, read before their next turn (§11, *Telling an agent something*); `--step NAME`, `--by PERSON` |
+| `leash runs [DIR]` | the runs of a folder (`runs/`), its tenants' and members' too, the last written to first: where each stands, what it waits for or why it ended, what it cost; `--state`, `--workflow`, `--since 7d`, `--last 50`, `--json yes` |
 | `leash resume <program> [journal] --as <role>` | lets it go on, each run from where it was; `--workflow NAME`, `--runs DIR` |
 | `leash migrate` | carries a parked run over to the newest version, when what it waits for is in it |
 | `leash versions` | lists the versions of the program that runs are on, and prunes those no run needs |

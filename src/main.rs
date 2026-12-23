@@ -115,6 +115,14 @@ const USAGE: &str = "leash: a workflow language for agents
                                          With no --as: say what is paused
   leash resume <program> [RUN.jsonl] --as ROLE [--workflow NAME] [--runs DIR]
                                          let it go on, each run from where it stopped
+  leash tell   <program> <RUN.jsonl> TEXT --as ROLE [--step NAME] [--by PERSON]
+                                         say something to the agents at work in a run, or to
+                                         the one of a task: read before its next turn, and
+                                         kept in the journal
+  leash runs   [DIR] [--state STATE] [--workflow NAME] [--since 7d] [--last 50] [--json yes]
+                                         the runs of a folder (runs/), the last written to first:
+                                         where each stands, what it waits for or why it ended,
+                                         and what it cost
   leash status <RUN.jsonl> [program] [--watch yes] [--view tree|lines] [--format text|json]
                                          the run; in a terminal, as the tree `leash run`
                                          draws (its program named, or this directory's);
@@ -506,7 +514,10 @@ fn real_main() -> i32 {
                     .get(1)
                     .is_some_and(|p| leash::workspace::is_workspace(p)));
         if !keeps_root {
-            let root = flags.get("runs").cloned().unwrap_or_else(|| "runs".into());
+            // `leash runs DIR` names the folder without a flag.
+            let named = pos.get(1).filter(|_| cmd == Some("runs"));
+            let root = flags.get("runs").or(named).cloned();
+            let root = root.unwrap_or_else(|| "runs".into());
             match leash::tenant::dir_of(std::path::Path::new(&root), &t) {
                 Ok(d) => {
                     flags.insert("runs".into(), d.to_string_lossy().to_string());
@@ -761,6 +772,7 @@ fn real_main() -> i32 {
         Some(word @ ("pause" | "resume")) if pos.len() == 2 || pos.len() == 3 => {
             cmd_pause(word == "pause", &pos[1], pos.get(2).map(String::as_str), &flags)
         }
+        Some("tell") if pos.len() == 4 => cmd_tell(&pos[1], &pos[2], &pos[3], &flags),
         Some("status") if pos.len() == 2 || pos.len() == 3 => {
             cmd_status(&pos[1], pos.get(2).map(String::as_str), &flags)
         }
@@ -774,6 +786,7 @@ fn real_main() -> i32 {
         Some("costs") if pos.len() == 2 => cmd_costs(&pos[1], &flags),
         Some("steps") if pos.len() == 2 => cmd_steps(&pos[1], &flags),
         Some("calls") if pos.len() == 2 => cmd_calls(&pos[1], &flags),
+        Some("runs") if pos.len() <= 2 => cmd_runs(pos.get(1).map(String::as_str), &flags),
         Some("adopt") if pos.len() == 3 => cmd_adopt(&pos[1], &pos[2], &flags),
         Some("learn") if (2..=4).contains(&pos.len()) => cmd_learn(&pos[1..], &flags),
         Some("tune") if pos.len() == 3 => cmd_tune(&pos[1], &pos[2], &flags),
@@ -5441,6 +5454,36 @@ fn cmd_answer(
 
 /// Stops a run, and the runs it spawned when asked. A run nobody is playing
 /// is wound up here; one that another process plays stops at its next step.
+/// `leash tell`: a word to the agents at work in a run.
+fn cmd_tell(
+    program: &str,
+    journal: &str,
+    text: &str,
+    flags: &HashMap<String, String>,
+) -> Result<i32, String> {
+    tenant_guard(journal, flags)?;
+    let role = flags
+        .get("as")
+        .ok_or("--as ROLE is required: who is speaking?")?;
+    let flag = |name: &str| flags.get(name).map(String::as_str);
+    let program = load(program)?;
+    let s = leash::tell(&program, journal, role, flag("by"), flag("step"), text)?;
+    let last = s["told"].as_array().and_then(|t| t.last());
+    let to = last.and_then(|w| w["to"].as_array());
+    let mut names: Vec<String> = vec![];
+    for t in s["at_work"].as_array().into_iter().flatten() {
+        let name = format!("`{}`", t["step"].as_str().unwrap_or(""));
+        if to.is_some_and(|to| to.contains(&t["addr"])) && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    println!("told: {} before the next turn", names.join(", "));
+    if s["paused"].is_object() {
+        println!("the run is paused: it is read once `leash resume` lets it go on");
+    }
+    Ok(0)
+}
+
 fn cmd_cancel(program: &str, path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
     tenant_guard(path, flags)?;
     let role = flags
@@ -5593,17 +5636,14 @@ fn paused_where(
     path: &str,
     flags: &HashMap<String, String>,
 ) -> Result<(Vec<Program>, std::path::PathBuf), String> {
-    let runs = std::path::Path::new(flags.get("runs").map(String::as_str).unwrap_or("runs"));
+    // With `--tenant`, `--runs` is that tenant's folder already.
+    let runs = std::path::PathBuf::from(flags.get("runs").map(String::as_str).unwrap_or("runs"));
     if leash::workspace::is_workspace(path) {
         let ws = load_workspace(path)?;
         let programs = ws.members.into_iter().map(|m| m.program).collect();
-        return Ok((programs, runs.to_path_buf()));
+        return Ok((programs, runs));
     }
-    let dir = match flags.get("tenant") {
-        Some(t) => leash::tenant::dir_of(runs, t)?,
-        None => runs.to_path_buf(),
-    };
-    Ok((vec![load(path)?], dir))
+    Ok((vec![load(path)?], runs))
 }
 
 /// `leash status RUN.jsonl [program]`: in a terminal, the run as the tree
@@ -5701,6 +5741,31 @@ fn cmd_status(
     }
     if s["cancelling"] == true {
         println!("told to stop: whoever plays it stops before its next step");
+    }
+    for w in s["told"].as_array().into_iter().flatten() {
+        let text = w["text"].as_str().unwrap_or("").replace('\n', " ");
+        let read: Vec<String> = w["read"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|r| {
+                format!(
+                    "`{}` at turn {}",
+                    r["step"].as_str().unwrap_or(""),
+                    r["turn"]
+                )
+            })
+            .collect();
+        println!(
+            "told by {}: {} ({})",
+            w["who"].as_str().or(w["by"].as_str()).unwrap_or(""),
+            leash::expr::short(&Value::from(text), 160).trim_matches('"'),
+            if read.is_empty() {
+                "not read yet".into()
+            } else {
+                format!("read by {}", read.join(", "))
+            }
+        );
     }
     for line in leash::unchecked::said(&leash::unchecked::from_json(&s["unchecked"])) {
         println!("{line}");
@@ -7010,6 +7075,119 @@ fn cmd_calls(path: &str, flags: &HashMap<String, String>) -> Result<i32, String>
         "\n{} call(s). `leash status <journal>` shows one where it stands; in the journal, every line of a call carries `call.key`",
         found.len()
     );
+    Ok(0)
+}
+
+/// `leash runs`: the runs of a folder, and of the tenants and members under it.
+fn cmd_runs(dir: Option<&str>, flags: &HashMap<String, String>) -> Result<i32, String> {
+    let dir = match (dir, flags.get("runs")) {
+        // With `--tenant`, `--runs` is that tenant's folder already.
+        (_, Some(d)) if flags.contains_key("tenant") => d.clone(),
+        (Some(_), Some(_)) => return Err("`leash runs DIR` or `--runs DIR`: not both".into()),
+        (Some(d), None) => d.to_string(),
+        (None, Some(d)) => d.clone(),
+        (None, None) => "runs".into(),
+    };
+    let at = std::path::PathBuf::from(&dir);
+    if !at.is_dir() {
+        return Err(format!(
+            "{dir}: no such folder. Runs are kept in `runs/` beside the program, or where `--runs` or `--journal` said"
+        ));
+    }
+    let state = flags.get("state").cloned();
+    if let Some(s) = state
+        .as_deref()
+        .filter(|s| !leash::runs::STATES.contains(s))
+    {
+        return Err(format!("--state {s}: {}", leash::runs::STATES.join(", ")));
+    }
+    let last = match flags.get("last") {
+        None => 50,
+        Some(n) => n
+            .parse::<usize>()
+            .ok()
+            .filter(|n| *n > 0)
+            .ok_or("--last takes a number of runs, 1 or more")?,
+    };
+    let wanted = leash::runs::Wanted {
+        state,
+        workflow: flags.get("workflow").cloned(),
+        since: since_flag(flags)?.map(|ms| leash::inbox::now_ms().saturating_sub(ms)),
+        last,
+    };
+    let (runs, more) = leash::runs::list(&at, &wanted);
+    if flags.get("json").is_some_and(|j| j == "yes" || j == "true")
+        || flags.get("format").is_some_and(|f| f == "json")
+    {
+        let all = serde_json::json!({"runs": runs, "more": more});
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&all).map_err(|e| e.to_string())?
+        );
+        return Ok(0);
+    }
+    if runs.is_empty() {
+        println!("no such run in {}", at.display());
+        return Ok(0);
+    }
+    let text = |v: &Value| v.as_str().unwrap_or("").to_string();
+    let mut rows: Vec<[String; 5]> = vec![[
+        "run".into(),
+        "began (UTC)".into(),
+        "workflow".into(),
+        "state".into(),
+        "cost".into(),
+    ]];
+    for r in &runs {
+        let began = r["started_at"]
+            .as_i64()
+            .and_then(chrono::DateTime::from_timestamp_millis)
+            .map(|t| t.format("%Y-%m-%d %H:%M").to_string());
+        let cost: Vec<String> = r["cost"]["money"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(c, v)| format!("{} {c}", v.as_str().unwrap_or("")))
+            .collect();
+        rows.push([
+            text(&r["journal"]),
+            began.unwrap_or_default(),
+            text(&r["workflow"]),
+            text(&r["state"]),
+            if cost.is_empty() {
+                "-".into()
+            } else {
+                cost.join(", ")
+            },
+        ]);
+    }
+    let wide = |i: usize| rows.iter().map(|r| r[i].chars().count()).max().unwrap_or(0);
+    let wide = [wide(0), wide(1), wide(2), wide(3), wide(4)];
+    for (i, row) in rows.iter().enumerate() {
+        let cells: Vec<String> = row
+            .iter()
+            .zip(wide)
+            .map(|(c, w)| format!("{c}{}", " ".repeat(w - c.chars().count())))
+            .collect();
+        let why = match i {
+            0 => String::new(),
+            i => text(&runs[i - 1]["why"]),
+        };
+        println!("{}", format!("{}  {why}", cells.join("  ")).trim_end());
+    }
+    let mut by_state: Vec<(String, usize)> = vec![];
+    for r in &runs {
+        let s = text(&r["state"]);
+        match by_state.iter_mut().find(|(n, _)| *n == s) {
+            Some((_, n)) => *n += 1,
+            None => by_state.push((s, 1)),
+        }
+    }
+    let states: Vec<String> = by_state.iter().map(|(s, n)| format!("{n} {s}")).collect();
+    println!("\n{} run(s): {}", runs.len(), states.join(", "));
+    if more > 0 {
+        println!("{more} older not looked at: `--last {}`", last * 4);
+    }
     Ok(0)
 }
 

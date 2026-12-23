@@ -90,7 +90,7 @@ pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 122] = [
+pub const EVENT_KINDS: [&str; 123] = [
     "once.claimed",
     "once.found",
     "task.reused",
@@ -171,6 +171,7 @@ pub const EVENT_KINDS: [&str; 122] = [
     "task.attempt_interrupted",
     "task.attempt_resumed",
     "task.paused",
+    "task.told",
     "task.escalated",
     "task.done",
     "task.failed",
@@ -2497,7 +2498,7 @@ impl<'a> Checker<'a> {
             "run.failed" => "use `on error`",
             "run.cancelled" | "workflow.cancelled" => "use `on cancel`",
             "ask.answered" | "hook.fired" | "handler.called" | "handler.failed" | "run.spawned"
-            | "run.migrated" | "run.paused" | "run.resumed" | "task.paused" => "no hook can see it",
+            | "run.migrated" | "run.paused" | "run.resumed" | "task.paused" | "task.told" => "no hook can see it",
             "approval.decided" => {
                 "it is written by the run a queued call is handed to: listen for the signal `approval_decided`"
             }

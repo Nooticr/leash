@@ -314,6 +314,7 @@ server they hold the token of. It shows:
   box to write in. A tool call that needs a yes is shown with everything it
   would send, however long. Give your name at the top and it is kept with
   each answer, beside the role;
+- **a way to say something to the agent at work**, and whether it has read it;
 - **a way to pause it** and let it go on, and **to stop it**, with why;
 - **a form to start one**, for a role that may: the workflow, and a box for
   each of its inputs.
@@ -480,6 +481,11 @@ The answer, and that of `GET /pause`, is what is paused: `{"paused": [{"of":
 and plays them once it is resumed. `/pause` on a server of a
 [workspace](ch13-02-workspaces.md) holds every member.
 
+`POST /runs/{id}/tell` with `{as, text, step, who}` says something to the agents at
+work in a run, which read it before their next turn
+([Telling an agent something](ch15-01-runs.md#telling-an-agent-something-leash-tell)).
+It is `409` when none is at work.
+
 ## Who holds what: `/locks`
 
 A program whose runs [take turns](ch12-04-locks.md) has one more thing to
@@ -593,6 +599,7 @@ curl localhost:7700/ready
 | `POST /runs/{id}/pause`, `/resume` | `{as, reason}`: the run does nothing new until it is resumed |
 | `POST /pause`, `POST /resume` | `{as, reason, workflow}`: every run of a workflow, or of the program |
 | `GET /pause` | what is paused: by whom, why, since when |
+| `POST /runs/{id}/tell` | `{as, text, step, who}`: says something to the agents at work in it |
 | `POST /runs/{id}/migrate` | `{as, dry_run}`: carries a parked run to the newest version |
 | `GET /locks` | the locks held and waited for: by which run, since when |
 | `POST /locks/{name}/release` | `{key}`: lets go of one whose run is gone |

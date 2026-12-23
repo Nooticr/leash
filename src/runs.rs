@@ -1,0 +1,172 @@
+//! The runs of a folder, as a person goes through them: what each is, where it
+//! stands, what it waits for or why it ended, and what it cost.
+
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+/// The states a run can be in, as `leash status` says them.
+pub const STATES: [&str; 8] = [
+    "starting",
+    "running",
+    "waiting",
+    "paused",
+    "held",
+    "done",
+    "failed",
+    "cancelled",
+];
+
+/// Which runs are wanted.
+#[derive(Debug, Clone, Default)]
+pub struct Wanted {
+    pub state: Option<String>,
+    pub workflow: Option<String>,
+    /// Those that began at this time or later, in ms since the epoch.
+    pub since: Option<u64>,
+    /// No more than this many: those written to last. 0: all.
+    pub last: usize,
+}
+
+/// Every journal under a folder, whichever tenant's or member's, with when it
+/// was last written to: the latest first. Hidden folders are the engine's own.
+fn journals(dir: &Path, deep: usize, out: &mut Vec<(SystemTime, PathBuf)>) {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if e.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        if p.is_dir() {
+            if deep > 0 {
+                journals(&p, deep - 1, out);
+            }
+        } else if p.extension().is_some_and(|x| x == "jsonl") {
+            let at = e.metadata().and_then(|m| m.modified());
+            out.push((at.unwrap_or(SystemTime::UNIX_EPOCH), p));
+        }
+    }
+}
+
+/// The runs wanted, the last written to first, and how many more there are
+/// than `last` let through (journals not opened). A file that is not the
+/// journal of a run is passed over.
+pub fn list(dir: &Path, w: &Wanted) -> (Vec<Value>, usize) {
+    let mut files = vec![];
+    // `runs/<member>/tenants/<id>` is as deep as the engine lays them.
+    journals(dir, 4, &mut files);
+    files.sort_by(|a, b| b.cmp(a));
+    let (mut out, mut left) = (vec![], files.len());
+    for (_, path) in files {
+        if w.last > 0 && out.len() == w.last {
+            break;
+        }
+        left -= 1;
+        let journal = path.to_string_lossy().to_string();
+        let Ok(s) = crate::status(&journal) else {
+            continue;
+        };
+        // A run accepted a moment ago has nothing written yet; a file with
+        // lines and no event in them is somebody's own.
+        if s["state"] == "starting" && path.metadata().is_ok_and(|m| m.len() > 0) {
+            continue;
+        }
+        if w.state.as_ref().is_some_and(|x| s["state"] != x.as_str())
+            || w.workflow
+                .as_ref()
+                .is_some_and(|x| s["workflow"] != x.as_str())
+            || w.since
+                .is_some_and(|t| s["started_at"].as_u64().unwrap_or(0) < t)
+        {
+            continue;
+        }
+        out.push(json!({
+            "id": path.file_stem().and_then(|n| n.to_str()).unwrap_or(""),
+            "journal": journal,
+            "workflow": s["workflow"],
+            "state": s["state"],
+            "started_at": s["started_at"],
+            "ended_at": s["ended_at"],
+            "cost": s["cost"],
+            "why": why(&s),
+        }));
+    }
+    (out, left)
+}
+
+fn cut(text: &str, most: usize) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match line.char_indices().nth(most) {
+        Some((i, _)) => format!("{}…", &line[..i]),
+        None => line,
+    }
+}
+
+/// What a value is, in a few words.
+fn said(v: &Value) -> String {
+    match v {
+        Value::Null => String::new(),
+        Value::String(s) => cut(s, 80),
+        v => cut(&v.to_string(), 80),
+    }
+}
+
+fn hour(ms: &Value) -> String {
+    ms.as_i64()
+        .and_then(chrono::DateTime::from_timestamp_millis)
+        .map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string())
+        .unwrap_or_default()
+}
+
+/// The one thing to know of a run where it stands: what it waits for, who
+/// holds it, why it failed, what it gave.
+fn why(s: &Value) -> String {
+    let first = |k: &str| s[k].as_array().and_then(|a| a.first()).cloned();
+    match s["state"].as_str().unwrap_or("") {
+        "done" => said(&s["output"]),
+        "cancelled" => {
+            let by = s["cancelled"]["by"].as_str().unwrap_or("");
+            match s["cancelled"]["reason"].as_str().filter(|r| !r.is_empty()) {
+                Some(r) => format!("by {by}: {}", cut(r, 80)),
+                None => format!("by {by}"),
+            }
+        }
+        "paused" if s["paused"].is_object() => format!("by {}", crate::pause::told(&s["paused"])),
+        "paused" => "goes on when it is next played".into(),
+        "waiting" => {
+            if let Some(q) = first("pending") {
+                let d = if q["data"].is_object() {
+                    &q["data"]
+                } else {
+                    &q
+                };
+                let roles: Vec<&str> = d["roles"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect();
+                let more = s["pending"].as_array().map_or(0, |p| p.len() - 1);
+                let more = if more > 0 {
+                    format!(" (and {more} more)")
+                } else {
+                    String::new()
+                };
+                let text = d["message"].as_str().unwrap_or("");
+                return format!("asks {}: {}{more}", roles.join(", "), cut(text, 80));
+            }
+            if let Some(l) = first("waits_lock") {
+                return format!("for a lock, {}", crate::lock::who(&l["by"]));
+            }
+            if let Some(w) = first("waits_for") {
+                if let Some(signal) = w["signal"].as_str() {
+                    return format!("for the signal {signal}, until {}", hour(&w["until"]));
+                }
+            }
+            match hour(&s["wakes_at"]) {
+                h if h.is_empty() => String::new(),
+                h => format!("until {h}"),
+            }
+        }
+        _ => said(&s["reason"]),
+    }
+}

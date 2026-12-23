@@ -45,13 +45,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // What was done before this attempt began: by earlier attempts,
             // and by this one before it waited on a person and went on.
             let since = j
-                .events
-                .iter()
-                .rposition(|e| e["addr"] == a && e["kind"] == "task.started")
-                .unwrap_or(j.events.len());
-            let mine: Vec<(&Value, u32)> = j.events[..since]
-                .iter()
-                .filter(|e| e["addr"] == a && e["data"]["by"].is_null())
+                .placed(a)
+                .rev()
+                .find(|(_, e)| e["kind"] == "task.started")
+                .map_or(j.events.len(), |(i, _)| i);
+            let mine: Vec<(&Value, u32)> = j
+                .placed(a)
+                .take_while(|(i, _)| *i < since)
+                .map(|(_, e)| e)
+                .filter(|e| e["data"]["by"].is_null())
                 .filter(|e| {
                     matches!(
                         e["kind"].as_str(),

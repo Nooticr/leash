@@ -4124,6 +4124,29 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                 Err(m) => respond(&stream, refusal_code(&m), &json!({"error": m})),
             }
         }
+        // Something said to the agents at work in it.
+        ("POST", ["runs", id, "tell"]) => {
+            let Some(path) = journal_path(server, id) else {
+                return respond(&stream, 404, &json!({"error": "no such run"}));
+            };
+            let b = &req.body;
+            let Some(text) = b["text"].as_str() else {
+                return respond(
+                    &stream,
+                    400,
+                    &json!({"error": "the body must be {text, as, step?, who?}"}),
+                );
+            };
+            let role = b["as"].as_str().unwrap_or("");
+            let who = b["who"].as_str();
+            match crate::tell(&server.program, &path, role, who, b["step"].as_str(), text) {
+                Ok(mut s) => {
+                    s["id"] = json!(id);
+                    respond(&stream, 200, &s)
+                }
+                Err(m) => respond(&stream, refusal_code(&m), &json!({"error": m})),
+            }
+        }
         // Told to stop: by whoever began the run, runs its workflow or
         // decides in it. `DELETE /runs/{id}?as=role` says the same.
         ("POST", ["runs", id, "cancel"]) | ("DELETE", ["runs", id]) => {
@@ -4473,9 +4496,10 @@ fn answered_before(journal: &str, ask: &str) -> Option<(String, Value, Value)> {
 /// What a refusal to stop a run is, as a status: not allowed, too late, or
 /// not understood.
 fn refusal_code(why: &str) -> u16 {
-    if why.contains("may not stop") || why.contains("may not pause") {
+    let may_not = ["may not stop", "may not pause", "may not speak"];
+    if may_not.iter().any(|m| why.contains(m)) {
         403
-    } else if why.contains("already ended") {
+    } else if why.contains("already ended") || why.contains("at work in this run") {
         409
     } else {
         400

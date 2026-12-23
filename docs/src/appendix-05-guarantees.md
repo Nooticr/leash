@@ -99,7 +99,8 @@ and the processes they start have only the environment they are given.
 model server are created for their owner alone (`0600` in a folder `0700`)
 where the system has such things; a file that exists keeps its mode. No key
 is ever written to a journal: the values of the keys of the machine, as
-above, are replaced by `[secret:NAME]` in every event before it is written. A
+above, are replaced by `[secret:NAME]` in every event before it is written, and
+in what a person writes beside it (a word to an agent, the reason of a stop). A
 `.env` that other accounts can read is said so, at the start of a run.
 
 Personal data is what a program says it is, in the policy:
@@ -120,7 +121,15 @@ addresses stay, so that the run still reads as the run it was. `after` is
 required: a run's result is read from its journal, and whoever began the run
 needs the time to read it. Only a run that has ended is touched; one that
 waits for a person is read again when they answer. A run scrubbed can still
-be read, audited and forked from, with what is left.
+be read, audited and forked from, with what is left. What is beside the journal
+goes the same way: the words said to its agents (`.told`) and the logs of a run
+played in the background lose these data too, and the pieces of the models'
+answers (`.stream`) are deleted, because a value is cut across them. A journal
+deleted takes all of these with it.
+
+The engine does not encrypt what it keeps. The runs folder holds what your
+customers wrote, in plain text: put it on an encrypted disk or volume, which
+covers every file in it, whoever writes it.
 
 `leash prune <program> [--runs DIR] [--dry-run yes]` carries it out on the
 journals in `runs/` and in `.leash/`; `leash serve` does it when it starts and

@@ -311,7 +311,7 @@ function one(id) {
     const live = ["running", "waiting", "starting", "paused"].includes(run.state);
     const start = events.find((e) => e.kind === "run.started");
     document.title = `${run.workflow || "Run"}: ${run.state}`;
-    if (changed("head", [run.state, run.cost, run.ended_at, run.cancelling, run.wakes_at, run.waits_for, run.waits_lock, run.paused, run.newest, start && start.data.by])) {
+    if (changed("head", [run.state, run.cost, run.ended_at, run.cancelling, run.wakes_at, run.waits_for, run.waits_lock, run.paused, run.newest, run.at_work, run.told, start && start.data.by])) {
       const tokens = run.cost ? run.cost.input_tokens + run.cost.output_tokens : 0;
       fill(head, el("h1", null, run.workflow || id), el("div", { class: "facts" },
         state(run.state), el("span", { class: "mono" }, id),
@@ -323,7 +323,9 @@ function one(id) {
         (run.waits_lock || []).map((w) => el("span", null, `waits for the lock ${w.lock || words(w.locks)}`)),
         run.paused && el("span", null, `paused by ${run.paused.by}${run.paused.reason ? `: ${run.paused.reason}` : ""}${run.paused.of === "run" ? "" : run.paused.of === "workflow" ? " (every run of this workflow)" : " (every run of the program)"}`),
         run.wakes_at && !run.paused && el("span", null, `goes on by ${new Date(run.wakes_at).toLocaleString()} at the latest`)),
-      live && (run.cancelling ? el("p", { class: "quiet" }, "It has been told to stop.") : el("div", { class: "row" }, pausing(), stopping())));
+      live && (run.cancelling ? el("p", { class: "quiet" }, "It has been told to stop.") : el("div", { class: "row" }, pausing(), (run.at_work || []).length > 0 && speaking(), stopping())),
+      (run.told || []).length > 0 && el("div", { class: "told" }, el("h2", null, "What it was told"), el("ul", null, run.told.map((w) => el("li", null,
+        `${w.who || w.by}: ${w.text} `, el("span", { class: "quiet" }, w.read.length ? `read by ${words(w.read.map((r) => r.step))}` : live ? "not read yet" : "never read"))))));
     }
     for (const q of run.pending || []) {
       const key = `${q.id}#${q.n}`;
@@ -420,6 +422,20 @@ function one(id) {
     return el("div", null, el("button", { onclick: async () => {
       try { await ask(`${path}/${held ? "resume" : "pause"}`, { as: at.role }); tell(held ? "The run goes on." : "The run is paused after what is under way."); look(); } catch (e) { bad.textContent = e.message; }
     } }, held ? "Go on" : "Pause this run"), bad);
+  }
+
+  // A word to the agents at work: read before their next turn.
+  function speaking() {
+    const text = el("input", { "aria-label": "What to say", placeholder: "what it should know" });
+    const names = [...new Set(run.at_work.map((t) => t.step))];
+    const to = el("select", { "aria-label": "To whom" }, el("option", { value: "" }, "every agent at work"), names.map((n) => el("option", { value: n }, n)));
+    const bad = el("span", { class: "wrong", role: "alert" });
+    const say = el("form", { class: "row", hidden: true, onsubmit: async (ev) => {
+      ev.preventDefault();
+      try { await ask(`${path}/tell`, { as: at.role, who: $("name").value.trim() || undefined, text: text.value, step: to.value || undefined }); tell("It is read before the next turn."); look(); } catch (e) { bad.textContent = e.message; }
+    } }, text, names.length > 1 && to, el("button", { class: "main" }, "Say it"), el("button", { type: "button", onclick: () => { say.hidden = true; open.hidden = false; open.focus(); } }, "Never mind"), bad);
+    const open = el("button", { onclick: () => { open.hidden = true; say.hidden = false; text.focus(); } }, names.length > 1 ? "Say something to the agents" : "Say something to the agent");
+    return el("div", null, open, say);
   }
 
   function stopping() {

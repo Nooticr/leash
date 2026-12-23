@@ -307,6 +307,16 @@ pub struct Journal {
     /// the last one said of itself (tool, source, status).
     kinds: HashMap<String, Vec<String>>,
     last_failure: HashMap<String, Value>,
+    /// Where the events of each step, and those of each kind, sit: a run of
+    /// thousands of agents asks for one step's at every turn, and must not
+    /// read all the others' to find them.
+    by_addr: HashMap<String, Vec<usize>>,
+    by_kind: HashMap<String, Vec<usize>>,
+    /// The model turns so far, the tokens they read and wrote, and what they
+    /// cost in each currency (in millionths).
+    turns: i64,
+    tokens: (i64, i64),
+    micros: HashMap<String, i64>,
     /// Tools that answered "not connected" or "unavailable": not called
     /// again in this run. By full name, with what they said.
     broken_tools: HashMap<String, String>,
@@ -349,6 +359,11 @@ impl Journal {
             last_err: HashMap::new(),
             kinds: HashMap::new(),
             last_failure: HashMap::new(),
+            by_addr: HashMap::new(),
+            by_kind: HashMap::new(),
+            turns: 0,
+            tokens: (0, 0),
+            micros: HashMap::new(),
             broken_tools: HashMap::new(),
             errs: HashMap::new(),
             events: vec![],
@@ -599,13 +614,42 @@ impl Journal {
         Ok(j)
     }
 
+    /// The events of one step, and only that one, oldest first.
+    pub fn at(&self, addr: &str) -> impl DoubleEndedIterator<Item = &Value> {
+        self.placed(addr).map(|(_, e)| e)
+    }
+
+    /// As `at`, each with its place among the run's events.
+    pub fn placed(&self, addr: &str) -> impl DoubleEndedIterator<Item = (usize, &Value)> {
+        let sits = self.by_addr.get(addr).map_or(&[][..], Vec::as_slice);
+        sits.iter().map(|i| (*i, &self.events[*i]))
+    }
+
+    /// The events of one kind, oldest first.
+    pub fn of_kind(&self, kind: &str) -> impl DoubleEndedIterator<Item = &Value> {
+        let sits = self.by_kind.get(kind).map_or(&[][..], Vec::as_slice);
+        sits.iter().map(|i| &self.events[*i])
+    }
+
+    /// The last event that says the run is over, if one does.
+    fn over(&self) -> Option<&Value> {
+        let last = |kind: &str| self.by_kind.get(kind).and_then(|sits| sits.last());
+        let ends = ["run.done", "run.failed", "run.cancelled"];
+        let at = ends.into_iter().filter_map(last).max()?;
+        Some(&self.events[*at])
+    }
+
+    /// What the races of the run left behind.
+    fn behind(&self) -> crate::race::Behind {
+        let kinds = ["race.won", "race.failed", "loop.enough"];
+        crate::race::Behind::of(kinds.into_iter().flat_map(|k| self.of_kind(k)))
+    }
+
     /// The plan this run is on: the one it started with, unless it has been
     /// carried over to a later version of the program since.
     pub fn plan_now(&self) -> String {
-        self.events
-            .iter()
-            .rev()
-            .find(|e| e["kind"] == "run.migrated")
+        self.of_kind("run.migrated")
+            .next_back()
             .and_then(|e| e["data"]["to"].as_str().map(String::from))
             .or_else(|| self.first_plan())
             .unwrap_or_default()
@@ -636,9 +680,34 @@ impl Journal {
             .map(|(_, tag)| tag.clone())
     }
 
+    /// What the journal knows by heart of an event about to be the next of
+    /// `events`.
     fn apply(&mut self, ev: &Value) {
         let addr = ev["addr"].as_str().unwrap_or("").to_string();
         let d = &ev["data"];
+        let kind = ev["kind"].as_str().unwrap_or("");
+        for (index, name) in [
+            (&mut self.by_addr, addr.as_str()),
+            (&mut self.by_kind, kind),
+        ] {
+            match index.get_mut(name) {
+                Some(sits) => sits.push(self.events.len()),
+                None => {
+                    index.insert(name.to_string(), vec![self.events.len()]);
+                }
+            }
+        }
+        if kind == "agent.turn" {
+            self.turns += 1;
+            for k in ["input_tokens", "cache_read", "cache_write"] {
+                self.tokens.0 += d[k].as_i64().unwrap_or(0);
+            }
+            self.tokens.1 += d["output_tokens"].as_i64().unwrap_or(0);
+            if let Some(currency) = d["money"]["currency"].as_str() {
+                let micros = d["money"]["micros"].as_i64().unwrap_or(0);
+                *self.micros.entry(currency.to_string()).or_default() += micros;
+            }
+        }
         if ev["kind"] == "workflow.called" {
             if let Some(child) = d["child"].as_str() {
                 if !self.offered_calls.iter().any(|(c, _)| c == child) {
@@ -843,30 +912,17 @@ impl Journal {
 
     /// How the run ended, if it has: `Ok(output)` or `Err(reason)`.
     pub fn ended(&self) -> Option<Result<Value, String>> {
-        self.events
-            .iter()
-            .rev()
-            .find_map(|e| match e["kind"].as_str() {
-                Some("run.done") => Some(Ok(e["data"]["output"].clone())),
-                Some("run.failed") => {
-                    Some(Err(e["data"]["reason"].as_str().unwrap_or("").to_string()))
-                }
-                Some("run.cancelled") => Some(Err(stopped(e).told())),
-                _ => None,
-            })
+        let e = self.over()?;
+        Some(match e["kind"].as_str() {
+            Some("run.done") => Ok(e["data"]["output"].clone()),
+            Some("run.cancelled") => Err(stopped(e).told()),
+            _ => Err(e["data"]["reason"].as_str().unwrap_or("").to_string()),
+        })
     }
 
     /// Who told the run to stop and why, if that is how it ended.
     pub fn cancelled(&self) -> Option<crate::host::Stopped> {
-        self.events
-            .iter()
-            .rev()
-            .find(|e| {
-                matches!(
-                    e["kind"].as_str(),
-                    Some("run.done" | "run.failed" | "run.cancelled")
-                )
-            })
+        self.over()
             .filter(|e| e["kind"] == "run.cancelled")
             .map(stopped)
     }
@@ -879,10 +935,9 @@ impl Journal {
     }
     /// The event that ended the task at this address, as written.
     pub fn done_event(&self, addr: &str) -> Option<Value> {
-        self.events
-            .iter()
+        self.at(addr)
             .rev()
-            .find(|e| e["kind"] == "task.done" && e["addr"] == addr)
+            .find(|e| e["kind"] == "task.done")
             .cloned()
     }
     pub fn started(&self, addr: &str) -> u32 {
@@ -900,12 +955,7 @@ impl Journal {
     /// follows the question. A process that died in the middle of an
     /// attempt leaves something else last.
     pub fn paused(&self, addr: &str) -> bool {
-        let mine = || {
-            self.events
-                .iter()
-                .enumerate()
-                .filter(|(_, e)| e["addr"] == addr)
-        };
+        let mine = || self.placed(addr);
         let Some(began) = mine()
             .filter(|(_, e)| e["kind"] == "task.started")
             .map(|(i, _)| i)
@@ -915,11 +965,13 @@ impl Journal {
         };
         // In a test, an answer that `takes` its time (`answer_takes`).
         let later = format!("{addr}#answer");
-        let comes = |(i, e): (usize, &Value)| {
-            let its = e["kind"] == "wait.started" && e["data"]["why"] == "answer";
-            (its && e["addr"].as_str().is_some_and(|a| a.starts_with(&later))).then_some(i)
+        let comes = |i: &usize| {
+            let e = &self.events[*i];
+            let its = e["data"]["why"] == "answer";
+            (its && e["addr"].as_str().is_some_and(|a| a.starts_with(&later))).then_some(*i)
         };
-        let comes = self.events.iter().enumerate().filter_map(comes);
+        let waits = self.by_kind.get("wait.started").into_iter().flatten();
+        let comes = waits.filter_map(comes);
         // A workflow it started as a tool that waits on a person waits for
         // it: what that workflow writes is under its own place.
         let asked = mine()
@@ -956,7 +1008,8 @@ impl Journal {
     pub fn write_past(&mut self, addr: &str, n: u32) {
         let head = format!("{addr}|");
         let tail = format!("|{n}");
-        for e in &self.events {
+        let sits = self.by_addr.get(addr).into_iter().flatten();
+        for e in sits.map(|i| &self.events[*i]) {
             let Some(k) = e["k"].as_str().filter(|k| k.starts_with(&head)) else {
                 continue;
             };
@@ -980,10 +1033,9 @@ impl Journal {
     pub fn waiting_since(&self, id: &str) -> Option<u64> {
         // The question now open: an earlier one, answered wrongly and put
         // again, has had its time.
-        self.events
-            .iter()
+        self.of_kind("ask.waiting")
             .rev()
-            .find(|e| e["kind"] == "ask.waiting" && e["data"]["id"] == id)
+            .find(|e| e["data"]["id"] == id)
             .and_then(|e| e["data"]["at"].as_u64().or(e["ts"].as_u64()))
     }
     pub fn cost(&self, addr: &str) -> i64 {
@@ -1021,29 +1073,15 @@ impl Journal {
     /// What the run has spent so far: model turns, and money in a currency
     /// (in millionths). Read from the events, so it holds across resumes.
     pub fn spent(&self, currency: &str) -> (i64, i64) {
-        let (mut turns, mut micros) = (0, 0);
-        for e in self.events.iter().filter(|e| e["kind"] == "agent.turn") {
-            turns += 1;
-            if e["data"]["money"]["currency"] == currency {
-                micros += e["data"]["money"]["micros"].as_i64().unwrap_or(0);
-            }
-        }
-        (turns, micros)
+        let micros = self.micros.get(currency).copied().unwrap_or(0);
+        (self.turns, micros)
     }
 
     /// The tokens the models of this run have read and written, from the
     /// events of their turns: what they were sent (fresh, read back from the
     /// provider's cache, written to it) and what they wrote.
     pub fn tokens(&self) -> (i64, i64) {
-        let (mut read, mut wrote) = (0, 0);
-        for e in self.events.iter().filter(|e| e["kind"] == "agent.turn") {
-            let d = &e["data"];
-            for k in ["input_tokens", "cache_read", "cache_write"] {
-                read += d[k].as_i64().unwrap_or(0);
-            }
-            wrote += d["output_tokens"].as_i64().unwrap_or(0);
-        }
-        (read, wrote)
+        self.tokens
     }
 
     /// How many calls agents have made to the tools a pattern speaks of.
@@ -1052,9 +1090,8 @@ impl Journal {
     /// weighed now, which is not counted against itself.
     pub fn calls_to(&self, pattern: &str, but: &str) -> i64 {
         let keys: HashSet<&str> = self
-            .events
-            .iter()
-            .filter(|e| e["kind"] == "tool.called" && e["data"]["by"].is_null())
+            .of_kind("tool.called")
+            .filter(|e| e["data"]["by"].is_null())
             .filter(|e| crate::ast::tool_matches(pattern, e["data"]["tool"].as_str().unwrap_or("")))
             .filter_map(|e| e["data"]["key"].as_str())
             .filter(|k| *k != but)
@@ -1068,8 +1105,8 @@ impl Journal {
     pub fn total_of(&self, tool: &str, input: &str, but: &str, money: &Option<String>) -> i64 {
         let mut seen: HashSet<&str> = HashSet::new();
         let mut sum = 0i64;
-        for e in &self.events {
-            if e["kind"] != "tool.called" || !e["data"]["by"].is_null() {
+        for e in self.of_kind("tool.called") {
+            if !e["data"]["by"].is_null() {
                 continue;
             }
             if e["data"]["tool"].as_str() != Some(tool) {
@@ -1093,9 +1130,8 @@ impl Journal {
     pub fn approvals(&self, addr: &str) -> Vec<Approval> {
         let prefix = format!("{addr}!");
         let mut out = vec![];
-        let asked = self.events.iter().enumerate();
-        for (nth, e) in asked.filter(|(_, e)| e["kind"] == "ask.waiting") {
-            let d = &e["data"];
+        for nth in self.by_kind.get("ask.waiting").into_iter().flatten() {
+            let d = &self.events[*nth]["data"];
             let Some(id) = d["id"].as_str().filter(|i| i.starts_with(&prefix)) else {
                 continue;
             };
@@ -1111,7 +1147,7 @@ impl Journal {
                 timed_out: answered.is_some_and(|a| a["by"] == "timeout"),
                 at: d["at"].as_u64().unwrap_or(0),
                 limit: d["context"].get("timeout_ms").map(|t| t.as_u64()),
-                nth,
+                nth: *nth,
             });
         }
         out
@@ -1121,8 +1157,10 @@ impl Journal {
     /// after the last one that failed. One that waited, or that a process died
     /// in, goes on: it is the same attempt, and its turns are read back.
     pub fn attempt_from(&self, addr: &str) -> usize {
-        let failed = |e: &Value| e["addr"] == addr && e["kind"] == "task.attempt_failed";
-        self.events.iter().rposition(failed).map_or(0, |i| i + 1)
+        self.placed(addr)
+            .rev()
+            .find(|(_, e)| e["kind"] == "task.attempt_failed")
+            .map_or(0, |(i, _)| i + 1)
     }
 
     /// Says no to a question nobody answered in time, in the engine's name.
@@ -1215,16 +1253,12 @@ impl Journal {
     /// one `quorum`, or the questions two lines of the policy put of it).
     pub fn approvers(&self, group: &str) -> Vec<String> {
         let ids: Vec<&str> = self
-            .events
-            .iter()
-            .filter(|e| {
-                e["kind"] == "ask.waiting" && e["data"]["context"]["duty"]["group"] == group
-            })
+            .of_kind("ask.waiting")
+            .filter(|e| e["data"]["context"]["duty"]["group"] == group)
             .filter_map(|e| e["data"]["id"].as_str())
             .collect();
-        self.events
-            .iter()
-            .filter(|e| e["kind"] == "ask.answered" && e["data"]["answer"] == "approve")
+        self.of_kind("ask.answered")
+            .filter(|e| e["data"]["answer"] == "approve")
             .filter(|e| e["data"]["id"].as_str().is_some_and(|i| ids.contains(&i)))
             .filter_map(|e| {
                 e["data"]["who"]
@@ -1273,7 +1307,7 @@ impl Journal {
                     who.told()
                 ));
             }
-            let behind = crate::race::Behind::of(&self.events);
+            let behind = self.behind();
             if self
                 .events
                 .iter()
@@ -1376,19 +1410,13 @@ impl Journal {
     /// The asks nobody has answered yet.
     pub fn pending(&self) -> Vec<Value> {
         // A run that has ended asks nothing more, whatever was open when it did.
-        if self.events.iter().any(|e| {
-            matches!(
-                e["kind"].as_str(),
-                Some("run.done" | "run.failed" | "run.cancelled")
-            )
-        }) {
+        if self.over().is_some() {
             return vec![];
         }
         // What the losers of a race asked is asked no more.
-        let behind = crate::race::Behind::of(&self.events);
-        self.events
-            .iter()
-            .filter(|e| e["kind"] == "ask.waiting" && !behind.holds(e))
+        let behind = self.behind();
+        self.of_kind("ask.waiting")
+            .filter(|e| !behind.holds(e))
             .filter(|e| {
                 let d = &e["data"];
                 d["n"].as_u64().unwrap_or(0) as usize
@@ -2152,4 +2180,78 @@ fn list(v: &Value) -> String {
                 .join(" | ")
         })
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the indexes and the totals say is what reading every event says.
+    fn as_read_whole(j: &Journal) {
+        let mut addrs: Vec<&str> = j.events.iter().filter_map(|e| e["addr"].as_str()).collect();
+        addrs.extend(["1.9", ""]);
+        for a in addrs {
+            let whole: Vec<(usize, &Value)> = (j.events.iter().enumerate())
+                .filter(|(_, e)| e["addr"] == a)
+                .collect();
+            assert_eq!(j.placed(a).collect::<Vec<_>>(), whole, "{a}");
+        }
+        for k in ["agent.turn", "task.done", "ask.waiting", "no.such"] {
+            let whole: Vec<&Value> = j.events.iter().filter(|e| e["kind"] == k).collect();
+            assert_eq!(j.of_kind(k).collect::<Vec<_>>(), whole, "{k}");
+        }
+        let turns = || j.events.iter().filter(|e| e["kind"] == "agent.turn");
+        let sum = |k: &str| {
+            turns()
+                .map(|e| e["data"][k].as_i64().unwrap_or(0))
+                .sum::<i64>()
+        };
+        let read = sum("input_tokens") + sum("cache_read") + sum("cache_write");
+        assert_eq!(j.tokens(), (read, sum("output_tokens")));
+        for c in ["USD", "EUR", ""] {
+            let micros = turns()
+                .filter(|e| e["data"]["money"]["currency"] == c)
+                .map(|e| e["data"]["money"]["micros"].as_i64().unwrap_or(0))
+                .sum::<i64>();
+            assert_eq!(j.spent(c), (turns().count() as i64, micros), "{c}");
+        }
+    }
+
+    #[test]
+    fn a_step_is_found_as_if_every_event_were_read() {
+        let dir = std::env::temp_dir().join(format!("leash-index-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("r.jsonl").to_string_lossy().to_string();
+        {
+            let mut j = Journal::open(Some(&path), "p", false).unwrap();
+            as_read_whole(&j);
+            j.emit("1", "main", "run.started", 0, json!({"workflow": "main"}));
+            for turn in 0..3u32 {
+                for lane in 0..12 {
+                    let a = format!("1.2[{lane}].1");
+                    let money = match lane % 3 {
+                        0 => json!({"currency": "USD", "micros": 10 + turn}),
+                        1 => json!({"currency": "EUR", "micros": 7}),
+                        _ => Value::Null,
+                    };
+                    j.emit(&a, "main.say", "agent.turn", 1, json!({"input_tokens": lane, "cache_read": 2, "output_tokens": turn, "money": money}));
+                }
+                as_read_whole(&j);
+            }
+            j.emit("1.2[3].1", "main.say", "task.attempt_failed", 1, json!({}));
+            j.emit("1.2[3].1", "main.say", "task.done", 2, json!({"output": 1}));
+            assert_eq!(j.attempt_from("1.2[3].1"), j.events.len() - 1);
+            assert_eq!(j.done_event("1.2[3].1").unwrap()["data"]["output"], 1);
+            assert!(j.done_event("1.2[4].1").is_none() && j.ended().is_none());
+        }
+        // Read back from its file, and gone on with.
+        let mut j = Journal::open(Some(&path), "p", false).unwrap();
+        as_read_whole(&j);
+        j.emit("1", "main", "run.failed", 0, json!({"reason": "no"}));
+        as_read_whole(&j);
+        assert_eq!(j.ended(), Some(Err("no".to_string())));
+        assert!(j.cancelled().is_none() && j.pending().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

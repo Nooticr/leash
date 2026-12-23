@@ -172,11 +172,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let Some(m) = &self.meet else {
             return;
         };
-        let took = |e: &Value| {
-            matches!(e["kind"].as_str(), Some("lock.taken" | "lock.waiting"))
-                && e["data"]["workspace"] == true
+        let took = |j: &crate::Journal| {
+            let mut both = j.of_kind("lock.taken").chain(j.of_kind("lock.waiting"));
+            both.any(|e| e["data"]["workspace"] == true)
         };
-        if self.journal.with(|j| j.events.iter().any(took)) {
+        if self.journal.with(|j| took(j)) {
             let run = m.run(&self.run_id);
             if let Err(why) = m.op(&Lop::Over { run: run.clone() }, self.clock()) {
                 eprintln!(

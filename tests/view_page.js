@@ -86,7 +86,7 @@ const standIn = http.createServer((q, r) => {
     const say = (status, v) => { r.writeHead(status, { "content-type": "application/json" }); r.end(JSON.stringify(v)); };
     if (q.url.startsWith("/shop/tell")) { told.push(JSON.parse(body)); return say(200, "told"); }
     if (q.method === "GET") return q.url.endsWith("/none") ? say(404, { error: "no such order" }) : say(200, "one lamp, sent on Monday");
-    const letter = body.includes("never right") ? "No." : LETTER;
+    const letter = body.includes("never right") && !body.includes("Begin it with Dear.") ? "No." : LETTER;
     say(200, { choices: [{ message: { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "submit", arguments: JSON.stringify({ letter }) } }] }, finish_reason: "tool_calls" }], usage: { prompt_tokens: 100, completion_tokens: 20 } });
   });
 });
@@ -261,6 +261,21 @@ async function main() {
     await page.getByRole("button", { name: "Send" }).click();
     await page.getByRole("heading", { name: "Result" }).waitFor();
     assert.equal(await page.locator(".result").innerText(), "Dear Ana, we are sorry.");
+    await page.getByRole("link", { name: "All runs" }).click();
+
+    // Something is said to an agent at work, which reads it at its next turn.
+    await run("helped", {});
+    await page.locator("tbody tr").filter({ hasText: "waiting" }).getByRole("link", { name: "helped" }).first().click();
+    await page.getByRole("button", { name: "Say something to the agent" }).click();
+    await page.getByLabel("What to say").fill("Begin it with Dear.");
+    await page.getByRole("button", { name: "Say it" }).click();
+    await page.getByText("Maya Ortiz: Begin it with Dear. not read yet").waitFor();
+    await shot(page, "told");
+    await page.getByRole("button", { name: "Retry" }).click();
+    await page.getByRole("heading", { name: "Result" }).waitFor();
+    assert.equal(await page.locator(".result").innerText(), LETTER);
+    await page.getByText("Maya Ortiz: Begin it with Dear. read by write").waitFor();
+    assert.equal(await page.getByRole("button", { name: "Say something to the agent" }).count(), 0);
     await page.getByRole("link", { name: "All runs" }).click();
 
     // A run is paused, and let go on.

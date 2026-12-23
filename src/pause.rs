@@ -108,13 +108,12 @@ fn above(dir: &Path) -> Vec<PathBuf> {
 
 /// Writes one line, whole: two people at once leave two lines.
 fn write(dir: &Path, line: &Value) -> Result<(), String> {
-    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    crate::private::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let path = dir.join(FILE);
-    let mut f = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+    // As in the journal: no key of this machine is written down.
+    let mut line = line.clone();
+    crate::redact::value(&mut line);
+    let mut f = crate::private::append(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     f.write_all(format!("{line}\n").as_bytes())
         .and_then(|_| f.sync_data())
         .map_err(|e| format!("{}: {e}", path.display()))

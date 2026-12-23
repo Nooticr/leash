@@ -233,6 +233,10 @@ async fn a_run_and_a_program_are_paused_and_go_on() {
         .await
         .unwrap();
     assert!(st.state.is_settled() && !st.state.is_ended());
+    // Nobody is at work in it who could be told something.
+    assert!(st.at_work.is_empty() && st.told.is_empty());
+    let no = leash.tell(&id, "hello", None).await.unwrap_err();
+    assert!(no.is_conflict(), "{no}");
     let st = leash.resume(&id).await.unwrap();
     assert!(st.paused.is_none(), "{st:?}");
     let st = leash.wait_until_ended(&id, WAIT).await.unwrap();

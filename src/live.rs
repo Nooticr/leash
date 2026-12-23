@@ -4199,6 +4199,11 @@ main() {{ return "x" }}"#
     fn a_first_answer_that_breaks_off_is_asked_for_again() {
         let (url, heard) = streams(Duration::ZERO, true);
         assert!(three_items(&url).iter().all(Result::is_ok));
+        // As above: the last answer is read before it is written down.
+        let since = std::time::Instant::now();
+        while heard.lock().unwrap().len() < 4 && since.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         let heard = heard.lock().unwrap();
         assert_eq!(heard.len(), 4);
         assert_eq!(heard.iter().filter(|h| h.0["stream"] == true).count(), 1);

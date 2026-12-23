@@ -38,16 +38,13 @@ impl<'a> Runtime<'a, '_> {
         }
         loop {
             let (went, taken) = self.journal.with(|j| {
-                let of = |e: &&Value, kind: &str| {
-                    e["addr"] == a && e["kind"] == kind && e["data"]["key"] == key
-                };
+                let of = |e: &&Value, kind: &str| e["kind"] == kind && e["data"]["key"] == key;
                 let went: Vec<Value> = j
-                    .events
-                    .iter()
+                    .at(a)
                     .filter(|e| of(e, "context.trimmed"))
                     .map(|e| e["data"]["went"].clone())
                     .collect();
-                let taken = j.events.iter().rev().any(|e| of(&e, "agent.turn"));
+                let taken = j.at(a).rev().any(|e| of(&e, "agent.turn"));
                 (went, taken)
             });
             for gone in went.iter().skip(known.done.1) {

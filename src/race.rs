@@ -56,10 +56,10 @@ fn lane_after(place: &str, addr: &str) -> Option<usize> {
 pub struct Behind(Vec<(Places, HashSet<usize>)>);
 
 impl Behind {
-    pub fn of(events: &[Value]) -> Behind {
+    pub fn of<'e>(events: impl IntoIterator<Item = &'e Value>) -> Behind {
         Behind(
             events
-                .iter()
+                .into_iter()
                 .filter(|e| {
                     matches!(
                         e["kind"].as_str(),

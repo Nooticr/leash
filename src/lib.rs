@@ -101,6 +101,7 @@ mod repl_line;
 pub mod retention;
 pub mod reuse;
 pub mod room;
+pub mod runs;
 pub mod runtime;
 pub mod sampling;
 pub mod schedule;
@@ -119,6 +120,7 @@ pub mod stackless;
 pub mod stdio;
 pub mod steps;
 pub mod taint;
+pub mod tell;
 pub mod tenant;
 pub mod testing;
 pub mod tools;
@@ -2689,6 +2691,7 @@ impl<'a> Engine<'a> {
         rt.halt_on(halt);
         if let Some(path) = &word {
             rt.brake_on(pause::Brake::of(path, &wf.name));
+            rt.hears(path);
         }
         let outcome = rt.launch(wf, inputs, context, role);
         // The word has been heard, or came too late: either way it is spent.
@@ -2840,18 +2843,16 @@ pub fn cancel(program: &Program, journal: &str, role: &str, reason: &str) -> Res
     }
     drop(j);
     // The first word stands: a second one does not rewrite who and why.
-    let said = serde_json::json!({
+    let mut said = serde_json::json!({
         "by": role, "reason": reason,
         "at": std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0),
     });
-    match std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(stop_path(journal))
-    {
+    // As in the journal: no key of this machine is written down.
+    crate::redact::value(&mut said);
+    match crate::private::create_new(stop_path(journal)) {
         Ok(mut f) => {
             use std::io::Write;
             f.write_all(said.to_string().as_bytes())
@@ -2876,6 +2877,48 @@ pub fn pause_run(
 ) -> Result<Value, String> {
     let (dir, id) = may_pause(program, journal, role)?;
     pause::pause(&dir, &pause::Of::Run(id), role, reason)?;
+    status(journal)
+}
+
+/// Says something to the agents at work in a run: to those of the task `step`
+/// (its name or its address), or to all of them. Each reads it before its next
+/// turn, and before a result it is handing in is taken; whoever plays the run
+/// tells it, in this process or another. It is no answer and no permission:
+/// the task's checks and the policy hold as they did. `role` must be one that
+/// decides in the workflow, or, where none is said to, one that runs it.
+/// Returns the run's status: `told` has each word, and who read it.
+pub fn tell(
+    program: &Program,
+    journal: &str,
+    role: &str,
+    who: Option<&str>,
+    step: Option<&str>,
+    text: &str,
+) -> Result<Value, String> {
+    let on = versions::on(program, journal)?;
+    let program = on.as_ref().unwrap_or(program);
+    let j = Journal::existing(journal)?;
+    let first = j.events.first().ok_or("the run has not begun yet")?;
+    if first["kind"] != "run.started" {
+        return Err(format!("{journal}: not the journal of a run"));
+    }
+    runtime::may_tell(program.workflow(first["data"]["workflow"].as_str())?, role)?;
+    if j.cancelled().is_some() || j.ended().is_some() {
+        return Err("the run has already ended".into());
+    }
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("nothing was said: the text is empty".into());
+    }
+    let long = text.chars().count();
+    if long > tell::MOST {
+        return Err(format!(
+            "{long} characters are too many for a word on the way: {} at most",
+            tell::MOST
+        ));
+    }
+    let to = tell::meant(&tell::at_work(&j.events), step)?;
+    tell::say(journal, &to, role, who, text)?;
     status(journal)
 }
 
@@ -3366,6 +3409,11 @@ pub fn status(journal: &str) -> Result<Value, String> {
         // from the journal took none).
         "model_ms": sum("agent.turn", "ms"),
     });
+    // The tasks an agent is at: those a person can say something to.
+    let at_work: Vec<Value> = tell::at_work(&j.events)
+        .into_iter()
+        .map(|(addr, path)| json!({"addr": addr, "path": path, "step": tell::name(&path)}))
+        .collect();
     // When it began and, once it ended, when: the first event's time and the last one's, in
     // milliseconds, for a host that shows the runs beside its own (nooticr-server's runs page).
     let started_at = j.events[0]["ts"].clone();
@@ -3388,6 +3436,7 @@ pub fn status(journal: &str) -> Result<Value, String> {
         "pending": pending, "wakes_at": wakes_at, "waits_for": waits_for, "waits_lock": waits_lock,
         "follows": follows, "output": output, "reason": reason,
         "cancelled": cancelled, "cancelling": cancelling, "paused": paused,
+        "at_work": at_work, "told": tell::shown(journal, &j.events),
         "unchecked": unchecked, "calls": calls, "branches": branches,
         "queued": queued,
     }))

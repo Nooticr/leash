@@ -507,6 +507,23 @@ impl Client {
         self.told(path, json!({})).await
     }
 
+    /// `POST /runs/{id}/tell`: says something to the agents at work in the
+    /// run, or to the one of the task `step`. It is read before the next turn;
+    /// [`RunStatus::told`] says by whom. With no agent at work: a 409.
+    pub async fn tell(
+        &self,
+        run: impl AsRef<str>,
+        text: &str,
+        step: Option<&str>,
+    ) -> Result<RunStatus> {
+        let path = format!("/runs/{}/tell", seg(run.as_ref()));
+        let mut body = json!({"text": text});
+        if let Some(s) = step {
+            body["step"] = json!(s);
+        }
+        self.told(path, body).await
+    }
+
     /// `POST /pause`: every run of the program, or of one workflow, waits.
     /// Runs that begin meanwhile wait at their first step. Gives what is
     /// paused.

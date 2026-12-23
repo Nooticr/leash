@@ -282,13 +282,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             };
         }
         let said = self.journal.with(|j| {
-            j.events
-                .iter()
-                .find(|e| {
-                    e["kind"] == "ask.answered"
-                        && e["data"]["answer"] == "approve"
-                        && e["data"]["edits"].is_object()
-                })
+            j.of_kind("ask.answered")
+                .find(|e| e["data"]["answer"] == "approve" && e["data"]["edits"].is_object())
                 .map(|e| e["data"].clone())
         });
         let Some(said) = said else {
@@ -348,9 +343,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// earlier one, already queued it.
     fn queued_before(&self, call: &str) -> Option<Value> {
         self.journal.with(|j| {
-            j.events
-                .iter()
-                .find(|e| e["kind"] == "approval.queued" && e["data"]["call"] == call)
+            j.of_kind("approval.queued")
+                .find(|e| e["data"]["call"] == call)
                 .map(|e| e["data"].clone())
         })
     }

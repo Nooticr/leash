@@ -99,6 +99,7 @@ What the client offers, route by route:
 | `signal(name, value)`, `signal_with(Signal)` | `POST /signals` | says something happened: runs begin, waiting runs go on |
 | `cancel(run, reason)` | `POST /runs/{id}/cancel` | stops a run |
 | `pause(run, reason)`, `resume(run)` | `POST /runs/{id}/pause`, `/resume` | holds a run, and lets it go on |
+| `tell(run, text, step)` | `POST /runs/{id}/tell` | says something to the agents at work in a run |
 | `pause_all(workflow, reason)`, `resume_all(workflow)` | `POST /pause`, `/resume` | the same for every run of a workflow, or of the program (`None`) |
 | `tenants()`, `for_tenant(id)` | `GET /tenants`, `X-Leash-Tenant` | the tenants; a client for one of them |
 | `rules()`, `set_rule(...)` | `GET /rules`, `POST /rules/{name}` | the rules the owner can adjust |

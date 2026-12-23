@@ -123,6 +123,28 @@ Beside the journal, the engine keeps two more things:
   run is refused and told who holds it; a mark whose process is gone is
   taken over.
 
+## All of them: `leash runs`
+
+```bash
+leash runs
+```
+
+```text
+run            began (UTC)       workflow  state      cost
+runs/f6.jsonl  2026-12-23 04:54  main      cancelled  -     by support: sent by mistake
+runs/e5.jsonl  2026-12-23 04:54  main      done       -     refunded 200 cents on E-5
+runs/d4.jsonl  2026-12-23 04:31  main      waiting    -     asks owner: Refund this order?
+
+3 run(s): 1 cancelled, 1 done, 1 waiting
+```
+
+The runs of `runs/`, or of the folder you name, the last written to first: what each
+waits for, why it failed or what it gave, and what it cost when its agents have a
+price. `--state waiting` keeps those that need someone, `--workflow NAME` one
+workflow's, `--since 7d` the recent ones; 50 are shown unless `--last` says another
+number, and `--json yes` gives them as data. The runs of tenants and of the members
+of a workspace are in it, by their folder.
+
 ## Where a run stands: `leash status`
 
 ```bash
@@ -413,6 +435,48 @@ the program goes on: `leash serve`, if it plays these runs, does so within half 
 
 The pauses are in `runs/.pauses`, one line for each and one for what lifts it, so
 who held the agents, when and why is on record.
+
+## Telling an agent something: `leash tell`
+
+An agent is on its third turn, and you see that it works from an old address. No
+need to stop it:
+
+```bash
+leash tell . runs/d4.jsonl "The customer moved to Lyon." --as owner
+```
+
+```text
+told: `write` before the next turn
+```
+
+It finishes the turn it is in and reads this before the next one. If it was just
+handing in its result, that result is not taken: it reads you first and hands in
+again, and no retry is spent.
+
+```bash
+leash status runs/d4.jsonl
+```
+
+```text
+told by owner: The customer moved to Lyon. (read by `write` at turn 4)
+```
+
+- It reaches **the agents at work**: with several, `--step write` picks one. With
+  none, you are told so.
+- It changes **what the agent knows, and nothing else**. The result is held to the
+  same `ensure`s, the policy allows the same calls, and "I approve" said this way
+  approves nothing.
+- **Who may** is whoever decides in the workflow. A customer who began a run may
+  not: what they write is [untrusted](ch08-02-untrusted.md).
+- It is **on record**: a run played again after a crash reads the same words at the
+  same turn. Should the attempt fail, the next one is told too.
+
+It is told, not made to obey. A small model on one machine (Qwen2.5 3B), told of a
+new address halfway through a letter, used it in 17 letters out of 20. What must hold
+belongs in an `ensure`, and what must be right before it goes out in an approval.
+
+To look before you speak, `leash pause` the run first: what you say is read when it
+goes on.
 
 ## Was everything played? `leash audit`
 

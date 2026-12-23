@@ -378,6 +378,12 @@ pub struct RunStatus {
     /// What holds it, if a person paused it, its workflow or the program.
     #[serde(default)]
     pub paused: Option<Paused>,
+    /// The tasks an agent is at: those that can be told something.
+    #[serde(default)]
+    pub at_work: Vec<AtWork>,
+    /// What people said to its agents, and who read it.
+    #[serde(default)]
+    pub told: Vec<Told>,
     /// What the run took, as it was handed in, that no check read.
     #[serde(default)]
     pub unchecked: Value,
@@ -489,6 +495,38 @@ pub struct Cancelled {
     pub by: Value,
     #[serde(default)]
     pub reason: Value,
+}
+
+/// A task an agent is at.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AtWork {
+    #[serde(default)]
+    pub addr: String,
+    #[serde(default)]
+    pub path: String,
+    /// Its name.
+    #[serde(default)]
+    pub step: String,
+}
+
+/// What a person said to agents at work.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Told {
+    #[serde(default)]
+    pub by: Value,
+    #[serde(default)]
+    pub who: Value,
+    #[serde(default)]
+    pub text: String,
+    /// When, in ms since the epoch.
+    #[serde(default)]
+    pub at: u64,
+    /// The addresses of the tasks it was for.
+    #[serde(default)]
+    pub to: Vec<String>,
+    /// Each task that read it: `step`, `addr`, `attempt`, `turn`.
+    #[serde(default)]
+    pub read: Vec<Value>,
 }
 
 /// Who paused what, and why.

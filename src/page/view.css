@@ -102,3 +102,4 @@ summary { cursor: pointer; padding: .5rem 0; }
   .steps > li > details > summary .took { grid-column: 2; }
   dl { grid-template-columns: 1fr; gap: 0; } dd { margin-bottom: .5rem; }
 }
+.told ul { margin: .25rem 0 1rem; padding-left: 1.2rem; }

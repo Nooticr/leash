@@ -696,3 +696,25 @@ fn a_program_and_a_run_are_paused_from_the_command_line() {
     let (code, out) = leash(&["audit", &p, &j]);
     assert_eq!(code, 0, "{out}");
 }
+
+#[test]
+fn one_tenant_is_paused_in_its_own_folder() {
+    let dir = scratch("tenant");
+    let at = |p: &str| dir.join(p).to_string_lossy().to_string();
+    std::fs::write(at("main.leash"), SERVED).unwrap();
+    let (p, runs) = (at("main.leash"), at("runs"));
+    let args = ["pause", &p, "--runs", &runs, "--tenant", "acme"];
+    let (code, out) = leash(&[&args[..], &["--as", "owner"]].concat());
+    assert_eq!(code, 0, "{out}");
+    let theirs = Path::new(&runs).join("tenants/acme");
+    assert_eq!(leash::pause::in_force(&theirs).len(), 1);
+    assert_eq!(leash::pause::in_force(Path::new(&runs)).len(), 0);
+    let play = |name: &str| {
+        let j = at(name);
+        leash(&["run", &p, "quick", "n=1", "--journal", &j, "--as", "owner"]).0
+    };
+    assert_eq!(play("runs/tenants/acme/r.jsonl"), 2);
+    assert_eq!(play("runs/tenants/other/r.jsonl"), 0);
+    let (_, out) = leash(&args);
+    assert!(out.contains("paused: everything, by owner"), "{out}");
+}

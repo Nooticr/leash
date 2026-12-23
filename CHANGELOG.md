@@ -26,6 +26,14 @@ Each run then goes on from where it was, an agent from the turn it was in. The s
 HTTP (`POST /pause`, `POST /runs/{id}/pause`), for a whole workspace, and with a button on
 the page.
 
+**Tell an agent something while it works.** `leash tell . runs/r1.jsonl "The customer
+moved to Lyon." --as owner`: it reads this before its next turn, and before a result it
+is handing in is taken. Its checks and what needs a yes stay as they were. Also over HTTP
+(`POST /runs/{id}/tell`) and on the page.
+
+**`leash runs`** lists the runs of a folder: where each stands, what it waits for or why
+it ended, and what it cost.
+
 **Look at runs in a browser.** `leash serve . --view yes` serves a page at `/view`:
 the runs and what they cost, each step as it goes, why one failed, the questions
 waiting for you with a way to answer them, a form to start a run and a way to stop
@@ -46,6 +54,19 @@ pick. It is off unless asked for.
 
 **Fixed**
 
+- **A run of thousands of agents was slow of itself.** Before each turn the engine read
+  the whole journal of the run to find that agent's part, so twice the agents took four
+  times the work: with 4,000 of them, 25 seconds of processor time for the engine alone.
+  It goes straight to the part now: 2.2 seconds, and twice the agents, twice the work.
+- **`redact emails after 7d` left them beside the journal.** The journal lost them; the
+  pieces of the models' answers kept for the live feed (`.stream`) and the logs of runs
+  played in the background did not. All of it is scrubbed now, by the next `leash prune`
+  or the hourly sweep of `leash serve`, for the runs you already have too. `keep journals
+  90d` also deletes those logs, and counts from the run's last line even when it was
+  scrubbed in between.
+- **A key pasted into the reason of `leash cancel`** stayed in the file beside the
+  journal, which other accounts of the machine could read. Keys are taken out of it, as
+  they are out of the journal, and the file is its owner's alone.
 - **What an agent did before a person approved a call was done again after it.** Once
   the answer was in, the model was asked every turn of the attempt anew, and the calls
   it had made before (an email sent, a page read) were made again, unless the tool was

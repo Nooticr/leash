@@ -556,6 +556,34 @@ pub fn may_cancel(wf: &Workflow, role: &str, began: &str) -> Result<(), String> 
     ))
 }
 
+/// Whether `role` may say something to the agents of a run of `wf`: a role
+/// that decides in it, or one that runs it where nobody is said to decide.
+/// Not whoever began it: what a visitor writes is not the program's own word,
+/// and an agent that acts is kept from it.
+pub fn may_tell(wf: &Workflow, role: &str) -> Result<(), String> {
+    let Some(acc) = &wf.body.access else {
+        return Ok(());
+    };
+    let who = if acc.decide.is_empty() {
+        &acc.run
+    } else {
+        &acc.decide
+    };
+    if who.is_empty() || who.iter().any(|r| r == role) {
+        return Ok(());
+    }
+    Err(format!(
+        "role `{role}` may not speak to the agents of `{}`: that is for whoever {} it ({})",
+        wf.name,
+        if acc.decide.is_empty() {
+            "runs"
+        } else {
+            "decides in"
+        },
+        who.join(", ")
+    ))
+}
+
 /// Who is told when a run fails and nothing on the way told anyone: those
 /// who decide, else those the workflow's `on fail` names, else those the
 /// `on fail` of its agents name.
@@ -1096,6 +1124,8 @@ pub struct Runtime<'a, 'h> {
     halt: crate::host::Halt,
     /// Whether it is paused, asked at the same places.
     brake: Option<Arc<crate::pause::Brake>>,
+    /// The journal beside which people leave words for its agents.
+    ear: Option<Arc<String>>,
     /// The pause this play of the run met. Every branch stops at it, though it
     /// is lifted meanwhile: the run is then played again.
     paused: Arc<Mutex<Option<Value>>>,
@@ -1217,6 +1247,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             hands: Arc::default(),
             halt: Default::default(),
             brake: None,
+            ear: None,
             paused: Default::default(),
             winding: false,
             racing: false,
@@ -1495,6 +1526,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             hands: self.hands.clone(),
             halt: self.halt.clone(),
             brake: self.brake.clone(),
+            ear: self.ear.clone(),
             paused: self.paused.clone(),
             winding: self.winding,
             racing: self.racing,
@@ -2167,9 +2199,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
     fn items_ended(&self, at: &str, seq: usize) -> Vec<usize> {
         self.journal.with(|j| {
             let mut out: Vec<usize> = j
-                .events
-                .iter()
-                .filter(|e| e["kind"] == "item.ended" && e["addr"] == at)
+                .at(at)
+                .filter(|e| e["kind"] == "item.ended")
                 .filter(|e| e["data"]["seq"].as_u64() == Some(seq as u64))
                 .filter_map(|e| e["data"]["item"].as_u64().map(|i| i as usize))
                 .collect();
@@ -2215,6 +2246,65 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// The run waits while its folder, its workflow or itself is paused.
     pub fn brake_on(&mut self, brake: crate::pause::Brake) {
         self.brake = Some(Arc::new(brake));
+    }
+
+    /// The run's agents are told what is said to them beside this journal.
+    pub fn hears(&mut self, journal: &str) {
+        self.ear = Some(Arc::new(journal.to_string()));
+    }
+
+    /// What people said to the task at `a` and this attempt has not read: on
+    /// record as read by the turn `key`, which is about to be asked. Whether
+    /// there was any. An attempt that begins anew is told all of it again.
+    fn hear(
+        &mut self,
+        (a, p, attempt): (&str, &str, u32),
+        (turn, key): (u32, &str),
+        handed: bool,
+    ) -> bool {
+        let Some(ear) = self.ear.clone() else {
+            return false;
+        };
+        let mine = key.rsplit_once(':').map_or(key, |(attempt, _)| attempt);
+        let mine = format!("{mine}:");
+        let read: Vec<u64> = self.journal.with(|j| {
+            let its = |e: &&Value| {
+                let key = e["data"]["key"].as_str();
+                e["kind"] == "task.told" && key.is_some_and(|k| k.starts_with(&mine))
+            };
+            let told = j.at(a).filter(its);
+            told.filter_map(|e| e["data"]["n"].as_u64()).collect()
+        });
+        let new: Vec<crate::tell::Word> = crate::tell::said(&ear)
+            .into_iter()
+            .filter(|w| w.to.iter().any(|t| t == a) && !read.contains(&w.n))
+            .collect();
+        for w in &new {
+            let n = self.journal.with(|j| j.events.len()) as u32;
+            let mut data = json!({"n": w.n, "by": w.by, "who": w.who, "text": w.text, "attempt": attempt, "turn": turn, "key": key});
+            // It was handing in its result, which was not taken for it.
+            if handed {
+                data["handed"] = json!(true);
+            }
+            self.emit(a, p, "task.told", n, data);
+        }
+        !new.is_empty()
+    }
+
+    /// The words the turn `key` was told, as the journal has them.
+    fn told_at(&self, a: &str, key: &str) -> Vec<(u64, String)> {
+        self.journal.with(|j| {
+            j.at(a)
+                .filter(|e| e["kind"] == "task.told" && e["data"]["key"] == key)
+                .map(|e| {
+                    let d = &e["data"];
+                    let text = d["text"].as_str().unwrap_or("");
+                    let by = d["by"].as_str().unwrap_or("");
+                    let said = crate::tell::to_agent(by, d["who"].as_str(), text);
+                    (d["n"].as_u64().unwrap_or(0), said)
+                })
+                .collect()
+        })
     }
 
     /// Paused in the middle of an attempt, between two turns or two calls:
@@ -3645,9 +3735,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let asking = self.asking.clone();
         let _asking = asking.lock().unwrap_or_else(|e| e.into_inner());
         let put = self.journal.with(|j| {
-            j.events.iter().any(|e| {
-                e["kind"] == "ask.waiting" && e["data"]["id"] == id && e["data"]["n"] == idx
-            })
+            j.of_kind("ask.waiting")
+                .any(|e| e["data"]["id"] == id && e["data"]["n"] == idx)
         });
         if put
             && !self.journal.with(|j| {
@@ -5372,10 +5461,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// journal says of the task that failed with this reason.
     fn kind_of_failure(&self, why: &str) -> &'static str {
         let kind = self.journal.with(|j| {
-            j.events
-                .iter()
+            j.of_kind("task.failed")
                 .rev()
-                .filter(|e| e["kind"] == "task.failed")
                 .find(|e| {
                     e["data"]["reason"]
                         .as_str()
@@ -5386,10 +5473,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // A `call` step that failed has no task: its tool says.
         let kind = kind.or_else(|| {
             self.journal.with(|j| {
-                j.events
-                    .iter()
+                j.of_kind("tool.returned")
                     .rev()
-                    .filter(|e| e["kind"] == "tool.returned" && e["data"]["ok"] == false)
+                    .filter(|e| e["data"]["ok"] == false)
                     .find(|e| {
                         e["data"]["result"]
                             .as_str()
@@ -5855,12 +5941,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // Asked already, and answered: read back. No model, no cost.
         if !at.is_empty() {
             let back = self.journal.with(|jr| {
-                jr.events
-                    .iter()
+                jr.at(&at)
                     .rev()
                     .find(|e| {
-                        e["addr"] == at.as_str()
-                            && e["kind"] == "agent.turn"
+                        e["kind"] == "agent.turn"
                             && e["data"]["judge"] == true
                             && e["data"]["key"] == key.as_str()
                             && e["data"]["verdict"].is_boolean()
@@ -6143,14 +6227,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         // Passed over in an earlier attempt of this run: it stays so.
         let before = self.journal.with(|j| {
-            j.events
-                .iter()
+            j.at(&a)
                 .rev()
-                .find(|e| {
-                    e["addr"] == a.as_str()
-                        && e["kind"] == "judge.sampled"
-                        && e["data"]["ensure"] == src.as_str()
-                })
+                .find(|e| e["kind"] == "judge.sampled" && e["data"]["ensure"] == src.as_str())
                 .map(|e| e["data"]["decision"].clone())
         });
         let rec = board
@@ -6223,7 +6302,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             what["tool"] = json!(full);
             what["agent"] = json!(agent);
             let path = self.journal.with(|j| {
-                let last = j.events.iter().rev().find(|e| e["addr"] == a);
+                let last = j.at(a).next_back();
                 last.and_then(|e| e["path"].as_str())
                     .unwrap_or("")
                     .to_string()
@@ -6241,15 +6320,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let call = crate::ap2::call_digest(full, args);
         self.journal.with(|j| {
             let asked: Vec<&Value> = j
-                .events
-                .iter()
-                .filter(|e| e["kind"] == "ask.waiting" && e["addr"] == a)
+                .at(a)
+                .filter(|e| e["kind"] == "ask.waiting")
                 .filter(|e| e["data"]["context"]["call"] == call)
                 .map(|e| &e["data"]["id"])
                 .collect();
-            j.events
-                .iter()
-                .filter(|e| e["kind"] == "ask.answered" && e["data"]["answer"] == "approve")
+            j.of_kind("ask.answered")
+                .filter(|e| e["data"]["answer"] == "approve")
                 .filter(|e| asked.contains(&&e["data"]["id"]))
                 .map(|e| {
                     let mut yes = json!({"role": e["data"]["by"], "at": e["ts"]});
@@ -7006,12 +7083,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             format!("{:08x}", crate::journal::key_of(&[&n]))
         };
         let back = self.journal.with(|jr| {
-            jr.events
-                .iter()
+            jr.at(a)
                 .rev()
                 .find(|e| {
-                    e["addr"] == a
-                        && e["kind"] == "agent.turn"
+                    e["kind"] == "agent.turn"
                         && e["data"]["pick"].is_u64()
                         && e["data"]["key"] == key.as_str()
                 })
@@ -7911,16 +7986,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             let (answer, doubt, first) = self.journal.with(|j| {
                 let its = |e: &Value| {
-                    e["addr"] == a
-                        && e["data"]["tool"] == full.as_str()
+                    e["data"]["tool"] == full.as_str()
                         && e["data"]["by"].is_null()
                         && e["kind"] == "tool.called"
                 };
-                let first = j.events.iter().position(its).unwrap_or(0);
+                let first = j.placed(a).find(|(_, e)| its(e)).map_or(0, |(i, _)| i);
                 let mine: Vec<&Value> = j
-                    .events
-                    .iter()
-                    .filter(|e| e["addr"] == a && e["data"]["tool"] == full.as_str())
+                    .at(a)
+                    .filter(|e| e["data"]["tool"] == full.as_str())
                     .filter(|e| e["data"]["by"].is_null())
                     .filter(|e| e["kind"] == "tool.called" || e["kind"] == "tool.returned")
                     .collect();
@@ -8132,6 +8205,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let mut formal = false;
         // What this attempt has found out of its model's room.
         let mut room = room::Room::default();
+        // The words of people it has read, by their place among the run's.
+        let mut heard: Vec<u64> = vec![];
         let mut next = 0u32;
         while next < max_turns {
             let turn = next;
@@ -8150,6 +8225,19 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let key = format!("{turn_key}:{turn}");
             if turn == 0 && self.no_sleep {
                 self.answer_takes(t, a, p, attempt, &scope)?;
+            }
+            // What people said to it before this turn, read at its place.
+            for (n, said) in self.told_at(a, &key) {
+                if heard.contains(&n) {
+                    continue;
+                }
+                heard.push(n);
+                // Two messages of the same side running are more than some
+                // models are made to read.
+                match messages.last_mut() {
+                    Some(Msg::User(last)) => last.push_str(&format!("\n\n{said}")),
+                    _ => messages.push(Msg::User(said)),
+                }
             }
             // What the conversation has outgrown is let go of first.
             self.made_room(
@@ -8201,12 +8289,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             };
             let print = turn_print(system_s, goal_s, messages_s, &tools, stuck);
             let held: Option<(Value, u64)> = self.journal.with(|j| {
-                j.events
-                    .iter()
+                j.at(a)
                     .rev()
                     .find(|e| {
-                        e["addr"] == a
-                            && e["kind"] == "agent.turn"
+                        e["kind"] == "agent.turn"
                             && e["data"]["key"] == key.as_str()
                             && e["data"]["print"] == print.as_str()
                             && e["data"]["reply"].is_object()
@@ -8246,6 +8332,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     next = turn;
                     continue;
                 }
+            }
+            // Said to it since: on record first, then read as above.
+            if held.is_none() && self.hear((a, p, attempt), (turn, &key), false) {
+                sieve.masker.take();
+                next = turn;
+                continue;
             }
             let reads = crate::room::chars(&system, &messages, &tools, &sieve.spot);
             let replayed = held.map(|(reply, tokens)| {
@@ -9682,6 +9774,38 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 );
                 results.push(taken);
             }
+            // Said while it was writing its result: read before the result is
+            // taken. Played again, the journal says whether it was so.
+            if submitted.is_some() && self.picking.kept.is_none() && turn + 1 < max_turns {
+                let after = format!("{turn_key}:{}", turn + 1);
+                let (stood_back, went_on) = self.journal.with(|j| {
+                    let next = |kind: &str| {
+                        j.at(a)
+                            .find(|e| e["kind"] == kind && e["data"]["key"] == after.as_str())
+                            .cloned()
+                    };
+                    let told = next("task.told");
+                    (
+                        told.is_some_and(|e| e["data"]["handed"] == true),
+                        next("agent.turn").is_some(),
+                    )
+                });
+                if stood_back || !went_on && self.hear((a, p, attempt), (turn + 1, &after), true) {
+                    for (id, name) in handed_in {
+                        results.push(ToolResult {
+                            id,
+                            name,
+                            content: "Not taken yet: read first what was said to you while you were writing it, then hand in the result again.".into(),
+                            is_error: false,
+                            media: vec![],
+                        });
+                    }
+                    if !results.is_empty() {
+                        messages.push(Msg::ToolResults(results));
+                    }
+                    continue;
+                }
+            }
             if let Some(handed) = submitted {
                 // A record sent as text (its JSON, or the parts of a tool
                 // call) is that record, when it is one of the type.
@@ -9894,7 +10018,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         made: Option<&Value>,
     ) -> R<Value> {
         let (done, open, open_count) = self.journal.with(|j| {
-            let mine = || j.events.iter().filter(|e| e["addr"] == a);
+            let mine = || j.at(a);
             let done = mine()
                 .filter(|e| {
                     e["kind"] == "workflow.returned"
@@ -10076,7 +10200,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let task = full.strip_prefix("leash.").unwrap_or(full) == made::NEW_TASK;
         // Done before, with this very call: its answer is on record.
         let (done, made_before) = self.journal.with(|j| {
-            let mine = || j.events.iter().filter(|e| e["addr"] == a);
+            let mine = || j.at(a);
             let done = mine()
                 .filter(|e| {
                     e["kind"] == "workflow.returned"
@@ -10228,11 +10352,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             return Err(Stop::Failed(format!("the {what} was not made")));
         };
         let on_record = self.journal.with(|j| {
-            j.events.iter().any(|e| {
-                e["addr"] == a
-                    && e["kind"] == format!("{what}.made").as_str()
-                    && e["data"]["key"] == key
-            })
+            j.at(a)
+                .any(|e| e["kind"] == format!("{what}.made").as_str() && e["data"]["key"] == key)
         });
         said["key"] = json!(key);
         said["workflow"] = json!(m.name);
@@ -10367,7 +10488,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let args = canonical(args);
         let (answer, ok) = self.journal.with(|j| {
             let (mut its, mut same) = (false, false);
-            let mine = j.events.iter().filter(|e| e["addr"] == a);
+            let mine = j.at(a);
             mine.filter(|e| e["data"]["by"].is_null())
                 .filter_map(|e| {
                     let d = &e["data"];
@@ -10446,12 +10567,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         );
         let began = Instant::now();
         let held: Option<Value> = self.journal.with(|j| {
-            j.events
-                .iter()
+            j.of_kind("tool.returned")
                 .rev()
                 .find(|e| {
-                    e["kind"] == "tool.returned"
-                        && e["data"]["by"] == "skill"
+                    e["data"]["by"] == "skill"
                         && e["data"]["key"] == key.as_str()
                         && e["data"]["ok"] == true
                         && e["data"]["answer"].is_string()
@@ -10552,9 +10671,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// knows the work may be done.
     fn answered_here(&self, a: &str, full: &str) -> bool {
         self.journal.with(|j| {
-            j.events.iter().any(|e| {
-                e["addr"] == a
-                    && e["kind"] == "tool.returned"
+            j.at(a).any(|e| {
+                e["kind"] == "tool.returned"
                     && e["data"]["tool"] == full
                     && e["data"]["by"].is_null()
                     && e["data"]["ok"] == true
@@ -11421,10 +11539,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// of its type, as the agent wrote it.
     fn whole_before(&self, t: &Task, a: &str) -> Option<Value> {
         self.journal.with(|j| {
-            j.events
-                .iter()
+            j.at(a)
                 .rev()
-                .filter(|e| e["addr"] == a)
                 .skip_while(|e| e["kind"] != "task.attempt_failed")
                 .filter(|e| e["kind"] == "agent.turn")
                 .flat_map(|e| e["data"]["reply"]["calls"].as_array().into_iter().flatten())
@@ -11694,10 +11810,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// long: kept with its refusal, so an attempt played again reads the same.
     fn refused_as_long(&self, a: &str) -> Option<Value> {
         self.journal.with(|j| {
-            j.events
-                .iter()
+            j.at(a)
                 .rev()
-                .filter(|e| e["addr"] == a)
                 .skip_while(|e| e["kind"] != "task.attempt_failed")
                 .skip(1)
                 .take_while(|e| e["kind"] != "task.attempt_failed")

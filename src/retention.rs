@@ -132,7 +132,8 @@ pub fn journals(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// The files that go with a journal: `run.jsonl.stream`, `.stop`...
+/// The files that go with a journal: `run.jsonl.stream`, `.stop`..., and the
+/// logs of a process that played it in the background (`run.log`).
 fn sidecars(journal: &Path) -> Vec<PathBuf> {
     let (Some(dir), Some(name)) = (journal.parent(), journal.file_name()) else {
         return vec![];
@@ -145,9 +146,64 @@ fn sidecars(journal: &Path) -> Vec<PathBuf> {
         .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
         .map(|e| e.path())
         .collect();
+    let logs = LOGS.iter().map(|x| journal.with_extension(x));
+    out.extend(logs.filter(|l| l.is_file()));
     // Its head, kept apart: a journal deleted on purpose leaves none.
     out.push(crate::chain::head_file(journal));
     out
+}
+
+/// What a process that plays a run in the background writes its lines to.
+const LOGS: [&str; 2] = ["log", "wake.log"];
+
+/// Takes `kinds` out of what is kept beside a journal: the words said to its
+/// agents, and the logs. The pieces of the models' answers go whole: a value
+/// is cut across them, where nothing would find it, and the journal has the
+/// answers. Whether there was anything to take out.
+fn scrub_beside(journal: &Path, kinds: &[Kind], dry: bool) -> Result<bool, String> {
+    let name = journal.to_string_lossy().to_string();
+    let said = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
+    let mut touched = false;
+    let stream = PathBuf::from(format!("{name}.stream"));
+    if stream.is_file() {
+        touched = true;
+        if !dry {
+            std::fs::remove_file(&stream).map_err(|e| said(&stream, e))?;
+        }
+    }
+    let told = PathBuf::from(format!("{name}.told"));
+    let logs = LOGS.iter().map(|x| journal.with_extension(x));
+    for path in std::iter::once(told.clone()).chain(logs) {
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&bytes);
+        let mut new = String::with_capacity(text.len());
+        for line in text.split_inclusive('\n') {
+            // A word is JSON: read as one, so that what is taken out of it
+            // leaves it one.
+            let word = (path == told)
+                .then(|| serde_json::from_str::<Value>(line).ok())
+                .flatten();
+            match word {
+                Some(mut v) => {
+                    redact::walk(&mut v, &mut |s| redact::personal(s, kinds));
+                    new.push_str(&format!("{v}\n"));
+                }
+                None => new.push_str(&redact::personal(line, kinds)),
+            }
+        }
+        if new == text {
+            continue;
+        }
+        touched = true;
+        if !dry {
+            let tmp = PathBuf::from(format!("{}.scrubbing", path.display()));
+            crate::private::write(&tmp, new).map_err(|e| said(&tmp, e))?;
+            std::fs::rename(&tmp, &path).map_err(|e| said(&path, e))?;
+        }
+    }
+    Ok(touched)
 }
 
 /// The journals under `dir` (and the folders in it, to a depth of three),
@@ -210,10 +266,12 @@ pub fn sweep_at(dir: &Path, rules: &Rules, dry: bool, now: SystemTime) -> Report
             report.deleted.push(path);
             continue;
         }
-        match scrub(&path, &text, &kinds, dry) {
-            Ok(true) => report.redacted.push(path),
-            Ok(false) => {}
-            Err(why) => report.kept.push((path, why)),
+        let own = scrub(&path, &text, &kinds, dry);
+        let beside = scrub_beside(&path, &kinds, dry);
+        match (own, beside) {
+            (Err(why), _) | (_, Err(why)) => report.kept.push((path, why)),
+            (Ok(false), Ok(false)) => {}
+            _ => report.redacted.push(path),
         }
     }
     report
@@ -273,6 +331,8 @@ fn scrub(path: &Path, text: &str, kinds: &[Kind], dry: bool) -> Result<bool, Str
         .map_err(|e| format!("{name}: {e}"))?;
     let head = crate::chain::last_hash(&new);
     let signer = crate::chain::signer_of(&new).ok().flatten();
+    // How long it is kept is counted from its last line: this is not one.
+    let written = std::fs::metadata(path).and_then(|m| m.modified());
     let tmp = PathBuf::from(format!("{name}.scrubbing"));
     let _ = std::fs::remove_file(&tmp);
     crate::private::write(&tmp, new).map_err(|e| format!("{}: {e}", tmp.display()))?;
@@ -280,6 +340,9 @@ fn scrub(path: &Path, text: &str, kinds: &[Kind], dry: bool) -> Result<bool, Str
         let _ = std::fs::remove_file(&tmp);
         format!("{name}: {e}")
     })?;
+    if let (Ok(t), Ok(f)) = (written, std::fs::File::options().append(true).open(path)) {
+        let _ = f.set_modified(t);
+    }
     // Changed on purpose: the head it is held to is the new chain's.
     if let Some(h) = head {
         crate::chain::keep_head(&name, &h, signer.as_ref())?;
@@ -357,6 +420,60 @@ mod tests {
     }
 
     #[test]
+    fn what_is_kept_beside_a_journal_is_scrubbed_with_it() {
+        let dir = std::env::temp_dir().join(format!("leash-beside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut files = vec![];
+        // The second journal holds nothing of the kind: what is beside it does.
+        for (name, who) in [("r1", "ada@example.org"), ("r2", "nobody")] {
+            journal(&dir, &format!("{name}.jsonl"), true, who);
+            let word = json!({"to": ["1.1"], "by": "owner", "text": "write to ada@example.org"});
+            std::fs::write(dir.join(format!("{name}.jsonl.told")), format!("{word}\n")).unwrap();
+            // An address comes in pieces: no line of it holds one.
+            std::fs::write(
+                dir.join(format!("{name}.jsonl.stream")),
+                "{\"text\":\"ada@\"}\n{\"text\":\"example.org\"}\n",
+            )
+            .unwrap();
+            std::fs::write(
+                dir.join(format!("{name}.log")),
+                "said ada@example.org\nend\n",
+            )
+            .unwrap();
+            files.push(dir.join(format!("{name}.jsonl")));
+        }
+        let rules = Rules {
+            keep: None,
+            redact: vec![(vec![Kind::Emails], Duration::from_secs(60))],
+            ..Default::default()
+        };
+        let written = std::fs::metadata(&files[0]).unwrap().modified().unwrap();
+        let later = SystemTime::now() + Duration::from_secs(3600);
+        assert_eq!(sweep_at(&dir, &rules, true, later).redacted, files);
+        assert!(dir.join("r2.jsonl.stream").exists(), "only looked at");
+        assert_eq!(sweep_at(&dir, &rules, false, later).redacted, files);
+        for e in std::fs::read_dir(&dir).unwrap().flatten() {
+            if e.path().is_file() {
+                let text = std::fs::read_to_string(e.path()).unwrap();
+                let name = e.file_name();
+                assert!(!text.contains("ada@"), "{name:?}: {text}");
+            }
+        }
+        let told = crate::tell::said(&files[0].to_string_lossy());
+        assert_eq!(told[0].text, "write to [email]");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("r1.log")).unwrap(),
+            "said [email]\nend\n"
+        );
+        // How long it is kept is counted from its last line, not from this.
+        let now = std::fs::metadata(&files[0]).unwrap().modified().unwrap();
+        assert_eq!(now, written);
+        assert!(sweep_at(&dir, &rules, false, later).redacted.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_finished_run_is_deleted_with_what_goes_with_it() {
         let dir = std::env::temp_dir().join(format!("leash-keep-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -364,6 +481,7 @@ mod tests {
         let done = journal(&dir, "r1.jsonl", true, "x");
         let open = journal(&dir, "r2.jsonl", false, "x");
         std::fs::write(dir.join("r1.jsonl.stream"), "{}").unwrap();
+        std::fs::write(dir.join("r1.log"), "what it said").unwrap();
         std::fs::write(dir.join("r10.jsonl"), "not a journal").unwrap();
         let rules = Rules {
             keep: Some(Duration::from_secs(3600)),
@@ -374,6 +492,7 @@ mod tests {
         let r = sweep_at(&dir, &rules, false, later);
         assert_eq!(r.deleted, vec![done.clone()]);
         assert!(!done.exists() && !dir.join("r1.jsonl.stream").exists());
+        assert!(!dir.join("r1.log").exists());
         assert!(open.exists(), "a run that has not ended stays");
         // `r1.jsonl`'s sidecars are `r1.jsonl.*`: not `r10.jsonl`.
         assert!(dir.join("r10.jsonl").exists());

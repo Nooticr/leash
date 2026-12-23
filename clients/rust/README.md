@@ -60,6 +60,7 @@ match status.state {
 | `signal(name, value)`, `signal_with(Signal)` | `POST /signals` (`Signal::id`: idempotent) |
 | `cancel(run, reason)`, `cancel_with(run, reason, spawned)` | `POST /runs/{id}/cancel` |
 | `pause(run, reason)`, `resume(run)` | `POST /runs/{id}/pause`, `POST /runs/{id}/resume` |
+| `tell(run, text, step)` | `POST /runs/{id}/tell` |
 | `pause_all(workflow, reason)`, `resume_all(workflow)` | `POST /pause`, `POST /resume` |
 | `tenants()`, `tenant(id)`, `for_tenant(id)` | `GET /tenants`, `GET /tenants/{id}`, `X-Leash-Tenant` |
 | `rules()`, `set_rule(...)`, `reset_rule(...)` | `GET /rules`, `POST /rules/{name}` |
