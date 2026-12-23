@@ -687,6 +687,9 @@ impl Step {
             Step::Run(r) => out.extend(r.args.iter_mut()),
             Step::Ask(a) => {
                 out.extend(a.show.iter_mut());
+                for (e, _) in &mut a.ensures {
+                    e.exprs_mut(&mut out);
+                }
                 if let Some((_, acts)) = &mut a.timeout {
                     actions_mut(acts, &mut out);
                 }
@@ -1244,9 +1247,15 @@ impl Calls {
             match s {
                 Step::Call(c) => {
                     any = true;
-                    if c.on_fail.is_none() && self.on_fail.is_some() {
-                        c.on_fail = self.on_fail.clone();
-                        c.shared = Some(self.line);
+                    match (&mut c.on_fail, &self.on_fail) {
+                        (own @ None, Some(all)) => {
+                            *own = Some(all.clone());
+                            c.shared = Some(self.line);
+                        }
+                        // One that says how it ends (`skip`) and nothing of
+                        // trying again is tried again as the others are.
+                        (Some(own), Some(all)) => crate::failure::tries_of(own, all),
+                        _ => {}
                     }
                     if c.within.is_none() {
                         c.within = self.within.clone();
@@ -2683,6 +2692,9 @@ pub struct KeptRef {
     /// `chat(t) when forked`: where it does not hold, the task is given
     /// what it would be if nothing were kept.
     pub when: Option<Expr>,
+    /// `chat(t).vouch("why")`: why what is kept may be read beside tools
+    /// that act.
+    pub vouched: Option<String>,
     pub line: usize,
 }
 
@@ -2900,6 +2912,9 @@ pub struct AskStep {
     /// `teaches: describe`: what the person says of `show` is kept as an
     /// example for the task of that name (its `learns` store).
     pub teaches: Option<(String, usize)>,
+    /// `ensure n >= 1 && n <= 90 else "Between 1 and 90"`: what an answer
+    /// must be, beyond its type. One that is not is asked for again.
+    pub ensures: Vec<(Ensure, usize)>,
     pub line: usize,
     pub num: usize,
     pub def: u32,
@@ -2957,6 +2972,22 @@ pub struct For {
     pub seq: usize,
     /// A fingerprint of what it loops over.
     pub def: u32,
+}
+
+impl For {
+    /// The workflow and the name of its result, where this loop stands for
+    /// `run review(x) -> r { on fail { skip } }`.
+    pub fn run_or_none(&self) -> Option<(&Run, &str)> {
+        let out = self.isolated.as_deref()?.strip_prefix('_')?;
+        let out = out.strip_suffix("_lost")?;
+        let given = self.bind.as_deref()?.strip_prefix('_')?;
+        match self.steps.first() {
+            Some(Step::Run(r)) if self.var == "_" && given.strip_suffix("_given") == Some(out) => {
+                Some((r, out))
+            }
+            _ => None,
+        }
+    }
 }
 
 /// `race { ... } or { ... }`: each way begins at the same moment. The first
@@ -3375,7 +3406,10 @@ impl Step {
             Step::Run(r) if r.background => format!("spawn {}", r.target),
             Step::Run(r) => format!("run {}", r.target),
             Step::Ask(a) => format!("ask {} -> {}", a.role, a.out_name),
-            Step::For(f) => format!("for {}", f.var),
+            Step::For(f) => match f.run_or_none() {
+                Some((r, _)) => format!("run {}", r.target),
+                None => format!("for {}", f.var),
+            },
             Step::If(i) if i.arm => format!("match arm {}", i.src),
             Step::If(i) => format!("if {}", i.src),
             Step::Repeat(r) => format!("repeat until {}", r.src),
@@ -3442,6 +3476,8 @@ pub fn ends(steps: &[Step]) -> bool {
         Some(Step::Run(r)) => r.again,
         Some(Step::If(i)) => ends(&i.then) && ends(&i.els),
         Some(Step::Hold(h)) => ends(&h.steps) && h.els.as_ref().is_none_or(|e| ends(e)),
+        // A `match`: what it looks at, and the `if`s it stands for.
+        Some(Step::Seq(list)) => ends(list),
         _ => false,
     }
 }
@@ -3461,7 +3497,7 @@ pub fn returns(steps: &[Step]) -> bool {
     steps.iter().any(|s| match s {
         Step::Return(..) => true,
         Step::Run(r) => r.again,
-        Step::If(_) | Step::Hold(_) => s.blocks().into_iter().any(returns),
+        Step::If(_) | Step::Hold(_) | Step::Seq(_) => s.blocks().into_iter().any(returns),
         _ => false,
     })
 }

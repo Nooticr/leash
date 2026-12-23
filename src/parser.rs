@@ -1,6 +1,7 @@
 use crate::ast::*;
 use crate::lexer::{lex, Tok, Token, CLOSE, OPEN};
 use serde_json::Value;
+use std::collections::HashSet;
 
 pub(crate) mod habits;
 mod kept;
@@ -69,6 +70,9 @@ pub struct Parser<'s> {
     /// whether it stands on its own (what `begin again` begins).
     inside: Vec<(String, Vec<String>, bool)>,
     returned: usize,
+    /// `run x() -> r { on fail { skip } }`: the results that may be none
+    /// because what gives them failed (`work(r).failed` says why).
+    gone: HashSet<String>,
     /// Where the last value read ended: what follows it on its line, when
     /// nothing can, was meant to go on with it.
     value_end: usize,
@@ -961,6 +965,7 @@ impl<'s> Parser<'s> {
             out_types: vec![],
             inside: vec![],
             returned: 0,
+            gone: HashSet::new(),
             value_end: 0,
             str_at: 0,
             in_text: false,
@@ -5115,6 +5120,11 @@ impl<'s> Parser<'s> {
                     None
                 };
                 self.expect_kw("with")?;
+                if matches!(self.peek(), Tok::Str(_) | Tok::Int(_)) {
+                    return self.stop(&format!(
+                        "what is answered in words or with a value is `provide`: `answer {n} with provide ...`"
+                    ));
+                }
                 let choice = self.ident()?;
                 if when.is_some() && self.is_kw("always") {
                     return Err(format!(
@@ -5348,6 +5358,10 @@ impl<'s> Parser<'s> {
                     Expectation::Expr(e, src)
                 };
                 t.steps.push(TestStep::Expect(e, l));
+            } else if self.is_kw("when") {
+                return self.err(
+                    "a test's `when` stands before the answer it is for: `task look when part == \"one\" returns \"good\"`, `tool take when n == 1 returns \"ok\"`",
+                );
             } else {
                 return self.err(
                     "a test takes `run`, `fork`, `given`, `tool`, `task`, `judge`, `trusted`, `answer`, `later`, `clock`, `tenant`, `signal`, `cancel as`, `rule` and `expect`",
@@ -9448,7 +9462,7 @@ impl<'s> Parser<'s> {
                 "`{target}` says what type it gives: here its result has a name and no type, `-> {out_name}`"
             ));
         }
-        Ok(Step::Run(Run {
+        let run = Run {
             target,
             args,
             names,
@@ -9458,7 +9472,112 @@ impl<'s> Parser<'s> {
             num: next_num(n),
             background,
             again: false,
-        }))
+        };
+        match self.is_sym("{") && !background {
+            true => self.run_or_none(run),
+            false => Ok(Step::Run(run)),
+        }
+    }
+
+    /// `run review(x) -> r { on fail { skip } }`: where the workflow it runs
+    /// fails, this one goes on, and `r` is none. It is built from what the
+    /// language already has, a loop over one item that sets a failure aside:
+    /// what the workflow did is undone alone, its own `on fail` is said, and
+    /// a limit of the whole run ends the whole run.
+    fn run_or_none(&mut self, mut run: Run) -> PResult<Step> {
+        let (line, start) = (run.line, self.pos);
+        let what = format!("run {}", run.target);
+        self.bump();
+        let mut acts = None;
+        while !self.eat_sym("}") {
+            if !(self.is_kw("on") && self.is_kw_at(1, "fail")) {
+                return self.err(&format!(
+                    "between the braces of `{what}` stands what is done when it fails: `{what}(...) -> {} {{ on fail {{ skip }} }}`",
+                    run.out_name
+                ));
+            }
+            self.bump();
+            self.bump();
+            self.fail_into(&mut acts, &format!("`{what}`"), line)?;
+        }
+        if !matches!(acts.as_deref(), Some([Action::Skip])) {
+            return Err(format!(
+                "line {line}: `{what}`: what is done here when it fails is `skip`, to go on without it, and `{}` is none: what it tries again and whom it tells is said in `{}` itself, by its `on fail`",
+                run.out_name, run.target
+            ));
+        }
+        let out = run.out_name.clone();
+        let (list, lost, one) = (
+            format!("_{out}_given"),
+            format!("_{out}_lost"),
+            format!("_{out}_here"),
+        );
+        run.out_name = one.clone();
+        self.gone.insert(out.clone());
+        let def = self.fingerprint(start);
+        let alone = Step::For(For {
+            bind: Some(list.clone()),
+            var: "_".to_string(),
+            iter: Expr::List(vec![Expr::Lit(Value::from(1))]),
+            parallel: None,
+            isolated: Some(lost),
+            isolated_kind: false,
+            trip: Trip::Never,
+            first: None,
+            first_src: String::new(),
+            steps: vec![Step::Run(run), Step::Yield(Expr::Var(one), line)],
+            line,
+            seq: self.next_block(),
+            def,
+        });
+        let first = Expr::Field(Box::new(Expr::Var(list)), "first".to_string());
+        Ok(Step::Seq(vec![alone, Step::Let(out, first, line, None)]))
+    }
+
+    /// `work(r)` of a `run` that may be skipped: what is known of it is why.
+    fn work_of_run(&self, out: &str) -> Expr {
+        let lost = Expr::Var(format!("_{out}_lost"));
+        let why = Expr::Match(
+            Box::new(Expr::Field(Box::new(lost), "first".to_string())),
+            vec![
+                Arm {
+                    pats: vec![Pattern::Lit(Value::Null)],
+                    guard: None,
+                    body: Block {
+                        lets: vec![],
+                        value: Expr::Lit(Value::Null),
+                    },
+                    line: self.line(),
+                    head: 0,
+                },
+                Arm {
+                    pats: vec![Pattern::Tuple(vec![
+                        Pattern::Wild,
+                        Pattern::Bind("why".to_string()),
+                    ])],
+                    guard: None,
+                    body: Block {
+                        lets: vec![],
+                        value: Expr::Var("why".to_string()),
+                    },
+                    line: self.line(),
+                    head: 0,
+                },
+            ],
+            None,
+        );
+        let text = |t: &str| Expr::Lit(Value::String(t.to_string()));
+        let field = |n: &str, e: Expr| StructItem::Field(n.to_string(), e);
+        Expr::Struct(
+            crate::work::WORK.to_string(),
+            vec![
+                field("so_far", text("")),
+                field("calls", Expr::List(vec![])),
+                field("log", text("")),
+                field("failed", why),
+                field("attempts", Expr::Lit(Value::from(1))),
+            ],
+        )
     }
 
     /// A branch of `step`, out of line: each arm inlined there made the
@@ -11934,6 +12053,7 @@ impl<'s> Parser<'s> {
             timeout: None,
             backup: None,
             teaches: None,
+            ensures: vec![],
             line,
             num: 0,
             def: 0,
@@ -11943,6 +12063,10 @@ impl<'s> Parser<'s> {
                 a.label = Some(self.label()?);
             } else if self.setting("show")? {
                 a.show = Some(self.expr()?);
+            } else if self.is_kw("ensure") {
+                let l = self.line();
+                let en = self.ensure()?;
+                a.ensures.push((en, l));
             } else if self.setting("teaches")? {
                 let l = self.line();
                 a.teaches = Some((self.ident()?, l));
@@ -11966,7 +12090,7 @@ impl<'s> Parser<'s> {
                 };
                 a.backup = Some((role, d));
             } else {
-                return self.err("an ask takes `label`, `show`, `teaches`, `timeout` and `else <role> after <duration>`");
+                return self.err("an ask takes `label`, `show`, `ensure`, `teaches`, `timeout` and `else <role> after <duration>`");
             }
         }
         self.expect_sym("}")?;
@@ -12437,6 +12561,13 @@ impl<'s> Parser<'s> {
                     } else {
                         args.push(Arg::Expr(self.expr()?));
                     }
+                    // `pairs.map(p => p[1])`: commas may be left out, but a
+                    // bracket that touches a value is an index, not the
+                    // next value.
+                    if self.is_sym("[") && self.toks[self.pos - 1].end == self.toks[self.pos].start
+                    {
+                        self.expect_sym(")")?;
+                    }
                     self.eat_sym(",");
                 }
                 self.expect_sym(")")?;
@@ -12623,6 +12754,9 @@ impl<'s> Parser<'s> {
             if name == "work" && !self.has_own_work() {
                 if let [Expr::Var(task)] = args.as_slice() {
                     self.asked.borrow_mut().insert(task.clone());
+                    if self.gone.contains(task) {
+                        return Ok(self.work_of_run(task));
+                    }
                 }
                 return Ok(Expr::Rule(crate::expr::WORK.to_string(), args));
             }
@@ -12752,6 +12886,7 @@ impl<'s> Parser<'s> {
             );
             p.in_text = true;
             p.own_work = self.has_own_work().into();
+            p.gone = self.gone.clone();
             p.deep.set(self.deep.get());
             p.in_blocks.set(self.in_blocks.get());
             let e = p.expr()?;
@@ -12760,6 +12895,9 @@ impl<'s> Parser<'s> {
             match (p.peek(), p.after_value()) {
                 (Tok::Eof, _) => Ok(e),
                 (_, Some(meant)) => p.stop(meant),
+                _ if a_count(inner) => p.stop(&format!(
+                    "`{{{inner}}}` in an ordinary text is a value, and this is a count of a pattern: write the pattern as a raw text, `r\"...{{{inner}}}\"`"
+                )),
                 _ => p.stop(&format!("cannot read `{{{inner}}}` in string")),
             }
         };
@@ -12863,4 +13001,12 @@ pub fn declared_list(f: &File) -> Vec<String> {
                 .map(|e| e.name.clone()),
         )
         .collect()
+}
+
+/// `1,6` of a pattern's `{1,6}`: how many times, and no value.
+fn a_count(inner: &str) -> bool {
+    let digits = |s: &str| s.chars().all(|c| c.is_ascii_digit());
+    inner
+        .split_once(',')
+        .is_some_and(|(from, to)| !from.is_empty() && digits(from) && digits(to))
 }

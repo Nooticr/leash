@@ -2527,6 +2527,7 @@ tool <name>(...) -> Text untrusted "<description>"
 tool <name>(...) -> Text acts "<description>"
 tools <name> { use: [...]  reads: [<tool>, ...]  untrusted: [<tool>, ...] }
 <value>.vouch("<why it is safe>")
+reads: [<session or memory>(<key>).vouch("<why it is safe>")]
 ```
 
 **Meaning.** Text that someone outside wrote (a mail, a page) is marked
@@ -2539,8 +2540,9 @@ task results, loops and `run`, and refuses two things:
 A value is clean again when it can only be one the program wrote (a `Bool`,
 a choice type, an `Approval`), when it is picked among the program's own
 values (an `if` or `match` branch, `.filter` of the program's list), or when
-`.vouch("why")` says so in words. A policy `approve` for the tool also lets
-the value through, since a person sees each call. In a program that marks
+`.vouch("why")` says so in words. In `reads:`, it lets what was said in a session be read
+beside tools that act: who writes there may have them used. A policy `approve` for the tool
+also lets the value through, since a person sees each call. In a program that marks
 something untrusted, a tool with no contract is taken to act and to answer
 untrusted text, unless its `tools` set has `reads:`: then it acts unless
 `reads:` names it, and answers untrusted text if `untrusted:` names it. The
@@ -3414,7 +3416,7 @@ main(name: Text = "Ana") {
 | `fix: <expression>` | applied by the engine to the result before it is checked (`fix: line.trim`); several in turn |
 | `example: <value>` | one result of the right form, shown as form, not as the answer |
 | `empty: ok` | an empty text is a result |
-| `unchecked: ok` | the result is free: taken as handed in, and not reported as unchecked |
+| `unchecked: ok` | for a task that writes no `ensure`: its result is free, taken as handed in, and not reported as unchecked. Beside an `ensure` it changes nothing |
 | `within: 2m` | how long one attempt may take, its turns and its tools together (1s to 1 day; `within: n * 1s` is worked out); past it, a `transient` failure |
 | `quiet: 20s` | how long its model, or a tool it calls, may say nothing at all (1s to 1 day; `quiet: n * 1s` is worked out), in the place of what they say themselves; past it, a `transient` failure |
 | `reuse: 30d` | its result is given again, to any run, for as long, when the task, its agent and all it reads are the same; the agent is not asked (`task.reused` on the journal). Refused with a tool that acts. `leash reuse <program>` lists and clears what is kept |
@@ -3813,6 +3815,7 @@ main(quantity: Int = 3, unit_cents: Int = 250) {
 
 ```leash,fragment
 run <workflow>(<value>, <input>: <value>, ...) -> <name>
+run <workflow>(<values>) -> <name> { on fail { skip } }
 ```
 
 **Meaning.** Plays another workflow of the program inside this run and waits
@@ -3820,6 +3823,12 @@ for its result, bound to `<name>`. Values are given in the order of its
 inputs, by name, or the first in order and the rest by name; an input passed
 over keeps its default. The other workflow reads only what it is given. A
 role that may not run it may not run this one either.
+
+When it fails, this run fails with it. With `{ on fail { skip } }` it goes on
+without: `<name>` is a `T?`, none when the workflow failed, and
+`work(<name>).failed` is why. What the workflow had done is taken back as its
+`undo`s say, and its own `on fail` is played: whom it tells and what it tries
+again is said there.
 
 **Example.**
 
@@ -3832,6 +3841,23 @@ main {
   run shout("hey") -> once
   run shout(text: "ho", times: 2) -> twice
   return "{once} {twice}"
+}
+```
+
+```leash
+workflow half(n: Int) -> Int {
+  ensure n % 2 == 0 else "{n} is odd"
+  return n / 2
+}
+
+main(n: Int = 7) {
+  run half(n) -> whole { on fail { skip } }
+  return if whole.exists { "{whole}" } else { "no half: {work(whole).failed ?? ""}" }
+}
+
+test "an odd number has no whole half, and the run goes on" {
+  run main(n: 7)
+  expect result.starts_with("no half: ")
 }
 ```
 
@@ -4025,6 +4051,7 @@ test "one that runs is stopped" {
 ask <role> -> <name>: <type> {
   label: "<the question, fixed text>"
   [show: <value>]
+  [ensure <condition> [else "<what it must be>"]] ...
   [teaches: <task>]
   [timeout <duration> then <notify ... | abort>]
 }
@@ -4033,7 +4060,10 @@ ask <role> -> <name>: <type> {
 **Meaning.** A question to a person of that role. The run waits (and is
 parked; nothing is held in memory) until someone answers. With `Approval`,
 the answer is a yes or no; a no ends the step failed. With another type, the
-person provides a value of that type. `label` is fixed text; values go in
+person provides a value of that type; one that cannot be an answer (a word not among the
+choices, a text for a number) is refused to them, and the question stays open. An answer
+its `ensure` does not hold for is asked for again, with the words after `else`. A `T?` may be
+declined, and is then `none`. `label` is fixed text; values go in
 `show`. After `timeout`, what follows `then` happens once and the question
 stays open, or the run stops with `abort`. `leash answer` and the server's
 `POST /runs/{id}/answers` answer it. `teaches: describe` keeps what the person
@@ -4053,7 +4083,11 @@ main(draft: Text = "Welcome aboard!") {
     show:  draft
     timeout 48h then notify admin "Still unanswered"
   }
-  ask owner -> review: Review { label: "Anything to change?"  show: draft }
+  ask owner -> review: Review {
+    label: "Anything to change?"
+    show:  draft
+    ensure review.ok || review.note.trim != "" else "Say what to change"
+  }
   return review.note
 }
 ```
@@ -4378,7 +4412,7 @@ there once the block ends, by its name.
 - A `let`, `ensure`, `yield`, `fail`, `return`, `break` or `continue` is refused
   in the first form, where it would follow nothing.
 - A branch may hold any step, but hands nothing out: no `yield`, no `return`.
-- When a branch fails, the workflow fails, and the others are stopped where they are.
+- When a branch fails, the workflow fails, and the others are stopped: a wait or a question ends there, a call or a model's answer under way is let finish, and no later step of theirs begins.
 - Two steps, or two branches, may not give the same name.
 
 **Example.**
@@ -4744,9 +4778,9 @@ alone in a `let` of a workflow. It is for a run that goes on for years, to know 
 ### Queue steps: add, defer, close
 
 ```leash,fragment
-add <queue> <item> ["<reason>"]
-defer <queue> <item> until <YYYY-MM-DD | moment | rule(<values>)> ["<reason>"]
-defer <queue> <item> for <duration> ["<reason>"]
+add <queue> <item> [replacing] ["<reason>"]
+defer <queue> <item> [replacing] until <YYYY-MM-DD | moment | rule(<values>)> ["<reason>"]
+defer <queue> <item> [replacing] for <duration> ["<reason>"]
 for <item> in <queue>.ready [limit <N>] { ... }
 close <queue> <item> done ["<reason>"]
 close <queue> <item> blocked "<why>"
@@ -4763,7 +4797,9 @@ close <queue> <item> blocked "<why>"
 | `for f in q.ready limit 20 { … }` | takes what is ready, oldest first, and loops over it |
 | `close q f done` / `close q f blocked "why"` | ends the item; `blocked` says why |
 
-An item found again while open is the same item. A taken item is held by the
+An item found again while open is the same item, and stays as it was first carried; with
+`replacing`, it takes the new value, reason and time ([The last
+word](ch12-03-notes.md#the-last-word-replacing)). A taken item is held by the
 run; one the run does not close is let go when the run ends. In the loop, the
 item has its fields plus `f.attempts` and `f.reason`. No step reads a queue
 except by taking what is ready, or by looking one item up by its key:
@@ -5547,8 +5583,8 @@ alone. A condition reads the call's arguments by name, as a `require` does.
 |---|---|
 | `auto` | the call is made |
 | `notify` | the call is made, and the workflow's `decide` roles are told |
-| `ask owner` | as `approve`: a person of that role says yes to this very call first; no model is called while the run waits; a no fails the task, not tried again, or, with `refused skip`, is told to the agent, which goes on |
-| `never` | the call is refused, as by a shut gate: the task that made it fails, not tried again |
+| `ask owner` | as `approve`: a person of that role says yes to this very call first; no model is called while the run waits; a no fails the attempt, which a plain `retry` does not play again (`on fail other { retry 1 }` does), or, with `refused skip`, is told to the agent, which goes on |
+| `never` | the call is refused, as by a shut gate, and the attempt that made it fails: a plain `retry` does not play it again, `on fail other { retry 1 }` does. Where a person set the level and the rule says `refused skip`, the agent is told instead, with their reason, and goes on |
 
 The last arm is `otherwise`. A `may change` line says which role may loosen
 the rule while the program runs, how far, and for which calls; anything else
@@ -6363,7 +6399,7 @@ workflow tally(found: Int = 3) -> Text {
   }
   note total += found
   note last = today
-  return "{total + found} so far; the last weekly was {desk.last_weekly}"
+  return "{total} so far; the last weekly was {desk.last_weekly}"
 }
 
 workflow weekly() -> Text {
@@ -7005,7 +7041,7 @@ never asked for.
 | `answer q with ... as <role> [who <name>]` | the same, given by a person of that role (`"Bo Lind"`, or a plain word) |
 | `answer q when <condition> with …` | answers each question `q` the condition holds for (the loop's item, `round` …, and the inputs of the call it is about: `when order == 2`); a line without a `when` leaves those to it |
 | `run ...` (a second one) | a second run, on what the first left (notes, memories, sessions, queues, locks); the lines under it are about it ([Several runs in one test](ch14-01-tests.md#several-runs-in-one-test)) |
-| `later <duration>` | time goes by: a timeout or a wait comes; after the run, the board looks at its handoffs again |
+| `later <duration>` | time goes by, stopping at each moment something waits for on the way (200 at most): a timeout or a wait comes; after the run, the board looks at its handoffs again |
 | `run wf from webhook "<path>" ["<event>"] <body \| "<file>">` | the run that this call of another service begins, as the role that listens ([webhook](#webhook)); `expect refused` when it begins nothing |
 | `webhook "<path>" ["<event>"] <body \| "<file>">` | that call arrives while the run waits |
 | `signal s(<value>)` | a signal arrives while the run waits; several are sent one at a time, each once the run waits again |

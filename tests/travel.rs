@@ -463,3 +463,65 @@ fn a_let_is_given_another_value() {
         assert!(said.contains(why), "{said}\n(wanted: {why})");
     }
 }
+
+/// A step is named by what its result is called too, and what a `run` handed
+/// in is changed like the result of a task: its own steps stay as played.
+#[test]
+fn a_fork_names_a_step_by_its_result() {
+    let src = r#"
+workflow told(about: Text) -> Text {
+  say "telling of {about}"
+  return "a joke about {about}"
+}
+main() -> Text {
+  run told("a") -> one
+  run told("b") -> two
+  return "{one}, {two}"
+}
+test "before the first" {
+  run main()
+  expect result == "a joke about a, a joke about b"
+  fork before one
+  expect said "telling of a"
+  expect said "telling of b"
+}
+test "before the second" {
+  run main()
+  expect result == "a joke about a, a joke about b"
+  fork before two
+  expect said "telling of b"
+}
+test "another result for either" {
+  run main()
+  expect result == "a joke about a, a joke about b"
+  fork with one = "1"
+  expect result == "1, a joke about b"
+  fork before two
+  expect result == "1, a joke about b"
+  fork with two = "2"
+  expect result == "1, 2"
+}"#;
+    let program = leash::Program::parse(src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    for r in program.test() {
+        assert!(r.failures.is_empty(), "{}: {:?}", r.name, r.failures);
+    }
+}
+
+/// What a `run` is given in a fork is held to what it hands in.
+#[test]
+fn a_run_is_given_a_result_of_its_type_only() {
+    let src = r#"
+workflow count() -> Int { return 1 }
+main() -> Int { run count() -> n  return n + 1 }
+test "a text" {
+  run main()
+  expect result == 2
+  fork with n = "x"
+  expect result == 2
+}"#;
+    let said = match leash::Program::parse(src) {
+        Err(e) => e.join("\n"),
+        Ok(p) => format!("{:?}", p.test()[0].failures),
+    };
+    assert!(said.contains("Int"), "{said}");
+}

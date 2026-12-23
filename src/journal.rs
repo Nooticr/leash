@@ -29,12 +29,49 @@ pub struct Approval {
     pub nth: usize,
 }
 
-/// Why a person said no, when they said: the words given with a `reject`.
+/// Why a person said no, when they said: the words given with a `reject`
+/// (beside the setting it made, where it was a no for good).
 pub fn why_not(answer: &Value) -> Option<&str> {
+    let given = &answer["value"];
     (answer["answer"] == "reject")
-        .then(|| answer["value"].as_str().map(str::trim))
+        .then(|| given.as_str().or(given["reason"].as_str()).map(str::trim))
         .flatten()
         .filter(|w| !w.is_empty())
+}
+
+/// Whether a value given to a question can be its answer, as far as the
+/// question itself says what it takes: one of its texts, or a plain type.
+/// The person hears it at once, and not from a question that is asked again.
+fn fits_question(context: &Value, given: &Value) -> Result<(), String> {
+    let wants = context["wants"].as_str().unwrap_or("");
+    let (plain, optional) = match wants.strip_suffix('?') {
+        Some(t) => (t, true),
+        None => (wants, false),
+    };
+    if given.is_null() && optional {
+        return Ok(());
+    }
+    let said = crate::expr::short(given, 60);
+    if let Some(options) = context["options"].as_array() {
+        if options.contains(given) {
+            return Ok(());
+        }
+        return Err(format!(
+            "{said} is not one of the answers to choose from: {}",
+            list(&context["options"])
+        ));
+    }
+    let fits = match plain {
+        "Text" => given.is_string(),
+        "Bool" => given.is_boolean(),
+        "Int" => given.as_i64().is_some() || given.as_f64().is_some_and(|n| n.fract() == 0.0),
+        "Number" => given.is_number(),
+        _ => true,
+    };
+    match fits {
+        true => Ok(()),
+        false => Err(format!("the question wants {wants}, and was given {said}")),
+    }
 }
 
 /// Where the chain of a journal stands: the file read up to `pos`, the hash
@@ -787,7 +824,11 @@ impl Journal {
             }
             "task.started" => *self.started.entry(addr).or_default() += 1,
             "agent.turn" | "tool.returned" => {
-                *self.ms.entry(addr).or_default() += d["ms"].as_i64().unwrap_or(0)
+                *self.ms.entry(addr).or_default() += d["ms"].as_i64().unwrap_or(0);
+                // It answered after all: it is there for the calls to come.
+                if let (true, Some(t)) = (d["ok"] == true, d["tool"].as_str()) {
+                    self.broken_tools.remove(t);
+                }
             }
             "task.attempt_interrupted" => *self.interrupted.entry(addr).or_default() += 1,
             "task.attempt_resumed" => *self.resumed.entry(addr).or_default() += 1,
@@ -1266,6 +1307,17 @@ impl Journal {
         out
     }
 
+    /// Whether a question about a call of this step was answered since the
+    /// step began to be played the time before.
+    pub fn newly_answered(&self, addr: &str) -> bool {
+        // (That it is played again now is the last thing on record.)
+        let its = self.placed(addr).rev();
+        let its = its.map(|(_, e)| e["kind"].as_str().unwrap_or(""));
+        its.skip_while(|k| *k == "task.attempt_resumed")
+            .take_while(|k| !k.starts_with("task.attempt_") && *k != "task.started")
+            .any(|k| k == "ask.answered")
+    }
+
     /// Where, among the events, the attempt under way at this step begins:
     /// after the last one that failed. One that waited, or that a process died
     /// in, goes on: it is the same attempt, and its turns are read back.
@@ -1466,8 +1518,9 @@ impl Journal {
                 list(&d["choices"])
             ));
         }
-        if answer == "provide" && value.is_none() {
-            return Err("`provide` needs a value".into());
+        if answer == "provide" {
+            let given = value.as_ref().ok_or("`provide` needs a value")?;
+            fits_question(&d["context"], given)?;
         }
         if edits.is_some() {
             if answer != "approve" {
@@ -1668,6 +1721,9 @@ impl Shared {
     }
     pub fn approvals(&self, addr: &str) -> Vec<Approval> {
         self.with(|j| j.approvals(addr))
+    }
+    pub fn newly_answered(&self, addr: &str) -> bool {
+        self.with(|j| j.newly_answered(addr))
     }
     /// Says the run is still being played, when nothing is being written:
     /// a long wait must not look like a player that went away.

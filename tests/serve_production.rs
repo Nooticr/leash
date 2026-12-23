@@ -1610,7 +1610,7 @@ fn an_answer_for_one_asking_never_answers_another() {
 }
 
 /// A question answered in words says what the words may be (`context.options`, or `text`), so
-/// a host can draw it; an answer outside the options is asked again, as the next asking.
+/// a host can draw it; an answer outside the options is refused to whoever gives it.
 #[test]
 fn a_question_in_words_says_what_it_takes() {
     let dir = project("words");
@@ -1646,18 +1646,21 @@ fn a_question_in_words_says_what_it_takes() {
             std::thread::sleep(Duration::from_millis(100));
         }
     };
+    // Refused to whoever gives it: the question stays as it was.
     let (code, body, _) = answer(&q, 0, "maybe");
-    assert_eq!(code, 200, "{body}");
-    let again = next(&|p| p["n"] == 0);
+    assert_eq!(code, 400, "{body}");
+    let why = body["error"].as_str().unwrap_or("");
+    assert!(why.contains("sent") && why.contains("not_yet"), "{body}");
+    let still = next(&|_| false);
     assert_eq!(
         (
-            again["pending"][0]["id"].as_str(),
-            again["pending"][0]["n"].as_u64()
+            still["pending"][0]["id"].as_str(),
+            still["pending"][0]["n"].as_u64()
         ),
-        (Some(q.as_str()), Some(1)),
-        "{again}"
+        (Some(q.as_str()), Some(0)),
+        "{still}"
     );
-    let (code, body, _) = answer(&q, 1, "sent");
+    let (code, body, _) = answer(&q, 0, "sent");
     assert_eq!(code, 200, "{body}");
     let words = next(&|p| p["id"] == q.as_str());
     let w = words["pending"][0].clone();

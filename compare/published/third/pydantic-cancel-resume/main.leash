@@ -1,0 +1,141 @@
+// A chat whose answers are streamed, and can be stopped in the middle.
+//
+// The terminal itself is not in here: whoever draws it follows GET /runs/{id}/events (`event: token`
+// with `leash serve --stream yes`), answers `said` with what is typed, says `esc` when Esc or Ctrl-C is
+// pressed during an answer, and `leave` for Ctrl-C or Ctrl-D at the prompt.
+
+use roles { person, owner }
+
+agent assistant {
+  provider: openai
+  model:    "gpt-6.1-terra"
+  url:      MODEL_URL
+  quiet:    60s
+  on fail { notify owner "The model gave no answer"  abort }
+}
+
+api web {
+  url: WEB_URL
+  tool lookup(what: Text) -> Text reads get "/lookup/{what}" "Looks something up."
+}
+
+type Turn { user: Text, assistant: Text, did: Text, cancelled: Bool }
+type Doing = "prompt" | "answering"
+type Now { state: Doing, kept: Int, token: Text? }
+type Round { turns: List<Turn>, gone: Bool }
+
+signal esc: Text      // Esc, or Ctrl-C, while an answer is streaming: the token of that turn
+signal leave: Text    // Ctrl-C or Ctrl-D at the prompt: the chat's name
+
+fn written(t: Turn) -> Text {
+  "User: {t.user}\n{if t.did == "" { "" } else { "(what you did: {t.did})\n" }}You: {t.assistant}{if t.cancelled { " [stopped here by the user]" } else { "" }}"
+}
+
+workflow chat(id: Text, history: List<Turn> = [], rounds: Int = 200) -> List<Turn> {
+  agent: assistant
+  one per id
+  shows Now
+  access { run: [person, owner]  decide: [owner] }
+
+  last = repeat until now.gone || round >= rounds {
+    let before = previous(now)?.turns ?? history
+    show Now { state: "prompt", kept: before.len }
+    typed = race {
+      ask person -> said: Text { label: "You:" }
+      yield said
+    } or {
+      wait for signal leave where l == id timeout 90d -> l
+      yield none
+    }
+    let text = typed ?? ""
+    now = if text.trim == "" { yield Round { turns: before, gone: typed == none } } else {
+      // a fresh token for each turn: an Esc of another turn, or pressed at the prompt, stops nothing
+      let token = uuid()
+      show Now { state: "answering", kept: before.len, token: token }
+      stopped = race {
+        task tell -> answer: Text {
+          goal: "The conversation so far:\n{before.map(t => written(t)).join("\n")}\n\nThe user now says: {text}"
+          tools: [lookup]
+          ensure answer.exists
+        }
+        yield false
+      } or {
+        wait for signal esc where k == token timeout 1h -> k
+        yield true
+      }
+      if stopped { say "⏹ cancelled" }
+      let said_now = Turn { user: text, assistant: work(tell).so_far, did: work(tell).log, cancelled: stopped }
+      yield Round { turns: before + [said_now], gone: false }
+    }
+    yield now
+  }
+  if !last.gone { begin again(history: last.turns) }
+  return last.turns
+}
+
+// ---- tests ----------------------------------------------------------------
+
+test "a turn told to its end, then the prompt is left" {
+  run chat(id: "c1") as person
+  answer said with provide "Tell me a story"
+  task tell returns "Once upon a time."
+  signal leave("c1")
+  expect done
+  expect result == [Turn { user: "Tell me a story", assistant: "Once upon a time.", did: "", cancelled: false }]
+  expect !event said
+}
+
+test "a turn stopped in the middle is kept, and the next goes on from it" {
+  run chat(id: "c1") as person
+  answer said when round == 1 with provide "Tell me a story"
+  answer said when round == 2 with provide "Continue"
+  task tell when text == "Tell me a story" takes 30s so_far "You can" returns "never seen"
+  task tell when text == "Continue" returns "resume this."
+  signal esc("00000000-0000-7603-8f75-4a542cd66681")
+  signal leave("c1")
+  expect result.len == 2
+  expect result.at(1).assistant == "You can"
+  expect result.at(1).cancelled
+  expect said "⏹ cancelled"
+  expect told tell "You: You can [stopped here by the user]"
+}
+
+test "an Esc pressed too late does not stop the next answer" {
+  run chat(id: "c1") as person
+  signal esc("00000000-0000-7603-8f75-4a542cd66681")
+  answer said when round == 1 with provide "One"
+  answer said when round == 2 with provide "Two"
+  task tell returns "An answer."
+  signal esc("00000000-0000-7603-8f75-4a542cd66681")
+  signal leave("c1")
+  expect result.len == 2
+  expect !result.at(2).cancelled
+}
+
+test "a blank line is not a turn" {
+  run chat(id: "c1") as person
+  answer said with provide "   "
+  signal leave("c1")
+  expect result == []
+}
+
+test "the model fails: the run fails, and says so" {
+  run chat(id: "c1") as person
+  answer said with provide "One"
+  task tell fails "401 no key"
+  expect failed
+  expect notified owner "no answer"
+}
+
+test "what the assistant looked up is part of the conversation" {
+  run chat(id: "c1") as person
+  answer said when round == 1 with provide "Weather?"
+  answer said when round == 2 with provide "Go on"
+  tool lookup returns "rain"
+  task tell when text == "Weather?" calls lookup(what: "weather") returns "It rains."
+  task tell when text == "Go on" returns "Take a coat."
+  signal leave("c1")
+  expect result.at(1).did.contains("lookup")
+  expect result.at(1).did.contains("rain")
+  expect told tell "rain"
+}

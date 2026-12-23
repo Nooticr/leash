@@ -673,7 +673,7 @@ fn steps(
                 let letter = letter(addr, idx);
                 let mut n = Node::new(
                     format!("{addr}{idx}[{letter}]"),
-                    &format!("for {}", l.var),
+                    &s.label(),
                     "for",
                     "",
                     String::new(),

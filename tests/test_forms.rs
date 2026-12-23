@@ -244,6 +244,27 @@ test "t" {
 "#,
     );
     assert!(
+        said[0].1.contains("wants Int, and was given many"),
+        "{}",
+        said[0].1
+    );
+    // What the question does not say it takes is found when the answer is read.
+    let said = told(
+        r#"
+use roles { owner }
+type Slot { day: Text, hour: Int }
+workflow w() -> Text {
+  ask owner -> s: Slot { label: "When?" }
+  return s.day
+}
+test "t" {
+  run w() as owner
+  answer s with provide "monday"
+  expect done
+}
+"#,
+    );
+    assert!(
         said[0].1.contains("asked again: the answer was not taken"),
         "{}",
         said[0].1
@@ -887,5 +908,95 @@ test "wrong" {
     refused(
         &src.replace("  say \"sent {id}\"", "  call cancel(order: 1) -> gone"),
         "a `call` says what comes back: `call cancel(...) -> gone: Text`",
+    );
+}
+
+/// `later` stops at each moment something waits for: one jump over two waits,
+/// or over two attempts and the pause between them, is as good as four.
+#[test]
+fn later_stops_at_each_moment_waited_for() {
+    plays(
+        r#"use roles { owner }
+agent a { provider: anthropic  model: "claude-haiku-5-5"  key: K }
+api s {
+  url: "https://s.example"
+  tool one(a: Text) -> Text once post "/one" "x"
+}
+workflow waits() -> Text { wait 1h  wait 1h  return "over" }
+workflow far() -> Int { wait 90d  wait 20d  return 1 }
+workflow tries() -> Text {
+  agent: a
+  task w -> r: Text? { goal: "x"  within: 30m  ensure r.exists  on fail { retry 1  notify owner "no"  skip } }
+  return r ?? "none"
+}
+workflow calls() -> Text {
+  call one(a: "x") -> r: Text { within: 30s  on fail transient { retry 3 backoff 1s } }
+  return r
+}
+test "two waits, one jump" { run waits() as owner  later 3h  expect result == "over" }
+test "not far enough" { run far()  later 100d  expect waiting  expect event wait.started 2 times }
+test "in small steps" { run far()  later 10d  later 10d  later 10d  expect waiting  expect event wait.started 1 times }
+test "two attempts, one jump" { run tries() as owner  task w takes 2h returns "x"  later 3h  expect result == "none" }
+test "a slow answer, then a quick one" {
+  run calls() as owner
+  tool one takes 40s returns "late" then returns "quick"
+  later 31s
+  expect result == "quick"
+  expect event tool.called 2 times
+}
+test "in more lines than needed" {
+  run calls() as owner
+  tool one takes 40s returns "late" then returns "quick"
+  later 1m  later 1m  later 1m
+  expect result == "quick"
+}"#,
+    );
+}
+
+/// `one per`, played twice in one test: the second run is given the place the
+/// first has left, and reads what it wrote.
+#[test]
+fn one_per_twice_in_a_test() {
+    plays(
+        r#"use roles { owner }
+workflow count(who: Text) -> Text {
+  one per who
+  notes { n: Int = 0 }
+  note n += 1
+  return "{who} {n}"
+}
+test "the same" { run count(who: "a") as owner  run count(who: "a") as owner  expect result == "a 2" }
+test "two of them" { run count(who: "a") as owner  run count(who: "b") as owner  expect result == "b 1" }"#,
+    );
+}
+
+/// A `then` belongs to the next attempt, and each round begins at the first
+/// answer: a line never reached because of it says so.
+#[test]
+fn a_line_never_reached_in_a_loop_says_that_each_round_begins_again() {
+    let src = r#"
+use roles { owner }
+agent writer { provider: anthropic model: "claude-haiku-4-5" }
+main() -> Text {
+  on fail { notify owner "x" abort }
+  agent: writer
+  best = repeat up to 3 until done {
+    task draft -> d: Text { goal: "Draft" ensure d != "" }
+    let done = d == "good"
+    yield d
+  }
+  return best
+}
+test "two rounds" {
+  run main() as owner
+  task draft returns "bad"
+  task draft returns "good"
+  expect result == "bad"
+}"#;
+    let program = leash::Program::parse(src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let said = program.test()[0].failures.join("\n");
+    assert!(
+        said.contains("each round begins at the first answer again") && said.contains("when"),
+        "{said}"
     );
 }

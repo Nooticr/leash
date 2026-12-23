@@ -171,6 +171,32 @@ fn journal_of(dir: &Path, id: &str) -> PathBuf {
     dir.join(format!("{id}.jsonl"))
 }
 
+/// Where a server keeps what an accepted run is begun with, until its journal
+/// has a first line.
+fn launch_of(dir: &Path, id: &str) -> PathBuf {
+    dir.join(format!("{id}.jsonl.launch"))
+}
+
+/// Whether the run has begun, or will be when a server looks.
+pub(crate) fn accepted(dir: &Path, id: &str) -> bool {
+    launch_of(dir, id).exists() || std::fs::metadata(journal_of(dir, id)).is_ok_and(|m| m.len() > 0)
+}
+
+/// Leaves a run for the next server of the folder to begin.
+pub(crate) fn accept(dir: &Path, run: &crate::runtime::Spawn, now: u64) -> Result<(), String> {
+    let path = launch_of(dir, &run.id);
+    let launch = json!({
+        "workflow": run.workflow, "inputs": run.inputs, "context": run.context,
+        "as": run.role, "origin": run.origin, "asked": false, "since": now,
+    });
+    crate::durable::replace(&path, launch.to_string().as_bytes())
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    // Its journal is there and empty, as that of any run accepted: it is
+    // begun however long after.
+    let _ = crate::private::create_new(journal_of(dir, &run.id));
+    Ok(())
+}
+
 /// Whether this can be the id of a run: one is the name of a file of the
 /// folder, and nothing said by a program or a caller leads out of it.
 fn an_id(id: &str) -> bool {
@@ -201,7 +227,7 @@ pub fn stand(dir: &Path, id: &str, workflow: &str) -> Result<Value, String> {
             (s["state"], s["alive"], s["run"]) = (json!("starting"), json!(true), json!(id));
             return Ok(s);
         }
-        let s = crate::status(&path.to_string_lossy())?;
+        let mut s = crate::status(&path.to_string_lossy())?;
         if s["state"] != "starting" && s["workflow"] != workflow {
             return Err(format!(
                 "run `{id}` is one of `{}`, not of `{workflow}`",
@@ -209,7 +235,7 @@ pub fn stand(dir: &Path, id: &str, workflow: &str) -> Result<Value, String> {
             ));
         }
         if !s["shown"].is_null() {
-            shown = s["shown"].clone();
+            shown = s["shown"].take();
         }
         if let Some(next) = s["goes_on"].as_str().filter(|n| an_id(n)) {
             // The next one may not have its journal yet: this one stands for it.
@@ -218,33 +244,44 @@ pub fn stand(dir: &Path, id: &str, workflow: &str) -> Result<Value, String> {
                 continue;
             }
         }
-        let state = s["state"].as_str().unwrap_or("running");
-        let over = matches!(state, "done" | "failed" | "cancelled") && !s["goes_on"].is_string();
-        let asks: Vec<Value> = s["pending"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|p| p["message"].as_str().map(|m| json!(m)))
-            .collect();
-        return Ok(json!({
-            "state": if s["goes_on"].is_string() { "running" } else { state },
-            "alive": !over,
-            "run": id,
-            "shown": shown,
-            "result": if over && state == "done" { s["output"].clone() } else { Value::Null },
-            "error": match state {
-                "failed" => s["reason"].clone(),
-                "cancelled" => s["cancelled"]["reason"].clone(),
-                _ => Value::Null,
-            },
-            "asks": asks,
-            "began": moment(&s["started_at"]),
-            "ended": if over { moment(&s["ended_at"]) } else { Value::Null },
-        }));
+        return Ok(as_told(&s, &id, shown));
     }
     Err(format!(
         "run `{id}`: it began again more times than can be followed"
     ))
+}
+
+/// What `status` gives of a run, from how its journal says it stands.
+fn as_told(s: &Value, id: &str, shown: Value) -> Value {
+    let state = s["state"].as_str().unwrap_or("running");
+    let over = matches!(state, "done" | "failed" | "cancelled") && !s["goes_on"].is_string();
+    let asks: Vec<Value> = s["pending"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| p["message"].as_str().map(|m| json!(m)))
+        .collect();
+    json!({
+        "state": if s["goes_on"].is_string() { "running" } else { state },
+        "alive": !over,
+        "run": id,
+        "shown": shown,
+        "result": if over && state == "done" { s["output"].clone() } else { Value::Null },
+        "error": match state {
+            "failed" => s["reason"].clone(),
+            "cancelled" => s["cancelled"]["reason"].clone(),
+            _ => Value::Null,
+        },
+        "asks": asks,
+        "began": moment(&s["started_at"]),
+        "ended": if over { moment(&s["ended_at"]) } else { Value::Null },
+    })
+}
+
+/// The same of a run whose journal is held in memory (a test's).
+pub(crate) fn stand_in_memory(j: &crate::journal::Journal, id: &str) -> Option<Value> {
+    let s = crate::standing(j, "").ok()?;
+    Some(as_told(&s, id, s["shown"].clone()))
 }
 
 /// Whether the run lives: it is under way, waits, or is about to begin.
@@ -269,18 +306,51 @@ fn lives(dir: &Path, id: &str, since: u64, now: u64) -> bool {
 }
 
 thread_local! {
-    /// The lock this thread holds, while a run ends (`Place::turn`).
-    static TURN: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+    /// The locks this thread holds, while a run ends or a signal arrives
+    /// (`Place::turn`, `turns_of`).
+    static TURNS: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(vec![]) };
 }
 
 /// The end of a run and the beginning of the next in its place, as one.
-pub struct Turn(std::fs::File);
+pub struct Turn(PathBuf, std::fs::File);
+
+impl Turn {
+    fn at(lock: PathBuf) -> Result<Turn, String> {
+        let file = crate::durable::hold(&lock, Duration::from_secs(30), "the runs of one")?;
+        TURNS.with(|t| t.borrow_mut().push(lock.clone()));
+        Ok(Turn(lock, file))
+    }
+}
 
 impl Drop for Turn {
     fn drop(&mut self) {
-        TURN.with(|t| *t.borrow_mut() = None);
-        let _ = self.0.unlock();
+        TURNS.with(|t| t.borrow_mut().retain(|l| *l != self.0));
+        let _ = self.1.unlock();
     }
+}
+
+/// Holds the places of what a signal is of, for the workflows that listen for
+/// it, until this is dropped. The moment a signal arrived, its being kept and
+/// which run it finds alive are one step then. Were they three, one that
+/// arrived just before a run took its place, and looked for a run just after,
+/// would be left to that run, which hears only what came since it began.
+pub fn turns_of(file: &File, signal: &str, value: &Value, dir: &Path) -> Result<Vec<Turn>, String> {
+    let mut locks = vec![];
+    for (w, l) in file.listeners(signal) {
+        if l.gather.is_some() || w.body.one_per.is_none() {
+            continue;
+        }
+        let inputs = json!({w.params[0].name.clone(): value});
+        // What it is of may be none: said where the run would begin.
+        if let Ok(Some(p)) = place(file, w, &inputs, dir) {
+            locks.push(p.lock_file());
+        }
+    }
+    // In one order, so that two signals never wait for each other.
+    locks.sort();
+    locks.dedup();
+    locks.retain(|l| !TURNS.with(|t| t.borrow().contains(l)));
+    locks.into_iter().map(Turn::at).collect()
 }
 
 /// Where the run of one subject is written down.
@@ -475,7 +545,7 @@ impl Place {
     fn locked<T>(&self, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
         let lock = self.lock_file();
         // The run that ends, and begins the next in its place, holds it.
-        if TURN.with(|t| t.borrow().as_deref() == Some(&lock)) {
+        if TURNS.with(|t| t.borrow().contains(&lock)) {
             return f();
         }
         crate::durable::locked(&lock, Duration::from_secs(30), "the runs of one", f)
@@ -484,10 +554,13 @@ impl Place {
     /// Nobody else takes the place, nor looks at who has it, until this is
     /// let go of: what this thread does to the place meanwhile goes through.
     pub fn turn(&self) -> Result<Turn, String> {
-        let lock = self.lock_file();
-        let file = crate::durable::hold(&lock, Duration::from_secs(30), "the runs of one")?;
-        TURN.with(|t| *t.borrow_mut() = Some(lock));
-        Ok(Turn(file))
+        Turn::at(self.lock_file())
+    }
+
+    /// When the run `id` took the place, if it is the one that has it: what
+    /// comes from then on is left to it.
+    pub fn since(&self, id: &str) -> Option<u64> {
+        self.read().filter(|(held, _)| held == id).map(|(_, at)| at)
     }
 
     /// The last run there was of it, alive or not.
@@ -499,6 +572,8 @@ impl Place {
     /// answers which.
     pub fn claim(&self, id: &str, now: u64) -> Result<Option<String>, String> {
         self.locked(|| {
+            // It may have waited for the run before to end.
+            let now = now.max(crate::inbox::now_ms());
             if let Some((held, at)) = self.read() {
                 if held == id {
                     return Ok(None);

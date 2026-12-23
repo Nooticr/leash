@@ -1516,10 +1516,16 @@ pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
         }
     };
     if ok {
-        Ok(())
-    } else {
-        Err(format!("expected {}, got {}", type_name(t), short(v, 40)))
+        return Ok(());
     }
+    let got = short(v, 40);
+    Err(match v {
+        // `12` written as a text looks like the number that was wanted.
+        Value::String(_) if matches!(t, Type::Int | Type::Number | Type::Bool) => {
+            format!("expected {}, got the text \"{got}\"", type_name(t))
+        }
+        _ => format!("expected {}, got {got}", type_name(t)),
+    })
 }
 
 /// What of a value does not have the form of a type: each field missing or

@@ -257,3 +257,61 @@ fn a_step_is_picked_with_the_arrows_and_opened_with_enter() {
     assert!(!text.contains("goal   Find"), "esc closes it\n{text}");
     assert!(text.contains("❯"), "and the step stays picked\n{text}");
 }
+
+/// `--stream yes`: the words of a model are shown under the step that writes
+/// them, the last of them, and leave with the answer.
+#[test]
+fn what_a_model_writes_is_shown_under_its_step() {
+    let mut v = view();
+    v.keys = true;
+    v.apply(&ev("1", "run.started", json!({})));
+    v.apply(&ev("1", "workflow.started", json!({})));
+    let mut begun = ev(
+        "1.1",
+        "task.started",
+        json!({"attempt": 1, "agent": "researcher"}),
+    );
+    begun["path"] = json!("main/find");
+    v.apply(&begun);
+    let mut write = |text: &str| {
+        v.piece(&leash::host::Piece {
+            path: "main/find".into(),
+            task: "find".into(),
+            attempt: 1,
+            kind: "text",
+            text: text.into(),
+        });
+    };
+    for n in 0..12 {
+        write(&format!("line {n}\n"));
+    }
+    let shown = |v: &leash::view::View| {
+        let lines = v.frame(100, 0, true);
+        let lines: Vec<String> = lines.iter().map(|l| l.text(100, false)).collect();
+        lines.join("\n")
+    };
+    let text = shown(&v);
+    assert!(
+        text.contains("line 11") && text.contains("line 4"),
+        "{text}"
+    );
+    assert!(!text.contains("line 3\n"), "the last lines only\n{text}");
+    let mut turn = ev("1.1", "agent.turn", json!({"text": "x"}));
+    turn["path"] = json!("main/find");
+    v.apply(&turn);
+    v.piece(&leash::host::Piece {
+        path: "main/find".into(),
+        task: "find".into(),
+        attempt: 1,
+        kind: "text",
+        text: "again".into(),
+    });
+    let text = shown(&v);
+    assert!(
+        text.contains("again") && !text.contains("line 11"),
+        "{text}"
+    );
+    v.apply(&ev("1.1", "task.done", json!({"output": "x"})));
+    let text = shown(&v);
+    assert!(!text.contains("again"), "{text}");
+}

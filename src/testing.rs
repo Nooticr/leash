@@ -9,7 +9,7 @@ use crate::host::{open_spec, Call, Host, Msg, NoHost, ToolCall, ToolSpec, Turn, 
 use crate::journal::Journal;
 use crate::runtime::{Outcome, Runtime};
 use serde_json::{json, Map, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 pub struct TestReport {
@@ -399,6 +399,16 @@ impl TestHost<'_> {
         }
     }
 
+    /// The test's lines for a tool, each with its place among the steps.
+    fn lines_of(&self, short: &str) -> Vec<(usize, &Option<Expr>)> {
+        let all = self.test.steps.iter().enumerate();
+        all.filter_map(|(i, s)| match s {
+            TestStep::Tool(n, _, when) if n == short => Some((i, when)),
+            _ => None,
+        })
+        .collect()
+    }
+
     /// Of the test's lines for this task or tool, the one that answers here:
     /// the first whose `when` holds (read in `scope`), else the one written
     /// without a `when`.
@@ -759,6 +769,9 @@ impl Host for TestHost<'_> {
                         "the `when` of `answer {n}` is {v}, not true or false"
                     ))
                 }
+                // A name only the inputs of another tool have (the checker
+                // knows them all): this question is not the one meant.
+                (Err(m), _) if m.ends_with("is not defined here") => {}
                 (Err(m), _) => holds = Err(format!("the `when` of `answer {n}`: {m}")),
             }
         }
@@ -782,18 +795,21 @@ impl Host for TestHost<'_> {
         text_in(self.file, &e, scope).ok()
     }
 
+    fn tool_was_late(&mut self, full: &str, args: &Value) {
+        let short = full.rsplit('.').next().unwrap_or(full);
+        if self.tape.is_some() {
+            return;
+        }
+        let lines = self.lines_of(short);
+        if let Ok(Some(i)) = self.pick(lines, args, &format!("tool {short}")) {
+            let mut asked = self.asked.lock().unwrap();
+            *asked.entry(format!("{i}\u{0}{args}")).or_default() += 1;
+        }
+    }
+
     fn tool_takes(&mut self, full: &str, args: &Value) -> u64 {
         let short = full.rsplit('.').next().unwrap_or(full);
-        let lines: Vec<_> = self
-            .test
-            .steps
-            .iter()
-            .enumerate()
-            .filter_map(|(i, s)| match s {
-                TestStep::Tool(n, _, when) if n == short => Some((i, when)),
-                _ => None,
-            })
-            .collect();
+        let lines = self.lines_of(short);
         if self.tape.is_some() || lines.is_empty() {
             return 0;
         }
@@ -837,16 +853,7 @@ impl Host for TestHost<'_> {
         if let Some(tape) = &self.tape {
             return tape.lock().unwrap().tool(short, args);
         }
-        let lines = self
-            .test
-            .steps
-            .iter()
-            .enumerate()
-            .filter_map(|(i, s)| match s {
-                TestStep::Tool(n, _, when) if n == short => Some((i, when)),
-                _ => None,
-            })
-            .collect();
+        let lines = self.lines_of(short);
         // A tool's `when` reads the call's arguments by name.
         let at = self.pick(lines, args, &format!("tool {short}"))?;
         match at.map(|i| &self.test.steps[i]) {
@@ -1704,11 +1711,47 @@ fn wake(asleep: &mut [Asleep], with: &With, skew: u64) -> Vec<String> {
         rt.skew_ms = now.saturating_sub(one.began);
         rt.no_sleep = true;
         one.outcome = rt.launch(wf, &one.inputs, &one.context, &test.role);
+        rt.stands_now();
         one.journal = rt.into_journal();
         unscripted.extend(host.unscripted.lock().unwrap().drain(..));
         one.own = swap_own(&with.asked, theirs);
     }
     unscripted
+}
+
+/// At how many moments one `later` stops, at most: what is left of it then
+/// goes by at once. A watcher that looks each minute is not played for a month.
+const MOST_STOPS: usize = 200;
+
+/// How long until the next moment a run waits for: a `wait`, an answer that
+/// takes its time, the end of a question or of a wait for a signal.
+fn next_moment(journal: &Journal, now: u64) -> Option<u64> {
+    let stands = crate::standing(journal, "").ok()?;
+    let at = stands["wakes_at"].as_u64()?;
+    at.checked_sub(now).filter(|ms| *ms > 0)
+}
+
+/// Whether the lines before the next `later` are for what the run waits for
+/// now: a question they answer, a signal they send.
+fn is_for_these(lines: &[TestStep], journal: &Journal) -> bool {
+    let asked = journal.pending();
+    let asks = |name: &str| {
+        let mut all = asked.iter();
+        all.any(|a| step_name(a["path"].as_str().unwrap_or("")) == name)
+    };
+    let waits = crate::inbox::open_waits(&journal.events);
+    let hears = |name: &str| waits.iter().any(|w| w["signal"] == name);
+    let mut lines = lines.iter();
+    lines
+        .by_ref()
+        .take_while(|s| !matches!(s, TestStep::Later(_)))
+        .any(|s| match s {
+            TestStep::Answer(name, ..) | TestStep::Always(name, ..) => asks(name),
+            TestStep::Signal(name, ..) => hears(name),
+            TestStep::Webhook(_) => !waits.is_empty(),
+            TestStep::Cancel(..) => !asked.is_empty(),
+            _ => false,
+        })
 }
 
 /// The events a test's `fork` begins with.
@@ -2262,6 +2305,9 @@ fn play_run<'f>(
         inbox: own_inbox.clone(),
         began: start,
     };
+    // The `later` under way: its line, what is left of it, and how often time
+    // has stopped on the way.
+    let mut going: Option<(usize, u64, usize)> = None;
     // Run, answer what the test answers, resume: as a real run would be.
     loop {
         // The runs before this one whose time has come go on first.
@@ -2303,6 +2349,7 @@ fn play_run<'f>(
         rt.skew_ms = skew;
         rt.no_sleep = true;
         outcome = rt.launch(wf, &inputs, &context, &test.role);
+        rt.stands_now();
         journal = rt.into_journal();
         called.append(&mut host.called.lock().unwrap());
         let seen: Vec<String> = host.unscripted.lock().unwrap().drain(..).collect();
@@ -2353,6 +2400,7 @@ fn play_run<'f>(
             rt.skew_ms = skew;
             rt.no_sleep = true;
             child.2 = rt.launch(wf, &json!({}), &json!({}), &child.0.role);
+            rt.stands_now();
             child.1 = rt.into_journal();
             called.append(&mut host.called.lock().unwrap());
         }
@@ -2390,6 +2438,37 @@ fn play_run<'f>(
                 child.1.rewind();
             }
             continue;
+        }
+        // The rest of a `later`: time stops at each moment something waits
+        // for, as it would, and goes on from there. Not past a question or a
+        // wait that the next lines are for: the time given brought it here.
+        let next = {
+            let now = crate::inbox::now_ms() + skew;
+            let mut all = vec![next_moment(&journal, now)];
+            all.extend(children.iter().map(|c| next_moment(&c.1, now)));
+            let asleep = world.asleep.iter();
+            all.extend(asleep.map(|a| next_moment(&a.journal, now + start - a.began)));
+            all.into_iter().flatten().min()
+        };
+        let stop_after = move |left: u64, stops: usize| {
+            next.filter(|ms| *ms <= left && stops < MOST_STOPS)
+                .unwrap_or(left)
+        };
+        if let Some((line, left, stops)) = going.take() {
+            // One off a recorded run stands after the test's own lines.
+            let after = test.steps.get(line + 1..).unwrap_or(&[]);
+            if !is_for_these(after, &journal) {
+                let by = stop_after(left, stops);
+                skew += by;
+                if by < left {
+                    going = Some((line, left - by, stops + 1));
+                }
+                journal.rewind();
+                for child in children.iter_mut() {
+                    child.1.rewind();
+                }
+                continue;
+            }
         }
         // The script is played in the order written. Every `answer` whose
         // question is open is given, up to the next `later`; a `later` is
@@ -2454,7 +2533,12 @@ fn play_run<'f>(
                     if !moved {
                         used[i] = true;
                         moved = true;
-                        skew += crate::expr::duration_ms(d).unwrap_or(0) as u64;
+                        let long = crate::expr::duration_ms(d).unwrap_or(0) as u64;
+                        let by = stop_after(long, 0);
+                        skew += by;
+                        if by < long {
+                            going = Some((i, long - by, 1));
+                        }
                     }
                     break;
                 }
@@ -2563,7 +2647,7 @@ fn play_run<'f>(
                             }
                         }
                         Ok(mut c) => {
-                            c.reason = format!("{choice} always, answering {id}");
+                            c.answers(choice, &id, None);
                             c.via = "test".into();
                             match crate::autonomy::record(
                                 &*board,
@@ -2589,7 +2673,7 @@ fn play_run<'f>(
                         &mut journal,
                         &id,
                         choice,
-                        &role,
+                        (&role, None),
                     ));
                     given.push(id);
                 }
@@ -2817,8 +2901,21 @@ fn play_run<'f>(
                 let ran = test.steps.iter().enumerate().any(|(j, x)| {
                     matches!(x, TestStep::Task(m, ..) if m == n) && played.contains(&j)
                 });
+                // Begun more than once, in a loop: each time begins its
+                // answers again.
+                let begun: HashSet<&str> = (journal.events.iter())
+                    .filter(|e| {
+                        e["kind"] == "task.started"
+                            && step_name(e["path"].as_str().unwrap_or("")) == n.as_str()
+                    })
+                    .filter_map(|e| e["addr"].as_str())
+                    .collect();
+                let again = match begun.len() > 1 {
+                    true => format!(" (`then` is what its next attempt hands in; each item and each round begins at the first answer again: for another answer there, `task {n} when <condition> returns ...`)"),
+                    false => String::new(),
+                };
                 report.failures.push(if ran {
-                    format!("the {k} `task {n}` line never answered: another line answered each time the task ran")
+                    format!("the {k} `task {n}` line never answered: another line answered each time the task ran{again}")
                 } else {
                     format!("the {k} `task {n}` line never answered: task `{n}` never ran")
                 })

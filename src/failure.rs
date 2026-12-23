@@ -451,6 +451,28 @@ pub fn merge(list: &mut Vec<Action>, head: Option<Head>, acts: Vec<Action>) -> R
     Ok(())
 }
 
+/// Gives a list that says nothing of trying again the retries of another,
+/// for the kinds it has no section of: how it ends stays its own.
+pub fn tries_of(own: &mut Vec<Action>, all: &[Action]) {
+    let tries = |a: &&Action| matches!(a, Action::Retry(_) | Action::Backoff(..) | Action::Wait(_));
+    if own.iter().any(|a| tries(&a)) {
+        return;
+    }
+    let mut out: Vec<Action> = plain(all).iter().filter(tries).cloned().collect();
+    out.extend(own.iter().cloned());
+    for s in sections(all) {
+        let kinds: Vec<FailKind> = (s.kinds.iter().copied())
+            .filter(|k| !sections(own).iter().any(|o| o.takes(*k)))
+            .collect();
+        let how: Vec<Action> = s.acts.iter().filter(tries).cloned().collect();
+        if !how.is_empty() && !kinds.is_empty() {
+            out.push(Action::Kind(kinds, s.line, s.when.cloned()));
+            out.extend(how);
+        }
+    }
+    *own = out;
+}
+
 /// Whether a list of `on fail` actions has a section for the kind, whatever
 /// its condition.
 pub fn handles(acts: &[Action], kind: FailKind) -> bool {

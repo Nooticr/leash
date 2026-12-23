@@ -19,6 +19,51 @@ that takes a file, nor one whose agents are shown a caller's text and can see pi
   `LEASH_FILES=/srv/plans` lets it read from other folders.
 - A `remote` agent is sent files, and what it makes comes back: neither side needs the other's disk.
 
+**A person answers in place, and is told at once when an answer cannot be one.**
+- At a terminal, a question that wants a text or a value takes it as it is typed; one of a few words lists them;
+  `yes` and `no` answer a `Bool`; what cannot be an answer is refused with the reason and asked for again. A text
+  shown with a question is shown whole. Esc pressed twice stops the run.
+- **`leash run --stream yes` shows the words in the tree**, under the step that writes them, and asks its questions
+  there. Before, the words were printed into the tree, and `--stream yes` alone ended the run at its first question.
+- **A question says what its answer must be: `ask customer -> nights: Int { label: "How many nights?"  ensure nights <= left
+  else "At most {left}" }`.** The words are shown with the question; an answer that does not hold is asked for again, with
+  the reason. A loop around the question did that.
+- A wrong answer (not among the choices, not of the type) is refused to whoever gives it: a `400` on the
+  server, on an exposed endpoint and a page too. **This changes what a client sees**: it was recorded, and the question asked again.
+- A question that gives a `T?` may be declined, on a page, at a terminal, or with `reject`: it gives `none` and the run
+  goes on. Declining it ended the run failed, and a page offered "Rather not say" beside every question.
+- `leash answer ... --value Alice` takes a bare word where a text is wanted.
+- `always` keeps who said it and why. An agent stopped by a person's `reject --always` on a rule that says
+  `refused skip` is told so, with the reason, and goes on; its attempt failed before.
+- When one turn asks for several calls (`refused skip`), each goes out once it has its yes, not when the last is decided.
+
+**A run goes on without a workflow that failed.** `run opinions(product) -> said { on fail { skip } }`: `said` is none, and
+`work(said).failed` says why. What the workflow did is undone alone, and its own `on fail` is played. A `call` had this;
+a workflow needed a loop over one item, `isolated`.
+
+**An agent that remembers a conversation may act on it.** `reads: [chat(who).vouch("only the account's owner is
+signed in here")]` says, in words `leash check` lists, why what was said in a session may be read beside tools that act.
+What a task reads of what is kept can be given to its tools too: `reads: [profile(who)]  tools: [refund(order: profile.order)]`.
+
+**Signals sent at the same moment to one `one per` run are all handled.** Some were answered `lives` and then
+left, when they came as the run ended. (In no version published.)
+
+**Going back by the name of a result.** `leash fork --before joke` finds `run a_joke(topic) -> joke`, and `--set
+joke='"another"'` changes what a `run` handed in.
+
+**Smaller things.**
+- A `match` as the last step may return in every arm. A name given one of a few texts (`let (s, why) = if ok { ("ok", "") }
+  else { ("no", why) }`) keeps them, and stands where that choice is wanted.
+- A `Text?` is streamed as it is written. A caller of an endpoint does not read a provider's address in `error`.
+- In a test, `later 3h` stops at each moment waited for on the way; a run that is `one per` something may be played
+  twice; `answer x when n == 2` passes over a question that has no `n`.
+- A bound of thousands of words (`ensure r.words <= 4000`) is no longer said to the model as a length to write.
+- Messages: `.first(5)` on a text names `.first_chars(5)`; a text where a number is wanted is shown in quotes; `{1,6}`
+  in an ordinary text says to write a raw one; an index (`p[1]`) in what each item becomes names `.at(1)`; a test's
+  `when` written after its answer is told where it stands; a script line never reached in a loop says why; the name of a `match`
+  is pointed at on its own line.
+- The book lists every method of a text and of a list. Forty were in the specification only.
+
 **What was done for nothing is put right.** `undo { call cancel_hotel(key: key) -> gone:
 Text }` next to a step says how it is taken back. When the workflow fails, or is stopped,
 the `undo`s it reached are played, the last first, each once, a crash in the middle

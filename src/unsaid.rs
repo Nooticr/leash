@@ -116,6 +116,13 @@ fn steps<'a>(
                 flush(depth, notes, out);
                 workflow(file, w, policy, agent, depth, out);
             }
+            Step::For(f) if f.run_or_none().is_some() => {
+                let (r, name) = f.run_or_none().expect("just looked at");
+                flush(depth, notes, out);
+                out.push(format!("{pad}run {}", r.target));
+                out.push(format!("{pad}    when it fails, what it did is undone as it says, its own `on fail` is played, and the"));
+                out.push(format!("{pad}    run goes on without it: `{name}` is none, and `work({name}).failed` says why"));
+            }
             Step::For(f) => {
                 flush(depth, notes, out);
                 out.push(format!(

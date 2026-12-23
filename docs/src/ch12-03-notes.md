@@ -420,7 +420,8 @@ lock talk(thread: Text)
 /// Look at this thread again later, in 2 to 1440 minutes. Answers the id of the check-in.
 workflow schedule_check_in(thread: Text, prompt: Text untrusted, minutes: Int) -> Text {
   ensure minutes >= 2 && minutes <= 1440 else "Choose a delay between 2 and 1440 minutes."
-  let id = uuid()
+  let made = uuid()
+  let id = "{thread}/{made}"
   let at = now()
   let item = CheckIn { id: id, thread: thread, prompt: prompt, at: at.add_minutes(minutes) }
   defer check_ins item until item.at "asked in the thread"
@@ -430,7 +431,7 @@ workflow schedule_check_in(thread: Text, prompt: Text untrusted, minutes: Int) -
 /// Drops a check-in that is still to come.
 workflow cancel_check_in(thread: Text, id: Text) -> Text {
   let s = check_ins.status(id)
-  if s.state != "deferred" { return "No such check-in." }
+  if s.state != "deferred" || !id.starts_with("{thread}/") { return "No such check-in." }
   close check_ins CheckIn { id: id, thread: thread, prompt: "", at: "" } done "cancelled in the thread"
   return "Dropped."
 }
@@ -486,7 +487,8 @@ ok    asked to watch a deploy, it looks again a quarter of an hour later  (38 ev
 ```
 
 `schedule_check_in(thread: thread)` fixes the thread: the agent chooses the words and the
-delay, and never where the answer goes. What it wrote is read again by a later agent, and it
+delay, and never where the answer goes. The id begins with the thread, so that
+`cancel_check_in` drops a check-in of this thread and of no other. What it wrote is read again by a later agent, and it
 wrote it after reading a message from outside, so the type marks `prompt` and `at`
 `untrusted`, and leaves `thread`, which the program wrote.
 

@@ -1228,6 +1228,88 @@ test "iban_printed" {
 
 ---
 
+## Finding with a pattern
+
+A pattern is a regular expression, best written as a raw text, `r"..."`, where a backslash
+and a brace stand for themselves (`r"\d{4}"`). `(?i)` in front leaves capitals aside. A
+pattern written out is read by the compiler, which refuses one that cannot be read.
+
+| Method | What it gives |
+|---|---|
+| `matches(self, pattern: Text) -> Bool` | whether the pattern is found in it; `^` and `$` ask for the whole text |
+| `find_all(self, pattern: Text) -> List<Text>` | every piece it finds, in order; the first group `( )` of each, when the pattern has one |
+| `capture(self, pattern: Text) -> Text?` | what the first group holds where it is first found; the whole piece when it has no group |
+| `captures(self, pattern: Text) -> List<Text>` | every group where it is first found, or `[]` |
+| `replace_all(self, pattern: Text, with: Text) -> Text` | every piece put in place by `with`, where `$1`, `$2` are the groups |
+| `split_by(self, pattern: Text) -> List<Text>` | cut wherever the pattern is found |
+
+```leash
+main(mail: Text = "Orders PO-3101 and PO-77, due 2027-03-08.") {
+  say "orders {mail.find_all(r"PO-(\d+)").join(", ")}"
+  say mail.replace_all(r"(\d+)-(\d+)-(\d+)", "$3/$2/$1")
+}
+
+test "patterns" {
+  run main()
+  expect "PO-3101".matches(r"^PO-\d{4}$")
+  expect "PO-3101, PO-77".find_all(r"PO-(\d+)") == ["3101", "77"]
+  expect "due 2027-03-08".capture(r"(\d{4})-") == "2027"
+  expect "none here".capture(r"\d+") == none
+  expect "2027-03-08".captures(r"(\d+)-(\d+)") == ["2027", "03"]
+  expect "2027-03-08".replace_all(r"(\d+)-(\d+)-(\d+)", "$3/$2/$1") == "08/03/2027"
+  expect "a, b;c".split_by(r"[,;] *") == ["a", "b", "c"]
+}
+```
+
+---
+
+## Pieces, widths and encodings
+
+Counted in characters, not bytes. A place past the end is no error: what is there is given.
+
+| Method | What it gives |
+|---|---|
+| `slice(self, from: Int, n: Int) -> Text` | `n` characters from a place, counted from 1 |
+| `first_chars(self, n: Int) -> Text` | its first `n` characters, all of it when it is shorter |
+| `last_chars(self, n: Int) -> Text` | its last `n` characters |
+| `shortened(self, n: Int) -> Text` | at most `n` characters, ending in `…` when it was cut |
+| `pad_start(self, width: Int, with: Text) -> Text` | one character put in front, up to a width |
+| `pad_end(self, width: Int, with: Text) -> Text` | the same, behind |
+| `capitalized(self) -> Text` | its first letter a capital |
+| `line_count(self) -> Int` | how many lines it has; 0 for no text |
+| `sha256(self) -> Text` | its SHA-256, in hexadecimal, of its UTF-8 bytes |
+| `to_base64(self) -> Text`, `from_base64(self) -> Text?` | in base64, and back; `none` when it is not base64 of a text |
+| `url_encoded(self) -> Text`, `url_decoded(self) -> Text?` | written to go in a web address, and back |
+
+```leash
+main(title: Text = "quarterly report") {
+  say title.capitalized
+  say title.shortened(10)
+}
+
+test "pieces, widths and encodings" {
+  run main()
+  expect "Leash".slice(2, 3) == "eas"
+  expect "Leash".first_chars(2) == "Le"
+  expect "Leash".last_chars(2) == "sh"
+  expect "Hi".first_chars(10) == "Hi"
+  expect "quarterly report".shortened(10) == "quarterly…"
+  expect "7".pad_start(3, "0") == "007"
+  expect "ab".pad_end(4, ".") == "ab.."
+  expect "leash".capitalized == "Leash"
+  expect "one\ntwo".line_count == 2
+  expect "Leash".to_base64 == "TGVhc2g="
+  expect "TGVhc2g=".from_base64 == "Leash"
+  expect "a b&c".url_encoded == "a%20b%26c"
+  expect "a%20b".url_decoded == "a b"
+}
+```
+
+Dates and moments are texts too: `add_months`, `formatted`, `next_at` and the others are in
+[Dates and time](time.md).
+
+---
+
 ## Large texts
 
 A long text to read is read in pieces; a long text to write is held by its

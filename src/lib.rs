@@ -3201,8 +3201,13 @@ fn question_due(events: &[Value], ask: &Value) -> Option<u64> {
 /// Where a run stands, from its journal alone: its state, every step reached
 /// with its own state, the questions open, and the output or the reason.
 pub fn status(journal: &str) -> Result<Value, String> {
+    standing(&Journal::existing(journal)?, journal)
+}
+
+/// The same, from the journal itself: `journal` is where it is kept, or
+/// nothing for one that is held in memory.
+pub(crate) fn standing(j: &Journal, journal: &str) -> Result<Value, String> {
     use serde_json::json;
-    let j = Journal::existing(journal)?;
     // A run accepted a moment ago has a journal and nothing in it yet.
     if j.events.is_empty() {
         return Ok(json!({"state": "starting", "events": 0, "steps": [], "pending": []}));
@@ -4287,6 +4292,11 @@ pub fn receive_signal_at(
         None => inbox::fresh_id(signal),
     };
     let mut sig = inbox::signal_for(&program.file, signal, value, &id, by, at)?;
+    let turns = others::turns_of(&program.file, signal, value, runs)?;
+    if !turns.is_empty() {
+        // Those that are of one thing are in the order in which they came here.
+        sig.at = inbox::now_ms();
+    }
     use inbox::Inbox;
     let kept = inbox::FileInbox(runs.join("signals")).put(&sig)?;
     // The same delivery again is the same event: its moment is the first's.
@@ -4333,6 +4343,7 @@ pub fn receive_signal_at(
                 "signals": [{"id": sig.id, "at": sig.at, "by": by}]}),
         });
     }
+    drop(turns);
     Ok(Received {
         waiting: inbox::waiting_for(runs, &sig),
         lives,

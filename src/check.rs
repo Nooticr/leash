@@ -32,6 +32,8 @@ struct Checker<'a> {
     calls_held: HashSet<usize>,
     /// Set while reading an `ensure`, the one place a `check` may stand.
     in_ensure: bool,
+    /// The line of `name = match ...`, while its arms are read as an `if`.
+    named_at: Option<usize>,
     f: &'a File,
     errs: Vec<String>,
     tools: HashSet<&'a str>,
@@ -240,6 +242,7 @@ pub fn check(f: &File) -> Vec<String> {
     let mut c = Checker {
         calls_held: HashSet::new(),
         in_ensure: false,
+        named_at: None,
         f,
         errs: vec![],
         tools: HashSet::new(),
@@ -5073,13 +5076,18 @@ impl<'a> Checker<'a> {
             );
         }
         if let Some(i) = steps.iter().position(|s| {
-            matches!(s, Step::If(_) | Step::Hold(_)) && crate::ast::ends(std::slice::from_ref(s))
+            matches!(s, Step::If(_) | Step::Hold(_) | Step::Seq(_))
+                && crate::ast::ends(std::slice::from_ref(s))
         }) {
-            if let Some(next) = steps.get(i + 1) {
-                let what = if matches!(steps[i], Step::Hold(_)) {
-                    "the `hold` ahead of it"
-                } else {
-                    "each side of the `if` ahead of it"
+            // (What the later arms of a `match` hand on is no step of the
+            // program: there is none to hand on where they all end.)
+            let written =
+                |s: &&Step| !matches!(s, Step::Yield(Expr::Var(n), _) if n.contains("\u{b7}else"));
+            if let Some(next) = steps.get(i + 1).filter(written) {
+                let what = match &steps[i] {
+                    Step::Hold(_) => "the `hold` ahead of it",
+                    Step::Seq(_) => "each arm of the `match` ahead of it",
+                    _ => "each side of the `if` ahead of it",
                 };
                 self.err(next.line(), format!("{what} returns, or fails: this step, and what follows it, would never be played"));
             }
@@ -5279,6 +5287,21 @@ impl<'a> Checker<'a> {
                     if let Some(e) = &a.show {
                         self.names(e, scopes, &mut vec![], a.line);
                     }
+                    if !a.ensures.is_empty() {
+                        // The answer has its name there, and nowhere before.
+                        let mut inner = scopes.clone();
+                        inner.push(HashSet::from([a.out_name.clone()]));
+                        for (en, line) in &a.ensures {
+                            if a.out_type == Type::Approval {
+                                self.err(*line, "an `Approval` is a yes or a no: an `ensure` has nothing to hold it to".into());
+                            }
+                            if !matches!(en, Ensure::Expr(..)) {
+                                self.err(*line, "what an answer must be is worked out, `ensure n <= 90 else \"at most 90\"`: no model judges what a person says there".into());
+                                continue;
+                            }
+                            self.ensure(en, &inner, *line);
+                        }
+                    }
                     if let Some((after, acts)) = &a.timeout {
                         if crate::expr::duration_ms(after).is_none() {
                             self.err(
@@ -5311,7 +5334,16 @@ impl<'a> Checker<'a> {
                     }
                     self.bind(scopes, &a.out_name, a.line);
                 }
-                Step::Seq(list) => self.steps(list, scopes, inh, true),
+                Step::Seq(list) => {
+                    // `name = match ...`: the name is at the `match`, and not
+                    // at the first arm of the chain it is read as.
+                    let was = self.named_at.take();
+                    if let Some(Step::Let(_, _, line, _)) = list.first() {
+                        self.named_at = Some(*line);
+                    }
+                    self.steps(list, scopes, inh, true);
+                    self.named_at = was;
+                }
                 Step::Hold(h) => self.hold(h, scopes, inh),
                 Step::Undo(u) => self.undo(u, scopes, inh),
                 Step::Made(u) => self.bind(scopes, &u.name, u.line),
@@ -5755,6 +5787,7 @@ impl<'a> Checker<'a> {
                     }
                 }
                 Step::If(i) => {
+                    let named_at = self.named_at.take();
                     self.names(&i.cond, scopes, &mut vec![], i.line);
                     for branch in [&i.then, &i.els] {
                         // What a branch produces exists only if it was taken:
@@ -5768,7 +5801,7 @@ impl<'a> Checker<'a> {
                         if !yields(&i.then, true) || !yields(&i.els, true) {
                             self.err(i.line, format!("`{b} = if ...` needs a `yield` in both branches, and an `else`"));
                         }
-                        self.bind(scopes, b, i.line);
+                        self.bind(scopes, b, named_at.unwrap_or(i.line));
                     }
                 }
                 Step::Race(r) => {
@@ -6650,6 +6683,11 @@ impl<'a> Checker<'a> {
     /// What the program gives a tool of the task itself: inputs the tool
     /// has, each said once.
     fn fixed_inputs(&mut self, t: &Task, scopes: &Scopes) {
+        // What the task reads of what is kept is there to be given on.
+        let mut scopes = scopes.clone();
+        let kept = t.kept.reads.iter().filter(|r| !r.leaving);
+        scopes.push(kept.map(|r| r.name.clone()).collect());
+        let scopes = &scopes;
         for (i, x) in t.fixed.iter().enumerate() {
             for (_, e) in &x.args {
                 self.names(e, scopes, &mut vec![], x.line);
@@ -7320,7 +7358,13 @@ impl<'a> Checker<'a> {
             }
             Expr::Struct(name, items) => {
                 if !name.is_empty() && !self.types.contains(name.as_str()) {
-                    self.err(line, format!("type `{name}` is not declared"));
+                    self.err(
+                        line,
+                        match name.as_str() {
+                            "Json" => "a `Json` value is written out as the map it is: `Map { \"title\": \"x\", \"n\": 1 }`, where a `Json` is expected".to_string(),
+                            _ => format!("type `{name}` is not declared"),
+                        },
+                    );
                 }
                 for it in items {
                     match it {
@@ -7497,7 +7541,7 @@ impl<'a> Checker<'a> {
                         let several = if method == "last" { "take_last" } else { "take" };
                         self.err(
                             line,
-                            format!("`.{method}` is one item, and takes nothing: so many of them are `.{several}(20)`"),
+                            format!("`.{method}` is one item, and takes nothing: so many of them are `.{several}(20)`, and of a text `.{method}_chars(20)`"),
                         )
                     }
                     _ if !crate::members::hint(None, method).is_empty() => self.err(

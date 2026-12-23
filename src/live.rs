@@ -187,7 +187,14 @@ fn strict_shape(schema: &Value) -> Option<Value> {
 fn handing(req: &TurnRequest) -> Option<Handing> {
     let submit = req.tools.iter().find(|t| t.name == "submit")?;
     let parts = submit.schema["properties"].as_object()?;
-    let text = parts.len() == 1 && parts.values().all(|p| p["type"] == "string");
+    let a_text = |p: &Value| {
+        // `Text?`: a text, or null.
+        let both = p["anyOf"].as_array();
+        p["type"] == "string"
+            || both
+                .is_some_and(|b| b.len() == 2 && b[0]["type"] == "string" && b[1]["type"] == "null")
+    };
+    let text = parts.len() == 1 && parts.values().all(a_text);
     text.then(Handing::default)
 }
 

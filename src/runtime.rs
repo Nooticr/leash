@@ -1915,6 +1915,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // written its last by then.
         let mut place = None;
         if self.fresh && queued.is_none() && wf.body.one_per.is_some() {
+            // One kept in memory goes by the id it is about to be given.
+            if self.run_id.is_empty() {
+                self.run_id = new_run_id();
+            }
             match self.one_of(wf, inputs, &self.own_id()) {
                 Ok(others::Of::Lives(run)) => {
                     return Outcome::Failed(crate::others::taken(wf, &run));
@@ -1956,7 +1960,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
         }
         // Which agent each trial gives it.
-        let run_id = new_run_id();
+        let run_id = match self.run_id.is_empty() {
+            true => new_run_id(),
+            false => self.run_id.clone(),
+        };
         let mut trials = serde_json::Map::new();
         if self.fresh && queued.is_none() && !self.file.trials.is_empty() {
             let (file, take, kept) = (self.file, self.trials.clone(), self.chosen.clone());
@@ -1972,7 +1979,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             {
                 let mut data = json!({"workflow": wf.name, "inputs": inputs, "context": context, "by": role, "decl": self.file.decl,
                     "id": run_id, "board": figures, "notes": notes, "origin": self.origin});
-                if let Some(at) = self.journal.with(|j| j.asked) {
+                // One that is of something has what came for it since it took
+                // its place, which is before its journal was there.
+                let asked = [self.journal.with(|j| j.asked), self.place_since(wf, inputs)];
+                if let Some(at) = asked.into_iter().flatten().min() {
                     data["asked"] = json!(at);
                 }
                 if !shared.is_empty() {
@@ -3048,6 +3058,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                     scope: Default::default(),
                                     by: by.clone(),
                                     reason: why.clone(),
+                                    said: None,
                                     via: "proposed by a run".into(),
                                     key: key.clone(),
                                 },
@@ -4123,6 +4134,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         .unwrap_or(Value::Null)
                 }
             };
+            // What a person said it hands in when the run was forked.
+            let v = self.handed_by_fork(addr).unwrap_or(v);
             conform(&v, &wf.out_type, self.file)
                 .map_err(|m| Stop::Failed(format!("`{}` returned the wrong type: {m}", wf.name)))?;
             Ok(v)
@@ -6529,6 +6542,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
         })
     }
 
+    /// What a person put in the place of what a `run` handed in when the run
+    /// it is in was forked (`leash fork --set`).
+    fn handed_by_fork(&self, addr: &str) -> Option<Value> {
+        self.journal.with(|j| {
+            j.of_kind("run.forked").rev().find_map(|e| {
+                let mut all = e["data"]["set"].as_array().into_iter().flatten();
+                all.rfind(|s| s["run"] == *addr).map(|s| s["now"].clone())
+            })
+        })
+    }
+
     /// A result that a person put in the place of the task's when the run was
     /// forked (`leash fork --set`) is held to what the task's own is: once,
     /// where the task stands, with all it can read. What comes after counts
@@ -6999,8 +7023,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
 
             // A call waiting for a person's yes: nothing is tried, and no
-            // model is called, until the answer is in the journal.
-            if calls.iter().any(|ap| ap.answer.is_none()) {
+            // model is called, until an answer is in the journal. Of several
+            // calls one model turn made, each goes out on its own yes.
+            if calls.iter().any(|ap| ap.answer.is_none()) && !self.journal.newly_answered(&a) {
                 return Err(Stop::Waiting);
             }
             let attempt = failed + self.journal.interrupted(&a) + 1;
@@ -9065,7 +9090,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // The calls that handed it in, to be answered if it is asked for
             // once more.
             let mut handed_in: Vec<(String, String)> = vec![];
-            for (i, call) in reply.calls.iter().enumerate() {
+            // The calls allowed already, where one ahead of them still waits.
+            let mut ahead: Option<Vec<usize>> = None;
+            'calls: for (i, call) in reply.calls.iter().enumerate() {
+                if ahead.as_ref().is_some_and(|allowed| !allowed.contains(&i)) {
+                    continue;
+                }
                 // Asked once more for the result, it is not at work again:
                 // no tool is called beside it.
                 if self.picking.kept.is_some()
@@ -9767,9 +9797,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         }
                         Err(Held::Stop(Stop::Cancelled)) => return Err(Fault::Cancelled),
                         Err(Held::Stop(_)) => {
+                            let mut allowed = vec![];
                             if need.refused.is_some() && !sieve.masker.active() {
                                 let all = whole(&reply.calls);
-                                self.ask_ahead(
+                                allowed = self.ask_ahead(
                                     t,
                                     agent,
                                     a,
@@ -9781,7 +9812,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                     &task_tools,
                                 );
                             }
-                            return Err(Fault::Waiting);
+                            if ahead.is_some() || allowed.is_empty() {
+                                return Err(Fault::Waiting);
+                            }
+                            ahead = Some(allowed);
+                            continue 'calls;
                         }
                     }
                 }
@@ -9862,11 +9897,26 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         let who = Some(agent.name.as_str());
                         let d = self.rule_decision(a, p, &key, &full, &call.args, who, t.line);
                         let heard = d.is_some_and(|d| d["refused"].is_object());
+                        let mut allowed = vec![];
                         if heard && !sieve.masker.active() {
                             let all = whole(&reply.calls);
-                            self.ask_ahead(t, agent, a, p, &all, i, &asked, attempt, &task_tools);
+                            allowed = self.ask_ahead(
+                                t,
+                                agent,
+                                a,
+                                p,
+                                &all,
+                                i,
+                                &asked,
+                                attempt,
+                                &task_tools,
+                            );
                         }
-                        return Err(Fault::Waiting);
+                        if ahead.is_some() || allowed.is_empty() {
+                            return Err(Fault::Waiting);
+                        }
+                        ahead = Some(allowed);
+                        continue;
                     }
                 }
                 // Told to stop: no tool is called for a run that is ending.
@@ -10016,7 +10066,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         // In a test, `tool look takes 5s returns ...`.
                         if self.no_sleep {
                             let ms = self.host.tool_takes(&full, &call.args);
-                            self.answer_after(&format!("{a}#answer.{key}"), p, ms, None)?;
+                            let at = format!("{a}#answer.{key}");
+                            let there = self.answer_after(&at, p, ms, None);
+                            if matches!(there, Err(Fault::Kinded(..))) {
+                                self.host.tool_was_late(&full, &call.args);
+                            }
+                            there?;
                         }
                         self.tool_from(a, Some(&agent.name), &full, &call.args, &key)
                     }
@@ -10260,6 +10315,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     &mut submitted,
                 );
                 results.push(taken);
+            }
+            if ahead.is_some() {
+                return Err(Fault::Waiting);
             }
             // Said while it was writing its result: read before the result is
             // taken. Played again, the journal says whether it was so.
@@ -11505,7 +11563,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Ok(None)
             }
             crate::ast::Level::Never => {
-                let why = format!("rule `{rule}` does not allow this call");
+                // Set by a person, where the code would ask one: their no to
+                // calls like this one, said ahead.
+                let set = d["set_by"].as_str().filter(|_| d["code"] != "never");
+                let why = match (set, scope::said(d["set_why"].as_str())) {
+                    (Some(by), w) if !w.is_empty() => {
+                        format!("rule `{rule}` does not allow this call (set by {by}{w})")
+                    }
+                    _ => format!("rule `{rule}` does not allow this call"),
+                };
                 self.emit(
                     a,
                     p,
@@ -11513,6 +11579,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     key_of(&[key, "rule.never"]),
                     json!({"tool": full, "require": why, "rule": rule, "args": args, "key": key}),
                 );
+                // `refused skip`: an agent is told, as of the no it stands
+                // for. The program's own step is answered by no agent.
+                let words = agent.and(d["refused"]["skip"].as_str());
+                if let (Some(_), Some(words)) = (set, words) {
+                    let why = format!(
+                        "a person refuses calls like this one to {full}{}",
+                        scope::said(d["set_why"].as_str())
+                    );
+                    return Err(Held::Told(why, words.to_string()));
+                }
                 Err(Held::Shut(format!("`{full}` blocked by gate: {why}")))
             }
             crate::ast::Level::Ask(role) => {
@@ -12420,7 +12496,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .filter_map(|(_, _, r, _)| self.eval(r).ok()?.as_i64())
                 .max()
                 .unwrap_or(0);
-            if least >= n {
+            // A bound that large is there to stop a text that runs away: said
+            // as a length to write, it would be written up to.
+            let cap = if unit == "words" { 1_000 } else { 6_000 };
+            if least >= n || (least == 0 && n > cap) {
                 continue;
             }
             let mut goal = (n * 4 / 5).max((least + n) / 2);
@@ -13153,6 +13232,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
             .collect();
+        // Which run each finds alive is settled with its arrival.
+        let turns = match self.folder() {
+            Some(dir) => crate::others::turns_of(self.file, name, &v, &dir)
+                .map_err(|m| Stop::Failed(format!("`emit {name}`: {m}")))?,
+            None => vec![],
+        };
         if let Some(inbox) = self.inbox.clone() {
             let id = format!("{}-{place}", self.run_id);
             let sig = crate::inbox::signal_for(
@@ -13172,7 +13257,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
         }
         let (mut begun, mut skipped, mut gathered) = (vec![], vec![], vec![]);
-        let mut lives = vec![];
+        let (mut lives, mut ready) = (vec![], vec![]);
         for (w, listen) in self.file.listeners(name) {
             if let Some((bound, cond, src)) = &listen.skip {
                 if crate::events::skips(self.file, bound, cond, src, &v)
@@ -13208,6 +13293,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 lives.push(json!({"workflow": req.workflow, "run": run}));
                 continue;
             }
+            ready.push(req);
+        }
+        // Whoever begins one may play it here and now: nothing is held then.
+        drop(turns);
+        for req in ready {
             let res = match &self.spawner {
                 Some(begin) => begin(&req),
                 None => Err("nothing here can begin the runs that listen".to_string()),
@@ -13628,7 +13718,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         // What a `provide` answer may be, for a host that draws the question (nooticr-server's
         // Inbox): one of a type's texts, or any text. Other types are said by neither.
-        match &s.out_type {
+        let (plain, optional) = match &s.out_type {
+            Type::Optional(t) => (&**t, true),
+            t => (t, false),
+        };
+        match plain {
             Type::Named(n) => {
                 if let Some(d) = self.file.type_decl(n).filter(|d| !d.choices.is_empty()) {
                     context["options"] = json!(d.choices);
@@ -13643,6 +13737,19 @@ impl<'a, 'h> Runtime<'a, 'h> {
             context["wants"] = json!(expr::type_name(&s.out_type));
             // And a person may decline it (`reject`, see `record_answer_as`).
             context["declines"] = json!(true);
+            // Where the run goes on without the answer when they do.
+            if optional {
+                context["optional"] = json!(true);
+            }
+        }
+        // What an answer must be, in the program's words, for whoever gives it.
+        let must: Vec<String> = (s.ensures.iter())
+            .map(|(en, _)| self.said_before(en, &s.out_name))
+            .map(|w| w.trim_start_matches(": ").to_string())
+            .filter(|w| !w.is_empty() && !w.contains('…'))
+            .collect();
+        if !must.is_empty() {
+            context["must"] = json!(must);
         }
         let mut asked = 0;
         loop {
@@ -13710,6 +13817,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     return Err(Stop::Failed(format!("{p}: rejected by {}{why}", s.role)));
                 }
                 Value::Bool(true)
+            } else if ans["answer"] == "reject" && optional {
+                // Declined, where the plan says there may be no answer: there
+                // is none, and the run goes on.
+                self.heard();
+                Value::Null
             } else if ans["answer"] == "reject" {
                 // Declined by a person: the step ends, as a refused approval does. A run that
                 // would go on without the answer says so with an `on timeout` or a backup.
@@ -13726,7 +13838,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             } else {
                 ans["value"].clone()
             };
-            if let (Some((task, _)), false) = (&s.teaches, approval) {
+            let declined = ans["answer"] == "reject";
+            if let (Some((task, _)), false) = (&s.teaches, approval || declined) {
                 if expr::text(&value).trim() != expr::text(&show).trim() && !show.is_null() {
                     self.learn_owner(
                         task,
@@ -13739,16 +13852,69 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     );
                 }
             }
-            match conform(&value, &s.out_type, self.file) {
+            let fits = conform(&value, &s.out_type, self.file)
+                .and_then(|()| self.answer_holds(s, &a, &p, asked, &value));
+            match fits {
                 Ok(()) => {
-                    self.emit(&a, &p, "ask.done", 0, json!({"def": s.def}));
+                    let mut done = json!({"def": s.def});
+                    if declined {
+                        done["declined"] = json!(true);
+                    }
+                    self.emit(&a, &p, "ask.done", 0, done);
                     self.bind(&s.out_name, value);
                     return Ok(());
                 }
                 // Asked again, and the journal says why.
-                Err(m) => self.emit(&a, &p, "output.rejected", asked, json!({"reason": m})),
+                Err(m) => {
+                    context["not_taken"] = json!(m);
+                    self.emit(&a, &p, "output.rejected", asked, json!({"reason": m}));
+                }
             }
         }
+    }
+
+    /// Whether what a person answered is what the question says an answer
+    /// must be (`ensure n <= 90 else "at most 90"`), and why not, for them.
+    fn answer_holds(
+        &mut self,
+        s: &'a AskStep,
+        addr: &str,
+        path: &str,
+        asked: u32,
+        value: &Value,
+    ) -> Result<(), String> {
+        // One that is declined is none, which nothing is asked of.
+        if s.ensures.is_empty() || value.is_null() {
+            return Ok(());
+        }
+        // Weighed once: played again, the journal says what came of it. An
+        // answer that was not taken comes before the one that was.
+        if let Some(e) = self.journal.recorded(addr, "output.rejected", asked) {
+            return Err(e["data"]["reason"].as_str().unwrap_or("").to_string());
+        }
+        if self.journal.recorded(addr, "ask.done", 0).is_some() {
+            return Ok(());
+        }
+        self.scopes
+            .push(HashMap::from([(s.out_name.clone(), value.clone())]));
+        let mut wrong = None;
+        for (en, _) in &s.ensures {
+            let (ok, why) = self.verdict(en, None, "", value);
+            self.flush_checks(addr, path, asked);
+            if !ok {
+                let said = match en.words() {
+                    Some(parts) => self.render(parts),
+                    None => format!("it must hold that {}", en.src()),
+                };
+                wrong = Some(match why.is_empty() {
+                    true => said,
+                    false => format!("{said} ({why})"),
+                });
+                break;
+            }
+        }
+        self.scopes.pop();
+        wrong.map_or(Ok(()), Err)
     }
 }
 

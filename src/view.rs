@@ -210,7 +210,10 @@ fn steps(f: &File, list: &[Step], addr: &str, idx: &str, depth: usize) -> Vec<No
                     def: l.def,
                     letter: c,
                     parallel: l.parallel.as_ref().and_then(crate::ast::Width::fixed),
-                    what: format!("for each {}", l.var),
+                    what: match l.run_or_none() {
+                        Some((r, name)) => format!("run {} -> {name}, or none", r.target),
+                        None => format!("for each {}", l.var),
+                    },
                     repeat: false,
                 });
                 n.children = steps(f, &l.steps, addr, &format!("{idx}[{c}]"), depth);
@@ -259,6 +262,8 @@ fn with_kind(kind: &Value, reason: String) -> String {
 #[derive(Debug, Clone, Default)]
 struct St {
     status: Status,
+    /// Its place by name (`main/reply`), as the pieces of an answer say it.
+    path: String,
     attempt: u64,
     started: Option<u64>,
     ended: Option<u64>,
@@ -318,6 +323,11 @@ pub struct View {
     explain: bool,
     /// The steps on screen, in order, as last drawn: what ↑↓ move through.
     rows: Vec<String>,
+    /// `--stream yes`: what each step's model is writing, by the step's path,
+    /// and whether that answer is whole (what comes next begins another).
+    writing: HashMap<String, (String, bool)>,
+    /// Esc was pressed with nothing open: pressed again soon, the run stops.
+    leaving: Option<u64>,
     /// The plan of each workflow offered to agents as a tool, by its path.
     offered: HashMap<String, Node>,
     /// What a workflow an agent made is compiled with, to draw it: the
@@ -361,6 +371,8 @@ impl View {
             opened: None,
             explain: false,
             rows: vec![],
+            writing: HashMap::new(),
+            leaving: None,
             offered: crate::offered::offered(file)
                 .iter()
                 .filter_map(|(_, full)| file.workflow(full))
@@ -388,6 +400,45 @@ impl View {
             // What was said before is in the scrollback of another day.
             self.said.clear();
         }
+    }
+
+    /// What a model is writing, as it comes: shown under its step.
+    pub fn piece(&mut self, p: &crate::host::Piece) {
+        let (text, whole) = self.writing.entry(p.path.clone()).or_default();
+        if std::mem::take(whole) {
+            text.clear();
+        }
+        match p.kind {
+            "tool" => {
+                if !text.is_empty() && !text.ends_with('\n') {
+                    text.push('\n');
+                }
+                text.push_str(&format!("→ {}\n", p.text));
+            }
+            _ => text.push_str(&p.text),
+        }
+        // The screen shows its end.
+        if text.len() > 16_000 {
+            let mut at = text.len() - 8_000;
+            while !text.is_char_boundary(at) {
+                at += 1;
+            }
+            text.drain(..at);
+        }
+    }
+
+    /// Whether Esc was just pressed a second time: the run is to stop.
+    fn leaves(&mut self, k: &Key) -> bool {
+        let asked = self.leaving.take();
+        if *k != Key::Esc || self.opened.is_some() || self.selected.is_some() {
+            return false;
+        }
+        let now = now_ms();
+        if asked.is_some_and(|at| now.saturating_sub(at) < 5_000) {
+            return true;
+        }
+        self.leaving = Some(now);
+        false
     }
 
     pub fn apply(&mut self, ev: &Value) {
@@ -434,6 +485,7 @@ impl View {
             }
             "task.started" => {
                 let st = self.steps.entry(addr).or_default();
+                st.path = s(&ev["path"]);
                 st.status = Status::Running;
                 st.started.get_or_insert(ts);
                 st.attempt = d["attempt"].as_u64().unwrap_or(1);
@@ -519,6 +571,9 @@ impl View {
                 st.ask = None;
             }
             "agent.turn" => {
+                if let Some(w) = self.writing.get_mut(ev["path"].as_str().unwrap_or("")) {
+                    w.1 = true;
+                }
                 let asked = d["replayed"] != true;
                 self.credits += i64::from(asked);
                 let st = self.steps.entry(addr).or_default();
@@ -585,12 +640,20 @@ impl View {
                 }
                 let st = self.steps.entry(addr).or_default();
                 let (answer, by) = (s(&d["answer"]), s(&d["by"]));
-                st.answered = Some(format!("{by} said {answer}"));
+                // What was given, where a value was; else the answer itself.
+                let given = &d["value"];
+                let optional = st.ask.as_ref().map(|q| q["context"]["optional"] == true);
+                let declined = answer == "reject" && optional == Some(true);
+                st.answered = Some(match (answer.as_str(), given.is_null()) {
+                    ("provide", false) => format!("{by}: {}", short(given, 48)),
+                    _ if declined => format!("{by} gave none"),
+                    _ => format!("{by} said {answer}"),
+                });
                 st.ask = None;
                 if st.status == Status::Waiting {
                     // A question of its own (`ask owner -> ok`) ends with
                     // its answer; a task asked about goes on as answered.
-                    st.status = if answer == "reject" {
+                    st.status = if answer == "reject" && !declined {
                         st.failed = Some(format!("rejected by {by}"));
                         Status::Failed
                     } else {
@@ -665,6 +728,7 @@ impl View {
         fresh.selected = self.selected.take();
         fresh.opened = self.opened.take();
         fresh.explain = self.explain;
+        fresh.writing = std::mem::take(&mut self.writing);
         *self = fresh;
     }
 
@@ -1066,6 +1130,19 @@ impl<'v> Draw<'v> {
                 let mut l = Line::default();
                 l.push(format!("{inner}   "), C::Dim);
                 l.push(one_line(r), C::Red);
+                self.lines.push(l);
+            }
+        }
+        // What its model is writing now: the last lines of it.
+        let writing = self.v.writing.get(&st.path).map(|w| w.0.trim_end());
+        if let (Status::Running, true, Some(text)) = (st.status, self.live, writing) {
+            let wide = self.width.saturating_sub(inner.chars().count() + 4).max(20);
+            let mut lines: Vec<String> = text.lines().flat_map(|l| wrap(l, wide)).collect();
+            lines.drain(..lines.len().saturating_sub(WRITING_LINES));
+            for line in lines {
+                let mut l = Line::default();
+                l.push(format!("{inner}   "), C::Dim);
+                l.push(line, C::Plain);
                 self.lines.push(l);
             }
         }
@@ -1476,11 +1553,22 @@ impl<'v> Draw<'v> {
         msg.push(one_line(q["message"].as_str().unwrap_or("")), C::Bold);
         self.lines.push(msg);
         let ctx = &q["context"];
-        if let Some(e) = ctx["last_error"].as_str() {
+        for (lead, why) in [
+            ("last refusal: ", "last_error"),
+            ("not taken: ", "not_taken"),
+        ] {
+            if let Some(e) = ctx[why].as_str() {
+                let mut l = Line::default();
+                bar(&mut l);
+                l.push(lead, C::Dim);
+                l.push(one_line(e), C::Red);
+                self.lines.push(l);
+            }
+        }
+        for m in ctx["must"].as_array().into_iter().flatten() {
             let mut l = Line::default();
             bar(&mut l);
-            l.push("last refusal: ", C::Dim);
-            l.push(one_line(e), C::Red);
+            l.push(one_line(m.as_str().unwrap_or("")), C::Dim);
             self.lines.push(l);
         }
         // What the person is shown: a list item by item, else the value.
@@ -1503,6 +1591,32 @@ impl<'v> Draw<'v> {
                     }
                 }
                 Value::Null => {}
+                // A text is there to be read, whole if it can be.
+                Value::String(t) => {
+                    let wide = w.saturating_sub(2);
+                    let lines: Vec<String> = (t.lines())
+                        .flat_map(|x| match x.trim() {
+                            "" => vec![String::new()],
+                            _ => wrap(x, wide),
+                        })
+                        .collect();
+                    let more = lines.len().saturating_sub(SHOWN_LINES);
+                    for line in lines.into_iter().take(SHOWN_LINES) {
+                        let mut l = Line::default();
+                        bar(&mut l);
+                        l.push(line, C::Plain);
+                        self.lines.push(l);
+                    }
+                    if more > 0 {
+                        let mut l = Line::default();
+                        bar(&mut l);
+                        l.push(
+                            format!("+ {more} more line(s): `leash pending` prints them"),
+                            C::Dim,
+                        );
+                        self.lines.push(l);
+                    }
+                }
                 other => {
                     let mut l = Line::default();
                     bar(&mut l);
@@ -1516,8 +1630,13 @@ impl<'v> Draw<'v> {
         self.lines.push(blank);
         let mut choices = Line::default();
         bar(&mut choices);
-        for (i, c) in q["choices"].as_array().into_iter().flatten().enumerate() {
+        let all: Vec<&Value> = q["choices"].as_array().into_iter().flatten().collect();
+        for (i, c) in all.iter().enumerate() {
             let c = c.as_str().unwrap_or("");
+            // Nothing to pick: it is answered in place.
+            if all.len() == 1 && c == "provide" {
+                break;
+            }
             let key = c.chars().next().unwrap_or(' ');
             choices.push(
                 format!(" {key} "),
@@ -1540,6 +1659,12 @@ impl<'v> Draw<'v> {
         self.lines.push(bottom);
     }
 }
+
+/// How much of what a model is writing is shown under its step.
+const WRITING_LINES: usize = 8;
+
+/// How many lines of a text put to a person are shown in the question.
+const SHOWN_LINES: usize = 24;
 
 /// A text cut into lines of at most `w` characters, at spaces.
 fn wrap(s: &str, w: usize) -> Vec<String> {
@@ -1691,10 +1816,17 @@ impl View {
             d.lines.push(self.status_line(tick));
             if self.keys {
                 let mut l = Line::default();
-                l.push(
-                    "↑↓ pick a step · ⏎ open it · e its prompt and goal · esc close",
-                    C::Dim,
-                );
+                let soon = |at| now.saturating_sub(at) < 5_000;
+                match self.leaving.is_some_and(soon) {
+                    true => l.push(
+                        "esc again stops the run for good: it winds up, and does not go on",
+                        C::Amber,
+                    ),
+                    false => l.push(
+                        "↑↓ pick a step · ⏎ open it · e its prompt and goal · esc close, or stop the run",
+                        C::Dim,
+                    ),
+                };
                 d.lines.push(l);
             }
         }
@@ -1968,7 +2100,12 @@ pub struct Keyboard {
 impl Keyboard {
     /// `None` where there is no terminal to read keys from. `on_stop` is
     /// what ctrl-c prints once the terminal is given back, before leaving.
-    pub fn start(view: Arc<Mutex<View>>, on_stop: String) -> Option<Keyboard> {
+    /// `on_cancel`: Esc, pressed twice with nothing open, stops the run.
+    pub fn start(
+        view: Arc<Mutex<View>>,
+        on_stop: String,
+        on_cancel: Box<dyn Fn() -> Result<(), String> + Send>,
+    ) -> Option<Keyboard> {
         let saved = stty(&["-g"])?;
         stty(&["-icanon", "-echo", "-isig", "min", "1", "time", "0"])?;
         let asking = Arc::new(AtomicBool::new(false));
@@ -1980,12 +2117,19 @@ impl Keyboard {
                 return;
             };
             let mut buf = [0u8; 64];
+            let mut held: Vec<u8> = vec![];
             loop {
-                let n = match tty.read(&mut buf) {
+                match tty.read(&mut buf) {
                     Ok(0) | Err(_) => return,
-                    Ok(n) => n,
+                    Ok(n) => held.extend(&buf[..n]),
                 };
-                for k in keys_of(&buf[..n]) {
+                // A letter of several bytes may be cut where the read ends.
+                let whole = match std::str::from_utf8(&held) {
+                    Err(e) if e.error_len().is_none() => e.valid_up_to(),
+                    _ => held.len(),
+                };
+                let now: Vec<u8> = held.drain(..whole).collect();
+                for k in keys_of(&now) {
                     if k == Key::CtrlC {
                         stty(&[&restore]);
                         // Below what is on screen, never over it.
@@ -1997,7 +2141,17 @@ impl Keyboard {
                             return;
                         }
                     } else {
-                        seen.lock().unwrap_or_else(|e| e.into_inner()).key(&k);
+                        let see = || seen.lock().unwrap_or_else(|e| e.into_inner());
+                        let leaves = see().leaves(&k);
+                        if leaves {
+                            let said = match on_cancel() {
+                                Ok(()) => "told to stop".to_string(),
+                                Err(m) => format!("not stopped: {m}"),
+                            };
+                            see().said.push(said);
+                        } else {
+                            see().key(&k);
+                        }
                     }
                 }
             }

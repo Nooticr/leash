@@ -339,6 +339,8 @@ pub struct Decided {
     pub scope: Option<Scope>,
     pub by: Option<String>,
     pub at: Option<u64>,
+    /// Why they set it, in their own words.
+    pub why: Option<String>,
     pub note: String,
 }
 
@@ -350,6 +352,9 @@ impl Decided {
             v["scope"] = json!(s.said());
             v["set_by"] = json!(self.by);
             v["set_at"] = json!(self.at);
+            if let Some(why) = &self.why {
+                v["set_why"] = json!(why);
+            }
         }
         v
     }
@@ -376,6 +381,7 @@ pub fn decide(
         scope: None,
         by: None,
         at: None,
+        why: None,
         note: String::new(),
     };
     if let Some(m) = unread {
@@ -433,6 +439,11 @@ pub fn decide(
         d.scope = Some(scope);
         d.by = Some(by.to_string());
         d.at = entry["at"].as_u64();
+        let why = entry["said"].as_str().or(entry["reason"].as_str());
+        d.why = why
+            .map(str::trim)
+            .filter(|w| !w.is_empty())
+            .map(String::from);
     };
     let set = best(&stored["entries"]);
     if let Some(set) = set.clone() {
@@ -542,6 +553,8 @@ pub struct Change {
     pub scope: Scope,
     pub by: String,
     pub reason: String,
+    /// The person's own words, where `reason` holds more than those.
+    pub said: Option<String>,
     /// Where it came from: `leash rules`, the server, an answer, a test.
     pub via: String,
     /// Names the change: the same key twice changes the rule once.
@@ -557,7 +570,21 @@ impl Change {
         if !self.scope.is_empty() {
             entry["scope"] = self.scope.json();
         }
+        if let Some(words) = &self.said {
+            entry["said"] = json!(words);
+        }
         entry
+    }
+
+    /// Set by an answer to the question `id`: the words given with it are
+    /// kept with the setting.
+    pub fn answers(&mut self, answer: &str, id: &str, why: Option<&str>) {
+        let why = why.map(str::trim).unwrap_or("");
+        self.said = Some(why.to_string());
+        self.reason = format!("{answer} always, answering {id}");
+        if !why.is_empty() {
+            self.reason.push_str(&format!(": {why}"));
+        }
     }
 
     /// What goes beside an answer that speaks for the rest of its run.
@@ -1136,6 +1163,7 @@ pub fn set_for(
             scope: scope.clone(),
             by: role.into(),
             reason: reason.into(),
+            said: None,
             via: via.into(),
             key: String::new(),
         },
@@ -1267,6 +1295,7 @@ pub fn always(
         scope,
         by: role.into(),
         reason: String::new(),
+        said: None,
         via: "answer".into(),
         key: String::new(),
     })
@@ -1301,11 +1330,35 @@ pub fn answer_always(
     role: &str,
     this_run: bool,
 ) -> Result<Value, String> {
+    answer_always_as(
+        file, board, journal, id, answer, when, role, this_run, None, None,
+    )
+}
+
+/// As `answer_always`, by the person `who`, with `why`: the words given with
+/// a no. They are on record with the answer, kept with the setting, and what
+/// an agent is told of the calls it then refuses.
+#[allow(clippy::too_many_arguments)]
+pub fn answer_always_as(
+    file: &File,
+    board: &dyn Board,
+    journal: &str,
+    id: &str,
+    answer: &str,
+    when: Option<&str>,
+    role: &str,
+    this_run: bool,
+    who: Option<&str>,
+    why: Option<&str>,
+) -> Result<Value, String> {
     let approve = match answer {
         "approve" => true,
         "reject" => false,
         _ => return Err("`always` goes with `approve` or `reject`".into()),
     };
+    if approve && why.is_some() {
+        return Err("a reason goes with `reject`: it says why the answer is no".into());
+    }
     let _turn = crate::journal::take_turn(journal)?;
     let mut j = crate::journal::Journal::existing_for_writing(journal)?;
     let ask = j
@@ -1335,26 +1388,28 @@ pub fn answer_always(
         role,
         this_run,
     )?;
+    change.answers(answer, id, why);
+    let with_why = |mut v: Value| {
+        if let Some(w) = why.map(str::trim).filter(|w| !w.is_empty()) {
+            v["reason"] = json!(w);
+        }
+        Some(v)
+    };
     if this_run {
         let done = json!({"to": summary(&[change.entry(now())])});
-        j.record_answer(id, answer, Some(change.here(now())), role)?;
+        j.record_answer_as(id, answer, with_why(change.here(now())), role, who)?;
         return Ok(with_others(
             done,
-            also_answered(file, board, &mut j, id, answer, role),
+            also_answered(file, board, &mut j, id, answer, (role, who)),
         ));
     }
-    change.reason = format!("{answer} always, answering {id}");
     change.key = format!("answer:{journal}:{id}");
     let done = record(board, &change, now())?;
-    j.record_answer(
-        id,
-        answer,
-        Some(json!({"always": true, "rule": name, "version": done["version"], "to": done["to"]})),
-        role,
-    )?;
+    let value = json!({"always": true, "rule": name, "version": done["version"], "to": done["to"]});
+    j.record_answer_as(id, answer, with_why(value), role, who)?;
     Ok(with_others(
         done,
-        also_answered(file, board, &mut j, id, answer, role),
+        also_answered(file, board, &mut j, id, answer, (role, who)),
     ))
 }
 
@@ -1375,7 +1430,7 @@ pub fn also_answered(
     j: &mut crate::journal::Journal,
     first: &str,
     answer: &str,
-    role: &str,
+    (role, who): (&str, Option<&str>),
 ) -> Vec<String> {
     let mut kept = stored(board);
     said_here(j, &mut kept);
@@ -1409,9 +1464,16 @@ pub fn also_answered(
             workflow: d["workflow"].as_str(),
         };
         let now = decide_all_at(file, full, args, &kept, at);
+        let now_why = now.as_ref().and_then(|d| d.why.clone());
+        let now_why = now_why.filter(|_| answer == "reject");
         if d["rule"] == rule && now.is_some_and(|d| d.level == settled) {
-            let value = json!({"with": first});
-            if j.record_answer(id, answer, Some(value), role).is_ok() {
+            let mut value = json!({"with": first});
+            if let Some(why) = now_why {
+                value["reason"] = json!(why);
+            }
+            if j.record_answer_as(id, answer, Some(value), role, who)
+                .is_ok()
+            {
                 done.push(id.to_string());
             }
         }

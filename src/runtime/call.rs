@@ -172,7 +172,25 @@ impl<'a, 'h> Runtime<'a, 'h> {
         match self.answer_after(&format!("{a}#call{n}"), p, ms, None) {
             Ok(()) => {}
             Err(Fault::Kinded(f, _)) => {
-                return Ok(Err(Failure::of_tool(&full, &f.reason, &[])));
+                self.host.tool_was_late(&full, &args);
+                let f = Failure::of_tool(&full, &f.reason, &[]);
+                // On record as a call that was made and not answered in time.
+                let key = call_key(&self.run_id, a, &full, &args, n);
+                self.emit(
+                    a,
+                    p,
+                    "tool.called",
+                    n,
+                    json!({"tool": full, "args": args, "key": key}),
+                );
+                self.emit(
+                    a,
+                    p,
+                    "tool.returned",
+                    n,
+                    json!({"tool": full, "ok": false, "result": f.reason, "ms": ms, "kind": f.kind.name()}),
+                );
+                return Ok(Err(f));
             }
             Err(_) => return Err(Stop::Waiting),
         }

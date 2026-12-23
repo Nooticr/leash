@@ -1212,3 +1212,47 @@ workflow desk(store: Text) -> Text {{
         "refund",
     ));
 }
+
+/// What was said in a session may be read beside tools that act where the
+/// program says why, and what a task reads may be given to its tools.
+#[test]
+fn what_is_kept_is_vouched_for_where_it_is_read() {
+    let src = |reads: &str| {
+        format!(
+            r#"
+use roles {{ owner }}
+tools shop {{ use: [refund]  reads: [] }}
+type Note {{ who: Text, order: Text }}
+memory note_of: Note by who {{ keep 30d }}
+session chat by who {{ window 20 turns }}
+agent helper {{ provider: anthropic model: "claude-haiku-4-5" }}
+main(who: Text, asked: Text) -> Text {{
+  on fail {{ notify owner "x" abort }}
+  agent: helper
+  task talk -> said: Text {{
+    goal: "Answer: {{asked}}"
+    reads: [{reads}, note_of(who)]
+    tools: [refund(order: note_of.order)]
+    ensure said != ""
+    remembers: chat(who) {{ user: asked, assistant: said }}
+  }}
+  return said
+}}
+test "the order kept is the one refunded" {{
+  given note_of("ada") = Note {{ who: "ada", order: "o-7" }}
+  run main(who: "ada", asked: "money back please") as owner
+  task talk calls refund() then returns "Done"
+  tool refund returns "ok"
+  expect called refund(order: "o-7")
+}}"#
+        )
+    };
+    refused(&src("chat(who)"), "reads: [chat(who).vouch(");
+    refused(&src("chat(who).upper"), "only `.vouch(");
+    refused(&src("chat(who).vouch(asked)"), "only `.vouch(");
+    let safe = src(r#"chat(who).vouch("only the owner of the account is signed in here")"#);
+    let program = accepted(&safe);
+    let said = leash::taint::vouched(&program.file);
+    assert!(said.iter().any(|(_, why)| why.contains("signed in here")));
+    plays(&safe);
+}

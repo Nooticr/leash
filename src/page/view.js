@@ -425,7 +425,7 @@ function one(id) {
     const c = q.context || {}, bad = el("p", { class: "wrong", role: "alert", hidden: true });
     // What only says how to ask is left out; what this page does not know of
     // is shown as it is, never dropped: a person says yes to what they see.
-    const drawn = ["show", "tool", "args", "task", "step", "untrusted", "last_error", "options", "text", "wants", "declines", "edits", "timeout_ms", "backup", "call", "rule", "arm", "queued", "duty", "kind", "refused", "always"];
+    const drawn = ["show", "tool", "args", "task", "step", "untrusted", "last_error", "options", "text", "wants", "declines", "optional", "not_taken", "must", "edits", "timeout_ms", "backup", "call", "rule", "arm", "queued", "duty", "kind", "refused", "always"];
     const others = Object.entries(c).filter(([k, v]) => !drawn.includes(k) && v !== null);
     const shown = (v) => (typeof v === "object" && !Array.isArray(v) ? facts(v) : el("pre", null, words(v)));
     const wants = `This takes a value of the type ${c.wants}`;
@@ -435,7 +435,7 @@ function one(id) {
       const last = events.filter((e) => e.kind === "ask.answered" && e.data.id === q.id && e.data.answer === "provide").pop();
       if (said || !(q.n > 0) || !last || !c.wants) return;
       said = true;
-      bad.textContent = `The last answer, ${JSON.stringify(last.data.value)}, did not fit. ${wants}.`;
+      bad.textContent = `The last answer, ${JSON.stringify(last.data.value)}, was not taken: ${c.not_taken || wants}`;
       bad.hidden = false;
     };
     const buttons = [];
@@ -478,7 +478,7 @@ function one(id) {
       }
       if (c.declines && !asked.includes("reject")) asked.push("reject");
       if (asked.includes("reject")) how.push(el("p", null, whyNot));
-      how.push(el("div", { class: "row" }, row, asked.map((x) => button(x === "reject" && c.declines ? "Decline to answer" : x[0].toUpperCase() + x.slice(1), () => send(x), x === "approve")),
+      how.push(el("div", { class: "row" }, row, asked.map((x) => button(x === "reject" && c.declines ? (c.optional ? "Go on without an answer" : "Decline to answer, and stop the run") : x[0].toUpperCase() + x.slice(1), () => send(x), x === "approve")),
         c.always && asked.includes("approve") && button("Approve, and let calls like it go for the rest of this run", () => send("approve", undefined, "run")),
         c.always === true && asked.includes("approve") && button("Approve, and let calls like it go from now on, in every run", () => send("approve", undefined, true))));
     }
@@ -486,6 +486,7 @@ function one(id) {
     const section = el("section", { class: "ask" }, el("h3", null, kind),
       el("p", { class: "quiet" }, `asked of ${q.roles.join(" or ")} at ${new Date(q.at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}${c.task || c.step ? `, for the step ${c.task || c.step}` : ""}`),
       c.show !== null && c.show !== undefined && shown(c.show),
+      (c.must || []).map((m) => el("p", { class: "quiet" }, m)),
       // What is said yes to, whole: the question itself cuts it short.
       c.tool && [el("p", null, el("b", null, "The call, with all it would send:")), facts(c.args), el("p", { class: "quiet" }, q.message)],
       c.untrusted && el("p", null, "It was written from text that came from outside."),

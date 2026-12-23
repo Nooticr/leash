@@ -2129,7 +2129,11 @@ impl<'f> Taint<'f> {
                 };
                 let v = V {
                     t: T::default(),
-                    ty: Some(ty),
+                    // Vouched for: read as a type that marks nothing.
+                    ty: match &r.vouched {
+                        Some(_) => None,
+                        None => Some(ty),
+                    },
                 };
                 let seen = self.whole(&v);
                 if seen.origin().is_some() {
@@ -2168,6 +2172,26 @@ impl<'f> Taint<'f> {
                 None => self.vars.remove(&name),
             };
         }
+    }
+
+    /// The first thing kept that a task reads and that marks it, as written.
+    fn kept_untrusted(&self, t: &Task) -> Option<String> {
+        let marks = |r: &&crate::ast::KeptRef| {
+            let ty = crate::memory::read_type(self.f, &r.name);
+            r.vouched.is_none()
+                && self
+                    .whole(&V {
+                        t: T::default(),
+                        ty,
+                    })
+                    .origin()
+                    .is_some()
+        };
+        let r = t.kept.reads.iter().find(marks)?;
+        Some(match r.similar {
+            Some(_) => format!("{} similar({})", r.name, r.src),
+            None => format!("{}({})", r.name, r.src),
+        })
     }
 
     /// What a task proposes to write to a memory is kept for a later run,
@@ -2389,11 +2413,15 @@ impl<'f> Taint<'f> {
                 self.err(
                     t.line,
                     format!(
-                        "task `{}` reads untrusted text ({why}) and is offered {names}, which {}. What a task reads can tell its agent what to call, and with what: give the tool to a task that reads nothing untrusted and hand it values the program has checked, or have a person approve each call (`approve tool_call {} by <role>` in the `policy`){}{undescribed}",
+                        "task `{}` reads untrusted text ({why}) and is offered {names}, which {}. What a task reads can tell its agent what to call, and with what: give the tool to a task that reads nothing untrusted and hand it values the program has checked, or have a person approve each call (`approve tool_call {} by <role>` in the `policy`){}{}{undescribed}",
                         t.name,
                         if loose.len() == 1 { "acts" } else { "act" },
                         first.full,
                         some_asked(self.f, &first.full),
+                        match self.kept_untrusted(t) {
+                            Some(r) => format!(". Where whoever speaks in `{r}` may have these tools used, say so and why: `reads: [{r}.vouch(\"...\")]`"),
+                            None => String::new(),
+                        },
                     ),
                 );
             }
@@ -2841,6 +2869,10 @@ pub fn vouched(f: &File) -> Vec<(usize, String)> {
             }
             if let Step::Workflow(w) = s {
                 body(&mut w.body, w.line, out);
+            }
+            if let Step::Task(t) = s {
+                let kept = t.kept.reads.iter();
+                out.extend(kept.filter_map(|r| Some((r.line, r.vouched.clone()?))));
             }
             for b in s.blocks_mut() {
                 steps(b, out);

@@ -175,6 +175,11 @@ fn a_habit_of_another_language_is_answered_with_the_form_of_this_one() {
         ),
         ("index", "let y = xs§[§0]", "`xs.at(1)`, counted from 1"),
         (
+            "an index in what each item becomes",
+            "let y = xs.map(x => x§[§0])",
+            "`xs.at(1)`, counted from 1",
+        ),
+        (
             "an-arm-that-does",
             "let y = match n { 1 => §task§ draft by writer { goal: \"x\" }  _ => 2 }",
             "`\"billing\" => { run bill(q) -> said  yield said }`",

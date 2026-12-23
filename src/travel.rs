@@ -150,7 +150,8 @@ pub struct Back {
     /// The run as it stood before this step began: its address (`1.2`), its
     /// path (`main/draft`) or its name.
     pub before: Option<String>,
-    /// Steps that had ended, with another result; inputs of the run, with
+    /// Steps that had ended (a `run` too), with another result, by their
+    /// name or by what the result is called; inputs of the run, with
     /// another value; and `let`s, which give this one in the new run.
     pub set: Vec<(String, Value)>,
 }
@@ -179,7 +180,65 @@ fn is_of(e: &Value, step: &str) -> bool {
 }
 
 fn ends(e: &Value) -> bool {
-    matches!(e["kind"].as_str(), Some("task.done" | "call.done"))
+    let kind = e["kind"].as_str();
+    // A `run` hands something in too; the run itself is no step of its own.
+    matches!(kind, Some("task.done" | "call.done"))
+        || (kind == Some("workflow.done") && e["addr"] != "1")
+}
+
+/// A step a person named by what its result is called: `joke`, for `run
+/// a_joke(topic) -> joke` or `task write -> joke: Text`. Its place in the
+/// workflow it stands in is what tells two runs of one workflow apart.
+struct Handed {
+    /// `joke[2]`: which time round.
+    idx: String,
+    /// The workflow it is in, and its number there.
+    at: Vec<(String, usize)>,
+}
+
+impl Handed {
+    fn of(file: &File, step: &str) -> Handed {
+        fn walk(list: &[Step], within: &str, name: &str, out: &mut Vec<(String, usize)>) {
+            for s in list {
+                match s {
+                    Step::Run(r) if r.out_name == name && !r.background => {
+                        out.push((within.into(), r.num))
+                    }
+                    Step::Task(t) if t.out_name == name && t.name != name => {
+                        out.push((within.into(), t.num))
+                    }
+                    Step::Workflow(w) => walk(&w.body.steps, &w.name, name, out),
+                    other => {
+                        for b in other.blocks() {
+                            walk(b, within, name, out);
+                        }
+                    }
+                }
+            }
+        }
+        let (name, idx) = step.split_at(step.find('[').unwrap_or(step.len()));
+        let mut at = vec![];
+        for w in &file.workflows {
+            walk(&w.body.steps, &w.name, name, &mut at);
+        }
+        Handed {
+            idx: idx.into(),
+            at,
+        }
+    }
+
+    fn is(&self, e: &Value) -> bool {
+        let own = |x: &Value| x.as_str().and_then(|x| x.rsplit_once(['.', '/'])).is_some();
+        if self.at.is_empty() || !own(&e["addr"]) {
+            return false;
+        }
+        let (_, num) = e["addr"].as_str().unwrap_or("").rsplit_once('.').unwrap();
+        let (num, idx) = num.split_at(num.find('[').unwrap_or(num.len()));
+        let mut up = e["path"].as_str().unwrap_or("").rsplit('/').skip(1);
+        let within = up.next().unwrap_or("").split('[').next().unwrap_or("");
+        (self.idx.is_empty() || self.idx == idx)
+            && (self.at.iter()).any(|(w, n)| w == within && *num == n.to_string())
+    }
 }
 
 /// The steps of a run that `pick` takes, each once, as a message lists them.
@@ -200,9 +259,15 @@ fn steps_of(evs: &[Value], pick: impl Fn(&Value) -> bool) -> String {
 }
 
 /// Where the events of a step begin: what was there before is kept.
-fn begins(evs: &[Value], step: &str, from: &str) -> Result<usize, String> {
-    // The last step of that name, from its first event.
-    let of = |e: &Value| e["addr"] != "1" && is_of(e, step);
+fn begins(file: &File, evs: &[Value], step: &str, from: &str) -> Result<usize, String> {
+    // The last step of that name, from its first event. One named by what
+    // its result is called is looked for once no step has the name.
+    let handed = match evs.iter().any(|e| e["addr"] != "1" && is_of(e, step)) {
+        true => None,
+        false => Some(Handed::of(file, step)),
+    };
+    let of =
+        |e: &Value| e["addr"] != "1" && handed.as_ref().map_or_else(|| is_of(e, step), |h| h.is(e));
     let Some(last) = evs.iter().rposition(of) else {
         let all = steps_of(evs, |e| {
             matches!(
@@ -323,16 +388,19 @@ pub fn cut(
             }
             Some(n)
         }
-        (None, Some(step)) => Some(begins(&evs, step, from)?),
+        (None, Some(step)) => Some(begins(file, &evs, step, from)?),
     };
     let mut changed = vec![];
     let mut now = vec![];
     // With no point said, the run goes on from the last thing changed.
     let mut cut = point.unwrap_or(1);
     for (name, value) in &back.set {
-        let sits = evs[..point.unwrap_or(total)]
-            .iter()
-            .rposition(|e| ends(e) && is_of(e, name));
+        let handed = match evs.iter().any(|e| ends(e) && is_of(e, name)) {
+            true => None,
+            false => Some(Handed::of(file, name)),
+        };
+        let of = |e: &Value| ends(e) && handed.as_ref().map_or_else(|| is_of(e, name), |h| h.is(e));
+        let sits = evs[..point.unwrap_or(total)].iter().rposition(of);
         let Some(i) = sits else {
             if let Some(was) = input(file, &mut evs[0], name, value)? {
                 now.push(json!({"input": name, "was": was, "now": value}));
@@ -347,7 +415,7 @@ pub fn cut(
                 changed.push((name.clone(), Value::Null));
                 continue;
             }
-            if point.is_some() && evs.iter().any(|e| ends(e) && is_of(e, name)) {
+            if point.is_some() && evs.iter().any(of) {
                 return Err(format!(
                     "step {name} had not ended there: the fork plays it, so it has no result to change yet"
                 ));
@@ -366,10 +434,17 @@ pub fn cut(
         };
         crate::expr::conform(value, &ty, file)
             .map_err(|why| format!("{path} hands in a {}: {why}", crate::expr::type_name(&ty)))?;
-        let was = evs[i]["data"]["output"].take();
-        evs[i]["data"]["output"] = value.clone();
         let addr = evs[i]["addr"].as_str().unwrap_or(name).to_string();
-        now.push(json!({"addr": addr, "was": was, "now": value}));
+        let mut was = Value::Null;
+        if evs[i]["kind"] == "workflow.done" {
+            // Its steps stay as they were played; what it hands in is this,
+            // given where the runtime comes to its end.
+            now.push(json!({"run": addr, "now": value}));
+        } else {
+            was = evs[i]["data"]["output"].take();
+            evs[i]["data"]["output"] = value.clone();
+            now.push(json!({"addr": addr, "was": was, "now": value}));
+        }
         changed.push((addr, was));
         if point.is_none() {
             cut = cut.max(i + 1);
@@ -577,7 +652,12 @@ fn type_of(file: &File, path: &str) -> Option<Type> {
             match s {
                 Step::Task(t) if t.name == name => out.push(t.out_type.clone()),
                 Step::Call(c) if c.out_name == name => out.push(c.out_type.clone()),
-                Step::Workflow(w) => walk(&w.body.steps, name, out),
+                Step::Workflow(w) => {
+                    if w.name == name {
+                        out.push(w.out_type.clone());
+                    }
+                    walk(&w.body.steps, name, out)
+                }
                 other => {
                     for b in other.blocks() {
                         walk(b, name, out);
@@ -587,6 +667,9 @@ fn type_of(file: &File, path: &str) -> Option<Type> {
         }
     }
     for w in &file.workflows {
+        if w.name == name {
+            found.push(w.out_type.clone());
+        }
         walk(&w.body.steps, name, &mut found);
     }
     found.dedup();

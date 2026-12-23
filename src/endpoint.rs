@@ -398,10 +398,45 @@ pub fn caller_event(
             }
             done
         }
-        "run.failed" => json!({"type": "failed", "error": d["reason"]}),
+        "run.failed" => json!({"type": "failed", "error": to_caller(&d["reason"])}),
         "run.cancelled" => json!({"type": "cancelled", "by": d["by"], "reason": d["reason"]}),
         _ => return None,
     })
+}
+
+/// Why a run failed, as its caller reads it: where the program's services are
+/// is on record for the people who follow the run, and is not the caller's to
+/// know.
+fn to_caller(reason: &Value) -> Value {
+    let Some(text) = reason.as_str() else {
+        return reason.clone();
+    };
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("://") {
+        let scheme = rest[..at]
+            .rfind(|c: char| !c.is_ascii_alphanumeric() && !"+-.".contains(c))
+            .map_or(0, |i| {
+                i + rest[i..].chars().next().map_or(1, char::len_utf8)
+            });
+        let end = rest[at..]
+            .find(|c: char| c.is_whitespace() || "\"'`<>()|,;".contains(c))
+            .map_or(rest.len(), |i| at + i);
+        // `"https://"` alone, as a check writes it, says no place.
+        let host = rest[at + 3..end].starts_with(|c: char| c.is_alphanumeric() || c == '[');
+        if scheme == at || !host {
+            out.push_str(&rest[..at + 3]);
+            rest = &rest[at + 3..];
+            continue;
+        }
+        out.push_str(&rest[..scheme]);
+        out.push_str("(an address on record)");
+        // What ends the sentence is not the address's.
+        let kept = rest[..end].trim_end_matches(['.', ':', '!', '?']).len();
+        rest = &rest[kept..];
+    }
+    out.push_str(rest);
+    json!(out)
 }
 
 /// The form of what answers a question, as a JSON Schema, for whoever draws
@@ -536,7 +571,7 @@ fn as_it_stands(
         }
     }
     if state == "failed" {
-        v["error"] = s["reason"].clone();
+        v["error"] = to_caller(&s["reason"]);
         // The words the program has for it (`ensure … else "a depth from 1 to
         // 5"`), beside the check they are of: those are for a person.
         let reason = s["reason"].as_str().unwrap_or("");
@@ -833,6 +868,23 @@ impl Reader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_caller_is_not_told_where_a_service_is() {
+        let told = |s: &str| to_caller(&json!(s)).as_str().unwrap().to_string();
+        assert_eq!(
+            told("chat/reply: http://10.0.0.7:8080/v1 could not be reached (refused): start it"),
+            "chat/reply: (an address on record) could not be reached (refused): start it"
+        );
+        assert_eq!(
+            told("`nats://user:pw@h:4222`, then (wss://é.example/x)."),
+            "`(an address on record)`, then ((an address on record))."
+        );
+        // A check that names a scheme, and no place.
+        let check = "`url.starts_with(\"https://\")` does not hold";
+        assert_eq!(told(check), check);
+        assert_eq!(to_caller(&Value::Null), Value::Null);
+    }
 
     #[test]
     fn the_handshake_answers_as_the_rfc_says() {

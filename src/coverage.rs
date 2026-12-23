@@ -736,12 +736,14 @@ impl<'a> Lister<'a, '_> {
                     self.steps(&i.els, policy, in_loop);
                 }
                 Step::For(f) => {
-                    self.push(
-                        key(f, BODY),
-                        true,
-                        format!("`for {} in ...`: never had an item", f.var),
-                        f.line,
-                    );
+                    if f.run_or_none().is_none() {
+                        self.push(
+                            key(f, BODY),
+                            true,
+                            format!("`for {} in ...`: never had an item", f.var),
+                            f.line,
+                        );
+                    }
                     self.steps(&f.steps, policy, true);
                 }
                 Step::Repeat(r) => self.steps(&r.steps, policy, true),

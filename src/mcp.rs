@@ -612,11 +612,23 @@ fn worded(ask: &Value, again: Option<&str>) -> String {
     };
     out.push_str(&crate::expr::text(&ask["message"]));
     let context = &ask["context"];
+    if let Some(why) = context["not_taken"].as_str() {
+        out.push_str(&format!("\n\nThe last answer was not taken: {why}"));
+    }
     if !context["show"].is_null() {
         out.push_str(&format!("\n\n{}", written(&context["show"])));
     }
     // What else goes with it, but for what only says how to draw it.
-    let hints = ["show", "backup", "options", "text", "wants", "declines"];
+    let hints = [
+        "show",
+        "backup",
+        "options",
+        "text",
+        "wants",
+        "declines",
+        "optional",
+        "not_taken",
+    ];
     for (k, v) in context.as_object().into_iter().flatten() {
         if !hints.contains(&k.as_str()) && !v.is_null() {
             out.push_str(&format!("\n\n{k}: {}", written(v)));
@@ -674,6 +686,7 @@ pub fn answered(ask: &Value, said: &Value) -> Option<Value> {
         Some("accept") if provides(ask) => {
             let value = said["content"]["value"].clone();
             let wants = ask["context"]["wants"].as_str().unwrap_or("Text");
+            let wants = wants.trim_end_matches('?');
             // Of a type no form holds, what was written is read as it.
             let value = match &value {
                 Value::String(t) if wants != "Text" && !ask["context"]["options"].is_array() => {

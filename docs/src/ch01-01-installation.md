@@ -66,11 +66,11 @@ curl --proto '=https' --tlsv1.2 -sSf https://nooticr.github.io/leash/install.sh 
 | `--allow-root` | lets the script run as root |
 | `--help` | prints what the script does and its options |
 | `LEASH_HOME` | where Leash goes, instead of `~/.leash` |
-| `LEASH_VERSION` | a version to install, such as `1.0.0`, instead of the latest |
+| `LEASH_VERSION` | a version to install, such as `2.8.0`, instead of the latest |
 | `LEASH_DOWNLOAD_URL` | a base address that holds the archives and `SHA256SUMS`, instead of the GitHub release (a mirror inside a company network, for instance) |
 | `LEASH_TARGET` | the platform to fetch, instead of the one detected |
 
-The variables go before `sh`: `curl ... | LEASH_VERSION=1.0.0 sh`.
+The variables go before `sh`: `curl ... | LEASH_VERSION=2.8.0 sh`.
 
 ### Other platforms
 

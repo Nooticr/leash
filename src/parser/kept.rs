@@ -248,6 +248,7 @@ impl<'s> Parser<'s> {
                 self.bump();
                 let (key, src) = self.expr_src()?;
                 self.expect_sym(")")?;
+                let vouched = self.reads_vouched()?;
                 // `chat(t) leaving`: the turns that left the window and wait
                 // to be summarized.
                 let leaving = matches!(self.peek(), Tok::Ident(w) if w == "leaving");
@@ -267,6 +268,7 @@ impl<'s> Parser<'s> {
                     similar: None,
                     leaving,
                     when,
+                    vouched,
                     line,
                 });
             } else if matches!(self.peek(), Tok::Ident(w) if w == "similar")
@@ -277,6 +279,7 @@ impl<'s> Parser<'s> {
                 self.bump();
                 let (key, src) = self.expr_src()?;
                 self.expect_sym(")")?;
+                let vouched = self.reads_vouched()?;
                 let top = if self.eat_kw("top") {
                     let n = self.int()?;
                     if !(1..=50).contains(&n) {
@@ -296,6 +299,7 @@ impl<'s> Parser<'s> {
                     similar: Some(top),
                     leaving: false,
                     when,
+                    vouched,
                     line,
                 });
             } else if matches!(self.peek(), Tok::Ident(w) if w == "when") {
@@ -309,6 +313,35 @@ impl<'s> Parser<'s> {
         }
         self.expect_sym("]")?;
         Ok(names)
+    }
+
+    /// `chat(t).vouch("why")`: what is kept is safe to read beside tools that
+    /// act, and why.
+    fn reads_vouched(&mut self) -> PResult<Option<String>> {
+        if !self.eat_sym(".") {
+            return Ok(None);
+        }
+        let line = self.line();
+        let refused = || {
+            Err(format!(
+                "line {line}: what a task reads is named here, and not worked on: only `.vouch(\"why it is safe\")` may follow it"
+            ))
+        };
+        if !matches!(self.peek(), Tok::Ident(w) if w == "vouch") {
+            return refused();
+        }
+        self.bump();
+        self.expect_sym("(")?;
+        let why = match self.expr()? {
+            Expr::Str(parts) => match parts.as_slice() {
+                [Part::Lit(t)] if !t.trim().is_empty() => t.clone(),
+                _ => return refused(),
+            },
+            Expr::Lit(serde_json::Value::String(t)) if !t.trim().is_empty() => t,
+            _ => return refused(),
+        };
+        self.expect_sym(")")?;
+        Ok(Some(why))
     }
 
     /// `chat(t) when forked`: read only where it holds.
@@ -379,6 +412,7 @@ impl<'s> Parser<'s> {
             similar: None,
             leaving: false,
             when: None,
+            vouched: None,
             line,
         });
         kept.learns = Some(Learns { store, last, line });

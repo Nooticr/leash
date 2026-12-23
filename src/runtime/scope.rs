@@ -520,7 +520,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// the run goes on once, when each is answered. Only where a no ends
     /// nothing (`refused skip`): then each is sure to matter, whatever is
     /// answered to the others. A call that anything else may hold back is
-    /// asked about in its turn, as ever.
+    /// asked about in its turn, as ever. Answers which of them, by their
+    /// place, have their yes already: they go out while the others wait.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn ask_ahead(
         &mut self,
@@ -533,7 +534,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         asked: &HashMap<String, u32>,
         attempt: u32,
         offered: &[String],
-    ) {
+    ) -> Vec<usize> {
+        let mut allowed = vec![];
         let file: &'a File = self.file;
         let who = Some(agent.name.as_str());
         for (i, call) in calls.iter().enumerate().skip(after + 1) {
@@ -610,9 +612,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 context = rule_asks(&d, context);
                 needs = vec![rule_need(&d, role)];
             }
-            // Its answer is read when its turn comes.
-            let _ = self.need_yes(a, p, &key, &full, &call.args, &context, "", &needs[0]);
+            // A no is told when its turn comes.
+            let said = self.need_yes(a, p, &key, &full, &call.args, &context, "", &needs[0]);
+            if matches!(said, Ok(None)) {
+                allowed.push(i);
+            }
         }
+        allowed
     }
 
     /// Asks the people one `approve` line names, and waits for their yes:

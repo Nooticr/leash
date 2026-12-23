@@ -4557,21 +4557,21 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                     return respond(&stream, code, &body);
                 }
             }
-            let (always, this_run) = (&b["always"], b["always"] == "run");
-            if !always.is_null() && !always.is_boolean() && !this_run {
+            let (said, this_run) = (&b["always"], b["always"] == "run");
+            if !said.is_null() && !said.is_boolean() && !this_run {
                 return respond(
                     &stream,
                     400,
                     &json!({"error": "`always` is `true` (from now on, in every run) or `\"run\"` (for the rest of this one)"}),
                 );
             }
-            let always = this_run || always == true;
+            let always = this_run || said == true;
             let done = if always && !b["edits"].is_null() {
                 Err("`edits` changes this one call, and `always` speaks of calls like it: give one or the other".into())
             } else if always {
                 let board =
                     crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
-                crate::autonomy::answer_always(
+                crate::autonomy::answer_always_as(
                     &server.program.file,
                     &board,
                     &path,
@@ -4580,6 +4580,8 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                     b["when"].as_str(),
                     role,
                     this_run,
+                    b["who"].as_str(),
+                    value.as_ref().and_then(Value::as_str),
                 )
                 .map(|_| ())
             } else if !b["edits"].is_null() {
@@ -4606,7 +4608,15 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                 // it is recorded already, and that is what is said. Another
                 // answer to a question already answered is a conflict.
                 Err(m) => match answered_before(&path, ask) {
-                    Some((a, v, e)) if a == answer && v == json!(value) && e == b["edits"] => {
+                    Some((a, v, e))
+                        if a == answer
+                            && e == b["edits"]
+                            && match always {
+                                // What it set is kept beside its words.
+                                true => v["always"] == *said && v["reason"] == json!(value),
+                                false => v == json!(value),
+                            } =>
+                    {
                         respond(&stream, 200, &json!({"recorded": true, "again": true}))
                     }
                     Some((a, ..)) => respond(

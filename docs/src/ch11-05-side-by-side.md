@@ -121,8 +121,9 @@ not checked until these are fixed: where each agent's failure goes, where text f
 1 error(s): nothing was run
 ```
 
-When a branch fails, the workflow has failed, so the others are stopped where they
-are: what they would still do is not paid for. A branch that must not take the
+When a branch fails, the workflow has failed, so the others are stopped: a wait or a
+question ends there, a call or a model's answer under way is let finish, and nothing
+after it is begun, nor paid for. A branch that must not take the
 others with it is a loop's item, with `isolated`
 ([Control flow](ch03-05-control-flow.md)), or a `call` that ends with
 [`skip`](ch10-01-on-fail.md#a-call-that-fails).

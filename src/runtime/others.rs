@@ -67,8 +67,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
     }
 
     /// The folder this run's journal is in, and those of the others.
-    fn folder(&self) -> Option<std::path::PathBuf> {
+    pub(super) fn folder(&self) -> Option<std::path::PathBuf> {
         self.journal.with(|j| j.folder())
+    }
+
+    /// Tells the runs beside this one, kept in memory as it is, how it stands
+    /// now that it has been played as far as it goes.
+    pub fn stands_now(&self) {
+        let id = self.own_id();
+        let mut all = self.others.lock().unwrap_or_else(|e| e.into_inner());
+        let own = |g: &&mut Given| g.begun && g.stands["run"] == id.as_str();
+        let Some(one) = all.runs.iter_mut().rev().find(own) else {
+            return;
+        };
+        if let Some(s) = self.journal.with(|j| others::stand_in_memory(j, &id)) {
+            (one.stands, one.from) = (s, 0);
+        }
     }
 
     fn given(&self, workflow: &str, which: &Value) -> Option<Value> {
@@ -290,6 +304,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .unwrap_or_else(|| self.run_id.clone())
     }
 
+    /// When this run took the place of what it is of.
+    pub(super) fn place_since(&self, wf: &Workflow, inputs: &Value) -> Option<u64> {
+        wf.body.one_per.as_ref()?;
+        let dir = self.folder()?;
+        let place = others::place(self.file, wf, inputs, &dir).ok()??;
+        place.since(&self.own_id())
+    }
+
     /// The run is about to end, and is of something: a signal that came for
     /// that while it lived began no other run, and one it did not take begins
     /// one now, in its place. Whoever brings a signal waits until the end is
@@ -309,7 +331,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 return None;
             }
         };
-        if place.run().is_some_and(|r| r != self.own_id()) {
+        // The next one has the place; unless this one ended here before, gave
+        // it the place, and died before it was begun.
+        if (place.run()).is_some_and(|r| r != self.own_id() && others::accepted(&dir, &r)) {
             return Some(turn);
         }
         if let Err(m) = self.begin_left(wf, &place, &first["data"]["inputs"]) {
@@ -368,9 +392,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 "since": since, "taken": taken,
                 "signals": [{"id": id, "at": since, "by": by}]}),
         };
-        let begin = self.spawner.clone().ok_or("nothing here can begin it")?;
         place.hand_over(&self.own_id(), &next.id, now)?;
-        begin(&next)?;
+        match (&self.spawner, self.folder()) {
+            (Some(begin), _) => begin(&next)?,
+            // Stopped from the command line, where no other run is played: it
+            // waits to be begun, as one a server had accepted when it stopped.
+            (None, Some(dir)) => others::accept(&dir, &next, now)?,
+            (None, None) => return Err("nothing here can begin it".into()),
+        }
         self.followed_by = Some(next.id);
         Ok(())
     }

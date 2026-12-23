@@ -969,3 +969,120 @@ workflow hurry(file: Text) -> Text {
         "{said}\n{err}"
     );
 }
+
+/// Hears what comes for a moment, and ends: signals find it about to begin,
+/// at work, and about to end.
+const SHORT_LIVES: &str = r#"
+use roles { owner, svc }
+type Job { who: Text  n: Int }
+signal command: Job
+notes done { seen: List<Int> = [] }
+workflow work(job: Job) -> Int {
+  on signal command as svc
+  one per job.who
+  note done.seen += job.n
+  for _i in range(1, 2) {
+    wait for signal command where c.who == job.who timeout 1s -> c
+    if c != none { note done.seen += c.n }
+  }
+  return job.n
+}
+workflow seen() -> List<Int> { return done.seen }
+"#;
+
+#[test]
+fn signals_that_arrive_at_one_instant_are_each_handled_once() {
+    // One hears nothing while it lives, and the other hears some.
+    for (name, src, rounds) in [("burst", ONE_BY_ONE, 1), ("bursts", SHORT_LIVES, 4)] {
+        let dir = scratch(name);
+        let s = serve(src, &dir);
+        let (keys, each) = (6, 5);
+        for round in 0..rounds {
+            std::thread::scope(|scope| {
+                for n in 0..keys * each {
+                    let url = &s.url;
+                    scope.spawn(move || {
+                        let n = round * keys * each + n;
+                        let job = json!({"who": format!("k{}-", n % keys), "n": n});
+                        let sent = json!({"signal": "command", "value": job, "as": "svc"});
+                        let (code, v) = call("POST", &format!("{url}/signals"), Some(sent));
+                        assert_eq!(code, 201, "{v}");
+                    });
+                }
+            });
+            std::thread::sleep(Duration::from_millis(700));
+        }
+        let all = keys * rounds * each;
+        let began = Instant::now();
+        let mut seen: Vec<usize> = loop {
+            let got = match name {
+                "burst" => {
+                    let lines = result(&s.url, "order", json!({}));
+                    let lines: Vec<String> = serde_json::from_value(lines).unwrap();
+                    let ended = lines.iter().filter_map(|l| l.strip_prefix("end "));
+                    ended
+                        .map(|l| l.split_once('-').unwrap().1.parse().unwrap())
+                        .collect()
+                }
+                _ => serde_json::from_value(result(&s.url, "seen", json!({}))).unwrap(),
+            };
+            if Vec::len(&got) >= all || began.elapsed().as_secs() > 60 {
+                break got;
+            }
+            std::thread::sleep(Duration::from_millis(300));
+        };
+        seen.sort();
+        assert_eq!(seen, (0..all).collect::<Vec<_>>(), "{name}");
+    }
+}
+
+/// Waits for a person, and hears nothing.
+const ASKS: &str = r#"
+use roles { owner, svc }
+type Job { who: Text  n: Int }
+signal command: Job
+workflow work(job: Job) -> Int {
+  on signal command as svc
+  one per job.who
+  ask owner -> ok: Bool { label: "Go on?"  show: "{job.n}" }
+  return if ok { job.n } else { 0 }
+}
+"#;
+
+#[test]
+fn a_run_stopped_where_nothing_serves_leaves_the_next_to_a_server() {
+    let dir = scratch("stopped");
+    let runs = dir.join("runs");
+    let begun = {
+        let s = serve(ASKS, &dir);
+        let send = |n: i64| {
+            let job = json!({"who": "a", "n": n});
+            let sent = json!({"signal": "command", "value": job, "as": "svc"});
+            call("POST", &format!("{}/signals", s.url), Some(sent)).1
+        };
+        let id = send(1)["begun"][0]["id"].as_str().unwrap().to_string();
+        until(&format!("{}/runs/{id}?as=owner", s.url), "waiting");
+        assert_eq!(send(2)["lives"][0]["id"], json!(id));
+        id
+    };
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_leash"))
+        .arg("cancel")
+        .arg(dir.join("main.leash"))
+        .arg(runs.join(format!("{begun}.jsonl")))
+        .args(["--as", "svc", "--reason", "enough"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    // Stopping it said nothing of the other: it is not lost, and begins here.
+    let s = serve(ASKS, &dir);
+    let began = Instant::now();
+    loop {
+        let (_, all) = call("GET", &format!("{}/runs?as=owner", s.url), None);
+        let waits = |r: &Value| r["state"] == "waiting" && r["id"] != json!(begun);
+        if all["runs"].as_array().is_some_and(|a| a.iter().any(waits)) {
+            break;
+        }
+        assert!(began.elapsed().as_secs() < 20, "{all}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}

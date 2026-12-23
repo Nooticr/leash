@@ -116,6 +116,13 @@ fn mixed_key(name: &str) -> String {
     format!("\u{0}mixed:{name}")
 }
 
+/// The key, beside a name in its scope, that says which texts the name can
+/// stand for, where whatever it was given was written out: `{"texts": [...]}`,
+/// or `{"parts": [...]}` for a tuple.
+fn texts_key(name: &str) -> String {
+    format!("\u{0}texts:{name}")
+}
+
 /// The text an expression spells, when it spells one with nothing worked
 /// into it.
 fn spelled(e: &Expr) -> Option<String> {
@@ -137,6 +144,28 @@ fn spelled(e: &Expr) -> Option<String> {
 /// own: whoever asks says whether it did.)
 fn none_written(x: &Expr) -> bool {
     matches!(x, Expr::Lit(serde_json::Value::Null)) || matches!(x, Expr::Var(n) if n == "none")
+}
+
+/// The values an `if` or a `match` can give, each with the names that hide
+/// those of the scopes there.
+fn ways<'e>(e: &'e Expr, hidden: &[String]) -> Vec<(&'e Expr, Vec<String>)> {
+    let way = |b: &'e Block, mut names: Vec<String>| {
+        names.extend(b.lets.iter().map(|(n, _)| n.clone()));
+        names.extend(hidden.iter().cloned());
+        (&b.value, names)
+    };
+    match e {
+        Expr::If(_, a, b) => vec![way(a, vec![]), way(b, vec![])],
+        Expr::Match(_, arms, _) => arms
+            .iter()
+            .map(|arm| {
+                let mut names = vec![];
+                arm.pats.iter().for_each(|p| p.binds(&mut names));
+                way(&arm.body, names)
+            })
+            .collect(),
+        _ => vec![],
+    }
 }
 
 fn written(e: &Expr) -> Option<Vec<String>> {
@@ -1179,7 +1208,7 @@ impl<'a> Typer<'a> {
         }
         let scopes: Scopes = vec![scope];
         let got = self.block(&d.body, &scopes, &mut vec![], d.line);
-        self.lit = written(&d.body.value);
+        self.lit = written(&d.body.value).or(self.lit.take());
         self.member(&d.body.value, &Some(d.out.clone()), d.line);
         self.fits(&got, &d.out, d.line, &format!("what fn `{}` gives", d.name));
         self.bounds.clear();
@@ -1248,7 +1277,7 @@ impl<'a> Typer<'a> {
                 if want.is_hole() {
                     continue;
                 }
-                self.lit = written(a);
+                self.lit = self.texts_of(a, scopes, locals, &[]);
                 self.member(a, &Some(want.clone()), line);
                 self.fits(g, &want, line, &format!("`{}`, given to {what},", p.name));
             }
@@ -1971,6 +2000,107 @@ impl<'a> Typer<'a> {
                 );
             }
         }
+    }
+
+    /// What is known of the texts a name stands for, where it is bound.
+    fn stands_for(
+        &self,
+        n: &str,
+        scopes: &Scopes,
+        locals: &[(String, Ty)],
+    ) -> Option<serde_json::Value> {
+        let key = texts_key(n);
+        let said = |t: &Ty| match t {
+            Some(Type::Named(said)) => serde_json::from_str(said).ok(),
+            _ => None,
+        };
+        if let Some(at) = locals.iter().rposition(|(l, _)| l == n) {
+            let marks = locals[at + 1..].iter();
+            let mut marks = marks.take_while(|(k, _)| k.starts_with('\u{0}'));
+            return marks.find(|(k, _)| *k == key).and_then(|(_, t)| said(t));
+        }
+        let scope = scopes.iter().rev().find(|s| s.contains_key(n))?;
+        scope.get(&key).and_then(said)
+    }
+
+    /// Every text an expression can be, where each is written out: in it, or
+    /// where the names it reads were bound. `hidden`: the names bound inside
+    /// it, which are not those of the scopes.
+    fn texts_of(
+        &self,
+        e: &Expr,
+        scopes: &Scopes,
+        locals: &[(String, Ty)],
+        hidden: &[String],
+    ) -> Option<Vec<String>> {
+        let known = |v: Option<serde_json::Value>| -> Option<Vec<String>> {
+            serde_json::from_value(v?).ok()
+        };
+        match e {
+            Expr::Var(n) if !hidden.contains(n) => {
+                known(self.stands_for(n, scopes, locals)?.get("texts").cloned())
+            }
+            // A part of a tuple that was taken apart.
+            Expr::Field(of, i) => match (&**of, i.parse::<usize>()) {
+                (Expr::Var(n), Ok(i)) if !hidden.contains(n) => {
+                    known(self.stands_for(n, scopes, locals)?["parts"].get(i).cloned())
+                }
+                _ => None,
+            },
+            Expr::If(..) | Expr::Match(_, _, None) => {
+                let mut all = vec![];
+                for (value, hidden) in ways(e, hidden) {
+                    if !none_written(value) {
+                        all.extend(self.texts_of(value, scopes, locals, &hidden)?);
+                    }
+                }
+                Some(all).filter(|all| !all.is_empty())
+            }
+            other => written(other),
+        }
+    }
+
+    /// The same for each part of a tuple.
+    fn texts_of_parts(
+        &self,
+        e: &Expr,
+        scopes: &Scopes,
+        locals: &[(String, Ty)],
+        hidden: &[String],
+    ) -> Option<Vec<Option<Vec<String>>>> {
+        match e {
+            Expr::Tuple(items) => {
+                let texts = |i| self.texts_of(i, scopes, locals, hidden);
+                Some(items.iter().map(texts).collect())
+            }
+            Expr::If(..) | Expr::Match(_, _, None) => {
+                let mut all: Option<Vec<Option<Vec<String>>>> = None;
+                for (value, hidden) in ways(e, hidden) {
+                    let its = self.texts_of_parts(value, scopes, locals, &hidden)?;
+                    all = Some(match all {
+                        None => its,
+                        Some(before) => {
+                            let both = before.into_iter().zip(its);
+                            both.map(|(a, b)| Some([a?, b?].concat())).collect()
+                        }
+                    });
+                }
+                all
+            }
+            _ => None,
+        }
+    }
+
+    /// What is kept beside a name bound to this: which texts it can be.
+    fn texts_mark(&self, e: &Expr, scopes: &Scopes, locals: &[(String, Ty)]) -> Ty {
+        let said = if let Some(texts) = self.texts_of(e, scopes, locals, &[]) {
+            serde_json::json!({"texts": texts})
+        } else {
+            let parts = self.texts_of_parts(e, scopes, locals, &[])?;
+            parts.iter().any(Option::is_some).then_some(())?;
+            serde_json::json!({"parts": parts})
+        };
+        Some(Type::Named(said.to_string()))
     }
 
     /// Whether an expression holds two kinds of choice: a list or `+` seen to,
@@ -3039,7 +3169,7 @@ impl<'a> Typer<'a> {
         }
         // Said last, so that it speaks of this expression and not of one
         // inside it.
-        self.lit = written(e);
+        self.lit = self.texts_of(e, scopes, locals, &[]);
         if self.lit.is_some()
             && !matches!(e, Expr::Str(_) | Expr::Lit(_))
             && scopes.iter().any(|sc| sc.contains_key("none"))
@@ -4529,9 +4659,13 @@ impl<'a> Typer<'a> {
             let t = self.expr(e, scopes, locals, line);
             let t = self.apart(name, t, line);
             let two = self.mixed_in(e, scopes, locals);
+            let texts = self.texts_mark(e, scopes, locals);
             locals.push((name.clone(), t));
             if let Some(why) = two {
                 locals.push((mixed_key(name), Some(Type::Named(why))));
+            }
+            if texts.is_some() {
+                locals.push((texts_key(name), texts));
             }
         }
         let t = self.expr(&b.value, scopes, locals, line);
@@ -6036,6 +6170,20 @@ impl<'a> Typer<'a> {
                 if let Some((_, acts)) = &a.timeout {
                     self.actions(acts, scopes, a.line);
                 }
+                if !a.ensures.is_empty() {
+                    // They hold an answer that is given: one that may be
+                    // declined is there when they are asked.
+                    scopes.push(Default::default());
+                    let given = match &a.out_type {
+                        Type::Optional(t) => (**t).clone(),
+                        t => t.clone(),
+                    };
+                    bind(scopes, &a.out_name, Some(given), None);
+                    for (en, line) in &a.ensures {
+                        self.ensure(en, scopes, *line);
+                    }
+                    scopes.pop();
+                }
                 bind(scopes, &a.out_name, Some(a.out_type.clone()), None);
             }
             Step::For(f) => {
@@ -6234,10 +6382,11 @@ impl<'a> Typer<'a> {
                     self.written_in(e, t, scopes, &[], *line);
                     self.mix_for(e, t);
                 }
-                let two = if ty.is_none() {
-                    self.mixed_in(e, scopes, &[])
+                let (two, texts) = if ty.is_none() {
+                    let texts = self.texts_mark(e, scopes, &[]);
+                    (self.mixed_in(e, scopes, &[]), texts)
                 } else {
-                    None
+                    (None, None)
                 };
                 let got = match ty {
                     // Held to its type when the run gets there. For one
@@ -6298,6 +6447,9 @@ impl<'a> Typer<'a> {
                     self.settled.lets.insert(key, t.clone());
                 }
                 bind(scopes, name, got, two);
+                if let (Some(scope), true) = (scopes.last_mut(), texts.is_some()) {
+                    scope.insert(texts_key(name), texts);
+                }
             }
             Step::Say(say) => self.parts(&say.text, scopes, say.line),
             Step::Wait(w) => self.lasts(&w.how, scopes, w.line, "it waits"),
@@ -6799,6 +6951,7 @@ fn bind(scopes: &mut Scopes, name: &str, ty: Ty, mixed: Option<String>) {
     } else {
         scope.remove(&mixed_key(name));
     }
+    scope.remove(&texts_key(name));
 }
 
 /// Whether a value of this type can say which run is meant: written the same

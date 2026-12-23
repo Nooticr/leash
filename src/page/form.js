@@ -412,7 +412,7 @@ function one(id) {
   }
 
   function question(q) {
-    const c = q.context || {}, bad = el("p", { class: "wrong", role: "alert", hidden: true }), all = [];
+    const c = q.context || {}, bad = el("p", { class: "wrong", role: "alert", hidden: !c.not_taken }, c.not_taken || ""), all = [];
     const send = async (answer, value) => {
       all.forEach((b) => { b.disabled = true; });
       try {
@@ -443,7 +443,7 @@ function one(id) {
     if (c.declines && !others.includes("reject")) others.push("reject");
     const why = others.includes("reject") && !c.declines ? el("input", { "aria-label": "If no, why", placeholder: "if no, why" }) : null;
     if (why) inside.push(el("p", null, why));
-    row.push(...others.map((x) => button(x === "reject" ? (c.declines ? "Rather not say" : "No") : x === "approve" ? "Yes" : title(x), () => send(x, x === "reject" && why && why.value.trim() ? why.value.trim() : undefined), x === "approve")));
+    row.push(...others.map((x) => button(x === "reject" ? (c.optional ? "Rather not say" : c.declines ? "Decline, and stop here" : "No") : x === "approve" ? "Yes" : title(x), () => send(x, x === "reject" && why && why.value.trim() ? why.value.trim() : undefined), x === "approve")));
     return el("form", { class: "ask", onsubmit: (ev) => {
       ev.preventDefault();
       const got = read && taken(read, bad);
@@ -451,6 +451,7 @@ function one(id) {
     } }, el("h2", { tabindex: "-1" }, q.message),
     c.show !== null && c.show !== undefined && el("div", { class: "result" }, drawn(c.show)),
     q.n > 0 && el("p", { class: "quiet" }, "It is asked again."),
+    (c.must || []).map((m) => el("p", { class: "quiet" }, m)),
     inside, bad, el("div", { class: "row" }, row));
   }
   function stopping() {

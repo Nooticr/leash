@@ -399,3 +399,168 @@ fn the_tools_a_test_expects() {
         refused(&with(bad), why);
     }
 }
+
+/// A `match` whose every arm returns, or fails, ends the workflow as an `if`
+/// with an `else` does; what is written after it is never played.
+#[test]
+fn a_match_that_returns_in_every_arm() {
+    plays(
+        r#"type K = "a" | "b" | "c" | "d"
+enum M { Say(text: Text) Stop End(n: Int) }
+workflow one(kind: K) -> Text {
+  match kind {
+    "a" => { return "x" }
+    "b" => { say "b" return "b" }
+    "c" => { fail "c" }
+    _ => { return "rest" }
+  }
+}
+workflow two(m: M) -> Int {
+  n = match m {
+    Say(t) => { yield t.len }
+    Stop => { fail "stop" }
+    End(n) => { return n * 10 }
+  }
+  return n
+}
+workflow three(kind: K) -> Text {
+  match kind { "a" => { return "x" }  _ => { say "go on" } }
+  return "after"
+}
+test "a" { run one(kind: "a") expect result == "x" }
+test "b" { run one(kind: "b") expect result == "b" }
+test "c" { run one(kind: "c") expect failed }
+test "d" { run one(kind: "d") expect result == "rest" }
+test "say" { run two(m: Say("four")) expect result == 4 }
+test "stop" { run two(m: Stop) expect failed }
+test "end" { run two(m: End(4)) expect result == 40 }
+test "one arm" { run three(kind: "a") expect result == "x" }
+test "the other" { run three(kind: "b") expect result == "after" }"#,
+    );
+    refused(
+        r#"main(kind: Bool) -> Text {
+  match kind { true => { return "x" }  false => { fail "f" } }
+  say "never"
+  return "y"
+}"#,
+        "each arm of the `match` ahead of it",
+    );
+}
+
+/// A name given one of a few written texts can be what takes those texts and
+/// no other; one that may hold any text cannot.
+#[test]
+fn a_name_keeps_the_texts_it_can_be() {
+    let types = "type S = \"ok\" | \"bad\"\ntype R { s: S, why: Text }\n";
+    plays(&format!(
+        r#"{types}fn f(n: Int) -> R {{
+  let (s, why) = if n == 1 {{ ("ok", "") }} else {{ ("bad", "x") }}
+  R {{ s: s, why: why }}
+}}
+fn g(n: Int) -> S {{ let s = match n {{ 1 => "ok"  _ => "bad" }}  s }}
+fn hide(t: Text) -> S {{ let s = "ok"  if t == "a" {{ s }} else {{ "bad" }} }}
+main(n: Int) -> Text {{
+  let s = if n == 1 {{ "ok" }} else {{ "bad" }}
+  let r = R {{ s: s, why: "" }}
+  return "{{r.s}} {{f(n).s}} {{g(n)}} {{hide("a")}}"
+}}
+test "one" {{ run main(n: 1) expect result == "ok ok ok ok" }}
+test "two" {{ run main(n: 2) expect result == "bad bad bad ok" }}"#
+    ));
+    let end = "\nmain() -> Text { return \"x\" }";
+    for (body, why) in [
+        (
+            r#"fn a(n: Int) -> R { let (s, why) = if n == 1 { ("ok", "") } else { ("no", "x") }  R { s: s, why: why } }"#,
+            "s",
+        ),
+        (
+            r#"fn b(n: Int, t: Text) -> R { let (s, why) = if n == 1 { ("ok", "") } else { (t, "x") }  R { s: s, why: why } }"#,
+            "s",
+        ),
+        (
+            r#"fn c(t: Text) -> S { let s = "ok"  if t == "a" { let s = t  s } else { "bad" } }"#,
+            "S",
+        ),
+        (
+            r#"fn e(t: Text) -> List<S> { let s = "ok"  [t].map(s => s) }"#,
+            "S",
+        ),
+    ] {
+        refused(&format!("{types}{body}{end}"), why);
+    }
+}
+
+/// A name a `match` cannot have is pointed at where it is, and not at the
+/// first arm.
+#[test]
+fn the_name_of_a_match_is_pointed_at_where_it_stands() {
+    let src = "main(n: Int) -> Text {\n  started = match n {\n    1 => { yield \"a\" }\n    _ => { yield \"b\" }\n  }\n  return started\n}";
+    let said = Program::parse(src).map(|_| ()).unwrap_err().join("\n");
+    assert!(said.contains("line 2") || said.contains(":2:"), "{said}");
+}
+
+/// `run review(x) -> r { on fail { skip } }`: the run goes on without it.
+#[test]
+fn a_run_may_be_gone_on_without() {
+    let src = |then: &str| {
+        format!(
+            r#"
+use roles {{ owner }}
+agent writer {{ provider: anthropic model: "claude-haiku-4-5" }}
+api shop {{
+  url: "https://shop.example"
+  tool take(n: Int) -> Text post "/take" once "Take."
+  tool give(n: Int) -> Text post "/give" once "Give back."
+}}
+workflow review(part: Text) -> Text? {{
+  on fail {{ retry 1  notify owner "the review of {{part}} failed"  abort }}
+  call take(n: 1) -> t: Text
+  undo {{ call give(n: 1) -> g: Text }}
+  task look -> found: Text {{ by: writer  goal: "Review {{part}}"  ensure found == "good" }}
+  return found
+}}
+main(a: Text) -> Text {{
+  run review(a) -> first {then}
+  run review("two") -> second {{ on fail {{ skip }} }}
+  let why = work(second).failed ?? "it did not"
+  return "{{first ?? "nothing"}}, {{second ?? "nothing"}}: {{why}}"
+}}
+test "one of them fails" {{
+  run main(a: "one") as owner
+  task look when part == "one" returns "good"
+  task look when part == "two" returns "bad"
+  tool take returns "ok"
+  tool give returns "ok"
+  expect result.starts_with("good, nothing: main/review")
+  expect called take 2 times
+  expect called give 1 times
+  expect notified owner "the review of two failed"
+}}"#
+        )
+    };
+    let program =
+        Program::parse(&src("{ on fail { skip } }")).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let reports = program.test();
+    assert!(reports[0].failures.is_empty(), "{:?}", reports[0].failures);
+    for (then, why) in [
+        (
+            "{ on fail { retry 2 skip } }",
+            "what it tries again and whom it tells is said in `review` itself",
+        ),
+        (
+            "{ on fail transient { skip } }",
+            "is `skip`, to go on without it",
+        ),
+        ("{ }", "is `skip`, to go on without it"),
+        (
+            "{ within: 20s }",
+            "`run review(...) -> first { on fail { skip } }`",
+        ),
+    ] {
+        let said = match Program::parse(&src(then)) {
+            Ok(_) => panic!("taken: {then}"),
+            Err(e) => e.join("\n"),
+        };
+        assert!(said.contains(why), "{then}: {said}");
+    }
+}

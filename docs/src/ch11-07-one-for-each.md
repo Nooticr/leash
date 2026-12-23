@@ -265,7 +265,8 @@ not checked until these are fixed: where each agent's failure goes, where text f
 ```
 
 Those who may start or decide a run may cancel it; `tell` is for those who decide; `status` for those who
-may [`watch`](ch09-01-ask.md) it. Text that came from outside is refused in a `tell`, as it is in a goal.
+may [`watch`](ch09-01-ask.md) it. Text that came from outside is refused in a `tell`: its agents take it for the program's
+own word. (A goal may hold it, where it is marked as what somebody else wrote.)
 
 ## Summary
 

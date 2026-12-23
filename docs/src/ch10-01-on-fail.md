@@ -582,13 +582,60 @@ test "an order the shop does not know" {
 }
 ```
 
-`stock` has an `on fail` of its own, and that one alone: it is not tried again. It says
+`stock` has an `on fail` of its own, which says how it ends and nothing of trying again: it has
+the retries of `calls` first, and then goes on without. One that says its own (`on fail { retry 1
+skip }`) has those alone. It says
 nothing of time, so its `within` is the 20 seconds of the others. `skip` cannot stand in
 `calls`: going on without an answer is for each call to say, since its type is
 optional then.
 
 An `on fail` on a workflow that has no task in it is played by nothing, and `leash
 check` warns of it.
+
+### A workflow that may fail
+
+A workflow played with `run` takes the one around it down when it fails. Where its result
+is only welcome, say `skip`, as for a `call`:
+
+*Listing 10-13b: a summary that can do without the reviews (main.leash)*
+
+```leash
+use roles { owner }
+
+agent writer { provider: anthropic  model: "claude-haiku-5-5" }
+
+api shop {
+  url: "https://shop.example"
+  tool reviews(product: Text) -> Text get "/reviews/{product}" "What buyers say of a product."
+}
+
+workflow opinions(product: Text) -> Text {
+  on fail { retry 1  notify owner "no opinions on {product}: {failure_reason}"  abort }
+  call reviews(product: product) -> all: Text
+  task sum_up -> said: Text {
+    by:   writer
+    goal: "In one sentence, what do buyers say?\n\n{all}"
+    ensure said.words <= 30
+  }
+  return said
+}
+
+main(product: Text) -> Text {
+  run opinions(product) -> said { on fail { skip } }
+  return "{product}. {said ?? "No opinions yet."}"
+}
+
+test "the shop does not answer, and the page is made all the same" {
+  run main(product: "Lamp") as owner
+  tool reviews fails "HTTP 503 from shop.example"
+  expect result == "Lamp. No opinions yet."
+}
+```
+
+`said` is a `Text?`, and `work(said).failed` is why there is none. What `opinions` does when
+it fails is its own to say: its retries, whom it tells, and what it takes back with
+[`undo`](ch10-03-undo.md). A limit of the whole run (`limit money`) still ends the whole run.
+For many at once, [`isolated as`](ch11-05-side-by-side.md) sets aside those that failed.
 
 ## What a retry must not do twice
 

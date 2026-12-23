@@ -746,6 +746,25 @@ test "chunks" {
 }
 ```
 
+### `windows(self, n: Int) -> List<List<T>>`
+
+Every run of `n` items side by side, in order: each with the ones after it.
+A list shorter than `n` has none.
+
+```leash
+main(stops: List<Text> = ["Lille", "Paris", "Lyon"]) {
+  for leg in stops.windows(2) {
+    say leg.join(" to ")
+  }
+}
+
+test "windows" {
+  run main()
+  expect [1, 2, 3].windows(2) == [[1, 2], [2, 3]]
+  expect [1].windows(2) == []
+}
+```
+
 ### `partition(self, f: T => Bool) -> (List<T>, List<T>)`
 
 Two lists: the items for which `f` is true, and the others, each in order.
@@ -812,6 +831,27 @@ test "to_map" {
 ```
 
 ---
+
+## Two lists as sets
+
+### `intersect(self, other: List<T>) -> List<T>`, `minus(self, other: List<T>) -> List<T>`, `union(self, other: List<T>) -> List<T>`
+
+`intersect` gives the items that are in both lists, once each, in the order of the
+first. `minus` gives those that are not in the other, in order. `union` gives the
+items of both, once each: those of the first, then what the other adds.
+
+```leash
+main(asked: List<Text> = ["ana", "ben"], came: List<Text> = ["ben", "cleo"]) {
+  say "missing: {asked.minus(came).join(", ")}"
+}
+
+test "two lists as sets" {
+  run main()
+  expect [1, 2, 2, 3].intersect([3, 2]) == [2, 3]
+  expect [1, 2, 3].minus([2]) == [1, 3]
+  expect [1, 2].union([2, 3]) == [1, 2, 3]
+}
+```
 
 ## Writing a list
 

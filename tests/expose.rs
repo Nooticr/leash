@@ -73,12 +73,13 @@ workflow answer(goal: Text, company: Text = "Nord", mood: Text = "calm") -> Text
 }
 
 type Said = "sent" | "not_yet"
+type Report { word: Said }
 
 workflow said() -> Text {
   expose "/said" as visitor { open: yes }
   access { decide: [owner] }
-  ask visitor -> s: Said { label: "Sent?" }
-  let out = "{s}"
+  ask visitor -> s: Report { label: "Sent?" }
+  let out = "{s.word}"
   ensure out.exists
   return out
 }
@@ -969,13 +970,13 @@ fn an_exposed_answer_names_its_asking() {
             "POST",
             &format!("{base}/said/runs/{id}/answers"),
             &[],
-            Some(json!({"ask": q, "n": n, "answer": "provide", "value": v})),
+            Some(json!({"ask": q, "n": n, "answer": "provide", "value": {"word": v}})),
         )
     };
     // An asking that is not open is refused, and nothing is recorded.
     let (code, v, _) = answer(1, "sent");
     assert_eq!(code, 409, "{v}");
-    // Outside the options: recorded, and asked again as asking 1.
+    // No report as the program has it: recorded, and asked again as asking 1.
     let (code, v, _) = answer(0, "maybe");
     assert_eq!(code, 200, "{v}");
     let deadline = std::time::Instant::now() + Duration::from_secs(20);

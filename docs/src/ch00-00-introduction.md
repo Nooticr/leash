@@ -229,7 +229,8 @@ those answers, and shows what `leash test` printed.
 
 ## Conventions and versions
 
-This book describes Leash 1.0. The command is `leash`, the source files end
+This book describes the Leash it is published with: `leash --version` says which you have,
+and the [changelog](https://github.com/nooticr/leash/blob/main/CHANGELOG.md) what each version added. The command is `leash`, the source files end
 in `.leash`, and a program is a directory with a `main.leash` in it. Where
 the text says "the compiler", it means `leash check` and the checks every
 other command makes before it runs anything; where it says "the engine", it

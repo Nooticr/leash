@@ -565,7 +565,9 @@ The four new tests of Listing 14-3 each end one way:
 - **`answer ok with reject`**: a no to an `Approval` fails the step, and the
   run with it. The refund is never called, and `expect failed` holds. `reject "too
   early"` gives the reason, for a program or an agent that reads it.
-- **`later 49h`**: time goes by in the test as it would on the server. The
+- **`later 49h`**: time goes by in the test as it would on the server, stopping at each
+  moment something waits for on the way (two `wait 1h` in a row both end within a
+  `later 3h`), 200 of them at most. The
   question's `timeout 48h then notify owner ...` fires once the 48 hours
   are past; the question stays open, so the run is still `waiting`, and the
   journal holds a `notify.sent`. `later` also lets a `wait 3d` come, or a

@@ -4642,8 +4642,6 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
             Some("tree") => true,
             Some("lines") => false,
             Some(other) => return Err(format!("--view {other}: tree or lines")),
-            // Streamed answers are written as they come, under the lines.
-            None if flags.contains_key("stream") => false,
             None => {
                 use std::io::IsTerminal;
                 std::io::stdout().is_terminal()
@@ -4746,6 +4744,13 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
                 format!(
                     "stopped here. The run is kept: go on with  leash run {path} --journal {j}"
                 ),
+                {
+                    let (path, j, role) = (path.to_string(), j.clone(), role.clone());
+                    Box::new(move || {
+                        let why = "stopped at the keyboard";
+                        leash::cancel(&load(&path)?, &j, &role, why).map(|_| ())
+                    })
+                },
             )
         }
         _ => None,
@@ -4841,7 +4846,15 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
             .filter(|v| !matches!(v.as_str(), "no" | "false" | "off"))
         {
             let thinking = mode == "thinking";
-            let shown: leash::host::Sink = {
+            let shown: leash::host::Sink = if let Some(v) = &view {
+                // Shown in the tree, under the step that writes it.
+                let v = v.clone();
+                std::sync::Arc::new(move |p: &leash::host::Piece| {
+                    if p.kind != "thinking" || thinking {
+                        v.lock().unwrap_or_else(|e| e.into_inner()).piece(p);
+                    }
+                })
+            } else {
                 let last = std::sync::Mutex::new(String::new());
                 std::sync::Arc::new(move |p: &leash::host::Piece| {
                     use std::io::Write;
@@ -5223,12 +5236,23 @@ fn told_in_tree(
                     );
                     continue;
                 }
-                let Some((answer, value)) = ask_here(id, &choices, keyboard)? else {
-                    println!("{DIM}left waiting: answer later with{OFF} leash answer {j} {id} <{}> --as {role}", choices.join("|"));
-                    println!("{DIM}then go on with{OFF} leash run {path} --journal {j}");
-                    return Ok(Some(2));
-                };
-                leash::answer(j, id, &answer, value, role)?;
+                loop {
+                    let said = ask_here(id, &choices, &q["context"], keyboard)?;
+                    let Some((answer, typed)) = said else {
+                        println!("{DIM}left waiting: answer later with{OFF} leash answer {j} {id} <{}> --as {role}", choices.join("|"));
+                        println!("{DIM}then go on with{OFF} leash run {path} --journal {j}");
+                        return Ok(Some(2));
+                    };
+                    let value = typed.map(|t| {
+                        typed_value(&q["context"], &t).unwrap_or_else(|_| Value::String(t))
+                    });
+                    match leash::answer(j, id, &answer, value, role) {
+                        Ok(()) => break,
+                        // An answer that cannot be one: it is asked for again.
+                        Err(why) if answer == "provide" => println!("  \x1b[31m{why}{OFF}"),
+                        Err(why) => return Err(why),
+                    }
+                }
             }
             if here
                 && run.pending.iter().all(|ev| {
@@ -5249,69 +5273,98 @@ fn told_in_tree(
     }
 }
 
+/// What is put before the value of a question that takes one.
+fn value_hint(context: &Value) -> String {
+    if let Some(o) = context["options"].as_array() {
+        let all: Vec<&str> = o.iter().filter_map(|x| x.as_str()).collect();
+        return format!("one of: {}", all.join(", "));
+    }
+    match context["wants"].as_str() {
+        Some("Text" | "Text?") => "your answer".into(),
+        Some("Bool" | "Bool?") => "yes or no".into(),
+        Some(other) => format!("your answer ({})", other.trim_end_matches('?')),
+        None => "the value (JSON, or plain text)".into(),
+    }
+}
+
 /// The same question, answered with keys as they are pressed: the first
-/// letter of a choice is enough, or as many as tell it from the others.
+/// letter of a choice is enough, or as many as tell it from the others. One
+/// that takes nothing but a value is answered in place.
 fn ask_by_key(
     id: &str,
     choices: &[&str],
+    context: &Value,
     kb: &leash::view::Keyboard,
-) -> Option<(String, Option<Value>)> {
+) -> Option<(String, Option<String>)> {
     use leash::view::Key;
     use std::io::Write;
     let show = |s: &str| {
         print!("{s}");
         let _ = std::io::stdout().flush();
     };
-    let keys: Vec<String> = choices
-        .iter()
-        .map(|c| format!("\x1b[1m{}\x1b[0m{}", &c[..1], &c[1..]))
-        .collect();
-    show(&format!(
-        "\x1b[35m?\x1b[0m {id}  {}  \x1b[2m(a key; esc: later)\x1b[0m › ",
-        keys.join(" · ")
-    ));
-    let mut typed = String::new();
-    let choice = loop {
-        match kb.next()? {
-            Key::Esc => {
-                show("later\n");
-                return None;
-            }
-            Key::Backspace if !typed.is_empty() => {
-                typed.pop();
-                show("\x08 \x08");
-            }
-            Key::Char(c) => {
-                let c = c.to_ascii_lowercase();
-                let mut next = typed.clone();
-                next.push(c);
-                let fits: Vec<&&str> = choices.iter().filter(|x| x.starts_with(&next)).collect();
-                match fits.len() {
-                    0 if typed.is_empty() && c == 'q' => {
-                        show("later\n");
-                        return None;
-                    }
-                    0 => show("\x07"),
-                    1 => {
-                        show(&format!("{}\n", &fits[0][typed.len()..]));
-                        break fits[0].to_string();
-                    }
-                    _ => {
-                        show(&c.to_string());
-                        typed = next;
+    let optional = context["optional"] == true;
+    let choice = if choices == ["provide"] {
+        let none = if optional { "enter alone: none; " } else { "" };
+        show(&format!(
+            "\x1b[35m?\x1b[0m {id}  {}  \x1b[2m({none}esc: later)\x1b[0m › ",
+            value_hint(context)
+        ));
+        "provide".to_string()
+    } else {
+        let keys: Vec<String> = choices
+            .iter()
+            .map(|c| format!("\x1b[1m{}\x1b[0m{}", &c[..1], &c[1..]))
+            .collect();
+        show(&format!(
+            "\x1b[35m?\x1b[0m {id}  {}  \x1b[2m(a key; esc: later)\x1b[0m › ",
+            keys.join(" · ")
+        ));
+        let mut typed = String::new();
+        let choice = loop {
+            match kb.next()? {
+                Key::Esc => {
+                    show("later\n");
+                    return None;
+                }
+                Key::Backspace if !typed.is_empty() => {
+                    typed.pop();
+                    show("\x08 \x08");
+                }
+                Key::Char(c) => {
+                    let c = c.to_ascii_lowercase();
+                    let mut next = typed.clone();
+                    next.push(c);
+                    let fits: Vec<&&str> =
+                        choices.iter().filter(|x| x.starts_with(&next)).collect();
+                    match fits.len() {
+                        0 if typed.is_empty() && c == 'q' => {
+                            show("later\n");
+                            return None;
+                        }
+                        0 => show("\x07"),
+                        1 => {
+                            show(&format!("{}\n", &fits[0][typed.len()..]));
+                            break fits[0].to_string();
+                        }
+                        _ => {
+                            show(&c.to_string());
+                            typed = next;
+                        }
                     }
                 }
+                _ => {}
             }
-            _ => {}
+        };
+        if choice != "provide" {
+            return Some((choice, None));
         }
+        show(&format!("  {} › ", value_hint(context)));
+        choice
     };
-    if choice != "provide" {
-        return Some((choice, None));
-    }
-    show("  the value (JSON, or plain text) › ");
     let mut line = String::new();
     loop {
         match kb.next()? {
+            Key::Enter if line.trim().is_empty() && !optional => {}
             Key::Enter => break,
             Key::Esc => {
                 show("\n");
@@ -5330,11 +5383,10 @@ fn ask_by_key(
         }
     }
     show("\n");
-    let v = line.trim();
-    Some((
-        choice,
-        Some(serde_json::from_str(v).unwrap_or_else(|_| Value::String(v.to_string()))),
-    ))
+    match line.trim() {
+        "" => Some(("reject".into(), None)),
+        v => Some((choice, Some(v.to_string()))),
+    }
 }
 
 /// Asks the person at the keyboard: a choice by its first letter or its
@@ -5342,11 +5394,12 @@ fn ask_by_key(
 fn ask_here(
     id: &str,
     choices: &[&str],
+    context: &Value,
     keyboard: Option<&leash::view::Keyboard>,
-) -> Result<Option<(String, Option<Value>)>, String> {
+) -> Result<Option<(String, Option<String>)>, String> {
     if let Some(kb) = keyboard {
         kb.asking(true);
-        let answer = ask_by_key(id, choices, kb);
+        let answer = ask_by_key(id, choices, context, kb);
         kb.asking(false);
         return Ok(answer);
     }
@@ -5392,12 +5445,11 @@ fn ask_here(
             continue;
         };
         let value = if choice == "provide" {
-            print!("  the value (JSON, or plain text) › ");
+            print!("  {} › ", value_hint(context));
             let _ = std::io::stdout().flush();
             let mut v = String::new();
             stdin.lock().read_line(&mut v).map_err(|e| e.to_string())?;
-            let v = v.trim();
-            Some(serde_json::from_str(v).unwrap_or_else(|_| Value::String(v.to_string())))
+            Some(v.trim().to_string())
         } else {
             None
         };
@@ -5423,7 +5475,6 @@ fn detached(args: &[String], log: &str) -> Result<(), String> {
     cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
-/// `leash run ... --background yes`: the run is begun and the command returns.
 /// A journal of its own for a new run in `dir`: named for the workflow and
 /// the second it began, with `-2`, `-3`... after it when another run began
 /// in the same second. The file is made here (empty), so two runs started
@@ -5449,6 +5500,7 @@ fn fresh_journal(dir: &std::path::Path, workflow: &str) -> Result<String, String
     unreachable!()
 }
 
+/// `leash run ... --background yes`: the run is begun and the command returns.
 fn run_in_background(program: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
     let journal = flags.get("journal").ok_or(
         "--background needs --journal FILE: the journal is how the run is followed and answered",
@@ -5496,6 +5548,37 @@ fn print_ask(d: &Value) {
     );
 }
 
+/// `--value` as it was typed: JSON, or the bare text where the question takes
+/// a text (`--value Alice`).
+fn given_value(journal: &str, id: &str, typed: &str) -> Result<serde_json::Value, String> {
+    let open = leash::pending(journal).unwrap_or_default();
+    let ask = open.into_iter().find(|q| q["data"]["id"] == id);
+    let context = ask.map(|q| q["data"]["context"].clone());
+    typed_value(&context.unwrap_or_default(), typed)
+}
+
+/// What was typed, for a question of this context.
+fn typed_value(context: &Value, typed: &str) -> Result<serde_json::Value, String> {
+    let words = context["options"].is_array()
+        || matches!(context["wants"].as_str(), Some("Text" | "Text?"));
+    if matches!(context["wants"].as_str(), Some("Bool" | "Bool?")) {
+        match typed.trim().to_lowercase().as_str() {
+            "yes" | "y" => return Ok(true.into()),
+            "no" | "n" => return Ok(false.into()),
+            _ => {}
+        }
+    }
+    let read = serde_json::from_str::<serde_json::Value>(typed);
+    match read {
+        Ok(v) if !words || v.is_string() || v.is_null() => Ok(v),
+        _ if words => Ok(typed.into()),
+        Ok(v) => Ok(v),
+        Err(e) => Err(format!(
+            "--value: {e} (it is JSON: a text goes in quotes of its own, `--value '\"Alice\"'`)"
+        )),
+    }
+}
+
 fn cmd_answer(
     path: &str,
     id: &str,
@@ -5507,7 +5590,7 @@ fn cmd_answer(
         .get("as")
         .ok_or("--as ROLE is required: who is answering?")?;
     let value = match flags.get("value") {
-        Some(v) => Some(serde_json::from_str(v).map_err(|e| format!("--value: {e}"))?),
+        Some(v) => Some(given_value(path, id, v)?),
         // `reject --reason "too early"`: why, on record with the no.
         None => match flags.get("reason") {
             Some(why) if answer == "reject" => Some(serde_json::json!(why)),
@@ -5544,7 +5627,7 @@ fn cmd_answer(
                 ))
             }
         };
-        let done = leash::autonomy::answer_always(
+        let done = leash::autonomy::answer_always_as(
             &program.file,
             &board,
             path,
@@ -5553,6 +5636,8 @@ fn cmd_answer(
             flags.get("when").map(String::as_str),
             role,
             this_run,
+            flags.get("who").map(String::as_str),
+            value.as_ref().and_then(serde_json::Value::as_str),
         )?;
         let others: Vec<&str> = done["also"]
             .as_array()

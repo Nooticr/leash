@@ -1550,7 +1550,9 @@ workflow main() -> Text {{
     };
     // Six requests an attempt: the seventh is the second attempt's first.
     let all = "  calls { on fail transient { retry 2 backoff 4s } }";
-    let r = play(&src(all, "{ on fail { skip } }"), "calls.jsonl");
+    // One that says its own is tried as it says.
+    let own = "{ on fail quota { wait 1h  retry 1 }  on fail { skip } }";
+    let r = play(&src(all, own), "calls.jsonl");
     assert!(r.done(), "{:?}", r.outcome);
     assert!(
         matches!(&r.outcome, Outcome::Done(v) if *v == json!("2 none 1")),
@@ -1594,4 +1596,49 @@ workflow main() -> Text {{
         panic!("accepted without a call");
     };
     assert!(e.join(" ").contains("and it has none"), "{e:?}");
+}
+
+/// A call that says how it ends and nothing of trying again has the retries
+/// its workflow gives to every call; one that says its own has those alone.
+#[test]
+fn a_call_that_skips_is_tried_as_the_others_are() {
+    let src = |own: &str| {
+        format!(
+            r#"use roles {{ owner }}
+api shop {{
+  url: "https://shop.example"
+  tool stock(item: Text) -> Int get "/stock/{{item}}" "How many are left."
+}}
+main() -> Text {{
+  calls {{
+    on fail transient {{ retry 2 backoff 1s }}
+    on fail {{ notify owner "never said"  abort }}
+  }}
+  call stock(item: "x") -> left: Int? {{ {own} }}
+  return "{{work(left).attempts}}"
+}}
+test "tried" {{
+  run main() as owner
+  tool stock fails "503 busy"
+  expect done
+  expect !notified owner
+}}"#
+        )
+    };
+    for (own, tries) in [
+        ("on fail { skip }", "3"),
+        ("within: 5s  on fail { skip }", "3"),
+        ("on fail { retry 1  skip }", "2"),
+        ("on fail quota { wait 1h  retry 4 }  on fail { skip }", "1"),
+    ] {
+        let with = src(own).replace("expect done", &format!("expect result == \"{tries}\""));
+        let reports = Program::parse(&with)
+            .unwrap_or_else(|e| panic!("{}", e.join("\n")))
+            .test();
+        assert!(
+            reports[0].failures.is_empty(),
+            "{own}: {:?}",
+            reports[0].failures
+        );
+    }
 }

@@ -2115,7 +2115,11 @@ in, an `fn` of it, a field of a record it filled). Three things are not:
    words, which are on the program's page for whoever reviews it, why it
    is safe where untrusted text may not go. The reason must be written out;
    `leash check` lists them. It is the one place the program says "trust
-   me": put an `ensure` beside it that makes the words true.
+   me": put an `ensure` beside it that makes the words true. What a task
+   reads of what is kept is vouched for where it is named, `reads:
+   [chat(who).vouch("only the account's owner is signed in here")]`: an
+   agent that remembers what was said to it may then be offered tools that
+   act, for whoever writes there to have them used.
 
 And a person's yes lets anything through: a tool the policy has `approve
 tool_call` for may be given any value, since a person sees each call as it
@@ -3582,6 +3586,15 @@ A workflow written inside another is played where it stands, so nobody
 hands it anything: an input of its own says its value there, read from what
 its parent can read as the workflow begins, and held to its type.
 
+**Gone on without.** A workflow that fails fails the one that runs it. With
+`run opinions(product) -> said { on fail { skip } }` the run goes on: `said` is
+a `T?`, none when `opinions` failed, and `work(said).failed` says why (§6).
+What `opinions` did is taken back alone, as its `undo`s say; its own `on fail`
+is played, so what is tried again and who is told are said there (`skip` is all
+that the block here takes); what the whole run may spend, once spent, ends the
+whole run. It is a loop over one item that sets a failure aside (§6, *Items
+that fail alone*), and its steps stand at that item's address.
+
 ```
 workflow polish(text: Text = draft, limit: Int = 80, by_whom: Agent = senior(company)) -> out: Text {
   agent: by_whom
@@ -4491,7 +4504,8 @@ is asked again; `expect event should.unmet in week` holds when it was kept.
 told "at most 400 words", it lands on both sides. Beside an upper bound on the
 words of a text (30 or more) or on the characters of one (100 or more), in an
 `ensure` or a `should`, the agent is told a length to write, four fifths of it:
-`note.words <= 400: at most 400 words (write about 320 words)`; between a least
+`note.words <= 400: at most 400 words (write about 320 words)`, unless the bound is over 1,000
+words (6,000 characters), which is there to stop a text that runs away and would be written up to; between a least
 and a most, it stays above the least. And an attempt refused as too long is
 given back to the next one (`whole`, on its `ensure.failed`), which is told to
 shorten that text and not to write another.
@@ -6100,8 +6114,8 @@ workflow support(user: Text) -> Text {
   lives for one, no other begins for the same:
   - a **signal** that would begin one begins none. The run that lives hears it if it waits for it
     (`wait for signal … where`), now or later;
-  - what that run did not take when it ends begins the next run, in the order it came: nothing is lost
-    between two runs, and a workflow that hears nothing while it works does what comes for each one
+  - what that run did not take when it ends begins the next run, in the order it came, however many
+    came at the same moment: nothing is lost between two runs, and a workflow that hears nothing while it works does what comes for each one
     after the other, and for different ones side by side;
   - **`spawn`** gives the id of the run that lives, and `POST /runs` answers `200` with
     `{"id", "new": false, "lives": true}`; `leash run`, a schedule, and an endpoint asked under
@@ -6603,7 +6617,8 @@ if paid == none { … }
   A call the policy blocks, one a person refused: these would end the same way, and end
   the workflow.
 - **`calls { … }`**, once in a workflow, holds the same for every `call` in it, those in its
-  loops, branches and `undo`s included. A call that says its own `on fail` has that one alone, and one that
+  loops, branches and `undo`s included. A call that says its own `on fail` ends as it says; where it says nothing of trying
+  again (`on fail { skip }`), it has the retries of `calls` first, and where it does, its own alone. One that
   says its own `within:` has that time; what it does not say it has from there. `skip` is
   not said there: whether the work goes on without an answer is each call's to say.
 
@@ -6872,6 +6887,40 @@ step the value is always a yes, so the compiler refuses it as a condition
 never be taken. A person who chooses between ways forward is asked for a
 value of a few words (`-> way: Route`).
 
+**An answer that cannot be one is refused to whoever gives it**, with the
+reason (a `400` on the server, a line of `leash answer`), and the question
+stays as it was: a word that is not among those to choose from, a text where
+a number or a yes is wanted. A value
+of another shape (a record, a list) is held to its type as the run goes on:
+one that does not fit is said, and the question is asked again.
+
+**What an answer must be, beyond its type**, the question says itself:
+
+```
+ask customer -> nights: Int {
+  label: "How many nights?"
+  ensure nights >= 1 && nights <= left else "Between 1 and {left}: that is what is free"
+}
+```
+
+The words after `else` are shown with the question (`must`, in its context).
+An answer that does not hold is not taken: the question is asked again, with
+the reason (`not_taken`, and `output.rejected` on the journal). The condition
+reads the answer and all that the step can read, and may ask a tool that
+reads, as a task's `ensure` does; no model judges it. An empty text is an
+answer (a person who presses Enter may mean it): `ensure name.trim != ""` is
+for one that is not. Of a question that may be declined (below), it holds the
+answer that is given.
+
+**A question that may go unanswered** gives a `T?`: `ask customer -> phone:
+Text? { ... }`. To decline it (`reject`, "Rather not say" on a page, Enter
+alone at a terminal) gives `none`, and the run goes on. Declining any other
+question ends its step failed.
+
+At a terminal, `leash run` asks in place: what a text or a value question wants is
+typed as it is (`yes` or `no` for a `Bool`), and asked for again if it cannot be an answer.
+`leash answer RUN ID provide --value Alice` takes a bare word where a text is wanted.
+
 A nested workflow may narrow its parent's access, never widen it. A workflow
 that starts another with `run` cannot be started by a role the other does not
 allow. A `label` is fixed text.
@@ -6951,7 +7000,9 @@ for` that agent (below).
   attempt, spends none of the task's retries (`task.attempt_resumed` in the
   journal), and a later attempt that asks for a `once` call the person let
   through finds it done (`once.found`). With `refused skip` (below), the calls one turn
-  asks for are put to people together, whether an `approve` or a `rule` asks; without it they come one at a time, since a no
+  asks for are put to people together, whether an `approve` or a `rule` asks, and each that has its yes
+  goes out at once, while the others still wait; the agent hears of all of them when the last is decided. Without
+  it they come one at a time, since a no
   to the first ends the task and the others with it. On a no the task fails there and then: nothing is sent, no
   model is called to hear it, nothing is tried again, and the failure policy
   tells who it must.
@@ -7095,7 +7146,8 @@ policy {
   workflow's `decide` roles (or, with none, the roles that may change the
   rule); `ask <role>` is `approve`: no call goes out before a person of that
   role says yes to that very call, no model is called while the run waits, and
-  a no fails the task there and then, not tried again, unless the arm says `refused
+  a no fails the attempt there and then, which a plain `retry` does not play again
+  (`on fail other { retry 1 }` does), unless the arm says `refused
   skip` (`ask owner otherwise, refused skip "Offer a voucher"`), as an `approve`
   does (above); `never` refuses the
   call as a shut gate does. An arm that cannot be read on a call (a name the
@@ -7150,7 +7202,10 @@ policy {
   this very call; otherwise it is refused with the ceiling named, the question
   stays open, and the person may still approve this call alone. `reject
   always` does the opposite: this call is refused, and calls like it are set
-  to `never`.
+  to `never`. The setting keeps who said it (`--who`) and why (`--reason`).
+  Where the rule says `refused skip`, an agent whose call is later stopped by
+  such a setting is told so, with the reason, and goes on, as it is of a
+  person's no; a `never` of the code ends the attempt as before.
 - *"Yes, for this run".* `leash answer RUN ask-id approve --always run`, or
   `"always": "run"` on the route, does the same for the rest of that run and
   nothing else: calls like it, by whichever of its agents, go alone until it
@@ -11508,10 +11563,12 @@ taken and round played, how the run ended), numbered by their place in the
 journal. `leash fork` writes a new run, from one of these:
 
 - **`--before STEP`**: the run as it stood when that step had not begun. A step
-  is named as in the program, or by its address where several have that name
+  is named as in the program, by what its result is called (`joke`, for `run
+  a_joke(topic) -> joke`), or by its address where several have that name
   (the last one, then); a question by the value it gives.
 - **`--at N`**: the run as it stood after event N.
-- **`--set STEP=JSON`**: the run with that step's result replaced by this one,
+- **`--set STEP=JSON`**: the run with that step's result replaced by this one
+  (a `run` of another workflow too: its own steps stay as they were played),
   or with an input of the workflow replaced (`--set start='"x"'`). It may be
   said several times. The value is held to the step's or the input's type
   first, and refused if it is not one; and where the step is a task, to its
@@ -12034,12 +12091,14 @@ most the endpoint's `wait` (30s if unsaid). A client with no patience for
 events polls with it.
 
 **Streaming.** `leash run --stream yes` asks the models for their answers
-as they come and prints each piece on the error output, under the step
+as they come. At a terminal the last lines of each are shown in the tree,
+under the step that writes them; with `--view lines`, or where the output is
+no terminal, each piece is printed on the error output, under the step
 that asked (`--stream thinking` shows their thinking too, where the model
 says it). Beside a journal the pieces are also kept in `<journal>.stream`,
 one JSON line each (`path`, `task`, `attempt`, `kind`: `text`, `thinking`
 or `tool`, `text`). A result that is a text is shown as its words, as they are
-written, however the model hands it in (its `submit`, a JSON answer); one of
+written, however the model hands it in (its `submit`, a JSON answer), and so is a `Text?`; one of
 another type is shown as the `submit` that begins, and is read when it is whole. `leash serve --stream yes` streams every run it plays,
 and the owner's feed (`GET /runs/{id}/events`) sends each piece as an
 `event: token`, with no id: a reader's place in a run is still counted in

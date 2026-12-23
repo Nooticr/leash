@@ -1,0 +1,244 @@
+// An order, step by step, each step with its own answer to failure.
+//
+//   order            fetch -> reserve -> charge -> parcels -> note -> finalize
+//   charge           three tries, 30 s each, on a dropped connection only; past them the saga:
+//                    ask the provider what became of the charge, let the stock go, finalize
+//   quote            the primary service once, the fallback on the later attempts
+//   parcels          fanned out, each with a time of its own, one that fails alone
+//   note             a model with a hard cap and an idle cap, whose tool's errors it reads and corrects
+
+use roles { owner, app }
+
+type Item { sku: Text, seconds: Int }
+type Payment = "paid" | "none" | "refunded"
+type Receipt { order: Text, status: Text, parcels: List<Text>, missing: List<Text>, note: Text? }
+
+agent clerk {
+  provider: openai
+  model:    "stand-in"
+  url:      MODEL_URL
+  quiet:    30s
+}
+
+handlers rows { url: ROWS_URL  use: [mark_process_failed] }
+
+api shop {
+  url: SHOP_URL
+  timeout: 30s
+  quiet:   15s
+  tries:   1
+  tool fetch_order(order: Text) -> Int get "/orders/{order}" "What the order comes to, in cents."
+  tool quote_primary(order: Text) -> Text get "/quote/primary/{order}" "The carrier's quote."
+  tool quote_fallback(order: Text) -> Text get "/quote/fallback/{order}" "The other carrier's quote."
+  tool reserve_inventory(order: Text) -> Text once by order post "/orders/{order}/stock" "Keeps the stock."
+  tool release_inventory(order: Text) -> Text once by order delete "/orders/{order}/stock" "Lets the stock go."
+  tool charge(key: Text, customer: Text, cents: Int) -> Text once by key post "/charges" "Charges a customer, once for a key."
+  tool charge_status(key: Text) -> Payment get "/charges/{key}" "What became of a charge."
+  tool refund(key: Text) -> Text once by key post "/charges/{key}/refund" "Pays a charge back."
+  tool pack(order: Text, sku: Text) -> Text once post "/orders/{order}/parcels" "Packs one item."
+  tool street(postcode: Text) -> Text reads get "/streets/{postcode}" "The street of a five-digit postcode."
+    fails 422 as ok   // so that the agent reads what is wrong with its call: a failure's words are kept from it
+}
+
+workflow order(order: Text, customer: Text? = none, items: List<Item> = [], postcode: Text = "75011") -> Receipt {
+  access { run: [app, owner]  decide: [owner] }
+  // the default error handler: whichever step ends the run, its row is marked
+  on error { notify owner "Order {order} failed"  call mark_process_failed }
+
+  call fetch_order(order: order) -> cents: Int {
+    on fail transient, unavailable { retry 2 backoff 500ms jitter }
+    on fail { notify owner "Order {order} was not read: {failure_reason}"  abort }
+  }
+
+  run quote(order) -> carrier
+
+  // a person puts right what only a person can
+  who = if customer == none {
+    ask owner -> named: Text { label: "Whose order is this?"  show: order }
+    yield named
+  } else {
+    yield customer
+  }
+
+  call reserve_inventory(order: order) -> kept: Text {
+    on fail transient, unavailable { retry 2 backoff 500ms jitter }
+    on fail { notify owner "No stock for {order}: {failure_reason}"  abort }
+  }
+  undo { call release_inventory(order: order) -> freed: Text }
+
+  let key = "charge:{order}"
+  call charge(key: key, customer: who, cents: cents) -> receipt: Text? {
+    within: 30s
+    on fail transient, unavailable { retry 2 backoff 500ms jitter }
+    on fail { notify owner "charge_payment of {order}: {failure_reason}"  skip }
+  }
+  // no answer is not a no: the provider knows
+  paid = if receipt != none { yield true } else {
+    call charge_status(key: key) -> became: Payment {
+      on fail transient, unavailable { retry 5 backoff 2s }
+      on fail { notify owner "Nobody knows whether {order} was charged: {failure_reason}"  abort }
+    }
+    yield became == "paid"
+  }
+  if !paid {
+    call release_inventory(order: order) -> let_go: Text
+    return finalize(order, "compensated after charge_payment", [], [])
+  }
+  undo { call refund(key: key) -> back: Text }
+
+  packed = for item in items parallel 4 isolated as lost with kind {
+    call pack(order: order, sku: item.sku) -> parcel: Text {
+      within: item.seconds * 1s
+      on fail transient { retry 1 }
+      on fail { notify owner "{item.sku} of {order} is not packed: {failure_reason}"  abort }
+    }
+    yield "{item.sku}: {parcel}"
+  }
+
+  note: Text = task write {
+    by: clerk
+    goal: "The street of postcode {postcode}, found with `street`, on one line. {carrier}"
+    tools: [street]
+    within: 2m
+    ensure note.words >= 2 && note.words <= 20 else "a street and the carrier, on one line"
+    ensure !note.contains("sorry")
+    on fail transient { retry 2 backoff 500ms jitter }
+    on fail { retry 1  notify owner "No label for {order}"  abort }
+  }
+
+  return Receipt {
+    order: order, status: if lost.is_empty { "done" } else { "done, {lost.len} missing" },
+    parcels: packed, missing: lost.map((n, why, kind) => "{items.at(n).sku}: {kind}: {why}"), note: note }
+}
+
+fn finalize(order: Text, status: Text, parcels: List<Text>, missing: List<Text>) -> Receipt {
+  Receipt { order: order, status: status, parcels: parcels, missing: missing }
+}
+
+// `if node_attempt > 1 { fallback } else { primary }`, three attempts in all
+workflow quote(order: Text) -> Text {
+  access { run: [app, owner]  decide: [owner] }
+  call quote_primary(order: order) -> first: Text? { on fail { skip } }
+  if first != none { return first }
+  call quote_fallback(order: order) -> second: Text {
+    on fail transient, unavailable { retry 1 backoff 1s jitter }
+    on fail { notify owner "No carrier for {order}: {failure_reason}"  abort }
+  }
+  return second
+}
+
+// ---- tests ----------------------------------------------------------------
+
+test "an order goes through" {
+  run order(order: "A-1", customer: "ana", items: [Item { sku: "lamp", seconds: 5 }]) as app
+  tool fetch_order returns 4500
+  tool quote_primary returns "blue van"
+  tool reserve_inventory returns "kept"
+  tool charge returns "ch_1"
+  tool pack returns "P-1"
+  tool street when postcode == "750" returns "a postcode has five digits"
+  tool street when postcode == "75011" returns "rue Oberkampf"
+  task write calls street(postcode: "750") calls street(postcode: "75011") returns "rue Oberkampf, blue van"
+  expect done
+  expect result.status == "done"
+  expect result.parcels == ["lamp: P-1"]
+  expect called charge(key: "charge:A-1") 1 times
+  expect !called quote_fallback
+}
+
+test "the second attempt goes to the fallback, and the third" {
+  run quote(order: "A-1") as app
+  tool quote_primary fails "HTTP 503: down"
+  tool quote_fallback fails "HTTP 503: down" then returns "red van"
+  expect result == "red van"
+  expect called quote_primary 1 times
+}
+
+test "a dropped connection is tried again, under one key" {
+  run order(order: "A-1", customer: "ana") as app
+  tool fetch_order returns 4500
+  tool quote_primary returns "blue van"
+  tool reserve_inventory returns "kept"
+  tool charge fails "connection reset" then fails "connection reset" then returns "ch_1"
+  task write returns "rue Oberkampf"
+  expect result.status == "done"
+  expect called charge 1 times
+}
+
+test "tries are over and nothing was charged: stock let go, order finalized" {
+  run order(order: "A-1", customer: "ana") as app
+  tool fetch_order returns 4500
+  tool quote_primary returns "blue van"
+  tool reserve_inventory returns "kept"
+  tool charge fails "HTTP 504: payment gateway timeout"
+  tool charge_status returns "none"
+  tool release_inventory returns "freed"
+  expect done
+  expect result.status == "compensated after charge_payment"
+  expect called charge then charge_status then release_inventory
+  expect !called refund
+}
+
+test "the answer was lost, the charge was not: the order goes on" {
+  run order(order: "A-1", customer: "ana") as app
+  tool fetch_order returns 4500
+  tool quote_primary returns "blue van"
+  tool reserve_inventory returns "kept"
+  tool charge fails "HTTP 504: payment gateway timeout"
+  tool charge_status returns "paid"
+  task write returns "rue Oberkampf"
+  expect result.status == "done"
+  expect !called release_inventory
+}
+
+test "a declined card is not tried again" {
+  run order(order: "A-1", customer: "ana") as app
+  tool fetch_order returns 4500
+  tool quote_primary returns "blue van"
+  tool reserve_inventory returns "kept"
+  tool charge fails "HTTP 422: declined" then returns "ch_1"
+  tool charge_status returns "none"
+  tool release_inventory returns "freed"
+  expect result.status == "compensated after charge_payment"
+}
+
+test "a step with no answer of its own marks the row, and what was done is undone" {
+  run order(order: "A-1", customer: "ana") as app
+  tool fetch_order returns 4500
+  tool quote_primary returns "blue van"
+  tool reserve_inventory returns "kept"
+  tool charge returns "ch_1"
+  task write fails "400 bad request"
+  tool refund returns "back"
+  tool release_inventory returns "freed"
+  expect failed
+  expect called refund then release_inventory
+  expect called mark_process_failed
+}
+
+test "each parcel has its own time; one too slow is set aside" {
+  run order(order: "A-1", customer: "ana", items: [Item { sku: "lamp", seconds: 5 }, Item { sku: "piano", seconds: 60 }]) as app
+  tool fetch_order returns 4500
+  tool quote_primary returns "blue van"
+  tool reserve_inventory returns "kept"
+  tool charge returns "ch_1"
+  tool pack takes 20s returns "P"
+  task write returns "rue Oberkampf"
+  later 6s
+  later 6s
+  later 20s
+  expect result.parcels == ["piano: P"]
+  expect result.missing.len == 1
+  expect result.status == "done, 1 missing"
+}
+
+test "a person says whose order it is, and no failure policy catches the question" {
+  run order(order: "A-1") as app
+  tool fetch_order returns 4500
+  tool quote_primary returns "blue van"
+  tool reserve_inventory returns "kept"
+  tool charge returns "ch_1"
+  task write returns "rue Oberkampf"
+  answer named with provide "ana"
+  expect called charge(customer: "ana")
+}

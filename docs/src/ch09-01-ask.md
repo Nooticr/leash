@@ -289,6 +289,38 @@ is how a person sorts what a model could not. With `teaches: <task>`, what
 the person says is also kept as an example for that task to learn from
 ([Best of N, lessons and learning](ch06-04-learning.md)).
 
+### What an answer must be
+
+A type says a number; `ensure` says which:
+
+*Listing 9-4b: nights that are free (main.leash)*
+
+```leash
+use roles { customer }
+
+main(left: Int = 6) -> Text {
+  access { run: [customer]  decide: [customer] }
+  ask customer -> nights: Int {
+    label: "How many nights?"
+    ensure nights >= 1 && nights <= left else "Between 1 and {left}: that is what is free"
+  }
+  ask customer -> phone: Text? { label: "A number to reach you?" }
+  return "{nights} night(s), {phone ?? "no number"}"
+}
+
+test "nine nights are not free, and no number is given" {
+  run main() as customer
+  answer nights with provide 9
+  answer nights with provide 3
+  answer phone with reject
+  expect result == "3 night(s), no number"
+}
+```
+
+The words after `else` are shown with the question. An answer that does not hold is asked
+for again, with those words. A question that gives a `T?` may be declined: it is `none`, and
+the run goes on.
+
 ## When nobody answers: `timeout`
 
 A question can wait for ever, and sometimes should. Often it should not

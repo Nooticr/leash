@@ -882,8 +882,9 @@ and output as JSON Schemas), `GET /refunds/openapi.json` the same as OpenAPI
 whoever it would let in: without a token, only the `open: yes` ones (here,
 none: `"endpoints":[]`); with `REFUNDS_KEY`'s token, `/refunds` too. Every exposed
 workflow of every Leash program is called the same way: the contract is
-named `leash.endpoint/1`, and the [reference](appendix-01-reference.md#expose)
-has its every route and field.
+named `leash.endpoint/1`. The [reference](appendix-01-reference.md#expose) lists its
+routes, and [SPEC §10](https://github.com/nooticr/leash/blob/main/SPEC.md) every field and
+every message of the socket.
 
 A caller answers what a run asked its role at `POST /refunds/runs/{id}/answers`, as
 the owner does at `/runs/{id}/answers`. Each question in the run's `asks` says which
