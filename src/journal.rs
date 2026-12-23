@@ -666,6 +666,24 @@ impl Journal {
         sits.iter().map(|i| &self.events[*i])
     }
 
+    /// The version of a note the run last wrote, or read under a lock.
+    pub fn note_version(&self, note: &str) -> Option<u64> {
+        let sits = |kind: &str| self.by_kind.get(kind).map_or(&[][..], Vec::as_slice);
+        let wrote = sits("note.written").iter().rev();
+        let wrote = wrote
+            .copied()
+            .find(|i| self.events[*i]["data"]["note"] == note);
+        let read = sits("lock.taken").iter().rev().copied();
+        let read = read
+            .take_while(|i| Some(*i) > wrote)
+            .find(|i| self.events[*i]["data"]["notes"][note].is_object());
+        let data = &self.events[read.or(wrote)?]["data"];
+        match read {
+            Some(_) => data["notes"][note]["version"].as_u64(),
+            None => data["version"].as_u64(),
+        }
+    }
+
     /// The last event that says the run is over, if one does.
     fn over(&self) -> Option<&Value> {
         let last = |kind: &str| self.by_kind.get(kind).and_then(|sits| sits.last());
@@ -1743,7 +1761,13 @@ pub fn fmt_event(ev: &Value) -> String {
             short(&d["query"], 40)
         ),
         "lock.waiting" => format!("{}: {}", words(&d["locks"]), crate::lock::who(&d["by"])),
-        "lock.taken" => words(&d["locks"]),
+        "lock.taken" => match d["notes"].as_object().filter(|n| !n.is_empty()) {
+            Some(n) => {
+                let names: Vec<&str> = n.keys().map(String::as_str).collect();
+                format!("{}, {} read again", words(&d["locks"]), names.join(", "))
+            }
+            None => words(&d["locks"]),
+        },
         "notes.read" => d["shared"]
             .as_object()
             .map(|o| o.keys().cloned().collect::<Vec<_>>().join(", "))

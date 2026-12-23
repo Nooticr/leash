@@ -372,10 +372,21 @@ impl LiveHost {
     ) -> Result<Value, String> {
         let base = ep.url.as_deref().unwrap_or("").trim_end_matches('/');
         let mut left = args.as_object().cloned().unwrap_or_default();
-        let path = filled(tool, &mut left)?;
+        // `post "{to}"`: the address comes with the call.
+        let given = match tool.addressed_by() {
+            Some(to) => match left.remove(to) {
+                Some(Value::String(u)) => Some(u),
+                _ => return Err(format!("`{}` needs `{to}`", tool.name)),
+            },
+            None => None,
+        };
+        let path = match given {
+            Some(_) => String::new(),
+            None => filled(tool, &mut left)?,
+        };
         let method = tool.method.to_uppercase();
         let in_query = matches!(method.as_str(), "GET" | "DELETE");
-        let mut url = format!("{base}{path}");
+        let mut url = given.clone().unwrap_or_else(|| format!("{base}{path}"));
         if in_query && !left.is_empty() {
             let q: Vec<String> = left
                 .iter()
@@ -389,7 +400,17 @@ impl LiveHost {
         let mut payment: Option<String> = None;
         crate::net::guard(&url, key_set.is_some())?;
         let shown = crate::net::hide(&url);
-        let agent = self.agent_for(&url);
+        let agent = match given {
+            None => self.agent_for(&url),
+            Some(_) => {
+                let rules = crate::egress::rules(&self.file, None);
+                crate::web::agent_for(&rules, &url, call_limit(ep))?
+            }
+        };
+        // A busy service is asked again so often, one that broke off half as
+        // often: it may have done what it was asked.
+        let most = ep.tries.unwrap_or(6);
+        let race = in_a_race();
         let mut tries = 0;
         loop {
             tries += 1;
@@ -409,13 +430,19 @@ impl LiveHost {
             if let Some(p) = &payment {
                 req = req.set("payment-signature", p);
             }
-            let sent = if in_query {
-                req.call()
-            } else {
-                req.set("content-type", "application/json")
-                    .send_string(&Value::Object(left.clone()).to_string())
+            let body = (!in_query).then(|| Value::Object(left.clone()).to_string());
+            let send = move || {
+                Box::new(match body {
+                    None => req.call(),
+                    Some(b) => req.set("content-type", "application/json").send_string(&b),
+                })
             };
-            match sent {
+            // What only reads is not waited for once its race is over.
+            let sent = match &race {
+                None => send(),
+                Some(halt) => unless_lost(halt, send)?,
+            };
+            match *sent {
                 Ok(r) => {
                     if let Some(why) = crate::net::redirected(&url, &r) {
                         return Err(why);
@@ -447,7 +474,7 @@ impl LiveHost {
                 // Busy or briefly down: asked again, under the same key.
                 Err(ureq::Error::Status(code, r))
                     if matches!(code, 429 | 500 | 502 | 503 | 529)
-                        && tries < 6
+                        && tries < most
                         && !(self.hold_waits
                             && r.header("retry-after")
                                 .and_then(|v| v.parse::<u64>().ok())
@@ -455,6 +482,9 @@ impl LiveHost {
                 {
                     let wait = r.header("retry-after").and_then(|v| v.parse::<u64>().ok());
                     self.nap(wait.unwrap_or(tries * 2).min(OWN_WAIT_SECS));
+                    if race.as_ref().is_some_and(crate::host::Halt::lost) {
+                        return Err(LOST.into());
+                    }
                 }
                 // The token ran out before its time, or was taken back: it
                 // was not let in, so nothing was done, and it asks again
@@ -505,7 +535,7 @@ impl LiveHost {
                         "HTTP {code} from {method} {shown}: {short}{after}"
                     )));
                 }
-                Err(e) if tries < 3 && !nobody_home(&url, &e) => self.nap(tries * 2),
+                Err(e) if tries < most.min(3) && !nobody_home(&url, &e) => self.nap(tries * 2),
                 Err(e) => {
                     return Err(crate::redact::text(&unreachable(&url, &e).replacen(
                         url.as_str(),
@@ -4368,19 +4398,20 @@ fn custom_file(m: &crate::host::Attachment) -> Value {
     }
 }
 
-/// Said of a model whose answer nobody waits for any more.
+/// Said of a model or a tool whose answer nobody waits for any more.
 const LOST: &str = "another way of its `race` came in first: its answer was not waited for";
 
 thread_local! {
-    /// The race the turn this thread asks a model for is part of.
+    /// The race the turn or the call this thread makes is part of.
     static RACE: std::cell::RefCell<Option<crate::host::Halt>> = const { std::cell::RefCell::new(None) };
 }
 
-/// While it stands, a request to a model may be left behind.
-struct Racing;
+/// While it stands, a request to a model, or one that only reads, may be
+/// left behind.
+pub(crate) struct Racing;
 
 impl Racing {
-    fn with(halt: &crate::host::Halt) -> Racing {
+    pub(crate) fn with(halt: &crate::host::Halt) -> Racing {
         let race = halt.races().then(|| halt.clone());
         RACE.with(|r| *r.borrow_mut() = race);
         Racing

@@ -281,7 +281,7 @@ module.exports = grammar({
     field_name: $ => choice(
       $.identifier,
       $.type_identifier,
-      alias(choice(...SOFT_KEYWORDS, 'let', 'for', 'in', 'if', 'else'), $.identifier),
+      alias(choice(...SOFT_KEYWORDS, 'let', 'for', 'in', 'if', 'else', 'public', 'private'), $.identifier),
     ),
 
     assignment: $ => prec.dynamic(1, seq(

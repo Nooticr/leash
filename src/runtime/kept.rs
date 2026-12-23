@@ -667,53 +667,84 @@ impl<'a, 'h> Runtime<'a, 'h> {
     }
 
     /// Writes what a task proposed, each held to the version the task read,
-    /// and each on the journal. One already on it is not written again.
+    /// and each on the journal: all of it, or, where another run wrote one
+    /// of them meanwhile, none. What is on the journal already is not
+    /// written again.
     pub(super) fn kept_apply(&mut self, a: &str, p: &str, proposals: &[Value]) -> R<()> {
-        for (i, prop) in proposals.iter().enumerate() {
-            let (memory, key) = (
-                prop["memory"].as_str().unwrap_or("").to_string(),
-                prop["key"].as_str().unwrap_or("").to_string(),
-            );
-            let slot = format!("{memory}\u{0}{key}");
-            if let Some(ev) = self.journal.recorded(a, "memory.written", i as u32) {
-                self.kept_seen.lock().unwrap().insert(
-                    slot,
-                    (
-                        ev["data"]["version"].as_u64().unwrap_or(0),
-                        ev["data"]["value"].clone(),
-                    ),
-                );
-                continue;
-            }
+        let of = |prop: &Value, name: &str| prop[name].as_str().unwrap_or("").to_string();
+        let mut wrote: Vec<Option<Value>> = (0..proposals.len())
+            .map(|i| self.journal.recorded(a, "memory.written", i as u32))
+            .collect();
+        if wrote.iter().any(Option::is_none) {
             self.stop_here()?;
-            let board = self.board.clone().ok_or_else(|| {
-                Stop::Failed(format!(
-                    "`remembers: {memory}({key})`: this run has nowhere to keep it"
-                ))
-            })?;
-            let op = crate::keep::Op::Memory(Mop::Put {
-                memory: memory.clone(),
-                key: key.clone(),
+            // (An engine before this one wrote them one by one: a run it
+            // left between two of them goes on so.)
+            let one_by_one = wrote.iter().flatten().any(|e| e["data"]["of"].is_null());
+            let put = |prop: &Value| Mop::Put {
+                memory: of(prop, "memory"),
+                key: of(prop, "key"),
                 value: prop["value"].clone(),
                 expect: prop["expect"].as_u64().unwrap_or(0),
                 run: self.run_id.clone(),
-            });
-            let id = format!("{}:{a}#remember{i}", self.run_id);
-            let res = crate::board::kept(&*board, &id, &op, self.clock())
-                .map_err(|m| Stop::Failed(format!("`remembers: {memory}({key})`: {m}")))?;
-            let version = res["version"].as_u64().unwrap_or(0);
-            self.emit(
-                a,
-                p,
-                "memory.written",
-                i as u32,
-                json!({"memory": memory, "key": key, "kind": prop["kind"], "value": prop["value"],
-                    "version": version}),
+            };
+            let named = |props: &[Value]| {
+                let all: Vec<String> = props
+                    .iter()
+                    .map(|p| format!("{}({})", of(p, "memory"), of(p, "key")))
+                    .collect();
+                all.join(", ")
+            };
+            let fail = |props: &[Value], m: String| {
+                Stop::Failed(format!("`remembers: {}`: {m}", named(props)))
+            };
+            let board = self
+                .board
+                .clone()
+                .ok_or_else(|| fail(proposals, "this run has nowhere to keep it".into()))?;
+            let versions: Vec<u64> = if one_by_one || proposals.len() == 1 {
+                let mut versions = vec![];
+                for (i, prop) in proposals.iter().enumerate() {
+                    if let Some(e) = &wrote[i] {
+                        versions.push(e["data"]["version"].as_u64().unwrap_or(0));
+                        continue;
+                    }
+                    let id = format!("{}:{a}#remember{i}", self.run_id);
+                    let op = crate::keep::Op::Memory(put(prop));
+                    let res = crate::board::kept(&*board, &id, &op, self.clock())
+                        .map_err(|m| fail(std::slice::from_ref(prop), m))?;
+                    versions.push(res["version"].as_u64().unwrap_or(0));
+                }
+                versions
+            } else {
+                let id = format!("{}:{a}#remembers", self.run_id);
+                let op = crate::keep::Op::Memory(Mop::PutAll(proposals.iter().map(put).collect()));
+                let res = crate::board::kept(&*board, &id, &op, self.clock())
+                    .map_err(|m| fail(proposals, m))?;
+                let all = res.as_array().into_iter().flatten();
+                all.map(|r| r["version"].as_u64().unwrap_or(0)).collect()
+            };
+            for (i, prop) in proposals.iter().enumerate() {
+                if wrote[i].is_some() {
+                    continue;
+                }
+                let mut d = json!({"memory": prop["memory"], "key": prop["key"], "kind": prop["kind"],
+                    "value": prop["value"], "version": versions.get(i)});
+                if proposals.len() > 1 && !one_by_one {
+                    d["of"] = json!(proposals.len());
+                }
+                wrote[i] = Some(json!({"data": d}));
+                self.emit(a, p, "memory.written", i as u32, d);
+            }
+        }
+        let mut seen = self.kept_seen.lock().unwrap();
+        for (prop, e) in proposals.iter().zip(wrote.iter().flatten()) {
+            seen.insert(
+                format!("{}\u{0}{}", of(prop, "memory"), of(prop, "key")),
+                (
+                    e["data"]["version"].as_u64().unwrap_or(0),
+                    e["data"]["value"].clone(),
+                ),
             );
-            self.kept_seen
-                .lock()
-                .unwrap()
-                .insert(slot, (version, prop["value"].clone()));
         }
         Ok(())
     }

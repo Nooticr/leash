@@ -5578,6 +5578,11 @@ fn cmd_cancel(program: &str, path: &str, flags: &HashMap<String, String>) -> Res
             Ok(s) if s["cancelling"] == true => println!(
                 "told to stop: {p} (it is being played elsewhere, and stops before its next step)"
             ),
+            Ok(s) if s["state"] == "done" || s["state"] == "failed" => {
+                let state = s["state"].as_str().unwrap_or("");
+                eprintln!("{p}: {state}: it ended before it was told to stop, and nothing was stopped or undone");
+                code = 1;
+            }
             Ok(s) => println!("{p}: {}", s["state"].as_str().unwrap_or("")),
             // A run it spawned that has ended is no reason to complain.
             Err(m) if i > 0 && m.contains("already ended") => println!("{p}: {m}"),

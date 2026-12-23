@@ -1,0 +1,117 @@
+// Temporal, "Sliding Window": https://docs.temporal.io/design-patterns/sliding-window
+// A long list of records, each processed by a run of its own that outlives this
+// one, at most `window` at a time; as soon as one is done the next one begins.
+use roles { owner }
+
+type Done { batch: Text, record: Text, error: Text? }
+
+type Window { next: Int, active: Int, done: Int, failed: List<Text> }
+
+type Report { processed: Int, failed: List<Text>, most_at_once: Int }
+
+signal record_done: Done
+
+api records {
+  url: "https://records.example/api"
+  key: RECORDS_TOKEN
+  timeout: 30s
+  tool process(record: Text) -> Text once post "/records/{record}" "Process one record."
+}
+
+policy { limit rounds unlimited }
+
+workflow process_record(record: Text, batch: Text) -> Text {
+  ok = for r in [record] isolated as why {
+    call process(record: r) -> said: Text
+    yield said
+  }
+  emit record_done(Done { batch: batch, record: record, error: why.map((n, w) => w).first })
+  return ok.first ?? "failed"
+}
+
+// `batch` is how a child names its parent: a run has no name its children can read.
+workflow sliding_window(records: List<Text>, window: Int = 3, batch: Text) -> Report {
+  ensure window > 0 else "a window holds at least one"
+  last = repeat until now_.done == records.len {
+    let was = previous(now_) ?? Window { next: 1, active: 0, done: 0, failed: [] }
+    let begin = records.skip(was.next - 1).take(window - was.active)
+    for record in begin { spawn process_record(record, batch) -> child }
+    let active = was.active + begin.len
+    after = if active == 0 { yield was } else {
+      wait for signal record_done where d.batch == batch timeout 90d -> d
+      if d == none { fail "no record was done in 90 days" }
+      yield
+      Window {
+        next:   was.next + begin.len,
+        active: active - 1,
+        done:   was.done + 1,
+        failed: if d.error == none { was.failed } else { was.failed + [d.record] },
+      }
+    }
+    let now_ = after
+    yield now_
+  }
+  return Report { processed: last.done, failed: last.failed, most_at_once: window }
+}
+
+// The same bound, when the children need not outlive this run: one line,
+// but the bound has to be a number written in the program.
+workflow within_the_run(records: List<Text>) -> Report {
+  said = for record in records parallel 3 isolated as lost {
+    call process(record: record) -> r: Text
+    yield r
+  }
+  return Report { processed: records.len, failed: lost.map((n, w) => records.at(n)), most_at_once: 3 }
+}
+
+fn ok(r: Text) -> Done = Done { batch: "b", record: r, error: none }
+
+test "nothing to do" {
+  run sliding_window(records: [], batch: "b") as owner
+  expect result.processed == 0
+}
+
+test "five records, three at a time, done in any order" {
+  run sliding_window(records: ["r1", "r2", "r3", "r4", "r5"], batch: "b") as owner
+  signal record_done(ok("r2"))
+  signal record_done(Done { batch: "another", record: "r9", error: none })
+  signal record_done(ok("r1"))
+  signal record_done(ok("r3"))
+  signal record_done(ok("r5"))
+  signal record_done(ok("r4"))
+  expect begun process_record
+  expect result.processed == 5
+}
+
+test "a record that fails is counted, and gives its place back" {
+  run sliding_window(records: ["r1", "r2"], window: 1, batch: "b") as owner
+  signal record_done(Done { batch: "b", record: "r1", error: "422" })
+  signal record_done(ok("r2"))
+  expect result.processed == 2
+  expect result.failed == ["r1"]
+}
+
+test "a child that says nothing holds the window" {
+  run sliding_window(records: ["r1", "r2"], window: 1, batch: "b") as owner
+  signal record_done(ok("r1"))
+  expect waiting
+}
+
+test "a child whose record is refused says so" {
+  run process_record(record: "r1", batch: "b") as owner
+  tool process fails "422 not a record"
+  expect emitted record_done
+  expect result == "failed"
+}
+
+test "a window of zero is refused" {
+  run sliding_window(records: ["r1"], window: 0, batch: "b") as owner
+  expect failed
+}
+
+test "the same bound inside one run" {
+  run within_the_run(records: ["r1", "r2", "r3", "r4", "r5"]) as owner
+  tool process when record == "r4" fails "422 not a record"
+  tool process returns "ok"
+  expect result.failed == ["r4"]
+}

@@ -530,6 +530,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         calls: &[crate::host::ToolCall],
         after: usize,
         asked: &HashMap<String, u32>,
+        attempt: u32,
     ) {
         let file: &'a File = self.file;
         let who = Some(agent.name.as_str());
@@ -547,7 +548,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 && t.tools
                     .iter()
                     .any(|x| file.full_tool(x).as_ref() == Some(&full))
-                && !c.once
+                // One done already is not asked about: it is not made again.
+                && file.once_of(&full).flatten().is_none()
+                && !(c.once
+                    && self
+                        .done_before(a, &full, &same, attempt)
+                        .is_some())
                 && !asked.contains_key(&same)
                 && !calls[..i]
                     .iter()

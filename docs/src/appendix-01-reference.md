@@ -2351,6 +2351,7 @@ api <name> {
   [x402 { wallet: <VARIABLE> network: "<network>" asset: "<token>" currency: <CODE> }]
   [header: "<header name>"]
   [timeout: <duration>]
+  [tries: <N>]
   tool <name>(<input>: <type>, ...) -> <type> [once [by <input>]] <get|post|put|patch|delete> "<path with {input}>" "<description>"
   tool <name> {
     <get|post|put|patch|delete> "<path>"
@@ -2371,7 +2372,12 @@ service that asks for money by the call, no more than the tool's `pay: Money`
 (see [Agents that buy](ch08-04-buying.md)). A
 JSON answer is read as the value it is. A `post`, `put`, `patch` or
 `delete` acts, unless marked `reads`. A tool whose type is optional
-(`-> Company?`) reads a 404 as none.
+(`-> Company?`) reads a 404 as none. `tries` is how many times one call is sent at
+most while the service is busy or briefly down (6 if unset).
+
+An `api` with no `url` holds tools whose address comes with the call: `tool tell(to:
+Url, job: Text) -> Text once post "{to}" "..."`. It takes no key, goes to `https://`
+only, and never to this machine or its network but at a host an `egress allow` names.
 
 **Example.**
 
@@ -4254,8 +4260,8 @@ race [isolated as <lost> [with kind]] { <steps> } or { <steps> } [or { <steps> }
 ```
 
 **Meaning.** Ways side by side, of which the first to end counts. The others are
-stopped as a run is: a model's turn is let go of, a tool call already sent is
-waited for, a question is withdrawn, a lock let go of, `on cancel` played. The
+stopped as a run is: a model's turn and a call that only reads are let go of, a call
+that acts is waited for, a question is withdrawn, a lock let go of, `on cancel` played. The
 workflow goes on once they have ended.
 
 - With a name, every way yields a value of one type. Without one, what a way
@@ -5343,7 +5349,7 @@ main(order: Text = "A-17") {
 ```leash,fragment
 policy {
   rule <name> for <target> {
-    [always] <level> [for <tools>] when <condition> [, else <role> after <duration>] [, timeout <duration> [skip "<why>"]]
+    [always] <level> [for <tools>] when <condition> [, else <role> after <duration>] [, timeout <duration> [skip "<why>"]] [, refused skip ["<words>"]] [, queued [as asked]]
     [always] <level> for <tools> ...
     ...
     <level> otherwise ...
@@ -5369,7 +5375,7 @@ alone. A condition reads the call's arguments by name, as a `require` does.
 |---|---|
 | `auto` | the call is made |
 | `notify` | the call is made, and the workflow's `decide` roles are told |
-| `ask owner` | as `approve`: a person of that role says yes to this very call first; no model is called while the run waits; a no fails the task, not tried again |
+| `ask owner` | as `approve`: a person of that role says yes to this very call first; no model is called while the run waits; a no fails the task, not tried again, or, with `refused skip`, is told to the agent, which goes on |
 | `never` | the call is refused, as by a shut gate |
 
 The last arm is `otherwise`. A `may change` line says which role may loosen
@@ -6826,6 +6832,8 @@ never asked for.
 | `expect loaded <skill>` | the run loaded that skill (`load_skill`) |
 | `expect read <skill> "<path>"` | the run read that file of the skill (`read_skill_file`) |
 | `expect emitted <signal>` | the run said that signal, whoever listens (in a workspace, another member) |
+| `expect notified <role> ["<words>"]` | a `notify` went to that role, with these words in it |
+| `expect event \| begun \| emitted \| notified ... <N> times`, `expect !event ...` | so many of them, or none |
 | `expect snapshot ["<name>"] [of <expr>]` | the value (`result` when no `of`) is the one kept in `snapshots/<test>[-<name>].snap`; a new or changed one fails until `leash test --snapshots accept` keeps it ([Snapshots](ch14-01-tests.md#snapshots-expect-snapshot)) |
 
 **Example.**

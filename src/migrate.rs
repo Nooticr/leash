@@ -176,6 +176,7 @@ fn declarations(file: &File) -> u32 {
                     .as_ref()
                     .map(|t| format!(" timeout {t}"))
                     .unwrap_or_default()
+                    + &e.tries.map(|n| format!(" tries {n}")).unwrap_or_default()
                     + &e.oauth
                         .as_ref()
                         .map(|o| {

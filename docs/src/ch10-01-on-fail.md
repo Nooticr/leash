@@ -512,7 +512,10 @@ test "the shop was down once, the stock all day" {
 ```
 
 The stock is good to know and no more, so its policy ends with `skip`: after
-three tries the program goes on without it. The step then gives `none`, which is
+three attempts the program goes on without it. (An attempt may be several requests: the
+engine itself asks a busy service again, up to six times, before it calls that a
+failure. `tries: 1` in the `api` makes each attempt [one
+request](ch10-02-kinds.md#a-passing-outage-transient).) The step then gives `none`, which is
 why its type is `Int?`; written `Int`, it is refused. The parcel is the point of
 the program, so it is worth five more tries when the shop is down for a moment, and
 the owner hears of it when nothing helps.

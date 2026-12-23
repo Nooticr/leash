@@ -1,0 +1,107 @@
+// Cancel and resume a stream: https://pydantic.dev/docs/ai/examples/streaming/cancellation/
+//
+// A chat: the person types, the answer comes; Esc stops the turn under way,
+// not the chat, and the next prompt goes on from the same history. A blank
+// prompt is asked again; Ctrl-D at the prompt (here: no answer) leaves.
+
+use roles { person }
+
+agent storyteller {
+  provider: openai
+  model:    "gpt-5.2"
+  key:      OPENAI_API_KEY
+  system:   "You are a helpful assistant."
+}
+
+type Stop { chat: Text, turn: Int }
+signal esc: Stop       // Esc pressed while an answer is on its way
+
+type Who = "user" | "assistant"
+type Said { who: Who, text: Text }
+
+enum Turn {
+  Answered(text: Text)
+  Stopped
+}
+
+main(chat: Text = "c1") -> List<Said> {
+  agent: storyteller
+  access { run: [person]  decide: [person] }
+
+  turns = for n in range(1, 200) {
+    let history = previous(kept) ?? []
+    ask person -> typed: Text? { label: "You" }
+    let left = typed == none
+    let blank = (typed ?? "").is_blank
+    kept = if blank {
+      yield history
+    } else {
+      let prompt = typed ?? ""
+      turn = race {
+        task answer -> reply: Text {
+          goal: "The conversation so far: {history}\nThe person says: {prompt}"
+          ensure !reply.is_blank
+        }
+        yield Answered(reply)
+      } or {
+        wait for signal esc where pressed.chat == chat && pressed.turn == n timeout 1h -> pressed
+        yield Stopped
+      }
+      after = match turn {
+        Answered(text) => {
+          say text
+          yield history + [Said { who: "user", text: prompt }, Said { who: "assistant", text: text }]
+        }
+        Stopped => {
+          say "[cancelled]"
+          yield history + [Said { who: "user", text: prompt }, Said { who: "assistant", text: "(stopped by the person before it was finished)" }]
+        }
+      }
+      yield after
+    }
+    yield kept
+    if left { break }
+  }
+  return turns.last ?? []
+}
+
+test "two turns, the second reads the first" {
+  run main() as person
+  answer typed with provide "Tell me a story"
+  answer typed with provide "And then?"
+  answer typed with provide none
+  task answer when n == 1 returns "Once upon a time."
+  task answer when n == 2 && history.len == 2 returns "They lived happily."
+  expect done
+  expect result.len == 4
+}
+
+test "Esc stops the turn, not the chat, and the history goes on" {
+  run main() as person
+  answer typed with provide "Tell me a very long story"
+  answer typed with provide "Continue"
+  answer typed with provide none
+  task answer when n == 1 takes 30s returns "never seen"
+  task answer when n == 2 && history.len == 2 returns "Where was I..."
+  signal esc(Stop { chat: "c1", turn: 1 })
+  expect done
+  expect result.len == 4
+  expect result.at(1).text == "Tell me a very long story"
+  expect result.at(2).text.contains("stopped")
+}
+
+test "blank prompts are skipped" {
+  run main() as person
+  answer typed with provide "   "
+  answer typed with provide ""
+  answer typed with provide none
+  expect done
+  expect result.is_empty
+}
+
+test "the model does not answer: the chat fails" {
+  run main() as person
+  answer typed with provide "Hello"
+  task answer fails "529 overloaded"
+  expect failed
+}

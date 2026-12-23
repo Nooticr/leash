@@ -39,6 +39,7 @@ api <name> {
   [key: <VARIABLE>]
   [header: "<header name>"]
   [timeout: <duration>]
+  [tries: <N>]
   tool <name>(<input>: <type>, ...) -> <type> [once] [acts | reads] <get|post|put|patch|delete> "<path>" "<description>"
   ...
 }
@@ -54,6 +55,10 @@ api <name> {
   Bearer ...`, or in the header `header:` names (`header: "X-Api-Key"`).
 - `timeout:` is how long one call may take (60s if unset). A call with no
   answer in that time is tried again, then fails.
+- `tries:` is how many times the engine sends one call at most while the service is
+  busy or briefly down: six if unset. With `tries: 1` it is sent once, and its failure
+  is the program's to deal with ([When the engine tries
+  again](ch10-02-kinds.md#a-passing-outage-transient)).
 - Each `tool` line is one request: its name, its inputs and their types,
   `->` and the type of its answer, then the method, the path and the
   description an agent is told.
@@ -112,6 +117,63 @@ The server received `GET /orders/A-17` with `Authorization: Bearer
 test-token`, then `POST /orders/A-17/refund` with the body `{"cents":4500}`
 and an `Idempotency-Key`. The `email` the server sent is not in `found`: an
 `Order` has no such field.
+
+### An address that comes with the call
+
+Whoever asks for a job may say where to tell them that it is done. Such an address is
+not one place the program knows, so it stands in no `url:`. An `api` without one holds
+tools whose whole path is an input of type `Url`:
+
+*Listing 8-26: telling whoever asked (main.leash)*
+
+```leash
+use roles { owner, app }
+
+policy { egress allow ["*.partner.example"] }
+
+api callbacks {
+  tries: 3
+  tool tell(to: Url, job: Text, words: Int) -> Text  once post "{to}" "Tells whoever asked that a job is done."
+}
+
+workflow count(job: Text, text: Text, callback: Url) -> Int {
+  access { run: [app] decide: [owner] }
+  call tell(to: callback, job: job, words: text.words) -> heard: Text? {
+    on fail { retry 5 backoff 10s  notify owner "{job}: nobody answers at {callback}"  skip }
+  }
+  return text.words
+}
+
+test "whoever asked is told, where they said" {
+  run count(job: "j-1", text: "one two three", callback: "https://hooks.partner.example/done") as app
+  tool tell returns "ok"
+  expect called tell(to: "https://hooks.partner.example/done", words: 3)
+  expect !notified owner
+}
+
+test "nobody answers there" {
+  run count(job: "j-1", text: "one", callback: "https://hooks.partner.example/done") as app
+  tool tell fails "503 down"
+  expect result == 1
+  expect notified owner "nobody answers" 1 time
+}
+```
+
+```text
+ok    whoever asked is told, where they said  (7 events)
+ok    nobody answers there  (34 events)
+2 test(s), 0 failed
+```
+
+The request goes to `https://hooks.partner.example/done` with the body `{"job": "j-1",
+"words": 3}`. An address given by somebody else is a way to have your server call what
+they cannot reach themselves, so more is refused here than for a `url:` you wrote:
+
+- no `key:` may stand in such an `api`: whoever gave the address would be sent it;
+- only `https://`, and never this machine or its network, by what the name resolves to at
+  that moment. A host that the policy's `egress allow` names is let through;
+- with an `egress allow`, no host but those it names. [Protecting data](ch08-03-data.md)
+  says more of `egress`.
 
 ### The `call` step
 

@@ -1,0 +1,220 @@
+// Human in the loop, after Inngest's page: an email a person approves, a second reviewer when the
+// first is silent, an agent whose dangerous tools wait for a yes, and two gates one after the other.
+
+use roles { owner, app, editor, legal }
+
+agent writer  { provider: http  url: MODEL_URL }
+agent worker  { provider: http  url: MODEL_URL  max_turns: 20 }
+
+type DraftRequested { recipient: Text, context: Text, approval_id: Text, escalate_to: Text? }
+type Draft    { subject: Text, body: Text }
+type Response { approval_id: Text, approved: Bool, responded_by: Text?, reason: Text? }
+type Status   = "approved" | "rejected" | "timed_out"
+type Action   = "email_sent" | "email_not_sent"
+type Outcome  { status: Status, action: Action, reason: Text?, escalated: Bool }
+
+signal draft_requested:   DraftRequested
+signal approval_response: Response
+
+api slack {
+  url: SLACK_URL
+  tool post_message(channel: Text, text: Text, approval_id: Text?) -> Text  once post "/chat.postMessage" "Posts a message; with an approval_id it has Approve and Reject buttons."
+}
+api mailer {
+  url: MAIL_URL
+  tool send_email(to: Text, subject: Text, body: Text) -> Text  once post "/send" "Sends an email."
+}
+api records {
+  url: RECORDS_URL
+  tool search(query: Text) -> Text        reads get "/search" "Searches the records."
+  tool delete_record(id: Text) -> Text    once delete "/records/{id}" "Deletes a record."
+}
+
+policy {
+  approve tool_call records.delete_record by owner, timeout 4h skip "No response / timed out. Choose a different approach.", refused skip "Choose a different approach."
+}
+
+// 1. The email.
+workflow email_approval(e: DraftRequested) -> Outcome {
+  on signal draft_requested as app
+  access { run: [app, owner]  decide: [owner] }
+  agent: writer
+  on fail { retry 2  notify owner "The email to {e.recipient} is not drafted"  abort }
+
+  draft: Draft = task draft_email {
+    goal: "Draft a professional email to {e.recipient}. What it is about: {e.context}"
+    ensure draft.subject.words >= 1 && draft.subject.words <= 15
+    ensure draft.body.words >= 3
+  }
+  call post_message(channel: "#agent-approvals", text: "*Agent wants to send an email*\n*To:* {e.recipient}\n*Subject:* {draft.subject}\n\n{draft.body}", approval_id: e.approval_id) -> asked: Text
+
+  wait for signal approval_response where first.approval_id == e.approval_id timeout 24h -> first
+  // Nobody answered: another reviewer, if there is one.
+  second = if first == none && e.escalate_to != none {
+    call post_message(channel: e.escalate_to, text: "Approval needed: nobody answered in 24 hours.\n*To:* {e.recipient}\n*Subject:* {draft.subject}", approval_id: e.approval_id) -> escalated: Text
+    wait for signal approval_response where a.approval_id == e.approval_id timeout 4h -> a
+    yield a
+  } else { yield first }
+
+  let up = first == none && e.escalate_to != none
+  if second == none {
+    call post_message(channel: "#agent-approvals", text: "Email approval timed out. Draft discarded.\n*To:* {e.recipient}\n*Subject:* {draft.subject}", approval_id: none) -> told: Text
+    return Outcome { status: "timed_out", action: "email_not_sent", reason: none, escalated: up }
+  }
+  if !second.approved {
+    return Outcome { status: "rejected", action: "email_not_sent", reason: second.reason ?? "No reason provided", escalated: up }
+  }
+  call send_email(to: e.recipient, subject: draft.subject, body: draft.body) -> sent: Text
+  return Outcome { status: "approved", action: "email_sent", reason: none, escalated: up }
+}
+
+// 2. The tool loop: safe tools run freely, `delete_record` waits, a no is told to the agent.
+workflow agent_with_approval(order: Text) -> Text {
+  access { run: [app, owner]  decide: [owner] }
+  agent: worker
+  said: Text? = task work {
+    on fail { notify owner "Not done: {order}: {failure}"  skip }
+    goal:  "{order}"
+    tools: [search, delete_record]
+    ensure (said?.words ?? 0) >= 2 else "say what was done"
+  }
+  return said ?? "max_iterations_reached"
+}
+
+// 3. Two gates, one after the other.
+type Content { title: Text, preview: Text }
+type Review  { approved: Bool, note: Text? }
+type Published = "published" | "rejected_by_editorial" | "rejected_by_legal"
+
+api cms {
+  url: CMS_URL
+  tool publish_content(id: Text, title: Text) -> Text  once post "/contents/{id}/publish" "Publishes."
+}
+
+workflow multi_approval(content_id: Text) -> Published {
+  access { run: [app, owner]  decide: [owner, editor, legal] }
+  agent: writer
+  on fail { retry 2  notify owner "{content_id} is not written"  abort }
+  content: Content = task generate {
+    goal: "Write the content {content_id}: a title and a preview"
+    ensure content.title.words >= 1
+    ensure content.preview.words >= 3
+  }
+  editorial = race {
+    ask editor -> edited: Review { label: "Publish this?"  show: content }
+    yield edited.approved
+  } or {
+    wait 48h
+    yield false
+  }
+  if !editorial { return "rejected_by_editorial" }
+  lawful = race {
+    ask legal -> cleared: Review { label: "Legal review: editorial approved. May it be published?"  show: content }
+    yield cleared.approved
+  } or {
+    wait 72h
+    yield false
+  }
+  if !lawful { return "rejected_by_legal" }
+  call publish_content(id: content_id, title: content.title) -> done: Text
+  return "published"
+}
+
+fn request(to: Text?) -> DraftRequested = DraftRequested { recipient: "ana@example.org", context: "the late parcel", approval_id: "ap-1", escalate_to: to }
+fn says(id: Text, yes: Bool, why: Text?) -> Response = Response { approval_id: id, approved: yes, responded_by: "u7", reason: why }
+fn mail() -> Draft = Draft { subject: "Your parcel", body: "It is on its way." }
+
+test "approved: the email goes out" {
+  run email_approval(e: request(none)) as app
+  task draft_email returns mail()
+  tool post_message returns "ok"
+  tool send_email returns "ok"
+  signal approval_response(says("ap-2", false, none))
+  signal approval_response(says("ap-1", true, none))
+  expect result == Outcome { status: "approved", action: "email_sent", reason: none, escalated: false }
+  expect called post_message then send_email(to: "ana@example.org")
+}
+
+test "rejected: nothing is sent, and the reason is given" {
+  run email_approval(e: request(none)) as app
+  task draft_email returns mail()
+  tool post_message returns "ok"
+  signal approval_response(says("ap-1", false, none))
+  expect result.status == "rejected"
+  expect result.reason == "No reason provided"
+  expect !called send_email
+}
+
+test "nobody answers: it is said, and nothing is sent" {
+  run email_approval(e: request(none)) as app
+  task draft_email returns mail()
+  tool post_message returns "ok"
+  later 24h
+  expect result.status == "timed_out"
+  expect called post_message 2 times
+  expect !called send_email
+}
+
+test "a second reviewer, when the first is silent" {
+  run email_approval(e: request("@boss")) as app
+  task draft_email returns mail()
+  tool post_message returns "ok"
+  tool send_email returns "ok"
+  later 24h
+  signal approval_response(says("ap-1", true, none))
+  expect result == Outcome { status: "approved", action: "email_sent", reason: none, escalated: true }
+  expect called post_message(channel: "@boss")
+}
+
+test "nobody at all" {
+  run email_approval(e: request("@boss")) as app
+  task draft_email returns mail()
+  tool post_message returns "ok"
+  later 24h
+  later 4h
+  expect result.status == "timed_out" && result.escalated
+}
+
+test "a dangerous tool waits, a no is told, the agent does something else" {
+  run agent_with_approval(order: "Tidy up record 9") as app
+  task work calls search(query: "9") calls delete_record(id: "9") returns "Left record 9 where it is."
+  tool search returns "found"
+  answer work with reject "still needed"
+  expect done
+  expect called search
+  expect !called delete_record
+}
+
+test "four hours of silence is a no the agent hears" {
+  run agent_with_approval(order: "Tidy up record 9") as app
+  task work calls delete_record(id: "9") returns "Left record 9 where it is."
+  later 4h
+  expect done
+  expect !called delete_record
+}
+
+test "both gates passed" {
+  run multi_approval(content_id: "c1") as app
+  task generate returns Content { title: "Spring", preview: "It is here at last" }
+  answer edited with provide Review { approved: true, note: none }
+  answer cleared with provide Review { approved: true, note: none }
+  tool publish_content returns "ok"
+  expect result == "published"
+  expect called publish_content 1 times
+}
+
+test "editorial says no: legal is not asked" {
+  run multi_approval(content_id: "c1") as app
+  task generate returns Content { title: "Spring", preview: "It is here at last" }
+  answer edited with provide Review { approved: false, note: "dull" }
+  expect result == "rejected_by_editorial"
+}
+
+test "legal is silent for three days" {
+  run multi_approval(content_id: "c1") as app
+  task generate returns Content { title: "Spring", preview: "It is here at last" }
+  answer edited with provide Review { approved: true, note: none }
+  later 72h
+  expect result == "rejected_by_legal"
+  expect !called publish_content
+}

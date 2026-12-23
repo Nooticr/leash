@@ -235,12 +235,15 @@ struct Office {
 
 impl Office {
     fn new(name: &str) -> Office {
+        Office::of(name, PROGRAM)
+    }
+    fn of(name: &str, src: &str) -> Office {
         let dir = std::env::temp_dir().join(format!("leash-locks-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         Office {
             dir,
-            program: Program::parse(PROGRAM).unwrap_or_else(|e| panic!("{}", e.join("\n"))),
+            program: Program::parse(src).unwrap_or_else(|e| panic!("{}", e.join("\n"))),
             asked: Default::default(),
         }
     }
@@ -294,6 +297,12 @@ impl Office {
         all.iter()
             .map(|e| e["kind"].as_str().unwrap()[5..].to_string())
             .collect()
+    }
+    fn notes(&self, of: &str) -> Value {
+        let op = leash::keep::Op::Notes {
+            workflow: of.into(),
+        };
+        leash::board::kept(&FileBoard(self.dir.join("board.json")), "", &op, 0).unwrap()
     }
     fn held(&self) -> Value {
         leash::keep_admin::locks(&FileBoard(self.dir.join("board.json"))).unwrap()
@@ -1303,4 +1312,155 @@ fn a_branch_that_lets_go_as_another_looks_keeps_nobody_waiting() {
         .collect();
     let failed: Vec<String> = hands.into_iter().flat_map(|h| h.join().unwrap()).collect();
     assert!(failed.is_empty(), "{} of 1200: {}", failed.len(), failed[0]);
+}
+
+// ------------------------------------------------- notes, under a lock
+
+const KEEPERS: &str = r#"
+use roles { owner }
+
+lock  one(user: Text)
+notes bank {
+  n: Int = 0
+  users: List<Text> = []
+  cents: Map<Text, Int> = {}
+}
+
+api bank_desk {
+  url: "http://bank.invalid"
+  tool enter(place: Text) -> Text  once post "/enter"  "Goes in, works, and comes out."
+}
+
+// Read, then written from what was read: what a lock is for.
+workflow take(user: Text, cents: Int) -> Text {
+  how = hold one(user) {
+    said = if bank.users.contains(user) { yield "known" } else {
+      note bank.users += user
+      yield "new"
+    }
+    call enter(place: user) -> been: Text
+    note bank.cents = bank.cents.with(user, (bank.cents.get(user) ?? 0) + cents)
+    yield said
+  }
+  return how
+}
+
+workflow later(user: Text) -> Text {
+  let first = bank.cents.get(user) ?? 0
+  ask owner -> ok: Approval { label: "On?" }
+  hold one(user) { let then = bank.cents.get(user) ?? 0 }
+  return "{first}, then {then}"
+}
+
+workflow beside() -> List<Text> {
+  parallel { note bank.n = 5 } and { say "beside" }
+  let one = bank.n
+  note bank.n = bank.n + 1
+  let two = bank.n
+  let xs = for x in ["a", "b"] parallel 2 { note bank.users += x  yield x }
+  let three = bank.users.len
+  race { note bank.n = 9 } or { wait 1h }
+  let won = bank.n
+  let failed = for x in ["w"] parallel 2 isolated as lost {
+    hold one(x) {
+      note bank.cents = bank.cents.with(x, 1)
+      ensure x == "no"
+      yield x
+    }
+  }
+  return ["{one}", "{two}", "{three}", "{won}", "{bank.cents.get("w") ?? 0}"]
+}
+"#;
+
+/// A run reads its notes as it begins; under a lock it reads them again:
+/// whoever held it before may have written them. (All eight begin while the
+/// first of them is still inside.)
+#[test]
+fn under_a_lock_the_notes_are_those_of_that_moment() {
+    let o = Office::of("notes", KEEPERS);
+    let b = bank(60);
+    let runs: Vec<(&str, Value)> = (1..=8)
+        .map(|n| ("take", json!({"user": "ana", "cents": n})))
+        .collect();
+    let outs: Vec<Value> = o.at_once(&b, &runs).into_iter().map(done).collect();
+    assert_eq!(outs.iter().filter(|o| *o == "new").count(), 1, "{outs:?}");
+    let held = o.notes("bank");
+    assert_eq!(held["users"]["value"], json!(["ana"]));
+    assert_eq!(held["cents"]["value"], json!({"ana": 36}));
+    for n in 0..8 {
+        o.whole(&format!("take{n}"));
+    }
+}
+
+/// What it read is on the line of the lock: played again, it reads that,
+/// whatever others wrote since, and goes on from there.
+#[test]
+fn what_was_read_under_a_lock_is_on_record() {
+    let o = Office::of("notes-again", KEEPERS);
+    let b = bank(0);
+    let take = |run: &str, cents: i64| {
+        done(o.go(&b, run, "take", json!({"user": "ana", "cents": cents})));
+    };
+    take("before", 1);
+    // Begun, and waiting for a person before it takes the lock.
+    let given = json!({"user": "ana"});
+    assert!(matches!(
+        o.go(&b, "late", "later", given.clone()),
+        Outcome::Waiting
+    ));
+    take("meanwhile", 5);
+    let asked = o.events("late", "ask.waiting")[0]["data"]["id"].clone();
+    leash::answer(
+        &o.journal("late"),
+        asked.as_str().unwrap(),
+        "approve",
+        None,
+        "owner",
+    )
+    .unwrap();
+    assert_eq!(done(o.go(&b, "late", "later", given.clone())), "1, then 6");
+    let read = &o.events("late", "lock.taken")[0]["data"]["notes"];
+    assert_eq!(read["bank.cents"]["value"], json!({"ana": 6}));
+    assert!(read["bank.users"].is_null(), "{read}");
+    take("after", 50);
+    let whole = std::fs::read_to_string(o.journal("late")).unwrap();
+    let cut = |after: &str| {
+        let upto = whole.find(&format!("\"{after}\"")).unwrap();
+        let upto = upto + whole[upto..].find('\n').unwrap() + 1;
+        std::fs::write(o.journal("late"), &whole[..upto]).unwrap();
+        done(o.go(&b, "late", "later", given.clone()))
+    };
+    // Cut short after the block: what it read there, not what is there now.
+    assert_eq!(cut("lock.released"), "1, then 6");
+    // Cut short in it, and the lock let go of since: it is had again, and
+    // the notes are read again under it.
+    assert_eq!(cut("lock.taken"), "1, then 56");
+}
+
+/// What a branch wrote is what the steps after the branches read, and write
+/// from: none of it is lost.
+#[test]
+fn what_branches_wrote_is_read_after_them() {
+    let o = Office::of("notes-branches", KEEPERS);
+    let b = bank(0);
+    for _ in 0..2 {
+        // The second time from the journal.
+        let out = o.go(&b, "beside", "beside", json!({}));
+        assert_eq!(done(out), json!(["5", "6", "2", "9", "1"]));
+    }
+    let held = o.notes("bank");
+    assert_eq!(held["n"]["value"], 9);
+    assert_eq!(held["cents"]["value"], json!({"w": 1}));
+    o.whole("beside");
+    // And in a test, where branches are played one after the other, none
+    // sees what the one before it wrote.
+    let both = r#"
+workflow blind() -> List<Int> {
+  seen = for x in [1, 2, 3] parallel 3 { yield bank.n  note bank.n += 1 }
+  return seen + [bank.n]
+}
+test "alike" { run blind() as owner  expect result == [0, 0, 0, 3] }
+test "beside" { run beside() as owner  expect result.at(5) == "1" }
+"#;
+    tested(&format!("{KEEPERS}{both}"));
 }

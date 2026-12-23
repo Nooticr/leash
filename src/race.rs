@@ -33,6 +33,20 @@ impl Places {
         )
     }
 
+    /// These steps themselves, played at `{idx}` of `addr`, and all that is
+    /// under them: `{addr}.{num}{idx}`.
+    pub fn under(steps: &[Step], addr: &str, idx: &str) -> Places {
+        let mut all = Places::of([steps], addr, idx);
+        all.0.iter_mut().for_each(|p| {
+            p.pop();
+        });
+        all
+    }
+
+    pub fn has(&self, addr: &str) -> bool {
+        self.0.iter().any(|p| is_under(p, addr))
+    }
+
     /// The lane whose step this address is, or is under.
     pub fn lane(&self, addr: &str) -> Option<usize> {
         self.0.iter().find_map(|p| lane_after(p, addr))
@@ -41,6 +55,12 @@ impl Places {
     pub fn shown(&self) -> Value {
         json!(self.0)
     }
+}
+
+/// `1.4` and `1.4[2]`, `1.4.1`, `1.4#retry1`; not `1.40`.
+fn is_under(place: &str, addr: &str) -> bool {
+    let rest = addr.strip_prefix(place);
+    rest.is_some_and(|r| r.is_empty() || r.starts_with(['.', '[', '#']))
 }
 
 /// `1.4[` and `1.4[2].1[0]`: lane 2.

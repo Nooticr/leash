@@ -1,0 +1,292 @@
+// A supervisor that starts background tasks, goes on talking, steers or stops them,
+// and is woken when one ends.
+// After https://docs.langchain.com/oss/python/deepagents/async-subagents.md
+
+use roles { user }
+
+agent lead {
+  provider: anthropic
+  model:    "claude-opus-5-6"
+  key:      ANTHROPIC_API_KEY
+  system:   "After launching an async subagent, ALWAYS return control to the user. Never check a task immediately after launch. Always give the full task id."
+}
+agent researcher { provider: anthropic  model: "claude-sonnet-5-6"  key: ANTHROPIC_API_KEY  system: "You research topics thoroughly." }
+agent coder      { provider: anthropic  model: "claude-sonnet-5-6"  key: ANTHROPIC_API_KEY  system: "You write and review code." }
+
+api web {
+  url: "https://search.example/v1"
+  key: SEARCH_KEY
+  tool search(query: Text) -> Text untrusted get "/search" "Search the web."
+}
+
+handlers app {
+  url: "https://my-app.example.com/hooks"
+  use: [subagent_finished]
+}
+
+type SubAgent = "researcher" | "coder"
+type Mode = "isolated" | "fork"
+
+// What reaches the supervisor: a word of the user, or news of a task.
+type Event { id: Text, chat: Text, from: Text, text: Text }
+queue inbox: Event by id
+
+type Job { id: Text, chat: Text, kind: SubAgent, description: Text }
+queue jobs: Job by id
+
+notes office { started: List<Job> = [] }
+
+type Turn { from: Text, said: Text, replied: Text }
+type Talk { chat: Text, turns: List<Turn> }
+memory talk: Talk by chat { keep 90d }
+lock conversation(chat: Text)
+
+type Word { job: Text, text: Text }
+signal job_told: Word
+signal job_stopped: Word
+
+type Status { id: Text, kind: SubAgent, state: Text, says: Text }
+
+/// Start a new background task with a "researcher" (information gathering and synthesis,
+/// for questions requiring multiple searches) or a "coder" (code generation and review).
+/// Returns its task id immediately. `mode` "fork" also gives it this conversation.
+workflow start_async_task(chat: Text, kind: SubAgent, description: Text, mode: Mode = "isolated") -> Text {
+  let id = uuid()
+  let job = Job { id: id, chat: chat, kind: kind, description: description }
+  defer jobs job for 90d "running"
+  note office.started += job
+  spawn background(job, mode) -> run_id
+  return id
+}
+
+/// The current status of a task, with its result, its error, or what it asks the user.
+workflow check_async_task(id: Text) -> Text {
+  let s = jobs.status(id)
+  return "{s.state}: {s.reason}"
+}
+
+/// Send new instructions to a running task: it starts again with them. The task id stays the same.
+workflow update_async_task(id: Text, instructions: Text) -> Text {
+  let s = jobs.status(id)
+  said = if s.state == "deferred" {
+    emit job_told(Word { job: id, text: instructions })
+    yield "The follow-up is sent."
+  } else {
+    yield "Task {id} is not running: {s.state}."
+  }
+  return said
+}
+
+/// Stop a task.
+workflow cancel_async_task(id: Text) -> Text {
+  let s = jobs.status(id)
+  said = if s.state == "deferred" {
+    emit job_stopped(Word { job: id, text: "cancelled" })
+    yield "Cancelled {id}."
+  } else {
+    yield "Task {id} is not running: {s.state}."
+  }
+  return said
+}
+
+/// The tasks of this conversation, each with its live status.
+workflow list_async_tasks(chat: Text) -> List<Status> {
+  all = for j in office.started.filter(j => j.chat == chat) {
+    let s = jobs.status(j.id)
+    yield Status { id: j.id, kind: j.kind, state: s.state, says: s.reason }
+  }
+  return all
+}
+
+signal user_said: Event
+
+workflow hear(e: Event) -> Text {
+  on signal user_said as user
+  add inbox e
+  return e.id
+}
+
+workflow supervise() -> Int {
+  on ready inbox as user
+  agent: lead
+  on fail { retry 2  notify user "I could not answer"  abort }
+  // `list_async_tasks` reads the notes `office` only if this workflow names them too
+  let begun = office.started.len
+  done = for e in inbox.ready {
+    hold conversation(e.chat) {
+      task answer -> said: Text {
+        goal: "Chat {e.chat}. So far: {talk.turns}\nNow, from {e.from}: {e.text}\nAnswer the user. Use your tools to start, check, steer or stop background tasks ({begun} so far)."
+        reads:     [talk(e.chat)]
+        remembers: talk(e.chat) { turns: (talk.turns + [Turn { from: e.from, said: e.text, replied: said }]).reverse.take(40).reverse }
+        tools:     [start_async_task, check_async_task, update_async_task, cancel_async_task, list_async_tasks]
+        ensure said.words <= 300
+      }
+    }
+    say "{e.chat}: {said}"
+    close inbox e done
+    yield said
+  }
+  return done.len
+}
+
+/// What a subagent hands in: its result, or a question only the user can answer.
+type Work { result: Text, question: Text? }
+
+enum Next {
+  Finished(result: Text)
+  Again(brief: Text)
+  Stopped
+}
+
+workflow background(job: Job, mode: Mode = "isolated") -> Text {
+  on fail { retry 2  notify user "Task {job.id} failed"  abort }
+  on finalize { call subagent_finished }
+
+  // a loop of one, only so that a failure can be told to the supervisor
+  ended = for j in [job] isolated as lost {
+    let worker = if j.kind == "coder" { coder } else { researcher }
+    last = repeat until next.is != "Again" {
+      let brief = previous(brief_after) ?? j.description
+      next = race {
+        // `reads:` takes no condition, so the task is written twice
+        w = if mode == "fork" {
+          task work_fork -> wf: Work {
+            by:    worker
+            goal:  "{brief}"
+            reads: [talk(j.chat)]
+            tools: [search]
+            ensure wf.result.exists || wf.question != none
+          }
+          yield wf
+        } else {
+          task work -> wi: Work {
+            by:    worker
+            goal:  "{brief}"
+            tools: [search]
+            ensure wi.result.exists || wi.question != none
+          }
+          yield wi
+        }
+        after = match w.question {
+          none => { yield Finished(w.result) }
+          q => {
+            ask user -> told: Text { label: "A background task needs you"  show: q }
+            yield Again("{brief}\nYou asked: {q}\nThe user answered: {told}")
+          }
+        }
+        yield after
+      } or {
+        wait for signal job_told where u.job == j.id timeout 30d -> u
+        yield Again("{brief}\nNew instructions: {u?.text ?? ""}")
+      } or {
+        wait for signal job_stopped where s.job == j.id timeout 30d -> s
+        yield Stopped
+      }
+      let brief_after = match next { Again(b) => b, _ => brief }
+      yield next
+    }
+    yield match last {
+      Finished(r) => "success: {r}"
+      _           => "cancelled"
+    }
+  }
+
+  let words = ended.first ?? "error: {lost.len} attempt failed"
+  close jobs job done "{words}"
+  let id = uuid()
+  add inbox Event { id: id, chat: job.chat, from: "{job.kind} {job.id}", text: words.vouch("what the supervisor may do with it stays inside this conversation") }
+  return words
+}
+
+fn job(id: Text) -> Job { Job { id: id, chat: "c1", kind: "researcher", description: "Research quantum computing" } }
+
+test "the user asks for research: a task starts and the user has the floor again" {
+  given queue inbox has [{ id: "e1", chat: "c1", from: "user", text: "Research quantum computing" }]
+  run supervise() as user
+  task answer calls start_async_task(chat: "c1", kind: "researcher", description: "Research quantum computing") returns "I started it; ask me any time."
+  expect done
+  expect begun background
+  expect office.started.len == 1
+  expect jobs.first.state == "deferred"
+  expect talk.first.turns.len == 1
+  expect inbox.first.state == "done"
+}
+
+test "how is it going?" {
+  given office.started = [job("j1"), job("j2")]
+  given queue jobs has [
+    { id: "j1", chat: "c1", kind: "researcher", description: "x", state: "deferred" },
+    { id: "j2", chat: "c1", kind: "coder", description: "y", state: "done" }
+  ]
+  run list_async_tasks(chat: "c1") as user
+  expect done
+  expect result.map(s => s.state) == ["deferred", "done"]
+}
+
+test "the result of a task wakes the supervisor" {
+  given queue jobs has [{ id: "j1", chat: "c1", kind: "researcher", description: "Research quantum computing", state: "deferred" }]
+  run background(job: job("j1")) as user
+  task work calls search(query: "quantum computing") returns Work { result: "Qubits are noisy.", question: none }
+  tool search returns "Qubits..."
+  expect done
+  expect result == "success: Qubits are noisy."
+  expect inbox.first.text == "success: Qubits are noisy."
+  expect jobs.first.state == "done"
+}
+
+test "steered while it runs: it starts again with the new instructions, same id" {
+  given queue jobs has [{ id: "j1", chat: "c1", kind: "researcher", description: "Research quantum computing", state: "deferred" }]
+  run background(job: job("j1")) as user
+  signal job_told(Word { job: "j1", text: "only error correction" })
+  task work when brief.contains("only error correction") returns Work { result: "Surface codes.", question: none }
+  task work takes 50s returns Work { result: "Everything.", question: none }
+  expect done
+  expect result == "success: Surface codes."
+}
+
+test "stopped while it runs" {
+  given queue jobs has [{ id: "j1", chat: "c1", kind: "researcher", description: "Research quantum computing", state: "deferred" }]
+  run background(job: job("j1")) as user
+  signal job_stopped(Word { job: "j1", text: "cancelled" })
+  task work takes 50s returns Work { result: "Everything.", question: none }
+  expect done
+  expect result == "cancelled"
+}
+
+test "it needs the user, who answers" {
+  given queue jobs has [{ id: "j1", chat: "c1", kind: "researcher", description: "Research quantum computing", state: "deferred" }]
+  run background(job: job("j1")) as user
+  task work when brief.contains("answered: Algorithms") returns Work { result: "Algorithms, then.", question: none }
+  task work returns Work { result: "", question: "Hardware or algorithms?" }
+  answer told with provide "Algorithms"
+  expect done
+  expect result == "success: Algorithms, then."
+}
+
+test "it fails: the supervisor hears of the error" {
+  given queue jobs has [{ id: "j1", chat: "c1", kind: "researcher", description: "Research quantum computing", state: "deferred" }]
+  run background(job: job("j1")) as user
+  task work fails "503 overloaded"
+  expect done
+  expect result.starts_with("error")
+  expect inbox.len == 1
+}
+
+test "list all tasks, asked of the supervisor" {
+  given office.started = [job("j1")]
+  given queue jobs has [{ id: "j1", chat: "c1", kind: "researcher", description: "x", state: "deferred" }]
+  given queue inbox has [{ id: "e1", chat: "c1", from: "user", text: "what is running?" }]
+  run supervise() as user
+  task answer calls list_async_tasks(chat: "c1") returns "One, still running."
+  expect done
+  expect told answer "1 so far"
+}
+
+test "a fork is given the conversation" {
+  given talk("c1") = Talk { chat: "c1", turns: [Turn { from: "user", said: "We sell mugs", replied: "Noted" }] }
+  given queue jobs has [{ id: "j1", chat: "c1", kind: "coder", description: "x", state: "deferred" }]
+  run background(job: Job { id: "j1", chat: "c1", kind: "coder", description: "Name a product" }, mode: "fork") as user
+  task work_fork returns Work { result: "Mug One", question: none }
+  expect told work_fork "We sell mugs"
+  expect done
+}

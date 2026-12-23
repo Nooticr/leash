@@ -68,9 +68,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }
                 }
                 (_, Some(e)) if e["data"]["ended"] == true => {
-                    return self.held_steps(h, addr, path, idx)
+                    self.read_under(&a, n);
+                    return self.held_steps(h, addr, path, idx);
                 }
                 (_, Some(e)) if e["data"]["failed"].is_string() => {
+                    self.read_under(&a, n);
+                    let its = crate::race::Places::under(&h.steps, addr, idx);
+                    self.notes_left(|at| its.has(at));
                     let why = e["data"]["failed"].as_str().unwrap_or("");
                     return Err(Stop::Failed(why.to_string()));
                 }
@@ -104,6 +108,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let had = self.have(h, &id, &on, &a, &p, n, at.as_ref());
         let out = match had {
             Ok(Had::Yes(n)) => {
+                self.read_under(&a, n);
+                self.refresh_figures();
                 let out = self.held_steps(h, addr, path, idx);
                 // Parked inside: the run goes on later, and holds them still.
                 if !matches!(out, Err(Stop::Waiting)) {
@@ -192,6 +198,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         let board = self.board.clone().expect("set when the run began");
         crate::board::kept(&*board, "", &crate::keep::Op::Lock(op), self.clock())
+    }
+
+    /// The notes as they stood when it had its locks: whoever held them
+    /// before may have written some.
+    fn read_under(&mut self, a: &str, n: u32) {
+        if let Some(taken) = self.journal.recorded(a, "lock.taken", n) {
+            self.notes_seen(&taken["data"]["notes"]);
+        }
     }
 
     /// Without an `else`, what the steps make is read after the block.
@@ -296,13 +310,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             if got["held"] == true {
                 if !taken {
-                    self.emit(
-                        a,
-                        p,
-                        "lock.taken",
-                        n,
-                        said(json!({"locks": slots(on), "round": n, "def": h.def})),
-                    );
+                    let mut d = json!({"locks": slots(on), "round": n, "def": h.def});
+                    let anew = self.notes_anew().map_err(fail)?;
+                    if !anew.is_empty() {
+                        d["notes"] = Value::Object(anew);
+                    }
+                    self.emit(a, p, "lock.taken", n, said(d));
                 }
                 return Ok(Had::Yes(n));
             }

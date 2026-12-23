@@ -1,0 +1,115 @@
+// The saga of https://docs.temporal.io/design-patterns/saga-pattern: a customer account opened in
+// four steps. Each step but the first has a compensation, registered BEFORE the step is played.
+
+use roles { owner, clerk }
+
+type Request {
+  account_id: Text
+  client_id:  Text
+  address:    Text
+  iban:       Text
+}
+
+api bank {
+  url:     BANK_URL
+  timeout: 10s
+  tool create_account(account: Text) -> Text                once post   "/accounts/{account}"          "Open an empty account."
+  tool add_address(account: Text, address: Text) -> Text    once post   "/accounts/{account}/address"  "Add the postal address."
+  tool add_client(account: Text, client: Text) -> Text      once post   "/accounts/{account}/client"   "Attach the client."
+  tool add_bank(account: Text, iban: Text) -> Text          once post   "/accounts/{account}/bank"     "Attach the bank account."
+  tool clear_addresses(account: Text) -> Text               once delete "/accounts/{account}/address"  "Remove every postal address, if there is one."
+  tool remove_client(account: Text) -> Text                 once delete "/accounts/{account}/client"   "Detach the client, if there is one."
+  tool disconnect_banks(account: Text) -> Text              once delete "/accounts/{account}/bank"     "Detach every bank account, if there is one."
+}
+
+workflow open_account(req: Request) -> Text {
+  access { run: [owner, clerk]  decide: [owner] }
+
+  // Step 1 has no compensation: an empty account left behind is acceptable.
+  call create_account(account: req.account_id) -> made: Text
+
+  undo { call clear_addresses(account: req.account_id) -> cleared: Text }
+  call add_address(account: req.account_id, address: req.address) -> addressed: Text
+
+  undo { call remove_client(account: req.account_id) -> removed: Text }
+  call add_client(account: req.account_id, client: req.client_id) -> attached: Text
+
+  undo { call disconnect_banks(account: req.account_id) -> cut: Text }
+  call add_bank(account: req.account_id, iban: req.iban) -> connected: Text
+
+  return "Account {req.account_id} opened"
+}
+
+fn sample() -> Request = Request { account_id: "acc-1", client_id: "c-9", address: "1 Mill Lane", iban: "FR76" }
+
+test "all four steps, nothing undone" {
+  run open_account(req: sample()) as clerk
+  tool create_account returns "ok"
+  tool add_address returns "ok"
+  tool add_client returns "ok"
+  tool add_bank returns "ok"
+  expect done
+  expect result == "Account acc-1 opened"
+  expect called create_account then add_address then add_client then add_bank
+  expect !called clear_addresses
+  expect !called remove_client
+  expect !called disconnect_banks
+}
+
+test "step 1 fails: nothing to undo" {
+  run open_account(req: sample()) as clerk
+  tool create_account fails "400 bad request"
+  expect failed "400"
+  expect !called add_address
+  expect !called clear_addresses
+}
+
+test "step 2 fails: the address alone is undone" {
+  run open_account(req: sample()) as clerk
+  tool create_account returns "ok"
+  tool add_address fails "400 no such street"
+  tool clear_addresses returns "ok"
+  expect failed "no such street"
+  expect called clear_addresses 1 times
+  expect !called remove_client
+}
+
+test "step 3 fails: client then address" {
+  run open_account(req: sample()) as clerk
+  tool create_account returns "ok"
+  tool add_address returns "ok"
+  tool add_client fails "400 unknown client"
+  tool remove_client returns "ok"
+  tool clear_addresses returns "ok"
+  expect failed "unknown client"
+  expect called remove_client then clear_addresses
+  expect !called disconnect_banks
+}
+
+test "step 4 fails: all three, in reverse, and the run reports the first failure" {
+  run open_account(req: sample()) as clerk
+  tool create_account returns "ok"
+  tool add_address returns "ok"
+  tool add_client returns "ok"
+  tool add_bank fails "400 the bank refused"
+  tool disconnect_banks returns "ok"
+  tool remove_client returns "ok"
+  tool clear_addresses returns "ok"
+  expect failed "the bank refused"
+  expect called disconnect_banks then remove_client then clear_addresses
+}
+
+test "a compensation that fails does not stop the others" {
+  run open_account(req: sample()) as clerk
+  tool create_account returns "ok"
+  tool add_address returns "ok"
+  tool add_client returns "ok"
+  tool add_bank fails "400 the bank refused"
+  tool disconnect_banks returns "ok"
+  tool remove_client fails "400 cannot remove"
+  tool clear_addresses returns "ok"
+  expect failed "the bank refused"
+  expect called disconnect_banks then remove_client then clear_addresses
+  expect event undo.failed
+  expect event notify.sent
+}

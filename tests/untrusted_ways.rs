@@ -31,7 +31,11 @@ api web {
 "#;
 
 /// Values that may hold the marked text.
-const HOLDS: [&str; 93] = [
+const HOLDS: [&str; 97] = [
+    r#"(hits + [h]).at(1).markdown"#,
+    r#""{hits + [h]}""#,
+    r#"([] + hits).to_json"#,
+    r#"(hits + hits).map(x => x.markdown).join("")"#,
     r#"(match Has(two(h.url, h)) { Has(x) => x.b.markdown  Hasnt => "" })"#,
     r#"two(h.url, two(q, h)).b.b.markdown"#,
     r#""{two(h.url, two(q, h)).b}""#,
@@ -128,7 +132,10 @@ const HOLDS: [&str; 93] = [
 ];
 
 /// Values that cannot.
-const CANNOT: [&str; 39] = [
+const CANNOT: [&str; 42] = [
+    r#"(hits + [h]).at(1).url"#,
+    r#"([h] + hits + []).map(x => x.url).join("")"#,
+    r#"([] + hits).first?.url ?? """#,
     r#"(match Has(two(h.url, h)) { Has(x) => x.a  Hasnt => "" })"#,
     r#"two(h.url, two(q, h)).b.b.url"#,
     r#"safe(h).to_json"#,
@@ -269,4 +276,88 @@ fn what_cannot_hold_it_is_not() {
 fn a_step_gives_on_what_it_was_given() {
     held(&STEPS_HOLD, true, true);
     held(&STEPS_CANNOT, true, false);
+}
+
+/// A value kept for a later run may hold untrusted text where its type says
+/// so, and nowhere else.
+#[test]
+fn what_is_kept_says_itself_which_of_its_fields_are_untrusted() {
+    let of = |kept: &str, note: &str| {
+        format!(
+            r#"use roles {{ owner }}
+agent a {{ provider: http  url: "http://agent.invalid" }}
+type Note {{ day: Text, text: Text untrusted }}
+type Page {{ name: Text, notes: List<Note> }}
+type Kept {{ user: Text, facts: List<Note>, page: Page? }}
+memory known: Kept by user
+notes desk {{ last: List<Note> = [], page: Page? = none, words: Text = "" }}
+main(user: Text = "ana", said: Text untrusted = "hello") -> Text {{
+  agent: a
+  task consolidate -> out: Text {{
+    goal: "Say hello"
+    reads: [known(user)]
+    remembers: known(user) {{ {kept} }}
+    ensure out != ""
+  }}
+  note {note}
+  return "x"
+}}
+"#
+        )
+    };
+    let fine = [
+        "facts: known.facts",
+        "facts: known.facts + [Note { day: \"{today}\", text: said }]",
+        "facts: known.facts.filter(n => n.text != \"\")",
+        "facts: [], page: Page { name: user, notes: known.facts }",
+        "page: known.page",
+    ];
+    for kept in fine {
+        accepted(&of(
+            kept,
+            "desk.last = [Note { day: \"{today}\", text: said }]",
+        ));
+    }
+    for note in [
+        "desk.last += Note { day: \"{today}\", text: said }",
+        "desk.page = Page { name: user, notes: [Note { day: \"{today}\", text: said }] }",
+    ] {
+        accepted(&of(fine[0], note));
+    }
+    let not = [
+        "facts: known.facts + [Note { day: said, text: \"\" }]",
+        "facts: known.facts.map(n => Note { day: n.text, text: \"\" })",
+        "page: Page { name: said, notes: [] }",
+        "page: Page { name: known.facts.to_json, notes: [] }",
+        "page: Page { name: user, notes: [Note { day: said, text: said }] }",
+    ];
+    for kept in not {
+        let e = refusal(&of(kept, "desk.words = \"\""));
+        assert!(
+            e.contains("`remembers: known` writes untrusted text"),
+            "{kept}: {e}"
+        );
+    }
+    for note in [
+        "desk.last += Note { day: said, text: said }",
+        "desk.page = Page { name: \"{[Note { day: \"\", text: said }]}\", notes: [] }",
+        "desk.words = \"{desk.last}\"",
+        "desk.words = said",
+    ] {
+        let e = refusal(&of(fine[0], note));
+        assert!(e.contains("is written untrusted text"), "{note}: {e}");
+    }
+}
+
+fn accepted(src: &str) {
+    if let Err(e) = leash::Program::parse(src) {
+        panic!("{}\n{src}", e.join("\n"));
+    }
+}
+
+fn refusal(src: &str) -> String {
+    match leash::Program::parse(src) {
+        Ok(_) => panic!("accepted:\n{src}"),
+        Err(e) => e.join("\n"),
+    }
 }

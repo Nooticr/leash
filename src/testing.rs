@@ -101,13 +101,14 @@ fn as_a_service(said: String) -> String {
     }
 }
 
-/// What is wrong with the run a test looks for, if anything: none was begun
-/// of that workflow, or none with those inputs.
-fn never_begun(
+/// How many runs a test looks for were begun, of that workflow and with those
+/// inputs; and, where that is not the number it wants, what is wrong.
+fn runs_begun(
     file: &File,
     want: &CallSeen,
     all: &[(String, Value)],
     scope: &Value,
+    many: Option<usize>,
 ) -> Option<String> {
     let mut args = vec![];
     for (n, x) in &want.args {
@@ -121,10 +122,22 @@ fn never_begun(
         .filter(|(w, _)| *w == want.tool)
         .map(|(_, given)| given)
         .collect();
-    if of.iter().any(|given| {
+    let fits = |given: &&&Value| {
         args.iter()
             .all(|(n, v)| crate::expr::same(v, &given[*n], file))
-    }) {
+    };
+    let count = of.iter().filter(fits).count();
+    if let Some(n) = many {
+        return (count != n).then(|| {
+            let with: Vec<String> = args.iter().map(|(n, v)| format!("{n}: {v}")).collect();
+            let with = match with.is_empty() {
+                true => String::new(),
+                false => format!("({})", with.join(", ")),
+            };
+            not_so_many(&format!("`{}{with}` was", want.tool), "begun", count, n)
+        });
+    }
+    if count > 0 {
         return None;
     }
     if of.is_empty() {
@@ -237,6 +250,19 @@ fn calls_seen(file: &File, e: &Expectation, events: &[Value], scope: &Value) -> 
             None
         }
         _ => None,
+    }
+}
+
+/// "`paid` was never emitted", "`paid` was emitted 3 times, and not once":
+/// what was counted, and how often it was wanted.
+fn not_so_many(who: &str, did: &str, count: usize, want: usize) -> String {
+    let is = match count {
+        0 => format!("{who} never {did}"),
+        n => format!("{who} {did} {}", times(n)),
+    };
+    match want {
+        0 => is,
+        n => format!("{is}, and not {}", times(n)),
     }
 }
 
@@ -2204,6 +2230,20 @@ fn play<'f>(
         let TestStep::Expect(e, line) = s else {
             continue;
         };
+        let (e, many) = match e {
+            Expectation::Count(of, n) => (&**of, Some(*n)),
+            e => (e, None),
+        };
+        // Of what the journals hold: at least one, or so many.
+        let counted = |who: &str, did: &str, fits: &dyn Fn(&Value) -> bool| {
+            let all = journal.events.iter().chain(child_events.iter());
+            let count = all.filter(|ev| fits(ev)).count();
+            match many {
+                Some(n) if n != count => Some(not_so_many(who, did, count, n)),
+                None if count == 0 => Some(not_so_many(who, did, 0, 0)),
+                _ => None,
+            }
+        };
         let problem = match e {
             Expectation::Snapshot { of, src, .. } => {
                 let (file_name, _) = snapshot_files.next().unwrap_or_default();
@@ -2245,16 +2285,35 @@ fn play<'f>(
                             (w.to_string(), ev["data"]["args"].clone())
                         }),
                 );
-                never_begun(file, c, &all, &scope_now())
+                runs_begun(file, c, &all, &scope_now(), many)
             }
-            Expectation::Emitted(sig)
-                if journal.events.iter().chain(child_events.iter()).any(|ev| {
-                    ev["kind"] == "signal.emitted" && ev["data"]["signal"] == sig.as_str()
-                }) =>
-            {
-                None
+            Expectation::Emitted(sig) => counted(&format!("`{sig}` was"), "emitted", &|ev| {
+                ev["kind"] == "signal.emitted" && ev["data"]["signal"] == sig.as_str()
+            }),
+            Expectation::Notified(role, text) => {
+                let sent =
+                    |ev: &Value| ev["kind"] == "notify.sent" && ev["data"]["to"] == role.as_str();
+                let holds = |ev: &Value| {
+                    let said = ev["data"]["message"].as_str().unwrap_or("");
+                    text.as_ref().is_none_or(|t| said.contains(t.as_str()))
+                };
+                let did = match text {
+                    Some(t) => format!("notified \"{t}\""),
+                    None => "notified".into(),
+                };
+                counted(&format!("`{role}` was"), &did, &|ev| sent(ev) && holds(ev)).map(|m| {
+                    let all = journal.events.iter().chain(child_events.iter());
+                    let told: Vec<String> = all
+                        .filter(|ev| sent(ev))
+                        .map(|ev| crate::expr::short(&ev["data"]["message"], 200))
+                        .collect();
+                    match told.is_empty() || many == Some(0) {
+                        true => m,
+                        false => format!("{m} (told: {})", told.join(", ")),
+                    }
+                })
             }
-            Expectation::Emitted(sig) => Some(format!("`{sig}` was never emitted")),
+            Expectation::Count(..) => None,
             Expectation::FailedFor(why) if state == "failed" && reason.contains(why.as_str()) => {
                 None
             }
@@ -2384,19 +2443,19 @@ fn play<'f>(
                 }
             }
             Expectation::Event(kind, step) => {
-                let hit = journal.events.iter().chain(child_events.iter()).any(|ev| {
+                let place = match step {
+                    Some(s) => format!(" in `{s}`"),
+                    None => String::new(),
+                };
+                let m = counted(&format!("`{kind}`"), &format!("happened{place}"), &|ev| {
                     ev["kind"] == kind.as_str()
                         && step
                             .as_ref()
                             .is_none_or(|s| step_name(ev["path"].as_str().unwrap_or("")) == s)
                 });
-                if hit {
-                    None
-                } else {
-                    Some(match step {
-                        Some(s) => format!("no `{kind}` event in `{s}`"),
-                        None => format!("no `{kind}` event"),
-                    })
+                match many {
+                    None => m.map(|_| format!("no `{kind}` event{place}")),
+                    Some(_) => m,
                 }
             }
         };

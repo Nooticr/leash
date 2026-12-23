@@ -3023,6 +3023,15 @@ impl Step {
 
     /// The number of the step in its workflow: what its address ends on.
     /// Blocks and values have none.
+    /// Whether its steps are played in branches, side by side.
+    pub fn parts(&self) -> bool {
+        match self {
+            Step::Parallel(..) | Step::Race(_) => true,
+            Step::For(f) => f.parallel.is_some(),
+            _ => false,
+        }
+    }
+
     pub fn num(&self) -> Option<usize> {
         match self {
             Step::Task(t) => Some(t.num),
@@ -3759,6 +3768,9 @@ pub struct Endpoint {
     pub names: Vec<String>,
     /// How long one call may take, as written (`30s`). 60 seconds if unset.
     pub timeout: Option<String>,
+    /// For an `api`: how many times the engine sends one call at most, while
+    /// the service is busy or briefly down. Six if unset.
+    pub tries: Option<u64>,
     /// For an `api`: the header the key goes in, when it is not
     /// `Authorization: Bearer`.
     pub header: Option<String>,
@@ -3966,6 +3978,13 @@ impl ApiTool {
         self.method == "resource"
     }
 
+    /// `post "{to}"`: the input that is the whole address of its request,
+    /// when that comes with each call and not with the api.
+    pub fn addressed_by(&self) -> Option<&str> {
+        let name = self.path.strip_prefix('{')?.strip_suffix('}')?;
+        (!self.is_resource() && !name.contains(['{', '}', '+'])).then_some(name)
+    }
+
     /// The inputs its path takes, in order: each with whether it keeps its
     /// slashes (`{+path}`). None when a `{` is not closed.
     pub fn holes(&self) -> Option<Vec<(&str, bool)>> {
@@ -4055,6 +4074,13 @@ pub enum Expectation {
     /// `expect emitted order_placed`: the run said this signal (whoever
     /// listens, in this program or in another member of its workspace).
     Emitted(String),
+    /// `expect notified owner "not charged"`: a `notify` to this role holds
+    /// this text (any, without one).
+    Notified(String, Option<String>),
+    /// `expect event lock.waiting 2 times`, `expect !emitted order_paid`: so
+    /// many of an event, a signal, a run begun or a notice, and no other
+    /// number.
+    Count(Box<Expectation>, usize),
     /// `expect rule refunds auto`: the last call this rule of the policy
     /// weighed was let through at this level.
     Rule(String, String),
@@ -4092,6 +4118,7 @@ impl Expectation {
             Expectation::CalledTimes(one, _)
             | Expectation::NotCalled(one)
             | Expectation::Begun(one) => std::slice::from_ref(one),
+            Expectation::Count(of, _) => of.seen(),
             _ => &[],
         }
     }
@@ -4102,6 +4129,7 @@ impl Expectation {
             Expectation::CalledTimes(one, _)
             | Expectation::NotCalled(one)
             | Expectation::Begun(one) => std::slice::from_mut(one),
+            Expectation::Count(of, _) => of.seen_mut(),
             _ => &mut [],
         }
     }

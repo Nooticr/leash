@@ -1,0 +1,148 @@
+// Fault tolerance, after LangGraph's page: retries by kind, a fallback, one effect under one key,
+// a time limit for each item, and what is done once the retries are spent.
+
+use roles { owner, app }
+
+agent helper { provider: http  url: MODEL_URL  max_turns: 8 }
+
+api rows {
+  url: PROCESS_URL
+  timeout: 5s
+  tool fetch_data(process_id: Text) -> Text               reads get "/processes/{process_id}/data" "The data of a process."
+  tool mark_done(process_id: Text, status: Text) -> Text  once put "/processes/{process_id}/done"   "Marks the process as done."
+}
+api bank {
+  url: PAY_URL
+  timeout: 10s
+  tool charge(order: Text, cents: Int) -> Text         once by order post "/charges" "Charges an order."
+  tool refund(order: Text) -> Text                     once by order post "/refunds" "Gives back what an order was charged."
+}
+api quotes {
+  url: QUOTE_URL
+  timeout: 5s
+  tool primary(q: Text) -> Text    reads get "/primary"  "A quote."
+  tool fallback(q: Text) -> Text   reads get "/fallback" "A quote, from elsewhere."
+}
+api work {
+  url: PROCESS_URL
+  timeout: 60s
+  tool process_item(item: Text) -> Text                once post "/items" "Processes one item."
+}
+
+// The default handler: the application is told, with the reason and the inputs, whatever step failed.
+handlers app_hooks { url: PROCESS_URL  use: [mark_process_failed] }
+
+// The composite example: `fetch_data` has the default handler, `charge` one of its own.
+workflow process(process_id: Text, order: Text, cents: Int) -> Text {
+  access { run: [app, owner]  decide: [owner] }
+  on error { call mark_process_failed }
+
+  call fetch_data(process_id: process_id) -> data: Text { on fail transient { retry 3 backoff 1s } }
+  call charge(order: order, cents: cents) -> receipt: Text? {        // a handler of its own
+    on fail transient { retry 3 backoff 1s }
+    on fail { notify owner "Not charged: {failure}"  skip }
+  }
+  status = if receipt != none { yield "charged" } else {
+    call refund(order: order) -> back: Text          // the answer may have been lost: nothing is kept
+    yield "compensated after charge"
+  }
+  call mark_done(process_id: process_id, status: status) -> ended: Text
+  return status
+}
+
+// Another way, when the first keeps failing.
+workflow quote(q: Text) -> Text {
+  access { run: [app, owner]  decide: [owner] }
+  call primary(q: q) -> first: Text? { on fail { notify owner "The first source is down: {failure}"  skip } }
+  answer = if first != none { yield first } else {
+    call fallback(q: q) -> second: Text
+    yield second
+  }
+  return answer
+}
+
+// A time limit of its own for each item, and what became of each.
+type Item { id: Text, seconds: Int }
+workflow map_items(items: List<Item>) -> List<Text> {
+  access { run: [app, owner]  decide: [owner] }
+  let done = for i in items parallel 10 isolated as lost with kind {
+    got = race {
+      call process_item(item: i.id) -> r: Text
+      yield r
+    } or {
+      wait i.seconds * 1s
+      yield "timed out"
+    }
+    yield "{i.id}: {got}"
+  }
+  return done + lost.map(l => "{l.0}: failed ({l.2}): {l.1}")
+}
+
+// What the model can put right is told to the model (a tool's failure is its answer, with no line of
+// ours); what only a person can is asked of one; the rest fails the run.
+workflow look_up(order: Text) -> Text {
+  access { run: [app, owner]  decide: [owner] }
+  agent: helper
+  said: Text = task find {
+    goal:  "What is the state of order {order}?"
+    tools: [fetch_data]
+    ensure said.words >= 2 else "a sentence"
+    on fail { retry 2  ask owner "What should the customer hear?" { provide | abort } }
+  }
+  return said
+}
+
+test "all is well" {
+  run process(process_id: "p1", order: "o1", cents: 100) as app
+  tool fetch_data returns "d"
+  tool charge returns "r"
+  tool mark_done returns "ok"
+  expect result == "charged"
+}
+
+test "the data never comes: the process is marked, the charge is not made" {
+  run process(process_id: "p1", order: "o1", cents: 100) as app
+  tool fetch_data fails "503 down"
+  expect failed "503"
+  expect event handler.called
+  expect !called charge
+}
+
+test "the charge fails: given back, and on to the end" {
+  run process(process_id: "p1", order: "o1", cents: 100) as app
+  tool fetch_data returns "d"
+  tool charge fails "400 no"
+  tool refund returns "ok"
+  tool mark_done returns "ok"
+  expect result == "compensated after charge"
+  expect called charge then refund then mark_done(status: "compensated after charge")
+}
+
+test "a passing failure is tried again" {
+  run process(process_id: "p1", order: "o1", cents: 100) as app
+  tool fetch_data fails "503 down" then fails "503 down" then returns "d"
+  tool charge returns "r"
+  tool mark_done returns "ok"
+  expect result == "charged"
+}
+
+test "the fallback" {
+  run quote(q: "x") as app
+  tool primary fails "500 down"
+  tool fallback returns "42"
+  expect result == "42"
+}
+
+test "one item fails, the others are done" {
+  run map_items(items: [Item { id: "a", seconds: 5 }, Item { id: "b", seconds: 5 }]) as app
+  tool process_item fails "400 bad" then returns "ok"
+  expect result.len == 2
+  expect result.any(r => r.contains("failed"))
+}
+
+test "the model hears its tool's error; a person has the last word" {
+  run look_up(order: "o1") as app
+  task find calls fetch_data(process_id: "bad") calls fetch_data(process_id: "o1") returns "It is on its way."
+  tool fetch_data fails "404 no such process" then returns "sent"
+  expect result == "It is on its way."
+}

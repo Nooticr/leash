@@ -24,6 +24,7 @@ mod kept;
 mod learn;
 mod lent;
 mod nap;
+mod notes;
 mod once;
 pub mod queued;
 mod race;
@@ -1014,11 +1015,15 @@ pub struct Runtime<'a, 'h> {
     /// Where the locks of the workspace are held. None: on the board, where
     /// no other member plays (a test, a run in memory).
     pub meet: Option<crate::meet::Meet>,
+    /// Told once the run's first line is written.
+    pub(crate) begun: Option<Box<dyn Fn() + Send + Sync + 'a>>,
     board_at_start: serde_json::Map<String, Value>,
     /// The workflow this run began as, and the version of each of its notes
     /// that the run last read or wrote (shared by what runs side by side).
     kept_wf: String,
     note_versions: Arc<Mutex<HashMap<String, u64>>>,
+    /// Held while a note is written and its line put on the journal.
+    noting: Arc<Mutex<()>>,
     /// The steps that hold a lock, or wait for one, now.
     active: hold::Active,
     /// How long a step waits for a lock here before the run is parked on its
@@ -1220,9 +1225,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 && endless_spending(file),
             board: None,
             meet: None,
+            begun: None,
             board_at_start: Default::default(),
             kept_wf: String::new(),
             note_versions: Default::default(),
+            noting: Default::default(),
             active: Default::default(),
             stay_ms: 3_600_000,
             wanted: None,
@@ -1503,9 +1510,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             default_turns: self.default_turns,
             board: self.board.clone(),
             meet: self.meet.clone(),
+            begun: None,
             board_at_start: self.board_at_start.clone(),
             kept_wf: self.kept_wf.clone(),
             note_versions: self.note_versions.clone(),
+            noting: self.noting.clone(),
             active: self.active.clone(),
             stay_ms: self.stay_ms,
             wanted: self.wanted,
@@ -1934,6 +1943,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 data
             },
         );
+        if let Some(told) = self.begun.take() {
+            told();
+        }
         self.kept_wf = wf.name.clone();
         if let Some(kept) = self.journal.with(|j| {
             j.events
@@ -2597,17 +2609,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 conform(&v, &held, self.file)
                     .map_err(|m| fail(format!("it is not a {}: {m}", expr::type_name(&held))))?;
                 let start = self.eval(&decl.default).map_err(&fail)?;
+                // One write of the run at a time, until its line is on the
+                // journal: what branches write at the same moment is one
+                // after the other there as it is on the board, and neither
+                // takes the other for another run.
+                let turn = self.noting.clone();
+                let turn = turn.lock().unwrap_or_else(|e| e.into_inner());
                 let expect = if *anyway {
                     None
                 } else {
-                    Some(
-                        self.note_versions
-                            .lock()
-                            .unwrap()
-                            .get(&full)
-                            .copied()
-                            .unwrap_or(0),
-                    )
+                    let seen = self.note_versions.lock().unwrap();
+                    Some(seen.get(&full).copied().unwrap_or(0))
                 };
                 let op = Op::Write {
                     workflow: set.clone().unwrap_or_else(|| self.kept_wf.clone()),
@@ -2640,6 +2652,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     res["value"].clone(),
                     res["version"].as_u64().unwrap_or(0),
                 );
+                drop(turn);
             }
             KeepOp::Look { queue, key, bind } => {
                 let q = self.file.queue(queue).expect("checked at compile time");
@@ -3129,24 +3142,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// wrote): a note of its own by its name, a shared one in its set's
     /// record; and the version this run last saw.
     fn noted(&mut self, set: Option<&str>, name: &str, value: Value, version: u64) {
+        self.hold_note(set, name, value);
         let full = match set {
-            Some(s) => {
-                let rec = self
-                    .globals
-                    .entry(s.to_string())
-                    .or_insert_with(|| json!({}));
-                if !rec.is_object() {
-                    *rec = json!({});
-                }
-                rec[name] = value;
-                format!("{s}.{name}")
-            }
-            None => {
-                self.globals.insert(name.to_string(), value);
-                name.to_string()
-            }
+            Some(s) => format!("{s}.{name}"),
+            None => name.to_string(),
         };
-        self.note_versions.lock().unwrap().insert(full, version);
+        self.version_seen(&full, version);
     }
 
     fn reason_of(&mut self, e: Option<&Expr>) -> R<String> {
@@ -3947,6 +3948,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
             None => self.steps(&b.steps, addr, path, ""),
         };
         let result = played.and_then(|flow| {
+            // Told to stop during its last step: the run has not ended, and
+            // stops as it would have before any other.
+            if addr == "1" && self.halted().is_some() {
+                let over = self.journal.recorded(addr, "workflow.done", 0).is_some();
+                if !over {
+                    return Err(Stop::Cancelled);
+                }
+            }
             let v = match flow {
                 Flow::Return(v) => v,
                 Flow::Again(next) => {
@@ -4118,7 +4127,31 @@ impl<'a, 'h> Runtime<'a, 'h> {
         out
     }
 
+    /// What branches wrote in the notes is what the steps after them read,
+    /// however the branches ended.
     fn steps_played(&mut self, steps: &'a [Step], addr: &str, path: &str, idx: &str) -> R<Flow> {
+        let mut rest = steps;
+        if self.reads_notes() {
+            while let Some(i) = rest.iter().position(Step::parts) {
+                match self.steps_walked(&rest[..i], addr, path, idx)? {
+                    Flow::Next => {}
+                    flow => return Ok(flow),
+                }
+                let parted = &rest[i..=i];
+                let out = self.steps_walked(parted, addr, path, idx);
+                let places = crate::race::Places::under(parted, addr, idx);
+                self.notes_left(|a| places.has(a));
+                match out? {
+                    Flow::Next => {}
+                    flow => return Ok(flow),
+                }
+                rest = &rest[i + 1..];
+            }
+        }
+        self.steps_walked(rest, addr, path, idx)
+    }
+
+    fn steps_walked(&mut self, steps: &'a [Step], addr: &str, path: &str, idx: &str) -> R<Flow> {
         for s in steps {
             // What ran beside this branch may have posted since.
             self.refresh_figures();
@@ -4485,9 +4518,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         );
                     } else {
                         drop(forks);
+                        let kept = self.notes_kept();
                         for step in list {
                             // One after the other, yet as blind to each
                             // other as if they ran together.
+                            self.notes_again(&kept);
                             self.scopes.push(HashMap::new());
                             let r = self.steps(std::slice::from_ref(step), addr, path, idx);
                             let produced = self.scopes.pop().unwrap_or_default();
@@ -5066,7 +5101,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         let mut left = HashMap::new();
                         // `first N`: how many items have yielded something.
                         let mut came = 0;
+                        let kept = f.parallel.is_some().then(|| self.notes_kept());
                         for (i, item) in items.into_iter().enumerate() {
+                            // Side by side as far as the program can tell.
+                            self.notes_again(kept.as_deref().unwrap_or(&[]));
                             begun_at.push(i);
                             self.begin_item(&held, i);
                             let mut scope = carry(&left);
@@ -6084,7 +6122,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let yes = self.yes_to(a, full, args);
             self.host.agreed(yes);
         }
+        // What only reads is not waited for once another way of its race has
+        // won; what a call does is done, and its answer belongs on record.
+        let reads = self.file.contract(full).map(|c| !crate::taint::acts(c));
+        let race = (reads == Some(true)).then(|| crate::live::Racing::with(&self.halt));
         let answer = self.host.tool_keyed(full, args, key);
+        drop(race);
         let signed = [
             ("payment.signed", self.host.paid()),
             ("mandate.signed", self.host.signed_for()),
@@ -9196,7 +9239,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                     None => c.clone(),
                                 };
                                 let all: Vec<_> = reply.calls.iter().map(whole).collect();
-                                self.ask_ahead(t, agent, a, p, &all, i, &asked);
+                                self.ask_ahead(t, agent, a, p, &all, i, &asked, attempt);
                             }
                             return Err(Fault::Waiting);
                         }

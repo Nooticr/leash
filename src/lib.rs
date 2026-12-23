@@ -2687,6 +2687,12 @@ impl<'a> Engine<'a> {
         if let Some(d) = self.debug.take() {
             rt.debugger(d);
         }
+        // From its first line on, the journal says which version it is on, and
+        // nobody clears that version away: one cleared before is kept again.
+        if let Some(path) = self.journal.clone().filter(|_| self.keep_version) {
+            let program = self.program;
+            rt.begun = Some(Box::new(move || versions::hold(program, &path)));
+        }
         // Told to stop by whoever embeds the engine, or by a word left
         // beside the journal (`cancel`), from this process or another.
         let word = self.journal.clone();

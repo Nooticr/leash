@@ -1445,6 +1445,14 @@
               {
                 "type": "STRING",
                 "value": "else"
+              },
+              {
+                "type": "STRING",
+                "value": "public"
+              },
+              {
+                "type": "STRING",
+                "value": "private"
               }
             ]
           },

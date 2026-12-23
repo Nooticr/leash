@@ -1,0 +1,157 @@
+// Human in the loop: https://openai.github.io/openai-agents-python/human_in_the_loop/
+//
+// An agent whose tools ask a person first: always (cancel_order), or when the
+// arguments say so (send_email about a refund, the weather in Oakland). The
+// person answers call by call or once for all, and says why not; a "no" is
+// told to the agent, which goes on without that call. A second agent, called
+// as a tool, has the same rules for its own calls.
+
+use roles { customer, reviewer }
+
+agent support {
+  provider: openai
+  model:    "gpt-5.2"
+  key:      OPENAI_API_KEY
+  system:   "Handle tickets and ask for approval when needed."
+}
+
+agent weather from support {
+  system: "Answer weather questions with the provided tools."
+}
+
+api ops {
+  url: "https://ops.example/v1"
+  key: OPS_TOKEN
+  tool cancel_order(order_id: Int) -> Text once post "/orders/{order_id}/cancel" "Cancel an order."
+  tool send_email(subject: Text, body: Text) -> Text once post "/mail" "Send an email."
+  tool get_temperature(city: Text) -> Text get "/weather/{city}" "The temperature in a city."
+}
+
+policy {
+  approve tool_call workflow.ask_weather by reviewer
+  // Once for all: `answer … approve --always`, `reject --always`.
+  rule mails for ops.send_email {
+    ask reviewer when subject.lower.contains("refund")
+    auto otherwise
+    reviewer may change it up to auto
+  }
+  rule cities for ops.get_temperature {
+    ask reviewer when city.contains("Oakland")
+    auto otherwise
+    reviewer may change it up to auto
+  }
+}
+
+type Verdict = "yes" | "no"
+type Decision { verdict: Verdict, why: Text? }
+
+/// Cancels an order, once a reviewer has said yes. Answers what happened.
+workflow cancel_order_reviewed(order_id: Int) -> Text {
+  access { run: [customer]  decide: [reviewer] }
+  ask reviewer -> decision: Decision { label: "Cancel this order?"  show: order_id }
+  said = if decision.verdict == "yes" {
+    call cancel_order(order_id: order_id) -> receipt: Text
+    yield receipt
+  } else {
+    yield "Order {order_id} was not cancelled: {decision.why ?? "the reviewer said no"}. Do not try again."
+  }
+  return said
+}
+
+/// Sends an email. A reviewer may have to say yes first.
+// A policy's "no" fails the task whose agent made the call. Behind a workflow
+// it fails the workflow only, and the agent reads why and goes on.
+workflow mail(subject: Text, body: Text) -> Text {
+  call send_email(subject: subject, body: body) -> receipt: Text
+  return receipt
+}
+
+/// Answers the temperature in a city. A reviewer may have to say yes first.
+workflow temperature(city: Text) -> Text {
+  call get_temperature(city: city) -> reading: Text
+  return reading
+}
+
+/// Answers a question on the weather, with an agent of its own.
+workflow ask_weather(question: Text) -> Text {
+  agent: weather
+  reply: Text = task look {
+    goal:  "{question}"
+    tools: [temperature]
+    ensure !reply.is_blank
+  }
+  return reply
+}
+
+main(ticket: Text = "Cancel order 42 and tell me the weather in Oakland") -> Text {
+  agent: support
+  access { run: [customer]  decide: [reviewer] }
+  on fail { notify customer "We could not finish your ticket"  abort }
+  reply: Text = task handle {
+    goal:  "{ticket}"
+    tools: [cancel_order_reviewed, mail, ask_weather]
+    ensure !reply.is_blank
+  }
+  return reply
+}
+
+test "a mail that is not about a refund goes alone" {
+  run main(ticket: "Tell Ana hello") as customer
+  task handle calls mail(subject: "Hello", body: "Hi") returns "Sent."
+  tool send_email returns "Sent 'Hello'"
+  expect done
+}
+
+test "two calls of one turn wait for a person: one yes, one no with words the agent reads" {
+  run main() as customer
+  task handle calls cancel_order_reviewed(order_id: 42) calls cancel_order_reviewed(order_id: 43)
+    returns "42 is cancelled, 43 is not."
+  answer decision when order_id == 42 with provide Decision { verdict: "yes", why: none }
+  answer decision when order_id == 43 with provide Decision { verdict: "no", why: "it has shipped" }
+  tool cancel_order returns "Cancelled order 42"
+  expect done
+}
+
+test "the second call is asked about only once the first is answered" {
+  run main() as customer
+  task handle calls cancel_order_reviewed(order_id: 42) calls cancel_order_reviewed(order_id: 43)
+    returns "never"
+  answer decision when order_id == 42 with provide Decision { verdict: "yes", why: none }
+  tool cancel_order when order_id == 42 returns "Cancelled order 42"
+  expect waiting
+}
+
+test "the agent called as a tool needs a yes, and so does the call it makes" {
+  run main(ticket: "The weather in Oakland?") as customer
+  task handle calls ask_weather(question: "Oakland?") returns "20 degrees."
+  answer handle with approve
+  task look calls temperature(city: "Oakland") returns "20 degrees."
+  answer reading with approve
+  tool get_temperature returns "20"
+  expect done
+}
+
+test "yes, from now on" {
+  run main() as customer
+  task handle calls mail(subject: "Refund A", body: "a") calls mail(subject: "Refund B", body: "b") returns "Both sent."
+  answer receipt with approve always
+  tool send_email returns "Sent"
+  expect done
+  expect rule mails auto
+}
+
+test "no, from now on, and the agent still answers" {
+  run main() as customer
+  task handle calls mail(subject: "Refund A", body: "a") calls mail(subject: "Refund B", body: "b") returns "Neither was sent."
+  answer receipt with reject always
+  expect done
+  expect result == "Neither was sent."
+}
+
+// The original tells the agent, which answers without the weather.
+test "a no to the agent itself ends the whole task" {
+  run main(ticket: "The weather in Oakland?") as customer
+  task handle calls ask_weather(question: "Oakland?") returns "Not today."
+  answer handle with reject
+  expect failed
+}

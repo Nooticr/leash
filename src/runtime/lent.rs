@@ -86,19 +86,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 None => self.globals.remove(&set),
             };
             // A set the one that began it does not read is not held there.
-            let Some(held) = self.globals.get_mut(&set) else {
+            if !self.globals.contains_key(&set) {
                 continue;
-            };
+            }
             for (note, version) in &wrote {
                 let Some(name) = note.strip_prefix(&format!("{set}.")) else {
                     continue;
                 };
                 if let Some(v) = left.as_ref().map(|l| l[name].clone()) {
-                    held[name] = v;
-                    self.note_versions
-                        .lock()
-                        .unwrap()
-                        .insert(note.clone(), *version);
+                    self.hold_note(Some(&set), name, v);
+                    self.version_seen(note, *version);
                 }
             }
         }

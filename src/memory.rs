@@ -41,6 +41,9 @@ pub enum Mop {
         expect: u64,
         run: String,
     },
+    /// What one task remembers of several subjects: all of it is written, or
+    /// none.
+    PutAll(Vec<Mop>),
     /// A person forgets a subject: a tombstone, a version that holds nothing.
     Erase {
         memory: String,
@@ -51,7 +54,7 @@ pub enum Mop {
 
 impl Mop {
     pub fn changes(&self) -> bool {
-        matches!(self, Mop::Put { .. } | Mop::Erase { .. })
+        matches!(self, Mop::Put { .. } | Mop::PutAll(_) | Mop::Erase { .. })
     }
 }
 
@@ -99,6 +102,45 @@ fn table<'a>(m: &'a mut Map<String, Value>, memory: &str) -> &'a mut Map<String,
         .unwrap()
 }
 
+/// Whether a subject may be written: it is where the run read it, and what
+/// it would hold is not too much. Answers the version it is at.
+fn may_put(m: &mut Map<String, Value>, op: &Mop) -> Result<u64, String> {
+    let Mop::Put {
+        memory,
+        key,
+        value,
+        expect,
+        ..
+    } = op
+    else {
+        return Ok(0);
+    };
+    let held = table(m, memory).get(key);
+    let version = held.map_or(0, |h| h["version"].as_u64().unwrap_or(0));
+    if *expect != version {
+        let by = held.and_then(|h| h["by"].as_str()).unwrap_or("a person");
+        let at = held
+            .and_then(|h| h["at"].as_u64())
+            .map(crate::keep::show)
+            .unwrap_or_default();
+        let what = if held.is_some_and(|h| h["erased"] == true) {
+            "erased"
+        } else {
+            "wrote"
+        };
+        return Err(format!(
+            "another run or a person {what} `{memory}` for `{key}` while this one was playing: {by}, at {at}, made it version {version}, and this run read version {expect}. Nothing was written; start the run again to read what is there now"
+        ));
+    }
+    if value.to_string().len() > LIMIT {
+        return Err(format!(
+            "`{memory}` for `{key}` would hold more than {} KB: a memory is what the next run must know, not a record of what happened (the journal is that)",
+            LIMIT / 1024
+        ));
+    }
+    Ok(version)
+}
+
 /// Carries `op` out on the kept section.
 pub fn apply(m: &mut Map<String, Value>, op: &Mop, now: u64) -> Result<Value, String> {
     match op {
@@ -128,44 +170,33 @@ pub fn apply(m: &mut Map<String, Value>, op: &Mop, now: u64) -> Result<Value, St
             memory,
             key,
             value,
-            expect,
             run,
+            ..
         } => {
-            let t = table(m, memory);
-            let held = t.get(key).cloned();
-            let version = held
-                .as_ref()
-                .map_or(0, |h| h["version"].as_u64().unwrap_or(0));
-            if *expect != version {
-                let by = held
-                    .as_ref()
-                    .and_then(|h| h["by"].as_str())
-                    .unwrap_or("a person");
-                let at = held
-                    .as_ref()
-                    .and_then(|h| h["at"].as_u64())
-                    .map(crate::keep::show)
-                    .unwrap_or_default();
-                let what = if held.as_ref().is_some_and(|h| h["erased"] == true) {
-                    "erased"
-                } else {
-                    "wrote"
-                };
-                return Err(format!(
-                    "another run or a person {what} `{memory}` for `{key}` while this one was playing: {by}, at {at}, made it version {version}, and this run read version {expect}. Nothing was written; start the run again to read what is there now"
-                ));
-            }
-            if value.to_string().len() > LIMIT {
-                return Err(format!(
-                    "`{memory}` for `{key}` would hold more than {} KB: a memory is what the next run must know, not a record of what happened (the journal is that)",
-                    LIMIT / 1024
-                ));
-            }
-            t.insert(
+            let version = may_put(m, op)?;
+            table(m, memory).insert(
                 key.clone(),
                 json!({"value": value, "version": version + 1, "at": now, "by": run}),
             );
             Ok(json!({"version": version + 1}))
+        }
+        Mop::PutAll(all) => {
+            // All of them may be written before one of them is.
+            let mut at = vec![];
+            for one in all {
+                if let Mop::Put { memory, key, .. } = one {
+                    if at.contains(&(memory, key)) {
+                        return Err(format!(
+                            "`{memory}` for `{key}` is written twice by one task: say it in one `remembers`"
+                        ));
+                    }
+                    at.push((memory, key));
+                }
+                may_put(m, one)?;
+            }
+            let done: Result<Vec<Value>, String> =
+                all.iter().map(|one| apply(m, one, now)).collect();
+            Ok(Value::Array(done?))
         }
         Mop::Erase { memory, key, by } => {
             let t = table(m, memory);

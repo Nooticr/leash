@@ -592,6 +592,8 @@ An outcome is one kind of expectation. The others read what the run left:
 | `expect told answer "A-17"` | the agent of task `answer` was sent that text in its first message |
 | `expect begun celebrate` | a `spawn` or a signal began that workflow (put on record, not played); `expect begun celebrate(who: "Ana")`, with this |
 | `expect emitted order_paid` | the run said that signal |
+| `expect notified owner "not charged"` | a `notify` to that role had these words (any, without them) |
+| `expect emitted order_paid 2 times`, `expect !event run.failed` | so many of them, or none: of an `event`, of what was `begun`, `emitted` or `notified` |
 | `expect loaded refunds` | the run loaded that skill |
 | `expect read refunds "references/windows.md"` | the run read that file of the skill |
 | `expect snapshot`, `expect snapshot "name" of result.summary` | the value is the one kept in `snapshots/` ([below](#snapshots-expect-snapshot)) |

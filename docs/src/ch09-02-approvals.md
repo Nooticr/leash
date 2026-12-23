@@ -147,8 +147,10 @@ tool). On a no, the task fails
 there and then: nothing is sent, no model is called to hear it, and nothing
 is tried again, since another attempt would only ask the same question.
 
-When an agent asks for several calls in one turn, their questions are put together, and
-may be answered in any order.
+When an agent asks for several calls in one turn, they are asked about one at a time,
+since a no to the first ends the task, and the others with it. Under `refused skip`,
+next, a no ends nothing: their questions are then put together, and may be answered in
+any order.
 
 ### A no the agent hears: `refused skip`
 

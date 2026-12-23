@@ -135,7 +135,7 @@ pub fn refusal(rules: &Rules, url: &str) -> Option<String> {
     if lower.starts_with("http://") {
         if !rules.names_host(&host, false) && !crate::net::plain_http_allowed() {
             return Some(format!(
-                "{shown} is plain http: the engine fetches https, and http only from a host an `egress allow` of the policy names"
+                "{shown} is plain http: an address that comes with a call is https, and http only at a host an `egress allow` of the policy names"
             ));
         }
     } else if !lower.starts_with("https://") {
@@ -149,7 +149,7 @@ pub fn refusal(rules: &Rules, url: &str) -> Option<String> {
     if !rules.names_host(&host, true) {
         if let Some(why) = crate::egress::private_host(&host) {
             return Some(format!(
-                "{why}: a web tool reaches this machine or its network only at a host an `egress allow` of the policy names"
+                "{why}: an address that comes with a call reaches this machine or its network only at a host an `egress allow` of the policy names"
             ));
         }
     }
@@ -159,7 +159,7 @@ pub fn refusal(rules: &Rules, url: &str) -> Option<String> {
 /// The connection to an address: its name looked up, each address it
 /// resolves to checked, and the connection pinned to them. Behind a proxy a
 /// public name goes through the proxy, which resolves it.
-fn agent_for(rules: &Rules, url: &str, limit: Duration) -> Result<ureq::Agent, String> {
+pub(crate) fn agent_for(rules: &Rules, url: &str, limit: Duration) -> Result<ureq::Agent, String> {
     if let Some(why) = refusal(rules, url) {
         return Err(format!("egress: {why}"));
     }
@@ -187,7 +187,7 @@ fn agent_for(rules: &Rules, url: &str, limit: Duration) -> Result<ureq::Agent, S
     if let Some(bad) = private {
         if !named || rules.deny_private {
             return Err(format!(
-                "egress: `{host}` resolves to {}, an address of this machine or its network: a web tool reaches one only at a host an `egress allow` of the policy names",
+                "egress: `{host}` resolves to {}, an address of this machine or its network: one that comes with a call is reached only at a host an `egress allow` of the policy names",
                 bad.ip()
             ));
         }

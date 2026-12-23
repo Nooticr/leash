@@ -320,7 +320,8 @@ end (`race.settled`):
 | What was under way | What happens |
 |---|---|
 | a model writing its answer | the run stops listening and closes the connection. The provider may still charge for what was written |
-| a tool call already sent | it is waited for, and its answer is written on the journal: what was done outside is known |
+| a call that only reads (a `get`, or a tool marked `reads`) | its answer is not waited for |
+| a call that acts, already sent | it is waited for, and its answer is written on the journal: what was done outside is known |
 | a question to a person | it is withdrawn, and a late answer is refused |
 | a wait, or a wait for a signal | it ends |
 | a [lock](ch12-04-locks.md) | the way ends what it was doing under it and lets go |

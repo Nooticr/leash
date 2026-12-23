@@ -486,6 +486,10 @@ pub fn list(dir: &Path, newest: Option<&str>) -> Vec<Row> {
     let store = dir.join(DIR);
     for e in std::fs::read_dir(&store).into_iter().flatten().flatten() {
         let plan = e.file_name().to_string_lossy().to_string();
+        // One that somebody is still writing, or taking away.
+        if plan.starts_with('.') {
+            continue;
+        }
         let Ok(text) = std::fs::read_to_string(e.path().join(MANIFEST)) else {
             continue;
         };
@@ -566,16 +570,72 @@ pub fn prune(dir: &Path, newest: Option<&str>, ended: bool, dry: bool) -> Pruned
         };
         match why {
             Some(w) => out.kept.push((row.plan, w)),
-            None => {
-                if !dry && std::fs::remove_dir_all(dir.join(DIR).join(&row.plan)).is_err() {
-                    out.kept.push((row.plan, "it could not be removed".into()));
-                    continue;
-                }
-                out.removed.push(row.plan);
-            }
+            None => match dry || take_away(dir, &row.plan, ended) {
+                true => out.removed.push(row.plan),
+                false => out.kept.push((
+                    row.plan,
+                    "a run has just begun on it, or it could not be removed".into(),
+                )),
+            },
         }
     }
+    if !dry {
+        leftovers(&dir.join(DIR));
+    }
     out
+}
+
+/// Takes a version away that no journal is on. A run may begin on it at that very
+/// moment, in this process or in another server of the folder: it writes its first line,
+/// then looks whether its version is there, and keeps it again if not (`hold`). So the
+/// version is put aside first, and the journals are read once more: whichever of the two
+/// comes second sees what the other did.
+fn take_away(dir: &Path, plan: &str, ended: bool) -> bool {
+    let store = dir.join(DIR);
+    let (at, aside) = (
+        store.join(plan),
+        store.join(format!(
+            ".removing-{}-{}",
+            std::process::id(),
+            &plan[..12.min(plan.len())]
+        )),
+    );
+    if std::fs::rename(&at, &aside).is_err() {
+        return false;
+    }
+    let needed = runs_in(dir)
+        .iter()
+        .any(|(_, on, over)| on == plan && !(*over && ended));
+    if needed && std::fs::rename(&aside, &at).is_ok() {
+        return false;
+    }
+    let _ = std::fs::remove_dir_all(&aside);
+    !needed
+}
+
+/// What a process that died left half written or half removed.
+fn leftovers(store: &Path) {
+    let old = std::time::Duration::from_secs(3600);
+    for e in std::fs::read_dir(store).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        let ours = [".keeping-", ".carrying-", ".removing-"];
+        let age = e.metadata().and_then(|m| m.modified()).ok();
+        if ours.iter().any(|o| name.starts_with(o))
+            && age.is_some_and(|t| t.elapsed().is_ok_and(|a| a > old))
+        {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+}
+
+/// Called once a run has written its first line: its version is kept again if it was taken
+/// away since `keep`, when no run was on it yet.
+pub(crate) fn hold(program: &Program, journal: &str) {
+    if !is_kept(journal, &program.plan) {
+        if let Err(e) = keep(program, journal) {
+            eprintln!("leash: the version run {journal} is on is not kept: {e}");
+        }
+    }
 }
 
 /// Brings the version the run in `from` is on along to the journal `to`,

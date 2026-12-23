@@ -1,0 +1,143 @@
+// Temporal, "Saga Pattern": https://docs.temporal.io/design-patterns/saga-pattern
+// Four steps; before steps 2, 3 and 4 a compensation is registered; when a step
+// fails, or the run is cancelled, the compensations run in reverse order, one at
+// a time, and go on when one of them fails; the run then ends with the first failure.
+use roles { owner, clerk }
+
+type Account { id: Text, address: Text, client: Text, bank: Text }
+
+type Step = "create_account" | "add_address" | "add_client" | "add_bank_account"
+
+type Tried { step: Step, failed: Text? }
+
+type Outcome { failure: Text?, undone: List<Step>, not_undone: List<Text> }
+
+signal withdrawn: Text
+
+api accounts {
+  url: "https://accounts.example/api"
+  key: ACCOUNTS_TOKEN
+  timeout: 10s
+  tool create_account(id: Text) -> Text once                      post   "/accounts/{id}"          "Open an empty account."
+  tool add_address(id: Text, address: Text) -> Text once          post   "/accounts/{id}/address"  "Add the postal address."
+  tool add_client(id: Text, client: Text) -> Text once            post   "/accounts/{id}/client"   "Add the client."
+  tool add_bank_account(id: Text, bank: Text) -> Text once        post   "/accounts/{id}/bank"     "Connect the bank account."
+  tool clear_postal_addresses(id: Text) -> Text                   delete "/accounts/{id}/address"  "Undo add_address; does nothing if there is none."
+  tool remove_client(id: Text) -> Text                            delete "/accounts/{id}/client"   "Undo add_client; does nothing if there is none."
+  tool disconnect_bank_accounts(id: Text) -> Text                 delete "/accounts/{id}/bank"     "Undo add_bank_account; does nothing if there is none."
+}
+
+handlers app {
+  url: "https://accounts.example/hooks"
+  use: [undo_open_account]
+}
+
+fn steps() -> List<Step> = ["create_account", "add_address", "add_client", "add_bank_account"]
+
+// A failed `call` cannot be caught, except by a loop: a loop of one item, `isolated`, is the `try`.
+workflow forward(account: Account) -> List<Tried> {
+  tried = for step in steps() {
+    ok = for one in [step] isolated as why {
+      match one {
+        "create_account"   => { call create_account(id: account.id) -> a: Text }
+        "add_address"      => { call add_address(id: account.id, address: account.address) -> b: Text }
+        "add_client"       => { call add_client(id: account.id, client: account.client) -> c: Text }
+        "add_bank_account" => { call add_bank_account(id: account.id, bank: account.bank) -> d: Text }
+      }
+      yield one
+    }
+    yield Tried { step: step, failed: why.map((n, w) => w).first }
+    if ok.is_empty { break }
+  }
+  return tried
+}
+
+workflow compensate(id: Text, registered: List<Step>) -> List<Text> {
+  let undo = registered.reverse
+  for step in undo isolated as lost {
+    match step {
+      "create_account"   => { say "an empty account is left" }
+      "add_address"      => { call clear_postal_addresses(id: id) -> a: Text }
+      "add_client"       => { call remove_client(id: id) -> b: Text }
+      "add_bank_account" => { call disconnect_bank_accounts(id: id) -> c: Text }
+    }
+  }
+  return lost.map((n, reason) => "{undo.at(n)}: {reason}")
+}
+
+workflow saga(account: Account) -> Outcome {
+  // `leash cancel` ends a run, and its `on cancel` may not call a tool: a customer
+  // who changes their mind is a signal instead, raced with the steps.
+  tried = race {
+    run forward(account) -> done
+    yield done
+  } or {
+    wait for signal withdrawn where who == account.id timeout 1d -> who
+    yield steps().map(s => Tried { step: s, failed: if s == "add_bank_account" { "withdrawn" } else { none } })
+  }
+  let broken = tried.find(t => t.failed != none)
+  out = if broken == none {
+    yield Outcome { failure: none, undone: [], not_undone: [] }
+  } else {
+    // the step that failed is compensated too: its compensation was registered before it began
+    let registered = tried.map(t => t.step)
+    run compensate(account.id, registered) -> not_undone
+    for line in not_undone { say "Compensation failed: {line}" }
+    yield Outcome { failure: "{broken.step}: {broken.failed ?? ""}", undone: registered.reverse, not_undone: not_undone }
+  }
+  return out
+}
+
+workflow open_account(account: Account) -> Text {
+  access { run: [clerk, owner] }
+  on cancel { log cancelled  call undo_open_account }
+  run saga(account) -> out
+  if out.failure != none { fail "{out.failure}" }
+  return "Account {account.id} opened"
+}
+
+fn ana() -> Account = Account { id: "A-1", address: "12 rue Haute", client: "Ana", bank: "BE71" }
+
+test "all four steps are done" {
+  run open_account(account: ana()) as clerk
+  tool create_account returns "ok"
+  tool add_address returns "ok"
+  tool add_client returns "ok"
+  tool add_bank_account returns "ok"
+  expect done
+  expect result == "Account A-1 opened"
+}
+
+test "the bank says no: the run fails" {
+  run open_account(account: ana()) as clerk
+  tool create_account returns "ok"
+  tool add_address returns "ok"
+  tool add_client returns "ok"
+  tool add_bank_account fails "422 unknown bank"
+  tool clear_postal_addresses returns "ok"
+  tool remove_client returns "ok"
+  tool disconnect_bank_accounts returns "ok"
+  expect failed
+}
+
+test "the bank says no and a compensation fails: the others are played, last first" {
+  run saga(account: ana()) as clerk
+  tool create_account returns "ok"
+  tool add_address returns "ok"
+  tool add_client returns "ok"
+  tool add_bank_account fails "422 unknown bank"
+  tool disconnect_bank_accounts returns "ok"
+  tool remove_client fails "409 locked"
+  tool clear_postal_addresses returns "ok"
+  expect done
+  expect result.failure?.contains("422 unknown bank")
+  expect result.undone == ["add_bank_account", "add_client", "add_address", "create_account"]
+  expect result.not_undone.len == 1
+  expect result.not_undone.first?.starts_with("add_client: ")
+}
+
+test "the first step fails: nothing is undone but the empty account" {
+  run saga(account: ana()) as clerk
+  tool create_account fails "409 exists"
+  expect result.undone == ["create_account"]
+}

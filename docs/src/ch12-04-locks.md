@@ -95,6 +95,10 @@ on one machine or several, see [below](#held-by-several-programs).
 }]
 ```
 
+Once the lock is had, the run's [notes](ch12-03-notes.md) and figures are read again: a
+condition inside the block sees what the run before it left, so `if !desk.open { … note
+desk.open = true }` opens the desk once, however many runs begin together.
+
 The lock is let go of when the block ends, **whichever way** it ends: at its
 last step, at a `break`, when a step in it fails, when the run is stopped.
 There is no step to let go of it, and so none to forget.

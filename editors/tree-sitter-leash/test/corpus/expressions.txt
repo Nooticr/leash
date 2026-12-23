@@ -148,3 +148,36 @@ main {
       (let_statement
         (identifier)
         (raw_string)))))
+
+================================================================================
+A field named by a word of the language
+================================================================================
+
+main {
+  let m = Message { text: "a", private: true, public: false }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (clause
+    (identifier)
+    (block
+      (let_statement
+        (identifier)
+        (struct_expression
+          (type_identifier)
+          (block
+            (field
+              (field_name
+                (identifier))
+              (string
+                (string_content)))
+            (field
+              (field_name
+                (identifier))
+              (boolean))
+            (field
+              (field_name
+                (identifier))
+              (boolean))))))))

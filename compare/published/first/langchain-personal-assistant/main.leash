@@ -1,0 +1,200 @@
+// A supervisor over a calendar agent and an email agent, each offered to it as one tool;
+// events and mails are reviewed by a person: approve, edit or reject.
+// After https://docs.langchain.com/oss/python/langchain/multi-agent/subagents-personal-assistant.md
+
+use roles { owner }
+
+agent supervisor {
+  provider: anthropic
+  model:    "claude-sonnet-5-6"
+  key:      ANTHROPIC_API_KEY
+  system:   "You are a helpful personal assistant. You can schedule calendar events and send emails. Break down user requests into appropriate tool calls and coordinate the results. When a request involves multiple actions, use multiple tools in sequence or in parallel as appropriate."
+}
+agent calendar {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  key:      ANTHROPIC_API_KEY
+  system:   "You are a calendar scheduling assistant. Parse natural language scheduling requests into proper ISO datetime formats. Use get_available_time_slots to check availability when needed. If there is no suitable time slot, say so."
+}
+agent email {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  key:      ANTHROPIC_API_KEY
+  system:   "You are an email assistant. Compose professional emails based on natural language requests. Extract recipient information and craft appropriate subject lines and body text."
+}
+
+type Meeting { title: Text, start_time: Text, end_time: Text, attendees: List<Text>, location: Text? }
+type Mail    { to: List<Text>, subject: Text, body: Text, cc: List<Text> }
+
+api cal {
+  url: "https://calendar.example/v1"
+  key: CALENDAR_TOKEN
+  tool create_calendar_event(title: Text, start_time: Text, end_time: Text, attendees: List<Text>, location: Text) -> Text once post "/events" "Create a calendar event. Requires exact ISO datetime format."
+  tool get_available_time_slots(attendees: List<Text>, date: Text, duration_minutes: Int) -> List<Text> reads post "/slots" "Check calendar availability for given attendees on a specific date."
+}
+
+api mail {
+  url: "https://mail.example/v1"
+  key: MAIL_TOKEN
+  tool send_email(to: List<Text>, subject: Text, body: Text, cc: List<Text>) -> Text once post "/send" "Send an email via email API. Requires properly formatted addresses."
+}
+
+type Verdict = "approve" | "edit" | "reject"
+type MeetingReview { verdict: Verdict, edited: Meeting?, message: Text? }
+type MailReview    { verdict: Verdict, edited: Mail?, message: Text? }
+
+type MeetingDraft { meeting: Meeting?, unavailable: Text? }
+
+fn iso(t: Text) -> Bool { t.matches("^[0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}T[0-9]\{2\}:[0-9]\{2\}:[0-9]\{2\}$") }
+
+/// Schedule calendar events using natural language. Use this when the user wants to create,
+/// modify, or check calendar appointments. Input: a request, e.g. 'meeting with the design
+/// team next Tuesday at 2pm', and the user's own message.
+workflow schedule_event(request: Text, original: Text) -> Text {
+  agent: calendar
+  on fail { retry 2  notify owner "The calendar agent is stuck"  abort }
+  done = repeat up to 5 until step.end {
+    task draft -> d: MeetingDraft {
+      goal: "Today is {today}. The user asked: {original}\nYour part: {request}\n{previous(step)?.said ?? ""}"
+      tools: [get_available_time_slots]
+      ensure (d.meeting == none) != (d.unavailable == none) else "a meeting, or why there is no slot"
+      ensure d.meeting == none || (iso(d.meeting.start_time) && iso(d.meeting.end_time)) else "Use ISO format: 2024-01-15T14:00:00"
+    }
+    step = match d.meeting {
+      none => { yield Step { end: true, said: d.unavailable ?? "" } }
+      m => {
+        ask owner -> event_review: MeetingReview { label: "Calendar event pending approval"  show: m }
+        let final = event_review.edited ?? m
+        if event_review.verdict == "reject" {
+          yield Step { end: false, said: "The user rejected this event: {event_review.message ?? "no reason given"}. {m}" }
+        } else {
+          call create_calendar_event(title: final.title, start_time: final.start_time, end_time: final.end_time, attendees: final.attendees, location: final.location ?? "") -> made: Text
+          yield Step { end: true, said: "Scheduled: {final.title}, {final.start_time} to {final.end_time}. {made}" }
+        }
+      }
+    }
+    yield step
+  }
+  return done.said
+}
+
+type Step { end: Bool, said: Text }
+
+/// Send emails using natural language. Use this when the user wants to send notifications,
+/// reminders, or any email communication. Input: a request, e.g. 'send them a reminder about
+/// the meeting', and the user's own message.
+workflow manage_email(request: Text, original: Text) -> Text {
+  agent: email
+  on fail { retry 2  notify owner "The email agent is stuck"  abort }
+  done = repeat up to 5 until step.end {
+    task compose -> m: Mail {
+      goal: "The user asked: {original}\nYour part: {request}\n{previous(step)?.said ?? ""}"
+      ensure !m.to.is_empty && m.to.all(a => a.contains("@")) else "properly formatted addresses"
+      ensure m.subject.exists && m.body.exists
+    }
+    ask owner -> mail_review: MailReview { label: "Outbound email pending approval"  show: m }
+    let final = mail_review.edited ?? m
+    step = if mail_review.verdict == "reject" {
+      yield Step { end: false, said: "The user rejected this email: {mail_review.message ?? "no reason given"}. {m}" }
+    } else {
+      call send_email(to: final.to, subject: final.subject, body: final.body, cc: final.cc) -> sent: Text
+      yield Step { end: true, said: "Sent to {final.to.join(", ")}: {final.subject}. {sent}" }
+    }
+    yield step
+  }
+  return done.said
+}
+
+workflow assistant(query: Text) -> Text {
+  agent: supervisor
+  on fail { retry 1  notify owner "I could not do it"  abort }
+  task coordinate -> said: Text {
+    goal: "{query}\nGive each tool its own part of the request, and this whole message as `original`."
+    tools: [schedule_event, manage_email]
+    ensure said.words <= 200
+  }
+  return said
+}
+
+type Parts { calendar: Text?, email: Text? }
+
+/// The same, with both reviews open at once: an agent's tools are played one after the
+/// other, so the program does the fan-out and the supervisor only splits and sums up.
+workflow assistant_at_once(query: Text) -> Text {
+  agent: supervisor
+  on fail { retry 1  notify owner "I could not do it"  abort }
+  task split -> p: Parts {
+    goal: "Split this into what the calendar agent does and what the email agent does; none where there is nothing to do: {query}"
+    ensure p.calendar != none || p.email != none
+  }
+  parallel {
+    booked = match p.calendar {
+      none => { yield "" }
+      c => { run schedule_event(request: c, original: query) -> done1  yield done1 }
+    }
+    mailed = match p.email {
+      none => { yield "" }
+      e => { run manage_email(request: e, original: query) -> done2  yield done2 }
+    }
+  }
+  task tell -> said: Text {
+    goal: "Tell the user what was done.\n{booked}\n{mailed}"
+    ensure said.words <= 200
+  }
+  return said
+}
+
+fn sync() -> Meeting { Meeting { title: "Design sync", start_time: "2024-06-18T14:00:00", end_time: "2024-06-18T15:00:00", attendees: ["design-team@example.com"], location: none } }
+fn reminder() -> Mail { Mail { to: ["design-team@example.com"], subject: "Mockups", body: "Please review the mockups.", cc: [] } }
+
+test "one request, two agents, both approved" {
+  run assistant(query: "Schedule a meeting with the design team next Tuesday at 2pm for 1 hour, and send them an email reminder about reviewing the new mockups.") as owner
+  task coordinate
+    calls schedule_event(request: "design team, Tuesday 2pm, 1 hour", original: "...")
+    calls manage_email(request: "remind them of the mockups", original: "...")
+    returns "Both done."
+  task draft calls get_available_time_slots(attendees: ["design-team@example.com"], date: "2024-06-18", duration_minutes: 60) returns MeetingDraft { meeting: sync(), unavailable: none }
+  tool get_available_time_slots returns ["09:00", "14:00"]
+  task compose returns reminder()
+  answer event_review with provide MeetingReview { verdict: "approve", edited: none, message: none }
+  answer mail_review with provide MailReview { verdict: "approve", edited: none, message: none }
+  tool create_calendar_event returns "ok"
+  tool send_email returns "ok"
+  expect done
+}
+
+test "the mail is edited before it goes" {
+  run manage_email(request: "remind them", original: "...") as owner
+  task compose returns reminder()
+  answer mail_review with provide MailReview { verdict: "edit", edited: Mail { to: ["design-team@example.com"], subject: "Mockups reminder", body: "Please.", cc: ["ana@example.com"] }, message: none }
+  tool send_email when subject == "Mockups reminder" returns "ok"
+  expect done
+  expect result.contains("Mockups reminder")
+}
+
+test "the event is rejected with a reason, and proposed again" {
+  run schedule_event(request: "Tuesday 2pm", original: "...") as owner
+  task draft when round == 1 returns MeetingDraft { meeting: sync(), unavailable: none }
+  answer event_review when round == 1 with provide MeetingReview { verdict: "reject", edited: none, message: "Not on a Tuesday" }
+  task draft when round == 2 returns MeetingDraft { meeting: none, unavailable: "No other slot this week." }
+  expect done
+  expect result == "No other slot this week."
+}
+
+test "a date in words is refused" {
+  run schedule_event(request: "Tuesday 2pm", original: "...") as owner
+  task draft returns MeetingDraft { meeting: Meeting { ...sync(), start_time: "next Tuesday at 2pm" }, unavailable: none }
+  expect failed
+  expect event ensure.failed in draft
+}
+
+test "both reviews are open at once: the mail is answered first" {
+  run assistant_at_once(query: "Meet Tuesday at 2pm, and remind them of the mockups.") as owner
+  task split returns Parts { calendar: "Tuesday 2pm", email: "remind them" }
+  task draft returns MeetingDraft { meeting: sync(), unavailable: none }
+  task compose returns reminder()
+  answer mail_review with provide MailReview { verdict: "approve", edited: none, message: none }
+  tool send_email returns "ok"
+  expect waiting
+  expect event tool.returned
+}

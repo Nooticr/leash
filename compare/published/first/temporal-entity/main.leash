@@ -1,0 +1,147 @@
+// Temporal, "Entity Workflow": https://docs.temporal.io/design-patterns/entity-workflow
+// One run per user account, for the account's whole life. It holds the account's
+// state; updates are answered, signals are not; a suspension begins a run that
+// writes to the user; a deletion ends the run once what was in hand is done.
+use roles { owner, client }
+
+type Status = "ACTIVE" | "SUSPENDED" | "DELETED"
+
+type Profile { name: Text, email: Text }
+
+type State { status: Status, profile: Profile?, created_at: Text, updated_at: Text }
+
+enum Op {
+  UpdateProfile(profile: Profile)
+  Suspend
+  Reactivate
+  Delete
+  GetState
+}
+
+type Command { request: Text, user: Text, op: Op }
+
+type Answer { request: Text, error: Text?, state: State }
+
+signal user_created: Text
+signal user_command: Command
+signal user_answer: Answer
+
+lock user(id: Text)
+
+api accounts {
+  url: "https://users.example/api"
+  key: USERS_TOKEN
+  timeout: 30s
+  tool validate_profile(user: Text, profile: Profile) -> Text reads post "/users/{user}/validate" "Whether a profile may be kept; fails when it may not."
+  tool save_profile(user: Text, profile: Profile) -> Text once put "/users/{user}/profile" "Keep a profile."
+  tool send_email(user: Text, about: Text) -> Text once post "/users/{user}/mail" "Write to the user."
+}
+
+policy { limit rounds unlimited }
+
+workflow user_account(user: Text) -> State {
+  on signal user_created as owner
+  let begun = now()
+  let fresh = State { status: "ACTIVE", profile: none, created_at: begun, updated_at: begun }
+
+  // the user's id is the run's: a second run for the same user steps aside
+  last = hold user(user) within 0s {
+    lived = repeat until state.status == "DELETED" {
+      let before = previous(state) ?? fresh
+      wait for signal user_command where c.user == user timeout 90d -> c
+      let moment = now()
+      let touched = State { ...before, updated_at: moment }
+      step = match c?.op {
+        none => { yield (before, none) }
+        UpdateProfile(profile) => {
+          kept = for p in [profile] isolated as why {
+            call validate_profile(user: user, profile: p) -> v: Text
+            call save_profile(user: user, profile: p) -> s: Text
+            yield p
+          }
+          yield if kept.is_empty { (before, why.map((n, w) => w).first) } else { (State { ...touched, profile: profile }, none) }
+        }
+        Suspend => {
+          if before.status == "ACTIVE" { spawn suspension_mail(user) -> mail }
+          yield if before.status == "ACTIVE" { (State { ...touched, status: "SUSPENDED" }, none) } else { (before, none) }
+        }
+        Reactivate => {
+          yield if before.status == "SUSPENDED" { (State { ...touched, status: "ACTIVE" }, none) } else { (before, none) }
+        }
+        Delete => { yield (State { ...touched, status: "DELETED" }, none) }
+        GetState => { yield (before, none) }
+      }
+      let (state, error) = step
+      if c != none { emit user_answer(Answer { request: c.request, error: error, state: state }) }
+      yield state
+    }
+    yield lived
+  } else {
+    fail "{user} has its run already"
+    yield fresh
+  }
+  return last
+}
+
+workflow suspension_mail(user: Text) -> Text {
+  call send_email(user: user, about: "Your account is suspended") -> sent: Text
+  return sent
+}
+
+// The caller's side of an update: asks the run, and waits for its answer.
+workflow ask_account(user: Text, op: Op) -> State {
+  access { run: [client, owner] }
+  let request = uuid()
+  emit user_command(Command { request: request, user: user, op: op })
+  wait for signal user_answer where a.request == request timeout 30s -> a
+  if a == none { fail "no account {user}, or it is deleted" }
+  if a.error != none { fail "{a.error}" }
+  return a.state
+}
+
+fn ana() -> Profile = Profile { name: "Ana", email: "ana@nord.example" }
+
+fn tell(n: Text, op: Op) -> Command = Command { request: n, user: "u-1", op: op }
+
+test "a life: a profile, a suspension, back again, and the end" {
+  clock "2026-12-01T10:00:00Z"
+  run user_account(user: "u-1") as owner
+  tool validate_profile returns "ok"
+  tool save_profile returns "ok"
+  signal user_command(tell("r1", UpdateProfile(ana())))
+  signal user_command(tell("r2", Suspend))
+  signal user_command(tell("r3", Reactivate))
+  signal user_command(tell("r4", Delete))
+  expect done
+  expect begun suspension_mail
+  expect emitted user_answer
+  expect result.status == "DELETED"
+  expect result.profile?.name == "Ana"
+}
+
+test "a profile that is refused changes nothing, and the account lives on" {
+  run user_account(user: "u-1") as owner
+  tool validate_profile fails "422 the email is not one"
+  signal user_command(tell("r1", UpdateProfile(Profile { name: "Ana", email: "ana" })))
+  signal user_command(tell("r2", Delete))
+  expect done
+  expect result.profile == none
+}
+
+test "nobody says anything for a hundred days, and the account is still there" {
+  run user_account(user: "u-1") as owner
+  later 100d
+  expect waiting
+}
+
+test "a second run for the same user steps aside" {
+  run user_account(user: "u-1") as owner
+  given user("u-1") held
+  expect failed
+}
+
+test "nobody answers for an account that does not exist" {
+  run ask_account(user: "u-9", op: GetState) as client
+  later 31s
+  expect failed
+}

@@ -1,0 +1,186 @@
+// One support desk, three hats: the step decides the prompt and the tools; a tool
+// moves the conversation to the next step, or back. One run is one conversation.
+// After https://docs.langchain.com/oss/python/langchain/multi-agent/handoffs-customer-support.md
+
+use roles { customer, support }
+
+agent desk {
+  provider: anthropic
+  model:    "claude-sonnet-5-6"
+  key:      ANTHROPIC_API_KEY
+  system:   "You are a customer support agent helping with device issues."
+  on fail { retry 2  notify support "The desk could not answer a customer"  ask support "Answer in its place?" { retry | provide | abort } }
+}
+
+type Warranty = "in_warranty" | "out_of_warranty"
+type Issue = "hardware" | "software"
+type Step = "warranty_collector" | "issue_classifier" | "resolution_specialist" | "closed"
+
+type Back = "warranty_collector" | "issue_classifier" | "nowhere"
+
+type Turn { who: Text, text: Text }
+
+/// The state of the machine.
+type Case {
+  step:     Step
+  warranty: Warranty?
+  issue:    Issue?
+  reply:    Text?       // what the customer reads; none when only the step moved
+  summary:  Text        // of the turns that are no longer in `turns`
+  turns:    List<Turn>
+}
+
+api crm {
+  url: "https://crm.example/v1"
+  key: CRM_TOKEN
+  tool escalate_to_human(reason: Text) -> Text once post "/tickets" "Escalate the case to a human support specialist."
+}
+
+/// Either a message to the customer, or what they said of their warranty.
+type FirstHand { reply: Text?, warranty: Warranty? }
+/// Either a clarifying question, or the kind of issue, or a wish to correct the warranty.
+type SecondHand { reply: Text?, issue: Issue?, go_back_to_warranty: Bool }
+/// The solution, and whether the customer has to go back to an earlier step.
+type LastHand { solution: Text?, go_back_to: Back, solved: Bool }
+
+workflow support(first: Text) -> Case {
+  agent: desk
+
+  last = repeat until c.step == "closed" {
+    let was = previous(c) ?? Case { step: "warranty_collector", warranty: none, issue: none, reply: none, summary: "", turns: [Turn { who: "customer", text: first }] }
+
+    // a step that only moved the machine goes on in the same turn
+    turns = if was.reply == none {
+      yield was.turns
+    } else {
+      ask customer -> said: Text { label: "Your message"  show: was.reply }
+      yield was.turns + [Turn { who: "desk", text: was.reply }, Turn { who: "customer", text: said }]
+    }
+
+    // SummarizationMiddleware: past 20 messages, all but the last 10 become a summary
+    summary = if turns.len > 20 {
+      let old = turns.take(turns.len - 10)
+      task shorten -> s: Text {
+        goal: "Summarize what matters of this conversation so far.\nBefore: {was.summary}\n{old}"
+        ensure s.words <= 200
+      }
+      yield s
+    } else { yield was.summary }
+    let talk = if turns.len > 20 { turns.skip(turns.len - 10) } else { turns }
+    let now_ = Case { ...was, reply: none, summary: summary, turns: talk }
+
+    c = match was.step {
+      "warranty_collector" => {
+        task collect -> a: FirstHand {
+          goal: "CURRENT STAGE: Warranty verification\n1. Greet the customer warmly\n2. Ask if their device is under warranty\n3. Hand in `warranty` once they said it. Do not ask several questions at once.\n{summary}\n{talk}"
+          ensure (a.reply == none) != (a.warranty == none) else "either a reply or a warranty status"
+        }
+        yield if a.warranty != none {
+          Case { ...now_, warranty: a.warranty, step: "issue_classifier" }
+        } else { Case { ...now_, reply: a.reply } }
+      }
+      "issue_classifier" => {
+        ensure was.warranty != none else "warranty_status must be set before reaching issue_classifier"
+        task classify -> b: SecondHand {
+          goal: "CURRENT STAGE: Issue classification\nWarranty status is {was.warranty}\n1. Ask the customer to describe their issue\n2. Hardware (physical damage, broken parts) or software (app crashes, performance)?\n3. Hand in `issue`. If unclear, ask before classifying. If the warranty was wrong, go back.\n{summary}\n{talk}"
+          ensure [b.reply != none, b.issue != none, b.go_back_to_warranty].count(x => x) == 1 else "one thing at a time"
+        }
+        yield if b.go_back_to_warranty {
+          Case { ...now_, warranty: none, step: "warranty_collector" }
+        } else if b.issue != none {
+          Case { ...now_, issue: b.issue, step: "resolution_specialist" }
+        } else { Case { ...now_, reply: b.reply } }
+      }
+      _ => {
+        ensure was.warranty != none && was.issue != none else "warranty_status and issue_type must be set before reaching resolution_specialist"
+        let paid = was.issue == "hardware" && was.warranty == "out_of_warranty"
+        d = if paid {
+          task escalate -> e: LastHand {
+            goal: "CURRENT STAGE: Resolution\nHardware, out of warranty: call escalate_to_human for paid repair options, and tell the customer.\n{summary}\n{talk}"
+            tools: [escalate_to_human]
+            requires: [escalate_to_human]
+            ensure e.solution != none || e.go_back_to != "nowhere"
+          }
+          yield e
+        } else {
+          task resolve -> f: LastHand {
+            goal: "CURRENT STAGE: Resolution\nWarranty status is {was.warranty}, issue type is {was.issue}\nSoftware: give troubleshooting steps. Hardware in warranty: explain the warranty repair. Be specific. If the customer corrects something, go back.\n{summary}\n{talk}"
+            ensure f.solution != none || f.go_back_to != "nowhere"
+          }
+          yield f
+        }
+        yield match d.go_back_to {
+          "warranty_collector" => Case { ...now_, warranty: none, issue: none, step: "warranty_collector" }
+          "issue_classifier"   => Case { ...now_, issue: none, step: "issue_classifier" }
+          _ => if d.solved { Case { ...now_, reply: d.solution, step: "closed" } } else { Case { ...now_, reply: d.solution } }
+        }
+      }
+    }
+    yield c
+  }
+  return last
+}
+
+test "the four turns of the page: a cracked screen under warranty" {
+  run support(first: "Hi, my phone screen is cracked") as customer
+  task collect when talk.len == 1 returns FirstHand { reply: "Hello! Is your phone still under warranty?", warranty: none }
+  answer said with provide "Yes, it's still under warranty"
+  task collect when talk.len == 3 returns FirstHand { reply: none, warranty: "in_warranty" }
+  task classify when talk.len == 3 returns SecondHand { reply: "What happened to it?", issue: none, go_back_to_warranty: false }
+  answer said with provide "The screen is physically cracked from dropping it"
+  task classify when talk.len == 5 returns SecondHand { reply: none, issue: "hardware", go_back_to_warranty: false }
+  task resolve returns LastHand { solution: "Send it in: the repair is free.", go_back_to: "nowhere", solved: true }
+  expect done
+  expect result.warranty == "in_warranty"
+  expect result.issue == "hardware"
+  expect result.reply == "Send it in: the repair is free."
+}
+
+test "hardware out of warranty goes to a human" {
+  run support(first: "My screen broke, and it is out of warranty") as customer
+  task collect returns FirstHand { reply: none, warranty: "out_of_warranty" }
+  task classify returns SecondHand { reply: none, issue: "hardware", go_back_to_warranty: false }
+  task escalate calls escalate_to_human(reason: "paid repair") returns LastHand { solution: "A colleague will call you.", go_back_to: "nowhere", solved: true }
+  tool escalate_to_human returns "ticket 5"
+  expect done
+  expect event tool.called in escalate
+}
+
+test "I was wrong about the warranty: back to the first step, and round again" {
+  run support(first: "App crashes, under warranty") as customer
+  task collect when round == 1 returns FirstHand { reply: none, warranty: "in_warranty" }
+  task classify when round == 2 returns SecondHand { reply: none, issue: "software", go_back_to_warranty: false }
+  task resolve when round == 3 returns LastHand { solution: "Reinstall the app.", go_back_to: "nowhere", solved: false }
+  answer said with provide "Actually, I made a mistake - my device is out of warranty"
+  task resolve when round == 4 returns LastHand { solution: none, go_back_to: "warranty_collector", solved: false }
+  task collect when round == 5 returns FirstHand { reply: none, warranty: "out_of_warranty" }
+  task classify when round == 6 returns SecondHand { reply: none, issue: "software", go_back_to_warranty: false }
+  task resolve when round == 7 returns LastHand { solution: "Then reinstall it all the same.", go_back_to: "nowhere", solved: true }
+  expect done
+  expect result.warranty == "out_of_warranty"
+}
+
+test "the desk hands in a reply and a status at once: refused, then a person answers in its place" {
+  run support(first: "Hi") as customer
+  task collect returns FirstHand { reply: "Is it?", warranty: "in_warranty" }
+  answer collect with abort
+  expect failed
+}
+
+test "the customer never comes back" {
+  run support(first: "Hi") as customer
+  task collect returns FirstHand { reply: "Is it under warranty?", warranty: none }
+  later 3d
+  expect waiting
+}
+
+test "a long talk is summed up, and the last ten messages are kept" {
+  run support(first: "Hi") as customer
+  task collect when round <= 10 returns FirstHand { reply: "Is it under warranty? ({round})", warranty: none }
+  task collect when summary == "The customer hesitates." returns FirstHand { reply: none, warranty: "in_warranty" }
+  answer said when round >= 2 && round <= 11 with provide "I do not know"
+  answer said when round == 13 with provide "It crashes"
+  task shorten returns "The customer hesitates."
+  task classify returns SecondHand { reply: "What is wrong?", issue: none, go_back_to_warranty: false }
+  expect waiting
+}

@@ -1,0 +1,162 @@
+// Handoffs: https://openai.github.io/openai-agents-python/handoffs/
+//
+// A customer talks to a triage agent, which hands the conversation to a
+// specialist; the specialist keeps it for the turns that follow, and may hand
+// it back. A handoff to escalation says why, and is written down; one to
+// refunds fetches the order at once; refunds may be shut.
+
+use roles { customer, owner }
+
+agent triage {
+  provider: openai
+  model:    "gpt-5.2"
+  key:      OPENAI_API_KEY
+  system:   "You are a triage agent. Hand the conversation to the right specialist, or answer yourself. Transfers are handled seamlessly in the background; do not mention them to the customer."
+}
+agent billing    from triage { system: "You are a billing agent. Hand back to triage what is not about billing." }
+agent refunds    from triage { system: "You are a refund agent. Hand back to triage what is not about a refund." }
+agent faq        from triage { system: "You answer frequent questions. Hand back to triage what you cannot answer." }
+agent escalation from triage { system: "You handle escalated conversations, with care." }
+
+type Urgency = "high" | "normal"
+
+enum Move {
+  Reply(text: Text)                                 /// answer the customer
+  Handoff(to: Agent, reason: Text, priority: Urgency)  /// hand the conversation to another agent
+}
+
+type Line { by: Text, text: Text }
+type Order { id: Text, cents: Int, state: Text }
+type State { desk: Agent, lines: List<Line>, order: Order?, over: Bool }
+
+type Escalated { why: Text }
+queue escalations: Escalated by why
+
+api shop {
+  url: "https://shop.example/v1"
+  key: SHOP_TOKEN
+  tool last_order(customer: Text) -> Order? get "/customers/{customer}/last-order" "The last order of a customer."
+  tool find_invoice(customer: Text) -> Text get "/customers/{customer}/invoice" "The last invoice of a customer."
+}
+
+// Who each desk may hand to: refunds only while they are open.
+fn next_of(desk: Agent, refunds_open: Bool) -> List<Agent> =
+  if desk == triage { if refunds_open { [billing, refunds, faq, escalation] } else { [billing, faq, escalation] } }
+  else if desk == escalation { [] }
+  else { [triage] }
+
+workflow turn(state: State, customer_id: Text, refunds_open: Bool) -> State {
+  hops = for hop in range(1, 6) {
+    let now_at = previous(at) ?? state
+    let desk = now_at.desk
+    let open_to = next_of(desk, refunds_open)
+    let names = open_to.map(a => "{a}")   // a list of agents reads as objects, not as names
+    // The next agent reads what was said, not the tools the last one called.
+    let said = now_at.lines
+    let order = now_at.order
+    task speak -> move: Move {
+      by:    desk
+      goal:  "The conversation so far: {said}\nThe customer's last order, if it was fetched: {order}\nYou may hand it to: {names}"
+      tools: [find_invoice]
+      ensure match move { Handoff(to, reason, priority) => open_to.contains(to), Reply(text) => true } else "a handoff goes to one of {names}"
+      on fail { retry 2  notify owner "The {desk} desk is stuck"  abort }
+    }
+    at = match move {
+      Reply(text) => {
+        say text
+        yield State { desk: desk, lines: said + [Line { by: "{desk}", text: text }], order: order, over: true }
+      }
+      Handoff(to, reason, priority) => {
+        fetched = if to == refunds {
+          call last_order(customer: customer_id) -> found: Order?
+          yield found
+        } else {
+          if to == escalation { add escalations Escalated { why: reason } "{priority}" }
+          yield order
+        }
+        yield State { desk: to, lines: said, order: fetched, over: false }
+      }
+    }
+    yield at
+    if at.over { break }
+  }
+  let end = hops.last ?? state
+  ensure end.over else "the conversation went round and round between the desks"
+  return end
+}
+
+main(customer_id: Text = "ana", refunds_open: Bool = true) -> State {
+  access { run: [customer]  decide: [customer] }
+  on fail { notify owner "A conversation stopped"  abort }
+  turns = for n in range(1, 100) {
+    let before = previous(after) ?? State { desk: triage, lines: [], order: none, over: true }
+    ask customer -> typed: Text? { label: "You" }
+    let left = typed == none
+    after = if left {
+      yield before
+    } else {
+      run turn(State { ...before, lines: before.lines + [Line { by: "customer", text: typed ?? "" }] }, customer_id, refunds_open) -> next
+      yield next
+    }
+    yield after
+    if left { break }
+  }
+  return turns.last ?? State { desk: triage, lines: [], order: none, over: true }
+}
+
+test "triage hands to billing, which keeps the conversation" {
+  run main() as customer
+  answer typed with provide "A question on my invoice"
+  answer typed with provide "And the one before?"
+  answer typed with provide none
+  task speak when desk == triage returns Handoff(billing, "an invoice", "normal")
+  task speak when desk == billing && said.len == 1 calls find_invoice(customer: "ana") returns Reply("It is 40.00.")
+  task speak when desk == billing && said.len == 3 returns Reply("It was 38.00.")
+  tool find_invoice returns "40.00"
+  expect done
+  expect result.desk == billing
+  expect result.lines.len == 4
+}
+
+test "a refund fetches the order before the agent speaks" {
+  run main() as customer
+  answer typed with provide "I want my money back"
+  answer typed with provide none
+  task speak when desk == triage returns Handoff(refunds, "a refund", "high")
+  tool last_order returns Order { id: "A-17", cents: 4000, state: "delivered" }
+  task speak when desk == refunds && order != none returns Reply("A-17 is refunded.")
+  expect done
+  expect result.lines.last.by == "refunds"
+}
+
+test "refunds are shut: that handoff is refused, another is made" {
+  run main(refunds_open: false) as customer
+  answer typed with provide "I want my money back"
+  answer typed with provide none
+  task speak when desk == triage returns Handoff(refunds, "a refund", "high") then returns Handoff(escalation, "refunds are shut", "high")
+  task speak when desk == escalation returns Reply("I am sorry.")
+  expect done
+  expect event ensure.failed in speak
+  expect escalations.first.why == "refunds are shut"
+}
+
+test "a specialist hands back, and triage chooses another" {
+  run main() as customer
+  answer typed with provide "Do you ship to Peru?"
+  answer typed with provide none
+  task speak when desk == triage && hop == 1 returns Handoff(billing, "money?", "normal")
+  task speak when desk == billing returns Handoff(triage, "not billing", "normal")
+  task speak when desk == triage && hop == 3 returns Handoff(faq, "shipping", "normal")
+  task speak when desk == faq returns Reply("We do.")
+  expect done
+  expect result.desk == faq
+}
+
+test "two desks that hand it to each other for ever" {
+  run main() as customer
+  answer typed with provide "Hm"
+  task speak when desk == triage returns Handoff(faq, "?", "normal")
+  task speak when desk == faq returns Handoff(triage, "?", "normal")
+  expect failed
+  expect event notify.sent
+}

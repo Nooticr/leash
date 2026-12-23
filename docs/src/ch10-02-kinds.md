@@ -196,6 +196,11 @@ waiting as the service's `Retry-After` says or 2s, 4s, … (at most 20 seconds
 a try). Only what still fails after that is read as a kind. `backoff` is for
 the longer wait that follows.
 
+The two multiply: `retry 1` on a `call` to a service that answers 503 is two attempts of
+six requests each. Where the number of requests matters, because each is paid for or the
+service counts them, say it in the `api`: `tries: 1` sends each attempt once, and what is
+tried again is then what your `on fail` says and nothing else.
+
 ### A used-up quota: `quota`
 
 Port 7812 answers `429` with `rate limit reached`:

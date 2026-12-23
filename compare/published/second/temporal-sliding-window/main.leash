@@ -1,0 +1,72 @@
+// Sliding window, after Temporal's page: `window` records are being processed at any time, and each
+// one that ends lets the next begin. Each record is a run of its own, which outlives this one.
+
+use roles { owner }
+
+api records {
+  url: RECORDS_URL
+  tool process_record(id: Text) -> Text  once post "/records/{id}/process" "Processes one record."
+}
+
+workflow record(id: Text) -> Text {
+  access { run: [owner]  decide: [owner] }
+  call process_record(id: id) -> done: Text { on fail transient { retry 3 backoff 1s } }
+  return done
+}
+
+workflow slide(ids: List<Text>, window: Int = 5) -> Int {
+  access { run: [owner]  decide: [owner] }
+  let done = for id in ids parallel window {
+    start record(id: id) -> job
+    await job -> r
+    yield r
+  }
+  return done.len
+}
+
+// As the page has it: each record a run of its own, which outlives this one, and a parent that goes
+// on in a new run after `window` children, with the count of those still working.
+signal completed: Done
+type Done  { batch: Text, id: Text, ok: Bool }
+type State { next: Int, active: Int, total: Int }
+
+workflow record_apart(batch: Text, id: Text) -> Text {
+  access { run: [owner]  decide: [owner] }
+  run record(id: id) -> done
+  emit completed(Done { batch: batch, id: id, ok: true })
+  return done
+}
+
+workflow slide_apart(ids: List<Text>, window: Int = 5, batch: Text, from: State = State { next: 1, active: 0, total: 0 }) -> Int {
+  access { run: [owner]  decide: [owner] }
+  if ids.len == 0 { return 0 }
+  ended = repeat until (s.next > ids.len && s.active == 0) || (s.next <= ids.len && s.next >= from.next + window) {
+    let before = previous(s) ?? from
+    s = if before.next <= ids.len && before.active < window {
+      spawn record_apart(batch: batch, id: ids.at(before.next)) -> child
+      yield State { ...before, next: before.next + 1, active: before.active + 1 }
+    } else {
+      wait for signal completed where c.batch == batch timeout 1h -> c
+      yield if c == none { before } else { State { ...before, active: before.active - 1, total: before.total + 1 } }
+    }
+    yield s
+  }
+  if ended.next > ids.len { return ended.total }
+  begin again(ids: ids, window: window, batch: batch, from: ended)
+}
+
+test "each record is processed once, and they are counted" {
+  run slide(ids: ["a", "b", "c", "d", "e"], window: 2) as owner
+  tool process_record returns "ok"
+  expect result == 5
+  expect called process_record 5 times
+  expect called process_record(id: "e") 1 times
+}
+
+test "every record apart, in runs of `window` children" {
+  run slide_apart(ids: ["a", "b", "c"], window: 2, batch: "b1") as owner
+  tool process_record returns "ok"
+  expect begun record_apart(id: "a")
+  expect begun record_apart(id: "b")
+  expect !called process_record
+}

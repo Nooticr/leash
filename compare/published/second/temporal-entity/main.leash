@@ -1,0 +1,136 @@
+// The entity workflow of https://docs.temporal.io/design-patterns/entity-workflow: one run for each
+// user account, for as long as the account lives. Every change goes through that run, one at a time.
+
+use roles { owner, support }
+
+type Status = "ACTIVE" | "SUSPENDED" | "DELETED"
+type Profile { name: Text, email: Text }
+type State { status: Status, profile: Profile?, created_at: Text?, updated_at: Text? }
+
+type Kind = "update_profile" | "suspend" | "reactivate" | "delete" | "get_state"
+type Op    { user: Text, kind: Kind, request: Text, profile: Profile? }
+type Reply { request: Text, error: Text?, state: State }
+
+signal op:      Op
+signal replied: Reply
+
+api directory {
+  url: DIRECTORY_URL
+  tool validate_profile(name: Text, email: Text) -> Text  reads post "/validate" "Says whether a profile is well formed."
+  tool save_profile(user: Text, name: Text, email: Text) -> Text  once post "/users/{user}/profile" "Keeps a profile."
+  tool send_email(user: Text, text: Text) -> Text  once post "/users/{user}/mail" "Writes to a user."
+}
+
+// The entity. Begun once for a user (`POST /runs` with `"key": "<user>"`).
+workflow account(user: Text, state: State = State { status: "ACTIVE", profile: none, created_at: none, updated_at: none }, rounds: Int = 500) -> State {
+  access { run: [owner, support]  decide: [owner] }
+  let born = state.created_at ?? "{started}"
+  lived = repeat until after.status == "DELETED" || round == rounds {
+    let before = previous(after) ?? State { ...state, created_at: born }
+    wait for signal op where o.user == user timeout 90d -> o
+    let at = now()
+    change = match o?.kind {
+      "update_profile" => {
+        let p = o?.profile ?? Profile { name: "", email: "" }
+        call validate_profile(name: p.name, email: p.email) -> valid: Text? {
+          on fail { notify owner "A profile of {user} was refused: {failure}"  skip }
+        }
+        saved = if valid != none {
+          call save_profile(user: user, name: p.name, email: p.email) -> kept: Text
+          yield (State { ...before, profile: p, updated_at: "{at}" }, "")
+        } else {
+          yield (before, "the profile is not valid")
+        }
+        yield saved
+      }
+      "suspend" => {
+        moved = if before.status != "SUSPENDED" {
+          spawn tell_user(user: user, text: "Your account is suspended.") -> told
+          yield State { ...before, status: "SUSPENDED", updated_at: "{at}" }
+        } else { yield before }
+        yield (moved, "")
+      }
+      "reactivate" => {
+        yield (if before.status == "SUSPENDED" { State { ...before, status: "ACTIVE", updated_at: "{at}" } } else { before }, "")
+      }
+      "delete" => { yield (State { ...before, status: "DELETED", updated_at: "{at}" }, "") }
+      _ => { yield (before, "") }
+    }
+    let (after, error) = change
+    if o != none { emit replied(Reply { request: o.request, error: if error == "" { none } else { error }, state: after }) }
+    yield after
+  }
+  if lived.status == "DELETED" { return lived }
+  begin again(state: lived)
+}
+
+// The child workflow that writes the email.
+workflow tell_user(user: Text, text: Text) -> Text {
+  access { run: [owner, support]  decide: [owner] }
+  call send_email(user: user, text: text) -> sent: Text
+  return sent
+}
+
+// What Temporal calls an Update, and a Query: ask the entity, and wait for what it says.
+workflow ask_account(user: Text, kind: Kind, profile: Profile? = none) -> State {
+  access { run: [owner, support]  decide: [owner] }
+  let request = uuid()
+  emit op(Op { user: user, kind: kind, request: request, profile: profile })
+  wait for signal replied where r.request == request timeout 20s -> r
+  if r == none { fail "no account of {user} answers: it was never opened, or it is deleted" }
+  if r.error != none { fail "{r.error}" }
+  return r.state
+}
+
+fn ana() -> Profile = Profile { name: "Ana", email: "ana@example.org" }
+fn says(kind: Kind, request: Text, profile: Profile?) -> Op = Op { user: "u1", kind: kind, request: request, profile: profile }
+
+test "a profile is changed, the account suspended, reactivated, deleted" {
+  run account(user: "u1") as support
+  tool validate_profile returns "ok"
+  tool save_profile returns "ok"
+  signal op(says("update_profile", "r1", ana()))
+  signal op(says("suspend", "r2", none))
+  signal op(says("suspend", "r3", none))
+  signal op(says("reactivate", "r4", none))
+  signal op(says("delete", "r5", none))
+  expect done
+  expect result.status == "DELETED"
+  expect result.profile?.email == "ana@example.org"
+  expect called validate_profile then save_profile
+  expect called save_profile 1 times
+  expect begun tell_user(user: "u1", text: "Your account is suspended.")
+  expect emitted replied
+}
+
+test "another user's commands are not this one's" {
+  run account(user: "u1") as support
+  signal op(Op { user: "u2", kind: "delete", request: "x", profile: none })
+  expect waiting
+}
+
+test "a profile that is not valid changes nothing, and the account lives on" {
+  run account(user: "u1", rounds: 1) as support
+  tool validate_profile fails "422 no such address"
+  signal op(says("update_profile", "r1", ana()))
+  expect done
+  expect !called save_profile
+  expect result.profile == none
+}
+
+test "after enough commands it begins again with what it knows" {
+  run account(user: "u1", rounds: 2) as support
+  clock "2027-01-01T00:00:00Z"
+  tool validate_profile returns "ok"
+  tool save_profile returns "ok"
+  signal op(says("update_profile", "r1", ana()))
+  signal op(says("suspend", "r2", none))
+  expect done
+  expect begun account(user: "u1", rounds: 2)
+}
+
+test "nobody answers for an account that is not there" {
+  run ask_account(user: "u9", kind: "get_state") as support
+  later 20s
+  expect failed "no account of u9 answers"
+}

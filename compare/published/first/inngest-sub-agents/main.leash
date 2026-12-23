@@ -1,0 +1,169 @@
+// Inngest, "Delegate Tasks to Sub-Agents":
+// https://www.inngest.com/docs/durable-execution/durable-agents/sub-agent-delegation
+// A lead agent works in a loop of 30 turns at most and may hand work to a
+// sub-agent: and wait for it, or not wait, its result being delivered later by
+// another workflow. A sub-agent has fewer tools, none to delegate, 20 turns, and
+// one retry; when it fails the lead is told so and goes on. One job is put off
+// until tomorrow at nine.
+use roles { owner }
+
+agent lead {
+  provider:  anthropic
+  model:     "claude-opus-5-6"
+  key:       ANTHROPIC_API_KEY
+  system:    "You are the lead. Hand deep research and long work to a sub-agent; do the rest yourself."
+  max_turns: 30
+}
+
+agent helper {
+  provider:  anthropic
+  model:     "claude-haiku-5-5"
+  key:       ANTHROPIC_API_KEY
+  system:    "You are a focused sub-agent. Complete the task and return a clear, concise result."
+  max_turns: 20
+}
+
+type Asked { session: Text, task: Text, callback: Url }
+
+type Job { id: Text, task: Text, parent: Text, callback: Url }
+
+type Completed { job: Text, parent: Text, callback: Url, response: Text }
+
+signal task_received: Asked
+signal sub_agent_completed: Completed
+
+queue later: Job by id
+
+tools files {
+  url: "https://tools.example/mcp"
+  tool search(query: Text) -> Text reads               "Search the web."
+  tool read_file(path: Text) -> Text reads             "Read a file."
+  tool write_file(path: Text, text: Text) -> Text once "Write a file."
+  tool post_webhook(url: Url, session: Text, response: Text) -> Text once "Post a result to an address."
+}
+
+/// The work of a sub-agent, whoever began it. It has no tool to delegate.
+task do_work(work: Text) -> response: Text {
+  goal:  "Complete this task:\n\n{work}"
+  by:    helper
+  tools: [search, read_file, write_file]
+  ensure response.words >= 3 else "a result, not a word"
+  on fail { retry 1  notify owner "A sub-agent failed"  abort }
+}
+
+/// Delegate a task to a sub-agent that works on it independently, and wait for its
+/// result. For deep research, many tool calls, or focused work. `work` holds
+/// everything the sub-agent must know: it does not see this conversation.
+workflow delegate_task(work: Text) -> Text {
+  got = for w in [work] isolated as why {
+    run do_work(w) -> response
+    yield response
+  }
+  let reason = why.map((n, r) => r).first ?? ""
+  return got.first ?? "Sub-agent failed: {reason}. You may need to handle this task directly."
+}
+
+/// Delegate a task to a sub-agent and do not wait: its result is delivered to the
+/// caller when it is ready.
+workflow delegate_background_task(work: Text, session: Text, callback: Url) -> Text {
+  let id = uuid()
+  spawn background(Job { id: id, task: work, parent: session, callback: callback }) -> child
+  return "Task delegated. The sub-agent is working on it in the background."
+}
+
+workflow background(job: Job) -> Text {
+  run do_work(job.task) -> response
+  emit sub_agent_completed(Completed { job: job.id, parent: job.parent, callback: job.callback, response: response })
+  return response
+}
+
+workflow deliver(done: Completed) -> Text {
+  on signal sub_agent_completed as owner
+  call post_webhook(url: done.callback, session: done.parent, response: done.response) -> said: Text
+  return said
+}
+
+workflow lead_agent(asked: Asked) -> Text {
+  on signal task_received as owner
+  task lead_work -> response: Text {
+    goal:  "{asked.task}\n\n(session {asked.session}, results go to {asked.callback})"
+    by:    lead
+    tools: [search, read_file, write_file, delegate_task, delegate_background_task]
+    ensure response.words >= 3 else "an answer"
+    on fail { retry 1  notify owner "The lead failed on {asked.session}"  abort }
+  }
+  return response
+}
+
+// "Schedule a sub-agent": tomorrow at nine.
+workflow schedule_report(callback: Url) -> Text {
+  let id = uuid()
+  let at = "{today.add_days(1)}T09:00:00Z"
+  defer later Job { id: id, task: "Generate the daily analytics summary report.", parent: "scheduled", callback: callback } until at
+  return at
+}
+
+workflow begin_later() -> Int {
+  on ready later as owner
+  begun = for j in later.ready limit 20 {
+    spawn background(Job { id: j.id, task: j.task, parent: j.parent, callback: j.callback }) -> child
+    close later j done "begun as {child}"
+    yield child
+  }
+  return begun.len
+}
+
+fn asked() -> Asked = Asked { session: "s1", task: "Compare the three kettles and tell me which to buy", callback: "https://app.example/hook" }
+
+test "the lead hands work over, waits, and uses the result" {
+  run lead_agent(asked: asked()) as owner
+  task lead_work calls delegate_task(work: "Compare kettles A, B and C on price") returns "Buy kettle B, the cheapest."
+  task do_work calls search(query: "kettles") returns "B is the cheapest of the three."
+  tool search returns "A 30, B 20, C 40"
+  expect done
+  expect begun delegate_task
+  expect result.contains("kettle B")
+}
+
+test "the sub-agent fails twice, and the lead does the work itself" {
+  run lead_agent(asked: asked()) as owner
+  task lead_work calls delegate_task(work: "Compare kettles") calls search(query: "kettles") returns "Buy kettle B, the cheapest."
+  task do_work fails "529 overloaded" then fails "529 overloaded"
+  tool search returns "A 30, B 20, C 40"
+  expect done
+  expect event task.failed in do_work
+}
+
+test "the lead does not wait for work in the background" {
+  run lead_agent(asked: asked()) as owner
+  task lead_work calls delegate_background_task(work: "Write the long report", session: "s1", callback: "https://app.example/hook") returns "The report is being written, you will get it later."
+  expect done
+  expect begun background
+}
+
+test "a background result is said, and another workflow delivers it" {
+  run background(job: Job { id: "j1", task: "Write", parent: "s1", callback: "https://app.example/hook" }) as owner
+  task do_work returns "Here is the report."
+  expect emitted sub_agent_completed
+  expect begun deliver
+}
+
+test "the delivery" {
+  run deliver(done: Completed { job: "j1", parent: "s1", callback: "https://app.example/hook", response: "Here it is" }) as owner
+  tool post_webhook when url == "https://app.example/hook" returns "ok"
+  expect result == "ok"
+}
+
+test "a report for tomorrow at nine" {
+  clock "2026-12-31T22:00:00Z"
+  run schedule_report(callback: "https://app.example/hook") as owner
+  expect result == "2027-01-01T09:00:00Z"
+  expect later.first.state == "deferred"
+}
+
+test "what is due is begun" {
+  run begin_later() as owner
+  given queue later has [Job { id: "j1", task: "Write", parent: "s1", callback: "https://app.example/hook" }]
+  expect begun background
+  expect result == 1
+}

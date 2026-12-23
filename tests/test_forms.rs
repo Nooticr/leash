@@ -299,7 +299,7 @@ fn the_words_for_what_is_written_another_way() {
         ),
         (
             "api s { url: \"https://x.example\" tool undo(id: Text) -> Text post \"/u/{id}\" \"Undo.\" }\nworkflow w(id: Text) -> Text { on cancel { call undo(id: id) } return id }",
-            "is written after the step that did it, `undo { call undo(...) -> done: Text }`",
+            "write after the step that did it: `undo { call undo(...) -> done: Text }`",
         ),
         (
             "type A { n: Int }\nworkflow w(a: A) -> A { return a.with(n: 2) }",

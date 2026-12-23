@@ -126,7 +126,7 @@
     "given" "goal" "handlers" "held" "hold" "hour" "idempotent" "injection_scan" "input" "isolated" "journals" "judge"
     "keep" "knowledge" "knows" "label" "later" "learns" "least" "lessons" "let" "limit" "live" "loaded"
     "local" "lock" "mask" "match" "may" "members" "memory" "metric" "migrate" "moderation" "most" "must" "never" "not"
-    "note" "notes" "notify" "of" "on" "once" "only" "outside" "output" "owned" "per" "persona" "pick" "picks" "pii"
+    "note" "notes" "notified" "notify" "of" "on" "once" "only" "outside" "output" "owned" "per" "persona" "pick" "picks" "pii"
     "policy" "post" "price" "private" "propose" "provide" "public" "quarantined" "queue" "queued" "quorum" "quota"
     "reads" "redact" "reject" "remembers" "require" "retries" "returns" "reuse" "roles" "rubric" "rule" "rules" "run"
     "runs" "sample" "say" "schedule" "score" "secret" "session" "set" "shared" "shift" "should" "show" "sign" "signal"

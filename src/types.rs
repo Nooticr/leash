@@ -827,6 +827,21 @@ fn plain(t: &Type) -> &Type {
     }
 }
 
+/// The one of these types every other may stand for: `Text?` of a `Text`
+/// and a `Text?`, whichever is written first.
+fn widest(types: &[&Type]) -> Option<Type> {
+    let of = |all: &[&Type]| -> Option<Type> {
+        let whole = |t: &&&Type| all.iter().all(|x| compatible(x, t));
+        all.iter().find(whole).map(|t| (**t).clone())
+    };
+    of(types).or_else(|| {
+        // One that may be none, and another that is wider but may not.
+        let solid: Vec<&Type> = types.iter().map(|t| t.solid()).collect();
+        let some = types.iter().any(|t| matches!(t, Type::Optional(_)));
+        some.then(|| of(&solid).map(|t| Type::Optional(Box::new(t))))?
+    })
+}
+
 /// Can a value of this type stand where that one is expected?
 fn compatible(a: &Type, b: &Type) -> bool {
     // What nothing has said yet stands anywhere, and so does a record
@@ -2180,6 +2195,8 @@ impl<'a> Typer<'a> {
         // A side that yields `none` says that there may be nothing.
         let known: Vec<&Type> = types.iter().flatten().filter(|t| !t.is_nothing()).collect();
         let first = known.first()?;
+        let whole = widest(&known);
+        let first = whole.as_ref().unwrap_or(first);
         if let Some(other) = known.iter().find(|t| two_kinds_deep(t, first)) {
             let name = name.as_deref().unwrap_or("this `if`");
             return Some(format!(
@@ -5229,10 +5246,10 @@ impl<'a> Typer<'a> {
                 t => Type::Optional(Box::new(t)),
             });
         }
-        let first = types.first().cloned().flatten()?;
-        let agree = types
-            .iter()
-            .all(|t| t.as_ref().is_some_and(|x| compatible(x, &first)));
+        let known: Option<Vec<&Type>> = types.iter().map(Option::as_ref).collect();
+        let known = known?;
+        let first = widest(&known).or_else(|| known.first().copied().cloned())?;
+        let agree = known.iter().all(|x| compatible(x, &first));
         // One of a few texts in one branch and any text in another: the
         // value is a text, not one of the few.
         let same = types.iter().all(|t| t.as_ref() == Some(&first));

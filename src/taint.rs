@@ -896,6 +896,51 @@ impl<'f> Taint<'f> {
         t
     }
 
+    /// Where a value holds marked text that its declared type does not say
+    /// it holds: whoever reads it back is told of the fields the type marks,
+    /// and of nothing else.
+    fn beyond(&self, v: &V, declared: &Type) -> Option<String> {
+        // `note seen += one`: an item for a list of them.
+        let one = !matches!(v.ty.as_ref().map(Type::solid), Some(Type::List(_)));
+        let declared = match declared.solid() {
+            Type::List(i) if one => i,
+            _ => declared,
+        };
+        match v.ty.as_ref().is_some_and(|t| alike(t, declared)) {
+            true => self.past(&v.t, declared),
+            false => self.whole(v).origin(),
+        }
+    }
+
+    fn past(&self, t: &T, ty: &Type) -> Option<String> {
+        if self.closed(ty, 0) {
+            return None;
+        }
+        if let Some(w) = &t.whole {
+            return Some(w.to_string());
+        }
+        match ty {
+            Type::List(i) | Type::Map(i) | Type::Optional(i) => self.past(t, i),
+            Type::Named(n) => {
+                let Some(d) = self.f.type_decl(n) else {
+                    return t.origin();
+                };
+                let shapes = || d.variants.iter().flat_map(|v| v.fields.iter());
+                t.fields.iter().find_map(|(name, part)| {
+                    if source_of(self.private, d, name).is_some() {
+                        return None;
+                    }
+                    let of = d.fields.iter().chain(shapes()).find(|(f, _)| f == name);
+                    match of {
+                        Some((_, ty)) => self.past(part, ty),
+                        None => part.origin(),
+                    }
+                })
+            }
+            _ => t.origin(),
+        }
+    }
+
     // ---- tools ----
 
     fn info(&self, name: &str) -> Info {
@@ -1120,6 +1165,12 @@ impl<'f> Taint<'f> {
                             ty: Self::either(there, b.ty),
                         }
                     }
+                    // Two lists made one: their items are as they were, and
+                    // what is read of one is read by its field.
+                    "+" if Self::lists(l, &a) && Self::lists(r, &b) => V {
+                        t: a.t.joined(&b.t),
+                        ty: Self::either(a.ty, b.ty),
+                    },
                     _ => V {
                         t: self.whole(&a).joined(&self.whole(&b)),
                         ty: Self::either(a.ty, b.ty),
@@ -1339,6 +1390,10 @@ impl<'f> Taint<'f> {
             None => {}
         }
         V { t, ty }
+    }
+
+    fn lists(e: &Expr, v: &V) -> bool {
+        matches!(&v.ty, Some(Type::List(_))) || matches!(e, Expr::List(items) if items.is_empty())
     }
 
     /// The type of a value that is one or the other: of two that are not the
@@ -2042,10 +2097,10 @@ impl<'f> Taint<'f> {
             };
             for (field, e, _) in &r.fields {
                 let v = self.ev(e, &mut vec![]);
-                let Some(o) = self.whole(&v).origin() else {
+                let Some((_, ty)) = decl.fields.iter().find(|(n, _)| n == field) else {
                     continue;
                 };
-                let Some((_, ty)) = decl.fields.iter().find(|(n, _)| n == field) else {
+                let Some(o) = self.beyond(&v, ty) else {
                     continue;
                 };
                 if !decl.untrusted.contains(field) && !self.closed(ty, 0) {
@@ -2324,7 +2379,7 @@ impl<'f> Taint<'f> {
                     Some(s) => format!("{s}.{name}"),
                     None => name.clone(),
                 };
-                if let (Some(o), Some(d)) = (self.whole(&v).origin(), decl) {
+                if let Some((o, d)) = decl.and_then(|d| Some((self.beyond(&v, &d.ty)?, d))) {
                     if !d.untrusted && !self.closed(&d.ty, 0) {
                         self.err(
                             k.line,
@@ -2614,6 +2669,15 @@ fn names_of(t: &T) -> T {
 
 /// Whether a type holds one that an `fn` takes (`T`, `Page<T>`): what it is
 /// is known where the `fn` is called, and not from what it says it gives.
+/// Whether two types name the same record in the same places.
+fn alike(a: &Type, b: &Type) -> bool {
+    match (a.solid(), b.solid()) {
+        (Type::List(a), Type::List(b)) | (Type::Map(a), Type::Map(b)) => alike(a, b),
+        (Type::Named(a), Type::Named(b)) => a == b && !a.contains('<'),
+        _ => false,
+    }
+}
+
 fn is_open(t: &Type) -> bool {
     match t {
         Type::Param(_) => true,

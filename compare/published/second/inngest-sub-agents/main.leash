@@ -1,0 +1,129 @@
+// Sub-agents, after Inngest's page: a parent agent hands work to a sub-agent and waits for it, or has
+// it done in the background and delivered later. A sub-agent has tools of its own and none to delegate.
+
+use roles { owner, app }
+
+agent parent {
+  provider:  http
+  url:       MODEL_URL
+  system:    "You help the user. Delegate what needs deep research or many tool calls."
+  max_turns: 30
+}
+agent sub {
+  provider:  http
+  url:       MODEL_URL
+  system:    "You are a focused sub-agent. Complete the task and return a clear, concise result."
+  max_turns: 20
+}
+
+api files {
+  url: TOOLS_URL
+  tool search(query: Text) -> Text              reads get "/search"      "Searches."
+  tool read_file(name: Text) -> Text            reads get "/files/{name}" "Reads a file."
+  tool write_file_to(name: Text, body: Text) -> Text  once put "/files/{name}" "Writes a file."
+}
+api hooks {
+  url: CALLBACK_URL
+  tool deliver(session: Text, response: Text) -> Text  once post "/deliver" "Gives a finished result to the user."
+}
+
+/// Delegates a task to a sub-agent that works on it independently and returns a result. For tasks that
+/// need deep research, many tool calls or focused work. `what` is a clear, self-contained description
+/// with all the context: the sub-agent does not see this conversation.
+workflow delegate_task(what: Text) -> Text {
+  access { run: [app, owner]  decide: [owner] }
+  agent: sub
+  on fail { retry 1  notify owner "A sub-agent failed"  abort }
+  response: Text = task work {
+    goal:  "Task: {what}"
+    tools: [search, read_file, write_file_to]        // none that delegates
+    ensure response.words >= 1
+  }
+  return response
+}
+
+/// Delegates a task to a sub-agent that works on it in the background; its result is given to the
+/// user later. `what` is a clear, self-contained description with all the context.
+workflow delegate_background_task(what: Text, session: Text) -> Text {
+  access { run: [app, owner]  decide: [owner] }
+  spawn background(what: what, session: session) -> run_id
+  return "Task delegated. The sub-agent is working on it in the background."
+}
+
+workflow background(what: Text, session: Text, at: Text? = none) -> Text {
+  access { run: [app, owner]  decide: [owner] }
+  if at != none { wait until at }                    // a sub-agent for tomorrow at nine
+  run delegate_task(what: what) -> response
+  call deliver(session: session, response: response) -> given: Text
+  return response
+}
+
+workflow daily_report(what: Text = "Generate the daily analytics summary report.") -> Text {
+  schedule cron "0 9 * * *" as owner
+  access { run: [app, owner]  decide: [owner] }
+  run delegate_task(what: what) -> response
+  call deliver(session: "reports", response: response) -> given: Text
+  return response
+}
+
+workflow assistant(request: Text, session: Text) -> Text {
+  access { run: [app, owner]  decide: [owner] }
+  agent: parent
+  on fail { retry 1  notify owner "Not answered: {request}"  abort }
+  answer: Text = task think {
+    goal:  "{request}"
+    tools: [search, read_file, write_file_to, delegate_task, delegate_background_task(session: session)]
+    ensure answer.words >= 1
+  }
+  return answer
+}
+
+test "the parent waits for the sub-agent and hears its result" {
+  run assistant(request: "How did Q4 go?", session: "s1") as app
+  task think calls workflow_delegate_task(what: "Summarise the Q4 2025 revenue report") returns "Q4 grew by 12 %."
+  task work calls search(query: "Q4") returns "Revenue grew by 12 %."
+  tool search returns "Q4: +12 %"
+  expect done
+  expect called search
+  expect begun delegate_task(what: "Summarise the Q4 2025 revenue report")
+}
+
+test "the parent does not wait for the background" {
+  run assistant(request: "A long report, please", session: "s1") as app
+  task think calls workflow_delegate_background_task(what: "Write the long report") returns "It is on its way."
+  expect done
+  expect begun background(what: "Write the long report", session: "s1")
+  expect !called deliver
+}
+
+test "a background result is delivered" {
+  run background(what: "Write the long report", session: "s1") as app
+  task work returns "The long report."
+  tool deliver returns "ok"
+  expect called deliver(session: "s1", response: "The long report.") 1 times
+}
+
+test "a sub-agent for tomorrow" {
+  run background(what: "x", session: "s1", at: "2027-01-02T09:00:00Z") as app
+  clock "2027-01-01T10:00:00Z"
+  task work returns "done it"
+  tool deliver returns "ok"
+  later 23h
+  expect done
+  expect called deliver 1 times
+}
+
+test "not before tomorrow" {
+  run background(what: "x", session: "s1", at: "2027-01-02T09:00:00Z") as app
+  clock "2027-01-01T10:00:00Z"
+  later 22h
+  expect waiting
+}
+
+test "a sub-agent that fails is not the end of the parent" {
+  run assistant(request: "How did Q4 go?", session: "s1") as app
+  task think calls workflow_delegate_task(what: "Summarise Q4") returns "I looked myself: it grew."
+  task work fails "400 no"
+  expect done
+  expect result == "I looked myself: it grew."
+}

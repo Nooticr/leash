@@ -1,0 +1,185 @@
+// Slack lead qualifier: https://pydantic.dev/docs/ai/examples/slack-lead-qualifier/
+//
+// Slack says that somebody joined; an agent looks them up on the web and
+// scores them; the score goes to a channel, and once a day the best five of
+// the last day go to another.
+
+use roles { owner, slack }
+use tools { web_search }
+
+web_search { url: SEARCH_URL  protocol: searxng }
+
+agent researcher {
+  provider: openai
+  model:    "gpt-5.2"
+  key:      OPENAI_API_KEY
+  system: """
+    When a new person joins our public Slack, please put together a brief snapshot so we can be most useful to them.
+
+    1. Who they are: any details about their professional role or projects (e.g. LinkedIn, GitHub, company bio).
+    2. Where they work: name of the organisation and its domain.
+    3. How we can help: on a scale of 1-5, estimate how likely they are to benefit from Pydantic Logfire (our paid
+       observability tool) based on factors such as company size, product maturity, or AI usage.
+       1 = probably not relevant, 5 = very strong fit.
+
+    Use the search tool to research the person and the organization they work for, based on the email domain or
+    what you find on e.g. LinkedIn and GitHub.
+    If you can't find enough to form a reasonable view, return none.
+    """
+}
+
+type Profile {
+  first_name:   Text? untrusted
+  last_name:    Text? untrusted
+  display_name: Text? untrusted
+  email:        Text
+}
+
+type Analysis {
+  profile:             Profile
+  organization_name:   Text
+  organization_domain: Text
+  job_title:           Text
+  relevance:           Int    /// Estimated fit for Pydantic Logfire: 1 = low, 5 = high
+  summary:             Text   /// One-sentence welcome note summarising who they are and how we might help
+}
+
+type JoinedUser { profile: Profile }
+type JoinEvent  { user: JoinedUser }
+type TeamJoin   { event: JoinEvent }
+
+type Block { type: Text, text: Text }
+type Posted { ok: Bool, error: Text? }
+
+signal joined: Profile
+
+// Slack's `url_verification` handshake is answered by the server itself.
+// `/` is refused as a path: it is the server's own.
+webhook "/slack" from slack key SLACK_SIGNING_SECRET as slack {
+  on "team_join" e: TeamJoin emit joined(e.event.user.profile)
+}
+
+// The store: one analysis for each email, until the daily summary has said it.
+type Lead { email: Text, analysis: Analysis untrusted }
+queue analyses: Lead by email
+
+api slack_api {
+  url:     "https://slack.com/api"
+  key:     SLACK_API_KEY
+  timeout: 5s
+  tool post_message(channel: Text, blocks: List<Block>) -> Posted post "/chat.postMessage" "Post a message to a channel."
+}
+
+fn header(text: Text) -> Block = Block { type: "header", text: text }
+fn line(text: Text) -> Block = Block { type: "markdown", text: text }
+
+fn blocks_of(a: Analysis, scored: Bool) -> List<Block> = [
+  line("[{a.profile.display_name}](mailto:{a.profile.email}), {a.job_title} at [**{a.organization_name}**](https://{a.organization_domain}) {if scored { "({a.relevance}/5)" } else { "" }}"),
+  line(a.summary),
+]
+
+workflow post(channel: Text, blocks: List<Block>) -> Bool {
+  call post_message(channel: channel, blocks: blocks.vouch("our own channels, and the text is shown, not followed")) -> sent: Posted
+  ensure sent.ok else "Slack said {sent.error}"
+  return sent.ok
+}
+
+workflow process_member(profile: Profile) -> Text {
+  agent: researcher
+  on signal joined as slack
+  access { run: [slack, owner]  decide: [owner] }
+  on fail { retry 1  notify owner "A new member could not be looked up"  abort }
+
+  task analyse -> analysis: Analysis? {
+    goal:  "<profile>{profile}</profile>"
+    tools: [web_search]
+    ensure analysis == none || (analysis.relevance >= 1 && analysis.relevance <= 5) else "relevance is from 1 to 5"
+  }
+  outcome = match analysis {
+    none => { yield "not enough found" }
+    a => {
+      add analyses Lead { email: profile.email, analysis: a }
+      run post(channel: "#new-slack-leads", blocks: [header("New Slack member with score {a.relevance}/5")] + blocks_of(a, false)) -> ok
+      yield "posted"
+    }
+  }
+  return outcome
+}
+
+workflow daily_summary() -> Text {
+  schedule cron "0 8 * * *" zone "UTC" as owner
+  on fail { notify owner "The daily summary was not sent"  abort }
+
+  taken = for lead in analyses.ready { yield lead }
+  outcome = if taken.is_empty {
+    yield "nobody joined"
+  } else {
+    let best = taken.map(l => l.analysis).sort_by(a => 0 - a.relevance).take(5)
+    let blocks = [header("Top {best.len} new Slack members from the last 24 hours")] + best.flat_map(a => blocks_of(a, true))
+    run post(channel: "#daily-slack-leads-summary", blocks: blocks) -> ok
+    for lead in taken { close analyses lead done }
+    yield "sent {best.len} of {taken.len}"
+  }
+  return outcome
+}
+
+fn person(name: Text) -> Profile = Profile { first_name: name, last_name: none, display_name: name, email: "{name}@acme.example" }
+fn scored(name: Text, relevance: Int) -> Analysis = Analysis {
+  profile: person(name), organization_name: "Acme", organization_domain: "acme.example", job_title: "Engineer", relevance: relevance, summary: "Welcome {name}!"
+}
+fn lead(name: Text, relevance: Int) -> Lead = Lead { email: "{name}@acme.example", analysis: scored(name, relevance) }
+
+test "a member who joins is looked up, kept and announced" {
+  run process_member(profile: person("ana")) as slack
+  task analyse calls web_search(query: "ana acme.example") returns scored("ana", 4)
+  tool web_search returns "1. Ana, engineer at Acme"
+  tool post_message when channel == "#new-slack-leads" returns Posted { ok: true, error: none }
+  expect done
+  expect result == "posted"
+  expect analyses.first.state == "ready"
+}
+
+test "not enough found: nothing is kept or posted" {
+  run process_member(profile: person("bob")) as slack
+  task analyse returns none
+  expect done
+  expect result == "not enough found"
+}
+
+test "a score of 9 is refused, and asked again" {
+  run process_member(profile: person("ana")) as slack
+  task analyse returns scored("ana", 9) then returns scored("ana", 5)
+  tool post_message returns Posted { ok: true, error: none }
+  expect done
+  expect event ensure.failed in analyse
+}
+
+test "Slack says no: the run fails and the owner is told" {
+  run process_member(profile: person("ana")) as slack
+  task analyse returns scored("ana", 4)
+  tool post_message returns Posted { ok: false, error: "channel_not_found" }
+  expect failed
+  expect event notify.sent
+}
+
+test "the best five of seven are posted, and the store is emptied" {
+  given queue analyses has [lead("a", 1), lead("b", 5), lead("c", 3), lead("d", 4), lead("e", 2), lead("f", 5), lead("g", 3)]
+  run daily_summary() as owner
+  tool post_message when channel == "#daily-slack-leads-summary" && blocks.len == 11 && blocks.at(1).text == "Top 5 new Slack members from the last 24 hours" && blocks.at(2).text.contains("(5/5)") returns Posted { ok: true, error: none }
+  expect done
+  expect result == "sent 5 of 7"
+  expect analyses.all(l => l.state == "done")
+}
+
+test "nobody joined: nothing is posted" {
+  run daily_summary() as owner
+  expect result == "nobody joined"
+}
+
+test "the summary cannot be posted: the store keeps them for tomorrow" {
+  given queue analyses has [lead("a", 1)]
+  run daily_summary() as owner
+  tool post_message returns Posted { ok: false, error: "ratelimited" }
+  expect failed
+  expect analyses.first.state != "done"
+}

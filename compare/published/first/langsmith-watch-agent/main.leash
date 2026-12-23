@@ -1,0 +1,217 @@
+// Watch agent: joins a Slack thread when it is mentioned, reads every later reply,
+// speaks only when it has something useful to add, and keeps check-ins for later.
+// After https://docs.langchain.com/langsmith/python/managed-agents-watch-mode.md
+
+use roles { operator }
+
+agent watcher {
+  provider: anthropic
+  model:    "claude-sonnet-5-6"
+  key:      ANTHROPIC_API_KEY
+  system:   "In a channel, join a thread when mentioned and read every later reply. Answer direct questions and mentions. For other replies, respond only when you can add something useful. Otherwise, respond with exactly [quiet]."
+}
+
+type SlackMessage {
+  thread:  Text
+  channel: Text
+  user:    Text
+  text:    Text untrusted
+  mention: Bool
+}
+
+signal slack_message: SlackMessage
+
+api slack {
+  url: "https://slack.com/api"
+  key: SLACK_TOKEN
+  tool post_message(channel: Text, thread_ts: Text, text: Text) -> Text  once post "/chat.postMessage" "Post a message in a thread."
+}
+
+// What the agent promised to look at later in a thread. The id is the program's.
+type CheckIn {
+  id:      Text
+  thread:  Text
+  channel: Text
+  prompt:  Text untrusted
+  at:      Text untrusted
+}
+
+queue check_ins: CheckIn by id
+
+notes watch {
+  joined:  List<Text> = []
+  pending: List<CheckIn> untrusted = []
+}
+
+// two messages of one thread at once would write the same conversation: one waits
+lock talk(thread: Text)
+
+session chat by thread {
+  window 30 turns
+  keep 30d
+}
+
+/// A check-in to come: what to look at, and in how many minutes.
+type Later { prompt: Text, minutes: Int }
+
+/// What the agent makes of one message.
+type Turn {
+  reply:    Text        // the words for the thread, or exactly [quiet]
+  schedule: List<Later> // check-ins to make now
+  cancel:   List<Text>  // ids of pending check-ins of this thread to drop
+}
+
+fn quiet(said: Text) -> Bool { said.trim == "[quiet]" }
+
+fn listing(items: List<CheckIn>) -> Text {
+  if items.is_empty { "No pending check-ins in this thread." } else { items.map(c => "{c.id} at {c.at}: {c.prompt}").join("\n") }
+}
+
+workflow on_message(m: SlackMessage) -> Text {
+  on signal slack_message as operator
+  agent: watcher
+  on fail { retry 2  notify operator "The watch agent could not read a message of {m.thread}"  abort }
+
+  answered = hold talk(m.thread) {
+    done = if !m.mention && !watch.joined.contains(m.thread) {
+      yield "not joined"
+    } else {
+      if !watch.joined.contains(m.thread) {
+        note watch.joined += m.thread
+      }
+      // `+=` never collides with another run, `=` does: so a check-in is only ever
+      // added to the note, and the queue says which are still to come.
+      mine = for c in watch.pending.filter(c => c.thread == m.thread) {
+        let s = check_ins.status(c.id)
+        if s.state == "deferred" || s.state == "ready" { yield c }
+      }
+      let pending = listing(mine)
+
+      task respond -> turn: Turn {
+        goal: "The thread so far: {chat}. Its pending check-ins:\n{pending}\n{m.user} now writes: {m.text}\nWhen work is ongoing and a later check could help, schedule a check-in, 2 to 1440 minutes from now. Cancel one when asked, or when the issue resolves early. `reply` is what the thread reads, or exactly [quiet]."
+        reads:     [chat(m.thread)]
+        remembers: chat(m.thread) { user: "{m.user}: {m.text}", assistant: turn.reply }
+        ensure quiet(turn.reply) || turn.reply.words <= 120                  else "short, or exactly [quiet]"
+        ensure turn.schedule.all(l => l.minutes >= 2 && l.minutes <= 1440)   else "Choose a delay between 2 and 1440 minutes."
+        ensure turn.cancel.all(id => mine.any(c => c.id == id))              else "No such check-in in this thread."
+      }
+
+      for l in turn.schedule {
+        let id = uuid()
+        let at = now()
+        let item = CheckIn { id: id, thread: m.thread, channel: m.channel, prompt: l.prompt, at: at.add_minutes(l.minutes) }
+        defer check_ins item until item.at "asked in the thread"
+        note watch.pending += item
+      }
+      for c in mine.filter(c => turn.cancel.contains(c.id)) {
+        close check_ins c done "cancelled in the thread"
+      }
+      if !quiet(turn.reply) {
+        call post_message(channel: m.channel, thread_ts: m.thread, text: turn.reply.vouch("posted only in the thread it answers")) -> sent: Text
+      }
+      yield turn.reply
+    }
+    yield done
+  }
+  return answered
+}
+
+workflow run_check_ins() -> Text {
+  on ready check_ins as operator
+  agent: watcher
+  on fail { retry 2  notify operator "A check-in could not be done"  abort }
+  for c in check_ins.ready limit 10 {
+    let thread = c.thread.vouch("written by on_message from the signal, never by the model")
+    let channel = c.channel.vouch("written by on_message from the signal, never by the model")
+    hold talk(thread) {
+      task look -> said: Text {
+        goal: "A check-in you scheduled is due: {c.prompt}. The thread so far: {chat}. Reply only if there is something new; otherwise respond with exactly [quiet]."
+        reads:     [chat(thread)]
+        remembers: chat(thread) { user: "(check-in) {c.prompt}", assistant: said }
+        ensure quiet(said) || said.words <= 120 else "short, or exactly [quiet]"
+      }
+    }
+    if !quiet(said) {
+      call post_message(channel: channel, thread_ts: thread, text: said.vouch("posted only in the thread it answers")) -> sent: Text
+    }
+    close check_ins c done "looked"
+  }
+  return "looked"
+}
+
+fn msg(text: Text, mention: Bool) -> SlackMessage {
+  SlackMessage { thread: "t-1", channel: "ops-deploys", user: "Ana", text: text, mention: mention }
+}
+
+fn held(id: Text) -> CheckIn {
+  CheckIn { id: id, thread: "t-1", channel: "ops-deploys", prompt: "Is latency back to normal?", at: "2026-03-02T10:15:00Z" }
+}
+
+test "a deploy is mentioned: it joins, answers, and keeps a check-in for 15 minutes later" {
+  clock "2026-03-02T10:00:00Z"
+  run on_message(m: msg("@Watch the fix is rolling out", true)) as operator
+  task respond returns Turn { reply: "I will look at latency in 15 minutes.", schedule: [Later { prompt: "Is latency back to normal?", minutes: 15 }], cancel: [] }
+  tool post_message returns "ok"
+  expect done
+  expect watch.joined == ["t-1"]
+  expect check_ins.len == 1
+  expect check_ins.first.state == "deferred"
+  expect check_ins.first.at == "2026-03-02T10:15:00Z"
+  expect chat.first.len == 1
+}
+
+test "a thread nobody called it into is not read" {
+  run on_message(m: msg("lunch?", false)) as operator
+  expect done
+  expect result == "not joined"
+  expect chat.len == 0
+}
+
+test "casual chatter in a joined thread: silence" {
+  given watch.joined = ["t-1"]
+  run on_message(m: msg("nice weather", false)) as operator
+  task respond returns Turn { reply: "[quiet]", schedule: [], cancel: [] }
+  expect done
+  expect result == "[quiet]"
+  expect chat.first.len == 1
+}
+
+test "a delay of a minute is refused, and asked for again" {
+  given watch.joined = ["t-1"]
+  run on_message(m: msg("deploying", false)) as operator
+  task respond
+    returns Turn { reply: "[quiet]", schedule: [Later { prompt: "look", minutes: 1 }], cancel: [] }
+    then returns Turn { reply: "[quiet]", schedule: [Later { prompt: "look", minutes: 2 }], cancel: [] }
+  expect done
+  expect event ensure.failed in respond
+  expect check_ins.len == 1
+}
+
+test "the issue resolves early: the check-in is cancelled" {
+  given watch.joined = ["t-1"]
+  given watch.pending = [held("c-1")]
+  given queue check_ins has [{ id: "c-1", thread: "t-1", channel: "ops-deploys", prompt: "Is latency back to normal?", at: "2026-03-02T10:15:00Z", state: "deferred" }]
+  run on_message(m: msg("all good again, no need to look", false)) as operator
+  task respond when pending.contains("c-1") returns Turn { reply: "[quiet]", schedule: [], cancel: ["c-1"] }
+  expect done
+  expect check_ins.first.state == "done"
+}
+
+test "another thread's check-in cannot be cancelled from here" {
+  given watch.joined = ["t-1"]
+  given watch.pending = [CheckIn { id: "c-9", thread: "t-2", channel: "ops-deploys", prompt: "x", at: "2026-03-02T10:15:00Z" }]
+  run on_message(m: msg("cancel c-9", false)) as operator
+  task respond returns Turn { reply: "Cancelled.", schedule: [], cancel: ["c-9"] }
+  expect failed
+  expect event notify.sent
+}
+
+test "a check-in comes due and finds something new" {
+  given queue check_ins has [{ id: "c-1", thread: "t-1", channel: "ops-deploys", prompt: "Is latency back to normal?", at: "2026-03-02T10:15:00Z", state: "ready" }]
+  run run_check_ins() as operator
+  task look returns "Latency is still 300 ms above normal."
+  tool post_message returns "ok"
+  expect done
+  expect event tool.called
+  expect check_ins.first.state == "done"
+}

@@ -1,0 +1,145 @@
+// An order as a saga: reserve, charge with retries, and when charging fails for
+// good, compensate and go to the end instead of dying.
+// After https://docs.langchain.com/oss/python/langgraph/fault-tolerance.md
+
+use roles { owner }
+
+type Status = "charged" | "compensated" | "unknown"
+
+type Order { id: Text, sku: Text, cents: Int, region: Text? }
+type Outcome { order: Text, status: Status, words: Text, rate: Text? }
+
+api stock {
+  url: "https://stock.example/v1"
+  key: STOCK_TOKEN
+  timeout: 30s
+  tool reserve(order: Text, sku: Text) -> Text once by order post "/reservations" "Reserve one item for an order."
+  tool release(order: Text) -> Text once by order post "/reservations/{order}/release" "Release what an order reserved."
+}
+
+api bank {
+  url: "https://bank.example/v1"
+  key: BANK_TOKEN
+  timeout: 120s
+  tool charge(order: Text, cents: Int) -> Text once by order post "/charges" "Charge an order."
+  tool charge_status(order: Text) -> Text get "/charges/{order}" "Whether an order was charged: charged or none."
+}
+
+api rates {
+  url: "https://rates.example/v1"
+  timeout: 5s
+  tool primary(region: Text) -> Text get "/rates/{region}" "The tax rate of a region."
+  tool fallback(region: Text) -> Text get "/fallback/{region}" "The tax rate of a region, from the slower table."
+}
+
+workflow checkout(order: Order) -> Outcome {
+  // a user-fixable error: ask, and go on with the answer
+  region = match order.region {
+    none => {
+      ask owner -> told: Text { label: "Which region does this order ship to?"  show: order.id  timeout 24h then notify owner "Order still waits for its region" }
+      yield told
+    }
+    r => { yield r }
+  }
+
+  // the first attempt on the primary API, every later one on the fallback
+  rate = for attempt in range(1, 3) {
+    got = for a in [attempt] isolated as missed with kind {
+      if a == 1 { call primary(region: region) -> r1: Text  yield r1 }
+      else { call fallback(region: region) -> r2: Text  yield r2 }
+    }
+    if !got.is_empty { yield got.first ?? "" }
+    if !got.is_empty { break }
+  }
+
+  call reserve(order: order.id, sku: order.sku) -> held: Text
+
+  // charge_payment: 3 attempts, on a passing failure only, waiting 1s then 2s
+  charged = for attempt in range(1, 3) {
+    got = for a in [attempt] isolated as missed with kind {
+      call charge(order: order.id, cents: order.cents) -> receipt: Text
+      yield receipt
+    }
+    let (_, why, kind) = missed.first ?? (attempt, "", "")
+    yield Try { receipt: got.first, kind: kind, why: why }
+    if !got.is_empty || kind != "transient" { break }
+    if attempt == 1 { wait 1s }
+    if attempt == 2 { wait 2s }
+  }
+
+  // the handler: runs once the attempts are used up, and routes to the end
+  let end = charged.last
+  outcome = match end?.receipt {
+    none => {
+      call charge_status(order: order.id) -> known: Text
+      if known == "charged" {
+        yield Outcome { order: order.id, status: "charged", words: "the answer was lost, the charge was not" }
+      } else {
+        call release(order: order.id) -> freed: Text
+        yield Outcome { order: order.id, status: "compensated", words: "{end?.kind ?? ""}: {end?.why ?? ""}" }
+      }
+    }
+    r => { yield Outcome { order: order.id, status: "charged", words: r } }
+  }
+
+  // finalize
+  say "Order {outcome.order}: {outcome.status} at {rate.first ?? "no"} tax ({outcome.words})"
+  return Outcome { ...outcome, rate: rate.first }
+}
+
+type Try { receipt: Text?, kind: Text, why: Text }
+
+fn order(region: Text?) -> Order { Order { id: "A-17", sku: "mug", cents: 1500, region: region } }
+
+test "it goes through" {
+  run checkout(order: order("CA")) as owner
+  tool primary returns "8%"
+  tool reserve returns "held"
+  tool charge returns "receipt 9"
+  expect done
+  expect result.status == "charged"
+  expect result.rate == "8%"
+}
+
+test "the connection drops twice, then the charge goes through" {
+  run checkout(order: order("CA")) as owner
+  tool primary returns "8%"
+  tool reserve returns "held"
+  tool charge fails "HTTP 503 unavailable" then fails "connection reset" then returns "receipt 9"
+  later 1m
+  expect done
+  expect result.words == "receipt 9"
+}
+
+test "the card is refused: no second attempt, and what was reserved is let go" {
+  run checkout(order: order("CA")) as owner
+  tool primary returns "8%"
+  tool reserve returns "held"
+  tool charge fails "HTTP 400 card declined" then returns "receipt 9"
+  tool charge_status returns "none"
+  tool release returns "freed"
+  expect done
+  expect result.status == "compensated"
+}
+
+test "three timeouts, yet the bank did charge" {
+  run checkout(order: order("CA")) as owner
+  tool primary returns "8%"
+  tool reserve returns "held"
+  tool charge fails "timeout after 120s"
+  tool charge_status returns "charged"
+  later 1m
+  expect done
+  expect result.status == "charged"
+}
+
+test "no region: a person says, and the first rate API is down" {
+  run checkout(order: order(none)) as owner
+  answer told with provide "NY"
+  tool primary fails "HTTP 502 bad gateway"
+  tool fallback returns "4%"
+  tool reserve returns "held"
+  tool charge returns "receipt 9"
+  expect done
+  expect result.rate == "4%"
+}

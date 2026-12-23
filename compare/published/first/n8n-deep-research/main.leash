@@ -1,0 +1,220 @@
+// n8n, "Host Your Own AI Deep Research Agent with n8n, Apify and OpenAI o3":
+// https://n8n.io/workflows/2878
+// A form (what, how deep, how broad); up to three questions to clarify it, one by
+// one; a page for the report; then, in the background, rounds of research, each
+// beginning from what the last one asked; and a report, written block by block.
+use roles { owner, analyst }
+
+agent researcher { provider: openai  model: "o3-mini"  key: OPENAI_API_KEY }
+agent writer     { provider: openai  model: "o3-mini"  key: OPENAI_API_KEY  thinking: high }
+agent clerk      { provider: openai  model: "gpt-4o-mini"  key: OPENAI_API_KEY }
+
+type Plan { title: Text, description: Text }
+
+type Hit { url: Text, status: Text, markdown: Text untrusted }
+
+type Search { query: Text, goal: Text }
+
+type Learned { learnings: List<Text>, follow_ups: List<Text> }
+
+type Finding { goal: Text, learnings: List<Text>, follow_ups: List<Text>, urls: List<Text> }
+
+type BlockKind = "heading_1" | "heading_2" | "heading_3" | "paragraph" | "bulleted_list_item" | "numbered_list_item" | "table_row"
+
+type Block { kind: BlockKind, text: Text }
+
+type Status = "Not started" | "In progress" | "Done"
+
+api apify {
+  url: "https://api.apify.com/v2/acts"
+  key: APIFY_TOKEN
+  timeout: 180s
+  tool browse(query: Text) -> List<Hit> reads post "/apify~rag-web-browser/run-sync-get-dataset-items" "Search the web, and read the pages found."
+}
+
+api notion {
+  url: "https://api.notion.com/v1"
+  key: NOTION_TOKEN
+  timeout: 60s
+  tool create_page(title: Text, description: Text, status: Status, request: Text) -> Text once post "/pages" "Create the page of a report."
+  tool set_status(page: Text, status: Status) -> Text patch "/pages/{page}" "Say how far a page is."
+  tool append_blocks(page: Text, blocks: List<Block>) -> Text patch "/blocks/{page}/children" "Add blocks at the end of a page."
+}
+
+policy { limit rounds 100 }
+
+fn wanted(q: Text) -> Text = "{q} -filetype:pdf (-site:tiktok.com OR -site:instagram.com OR -site:youtube.com OR -site:linkedin.com OR -site:reddit.com)"
+
+fn expert() -> Text = "You are an expert researcher. The user is an experienced analyst: be detailed, exact and well organised. If they speak of something after your knowledge ends, assume they are right."
+
+// The form. It ends once the research has begun.
+workflow main(prompt: Text, depth: Int = 1, breadth: Int = 1) -> Text {
+  access { run: [owner, analyst] }
+  on fail { retry 2  notify owner "The research could not begin"  abort }
+  ensure depth >= 1 && depth <= 5 else "a depth from 1 to 5"
+  ensure breadth >= 1 && breadth <= 5 else "a breadth from 1 to 5"
+
+  task clarify -> questions: List<Text> {
+    goal:   "Ask up to 3 questions that clarify the direction of this research; fewer if it is clear: {prompt}"
+    system: "{expert()}"
+    by:     researcher
+    ensure questions.len <= 3 else "three at most"
+  }
+  answers = for q in questions {
+    ask analyst -> answer: Text { label: "A question to clarify the research"  show: q }
+    yield "Q: {q}\nA: {answer}"
+  }
+  let query = "Initial query: {prompt}\nFollow-up Questions and Answers:\n{answers.join("\n")}"
+
+  task name_it -> plan: Plan {
+    goal: "A title and a description for the report of this research: {query}"
+    by:   clerk
+    ensure plan.title.exists && plan.title.words <= 15 else "a title of at most 15 words"
+    ensure plan.description.exists
+  }
+  let request = uuid()
+  call create_page(title: plan.title, description: plan.description, status: "Not started", request: request) -> page: Text
+  spawn research(query: query, depth: depth, breadth: breadth, page: page) -> child
+  return "Thank you. The report will be at {page}."
+}
+
+// One query: search terms, and for each the pages found and what they teach.
+workflow learn_from(query: Text, learnings: List<Text>, breadth: Int) -> List<Finding> {
+  agent: researcher
+  task serp -> searches: List<Search> {
+    goal: """
+      Give at most {breadth} web searches (keywords only, each unlike the others) to research: {query}
+      {if learnings.is_empty { "" } else { "What earlier research found, to be more specific:\n" + learnings.map(l => "* {l}").join("\n") }}
+      """
+    system: "{expert()}"
+    ensure searches.len >= 1 && searches.len <= breadth else "at most {breadth} searches"
+    ensure searches.map(s => s.query).unique.len == searches.len else "no search twice"
+  }
+  found = for s in searches {
+    hits = for one in [s] isolated as lost with kind {
+      call browse(query: wanted(one.query)) -> got: List<Hit>
+      yield got
+    }
+    // a refused key stops everything; any other failure is an empty search
+    if lost.any((n, why, kind) => kind == "auth") { fail "Apify refused the key: check APIFY_TOKEN" }
+    let pages = hits.flatten.filter(h => h.status == "handled" && !h.markdown.is_blank)
+    learned = if pages.is_empty { yield Learned { learnings: [], follow_ups: [] } } else {
+      task digest -> l: Learned {
+        goal: """
+          From these pages found for "{s.query}", at most 3 learnings (dense, exact, with names, figures and dates) and at most 3 questions to go further.
+          {pages.map(p => "<content>\n{p.markdown.first_chars(25000)}\n</content>").join("\n")}
+          """
+        system: "{expert()}"
+        ensure l.learnings.len <= 3 && l.follow_ups.len <= 3 else "three of each at most"
+      }
+      yield l
+    }
+    yield Finding { goal: s.goal, learnings: learned.learnings, follow_ups: learned.follow_ups, urls: pages.map(p => p.url) }
+  }
+  return found
+}
+
+workflow research(query: Text, depth: Int, breadth: Int, page: Text) -> Text {
+  agent: writer
+  on error { notify owner "The research for {page} stopped" }
+  on fail { retry 2  notify owner "The research for {page} stopped"  abort }
+  call set_status(page: page, status: "In progress") -> a: Text
+
+  // The original calls itself for each query; here a round takes all the queries of
+  // its depth. As there, the first round is depth 0.
+  all = repeat until round > depth {
+    let before = previous(findings) ?? []
+    let known = before.flat_map(f => f.learnings)
+    let queries = if round == 1 { [query] } else {
+      (previous(fresh) ?? []).map(f => "Previous research goal: {f.goal}\nFollow-up research directions: {f.follow_ups.join("\n")}")
+    }
+    groups = for q in queries {
+      run learn_from(q, known, breadth) -> got
+      yield got
+    }
+    let fresh = groups.flatten
+    let findings = before + fresh
+    yield findings
+  }
+
+  let learnings = all.flat_map(f => f.learnings)
+  let urls = all.flat_map(f => f.urls).unique
+  task report -> text: Text {
+    goal: """
+      Write a final report, in Markdown, of three pages or more, on: {query}
+      Use ALL of these learnings:
+      {learnings.map(l => "<learning>{l}</learning>").join("\n")}
+      """
+    system: "You are an expert and insightful researcher. Headings, lists and tables only where they help."
+    ensure text.words >= 20 else "a report"
+  }
+
+  for part in text.split("\n\n").filter(p => !p.is_blank) isolated as _lost {
+    task to_blocks -> blocks: List<Block> {
+      goal: "Convert this piece of a report into Notion blocks, all of it, unchanged:\n{part}"
+      by:   clerk
+      ensure blocks.len >= 1
+    }
+    call append_blocks(page: page, blocks: blocks.vouch("a page of our own workspace, which a person reads")) -> r: Text
+  }
+  let sources = [Block { kind: "heading_2", text: "Sources" }] + urls.map(u => Block { kind: "bulleted_list_item", text: u })
+  call append_blocks(page: page, blocks: sources.vouch("addresses, shown as text")) -> s: Text
+  call set_status(page: page, status: "Done") -> d: Text
+  return "{learnings.len} learnings from {urls.len} pages"
+}
+
+fn hit(u: Text, t: Text) -> Hit = Hit { url: u, status: "handled", markdown: t }
+
+test "the form: two questions, one after the other, and the research begins" {
+  run main(prompt: "electric kettles in Europe", depth: 1, breadth: 2) as analyst
+  task clarify returns ["Which countries?", "Which years?"]
+  answer answer when q == "Which countries?" with provide "Belgium"
+  answer answer with provide "2026"
+  task name_it returns Plan { title: "Kettles in Europe", description: "The market of electric kettles" }
+  tool create_page returns "page-1"
+  expect done
+  expect begun research
+  expect told name_it "Belgium"
+}
+
+test "a depth of six is refused" {
+  run main(prompt: "kettles", depth: 6) as analyst
+  expect failed
+}
+
+test "two rounds, the second from what the first asked" {
+  run research(query: "kettles", depth: 1, breadth: 1, page: "page-1") as owner
+  tool set_status returns "ok"
+  task serp when query == "kettles" returns [Search { query: "kettle market", goal: "size of the market" }]
+  task serp when query.contains("Who leads?") && learnings.contains("2 million sold") returns [Search { query: "kettle leaders", goal: "who leads" }]
+  tool browse when query.starts_with("kettle market") returns [hit("https://a.example", "2 million sold"), Hit { url: "https://b.example", status: "failed", markdown: "" }]
+  tool browse when query.starts_with("kettle leaders") returns [hit("https://c.example", "Nord leads"), hit("https://a.example", "again")]
+  task digest when s.query == "kettle market" returns Learned { learnings: ["2 million sold"], follow_ups: ["Who leads?"] }
+  task digest returns Learned { learnings: ["Nord leads"], follow_ups: ["Since when?"] }
+  task report returns "# Kettles\n\nTwo million kettles were sold in Europe in 2026, says one page, and the brand Nord leads this market by far today.\n\nThe end."
+  task to_blocks returns [Block { kind: "paragraph", text: "x" }]
+  tool append_blocks returns "ok"
+  expect result == "2 learnings from 2 pages"
+  expect told report "Nord leads"
+}
+
+test "a refused key stops the research" {
+  run research(query: "kettles", depth: 1, breadth: 1, page: "page-1") as owner
+  tool set_status returns "ok"
+  task serp returns [Search { query: "kettle market", goal: "size of the market" }]
+  tool browse fails "401 unauthorized"
+  expect failed
+}
+
+test "a search that is down teaches nothing, a block that cannot be added is passed over" {
+  run research(query: "kettles", depth: 1, breadth: 1, page: "page-1") as owner
+  tool set_status returns "ok"
+  task serp returns [Search { query: "kettle market", goal: "size of the market" }]
+  tool browse fails "500 down"
+  task report returns "# Kettles\n\nNothing could be found on the kettles of Europe today, since the search was down for the whole of the research."
+  task to_blocks when part.starts_with("#") returns [Block { kind: "heading_1", text: "Kettles" }]
+  task to_blocks returns [Block { kind: "paragraph", text: "Nothing" }]
+  tool append_blocks when blocks.at(1).kind == "heading_1" fails "400 invalid"
+  tool append_blocks returns "ok"
+  expect result == "0 learnings from 0 pages"
+}

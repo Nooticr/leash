@@ -66,8 +66,9 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   served after a restart, and the runs of the old one go on under the version
   they began on. Each member's server holds loops (schedules, its inbox, its
   tenants) over its folder of runs that cannot yet be handed to a newer one in
-  the same process, and two servers on one folder would play the same runs. A member started alone, outside
-  its workspace's process, tells nobody else.
+  the same process. (Servers of separate processes do share a folder: [§12](https://github.com/nooticr/leash/blob/main/SPEC.md#12-the-server), "In
+  production".) A member started alone, outside its workspace's process, tells nobody
+  else.
 - **Runs that go on for ever** ([§6](https://github.com/nooticr/leash/blob/main/SPEC.md#6-order-loops-and-branches)): `begin again` begins the next run on the version
   the program is served in, and hands it inputs and signals, nothing else: what is
   carried in a queue, a note or a lock is the board's, and stays there. A run that
@@ -75,6 +76,16 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
 - **An agent cut short** keeps the turns it ended and the calls it made; the half of a
   sentence a model was writing when it was stopped is in the live feed, and is no
   result.
+- **A step that goes quiet** is not told from one that works: a `timeout` bounds the whole of
+  a task or a call, and there is none for so long without a sign of life. An `on fail` chooses
+  by kind of failure, and not by a condition of the program's own.
+- **A workflow that serves one subject** for years takes what comes to it one thing at a time:
+  a question asked of it waits behind the command it is playing. `leash status` answers from
+  outside meanwhile.
+- **What an agent hands on** to the next is its result, never the calls it made. The next one
+  is told of them only by a field that says so.
+- **A person's forms** are the questions of `ask`, answered in the terminal, over HTTP or by an
+  application's own page. The page `leash serve --view` shows runs, and is no place to make forms.
 - **Packages** ([§1](https://github.com/nooticr/leash/blob/main/SPEC.md#1-a-program)) come from git or from a folder: there is no registry. A
   range of versions takes the highest tag in it on its own: two declarations
   of one package whose ranges take two commits are refused, not reconciled

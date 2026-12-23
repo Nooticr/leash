@@ -183,6 +183,12 @@ The rules are few, and each exists so that a run is reproducible:
   the new value, which is why the first run returned `1 run(s) so far`. A run
   played again reads its first line, never the board: it cannot see a value
   a later run wrote.
+- **Under a lock, read again.** Once a [`hold`](ch12-04-locks.md) is had, the run sees
+  its notes as they are at that moment, with what the run before it wrote. It is on the
+  journal, on the line that says the lock was taken. So the place to decide on a note
+  that others write is inside a lock.
+- **After a branch, what it wrote.** The steps after a `parallel`, a `for … parallel` or
+  a `race` read what their branches wrote to a note.
 - **Written once.** A `note` step played again after a crash finds its
   answer on the board or its line on the journal, and changes nothing.
 - **Two runs at once.** `note x = v` writes only if the note is still at the

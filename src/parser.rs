@@ -2550,8 +2550,24 @@ impl<'s> Parser<'s> {
         Ok((args, names))
     }
 
-    /// An address: written out, or the NAME of a variable that holds it.
+    /// The address of a service, which is held to being one: the words of a
+    /// string stand as they are written here, and a name in braces would be sent
+    /// to as such. (A database's says its kind, and `db.rs` reads it.)
     fn address(&mut self, what: &str) -> PResult<(Option<String>, Option<String>)> {
+        let line = self.line();
+        let at = self.place(what)?;
+        if let Some(said) = &at.0 {
+            if said.contains('{') || !(said.contains("://") || said.is_empty()) {
+                return Err(format!(
+                    "line {line}: {what}: `url` is an address (\"https://...\"), or the NAME of a variable that holds one: \"{said}\" is neither. It is the same for every call; what differs from one to the next stands in the path of a tool (`post \"/orders/{{id}}\"`)"
+                ));
+            }
+        }
+        Ok(at)
+    }
+
+    /// An address: written out, or the NAME of a variable that holds it.
+    fn place(&mut self, what: &str) -> PResult<(Option<String>, Option<String>)> {
         let line = self.line();
         match self.peek().clone() {
             Tok::Str(_) => Ok((Some(self.string()?), None)),
@@ -3330,13 +3346,22 @@ impl<'s> Parser<'s> {
                         ))
                     }
                 }
+            } else if self.setting("tries")? {
+                match self.bump() {
+                    Tok::Int(n @ 1..=20) => e.tries = Some(n as u64),
+                    _ => {
+                        return Err(format!(
+                            "line {line}: `tries` is how many times one call is sent at most while the service is busy or briefly down: from 1 (sent once, and its failure is the program's) to 20"
+                        ))
+                    }
+                }
             } else if self.eat_kw("tool") {
                 let t = self.tool_contract(line, true)?;
                 e.names.push(t.name.clone());
                 e.apis.push(t);
             } else {
                 return Err(format!(
-                    "line {line}: an api holds `url`, `key` or `oauth {{ ... }}`, `x402 {{ ... }}`, `header`, `timeout` and its `tool`s"
+                    "line {line}: an api holds `url`, `key` or `oauth {{ ... }}`, `x402 {{ ... }}`, `header`, `timeout`, `tries` and its `tool`s"
                 ));
             }
             self.eat_sym(",");
@@ -3598,7 +3623,7 @@ impl<'s> Parser<'s> {
                 // The connection string holds a password: written out only
                 // for a file (`"sqlite:data/shop.db"`), else a variable,
                 // read like a key, each tenant's own when `per tenant`.
-                let (url, var) = self.address(&what)?;
+                let (url, var) = self.place(&what)?;
                 e.url = url;
                 e.key = var;
                 if self.is_kw("per") && self.is_kw_at(1, "tenant") {
@@ -4303,6 +4328,60 @@ impl<'s> Parser<'s> {
         })
     }
 
+    /// `event lock.waiting in pay`, `begun reminder(id: 7)`, `emitted paid`,
+    /// `notified owner "not charged"`: in a test, at least one; `2 times`
+    /// after it, so many; `!` before it, none.
+    #[inline(never)]
+    fn counted(&mut self) -> PResult<Option<Expectation>> {
+        let none = self.is_sym("!");
+        let at = usize::from(none);
+        let named = matches!(self.peek_n(at + 1), Tok::Ident(_));
+        let of = ["event", "begun", "emitted", "notified"]
+            .into_iter()
+            .find(|w| named && self.is_kw_at(at, w));
+        let Some(of) = of else {
+            return Ok(None);
+        };
+        (0..=at).for_each(|_| {
+            self.bump();
+        });
+        let e = match of {
+            "event" => {
+                let kind = self.dotted()?;
+                let step = match self.eat_kw("in") {
+                    true => Some(self.ident()?),
+                    false => None,
+                };
+                Expectation::Event(kind, step)
+            }
+            "begun" => Expectation::Begun(self.seen()?),
+            "emitted" => Expectation::Emitted(self.ident()?),
+            _ => {
+                let role = self.ident()?;
+                let text = match self.peek() {
+                    Tok::Str(_) => Some(self.string()?),
+                    _ => None,
+                };
+                Expectation::Notified(role, text)
+            }
+        };
+        if none {
+            return Ok(Some(Expectation::Count(Box::new(e), 0)));
+        }
+        if let (Tok::Int(n), true) = (
+            self.peek().clone(),
+            self.is_kw_at(1, "times") || self.is_kw_at(1, "time"),
+        ) {
+            self.bump();
+            self.bump();
+            return match usize::try_from(n) {
+                Ok(n) => Ok(Some(Expectation::Count(Box::new(e), n))),
+                Err(_) => self.err("what a test counts is counted from 0"),
+            };
+        }
+        Ok(Some(e))
+    }
+
     fn named_args(&mut self) -> PResult<Vec<(String, Expr)>> {
         self.expect_sym("(")?;
         let mut args = vec![];
@@ -4783,6 +4862,8 @@ impl<'s> Parser<'s> {
                         }
                         Expectation::Called(all)
                     }
+                } else if let Some(e) = self.counted()? {
+                    e
                 } else if self.is_sym("!")
                     && self.is_kw_at(1, "called")
                     && matches!(self.peek_n(2), Tok::Ident(_))
@@ -4793,9 +4874,6 @@ impl<'s> Parser<'s> {
                 } else if self.is_kw("said") && matches!(self.peek_n(1), Tok::Str(_)) {
                     self.bump();
                     Expectation::Said(self.string()?)
-                } else if self.is_kw("begun") && matches!(self.peek_n(1), Tok::Ident(_)) {
-                    self.bump();
-                    Expectation::Begun(self.seen()?)
                 } else if self.is_kw("loaded") && matches!(self.peek_n(1), Tok::Ident(_)) {
                     self.bump();
                     Expectation::Loaded(self.ident()?)
@@ -4813,9 +4891,6 @@ impl<'s> Parser<'s> {
                     self.bump();
                     let task = self.ident()?;
                     Expectation::Told(task, self.string()?)
-                } else if self.is_kw("emitted") && matches!(self.peek_n(1), Tok::Ident(_)) {
-                    self.bump();
-                    Expectation::Emitted(self.ident()?)
                 } else if self.is_kw("rule") && matches!(self.peek_n(1), Tok::Ident(_)) {
                     self.bump();
                     let name = self.ident()?;
@@ -4837,14 +4912,6 @@ impl<'s> Parser<'s> {
                         (Expr::Var("result".into()), "result".to_string())
                     };
                     Expectation::Snapshot { name, of, src }
-                } else if self.eat_kw("event") {
-                    let kind = self.dotted()?;
-                    let step = if self.eat_kw("in") {
-                        Some(self.ident()?)
-                    } else {
-                        None
-                    };
-                    Expectation::Event(kind, step)
                 } else {
                     let (e, src) = self.expr_src()?;
                     Expectation::Expr(e, src)
@@ -8565,7 +8632,7 @@ impl<'s> Parser<'s> {
                 let tool = self.ident()?;
                 if self.is_sym("(") {
                     return self.stop(&format!(
-                        "a hook calls a tool that takes nothing, `call {tool}`: what puts back something this run did is written after the step that did it, `undo {{ call {tool}(...) -> done: Text }}`"
+                        "a hook's `call` names a handler, with nothing after it: `handlers app {{ url: APP_URL  use: [{tool}] }}` sends your application the hook, the step, the reason and the values the run holds. To undo with a tool what this run did, write after the step that did it: `undo {{ call {tool}(...) -> done: Text }}`"
                     ));
                 }
                 v.push(Action::Call(tool));

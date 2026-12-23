@@ -24,16 +24,30 @@ the policy, the person asked and the journal see the whole call.
 refused skip "Offer a voucher"`: the agent hears the no, with the reason (`leash answer ...
 reject --reason "too soon"`), and goes on in the same attempt.
 
+**Written by readers of the book.** Thirty-four workflows that Temporal, LangGraph, Inngest,
+OpenAI, CrewAI, Pydantic and n8n publish were written by AI agents that had only the book and
+the compiler, and said what they could not write. None was out of reach; most missed something
+the first time. What came of it is above and below, and the programs, with each verdict, are in
+[`compare/published`](compare/published/README.md).
+
 **Also in the language**
 
 - `return` may end a branch: `if known != none { return known.says }`.
 - `wait n * 30s` and `wait until day` wait what the run works out.
 - `for x in xs parallel n`, with `n` a value of the run.
+- `api callbacks { tool tell(to: Url, job: Text) -> Text once post "{to}" "..." }`: an address
+  that comes with the request, for a caller who says where to be told. It gets no key, goes
+  to `https://` only, and never to this machine or its network unless the policy names the host.
+- `tries: 1` in an `api` sends a call once. The engine asks a busy service again up to six
+  times by itself, which came on top of every `retry` and could not be turned off.
+- A `race` no longer waits for the answer of a call that only reads, once another way has won.
+- Notes and figures are read again once a lock is had, so what a `hold` checks is true then.
 - When a branch of a `parallel` fails, the others are stopped where they are, and not paid for.
 - Tests: `expect called refund(cents: 500) then notify_owner`, `expect called refund 2 times`,
   `expect !called refund`, `expect said "..."`, `expect failed "too many"`, `expect begun
-  account(points: 40)`, `answer ok with reject "why"`, `tool fetch takes 5s returns ...`. One
-  that does not hold says what the values were.
+  account(points: 40)`, `answer ok with reject "why"`, `tool fetch takes 5s returns ...`,
+  `expect notified owner "not charged"`, `expect !event run.failed`, `expect emitted paid 2 times`.
+  One that does not hold says what the values were.
 - `leash runs` says which run goes on in the place of one that ended.
 - A journal given where a command takes the program is said so, and not read as a program.
 
@@ -115,6 +129,20 @@ at their moment, where they could be half a minute late. A run that only waits c
 - **Runs that never went on.** One begun by `spawn`, or by an approval that is `queued`, in a program with `use
   context`, was never given its values and stayed at `starting`. One whose agent worked beside an open
   question or wait was not taken up after a restart.
+- **A run asked for was never begun.** A server clears the versions no run is on, and could take
+  away the copy a run was writing at that moment, or the one it was about to begin on. The caller
+  had its answer and an id, and the run did not exist. It was rare: the clearing had to fall in
+  the few milliseconds in which a run begins.
+- **Under a lock, a run decided on old notes.** Eight signals at once could open one
+  customer's account three times, each run in its turn: it had read the note before it had
+  the lock. In ten trials of eight, the account was right in five; it is now in all ten.
+- **What a branch wrote to a note was lost.** After a `parallel` or a `for … parallel`, the
+  steps that followed read the note as it was before, and wrote over what the branches had
+  written.
+- **`leash cancel` was not heard during a run's last step.** It said "cancelled" and the run
+  ended "done". The run now stops, and the command says so when it came too late.
+- **Two memories, one written.** A task that `remembers` in two, one of which another run had
+  written meanwhile, kept the first and said that nothing was written. It is all or none.
 - **A test could pass that checked nothing**, when an agent's tool was never answered.
 - Waking a run was slow in a folder with many thousands of signals.
 - Three tests of the project failed in a fresh clone.
@@ -161,6 +189,14 @@ at their moment, where they could be half a minute late. A run that only waits c
 - `leash history` lists the signals a run waited for and what came. `leash fork --set` of a
   question says how to go back to it with `--at`: what a person answered is not rewritten, since a
   no made a yes would let a call through that nobody allowed.
+- `if x == none { yield y } else { yield x }` was refused where its two branches the other way
+  round were not: the type is the one that holds both, whichever is written first.
+- A memory or a note of records whose type marks a field `untrusted` takes them as they are:
+  the whole note had to be marked. Lists joined with `+` keep telling their fields apart.
+- All the calls of one turn are put to a person together under `refused skip`, those of a
+  tool that is `once` too. The book said it of every `approve`; without `refused skip` they
+  come one at a time, since a no ends the task.
+- `url: "{to}"` in an `api` is refused by `leash check`: it was sent to as written.
 - `leash fmt` sets a line that goes on with the one above deeper than it: a tool's `require`, an
   `ensure`'s `else`, the body of `fn f(n: Int) -> Text =` on its own line, a condition that ends on
   `&&`, and the blocks those lines open. They were pulled back to the margin of the block, so

@@ -1374,6 +1374,29 @@ failure it is is read from its status and its words; `fails 409 as ok`, in the
 tool's declaration, says that a status or some words are an answer, or another
 kind (§7, failure kinds).
 
+`tries: 2` in an `api` is how many times the engine sends one call at most while the
+service is busy or briefly down (§7, *The engine's own retries*): six when nothing is
+said, and `tries: 1` sends it once and hands its failure to the program. What a program
+adds with `retry` comes on top: `tries: 1` under `on fail { retry 2 }` is three requests
+at most.
+
+**An address that comes with the call.** Whoever asks for a job may say where to tell
+them that it is done. An `api` with no `url` holds tools whose whole address is one of
+their inputs, a `Url`:
+
+```
+api callbacks {
+  tool tell(to: Url, job: Text) -> Text  once post "{to}" "Tells whoever asked that a job is done."
+}
+```
+
+The other inputs go in the query or the body, as for any tool. It gets no `key`,
+`oauth` or `x402`: whoever gave the address would be sent the key. It is held to the
+policy's `egress` as any `Url` argument, and further: `https://` only, and never this
+machine or its network by what the name resolves to, but at a host an `egress allow`
+names. An address marked `untrusted` is untrusted text like another, and this tool acts:
+the call is refused until a person approves it, or the program vouches for the address.
+
 What goes into the path is one segment of it: a value is percent-encoded, and
 `.` or `..` is refused, since a server folds them into the path and the call
 would land on a route the program never wrote. The key goes only where the
@@ -5504,6 +5527,9 @@ none. (Elsewhere this is called a saga, or compensation.)
   `wait for signal`, a `follow` or a `watch` in it is refused, since a run told to
   stop at once ends with its `undo`s. Nor may it `return`, or hold an `undo`. A
   task may stand in it, a `call` with its own `on fail`, a `run`.
+- **It may find nothing to take back.** One written ahead of a step is played also where
+  that step never began: the run was told to stop, or failed, just before it. What it
+  calls must do no harm then, as a cancel by a key does none.
 - **When it is played.** Before the workflow's `on cancel`, `on error` and `on
   finalize`. A workflow begun with `run` that ended well has nothing left to undo:
   if what comes after it must undo it too, the caller writes the `undo`.
@@ -5554,8 +5580,9 @@ yes = for reader in [a, b, c] parallel 3 first 2 {
   what follows the race begins once they have ended (`race.settled`):
   - a model's turn is let go of: the connection is closed, `turn.dropped` says
     so, and no token of it is counted (the provider may charge what it wrote);
-  - a tool call already sent, or a task handed to a remote agent, is waited for,
-    and its answer is on the journal;
+  - a tool call that only reads is let go of too (`tool.failed` says so); one that
+    acts, or a task handed to a remote agent, is waited for, since it was done, and its
+    answer is on the journal;
   - a question is withdrawn: an answer given after is refused, and says why;
   - a lock is let go of once the steps under it have wound up;
   - a workflow under way plays its `on cancel` and `on finalize`.
@@ -6402,8 +6429,10 @@ ends the attempt on the first of these.
 
 **The engine's own retries.** A service that answers 429, 500, 502, 503 or
 529 is asked again by the engine itself before the run hears of it (up to six
-tries of an `api` tool, four of a model, waiting `Retry-After`, or 2s, 4s,
-... , at most 20 seconds a try). That is the transport's patience and it is
+tries of an `api` tool, or as many as its `tries:` says; four of a model; waiting
+`Retry-After`, or 2s, 4s, ... , at most 20 seconds a try). So one attempt of a program
+may be several requests: `retry 1` on a `call` whose service answers 503 is twelve,
+and with `tries: 1` two. That is the transport's patience and it is
 unchanged: only what is still failing after it is read as a kind, and an
 `on fail transient` with `backoff` is for the longer wait that follows it.
 One difference, for a program that writes an `on fail quota`: a service that
@@ -6569,8 +6598,9 @@ for` that agent (below).
   are read back (§11, *Resuming*), waiting on a person is not a new
   attempt, spends none of the task's retries (`task.attempt_resumed` in the
   journal), and a later attempt that asks for a `once` call the person let
-  through finds it done (`once.found`). The calls one turn asks for are put to people
-  together, not one after the answer to another. On a no the task fails there and then: nothing is sent, no
+  through finds it done (`once.found`). With `refused skip` (below), the calls one turn
+  asks for are put to people together; without it they come one at a time, since a no
+  to the first ends the task and the others with it. On a no the task fails there and then: nothing is sent, no
   model is called to hear it, nothing is tried again, and the failure policy
   tells who it must.
   With `refused skip` (`approve tool_call mail.send by owner, timeout 24h, refused
@@ -7905,7 +7935,16 @@ kept is held to it again when it is read.
   (last writer wins). `note x += v` is applied to what is there at that
   moment, so that additions made side by side all count, and never fails for
   that. A note is not live: another run's later write is not seen by this
-  run before it ends.
+  run before it ends, but for what follows.
+- *Under a lock they are read again.* When a `hold` is had, the notes this run reads
+  are read again as they are then (`lock.taken` keeps those that had changed), and so
+  the figures: what the run before it wrote under that lock is seen, and a `note x =
+  v` in the block writes over it knowingly. It is how runs that decide on what a note
+  says take turns: `hold desk { if !desk.open { …  note desk.open = true } }`.
+- *What a branch wrote is read after it.* The steps after a `parallel`, a `for …
+  parallel` or a `race` read what those branches wrote. Side by side, each branch reads
+  its own; two that write one note with `=` are told of each other like two runs, and
+  `+=` counts both.
 - *When the program changes.* A kept value that no longer fits the type the
   note is declared with stops the run before it does anything, and says which
   note, what it holds and how to put it right (`leash notes <program>
@@ -8284,6 +8323,9 @@ workflow transfer(from: Text, to: Text, cents: Int) -> Text {
   holds it, or the `else` is played: `hold deploy within 0s { ... } else { say
   "another run deploys" }`. With an `else`, a name made in either block stays
   in it.
+- **What it finds is what the last one left.** The notes and figures the run reads are
+  read again once the lock is had (§8, *Notes*), so a check inside the block is made on
+  what is true then, and not on what was when the run began.
 - **First come, first served.** A run that finds the lock taken keeps its
   place, and who comes later does not go before it: a run that reads does not
   pass one that waits to write.
@@ -8494,7 +8536,9 @@ that does not get that far writes nothing: a reply that failed its checks, or
 a task that was abandoned, leaves the memory as it was. A task writes only a
 subject it has read, with the same key written the same way, so that every
 write is held to a version. A task that is open (`explore`) may not
-`remembers`: remember what the picked candidate says in a task after it.
+`remembers`: remember what the picked candidate says in a task after it. A task may
+write several memories, a `remembers` for each: all of them are written, or, where
+another run wrote one of them meanwhile, none.
 
 **Two runs at once.** Every subject has a version, counted by writes. A write
 is made only if the subject is still at the version the run read: if another
@@ -8926,7 +8970,10 @@ test "a note that is too long goes up to the owner" {
   expect called refund(cents: 500) then notify_owner   // the tools and handlers called, in this order
   expect called refund 2 times                      // how many; `expect !called refund`: none
   expect said "sent to Ana"                         // a `say` whose text holds this
+  expect notified owner "not charged"               // a `notify` to this role, with this in it
   expect event tool.denied in research
+  expect !event run.failed                          // none; so for `emitted`, `begun`, `notified`
+  expect emitted paid 2 times                       // and so many of each
   expect snapshot "leads" of result                 // the value a file of snapshots/ keeps (below)
 }
 ```
@@ -10388,6 +10435,10 @@ nothing.
   called) is let to finish, because a call that left cannot be unmade; what
   it gives is put on record and nothing follows it. A model that hands in a
   good result as the word comes has its task kept `done`.
+- **During the last step too.** A word that comes while a run's last step is under way
+  stops it like any other: the step is let to finish, the `undo`s are played, and the run
+  is `cancelled`, not `done`. `leash cancel` says so when it came too late, and nothing
+  was stopped.
 - **What does not happen.** A stopped task is not a failed one: nothing is
   tried again, no `on fail` is played, nobody is asked what to do and
   nobody is told an agent failed.
@@ -12226,8 +12277,9 @@ prints the command if it is not; `leash deploy` never stores credentials.
   served after a restart, and the runs of the old one go on under the version
   they began on. Each member's server holds loops (schedules, its inbox, its
   tenants) over its folder of runs that cannot yet be handed to a newer one in
-  the same process, and two servers on one folder would play the same runs. A member started alone, outside
-  its workspace's process, tells nobody else.
+  the same process. (Servers of separate processes do share a folder: §12, "In
+  production".) A member started alone, outside its workspace's process, tells nobody
+  else.
 - **Runs that go on for ever** (§6): `begin again` begins the next run on the version
   the program is served in, and hands it inputs and signals, nothing else: what is
   carried in a queue, a note or a lock is the board's, and stays there. A run that
@@ -12235,6 +12287,16 @@ prints the command if it is not; `leash deploy` never stores credentials.
 - **An agent cut short** keeps the turns it ended and the calls it made; the half of a
   sentence a model was writing when it was stopped is in the live feed, and is no
   result.
+- **A step that goes quiet** is not told from one that works: a `timeout` bounds the whole of
+  a task or a call, and there is none for so long without a sign of life. An `on fail` chooses
+  by kind of failure, and not by a condition of the program's own.
+- **A workflow that serves one subject** for years takes what comes to it one thing at a time:
+  a question asked of it waits behind the command it is playing. `leash status` answers from
+  outside meanwhile.
+- **What an agent hands on** to the next is its result, never the calls it made. The next one
+  is told of them only by a field that says so.
+- **A person's forms** are the questions of `ask`, answered in the terminal, over HTTP or by an
+  application's own page. The page `leash serve --view` shows runs, and is no place to make forms.
 - **Packages** (§1) come from git or from a folder: there is no registry. A
   range of versions takes the highest tag in it on its own: two declarations
   of one package whose ranges take two commits are refused, not reconciled

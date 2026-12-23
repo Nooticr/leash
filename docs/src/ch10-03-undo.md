@@ -128,6 +128,10 @@ hotel is asked to cancel whatever was booked under that key, and a service that 
 nothing says so. `expect called book_hotel then charge then cancel_hotel` is the whole
 point of the program in one line, and `expect !called cancel_hotel` its other half.
 
+An `undo` written ahead may also be played though its call was never made: the run was
+told to stop just before it. So let it call only what does no harm when there is nothing
+to take back, as a cancel by key does.
+
 ## What it may hold
 
 Any step that does not wait for somebody: a `call`, with its own `on fail`; a `say`; a

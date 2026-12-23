@@ -123,7 +123,21 @@ The proposal is worked out **only when the task's result is in and every
 `ensure` has passed**. A reply that failed its checks, or a task that was
 abandoned, writes nothing. Then the engine writes the record, held to the
 version the task read: if another run wrote this customer in the meantime,
-the write fails, on record, and nothing is overwritten.
+the write fails, on record, and nothing is overwritten. A task may write several
+memories, a `remembers` for each: all of them are written, or none is.
+
+That failure ends the run, whose model has answered already: no `on fail` tries it again,
+since the answer was made from what is no longer so. Where two runs for one customer are
+to be expected (two messages in a minute), have them take turns with a
+[lock](ch12-04-locks.md) around the task. The second then reads what the first wrote:
+
+```leash,fragment
+lock mind(customer: Text)
+...
+hold mind(ticket.customer_id) {
+  task reply -> r: Reply { ... reads: [customer(ticket.customer_id)]  remembers: ... }
+}
+```
 
 ## A real run
 

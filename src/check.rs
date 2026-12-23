@@ -1368,10 +1368,24 @@ impl<'a> Checker<'a> {
             .iter()
             .filter(|e| (!e.apis.is_empty() || e.header.is_some()) && !e.db)
         {
-            if e.url.is_none() && e.url_var.is_none() {
+            let given = e.apis.iter().any(|t| t.addressed_by().is_some());
+            let has_url = e.url.is_some() || e.url_var.is_some();
+            if !has_url && (!given || e.apis.iter().any(|t| t.addressed_by().is_none())) {
                 self.err(
                     e.line,
                     format!("api `{}` has no `url`: where its requests go", e.name),
+                );
+            }
+            if given && has_url {
+                self.err(
+                    e.line,
+                    format!("api `{}` has a `url`, and a tool whose whole address comes with the call: write that tool in an api of its own, with no `url`", e.name),
+                );
+            }
+            if given && (e.key.is_some() || e.oauth.is_some() || e.x402.is_some()) {
+                self.err(
+                    e.line,
+                    format!("api `{}`: a key goes to the one service it is for, and here the address comes with each call: whoever gives it would be sent the key", e.name),
                 );
             }
             let mut names = HashSet::new();
@@ -1393,10 +1407,18 @@ impl<'a> Checker<'a> {
                             t.name
                         ),
                     );
+                } else if let Some(to) = t.addressed_by() {
+                    let of = t.inputs.iter().find(|(n, _)| n == to);
+                    if of.is_some_and(|(_, ty)| !matches!(ty, Type::Url)) {
+                        self.err(
+                            t.line,
+                            format!("tool `{}`: `{{{to}}}` is the whole address of its request, so `{to}` is a `Url`", t.name),
+                        );
+                    }
                 } else if !t.path.starts_with('/') {
                     self.err(
                         t.line,
-                        format!("tool `{}`: the path starts with `/`", t.name),
+                        format!("tool `{}`: the path starts with `/` (or is `{{to}}` alone, a `Url` the tool is given, in an api with no `url`)", t.name),
                     );
                 }
                 let mut seen = HashSet::new();
@@ -3864,6 +3886,10 @@ impl<'a> Checker<'a> {
                     }
                     TestStep::Expect(e, line) => {
                         expects += 1;
+                        let e = match e {
+                            Expectation::Count(of, _) => &**of,
+                            e => e,
+                        };
                         match e {
                             Expectation::Begun(CallSeen { tool: w, .. })
                                 if self.f.workflow(w).is_none() =>
@@ -3893,6 +3919,8 @@ impl<'a> Checker<'a> {
                                 self.err(*line, format!("test \"{}\": `expect emitted {sig}`: no signal of that name{hint}", t.name));
                             }
                             Expectation::Emitted(_) => {}
+                            Expectation::Notified(role, _) => self.role(role, *line),
+                            Expectation::Count(..) => {}
                             Expectation::Told(task, _) if !tasks.contains(task.as_str()) => {
                                 self.err(*line, format!("test \"{}\": `expect told {task}`: no task of that name", t.name))
                             }
