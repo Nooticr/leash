@@ -937,3 +937,51 @@ workflow main() -> Text {{
     assert!(began.elapsed() < SLOW / 2, "it took {:?}", began.elapsed());
     assert_eq!(d.of("turn.dropped")[0]["data"]["agent"], "slow");
 }
+
+/// A signal no way of the race takes is looked at once, and the answer that
+/// was on its way arrives: the test ended never, playing the race for the
+/// same signal again and again, a new attempt each time.
+#[test]
+fn a_signal_nobody_takes_holds_nothing_up() {
+    let p = accepted(
+        r#"
+use roles { owner }
+agent teller { provider: openai  model: "m"  url: "http://127.0.0.1:1/v1"  on fail { notify owner "x"  abort } }
+signal esc: Text
+main() -> Text {
+  agent: teller
+  race {
+    task tell -> story: Text { goal: "A story"  ensure story.words <= 900 }
+  } or {
+    wait for signal esc where e == "right" timeout 1h -> e
+  }
+  return work(tell).so_far
+}
+test "an Esc of another turn stops nothing" {
+  run main() as owner
+  task tell takes 30s so_far "Once" returns "Once upon a time."
+  signal esc("wrong")
+  signal esc("wrong again")
+  later 30s
+  expect result == "Once upon a time."
+}
+test "one of this turn does" {
+  run main() as owner
+  task tell takes 30s so_far "Once" returns "Once upon a time."
+  signal esc("wrong")
+  signal esc("right")
+  expect result == "Once"
+}
+"#,
+    );
+    for r in p.test() {
+        assert!(
+            r.failures.is_empty(),
+            "{}: {}",
+            r.name,
+            r.failures.join("\n")
+        );
+        let again = |e: &&Value| e["kind"] == "task.attempt_interrupted";
+        assert_eq!(r.journal.iter().filter(again).count(), 0, "{}", r.name);
+    }
+}

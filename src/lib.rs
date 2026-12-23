@@ -4185,10 +4185,16 @@ pub fn signal_from_outside(
 /// Whether a run waits for a signal that is already in the inbox beside its
 /// journal: it should be played now, not when its time comes.
 pub fn signal_ready(journal: &str) -> bool {
+    !signals_to_hear(journal).is_empty()
+}
+
+/// Which signals those are: a run played for them that still waits has
+/// refused them, and is not played for them again.
+pub fn signals_to_hear(journal: &str) -> Vec<String> {
     let Ok(j) = Journal::existing(journal) else {
-        return false;
+        return vec![];
     };
-    inbox::ready(&j.events, &inbox::FileInbox::beside(journal))
+    inbox::to_hear(&j.events, &inbox::FileInbox::beside(journal))
 }
 
 /// What a signal from outside did when it arrived.

@@ -1989,8 +1989,15 @@ fn play_run<'f>(
         // A signal the run gave itself, or that one it began gave it, is in
         // the inbox: heard before anything else comes, and before time goes
         // by. Looked at once for what is on record: a `where` may refuse it.
-        let on_record =
-            journal.events.len() + children.iter().map(|c| c.1.events.len()).sum::<usize>();
+        // (That an attempt which waits was picked up to look is not news.)
+        let news = |j: &Journal| {
+            let look = |e: &&Value| {
+                let kind = e["kind"].as_str().unwrap_or("");
+                !matches!(kind, "task.started" | "task.attempt_resumed")
+            };
+            j.events.iter().filter(look).count()
+        };
+        let on_record = news(&journal) + children.iter().map(|c| news(&c.1)).sum::<usize>();
         let to_hear = crate::inbox::ready(&journal.events, &*inbox)
             || children
                 .iter()

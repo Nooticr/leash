@@ -715,3 +715,45 @@ eval "side by side" {{
         "{said}"
     );
 }
+
+/// A run played while a signal its `where` refuses lies in the inbox says
+/// what it waits for, and ends: it was played for that signal for ever.
+#[test]
+fn a_signal_that_is_refused_is_not_played_for_again() {
+    let d = scratch("refused-signal");
+    let src = r#"
+use roles { owner }
+signal esc: Text
+main() -> Text {
+  wait for signal esc where e == "right" timeout 1h -> e
+  return e ?? "none"
+}
+"#;
+    std::fs::write(d.join("main.leash"), src).unwrap();
+    let run = [
+        "run",
+        "main.leash",
+        "--as",
+        "owner",
+        "--journal",
+        "runs/a.jsonl",
+    ];
+    std::fs::create_dir_all(d.join("runs")).unwrap();
+    assert_eq!(leash_in(&d, &run).0, 2);
+    let before = events(&d.join("runs/a.jsonl")).len();
+    let sent = r#"{"id": "esc-1", "signal": "esc", "value": "wrong", "at": NOW, "by": "owner"}"#;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    std::fs::create_dir_all(d.join("runs/signals")).unwrap();
+    std::fs::write(
+        d.join("runs/signals/esc-1.json"),
+        sent.replace("NOW", &now.to_string()),
+    )
+    .unwrap();
+    let (code, said) = leash_in(&d, &run);
+    assert_eq!(code, 2, "{said}");
+    assert!(said.contains("waiting for signal esc"), "{said}");
+    assert_eq!(events(&d.join("runs/a.jsonl")).len(), before);
+}

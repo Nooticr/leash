@@ -4739,6 +4739,8 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
         }
         _ => None,
     };
+    // The signals it was last played for, and may have refused.
+    let mut heard: Vec<String> = vec![];
     loop {
         let beside = beside.clone();
         let program_path = program_path.clone();
@@ -4883,7 +4885,9 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
         if let (Outcome::Waiting, true, Some(j)) =
             (&run.outcome, run.pending.is_empty(), journal.as_deref())
         {
-            if leash::signal_ready(j) && !tree {
+            let came = leash::signals_to_hear(j);
+            if !came.is_empty() && came != heard && !tree {
+                heard = came;
                 continue;
             }
         }

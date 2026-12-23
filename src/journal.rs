@@ -1043,6 +1043,12 @@ impl Journal {
         else {
             return false;
         };
+        // Picked up to see whether what it waits for is there, and it was
+        // not: it waits as it did.
+        let looked = mine()
+            .filter(|(i, _)| *i < began)
+            .next_back()
+            .is_some_and(|(_, e)| e["kind"] == "task.attempt_resumed");
         // In a test, an answer that `takes` its time (`answer_takes`).
         let later = format!("{addr}#answer");
         let comes = |i: &usize| {
@@ -1078,7 +1084,8 @@ impl Journal {
         match (asked, worked) {
             (Some(q), Some(w)) => q > w,
             (Some(_), None) => true,
-            (None, _) => false,
+            (None, Some(_)) => false,
+            (None, None) => looked,
         }
     }
     /// Where the events of this step's attempt `n` are written from now

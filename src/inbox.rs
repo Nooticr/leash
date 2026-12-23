@@ -485,20 +485,31 @@ pub fn taken_at(events: &[Value]) -> Vec<(String, u64)> {
 /// Whether a run's journal has a wait that something in the inbox answers: it
 /// should be played now, not at its time.
 pub fn ready(events: &[Value], inbox: &dyn Inbox) -> bool {
+    !to_hear(events, inbox).is_empty()
+}
+
+/// The signals in the inbox that a wait of the run may take. A `where` that
+/// is more than an equality is asked only when the run is played, and may
+/// refuse one: whoever plays the run for these does so once.
+pub fn to_hear(events: &[Value], inbox: &dyn Inbox) -> Vec<String> {
     let since = began(events);
     let taken = taken(events);
-    open_waits(events).iter().any(|w| {
-        let (Some(name), until) = (
-            w["signal"].as_str(),
-            w["until"].as_u64().unwrap_or(u64::MAX),
-        ) else {
-            return false;
+    let mut ids = vec![];
+    for w in open_waits(events) {
+        let Some(name) = w["signal"].as_str() else {
+            continue;
         };
-        inbox
-            .list(name, since, until, &taken)
-            .ok()
-            .is_some_and(|l| l.iter().any(|s| s.fits(&w["match"])))
-    })
+        let until = w["until"].as_u64().unwrap_or(u64::MAX);
+        let came = inbox.list(name, since, until, &taken).unwrap_or_default();
+        ids.extend(
+            came.into_iter()
+                .filter(|s| s.fits(&w["match"]))
+                .map(|s| s.id),
+        );
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    ids
 }
 
 /// The journals in `dir` whose runs wait for this signal and have not taken
