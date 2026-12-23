@@ -98,8 +98,11 @@ joke='"another"'` changes what a `run` handed in.
 - In a test, `later 3h` stops at each moment waited for on the way; a run that is `one per` something may be played
   twice; `answer x when n == 2` passes over a question that has no `n`.
 - A bound of thousands of words (`ensure r.words <= 4000`) is no longer said to the model as a length to write.
+- A fork, or a move, of a run that has just ended or stopped to wait is no longer refused as "being played" in the
+  moment it takes to be let go.
 - Messages: `.first(5)` on a text names `.first_chars(5)`; a text where a number is wanted is shown in quotes; `{1,6}`
-  in an ordinary text says to write a raw one; an index (`p[1]`) in what each item becomes names `.at(1)`; a test's
+  in an ordinary text says to write a raw one; `shop.order` in a task or a test says to name the tool alone; a tool
+  with no words is told where they go; an index (`p[1]`) in what each item becomes names `.at(1)`; a test's
   `when` written after its answer is told where it stands; a script line never reached in a loop says why; the name of a `match`
   is pointed at on its own line.
 - The book lists every method of a text and of a list. Forty were in the specification only.

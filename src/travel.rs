@@ -311,16 +311,11 @@ pub fn fork_if(
             "{to} already exists: a fork is written to a new file"
         ));
     }
-    if std::path::Path::new(&format!("{from}.playing")).exists() {
-        // Its tail may be half a step: read it once it rests.
-        if let Ok(text) = std::fs::read_to_string(format!("{from}.playing")) {
-            let pid = text.lines().next().unwrap_or("");
-            if std::path::Path::new(&format!("/proc/{pid}")).exists() {
-                return Err(format!(
-                    "{from} is being played right now (process {pid}): fork it once it waits or has ended"
-                ));
-            }
-        }
+    // Its tail may be half a step: read it once it rests.
+    if let Some(who) = crate::journal::still(from, || crate::journal::playing(from)) {
+        return Err(format!(
+            "{from} is being played right now ({who}): fork it once it waits or has ended"
+        ));
     }
     let (kept, done) = cut(file, events(from)?, from, back, by, id)?;
     let mut text = String::new();

@@ -306,6 +306,25 @@ pub fn playing(journal: &str) -> Option<String> {
     held_by_another(std::path::Path::new(&format!("{journal}.playing")))
 }
 
+/// Whether `held` says a run is still being played, once whoever plays one
+/// that has ended, or waits, has had the moment it takes to let it go: its
+/// journal says how it stands before the mark is taken away, and a caller who
+/// reads "done" is not told that it is being played.
+pub(crate) fn still<T>(journal: &str, held: impl Fn() -> Option<T>) -> Option<T> {
+    let began = std::time::Instant::now();
+    loop {
+        let who = held()?;
+        let state = crate::status(journal).map(|s| s["state"].clone());
+        let goes_on = state.map_or(true, |s| {
+            s == "running" || s == "retrying" || s == "starting"
+        });
+        if goes_on || began.elapsed() > std::time::Duration::from_secs(2) {
+            return Some(who);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
 /// A journal let go keeps its head beside it: the last line this process
 /// wrote, which a journal cut back later no longer has. One that cannot be
 /// kept is said, and the run is not failed for it.

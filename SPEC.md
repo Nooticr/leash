@@ -13483,7 +13483,10 @@ prints the command if it is not; `leash deploy` never stores credentials.
   and first bytes: how long a recording is, how large a picture, and what
   either holds are not things an `ensure` can ask yet. One recording goes
   in and one file comes out: no picture is read, none is edited, nothing
-  is streamed, and a file made by a run stays under `out/` until someone
+  is streamed. **A conversation by voice is one turn after another**, heard,
+  answered, then spoken: no sound comes in or goes out while it is still being
+  said, nobody is spoken over, and no realtime model (one connection that
+  hears and speaks at once) is spoken to. A file made by a run stays under `out/` until someone
   removes it. The default way to serve each kind is the one its server's
   own documentation gives. Every model of the catalogue was run for
   real once, on servers the engine built on Linux, on a processor: what
@@ -13697,9 +13700,8 @@ prints the command if it is not; `leash deploy` never stores credentials.
   on after it. What a way did outside is not undone. Neither a race nor a loop
   may be left with `break` from inside one of its ways. In a `parallel`, a step
   that fails fails the block once the others have ended: it does not stop them.
-- **A workflow does not run itself**, by itself or through another: its plan is
-  known before it begins. Work as deep as its data goes through a `queue`, or an
-  `fn` that calls itself.
+- **A workflow that runs itself** says how deep (`depth: 6`, 32 at most): work as deep as
+  its data goes through a `queue`, or an `fn` that calls itself.
 - **`now()`** is read to the second, and the moment of a signal is to be carried
   in its value where a run compares the two.
 - **A parked `wait`** goes on when something plays the run again: `leash

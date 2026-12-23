@@ -4051,7 +4051,7 @@ impl<'s> Parser<'s> {
             }
             if self.is_sym("{") {
                 return Err(format!(
-                    "line {}: tool `{}` is written like a function: it has no `{{ ... }}` after it",
+                    "line {0}: tool `{1}` is written like a function, and has no `{{ ... }}` after it: what it does comes after its type, in quotes, with its marks (`tool {1}(id: Text) -> Text reads \"What it gives\"`)",
                     self.line(),
                     t.name
                 ));
@@ -4979,7 +4979,7 @@ impl<'s> Parser<'s> {
                 self.expect_sym("=")?;
                 t.steps.push(TestStep::Given(n, self.expr()?));
             } else if self.eat_kw("tool") {
-                let n = self.ident()?;
+                let n = self.tool_alone()?;
                 let when = if self.eat_kw("when") {
                     Some(self.expr()?)
                 } else {
@@ -5090,7 +5090,7 @@ impl<'s> Parser<'s> {
                 loop {
                     let mut a = ScriptAttempt::default();
                     while self.eat_kw("calls") {
-                        let tool = self.ident()?;
+                        let tool = self.tool_alone()?;
                         a.calls.push((tool, self.named_args()?));
                     }
                     if self.eat_kw("takes") {
@@ -5801,6 +5801,20 @@ impl<'s> Parser<'s> {
         Ok(v)
     }
 
+    /// A tool where it is named without its set: in a task, and in a test.
+    fn tool_alone(&mut self) -> PResult<String> {
+        let name = self.ident()?;
+        match (self.peek(), self.peek_n(1)) {
+            (Tok::Sym("."), Tok::Ident(tool)) => {
+                let tool = tool.clone();
+                self.err(&format!(
+                    "`{name}.{tool}`: a tool is named alone here, `{tool}` (a policy and a rule name it with its set)"
+                ))
+            }
+            _ => Ok(name),
+        }
+    }
+
     /// `[search, refund(customer: order.customer)]`: the tools of a task,
     /// some with inputs the program gives them itself.
     #[allow(clippy::type_complexity)]
@@ -5809,7 +5823,7 @@ impl<'s> Parser<'s> {
         let (mut tools, mut fixed, mut sometimes) = (vec![], vec![], vec![]);
         while !self.is_sym("]") {
             let line = self.line();
-            let tool = self.ident()?;
+            let tool = self.tool_alone()?;
             if self.is_sym("(") {
                 let args = self.named_args()?;
                 if args.is_empty() {

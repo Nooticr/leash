@@ -565,3 +565,54 @@ main(n: Int) -> Text {
     let wrong = told("given ids = \"x\"\n  expect done");
     assert!(wrong.contains("nor an id the program makes"), "{wrong}");
 }
+
+/// Each answer of a model is a turn, whatever it asks for.
+#[test]
+fn the_turns_of_a_task_are_counted_through_its_tool_calls() {
+    let src = r#"use roles { owner }
+agent clerk { provider: anthropic  model: "claude-haiku-4-5" }
+tools shop {
+  tool order(id: Text) -> Text reads "What an order is of"
+  tool stock(id: Text) -> Int reads "How many there are"
+}
+main() -> Text {
+  task look -> out: Text { by: clerk  goal: "Say"  tools: [order, stock]  ensure out != "" }
+  return "{out} after {work(look).turns}"
+}
+test "calls" {
+  run main() as owner
+  tool order returns "cup"
+  tool stock returns 3
+  task look calls order(id: "a") calls stock(id: "a") then calls stock(id: "b") then returns "ok"
+  expect result == "ok after 3"
+}
+test "refused once" {
+  run main() as owner
+  task look returns "" then returns "ok"
+  expect result == "ok after 2"
+}
+"#;
+    let program = Program::parse(src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    for t in program.test() {
+        assert!(
+            t.failures.is_empty(),
+            "{}: {}",
+            t.name,
+            t.failures.join("\n")
+        );
+    }
+    // Named with its set, as a policy names it, it is told how it is said here.
+    for (is, not) in [
+        ("tools: [order, stock]", "tools: [shop.order, stock]"),
+        ("tool order returns", "tool shop.order returns"),
+        ("calls order(id", "calls shop.order(id"),
+    ] {
+        let said = Program::parse(&src.replacen(is, not, 1)).err().unwrap();
+        assert!(
+            said.join("\n")
+                .contains("a tool is named alone here, `order`"),
+            "{}",
+            said.join("\n")
+        );
+    }
+}

@@ -1150,7 +1150,7 @@ impl<'a> Checker<'a> {
                     self.err(
                         t.line,
                         format!(
-                            "tool `{}` has no `describe: \"...\"`: it is what the agent is told of it, in place of what the server says",
+                            "tool `{}` does not say what it does, in quotes after its type (`-> Text \"What it gives\"`) or as `describe: \"...\"` in its `{{ }}`: it is what the agent is told of it, in place of what the server says",
                             t.name
                         ),
                     );

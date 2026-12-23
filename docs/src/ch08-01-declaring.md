@@ -717,8 +717,8 @@ main(company: Text = "Nord") {
 - A `tool` with a contract is let in without being listed in `use:`. An MCP
   tool's contract has no request (the server has its own way of calling it)
   and must say `describe` and `input`; one without is refused:
-  ``tool `fetch_page` has no `describe: "..."`: it is what the agent is told
-  of it, in place of what the server says``.
+  ``tool `fetch_page` does not say what it does``: it is what the agent is told
+  of it, in place of what the server says.
 
 ### A tool's own name: `as`
 

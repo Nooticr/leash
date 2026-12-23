@@ -883,6 +883,37 @@ fn a_task_is_handed_to_an_agent_of_another_kind() {
     assert_eq!(sent.iter().filter(|(m, ..)| m == "SendMessage").count(), 1);
 }
 
+/// What a remote agent, or what stands before it, wants said in every request.
+#[test]
+fn headers_of_its_own_go_with_every_request() {
+    let (base, sent) = other(card("1.0"), |method, _, _| match method {
+        "SendMessage" => Some(json!({"task": task("TASK_STATE_SUBMITTED", json!({}))})),
+        _ => Some(task(
+            "TASK_STATE_COMPLETED",
+            json!({"artifacts": [{"artifactId": "a", "parts": [
+            {"data": {"item": "cup", "total": 21.0}}]}]}),
+        )),
+    });
+    let (out, why, journal) = hand(
+        &base,
+        "Quote",
+        "headers { \"X-Team\": \"growth\"  \"X-Door\": A2A_TEST_KEY }",
+        "headers.jsonl",
+    );
+    assert!(matches!(out, Outcome::Done(_)), "{out:?}\n{why}");
+    let sent = sent.lock().unwrap();
+    assert!(sent.len() >= 2);
+    for (method, heads, _) in sent.iter() {
+        let heads = heads.to_ascii_lowercase();
+        assert!(
+            heads.contains("x-team: growth") && heads.contains("x-door: s3cret"),
+            "{method}: {heads}"
+        );
+    }
+    // The machine's own value is in no record.
+    assert!(!journal.contains("s3cret"));
+}
+
 #[test]
 fn and_to_one_that_speaks_the_version_before() {
     let old = json!({"name": "Desk", "description": "d", "version": "1", "protocolVersion": "0.3.0",

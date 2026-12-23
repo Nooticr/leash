@@ -652,3 +652,62 @@ workflow main(about: Text) -> Text {
         "{said}"
     );
 }
+
+/// A run says in its journal that it has ended some moments before whoever
+/// played it lets it go: a fork asked for in between waits for that, and one
+/// of a run that goes on is refused at once.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_run_that_has_just_ended_can_be_forked() {
+    let app = folder("let-go", JOKES);
+    let journal = app.join("run.jsonl");
+    let leash = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_leash"))
+            .args(args)
+            .current_dir(&app)
+            .env("PUB_URL", "http://127.0.0.1:9")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr).to_string(),
+        )
+    };
+    let begin = ["run", ".", "--workflow", "profile", "--as", "owner"];
+    let (code, said) = leash(&[&begin[..], &["--journal", "run.jsonl"]].concat());
+    assert_eq!(code, Some(2), "{said}");
+    // Somebody else has it in hand: a process that is there.
+    let mut other = Command::new("sleep").arg("60").spawn().unwrap();
+    let host = std::fs::read_to_string("/etc/hostname").unwrap_or_default();
+    let host = match host.trim() {
+        "" => std::env::var("HOSTNAME").unwrap_or_default(),
+        h => h.to_string(),
+    };
+    let mark = app.join("run.jsonl.playing");
+    let held = || std::fs::write(&mark, format!("{}\n{host}\n", other.id())).unwrap();
+    held();
+    let let_go = {
+        let mark = mark.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            std::fs::remove_file(mark).unwrap();
+        })
+    };
+    let fork = |to: &str| leash(&["fork", ".", "run.jsonl", "--to", to, "--before", "name"]);
+    let (code, said) = fork("two.jsonl");
+    assert_eq!(code, Some(0), "{said}");
+    let_go.join().unwrap();
+    // One that is at work has no such moment.
+    let text = std::fs::read_to_string(&journal).unwrap();
+    let begun: String = text.lines().take(1).map(|l| format!("{l}\n")).collect();
+    std::fs::write(&journal, begun).unwrap();
+    held();
+    let began = std::time::Instant::now();
+    let (code, said) = fork("three.jsonl");
+    let _ = other.kill();
+    let _ = other.wait();
+    assert_ne!(code, Some(0));
+    assert!(said.contains("is being played right now"), "{said}");
+    assert!(began.elapsed() < Duration::from_millis(1500));
+}

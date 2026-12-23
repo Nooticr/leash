@@ -4526,7 +4526,8 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                 );
             }
             let dry = req.body["dry_run"] == true;
-            if lock(&server.active).contains(*id) {
+            let held = || lock(&server.active).contains(*id).then_some(());
+            if crate::journal::still(&path, held).is_some() {
                 return respond(
                     &stream,
                     409,
