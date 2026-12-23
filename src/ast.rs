@@ -657,6 +657,7 @@ impl Step {
                     parts_mut(parts, &mut out);
                 }
                 parts_mut(&mut t.goal, &mut out);
+                out.extend(t.history.iter_mut().map(|(e, _)| e));
                 out.extend(t.fixes.iter_mut().map(|(e, _)| e));
                 out.extend(t.within.iter_mut().filter_map(|w| w.how.value_mut()));
                 out.extend(t.example.iter_mut().map(|(e, _)| e));
@@ -2467,6 +2468,9 @@ pub struct Task {
     pub by: Option<AgentRef>,
     pub system: Option<Vec<Part>>,
     pub goal: Vec<Part>,
+    /// `history: chat`: what was said before, sent as the messages they
+    /// were, and the value as written (`crate::history`).
+    pub history: Option<(Expr, String)>,
     pub tools: Vec<String>,
     /// `tools: [refund(customer: order.customer)]`: what the program gives
     /// a tool itself. The agent is not told of these inputs, and what it

@@ -4041,7 +4041,8 @@ fn cmd_explain(path: &str, flags: &HashMap<String, String>) -> Result<i32, Strin
                 }
             );
             if x.turn == 0 {
-                let first = x.messages.first().map(|(_, m)| m.as_str()).unwrap_or("");
+                let own = x.messages.iter().find(|(who, _)| *who == "engine");
+                let first = own.map(|(_, m)| m.as_str()).unwrap_or("");
                 match before.get(x.path.as_str()) {
                     Some(last) if x.attempt > 1 => {
                         let had: Vec<&str> = last.lines().collect();
@@ -4051,6 +4052,9 @@ fn cmd_explain(path: &str, flags: &HashMap<String, String>) -> Result<i32, Strin
                     _ => {
                         if !x.system.trim().is_empty() {
                             lines("system", &x.system);
+                        }
+                        for (who, m) in x.messages.iter().take_while(|(who, _)| *who != "engine") {
+                            lines(&format!("said before, by the {who}"), m);
                         }
                         lines("sent", first);
                         if !x.shape.is_null() {

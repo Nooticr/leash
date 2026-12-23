@@ -194,6 +194,12 @@ impl Attachment {
 /// The conversation of one attempt, in a shape no provider owns.
 #[derive(Debug, Clone)]
 pub enum Msg {
+    /// What was said before the task began (`history:`), by the person or
+    /// by the agent: before the task's own message, and never after it.
+    Earlier {
+        agent: bool,
+        text: String,
+    },
     User(String),
     /// `raw` is the provider's own form of the turn, handed back to it
     /// untouched: some models refuse a turn whose reasoning was edited.

@@ -107,7 +107,7 @@ impl Host for Script {
         let mut said = String::new();
         for m in req.messages {
             match m {
-                Msg::User(t) => said.push_str(t),
+                Msg::User(t) | Msg::Earlier { text: t, .. } => said.push_str(t),
                 Msg::Assistant { text, calls, .. } => {
                     said.push_str(text);
                     for c in calls {

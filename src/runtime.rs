@@ -5711,6 +5711,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let mut wanted: Vec<String> = t.reads.clone();
         let mut bound = vec![];
         expr::parts_read(&t.goal, &mut bound, &mut wanted);
+        if let Some((e, _)) = &t.history {
+            expr::reads(e, &mut bound, &mut wanted);
+        }
         if let Some(parts) = &t.system {
             expr::parts_read(parts, &mut bound, &mut wanted);
         }
@@ -7506,6 +7509,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
         });
         self.scopes.pop();
         let goal = goal.map_err(|m| Fault::Attempt(m, 0))?;
+        // What was said before it, as the messages they were.
+        let (mut earlier, mut just_said) = match &t.history {
+            None => (vec![], None),
+            Some((e, _)) => {
+                let said = |m| format!("the `history` of task `{}`: {m}", t.name);
+                let v = self.eval(e).map_err(|m| Fault::Attempt(said(m), 0))?;
+                crate::history::messages(&v)
+            }
+        };
         let mut system: Vec<String> = agent.system.iter().cloned().collect();
         for told in self.system.clone() {
             system.push(told.map_err(|m| Fault::Attempt(m, 0))?);
@@ -7568,12 +7580,18 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let scope = self.snapshot();
         let mut wanted: Vec<String> = t.reads.clone();
         // What it learns from is shown as examples, once, and not again
-        // among the values it reads.
+        // among the values it reads. Nor is a session it reads as what was
+        // said before.
+        let mut as_messages = vec![];
+        if let Some((e, _)) = &t.history {
+            expr::reads(e, &mut vec![], &mut as_messages);
+        }
         wanted.extend(
             t.kept
                 .reads
                 .iter()
                 .filter(|r| t.kept.learns.as_ref().is_none_or(|l| l.store != r.name))
+                .filter(|r| !as_messages.contains(&r.name))
                 .map(|r| r.name.clone()),
         );
         // The goal is written before the output exists: a name in it is the
@@ -7819,7 +7837,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let sources = self.spot_sources(t);
             let mut raw: Vec<(String, Option<Spot>)> = vec![];
             for src in &sources {
-                if let Some(orig) = inputs.get(&src.name) {
+                let of_history = || scope.get(&src.name).filter(|_| t.history.is_some());
+                if let Some(orig) = inputs.get(&src.name).or_else(of_history) {
                     let mut found = vec![];
                     crate::hardening::read_source(orig, &src.path, &mut found);
                     raw.extend(found.into_iter().map(|f| (f, src.spot)));
@@ -7839,10 +7858,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
             raw.sort_by_key(|x| std::cmp::Reverse(x.0.len()));
             raw.dedup_by(|x, y| x.0 == y.0);
             let mut g = goal.clone();
+            // And in what the person said before, as in the goal.
+            let before = earlier.iter_mut().filter_map(|m| match m {
+                Msg::Earlier { agent: false, text } => Some(text),
+                _ => None,
+            });
+            let mut places: Vec<&mut String> = before.chain(&mut just_said).collect();
+            places.push(&mut g);
             for (text, mode) in raw {
-                if text.trim().chars().count() >= 4 && g.contains(&text) {
+                if text.trim().chars().count() < 4 {
+                    continue;
+                }
+                for place in places.iter_mut().filter(|p| p.contains(&text)) {
                     let held = spot.hold(&text, mode);
-                    g = g.replace(&text, &held);
+                    **place = place.replace(&text, &held);
                 }
             }
             g
@@ -8213,7 +8242,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let text = spot.hold(&task_files.text(), None);
             prompt.push_str(&format!("\n\nThe files you read, as text:\n{text}"));
         }
-        let mut messages = vec![Msg::User(prompt)];
+        if let Some(said) = just_said {
+            prompt = format!("{said}\n\n{prompt}");
+        }
+        let mut messages = earlier;
+        messages.push(Msg::User(prompt));
         // What the policy does to what a model is sent, and what the engine
         // holds each call to: both are looked at as the turn is made.
         for spec in &tools {
@@ -8417,7 +8450,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     continue;
                 }
                 answered_by.push(short.clone());
-                if let Some(Msg::User(first)) = messages.first_mut() {
+                if let Some(first) = crate::history::opening(&mut messages) {
                     first.push_str(&note);
                 }
             }
@@ -8607,7 +8640,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     note.push_str(&format!("\n\n{APPROVED}\n{}", calls.join("\n")));
                 }
                 if !note.is_empty() {
-                    if let Some(Msg::User(first)) = messages.first_mut() {
+                    if let Some(first) = crate::history::opening(&mut messages) {
                         first.push_str(&note);
                     }
                     sieve.masker.take();

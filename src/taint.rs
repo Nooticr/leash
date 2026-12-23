@@ -1528,7 +1528,7 @@ impl<'f> Taint<'f> {
             }
             // Items of the list, or values of the map, as they are.
             "values" | "get" | "at" | "flatten" | "enumerate" | "chunks" | "windows" | "slice"
-            | "minus" | "intersect" | "union"
+            | "take_last" | "minus" | "intersect" | "union"
                 if recv.ty.as_ref().is_some_and(|t| !t.is_hole()) =>
             {
                 let ty = recv.ty.clone().unwrap_or_else(Type::hole);
@@ -1544,9 +1544,10 @@ impl<'f> Taint<'f> {
                         Some(list(Type::Tuple(vec![Type::Int, (**i).clone()])))
                     }
                     ("chunks" | "windows", l @ Type::List(_)) => Some(list(l.clone())),
-                    ("slice" | "minus" | "intersect" | "union", l @ Type::List(_)) => {
-                        Some(l.clone())
-                    }
+                    (
+                        "slice" | "take_last" | "minus" | "intersect" | "union",
+                        l @ Type::List(_),
+                    ) => Some(l.clone()),
                     _ => None,
                 };
                 // An item goes with its place: it is the second of the two.
@@ -2166,6 +2167,10 @@ impl<'f> Taint<'f> {
             read.join(a);
         }
         self.reads(&t.goal, &mut read);
+        if let Some((e, _)) = &t.history {
+            let v = self.ev(e, &mut vec![]);
+            read.join(&self.whole(&v));
+        }
         if let Some(s) = &t.system {
             self.reads(s, &mut read);
         }
@@ -2178,6 +2183,9 @@ impl<'f> Taint<'f> {
         {
             let mut bound = vec![];
             crate::expr::parts_read(&t.goal, &mut bound, &mut handed);
+            if let Some((e, _)) = &t.history {
+                crate::expr::reads(e, &mut bound, &mut handed);
+            }
             if let Some(s) = &t.system {
                 crate::expr::parts_read(s, &mut bound, &mut handed);
             }

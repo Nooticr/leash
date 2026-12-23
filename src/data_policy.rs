@@ -529,6 +529,10 @@ impl Sieve {
         for m in messages {
             out.push(match m {
                 Msg::User(t) => Msg::User(text(self, t)),
+                Msg::Earlier { agent, text: t } => Msg::Earlier {
+                    agent: *agent,
+                    text: text(self, t),
+                },
                 Msg::Assistant { .. } => m.clone(),
                 Msg::ToolResults(rs) => Msg::ToolResults(
                     rs.iter()
@@ -565,7 +569,9 @@ impl Sieve {
             add(count_in_value(&sent.given, &self.deny));
             for m in &sent.messages {
                 match m {
-                    Msg::User(t) => add(count_in_text(t, &self.deny)),
+                    Msg::User(t) | Msg::Earlier { text: t, .. } => {
+                        add(count_in_text(t, &self.deny))
+                    }
                     Msg::ToolResults(rs) => {
                         for r in rs {
                             add(count_in_text(&r.content, &self.deny));
@@ -612,6 +618,9 @@ pub fn prompt_of(messages: &[Msg], from: usize) -> String {
     for m in &messages[from.min(messages.len())..] {
         match m {
             Msg::User(t) => out.push(t.clone()),
+            Msg::Earlier { agent, text } => {
+                out.push(format!("[{}] {text}", crate::history::side(*agent)))
+            }
             Msg::ToolResults(rs) => {
                 for r in rs {
                     out.push(format!("[{}] {}", r.name, r.content));

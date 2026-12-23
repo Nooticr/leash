@@ -658,6 +658,26 @@ test "take" {
 }
 ```
 
+### `take_last(self, n: Int) -> List<T>`
+
+The last `n` items, in the order they stand; the whole list when it has
+fewer; none for `n` of 0 or below. It is how a conversation is kept to a
+length: `history: turns.take_last(20)`
+([What was said before](../ch05-03-variants.md#what-was-said-before-history)).
+
+```leash
+main(readings: List<Int> = [18, 19, 23, 22]) {
+  say "the last two: {readings.take_last(2)}"
+}
+
+test "take_last" {
+  run main()
+  expect [1, 2, 3, 4].take_last(2) == [3, 4]
+  expect [1, 2].take_last(9) == [1, 2]
+  expect [1, 2].take_last(-1) == []
+}
+```
+
 ### `skip(self, n: Int) -> List<T>`
 
 The items after the first `n`; the empty list when it has `n` or fewer; the

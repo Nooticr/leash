@@ -324,7 +324,9 @@ pub fn heard_afresh(steps: &[Step]) -> Vec<String> {
                 Step::Task(t) => {
                     let mut read: Vec<String> = t.reads.clone();
                     expr::parts_read(&t.goal, &mut vec![], &mut read);
-                    if read.iter().any(|n| given.contains(n)) {
+                    // So is one that says what was said before it.
+                    let talks = t.history.is_some();
+                    if talks || read.iter().any(|n| given.contains(n)) {
                         given.push(t.out_name.clone());
                         if !names(t, "rounds") {
                             tasks.push(t.out_name.clone());

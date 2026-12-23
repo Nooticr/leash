@@ -102,7 +102,7 @@ impl Spy {
 
 fn words(m: &Msg) -> String {
     match m {
-        Msg::User(t) => t.clone(),
+        Msg::User(t) | Msg::Earlier { text: t, .. } => t.clone(),
         Msg::ToolResults(rs) => rs
             .iter()
             .map(|r| r.content.clone())

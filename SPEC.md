@@ -3904,6 +3904,45 @@ reads a memory a person may ask to have erased, which a kept result would
 outlive. A task that reads files is played each time (a file can change under
 the same path), and so is one an agent of another program does.
 
+### What was said before: `history`
+
+A task that is a turn of a conversation is given what was said before it as
+the messages they were:
+
+```
+task reply -> answer: Text {
+  history: turns.take_last(20)
+  goal:    "{text}"
+}
+```
+
+- `history:` takes a list, oldest first, of records that hold what was said
+  and what was answered (`user: Text`, `assistant: Text`: the turns of a
+  `session` are such a list), or who says it and what (`role`, a type whose
+  choices are `"user"` and `"assistant"`, and `text: Text`). Other fields are
+  left alone. Anything else is refused by the compiler.
+- Each is sent as a message of its side, before the task's own message, which
+  holds the goal, the values and the checks as always. An empty text is no
+  message, and two of the same side running are one. What the user said last,
+  with nothing answered, stands at the head of the task's message; a list that
+  begins with an answer is told so by a line before it, since several models
+  refuse a conversation the agent begins.
+- It is said once: a session read for the task (`reads: [chat(id)]`) and named
+  by its `history` is not written out again among the values.
+- On a Claude model the last of these messages is marked to be kept, so the
+  next turn of the conversation reads the ones before it at the price of what
+  is read back (§11).
+- It is read text like any other: untrusted where the list is, masked and
+  denied by the data policy (§7), marked by `spotlight` in what the user said,
+  and part of what `reuse:` compares.
+- A task with a `history` is a turn of a conversation, and is not told of the
+  rounds of the `repeat` around it unless its goal names `{rounds}`.
+- An agent of the `http` provider receives them as messages with `"earlier":
+  true`; a `remote` agent, which is handed one text, reads them at the start
+  of it. An agent that hears, speaks or draws holds no conversation, and the
+  compiler says so.
+- In a test, `expect told reply "..."` looks in these messages too.
+
 ### A workflow offered as a tool
 
 A task's agent can be given small workflows of the program to start itself,
@@ -4535,7 +4574,8 @@ and `.partition(x => …)` (`(kept, left)`: `let (paid, open) = xs.partition(…
 and without a function: `.enumerate` (`List<(Int, T)>`, counted from 1, as
 lists are: `for (i, f) in files.enumerate`), `.zip(other)` (pairs, as long as the
 shorter), `.flatten` (a list of lists made one) and `.chunks(n)`; `.windows(n)`
-(every run of `n` items side by side), `.slice(from, n)` (from 1); as sets, as
+(every run of `n` items side by side), `.slice(from, n)` (from 1),
+`.take_last(n)` (the last `n`, in order); as sets, as
 Python's are: `.intersect(other)` and `.union(other)` (each item once, in the
 order it first comes) and `.minus(other)`; and `.average` of a `List<Int>`
 (`Int?`, to the nearest, a half away from zero; none on an empty list). A

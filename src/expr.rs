@@ -1214,6 +1214,12 @@ pub(crate) fn method(recv: Val, name: &str, given: Vec<Val>, file: &File) -> Res
                             return Ok(Val::List(items.part(from as usize - 1, most)));
                         }
                     }
+                    ("take_last", [n]) => {
+                        if let Some(n) = n.as_i64() {
+                            let most = (n.max(0) as usize).min(items.len());
+                            return Ok(Val::List(items.part(items.len() - most, most)));
+                        }
+                    }
                     _ => {}
                 }
                 if given.is_empty() && crate::members::FIELDS.contains(&name) {

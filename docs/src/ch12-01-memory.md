@@ -442,7 +442,8 @@ workflow handle(ticket: Ticket) -> Text {
   agent: care
   on fail { ask owner "Answer this ticket yourself" { retry | provide | abort } }
   task reply -> r: Reply {
-    goal: "Answer {ticket.text}. They came {customer.visits} time(s) before. The conversation so far: {chat}"
+    history:   chat
+    goal:      "Answer {ticket.text}. They came {customer.visits} time(s) before."
     reads:     [customer(ticket.customer_id), chat(ticket.id)]
     remembers: customer(ticket.customer_id) {
       language,
@@ -501,7 +502,9 @@ a `ChatTurn` (the session's name, capitalised, then `Turn`) with two fields,
 `user` and `assistant`. A conversation with no turns yet is the empty list.
 `remembers: chat(ticket.id) { user: ticket.text, assistant: r.text }` adds
 one turn, after every `ensure` has passed, held to the version read, so two
-runs on one conversation do not both add.
+runs on one conversation do not both add. `history: chat` sends the turns to
+the model as the messages they were
+([What was said before](ch05-03-variants.md#what-was-said-before-history)).
 
 Both sides of a turn are untrusted: what a customer wrote, and what a model
 made after reading it. A task that reads a session is a task that reads

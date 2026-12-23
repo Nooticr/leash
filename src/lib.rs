@@ -45,6 +45,7 @@ mod footprint;
 pub mod format;
 pub mod generic;
 pub mod hardening;
+pub mod history;
 pub mod host;
 pub mod house;
 pub mod hub;

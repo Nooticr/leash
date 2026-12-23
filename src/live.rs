@@ -1357,7 +1357,8 @@ impl LiveHost {
         // How the message begins for every item of a loop is a block of its
         // own, so that it can be marked to be kept without what follows. It
         // is one on every turn: the conversation is sent as it was sent.
-        let opening = match req.messages.first() {
+        let opens = crate::history::opens_at(req.messages);
+        let opening = match req.messages.get(opens) {
             Some(Msg::User(t))
                 if req.media.is_empty()
                     && req.same.opening.len() >= WORTH_KEEPING
@@ -1373,11 +1374,14 @@ impl LiveHost {
             .iter()
             .enumerate()
             .map(|(i, m)| match m {
-                Msg::User(t) if i == 0 && !opening.is_empty() => json!({"role": "user", "content": [
+                Msg::Earlier { agent, text } => {
+                    json!({"role": crate::history::side(*agent), "content": text})
+                }
+                Msg::User(t) if i == opens && !opening.is_empty() => json!({"role": "user", "content": [
                     {"type": "text", "text": opening},
                     {"type": "text", "text": &t[opening.len()..]},
                 ]}),
-                Msg::User(t) if i == 0 && !req.media.is_empty() => {
+                Msg::User(t) if i == opens && !req.media.is_empty() => {
                     let mut blocks: Vec<Value> = req.media.iter().map(anthropic_part).collect();
                     blocks.push(json!({"type": "text", "text": t}));
                     json!({"role": "user", "content": blocks})
@@ -1450,8 +1454,17 @@ impl LiveHost {
                 body["system"][0]["cache_control"] = kept.clone();
             }
         }
+        let first_turn = !req
+            .messages
+            .iter()
+            .any(|m| matches!(m, Msg::Assistant { .. }));
         if let Some(messages) = body["messages"].as_array_mut() {
             keep_conversation(messages, req.messages, req.tools);
+            // What was said before is said again on the next turn of the
+            // conversation, before what is added to it.
+            if first_turn && opens > 0 && opening.is_empty() && !req.same.own_system {
+                keep_message(&mut messages[opens - 1]);
+            }
         }
         // Depth is an effort level; the model decides when to think. Unset
         // leaves the model's own default in place; `off` turns thinking off,
@@ -1477,10 +1490,6 @@ impl LiveHost {
         // does. The call that sends that start first goes ahead of the rest
         // of a `parallel` loop, which then read it back instead of each
         // writing it (SPEC §11).
-        let first_turn = !req
-            .messages
-            .iter()
-            .any(|m| matches!(m, Msg::Assistant { .. }));
         let mut ahead = None;
         if first_turn {
             let starts = STARTS.get_or_init(Default::default);
@@ -1491,7 +1500,7 @@ impl LiveHost {
             let with_opening = start_of(&url, &headers, &body, opening);
             if !opening.is_empty() {
                 if req.same.looped || starts.knows(with_opening) {
-                    body["messages"][0]["content"][0]["cache_control"] = kept.clone();
+                    body["messages"][opens]["content"][0]["cache_control"] = kept.clone();
                 }
                 key = with_opening;
             }
@@ -1585,9 +1594,13 @@ impl LiveHost {
         if !req.system.is_empty() {
             messages.push(json!({"role": "system", "content": req.system}));
         }
+        let opens = crate::history::opens_at(req.messages);
         for (i, m) in req.messages.iter().enumerate() {
             match m {
-                Msg::User(t) if i == 0 && !req.media.is_empty() => {
+                Msg::Earlier { agent, text } => {
+                    messages.push(json!({"role": crate::history::side(*agent), "content": text}))
+                }
+                Msg::User(t) if i == opens && !req.media.is_empty() => {
                     let mut blocks = vec![json!({"type": "text", "text": t})];
                     blocks.extend(req.media.iter().map(openai_part));
                     messages.push(json!({"role": "user", "content": blocks}));
@@ -1737,6 +1750,9 @@ impl LiveHost {
         let mut messages = vec![json!({"role": "system", "content": system})];
         for m in req.messages {
             match m {
+                Msg::Earlier { agent, text } => {
+                    messages.push(json!({"role": crate::history::side(*agent), "content": text}))
+                }
                 Msg::User(t) => messages.push(json!({"role": "user", "content": t})),
                 Msg::Assistant { text, .. } => {
                     messages.push(json!({"role": "assistant", "content": text}))
@@ -2005,14 +2021,18 @@ impl LiveHost {
     /// `{"text": "...", "calls": [{"id", "name", "args"}]}`.
     fn custom(&self, req: &TurnRequest) -> Result<Turn, String> {
         let a = req.agent;
+        let opens = crate::history::opens_at(req.messages);
         let messages: Vec<Value> = req
             .messages
             .iter()
             .enumerate()
             .map(|(i, m)| match m {
+                Msg::Earlier { agent, text } => {
+                    json!({"role": crate::history::side(*agent), "text": text, "earlier": true})
+                }
                 // The files the agent is shown (`takes:`), each with its
                 // type, size, digest and bytes in base64.
-                Msg::User(t) if i == 0 && !req.media.is_empty() => json!({"role": "user", "text": t,
+                Msg::User(t) if i == opens && !req.media.is_empty() => json!({"role": "user", "text": t,
                     "files": req.media.iter().map(custom_file).collect::<Vec<_>>()}),
                 Msg::User(t) => json!({"role": "user", "text": t}),
                 Msg::Assistant { text, calls, .. } => json!({"role": "assistant", "text": text,
@@ -2183,6 +2203,12 @@ impl LiveHost {
             }
             for m in req.messages {
                 match m {
+                    // Another program is handed one text: who said what is
+                    // said in it.
+                    Msg::Earlier { agent, text } => told.push(match agent {
+                        true => format!("Before this, you answered:\n{text}"),
+                        false => format!("Before this, the user said:\n{text}"),
+                    }),
                     Msg::User(t) => told.push(
                         t.replace(&how, "")
                             .replace("\n\nWhat you can read:\n{}", ""),
@@ -4230,7 +4256,7 @@ mod tests {
         let wire = |sent: &[Msg]| -> Vec<Value> {
             sent.iter()
                 .map(|m| match m {
-                    Msg::User(t) => json!({"role": "user", "content": t}),
+                    Msg::User(t) | Msg::Earlier { text: t, .. } => json!({"role": "user", "content": t}),
                     Msg::Assistant { .. } => json!({"role": "assistant", "content": [{"type": "thinking", "thinking": ""}]}),
                     Msg::ToolResults(_) => json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c", "content": "r"}]}),
                 })
@@ -4519,7 +4545,6 @@ fn likely_tokens(body: &Value, opening: &str) -> usize {
 /// written to the cache there would never be read back (writing costs a
 /// quarter more).
 fn keep_conversation(messages: &mut [Value], sent: &[Msg], tools: &[ToolSpec]) {
-    let kept = json!({"type": "ephemeral"});
     let first_turn = !sent.iter().any(|m| matches!(m, Msg::Assistant { .. }));
     let works = tools.iter().filter(|t| t.name != "calc").count() > 1;
     if first_turn && !works {
@@ -4536,15 +4561,19 @@ fn keep_conversation(messages: &mut [Value], sent: &[Msg], tools: &[ToolSpec]) {
         }
     }
     for i in marks {
-        let Some(m) = messages.get_mut(i).filter(|m| m["role"] == "user") else {
-            continue;
-        };
-        if let Some(t) = m["content"].as_str() {
-            m["content"] = json!([{"type": "text", "text": t}]);
+        if let Some(m) = messages.get_mut(i).filter(|m| m["role"] == "user") {
+            keep_message(m);
         }
-        if let Some(last) = m["content"].as_array_mut().and_then(|b| b.last_mut()) {
-            last["cache_control"] = kept.clone();
-        }
+    }
+}
+
+/// Marks a message to be kept, with all that stands before it.
+fn keep_message(m: &mut Value) {
+    if let Some(t) = m["content"].as_str() {
+        m["content"] = json!([{"type": "text", "text": t}]);
+    }
+    if let Some(last) = m["content"].as_array_mut().and_then(|b| b.last_mut()) {
+        last["cache_control"] = json!({"type": "ephemeral"});
     }
 }
 

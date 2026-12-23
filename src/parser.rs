@@ -11227,6 +11227,7 @@ impl<'s> Parser<'s> {
             by: t.by.clone(),
             system: t.system.clone(),
             goal,
+            history: t.history.clone(),
             tools: vec![],
             reads: vec![list.clone()],
             fixed: vec![],
@@ -11338,6 +11339,7 @@ impl<'s> Parser<'s> {
             out_type,
             label: None,
             goal: vec![],
+            history: None,
             by: None,
             system: None,
             tools: vec![],
@@ -11416,6 +11418,11 @@ impl<'s> Parser<'s> {
                 } else {
                     t.goal = vec![Part::Expr(self.expr()?)];
                 }
+            } else if self.setting("history")? {
+                if t.history.is_some() {
+                    return self.err("a task says `history:` once");
+                }
+                t.history = Some(self.expr_src()?);
             } else if self.setting("tools")? {
                 (t.tools, t.fixed) = self.offered_list()?;
             } else if self.setting("reads")? {
@@ -11516,6 +11523,7 @@ impl<'s> Parser<'s> {
                             "by",
                             "system",
                             "goal",
+                            "history",
                             "tools",
                             "requires",
                             "delegates",
@@ -11548,7 +11556,7 @@ impl<'s> Parser<'s> {
                     return self.stop("the `system` of a task is a text in quotes: `system: \"{expert()}\"` for one worked out");
                 }
                 return self.err(&format!(
-                    "a task takes `label`, `by`, `system`, `goal`, `tools`, `requires`, `delegates`, `makes`, `reads`, `remembers`, `knows`, `learns`, `autonomy`, `fix`, `example`, `empty: ok`, `unchecked: ok`, `reuse`, `within`, `best of`, `ensure`, `should` and `on fail`{}",
+                    "a task takes `label`, `by`, `system`, `goal`, `history`, `tools`, `requires`, `delegates`, `makes`, `reads`, `remembers`, `knows`, `learns`, `autonomy`, `fix`, `example`, `empty: ok`, `unchecked: ok`, `reuse`, `within`, `best of`, `ensure`, `should` and `on fail`{}",
                     hint
                 ));
             }

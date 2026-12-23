@@ -5262,6 +5262,12 @@ impl<'a> Typer<'a> {
                 );
             }
         }
+        if t.history.is_some() {
+            self.err(
+                t.line,
+                format!("{who}: it holds no conversation, so `history` has no place here"),
+            );
+        }
         if t.ensures.iter().any(|e| matches!(e, Ensure::Judge(..))) {
             self.err(
                 t.line,
@@ -5626,6 +5632,12 @@ impl<'a> Typer<'a> {
                 scopes.push(said);
                 self.parts(&t.goal, scopes, t.line);
                 scopes.pop();
+                if let Some((said, src)) = &t.history {
+                    let got = self.expr(said, scopes, &mut vec![], t.line);
+                    if let Some(why) = got.and_then(|t| crate::history::problem(&t, self.f)) {
+                        self.err(t.line, format!("`history: {src}`: {why}"));
+                    }
+                }
                 if let Some(sys) = &t.system {
                     self.parts(sys, scopes, t.line);
                 }

@@ -678,6 +678,7 @@ impl Host for TestHost<'_> {
             .iter()
             .map(|m| match m {
                 Msg::User(text) => ("engine", text.clone()),
+                Msg::Earlier { agent, text } => (crate::history::side(*agent), text.clone()),
                 Msg::Assistant { text, calls, .. } => {
                     let mut said: Vec<String> = vec![];
                     if !text.trim().is_empty() {
@@ -2802,7 +2803,9 @@ fn play_run<'f>(
                 let told: Vec<&Exchange> = report.said.iter().filter(|x| &x.task == task).collect();
                 let hears = |x: &&&Exchange| {
                     let mut all = x.messages.iter();
-                    all.any(|(who, m)| *who == "engine" && m.contains(text.as_str()))
+                    all.any(|(who, m)| {
+                        ["engine", "user", "assistant"].contains(who) && m.contains(text.as_str())
+                    })
                 };
                 let times = told.iter().filter(hears).count();
                 if let Some(n) = many {

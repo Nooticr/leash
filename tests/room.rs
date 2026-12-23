@@ -48,7 +48,7 @@ impl Host for Reader {
         let mut chars = req.system.chars().count();
         for m in req.messages {
             match m {
-                Msg::User(t) => chars += t.chars().count(),
+                Msg::User(t) | Msg::Earlier { text: t, .. } => chars += t.chars().count(),
                 Msg::Assistant { raw, .. } => {
                     thoughts += raw
                         .as_array()

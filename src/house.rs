@@ -423,6 +423,7 @@ fn probe(file: &File) -> Vec<String> {
         by: None,
         system: None,
         goal: vec![Part::Lit("probe".into())],
+        history: None,
         tools: vec![],
         reads: vec![],
         fixed: vec![],

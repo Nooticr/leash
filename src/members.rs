@@ -217,6 +217,7 @@ const MEMBERS: &[M] = &[
     M { name: "chunks", on: On::List, params: &[P::Int], gives: G::Chunked, says: "the list cut into lists of so many (the last may hold fewer)" },
     M { name: "windows", on: On::List, params: &[P::Int], gives: G::Chunked, says: "every run of so many items side by side, in order: [1, 2, 3].windows(2) is [[1, 2], [2, 3]] (none when the list is shorter)" },
     M { name: "slice", on: On::List, params: &[P::Int, P::Int], gives: G::Same, says: "so many items from a place, counted from 1 (what is past the end is left out)" },
+    M { name: "take_last", on: On::List, params: &[P::Int], gives: G::Same, says: "the last so many items, in order; all of them when there are fewer: turns.take_last(20)" },
     M { name: "intersect", on: On::List, params: &[P::Same], gives: G::Same, says: "the items that are also in another list, once each, in this list's order" },
     M { name: "minus", on: On::List, params: &[P::Same], gives: G::Same, says: "the items that are not in another list, in order" },
     M { name: "union", on: On::List, params: &[P::Same], gives: G::Same, says: "the items of both lists, once each: this list's first, then the other's that are new" },
@@ -396,7 +397,7 @@ pub fn offered_names() -> Vec<&'static str> {
 /// What another language calls what a value has here, written without capitals
 /// or `_`: the name alone is changed. Of two for one name, the first that the
 /// type has.
-const ALIASES: [(&str, &str); 62] = [
+const ALIASES: [(&str, &str); 64] = [
     ("length", "len"),
     ("lenght", "len"),
     ("size", "len"),
@@ -458,6 +459,8 @@ const ALIASES: [(&str, &str); 62] = [
     ("keyby", "to_map"),
     ("indexby", "to_map"),
     ("limit", "take"),
+    ("tailn", "take_last"),
+    ("lastn", "take_last"),
     ("drop", "skip"),
 ];
 
@@ -1150,6 +1153,10 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
                         .cloned()
                         .collect(),
                 )
+            }
+            "take_last" => {
+                let n = int_arg(0)?.max(0) as usize;
+                Value::Array(items[items.len().saturating_sub(n)..].to_vec())
             }
             "intersect" | "minus" | "union" => {
                 let other = args[0].as_array().cloned().unwrap_or_default();

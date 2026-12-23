@@ -60,6 +60,7 @@ pub fn chars(system: &str, messages: &[Msg], tools: &[ToolSpec], spot: &Spotligh
         .iter()
         .map(|m| match m {
             Msg::User(s) => spot.size(s),
+            Msg::Earlier { text, .. } => spot.size(text),
             Msg::Assistant { text, calls, .. } => {
                 text.chars().count()
                     + calls

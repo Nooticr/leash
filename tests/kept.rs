@@ -345,3 +345,149 @@ workflow main() -> Text {{
         assert!(message(&h.body).contains("a word or two on the "));
     }
 }
+
+/// What was said before is sent as the messages it was, once: not again
+/// among the values, and marked, for the next turn of the conversation
+/// begins with the same words.
+#[test]
+fn what_was_said_before_is_sent_as_messages() {
+    let (url, heard) = server(Duration::from_millis(1), |body| {
+        let n = body["messages"].as_array().unwrap().len();
+        answer(json!({"answer": format!("Answer {n}.")}))
+    });
+    let src = format!(
+        r#"
+{agent}
+session chat by id {{ window 10 turns }}
+workflow one(text: Text) -> Text {{
+  agent: claude
+  on fail {{ retry 0 then notify owner "x" then abort }}
+  task reply -> answer: Text {{
+    history:   chat
+    goal:      "{{text}}"
+    reads:     [chat("c-1")]
+    remembers: chat("c-1") {{ user: text, assistant: answer }}
+    ensure answer.words < 20
+  }}
+  return answer
+}}
+workflow main() -> Text {{
+  run one(text: "Where is my parcel?") -> a
+  run one(text: "And my refund?") -> b
+  run one(text: "Thanks.") -> c
+  return "{{a}} {{b}} {{c}}"
+}}"#,
+        agent = agent(&url)
+    );
+    assert_eq!(run(&src), "Answer 1. Answer 3. Answer 5.");
+    let heard = heard.lock().unwrap();
+    let last = heard[2].body["messages"].as_array().unwrap();
+    let said = |m: &Value| match &m["content"] {
+        Value::String(s) => (m["role"].clone(), s.clone()),
+        blocks => (
+            m["role"].clone(),
+            blocks[0]["text"].as_str().unwrap().to_string(),
+        ),
+    };
+    let sides: Vec<(Value, String)> = last[..4].iter().map(said).collect();
+    let want = [
+        ("user", "Where is my parcel?"),
+        ("assistant", "Answer 1."),
+        ("user", "And my refund?"),
+        ("assistant", "Answer 3."),
+    ];
+    assert_eq!(
+        sides,
+        want.map(|(who, what)| (json!(who), what.to_string()))
+    );
+    let (who, own) = said(&last[4]);
+    assert_eq!(who, "user");
+    assert!(
+        own.starts_with("Thanks.") && !own.contains("parcel"),
+        "{own}"
+    );
+    let kept = json!({"type": "ephemeral"});
+    assert_eq!(last[3]["content"][0]["cache_control"], kept);
+    assert!(
+        last[..3].iter().all(|m| m["content"].is_string()),
+        "{last:?}"
+    );
+}
+
+/// A program behind `http` is told which messages are from before; what the
+/// user said last, not answered, stands at the head of the task's own; and a
+/// list that is no conversation is refused.
+#[test]
+fn a_history_is_a_list_of_what_two_sides_said() {
+    let (url, heard) = server(
+        Duration::from_millis(1),
+        |_| json!({"calls": [{"id": "1", "name": "submit", "args": {"answer": "Fine."}}]}),
+    );
+    let src = r#"
+agent own { provider: http  url: "URL" }
+use roles { owner }
+type Side = "user" | "assistant"
+type Said { role: Side, text: Text, at: Int }
+main() -> Text {
+  agent: own
+  on fail { retry 0 then notify owner "x" then abort }
+  let said = [
+    Said { role: "assistant", text: "Welcome.", at: 1 },
+    Said { role: "user", text: "Hello.", at: 2 },
+    Said { role: "assistant", text: "What is it?", at: 3 },
+    Said { role: "user", text: "It broke.", at: 4 },
+  ]
+  task reply -> answer: Text {
+    history: said
+    goal: "Answer them."
+    ensure answer.words < 20
+  }
+  return answer
+}"#
+    .replace("URL", &url);
+    assert_eq!(run(&src), "Fine.");
+    let body = heard.lock().unwrap()[0].body.clone();
+    let all = body["messages"].as_array().unwrap();
+    assert_eq!(all.len(), 5, "{all:?}");
+    assert_eq!(
+        all[1],
+        json!({"role": "assistant", "text": "Welcome.", "earlier": true})
+    );
+    let own = all[4]["text"].as_str().unwrap();
+    assert!(own.starts_with("It broke.\n\nAnswer them."), "{own}");
+    assert!(all[4]["earlier"].is_null());
+
+    for (from, to, says) in [
+        (
+            "history: said",
+            "history: \"a\"",
+            "it takes a list of what was said, oldest first",
+        ),
+        (
+            "history: said",
+            "history: said.map(s => s.text)",
+            "it takes a list of what was said",
+        ),
+        (
+            "role: Side",
+            "role: Text",
+            "the `role` of `Said` may be something else",
+        ),
+        (
+            "history: said",
+            "history: said  history: said",
+            "says `history:` once",
+        ),
+        (
+            "history: said",
+            "history: said.last(2)",
+            "so many of them are `.take_last(20)`",
+        ),
+    ] {
+        let why = match Program::parse(&src.replace(from, to)) {
+            Ok(_) => panic!("accepted: {to}"),
+            Err(e) => e.join("\n"),
+        };
+        assert!(why.contains(says), "{why}\n--- {says}");
+    }
+}

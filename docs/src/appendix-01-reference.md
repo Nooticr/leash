@@ -983,7 +983,7 @@ Lists count from 1: `.at(1)` is the first item.
 | `.find(x => …)`, `.position(x => …)` | the first item that holds, or none; its place from 1 |
 | `.max_by(x => …)`, `.min_by(x => …)` | the item that gives the most, the least |
 | `.sort`, `.sort_by(x => …)`, `.reverse`, `.unique`, `.unique_by(x => …)` | `List` |
-| `.take(n)`, `.skip(n)`, `.take_while(x => …)`, `.skip_while(x => …)` | `List` |
+| `.take(n)`, `.take_last(n)`, `.skip(n)`, `.take_while(x => …)`, `.skip_while(x => …)` | `List` |
 | `.group_by(x => key)` | `List<(K, List<T>)>`, in the order keys come |
 | `.partition(x => …)` | `(kept, left)` |
 | `.enumerate` | `List<(Int, T)>`, counted from 1 |
@@ -3398,6 +3398,7 @@ main(name: Text = "Ana") {
 | `system: "…"` | added to the system prompt |
 | `tools: [a, b]` | the tools the agent is offered; `[]` for none |
 | `tools: [refund(customer: order.customer)]` | the program gives that input: the agent is not told of it, and the call that is checked, asked about and sent holds it ([Declaring tools](ch08-01-declaring.md#what-the-program-gives-itself-refundcustomer-ordercustomer)) |
+| `history: turns` | what was said before, sent as the messages they were: a list of records with `user` and `assistant` (a session's turns), or with `role` and `text`, oldest first ([What was said before](ch05-03-variants.md#what-was-said-before-history)) |
 | `reads: [x, y]` | more values for the agent to read; `customer(c.id)` reads a [memory](#memory) or a [session](#session) for one subject; an `Image` (or a list of them) is shown to a model that can see, as the picture itself |
 | `remembers: customer(c.id) { f, g: expr }` | what the task proposes to write to a [memory](#memory), kept once every `ensure` has passed |
 | `knows: [policies top 4]` | passages of a [knowledge](#knowledge) source, found by the engine before the model is asked |

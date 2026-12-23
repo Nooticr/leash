@@ -205,6 +205,55 @@ What an agent did is as untrusted as what it read. If `find_invoice` answers wor
 outside wrote (`untrusted`), a call that acts cannot be given `work(look).log`, as it could
 not be given the answer itself ([Text from outside](ch08-03-data.md)).
 
+### What was said before: `history`
+
+A chat is a task for each thing the person says. What was said until then goes in
+`history:`, and the model is sent it as a conversation: a message of the person, the answer
+it gave, and so on, then the task.
+
+*Listing 5-29: a chat that a second agent takes over (desk/main.leash)*
+
+```leash
+use roles { owner }
+agent front   { provider: local  model: hub::text::qwen3_4b  system: "You are the front desk." }
+agent refunds { provider: local  model: hub::text::qwen3_4b  system: "You settle refunds." }
+
+type Turn { user: Text, assistant: Text }
+
+main(text: Text, turns: List<Turn> = [], desk: Agent = front) -> Text {
+  agent: desk
+  on fail { retry 1  notify owner "A customer waits for an answer"  abort }
+  task reply -> answer: Text {
+    history: turns.take_last(20)
+    goal:    "{text}"
+    ensure answer.words <= 80
+  }
+  return answer
+}
+
+test "the second desk reads what the first one said" {
+  run main(
+    text: "Then I want my money back.",
+    turns: [Turn { user: "My vase came broken.", assistant: "I am sorry. We can send another." }],
+    desk: refunds
+  )
+  task reply returns "You will have it within five days."
+  expect told reply "My vase came broken."
+  expect told reply "We can send another."
+  expect !told reply "front desk"
+}
+```
+
+The list is oldest first. Its records say what was said and what was answered (`user`,
+`assistant`), or who says it and what (`role`, one of `"user"` and `"assistant"`, and
+`text`); they may have other fields. The turns of a [session](ch12-01-memory.md) are such a
+list, so `history: chat` is all a conversation kept by the engine needs. When a desk takes
+over, `Turn { user: text, assistant: work(look).log }` puts what the first agent looked up
+in the conversation as well.
+
+Say in the goal only what is new. What stands in `history` is sent once, and on a Claude
+model the next turn reads it back at a fraction of its price.
+
 ## `escalate to`: handing a failed task up
 
 A small model is cheap and fast and sometimes not good enough. The usual
@@ -216,7 +265,7 @@ of an `on fail`:
 on fail { [retry <N>]  escalate to <agent>[(<values>)]  ...  notify <role> "..."  abort }
 ```
 
-*Listing 5-29: a small model, and a big one behind it (desk/main.leash)*
+*Listing 5-30: a small model, and a big one behind it (desk/main.leash)*
 
 ```leash
 use roles { owner }
@@ -288,7 +337,7 @@ climbs to another agent, the question is asked again for that agent:
   the task has with it, its `escalate to` where it goes next, its `notify`
   who hears.
 - If the new agent says nothing, the task goes on under the policy that
-  brought it there. In Listing 5-29, `big` has no `on fail`, so the rest of
+  brought it there. In Listing 5-30, `big` has no `on fail`, so the rest of
   `small`'s plays: `big` gets as many attempts as `small` had, then the owner
   is told.
 
@@ -297,7 +346,7 @@ a tool call, or a shut gate, ends the task without climbing: a bigger model
 would not change that answer. Agents that hand a task round in a ring are
 refused:
 
-*Listing 5-30: two agents that escalate to each other*
+*Listing 5-31: two agents that escalate to each other*
 
 ```leash,fails
 use roles { owner }
@@ -330,7 +379,7 @@ workflow's names in a workflow's. `on fail` itself, with `retry`, `notify`,
 agents, a record can have one for a field, and a task or a person can choose
 one. That is how a workflow works with an agent its caller chooses.
 
-*Listing 5-31: a review by whichever agent is handed in (desk/main.leash)*
+*Listing 5-32: a review by whichever agent is handed in (desk/main.leash)*
 
 ```leash
 use roles { owner }
@@ -411,7 +460,7 @@ on the `on fail` of whatever agent it is given; the compiler then follows the
 value back through the whole program, to every agent it may be, and checks
 each:
 
-*Listing 5-32: a review that rests on its checker's on fail*
+*Listing 5-33: a review that rests on its checker's on fail*
 
 ```leash,fails
 use roles { owner }

@@ -106,6 +106,12 @@ server gives up on what has not said a word for so long: an answer that takes an
 never rests is waited for. `within: 2m` on a task or a `call` is how long one attempt may take, and
 may be worked out: `within: scene.seconds * 20s`.
 
+**A chat is sent as a chat.** `history: turns.take_last(20)` in a task sends what was said before as the
+messages they were, the person's and the agent's, before the task's own: a session's turns, or any list
+of records with `user` and `assistant`, or `role` and `text`. Until now a conversation was written out as text
+in the goal, and once more among the values the task reads. It is sent once now, and a Claude model
+reads the turns before the last back at a tenth of the price or less. `.take_last(n)` is new on lists.
+
 **A failure is handled by what it says.** `on fail transient when
 failure_reason.contains("deadlock") { retry 5 backoff 200ms jitter }`: a condition of the
 program's own, beside the kind, and waits that do not bring a thousand runs back at once.

@@ -6377,6 +6377,15 @@ impl<'a> Checker<'a> {
         scopes.push(said);
         self.parts(&t.goal, scopes, t.line);
         scopes.pop();
+        if let Some((said, src)) = &t.history {
+            if crate::expr::has_check(said) {
+                self.err(
+                    t.line,
+                    format!("`history: {src}` calls a tool: call it before the task, and give what it said"),
+                );
+            }
+            self.names(said, scopes, &mut vec![], t.line);
+        }
         if let Some(s) = &t.system {
             self.parts(s, scopes, t.line);
         }
@@ -7328,6 +7337,13 @@ impl<'a> Checker<'a> {
                         self.err(
                             line,
                             format!("a queue has no `.{method}(...)`: a test reads `{q}` as a list of its items, each with its own fields and `.state`, `.reason`, `.attempts`: `{q}.filter(x => ...).first.state`, `{q}.len`"),
+                        )
+                    }
+                    _ if matches!(method.as_str(), "first" | "last") => {
+                        let several = if method == "last" { "take_last" } else { "take" };
+                        self.err(
+                            line,
+                            format!("`.{method}` is one item, and takes nothing: so many of them are `.{several}(20)`"),
                         )
                     }
                     _ if !crate::members::hint(None, method).is_empty() => self.err(
