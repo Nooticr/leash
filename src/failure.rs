@@ -348,10 +348,12 @@ fn by_words(msg: &str) -> FailKind {
 }
 
 /// How long to wait before retry number `n` (1 is the first retry), with
-/// `base` the first wait: doubled each time, at most an hour.
-pub fn backoff_ms(base: u64, n: u32) -> u64 {
+/// `base` the first wait: doubled each time, to `most`, or an hour where
+/// nothing is said.
+pub fn backoff_ms(base: u64, n: u32, most: Option<u64>) -> u64 {
     let shift = n.saturating_sub(1).min(20);
-    base.saturating_mul(1u64 << shift).min(3_600_000)
+    base.saturating_mul(1u64 << shift)
+        .min(most.unwrap_or(3_600_000))
 }
 
 /// The actions of an `on fail` that play for every failure: all that come
@@ -470,6 +472,8 @@ pub struct Retries {
     pub count: u32,
     pub wait: Option<Option<u64>>,
     pub backoff: Option<u64>,
+    /// The longest one wait of the backoff may be (`up to 30s`).
+    pub most: Option<u64>,
     /// Whether each wait of the backoff is cut by a part of its own.
     pub jitter: bool,
 }
@@ -480,7 +484,7 @@ impl Retries {
     /// it did, and a thousand runs that failed together do not come back
     /// together.
     pub fn held_ms(&self, n: u32, of: &str) -> u64 {
-        let Some(ms) = self.backoff.map(|b| backoff_ms(b, n)) else {
+        let Some(ms) = self.backoff.map(|b| backoff_ms(b, n, self.most)) else {
             return 0;
         };
         match self.jitter {
@@ -515,6 +519,7 @@ pub fn retries(sect: &[Action]) -> Retries {
         count: 0,
         wait: None,
         backoff: None,
+        most: None,
         jitter: false,
     };
     for a in sect {
@@ -527,8 +532,10 @@ pub fn retries(sect: &[Action]) -> Retries {
                         .map(|m| m as u64),
                 )
             }
-            Action::Backoff(d, jitter) => {
-                r.backoff = crate::expr::fine_ms(d).map(|m| m as u64);
+            Action::Backoff(d, most, jitter) => {
+                let ms = |d: &str| crate::expr::fine_ms(d).map(|m| m as u64);
+                r.backoff = ms(d);
+                r.most = most.as_deref().and_then(ms);
                 r.jitter = *jitter;
             }
             _ => {}

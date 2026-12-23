@@ -409,6 +409,27 @@ fn jitter_cuts_each_wait_by_its_own_part_and_a_run_waits_the_same_when_played_ag
     assert_ne!(one, two);
 }
 
+/// `backoff 1s up to 3s`: doubled to there, and no further.
+#[test]
+fn a_backoff_grows_to_the_longest_wait_it_names() {
+    let (crm, _) = service(|_, _| said(503, "down"));
+    let (m, _) = model(adds(9, submit("never")));
+    let on = |b: &str| format!("  on fail transient {{ retry 4 backoff {b} }}\n{PLAIN}");
+    let src = program(&m, &crm, "", &on("1s up to 3s"));
+    let r = play(&src, "ceiling.jsonl");
+    assert_eq!(holds_of(&r), [1000, 2000, 3000, 3000]);
+    let why = match Program::parse(&program(&m, &crm, "", &on("5s up to 3s"))) {
+        Ok(_) => panic!("accepted"),
+        Err(e) => e.join("\n"),
+    };
+    assert!(
+        why.contains(
+            "`backoff 5s up to` takes the longest wait, a duration no shorter than the first"
+        ),
+        "{why}"
+    );
+}
+
 #[test]
 fn a_condition_written_wrongly_is_refused_in_words() {
     for (policy, words) in [

@@ -1861,7 +1861,7 @@ pub fn fmt_event(ev: &Value) -> String {
             format!("{}: its steps failed", words(&d["locks"]))
         }
         "lock.released" => words(&d["locks"]),
-        "uuid.made" | "now.read" => s(&d["value"]),
+        "uuid.made" | "now.read" | "events.counted" => s(&d["value"]),
         "mandate.signed" => format!(
             "{} for checkout {}: {}",
             s(&d["total"]),

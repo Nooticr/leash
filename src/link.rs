@@ -251,7 +251,7 @@ pub fn loop_names(steps: &[Step], out: &mut Vec<(String, Option<Type>)>) {
                     loop_names(&h.steps, out);
                 }
             }
-            Step::Made(u) => out.push((u.name.clone(), Some(Type::Text))),
+            Step::Made(u) => out.push((u.name.clone(), Some(u.what.ty()))),
             _ => {}
         }
     }

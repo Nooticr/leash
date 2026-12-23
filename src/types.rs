@@ -5954,7 +5954,7 @@ impl<'a> Typer<'a> {
                 self.steps(&u.steps, scopes, out, wf);
                 scopes.pop();
             }
-            Step::Made(u) => bind(scopes, &u.name, Some(Type::Text), None),
+            Step::Made(u) => bind(scopes, &u.name, Some(u.what.ty()), None),
             Step::Let(name, e, line, ty) => {
                 let got = self.expr(e, scopes, &mut vec![], *line);
                 let got = self.apart(name, got, *line);

@@ -443,10 +443,12 @@ fn steps(
                 match u.what {
                     Making::Id => "uuid    ",
                     Making::Moment => "now     ",
+                    Making::Length => "events  ",
                 },
                 match u.what {
                     Making::Id => "a name nothing else has, made once",
                     Making::Moment => "the moment it is reached, read once",
+                    Making::Length => "how much the run has on its record so far",
                 }
                 .into(),
                 depth,
@@ -753,8 +755,8 @@ fn touched(events: &[Value]) -> Vec<(String, &'static str)> {
             "follow.started" | "watch.looked" | "follow.looked" | "lock.taken" => "running",
             "undo.ready" | "call.done" | "said" | "signal.emitted" | "wait.done"
             | "run.spawned" | "metric.posted" | "note.written" | "follow.done" | "watch.done"
-            | "lock.released" | "lock.timeout" | "uuid.made" | "now.read" | "run.shown"
-            | "run.looked" | "run.stopped" | "run.spoken" => "done",
+            | "lock.released" | "lock.timeout" | "uuid.made" | "now.read" | "events.counted"
+            | "run.shown" | "run.looked" | "run.stopped" | "run.spoken" => "done",
             k if k.starts_with("queue.") => "done",
             _ => continue,
         };

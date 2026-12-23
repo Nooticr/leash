@@ -225,6 +225,7 @@ What to notice:
 | `untrusted` | text written by someone outside the program | [untrusted, acts and reads](#untrusted-acts-and-reads) |
 | `use` | declare roles, context values, the engine's tools | [use roles and use context](#use-roles-and-use-context), [use tools](#use-tools) |
 | `uuid()` | an id nobody else has, the same when the run is played again | [uuid()](#uuid) |
+| `events()` | how much the run has on its record so far | [events()](#events) |
 | `now()` | the moment a step is reached, the same when the run is played again | [now()](#now) |
 | `wait` | do nothing for a while; wait for a signal | [wait](#wait), [wait for signal](#wait-for-signal) |
 | `watch` | look at a tool on a clock and emit what is new | [watch](#watch) |
@@ -3771,7 +3772,7 @@ main(n: Int = 3) {
 call <tool>(<input>: <value>, ...) -> <name>: <type>
 call <tool>(...) -> <name>: <type> {
   within: <duration>
-  on fail [<kind>] [when <condition>] { [retry <N>] [backoff <duration>] [wait <duration>] [notify <role> "<message>"] [abort | skip] }
+  on fail [<kind>] [when <condition>] { [retry <N>] [backoff <duration> [up to <duration>]] [wait <duration>] [notify <role> "<message>"] [abort | skip] }
 }
 ```
 
@@ -4718,6 +4719,19 @@ main(order: Text = "A-17") {
 
 [SPEC §8, A name nobody else has](https://github.com/nooticr/leash/blob/main/SPEC.md#a-name-nobody-else-has-uuid)
 
+### events()
+
+```leash,fragment
+let <name> = events()
+```
+
+**Meaning.** How many events the run has on its record so far, an `Int`. A step of its own,
+written on the journal (`events.counted`): a run played again reads the same number. It stands
+alone in a `let` of a workflow. It is for a run that goes on for years, to know when to
+[begin again](ch11-06-long-lives.md#begin-again-by-how-much-there-is-to-read).
+
+[SPEC §6, A run that lives for years](https://github.com/nooticr/leash/blob/main/SPEC.md#a-run-that-lives-for-years-begin-again)
+
 ### Queue steps: add, defer, close
 
 ```leash,fragment
@@ -4957,7 +4971,7 @@ on fail {
   [notify <role> "<message>"] ...
   [ask <role> "<message>" { retry | provide | abort } | abort]
 }
-on fail <kind>[, <kind>] { [retry <N>] [backoff <duration>] [wait [<duration>]] [notify ...] [ask ... | abort] }
+on fail <kind>[, <kind>] { [retry <N>] [backoff <duration> [up to <duration>]] [wait [<duration>]] [notify ...] [ask ... | abort] }
 ```
 
 **Meaning.** What happens when a task fails (its attempts are refused, a
@@ -5027,7 +5041,7 @@ is refused.
 - `when` holds a section for the failures its condition is true of
   (`on fail transient when failure_reason.contains("deadlock") { … }`); it reads what the
   messages read, and is asked before the sections with none.
-- Its order: `retry n` (with `backoff 2s`, doubled each time; `backoff 2s jitter` takes up to
+- Its order: `retry n` (with `backoff 2s`, doubled each time, an hour at most, or `backoff 2s up to 30s`; `backoff 2s jitter` takes up to
   half off each, differently in each run), `wait 1h` (or
   `wait` alone: as long as the service asked), then `notify`, then one `ask`
   or `abort`. `escalate to` belongs to the plain block. `wait` and `backoff`

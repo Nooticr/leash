@@ -6013,6 +6013,11 @@ workflow account(user: Text, points: Int = 0) -> Int {
 
 - **What it is given.** Its inputs, by name; one that is not named keeps the value
   this run has. That is all that goes on: the next run has an empty journal.
+- **When.** After so many rounds, or once there is much to read: `let n = events()` is how many
+  events the run has on its record so far, a whole number, read once and written down
+  (`events.counted`), so that a run played again takes the same turn. A round of the loop
+  above adds a handful. A run is read in full each time it wakes: measured on one machine,
+  1 000 events took 0.07 s, 5 000 took 0.2 s and 20 000 took 1.3 s.
 - **Signals are lost by neither.** Those that arrived and that this run did not take,
   while it ended included, are the next one's, and none is taken twice. The run
   that began the first, and its day, go with it.
@@ -6652,7 +6657,8 @@ holds.
   them.
 - `wait` and `backoff` hold the work **before each retry**. The wait before
   retry *n* is the `wait`, plus the `backoff` doubled each time
-  (`backoff 2s` is 2s, 4s, 8s, ...; at most an hour for the backoff). `backoff 2s jitter`
+  (`backoff 2s` is 2s, 4s, 8s, ...; at most an hour for the backoff, or as long as the
+  section says: `backoff 1s up to 30s` is 1s, 2s, 4s, 8s, 16s, 30s, 30s, …). `backoff 2s jitter`
   takes up to half off each, a part that is each run's own, so that a thousand runs that
   failed together do not come back together; a run played again waits as it did. Each
   is written in the journal as it begins (`wait.started` at `<step>#retry<n>`,

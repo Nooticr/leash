@@ -8920,12 +8920,30 @@ impl<'s> Parser<'s> {
         Ok(v)
     }
 
-    /// `2s`, `2s jitter`: what follows `backoff`.
+    /// `2s`, `2s up to 30s`, `2s jitter`: what follows `backoff`.
     fn backoff(&mut self) -> PResult<Action> {
         let line = self.line();
         let long = |d: &str| crate::expr::fine_ms(d).is_some_and(|ms| ms >= 10);
         match self.bump() {
-            Tok::Dur(d) if long(&d) => Ok(Action::Backoff(d, self.eat_kw("jitter"))),
+            Tok::Dur(d) if long(&d) => {
+                let most = match self.is_kw("up") && self.is_kw_at(1, "to") {
+                    false => None,
+                    true => {
+                        self.bump();
+                        self.bump();
+                        let ms = crate::expr::fine_ms;
+                        match self.bump() {
+                            Tok::Dur(m) if ms(&m) >= ms(&d) => Some(m),
+                            _ => {
+                                return Err(format!(
+                                    "line {line}: `backoff {d} up to` takes the longest wait, a duration no shorter than the first: `backoff {d} up to 1m`"
+                                ))
+                            }
+                        }
+                    }
+                };
+                Ok(Action::Backoff(d, most, self.eat_kw("jitter")))
+            }
             _ => Err(format!(
                 "line {line}: `backoff` takes a duration of 10ms or more: 200ms, 2s, 10m"
             )),
@@ -9491,11 +9509,11 @@ impl<'s> Parser<'s> {
         }
         // `let id = uuid()`, `let at = now()`: made once, and read back like
         // any other step; unless the program has a function of that name.
-        let what = [Making::Id, Making::Moment]
+        let what = [Making::Id, Making::Moment, Making::Length]
             .into_iter()
             .find(|w| self.is_kw(w.word()) && !self.has_fn(w.word()));
-        if let Some(what) = what.filter(|_| {
-            matches!(ty, None | Some(Type::Text))
+        if let Some(what) = what.filter(|w| {
+            ty.as_ref().is_none_or(|t| *t == w.ty())
                 && matches!(self.peek_n(1), Tok::Sym("("))
                 && matches!(self.peek_n(2), Tok::Sym(")"))
                 && !self.goes_on(3)

@@ -31,7 +31,8 @@ service does it once, or gone on without.
 **A run that lives for years.** `begin again(points: now)` ends a run and begins a fresh one of
 the same workflow in its place, with an empty journal. Signals that nobody took go on
 with it, and none is taken twice. It is the way to write an account, a subscription, or a
-reminder at an hour each customer chose.
+reminder at an hour each customer chose. `let read = events()` says how much there is on the run's
+record, for a run that begins again when that is much.
 
 **One run for each, and what others ask of it.** `one per user` keeps one run at a time for each
 account, with notes of its own: a signal that comes meanwhile is heard by it, or played after it, in
@@ -132,6 +133,7 @@ open(id: "7") then returns "..."` plays one attempt turn by turn, so a test can 
 
 **Also in the language**
 
+- `backoff 1s up to 30s jitter`: the wait before each retry stops growing there. It grew to an hour.
 - `return` may end a branch: `if known != none { return known.says }`.
 - `wait n * 30s` and `wait until day` wait what the run works out.
 - `for x in xs parallel n`, with `n` a value of the run.

@@ -566,8 +566,11 @@ fn said_kind(sect: &[Action]) -> String {
     if r.count > 0 {
         let mut t = format!("{} retr{}", r.count, if r.count == 1 { "y" } else { "ies" });
         if let Some(b) = sect.iter().find_map(|a| match a {
-            Action::Backoff(d, false) => Some(d.clone()),
-            Action::Backoff(d, true) => Some(format!("{d}, with jitter")),
+            Action::Backoff(d, most, jitter) => {
+                let most = most.as_ref().map(|m| format!(" up to {m}"));
+                let cut = if *jitter { ", with jitter" } else { "" };
+                Some(format!("{d}{}{cut}", most.unwrap_or_default()))
+            }
             _ => None,
         }) {
             t.push_str(&format!(" with a backoff of {b}"));

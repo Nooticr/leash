@@ -398,3 +398,57 @@ fn a_journal_given_for_the_program_is_said_so() {
         "{said}"
     );
 }
+
+/// `events()` is read once and written down: a run woken again and again
+/// takes the turns it took, and begins again once there is much to read.
+#[test]
+fn a_run_knows_how_much_it_has_on_its_record() {
+    let src = r#"
+type Command { user: Text, n: Int }
+signal command: Command
+workflow w(user: Text) -> Int {
+  lived = repeat until full || round == 100 {
+    wait for signal command where c.user == user timeout 1d -> c
+    let read = events()
+    say "read {read}"
+    let full = read > 12
+    yield read
+  }
+  begin again(user: user)
+}
+"#;
+    let r = Runs::new("long", src);
+    r.play("first", "w", &json!({"user": "ana"}), None);
+    let mut rounds = 0;
+    while r.asked.lock().unwrap().is_empty() {
+        assert!(rounds < 20, "it never began again");
+        r.say(
+            &format!("s{rounds}"),
+            "command",
+            json!({"user": "ana", "n": 1}),
+        );
+        r.play("first", "w", &json!({"user": "ana"}), None);
+        rounds += 1;
+    }
+    assert!(rounds > 1);
+    let all = events(&r.at("first"));
+    let of =
+        |kind: &str| -> Vec<Value> { all.iter().filter(|e| e["kind"] == kind).cloned().collect() };
+    let read = of("events.counted");
+    assert_eq!(read.len(), rounds);
+    for e in &read {
+        // As many as stood before it.
+        let at = all.iter().position(|x| x == e).unwrap();
+        assert_eq!(e["data"]["value"], json!(at));
+    }
+    // Each was said as it was read, once, however often the run was woken.
+    let said: Vec<String> = of("said")
+        .iter()
+        .map(|e| e["data"]["text"].as_str().unwrap().to_string())
+        .collect();
+    let want: Vec<String> = read
+        .iter()
+        .map(|e| format!("read {}", e["data"]["value"]))
+        .collect();
+    assert_eq!(said, want);
+}

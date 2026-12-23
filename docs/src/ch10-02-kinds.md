@@ -60,7 +60,7 @@ main.leash:5:11: `network` is not a kind of failure (the kinds: transient, auth,
 ```leash,fragment
 on fail [<kind>[, <kind>]] [when <condition>] {
   retry <N>
-  backoff <duration> [jitter]
+  backoff <duration> [up to <duration>] [jitter]
   wait [<duration>]
   notify <role> "<message>"
   ask <role> "<message>" { retry | abort } | abort
@@ -76,7 +76,8 @@ a task, in any order. Its parts:
 - `retry <N>`: that many more attempts, counted for this kind alone. Three
   transient failures do not use up the retries of the plain `on fail`.
 - `backoff <duration>`: a pause before each retry, doubled each time:
-  `backoff 2s` waits 2s, then 4s, then 8s, and never more than an hour. After
+  `backoff 2s` waits 2s, then 4s, then 8s, and never more than an hour, or than you say:
+  `backoff 2s up to 30s` stops growing at 30 seconds. After
   it, `jitter` takes up to half off each pause, a part that differs from run
   to run: a hundred runs that failed at the same moment do not all come back
   at the same moment.

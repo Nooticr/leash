@@ -472,7 +472,9 @@ pub enum Action {
     Wait(Option<String>),
     /// `retry 3 backoff 2s`: the first wait before a retry, doubled each time.
     /// With `jitter`, each is cut by up to half, differently for each step.
-    Backoff(String, bool),
+    /// ... to at most so long: `backoff 1s up to 30s`; with some taken off
+    /// each (`jitter`).
+    Backoff(String, Option<String>, bool),
     /// `skip`: the run goes on without it, its value `none`.
     Skip,
 }
@@ -3072,6 +3074,8 @@ pub enum Making {
     Id,
     /// `now()`: the moment the step is reached.
     Moment,
+    /// `events()`: how much the run has on its record so far.
+    Length,
 }
 
 impl Making {
@@ -3079,6 +3083,7 @@ impl Making {
         match self {
             Making::Id => "uuid",
             Making::Moment => "now",
+            Making::Length => "events",
         }
     }
 
@@ -3086,6 +3091,14 @@ impl Making {
         match self {
             Making::Id => "uuid.made",
             Making::Moment => "now.read",
+            Making::Length => "events.counted",
+        }
+    }
+
+    pub fn ty(self) -> Type {
+        match self {
+            Making::Length => Type::Int,
+            _ => Type::Text,
         }
     }
 }

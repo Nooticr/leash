@@ -400,7 +400,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         !(played || time) && sure || long || self.wanted.is_some_and(|w| w())
     }
 
-    /// `let id = uuid()`, `let at = now()`: made once; a run played again
+    /// `let id = uuid()`, `let at = now()`, `let n = events()`: made once; a run played again
     /// reads it back.
     pub(super) fn made_step(&mut self, u: &'a Made, addr: &str, path: &str, idx: &str) -> R<()> {
         let a = format!("{addr}.{}{idx}", u.num);
@@ -408,10 +408,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Some(e) => e["data"]["value"].clone(),
             None => {
                 self.stop_here()?;
-                let value = Value::String(match u.what {
-                    Making::Moment => crate::keep::stamp(self.clock()),
-                    Making::Id => self.new_id(&a)?,
-                });
+                let value = match u.what {
+                    Making::Moment => Value::from(crate::keep::stamp(self.clock())),
+                    Making::Id => Value::from(self.new_id(&a)?),
+                    Making::Length => Value::from(self.journal.with(|j| j.events.len())),
+                };
                 self.emit(
                     &a,
                     &format!("{path}/{}{idx}", u.name),
