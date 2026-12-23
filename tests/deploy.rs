@@ -728,6 +728,11 @@ workflow learn(d: VersionDeployed) -> Text {
         let s = support::call("GET", &format!("{a1}/runs/{id}"), None).1;
         (s["state"] == "waiting" && s["pending"][0]["id"] == "1.2").then_some(())
     });
+    // The question is on the journal a moment before the walk that wrote it
+    // lets the run go, and a run being played is not moved.
+    until("let go by the walk", || {
+        (!ra.join(format!("{id}.jsonl.playing")).exists()).then_some(())
+    });
     assert!(journals(&rb).is_empty(), "the first start is no deployment");
 
     // Version two of member a, started: its waiting run moves, and b hears.
