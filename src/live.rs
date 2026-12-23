@@ -6,6 +6,7 @@
 use crate::ast::{AgentDecl, ApiTool, Endpoint, File, KeyVar, OAuth, Type};
 use crate::host::{open_spec, Call, Host, Msg, ToolCall, ToolResult, ToolSpec, Turn, TurnRequest};
 use crate::quiet::{attended, watched, Quiet, Racing, LOST};
+use crate::work::Handing;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::time::Duration;
@@ -180,6 +181,14 @@ fn strict_shape(schema: &Value) -> Option<Value> {
         _ => return None,
     }
     Some(Value::Object(out))
+}
+
+/// What reads the words of the result as they come, where it is one text.
+fn handing(req: &TurnRequest) -> Option<Handing> {
+    let submit = req.tools.iter().find(|t| t.name == "submit")?;
+    let parts = submit.schema["properties"].as_object()?;
+    let text = parts.len() == 1 && parts.values().all(|p| p["type"] == "string");
+    text.then(Handing::default)
 }
 
 /// A server on this machine that refuses the connection: it is not coming
@@ -868,6 +877,39 @@ impl LiveHost {
         }
     }
 
+    /// The name of a tool the model begins to call. The one it hands its
+    /// result in with is not said where the result is a text: its words are.
+    fn piece_tool(&self, req: &TurnRequest, name: &str, words: &Option<Handing>) {
+        if name != "submit" || words.is_none() {
+            self.piece(req, "tool", name);
+        }
+    }
+
+    /// The words of what a model says to everyone: of the result alone, where
+    /// that is what it says, as JSON.
+    fn piece_said(&self, req: &TurnRequest, said: &mut Option<Handing>, t: Option<&str>) -> bool {
+        let text = match (said, t) {
+            (Some(h), Some(t)) => h.spoken(t),
+            (Some(h), None) => h.left(),
+            (None, t) => t.unwrap_or("").to_string(),
+        };
+        self.piece(req, "text", &text);
+        !text.is_empty()
+    }
+
+    /// The words of the result that came with this much of its JSON.
+    /// `after`: whether the model had said something before.
+    fn piece_words(&self, req: &TurnRequest, words: &mut Option<Handing>, json: &str, after: bool) {
+        if let Some(h) = words {
+            let first = !h.began();
+            let text = h.more(json);
+            if first && after && !text.is_empty() {
+                self.piece(req, "text", "\n\n");
+            }
+            self.piece(req, "text", &text);
+        }
+    }
+
     /// An Anthropic answer asked for as a stream, put back together into
     /// the answer it would have been whole, each piece handed on as it came.
     fn anthropic_streamed(
@@ -883,6 +925,7 @@ impl LiveHost {
         let mut blocks: Vec<Value> = vec![];
         let mut partial: HashMap<usize, String> = HashMap::new();
         let mut whole = json!({"content": [], "usage": {}});
+        let (mut words, mut said, mut spoke) = (handing(req), handing(req), false);
         self.post_events(url, headers, &body, |_, v| {
             match v["type"].as_str().unwrap_or("") {
                 "message_start" => {
@@ -903,7 +946,7 @@ impl LiveHost {
                     }
                     let b = v["content_block"].clone();
                     if b["type"] == "tool_use" {
-                        self.piece(req, "tool", b["name"].as_str().unwrap_or(""));
+                        self.piece_tool(req, b["name"].as_str().unwrap_or(""), &words);
                     }
                     blocks[i] = b;
                 }
@@ -919,7 +962,7 @@ impl LiveHost {
                             let had = b["text"].as_str().unwrap_or("").to_string();
                             b["text"] = json!(had + t);
                             self.begun(req, |p| p.text.push_str(t));
-                            self.piece(req, "text", t);
+                            spoke |= self.piece_said(req, &mut said, Some(t));
                         }
                         "thinking_delta" => {
                             let t = d["thinking"].as_str().unwrap_or("");
@@ -932,6 +975,7 @@ impl LiveHost {
                             let t = d["partial_json"].as_str().unwrap_or("");
                             if b["name"] == "submit" {
                                 self.begun(req, |p| p.submitted.push_str(t));
+                                self.piece_words(req, &mut words, t, spoke);
                             }
                             partial.entry(i).or_default().push_str(t);
                         }
@@ -940,6 +984,10 @@ impl LiveHost {
                 }
                 "content_block_stop" => {
                     let i = v["index"].as_u64().unwrap_or(0) as usize;
+                    if blocks.get(i).is_some_and(|b| b["type"] == "text") {
+                        spoke |= self.piece_said(req, &mut said, None);
+                        said = handing(req);
+                    }
                     if let (Some(b), Some(text)) = (blocks.get_mut(i), partial.remove(&i)) {
                         b["input"] = if text.trim().is_empty() {
                             json!({})
@@ -989,12 +1037,7 @@ impl LiveHost {
         let mut usage = json!({});
         let mut timings = Value::Null;
         self.begun(req, |p| *p = Default::default());
-        // An answer asked for as one JSON object is not words to show.
-        let piece = |kind, t: &str| {
-            if shown {
-                self.piece(req, kind, t);
-            }
-        };
+        let (mut words, mut said, mut spoke) = (handing(req), handing(req), false);
         self.post_events(url, headers, &body, |_, v| {
             if v["usage"].is_object() {
                 usage = v["usage"].clone();
@@ -1011,10 +1054,16 @@ impl LiveHost {
                     true => p.text.push_str(t),
                     false => p.submitted.push_str(t),
                 });
-                piece("text", t);
+                // An answer asked for as one JSON object is shown only where
+                // it is a text, and then its words are.
+                if shown {
+                    spoke |= self.piece_said(req, &mut said, Some(t));
+                } else {
+                    self.piece_words(req, &mut words, t, false);
+                }
             }
-            if let Some(t) = d["reasoning_content"].as_str() {
-                piece("thinking", t);
+            if let (Some(t), true) = (d["reasoning_content"].as_str(), shown) {
+                self.piece(req, "thinking", t);
             }
             for tc in d["tool_calls"].as_array().into_iter().flatten() {
                 let i = tc["index"].as_u64().unwrap_or(calls.len() as u64) as usize;
@@ -1028,13 +1077,14 @@ impl LiveHost {
                 if let Some(n) = tc["function"]["name"].as_str() {
                     let had = call["function"]["name"].as_str().unwrap_or("").to_string();
                     call["function"]["name"] = json!(had + n);
-                    piece("tool", n);
+                    self.piece_tool(req, n, &words);
                 }
                 if let Some(a) = tc["function"]["arguments"].as_str() {
                     let had = call["function"]["arguments"].as_str().unwrap_or("").to_string();
                     call["function"]["arguments"] = json!(had + a);
                     if call["function"]["name"] == "submit" {
                         self.begun(req, |p| p.submitted.push_str(a));
+                        self.piece_words(req, &mut words, a, spoke);
                     }
                 }
             }
@@ -1043,6 +1093,9 @@ impl LiveHost {
             }
             Ok(())
         })?;
+        if shown {
+            self.piece_said(req, &mut said, None);
+        }
         let mut msg = json!({"role": "assistant", "content": if text.is_empty() { Value::Null } else { json!(text) }});
         if !calls.is_empty() {
             msg["tool_calls"] = Value::Array(calls);

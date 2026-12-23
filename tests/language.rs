@@ -13303,7 +13303,9 @@ workflow main() -> Text {{
         .filter(|p| p.1 == "thinking")
         .map(|p| p.2.as_str())
         .collect();
-    assert_eq!(text, "{\"note\": \"Hello there\"}");
+    // The words of the answer, not the JSON it is handed in as.
+    assert_eq!(text, "Hello there");
+    assert!(pieces.iter().filter(|p| p.1 == "text").count() > 1);
     assert_eq!(thought, "The note is short.");
     assert!(pieces.iter().all(|p| p.0 == "t"));
     // The journal has the turn whole, with what it cost.
@@ -13326,7 +13328,8 @@ fn a_streamed_call_to_a_tool_is_put_back_together() {
             json!({"role": "assistant", "tool_calls": [{"index": 0, "id": "c1", "type": "function", "function": {"name": "submit", "arguments": ""}}]}),
         ),
         chunk(json!({"tool_calls": [{"index": 0, "function": {"arguments": "{\"note\": "}}]})),
-        chunk(json!({"tool_calls": [{"index": 0, "function": {"arguments": "\"in pieces\"}"}}]})),
+        chunk(json!({"tool_calls": [{"index": 0, "function": {"arguments": "\"in pi"}}]})),
+        chunk(json!({"tool_calls": [{"index": 0, "function": {"arguments": "eces\"}"}}]})),
         json!({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
         json!({"choices": [], "usage": {"prompt_tokens": 9, "completion_tokens": 3}}),
     ]);
@@ -13347,9 +13350,7 @@ workflow main() -> Text {{
     let r = Engine::live(&p)
         .journal(&scratch("streamed-openai.jsonl"))
         .stream(std::sync::Arc::new(move |p: &leash::host::Piece| {
-            if p.kind == "tool" {
-                keep.lock().unwrap().push(p.text.clone());
-            }
+            keep.lock().unwrap().push((p.kind, p.text.clone()));
         }))
         .run(None, &json!({}), &json!({}), "owner")
         .unwrap();
@@ -13358,7 +13359,11 @@ workflow main() -> Text {{
         "{:?}",
         r.outcome
     );
-    assert_eq!(*tools.lock().unwrap(), vec!["submit".to_string()]);
+    // What it hands in is a text: its words come as it writes them.
+    assert_eq!(
+        *tools.lock().unwrap(),
+        [("text", "in pi".to_string()), ("text", "eces".to_string())]
+    );
 }
 
 /// What a person answered is not rewritten by a fork: a no made a yes would

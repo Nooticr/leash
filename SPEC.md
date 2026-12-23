@@ -11821,15 +11821,17 @@ as they come and prints each piece on the error output, under the step
 that asked (`--stream thinking` shows their thinking too, where the model
 says it). Beside a journal the pieces are also kept in `<journal>.stream`,
 one JSON line each (`path`, `task`, `attempt`, `kind`: `text`, `thinking`
-or `tool`, `text`). `leash serve --stream yes` streams every run it plays,
+or `tool`, `text`). A result that is a text is shown as its words, as they are
+written, however the model hands it in (its `submit`, a JSON answer); one of
+another type is shown as the `submit` that begins, and is read when it is whole. `leash serve --stream yes` streams every run it plays,
 and the owner's feed (`GET /runs/{id}/events`) sends each piece as an
 `event: token`, with no id: a reader's place in a run is still counted in
 its events. Nothing of it is the record: the journal keeps each turn once
 it is whole, with what it cost, as it does without streaming. A caller of
 an endpoint is not sent the pieces (what a model writes is not among what
 leaves a run). Streamed: Anthropic's API and servers that speak OpenAI's,
-with tools of their own; a model that answers in JSON for want of them,
-and the models that hear, speak and draw, answer whole.
+with tools of their own; of a model that answers in JSON for want of them,
+a result that is a text; the models that hear, speak and draw answer whole.
 
 **Events** (`text/event-stream`): `said`, `step` (a task began or ended, by
 name), `ask`, `answered`, `waiting`, `done`, `failed`, `cancelled`. Each has an `id`;

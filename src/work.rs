@@ -316,28 +316,150 @@ fn begun_text(cut: &str) -> Option<String> {
         let m: Map<String, Value> = m;
         return Some(handed(&Value::Object(m)));
     }
-    let rest = cut.trim_start().strip_prefix('{')?.trim_start();
-    // A server with no tool calls of its own: `{"tool": "submit", "args": {`.
-    if rest.starts_with("\"tool\"") {
-        let (_, args) = rest.split_once("\"args\"")?;
-        return begun_text(args.trim_start().strip_prefix(':')?);
-    }
-    // The name, whole.
-    let mut names = serde_json::Deserializer::from_str(rest).into_iter::<String>();
-    names.next()?.ok()?;
-    let rest = rest[names.byte_offset()..].trim_start().strip_prefix(':')?;
-    let rest = rest.trim_start().strip_prefix('"')?;
     // As much of the value as is a text: an escape cut in two is let go of.
-    let body = rest.trim_end_matches('\n');
+    let body = opened(cut)?.trim_end_matches('\n');
     (0..=12)
         .filter_map(|n| body.len().checked_sub(n))
         .filter(|n| body.is_char_boundary(*n))
         .find_map(|n| serde_json::from_str::<String>(&format!("\"{}\"", &body[..n])).ok())
 }
 
+/// What follows the opening quote of the text a result is.
+fn opened(cut: &str) -> Option<&str> {
+    let rest = cut.trim_start().strip_prefix('{')?.trim_start();
+    let named = |rest| -> Option<(String, &str)> {
+        let mut names = serde_json::Deserializer::from_str(rest).into_iter::<String>();
+        let name = names.next()?.ok()?;
+        let rest = rest[names.byte_offset()..].trim_start().strip_prefix(':')?;
+        Some((name, rest.trim_start()))
+    };
+    let (name, rest) = named(rest)?;
+    // A server with no tool calls of its own: `{"tool": "submit", "args": {`.
+    if name == "tool" {
+        let (_, args) = rest.strip_prefix("\"submit\"")?.split_once("\"args\"")?;
+        return opened(args.trim_start().strip_prefix(':')?);
+    }
+    rest.strip_prefix('"')
+}
+
+/// The words of a result that is a text, read out of the JSON it is handed
+/// in as while that comes, piece by piece.
+#[derive(Default)]
+pub struct Handing {
+    /// What came before the text began; then what is not yet a whole
+    /// character of it (`\u00`).
+    held: String,
+    open: bool,
+    closed: bool,
+    /// What the model says is no JSON: words like any.
+    plain: bool,
+}
+
+impl Handing {
+    /// Whether the text has begun.
+    pub fn began(&self) -> bool {
+        self.open
+    }
+
+    /// The words of what a model says, which may be the result as JSON: some
+    /// are asked for it so.
+    pub fn spoken(&mut self, piece: &str) -> String {
+        if !self.plain && !self.open {
+            let so_far = self.held.trim_start().chars().next();
+            let first = so_far.or(piece.trim_start().chars().next());
+            self.plain = first.is_some_and(|c| c != '{') || self.closed;
+        }
+        match self.plain {
+            true => std::mem::take(&mut self.held) + piece,
+            false => self.more(piece),
+        }
+    }
+
+    /// It is over: what was held back and turned out to be no result.
+    pub fn left(&mut self) -> String {
+        match self.open {
+            true => String::new(),
+            false => std::mem::take(&mut self.held),
+        }
+    }
+
+    /// The words that `piece` brings.
+    pub fn more(&mut self, piece: &str) -> String {
+        let mut out = String::new();
+        if self.closed {
+            return out;
+        }
+        self.held.push_str(piece);
+        if !self.open {
+            let Some(rest) = opened(&self.held).map(str::to_string) else {
+                // A result that is no text is not looked through for ever.
+                self.closed = self.held.len() > 4096;
+                return out;
+            };
+            (self.open, self.held) = (true, rest);
+        }
+        let mut done = 0;
+        while let Some(c) = self.held[done..].chars().next() {
+            let rest = &self.held[done..];
+            let took = match c {
+                '"' => {
+                    self.closed = true;
+                    break;
+                }
+                '\\' => {
+                    // One escape, or the two halves of one character.
+                    let whole = |n: usize| {
+                        let text = format!("\"{}\"", rest.get(..n)?);
+                        Some((n, serde_json::from_str::<String>(&text).ok()?))
+                    };
+                    match [2, 6, 12].into_iter().find_map(whole) {
+                        Some((n, text)) => {
+                            out.push_str(&text);
+                            n
+                        }
+                        // Cut in the middle: with what comes next.
+                        None if rest.len() < 12 => break,
+                        // No character at all: let go of.
+                        None => 6,
+                    }
+                }
+                c => {
+                    out.push(c);
+                    c.len_utf8()
+                }
+            };
+            done += took;
+        }
+        self.held.drain(..done.min(self.held.len()));
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_result_is_read_out_of_its_json_as_it_comes() {
+        let text = "Il était \"une\" fois\n😀 \\ fin";
+        let escaped = r#"{ "reply" : "Il \u00e9tait \"une\" fois\n\ud83d\ude00 \\ fin"}"#;
+        let plain = json!({ "reply": text }).to_string();
+        let by_hand = format!(r#"{{"tool": "submit", "args": {plain}}}"#);
+        for whole in [escaped, &plain, &by_hand] {
+            for size in 1..9 {
+                let mut h = Handing::default();
+                let all: Vec<char> = whole.chars().collect();
+                let said = |c: &[char]| h.more(&c.iter().collect::<String>());
+                assert_eq!(all.chunks(size).map(said).collect::<String>(), text);
+            }
+        }
+        for other in [
+            r#"{"n": 12, "why": "x"}"#,
+            r#"{"tool": "search", "args": {"q": "x"}}"#,
+        ] {
+            assert_eq!(Handing::default().more(other), "");
+        }
+    }
 
     #[test]
     fn an_answer_cut_anywhere_is_read_as_far_as_it_goes() {
