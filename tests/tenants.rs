@@ -959,6 +959,8 @@ fn a_run_that_waits_for_its_place_is_counted_against_the_quota_once() {
     // run has written its first line. While the run waited for a place, each
     // tick counted another start: live, 62 runs used up a quota of 150 an
     // hour, and everything else of that tenant was refused until the next.
+    // The place is held by short waits: a run that waits longer than five
+    // seconds gives its place up.
     let p = Program::parse(
         r#"
 use roles { owner }
@@ -967,7 +969,10 @@ signal hold: Text
 signal nudge: Text
 workflow on_hold(n: Text) -> Text {
   on signal hold as owner
-  wait 18s
+  wait 4s
+  wait 4s
+  wait 4s
+  wait 4s
   return n
 }
 workflow on_nudges(batch: List<Text>) -> Int {
