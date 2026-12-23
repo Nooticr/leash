@@ -5489,6 +5489,7 @@ stood for, and each limit says so when it is reached:
 | `limit steps` | the expressions one evaluation works out (a `let`, a condition, a goal's text, an `ensure`) | 200 000 000 | `limit steps N`, `limit steps unlimited` |
 | `limit depth` | the calls of `fn`s open at once, a call in tail position not counted | 250 000 | `limit depth N`, `limit depth unlimited` |
 | nesting | a default that asks for itself (`fn f(n: Int = f())`), and rules inside rules, are played by the engine's recursion | 200, fixed | write the recursion in the body of an `fn` |
+| the program's own depth | blocks written inside one another (`if`, `for`, a `task`); brackets, or `if`s that give a value, inside one another; operators or `.` in a row | 100; 200; 400, fixed: refused by the compiler, at the place | a workflow of its own for the inner blocks; a `let` for a part of a value |
 | `limit rounds` | the rounds of one `repeat until` with no `up to` | 1 000 if its steps call a model, a tool or a person; 1 000 000 if they only compute | `limit rounds N`, `limit rounds unlimited` |
 | `up to N` | the rounds of one `repeat up to N until` | what it says | its own number |
 | `limit turns` | model turns per run | none; 1 000 when the program has a `repeat until` with no `up to` that calls a model and no `limit turns` | `limit turns N` |
@@ -11057,6 +11058,26 @@ tenant), which an endpoint of the program cannot take then:
   progress is sent, and no change of a list or of a run is announced
   (`subscriptions/listen` is not there: look again).
 
+**On the same machine: `leash mcp <program>`.** An assistant on somebody's
+own machine starts its tools with a command and speaks to them on their standard
+input and output. `leash mcp` is that command, for the same tools, prompts, runs
+and versions as `POST /mcp`:
+
+- *No key.* Whoever starts the command could as well run the program: the
+  endpoints' keys need not be set, and all the runs of the folder's tools are the
+  caller's to list. The endpoint's role, its `limit` and its `wait` hold as they
+  do for any caller, and what is asked of another role is not the caller's to
+  answer (`leash answer`, or a server's page).
+- *Where.* The program works in its own folder, wherever the command was started
+  from; its runs are kept there, under `runs/`, unless `--runs` says another. A
+  `leash serve` may have the same folder at the same time.
+- *For as long as it is open* it does what a server does: runs that wait go on,
+  schedules begin. When its input ends, what is under way has five seconds to end;
+  a run that is cut goes on from its journal at the next start.
+- *A call given up* (`notifications/cancelled`) is not answered. The run it began
+  goes on, and is stopped with `run_cancel`.
+- What the runs print goes to the error output, which is the assistant's log.
+
 **What holds the door.**
 
 - *Runs are their endpoint's.* A run's id is long, made with a secret of
@@ -11101,6 +11122,7 @@ that holds it.
 | `leash once <program> [tool] [clear TOOL [VALUE]] [--runs DIR]` | what tools done `once by` an input have done, by which run, with what answer; `clear` forgets it, and the next run that asks does it again (§3) |
 | `leash analyze [--json yes] [--deny warnings]` | every error at once, and what is legal but probably not meant |
 | `leash lsp` | the analyzer as a language server, for an editor |
+| `leash mcp <program> [--runs DIR] [--model MODEL]` | the workflows that say `mcp: yes` as the tools of an assistant on this machine, which starts the command and speaks to it on its standard input and output (§12) |
 | `leash dap` | a step debugger for an editor (the Debug Adapter Protocol, on standard input and output): a test played with its script, or a run on its models, stopped at breakpoints and stepped through, its values read where it stands (below, *Debugging*) |
 | `leash repl [program]` | Leash a line at a time: an expression is printed with its value and its type, `let` names a value for the lines after it, `fn`, `type` and `enum` are kept (declared again, replaced); the program's declarations are there. Nothing reaches a model, a tool or a person (below, *At the prompt*) |
 | `leash test [--holes fail\|off\|ask]` | plays the program's tests, then says which wrong results each task's checks would let through (§9); `ask` puts them to the program's judges, for real |
@@ -11975,9 +11997,9 @@ prints the command if it is not; `leash deploy` never stores credentials.
   tasks (its `tasks` extension), and the HTTP and SSE transport of 2024 is not.
   Its tools were tried against the official Python library, versions 1.30 and
   2.4, both ways, and against the official TypeScript clients, 1.32 and 2.6;
-  its prompts and resources against those two clients, and against the
-  protocol's own example server, 2.5; and none of it against an assistant in
-  service.
+  its prompts and resources, and `leash mcp`, against those two clients; a
+  server's resources against the protocol's own example server, 2.5; and none of
+  it against an assistant in service.
 - **Agent2Agent** is spoken over JSON-RPC, not gRPC or plain HTTP, in versions
   1.0 and 0.3. It was tried both ways against the protocol's own Python
   library in both versions, and against no agent in service. No file goes over

@@ -201,6 +201,11 @@ const USAGE: &str = "leash: a workflow language for agents
                                          for a person to read and keep in the program; never writes
                                          over a file. --workflow picks one when the run made several
   leash shard  <tenant> <n>               the shard of n that serves the tenant (`serve --shard i/n`)
+  leash mcp    <program> [--runs DIR] [--model MODEL]
+                                         the workflows that say `mcp: yes` as tools of an assistant
+                                         on this machine, which starts this command and speaks to
+                                         it (Model Context Protocol, on its input and output); runs
+                                         are kept in the program's folder, under runs/
   leash serve  <program> [--port 7700] [--host 127.0.0.1] [--runs DIR] [--stream yes] [--open yes]
                [--transport nats://host:4222] [--max-runs N] [--shard i/n] [--max-connections 1024]
                [--drain-timeout 25] [--log text|json] [--metrics token|open|off]
@@ -393,7 +398,17 @@ fn main() {
             signal(2, leave as *const () as usize);
         }
     }
-    std::process::exit(real_main());
+    // A program is read, and played, by going down it: on a thread with room
+    // for the deepest one (the first thread of a process has 1 MB on Windows).
+    let played = std::thread::Builder::new()
+        .name("main".into())
+        .stack_size(64 << 20)
+        .spawn(real_main);
+    std::process::exit(match played {
+        // 101 is what a panic ends a process with; it has said why.
+        Ok(main) => main.join().unwrap_or(101),
+        Err(_) => real_main(),
+    });
 }
 
 /// Every flag a command reads: those the usage text shows, and the ones a
@@ -571,6 +586,7 @@ fn real_main() -> i32 {
                 | "plan"
                 | "run"
                 | "serve"
+                | "mcp"
                 | "doctor"
                 | "docker"
                 | "migrate"
@@ -748,6 +764,7 @@ fn real_main() -> i32 {
         Some("tune") if pos.len() == 3 => cmd_tune(&pos[1], &pos[2], &flags),
         Some("judges") if pos.len() == 2 => cmd_judges(&pos[1], &flags),
         Some("serve") if pos.len() == 2 => cmd_serve(&pos[1], &flags),
+        Some("mcp") if pos.len() == 2 => cmd_mcp(&pos[1], &flags),
         Some("shard") if pos.len() == 3 => match pos[2].parse::<u64>() {
             Ok(n) if n >= 1 => {
                 if let Err(e) = leash::tenant::check(&pos[1]) {
@@ -6093,6 +6110,53 @@ fn cmd_serve(path: &str, flags: &HashMap<String, String>) -> Result<i32, String>
     let served = leash::serve::serve_streaming(program, runs, &format!("{host}:{port}"), stream);
     leash::serve_ops::finish_logs();
     served?;
+    Ok(0)
+}
+
+/// The program's workflows as the tools of an assistant on this machine,
+/// which starts this command and speaks to it on its input and output.
+fn cmd_mcp(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+    use std::io::IsTerminal;
+    let given = std::path::Path::new(path);
+    if leash::workspace::is_workspace(path) {
+        return Err(format!(
+            "{path} is a workspace: `leash mcp` takes one of its members, a program"
+        ));
+    }
+    let whole = std::fs::canonicalize(given).map_err(|e| format!("{path}: {e}"))?;
+    if std::io::stdin().is_terminal() {
+        eprintln!(
+            "leash: this is for an assistant to start, which then speaks to it here. Give yours this command: `leash mcp {}`",
+            whole.display()
+        );
+    }
+    // An assistant starts its tools from wherever it is: the program works
+    // in its own folder, as if it were started there.
+    let folder = match whole.is_dir() {
+        true => whole.clone(),
+        false => whole.parent().map(Into::into).unwrap_or_default(),
+    };
+    let runs = match flags.get("runs") {
+        Some(r) => std::path::absolute(r).map_err(|e| format!("{r}: {e}"))?,
+        None => folder.join("runs"),
+    };
+    let messages = leash::stdio::messages();
+    let mut program = load(&whole.to_string_lossy())?;
+    if let Some(m) = flags.get("model") {
+        for line in leash::on_model::put_on(&mut program, m)? {
+            eprintln!("leash: {line}");
+        }
+    }
+    if let Some(m) = program.missing_keys() {
+        return Err(m);
+    }
+    std::env::set_current_dir(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    leash::serve::serve_assistant(
+        program,
+        &runs.to_string_lossy(),
+        messages,
+        std::time::Duration::from_secs(5),
+    )?;
     Ok(0)
 }
 

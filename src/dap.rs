@@ -426,28 +426,11 @@ fn full(p: &Path) -> PathBuf {
     std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
-/// Where the protocol is written: the standard output as it was. What the
-/// engine itself prints from here on goes to the error output, so that a
-/// line printed by a run cannot break a message.
-fn protocol_out() -> Box<dyn Write + Send> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::io::FromRawFd;
-        // SAFETY: plain descriptor calls; the new descriptor is owned by the
-        // file made from it and by nothing else.
-        let fd = unsafe { libc::dup(1) };
-        if fd >= 0 {
-            unsafe { libc::dup2(2, 1) };
-            return Box::new(unsafe { std::fs::File::from_raw_fd(fd) });
-        }
-    }
-    Box::new(std::io::stdout())
-}
-
 /// The debugger, until the editor goes.
 pub fn serve() -> Result<(), String> {
+    let crate::stdio::Messages { input, output } = crate::stdio::messages();
     let out = Arc::new(Out {
-        w: Mutex::new((protocol_out(), 0)),
+        w: Mutex::new((output, 0)),
     });
     let session = Arc::new(Session {
         st: Mutex::new(State::default()),
@@ -457,7 +440,7 @@ pub fn serve() -> Result<(), String> {
         files: Mutex::new(vec![]),
     });
     let mut mode: Option<Mode> = None;
-    let mut input = std::io::BufReader::new(std::io::stdin());
+    let mut input = std::io::BufReader::new(input);
     while let Some(req) = read_message(&mut input) {
         if req["type"] != "request" {
             continue;

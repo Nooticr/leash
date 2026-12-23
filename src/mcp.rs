@@ -106,8 +106,11 @@ impl Fault {
 
 /// Reads one message, or says how it is refused, with the status. `None`: it
 /// wants no answer (a notification, or an answer to something nobody here
-/// asked).
-pub fn read(body: &Value, headers: &HashMap<String, String>) -> Result<Option<Call>, (u16, Value)> {
+/// asked). Over standard input and output there are no headers.
+pub fn read(
+    body: &Value,
+    headers: Option<&HashMap<String, String>>,
+) -> Result<Option<Call>, (u16, Value)> {
     let id = body["id"].clone();
     let refuse = |f: Fault| (f.status, f.answer(&id));
     let Some(method) = body["method"].as_str() else {
@@ -126,7 +129,7 @@ pub fn read(body: &Value, headers: &HashMap<String, String>) -> Result<Option<Ca
     let params = &body["params"];
     let meta = &params["_meta"];
     let said = headers
-        .get("mcp-protocol-version")
+        .and_then(|h| h.get("mcp-protocol-version"))
         .map(|v| v.trim().to_string());
     // A date after the last of those that begin with a greeting.
     let later = said.as_deref().is_some_and(|v| v > BEFORE[0]);
@@ -135,15 +138,6 @@ pub fn read(body: &Value, headers: &HashMap<String, String>) -> Result<Option<Ca
         stands_alone(method, params, said.as_deref(), headers).map_err(refuse)?;
     }
     let forms = &meta[CAPABILITIES]["elicitation"];
-    let who = |of: &Value| {
-        let one = |k: &str| of[k].as_str().unwrap_or("").to_string();
-        let said = format!("{} {}", one("name"), one("version"));
-        said.trim()
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(100)
-            .collect::<String>()
-    };
     Ok(Some(Call {
         id,
         method: method.to_string(),
@@ -158,6 +152,22 @@ pub fn read(body: &Value, headers: &HashMap<String, String>) -> Result<Option<Ca
     }))
 }
 
+/// Who greets, in the versions that begin with a greeting.
+pub fn greeting_of(call: &Call) -> Option<String> {
+    (call.method == "initialize" && !call.now).then(|| who(&call.params["clientInfo"]))
+}
+
+/// A client's name and version, as they are kept on a run's record.
+fn who(of: &Value) -> String {
+    let one = |k: &str| of[k].as_str().unwrap_or("").to_string();
+    let said = format!("{} {}", one("name"), one("version"));
+    said.trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(100)
+        .collect()
+}
+
 /// A request that says its version in itself: its headers repeat what its
 /// body says, so that what stands between the two can read them, and one
 /// that says two things is refused.
@@ -165,7 +175,7 @@ fn stands_alone(
     method: &str,
     params: &Value,
     said: Option<&str>,
-    headers: &HashMap<String, String>,
+    headers: Option<&HashMap<String, String>>,
 ) -> Result<(), Fault> {
     let meta = &params["_meta"];
     let Some(version) = meta[VERSION].as_str() else {
@@ -185,7 +195,7 @@ fn stands_alone(
             },
         )
     };
-    if said != Some(version) {
+    if headers.is_some() && said != Some(version) {
         return Err(mismatch("MCP-Protocol-Version", said, version));
     }
     if version != NOW {
@@ -194,19 +204,21 @@ fn stands_alone(
         f.data = json!({"supported": all, "requested": version});
         return Err(f);
     }
-    let named = headers.get("mcp-method").map(|m| m.trim());
-    if named != Some(method) {
-        return Err(mismatch("Mcp-Method", named, method));
-    }
-    let of = match method {
-        "tools/call" | "prompts/get" => params["name"].as_str(),
-        "resources/read" => params["uri"].as_str(),
-        _ => None,
-    };
-    if let Some(of) = of {
-        let got = headers.get("mcp-name").map(|v| plain(v.trim()));
-        if got.as_deref() != Some(of) {
-            return Err(mismatch("Mcp-Name", got.as_deref(), of));
+    if let Some(headers) = headers {
+        let named = headers.get("mcp-method").map(|m| m.trim());
+        if named != Some(method) {
+            return Err(mismatch("Mcp-Method", named, method));
+        }
+        let of = match method {
+            "tools/call" | "prompts/get" => params["name"].as_str(),
+            "resources/read" => params["uri"].as_str(),
+            _ => None,
+        };
+        if let Some(of) = of {
+            let got = headers.get("mcp-name").map(|v| plain(v.trim()));
+            if got.as_deref() != Some(of) {
+                return Err(mismatch("Mcp-Name", got.as_deref(), of));
+            }
         }
     }
     if !meta[CAPABILITIES].is_object() {

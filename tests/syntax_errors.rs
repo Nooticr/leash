@@ -280,3 +280,102 @@ fn a_text_that_is_no_program_is_refused_soon() {
     assert!((1..=50).contains(&errors.len()), "{}", errors.len());
     assert!(began.elapsed().as_secs() < 60, "{:?}", began.elapsed());
 }
+
+/// A program nested deeper than there is room for is refused, where it is too
+/// deep, with what to do: it does not end the process that reads it.
+#[test]
+fn a_program_too_deep_is_refused_and_never_a_crash() {
+    let value = |v: String| format!("main() -> Text {{\n  let x = {v}\n  return \"read\"\n}}\n");
+    let blocks = |open: &str, shut: &str, n: usize| {
+        format!(
+            "main() -> Text {{\n{}say \"in\"\n{}return \"read\"\n}}\n",
+            format!("{open}\n").repeat(n),
+            format!("{shut}\n").repeat(n)
+        )
+    };
+    let (a_value, a_block) = ("a value goes no deeper than this", "blocks go 100 deep");
+    type Written<'a> = Box<dyn Fn(usize) -> String + 'a>;
+    let shapes: Vec<(&str, usize, &str, Written)> = vec![
+        (
+            "brackets",
+            190,
+            a_value,
+            Box::new(|n| value("(".repeat(n) + "1" + &")".repeat(n))),
+        ),
+        (
+            "lists",
+            190,
+            a_value,
+            Box::new(|n| value("[".repeat(n) + "1" + &"]".repeat(n))),
+        ),
+        (
+            "a sum",
+            390,
+            a_value,
+            Box::new(|n| value(vec!["1"; n].join(" + "))),
+        ),
+        (
+            "a sum of sums",
+            18,
+            a_value,
+            Box::new(|n| {
+                let row = vec!["1"; n].join(" + ");
+                value((0..n).fold("1".to_string(), |v, _| format!("({v}) + {row}")))
+            }),
+        ),
+        (
+            "methods",
+            390,
+            a_value,
+            Box::new(|n| value("\"a\"".to_string() + &".trim".repeat(n))),
+        ),
+        (
+            "texts in texts",
+            190,
+            a_value,
+            Box::new(|n| value("\"{".repeat(n) + "1" + &"}\"".repeat(n))),
+        ),
+        (
+            "choices",
+            190,
+            a_value,
+            Box::new(|n| value("if 1 == 2 { 1 } else ".repeat(n) + "{ 2 }")),
+        ),
+        (
+            "blocks",
+            95,
+            a_block,
+            Box::new(|n| blocks("if true {", "}", n)),
+        ),
+    ];
+    let dir = std::env::temp_dir().join(format!("leash-deep-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let leash = |command: &str, src: &str| {
+        let path = dir.join("main.leash");
+        std::fs::write(&path, src).unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_leash"))
+            .arg(command)
+            .arg(&path)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        let said = [out.stdout, out.stderr].concat();
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&said).into_owned(),
+        )
+    };
+    for (name, room, why, written) in &shapes {
+        let (code, said) = leash("run", &written(*room));
+        assert_eq!(code, Some(0), "{name}, {room} deep: {said}");
+        assert!(said.contains("read"), "{name}: {said}");
+        for n in [room * 2 + 30, room * 10] {
+            let (code, said) = leash("check", &written(n));
+            assert_eq!(code, Some(1), "{name}, {n} deep: {said}");
+            assert!(said.contains(why), "{name}, {n} deep: {said}");
+            // The line is shown around the place, not whole.
+            assert!(said.len() < 4_000, "{name}, {n} deep: {} bytes", said.len());
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}

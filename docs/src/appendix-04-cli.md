@@ -116,6 +116,14 @@ leash: a workflow language for agents
                                          the program's `eval live` blocks: score the sample of finished
                                          runs under DIR that has not been scored yet, with the judge
                                          the eval names (the only model call; kept in a journal of its own)
+  leash trial  <program> [name] [--runs DIR] [--since DATE] [--format json]
+                                         a `trial` gives a share of the runs another agent: what each
+                                         gave, and whether more than chance tells them apart
+                                         (`leash run ... --trial name=agent`: this run, by hand)
+  leash scores <program> [--runs DIR] [--format json]
+                                         what the live scoring found: for each `eval live`, how many
+                                         runs were scored and how often each criterion held. Exits 1
+                                         when one is under its `at least`
   leash costs  <program> [--runs DIR] [--by workflow|step|agent|model|version|tenant|day]
                [--since DATE] [--until DATE] [--format text|json|csv]
                                          what runs spent, across every run in DIR: per group the runs,
@@ -127,14 +135,6 @@ leash: a workflow language for agents
                                          turns, tokens read afresh, written to and read back from the
                                          provider's cache, tokens written, money. --turns: every turn
                                          in the order it was taken
-  leash trial  <program> [name] [--runs DIR] [--since DATE] [--format json]
-                                         a `trial` gives a share of the runs another agent: what each
-                                         gave, and whether more than chance tells them apart
-                                         (`leash run ... --trial name=agent`: this run, by hand)
-  leash scores <program> [--runs DIR] [--format json]
-                                         what the live scoring found: for each `eval live`, how many
-                                         runs were scored and how often each criterion held. Exits 1
-                                         when one is under its `at least`
   leash tune   <program> <task|agent> --limit '2.00 USD' | --plays N [--by AGENT]
                [--eval TITLE] [--tries 8] [--times N] [--parallel N] [--runs DIR] [--format json]
                                          other words for a task's `goal` or an agent's `system`, tried
@@ -182,8 +182,14 @@ leash: a workflow language for agents
                                          or the one a `new_task` stood for) as workflows/NAME.leash,
                                          for a person to read and keep in the program; never writes
                                          over a file. --workflow picks one when the run made several
+  leash shard  <tenant> <n>               the shard of n that serves the tenant (`serve --shard i/n`)
+  leash mcp    <program> [--runs DIR] [--model MODEL]
+                                         the workflows that say `mcp: yes` as tools of an assistant
+                                         on this machine, which starts this command and speaks to
+                                         it (Model Context Protocol, on its input and output); runs
+                                         are kept in the program's folder, under runs/
   leash serve  <program> [--port 7700] [--host 127.0.0.1] [--runs DIR] [--stream yes] [--open yes]
-               [--transport nats://host:4222] [--max-runs N] [--max-connections 1024]
+               [--transport nats://host:4222] [--max-runs N] [--shard i/n] [--max-connections 1024]
                [--drain-timeout 25] [--log text|json] [--metrics token|open|off]
                [--keep-alive 5] [--keep-alive-requests 1000] [--rate-limit N/s [--rate-burst N]]
                [--tls-cert cert.pem --tls-key key.pem] [--model MODEL] [--view yes]
@@ -196,6 +202,9 @@ leash: a workflow language for agents
                                          HTTPS, off unless both are given;
                                          --max-runs: runs played at once, shared by the tenants in a
                                          fair queue (a tenant with the least for its weight goes next)
+                                         --shard i/n: this process serves the tenants of shard i of n
+                                         (`leash shard <tenant> n` says which; the default tenant is
+                                         shard 0's); a call for another's is 421
                                          --max-connections: one more is answered 503 + Retry-After;
                                          --keep-alive: seconds a connection waits idle for its next
                                          request (0: one request a connection), at most
@@ -220,7 +229,7 @@ leash: a workflow language for agents
                                          by state, and quota used; `check` holds every profile file
                                          to the declaration. `--tenant ID` on status, audit, answer,
                                          cancel, scores, steps, judges, learn, memory, notes, carried,
-                                         emit, tick, rules, team and versions reads that tenant's folder
+                                         locks, emit, tick, rules, team and versions reads that tenant's folder
   leash history <RUN.jsonl>              the points of a run one can go back to
   leash trace  <RUN.jsonl> [--to http://collector:4318] [--out FILE] [--service NAME]
                                          the run as OpenTelemetry spans (OTLP/JSON): printed, written,
@@ -394,6 +403,7 @@ The NATS transport speaks TLS with `tls://host:4222`, and the server's certifica
 | `leash doc [program] --check` | writes nothing; exits 1 listing each `public` declaration of the program with no `///`, for CI |
 | `leash analyze <program>` | every error at once, then what is legal but probably not meant; `--json yes` for a tool |
 | `leash lsp` | the same, as a language server for an editor |
+| `leash mcp <program> [--runs DIR] [--model MODEL]` | the workflows that say `mcp: yes` as the tools of an assistant on this machine, which starts the command ([On your own machine](ch15-02-serving.md#on-your-own-machine-leash-mcp)) |
 | `leash dap` | a step debugger for an editor (Debug Adapter Protocol): a test played with its script, or a run on its models, stopped at breakpoints, stepped through, its values read where it stands ([Debugging](ch14-03-debugging.md)) |
 | `leash repl [program]` | Leash a line at a time: each expression printed with its value and its type, `let` and declarations (`fn`, `type`, `enum`) kept for the lines after; the program's declarations are there; `:type`, `:list`, `:load`, `:reset`, `:quit`. Nothing reaches a model, a tool or a person |
 | `leash doctor <program>` | the keys and addresses this machine must hold, and the model servers it needs |

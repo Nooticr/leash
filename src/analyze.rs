@@ -81,6 +81,38 @@ pub struct Report {
     pub not_made: Vec<&'static str>,
 }
 
+/// The longest line shown whole. Of a longer one (a table, a file written by
+/// a program) a part is, around the place.
+const SHOWN: usize = 240;
+
+/// A line as it is shown, and what marks the place under it.
+fn marked(text: &str, column: usize, end: usize) -> (String, String) {
+    let line: Vec<char> = text
+        .trim_end()
+        .chars()
+        .map(|c| if c == '\t' { ' ' } else { c })
+        .collect();
+    let (at, long) = (column.saturating_sub(1), end.saturating_sub(column).max(1));
+    if line.len() <= SHOWN {
+        return (
+            line.into_iter().collect(),
+            " ".repeat(at) + &"^".repeat(long),
+        );
+    }
+    let from = at.saturating_sub(SHOWN / 3).min(line.len() - SHOWN);
+    let to = from + SHOWN;
+    let (before, after) = (
+        if from > 0 { "…" } else { "" },
+        if to < line.len() { "…" } else { "" },
+    );
+    let shown: String = line[from..to].iter().collect();
+    let room = to.saturating_sub(at).max(1);
+    (
+        format!("{before}{shown}{after}"),
+        " ".repeat(at - from + before.chars().count()) + &"^".repeat(long.min(room)),
+    )
+}
+
 impl Report {
     pub fn count(&self, s: Severity) -> usize {
         self.diagnostics.iter().filter(|d| d.severity == s).count()
@@ -123,16 +155,8 @@ impl Report {
             }
             out.push_str(&format!("  --> {}:{}:{}\n", d.file, d.line, d.column));
             if let Some(text) = self.line_of(&d.file, d.line) {
-                let shown: String = text
-                    .chars()
-                    .map(|c| if c == '\t' { ' ' } else { c })
-                    .collect();
-                out.push_str(&format!("{:>6} | {}\n", d.line, shown.trim_end()));
-                out.push_str(&format!(
-                    "       | {}{}\n",
-                    " ".repeat(d.column.saturating_sub(1)),
-                    "^".repeat(d.end_column.saturating_sub(d.column).max(1))
-                ));
+                let (shown, under) = marked(&text, d.column, d.end_column);
+                out.push_str(&format!("{:>6} | {shown}\n       | {under}\n", d.line));
             }
             out.push('\n');
         }
@@ -440,16 +464,8 @@ impl Report {
                 .line_of(&d.file, d.line)
                 .filter(|t| !t.trim().is_empty())
             {
-                let shown: String = text
-                    .chars()
-                    .map(|c| if c == '\t' { ' ' } else { c })
-                    .collect();
-                out.push_str(&format!("{:>8} | {}\n", d.line, shown.trim_end()));
-                out.push_str(&format!(
-                    "         | {}{}\n",
-                    " ".repeat(d.column.saturating_sub(1)),
-                    "^".repeat(d.end_column.saturating_sub(d.column).max(1))
-                ));
+                let (shown, under) = marked(&text, d.column, d.end_column);
+                out.push_str(&format!("{:>8} | {shown}\n         | {under}\n", d.line));
             }
         }
         if !self.not_made.is_empty() && self.diagnostics.iter().any(|d| d.line > 0) {

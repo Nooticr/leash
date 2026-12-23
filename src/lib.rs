@@ -115,6 +115,7 @@ pub mod shift;
 pub mod skills;
 pub mod snapshot;
 pub mod stackless;
+pub mod stdio;
 pub mod steps;
 pub mod taint;
 pub mod tenant;

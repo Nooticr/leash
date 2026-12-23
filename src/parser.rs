@@ -64,6 +64,12 @@ pub struct Parser<'s> {
     str_at: usize,
     /// The source is a value written inside a text, between its braces.
     in_text: bool,
+    /// How deep what is read now is, in levels ([`DEEPEST`]).
+    deep: std::cell::Cell<usize>,
+    /// How many levels what was last read has under it.
+    tall: std::cell::Cell<usize>,
+    /// How many of the levels it is in are blocks'.
+    in_blocks: std::cell::Cell<usize>,
     /// The tokens of the whole file, when some were taken out to read on
     /// after an error: what they declare is still declared.
     whole: Option<std::rc::Rc<Vec<Token>>>,
@@ -863,6 +869,19 @@ type LimitScope = (
 /// The kinds a failure section is for, with its line, and its actions.
 type FailSection = (Option<(Vec<crate::failure::FailKind>, usize)>, Vec<Action>);
 
+/// How deep a program may be written, in levels: a block in a block is
+/// [`STEP`] of them, a value in a value [`VALUE`], one more `+` on a sum one.
+/// The compiler and the engine go down a program by their own recursion, on
+/// the stack of whoever calls them: this is half of what a server's thread
+/// has room for, so that no program ends the process that reads it.
+const DEEPEST: usize = 400;
+const STEP: usize = 4;
+const VALUE: usize = 2;
+
+const STEP_TOO_DEEP: &str = "blocks go 100 deep inside one another, and no deeper: put what is inside in a workflow of its own, and `run` it";
+const VALUE_TOO_DEEP: &str = "a value goes no deeper than this (200 brackets inside one another, 400 `+` in a row): give a part of it a name with `let`";
+const TYPE_TOO_DEEP: &str = "a type goes no deeper than this: give a part of it a name with `type`";
+
 impl<'s> Parser<'s> {
     fn new(
         src: &'s str,
@@ -906,9 +925,60 @@ impl<'s> Parser<'s> {
             value_end: 0,
             str_at: 0,
             in_text: false,
+            deep: Default::default(),
+            tall: Default::default(),
+            in_blocks: Default::default(),
             whole: None,
         }
     }
+
+    /// Reads what is `levels` further in, if there is room for it.
+    fn inside<T>(
+        &mut self,
+        levels: usize,
+        too_deep: &str,
+        read: impl FnOnce(&mut Self) -> PResult<T>,
+    ) -> PResult<T> {
+        let (deep, tall) = (self.deep.get(), self.tall.replace(0));
+        if deep + levels > DEEPEST {
+            return self.too_deep(too_deep);
+        }
+        self.deep.set(deep + levels);
+        let read = read(self);
+        self.deep.set(deep);
+        self.tall.set(tall.max(self.tall.get() + levels));
+        read
+    }
+
+    /// What was read is now under one level more: `a + b + c` is as deep as
+    /// it has `+`.
+    fn under(&self) -> PResult<()> {
+        self.tall.set(self.tall.get() + 1);
+        if self.deep.get() + self.tall.get() > DEEPEST {
+            return self.too_deep(VALUE_TOO_DEEP);
+        }
+        Ok(())
+    }
+
+    /// What is too deep is said of what takes the room: a short condition
+    /// may be the last thing a hundred blocks have none for.
+    fn too_deep<T>(&self, what: &str) -> PResult<T> {
+        let blocks = self.in_blocks.get() * 2 > DEEPEST;
+        self.stop(if blocks { STEP_TOO_DEEP } else { what })
+    }
+
+    /// The right side of an operator, whose left side and sign were read.
+    fn right(&mut self, read: fn(&mut Self) -> PResult<Expr>) -> PResult<Box<Expr>> {
+        let (left, sign) = (self.tall.replace(0), self.pos - 1);
+        let right = read(self)?;
+        self.tall.set(left.max(self.tall.get()));
+        if self.deep.get() + self.tall.get() >= DEEPEST {
+            self.pos = sign;
+        }
+        self.under()?;
+        Ok(Box::new(right))
+    }
+
     /// The tokens of the file, all of them.
     fn all_tokens(&self) -> &[Token] {
         self.whole.as_ref().map_or(&self.toks, |w| w)
@@ -5778,7 +5848,7 @@ impl<'s> Parser<'s> {
         let els = if self.eat_kw("if") {
             Block {
                 lets: vec![],
-                value: self.if_expr()?,
+                value: self.inside(VALUE, VALUE_TOO_DEEP, Self::if_expr)?,
             }
         } else {
             self.block_expr("a branch of an `if`")?
@@ -5788,6 +5858,10 @@ impl<'s> Parser<'s> {
 
     /// One thing an arm of a `match` takes.
     fn pattern(&mut self) -> PResult<Pattern> {
+        self.inside(1, VALUE_TOO_DEEP, Self::pattern_whole)
+    }
+
+    fn pattern_whole(&mut self) -> PResult<Pattern> {
         let line = self.line();
         Ok(match self.peek().clone() {
             Tok::Str(raw) => {
@@ -6241,7 +6315,7 @@ impl<'s> Parser<'s> {
     }
 
     fn ty(&mut self) -> PResult<Type> {
-        let t = self.ty_solid()?;
+        let t = self.inside(1, TYPE_TOO_DEEP, Self::ty_solid)?;
         if self.is_sym("[") && matches!(self.peek_n(1), Tok::Sym("]")) {
             return self.stop("a list is written with the type of its items, `List<Int>`");
         }
@@ -8135,6 +8209,14 @@ impl<'s> Parser<'s> {
     // ---- steps ----
 
     fn step(&mut self, n: &mut usize) -> PResult<Step> {
+        let blocks = self.in_blocks.get();
+        self.in_blocks.set(blocks + STEP);
+        let step = self.inside(STEP, STEP_TOO_DEEP, |p| p.step_whole(n));
+        self.in_blocks.set(blocks);
+        step
+    }
+
+    fn step_whole(&mut self, n: &mut usize) -> PResult<Step> {
         let line = self.line();
         self.short_task();
         // `note: Text = task draft { ... }`: the result first, as for any
@@ -9391,11 +9473,14 @@ impl<'s> Parser<'s> {
                         let inner = format!("{name}\u{b7}else");
                         let l = self.line();
                         self.chained = Some(inner.clone());
-                        let mut nested = self.if_step(None, n)?;
+                        let mut nested =
+                            self.inside(VALUE, STEP_TOO_DEEP, |p| p.if_step(None, n))?;
                         nested.bind = Some(inner.clone());
                         vec![Step::If(nested), Step::Yield(Expr::Var(inner), l)]
                     }
-                    None => vec![Step::If(self.if_step(None, n)?)],
+                    None => vec![Step::If(
+                        self.inside(VALUE, STEP_TOO_DEEP, |p| p.if_step(None, n))?,
+                    )],
                 }
             } else {
                 self.block(n)?
@@ -10568,9 +10653,13 @@ impl<'s> Parser<'s> {
     }
 
     pub fn expr(&mut self) -> PResult<Expr> {
+        self.inside(VALUE, VALUE_TOO_DEEP, Self::or)
+    }
+
+    fn or(&mut self) -> PResult<Expr> {
         let mut left = self.and()?;
         while self.eat_sym("||") {
-            left = Expr::Binary(Box::new(left), "||", Box::new(self.and()?));
+            left = Expr::Binary(Box::new(left), "||", self.right(Self::and)?);
         }
         self.value_end = self.pos;
         Ok(left)
@@ -10579,7 +10668,7 @@ impl<'s> Parser<'s> {
     fn and(&mut self) -> PResult<Expr> {
         let mut left = self.cmp()?;
         while self.eat_sym("&&") {
-            left = Expr::Binary(Box::new(left), "&&", Box::new(self.cmp()?));
+            left = Expr::Binary(Box::new(left), "&&", self.right(Self::cmp)?);
         }
         Ok(left)
     }
@@ -10588,7 +10677,7 @@ impl<'s> Parser<'s> {
         let left = self.or_else()?;
         for op in ["==", "!=", ">=", "<=", ">", "<"] {
             if self.eat_sym(op) {
-                return Ok(Expr::Binary(Box::new(left), op, Box::new(self.or_else()?)));
+                return Ok(Expr::Binary(Box::new(left), op, self.right(Self::or_else)?));
             }
         }
         Ok(left)
@@ -10599,7 +10688,7 @@ impl<'s> Parser<'s> {
     fn or_else(&mut self) -> PResult<Expr> {
         let left = self.add()?;
         if self.eat_sym("??") {
-            let right = self.or_else()?;
+            let right = self.inside(1, VALUE_TOO_DEEP, Self::or_else)?;
             return Ok(Expr::Binary(Box::new(left), "??", Box::new(right)));
         }
         Ok(left)
@@ -10624,7 +10713,7 @@ impl<'s> Parser<'s> {
             } else {
                 return Ok(left);
             };
-            left = Expr::Binary(Box::new(left), op, Box::new(self.mul()?));
+            left = Expr::Binary(Box::new(left), op, self.right(Self::mul)?);
         }
     }
 
@@ -10640,7 +10729,7 @@ impl<'s> Parser<'s> {
             } else {
                 return Ok(left);
             };
-            left = Expr::Binary(Box::new(left), op, Box::new(self.unary()?));
+            left = Expr::Binary(Box::new(left), op, self.right(Self::unary)?);
         }
     }
 
@@ -10662,7 +10751,8 @@ impl<'s> Parser<'s> {
 
     fn unary(&mut self) -> PResult<Expr> {
         if self.eat_sym("!") {
-            return Ok(Expr::Not(Box::new(self.unary()?)));
+            let e = self.inside(1, VALUE_TOO_DEEP, Self::unary)?;
+            return Ok(Expr::Not(Box::new(e)));
         }
         if self.eat_sym("-") {
             // `-5.abs` is 5: a number written with its sign is one value,
@@ -10680,7 +10770,8 @@ impl<'s> Parser<'s> {
                 let e = Expr::Neg(Box::new(self.decimal(&d)?));
                 return self.postfix_on(e);
             }
-            return Ok(Expr::Neg(Box::new(self.unary()?)));
+            let e = self.inside(1, VALUE_TOO_DEEP, Self::unary)?;
+            return Ok(Expr::Neg(Box::new(e)));
         }
         self.postfix()
     }
@@ -10701,6 +10792,7 @@ impl<'s> Parser<'s> {
             if !maybe && !self.eat_sym(".") {
                 break;
             }
+            self.under()?;
             let whole = if maybe {
                 Some(std::mem::replace(&mut e, Expr::Var(MAYBE.into())))
             } else {
@@ -11079,7 +11171,10 @@ impl<'s> Parser<'s> {
                 Default::default(),
             );
             p.in_text = true;
+            p.deep.set(self.deep.get());
+            p.in_blocks.set(self.in_blocks.get());
             let e = p.expr()?;
+            self.tall.set(self.tall.get().max(p.tall.get()));
             match (p.peek(), p.after_value()) {
                 (Tok::Eof, _) => Ok(e),
                 (_, Some(meant)) => p.stop(meant),

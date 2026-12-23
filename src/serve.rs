@@ -301,6 +301,194 @@ pub fn serve_streaming(
     Ok(())
 }
 
+/// The longest message read from an assistant, as of a request's body.
+const LONGEST: u64 = 16 << 20;
+
+/// The program's workflows as the tools of an assistant on this machine
+/// (`mcp: yes`), which began this process and speaks to it on its standard
+/// input and output: the Model Context Protocol, a message a line. Whoever
+/// began the process is let in, with no key: they could as well run the
+/// program. It is a server like `leash serve` in all else, until its input
+/// ends: runs that wait go on, schedules begin, and another process may have
+/// the same folder of runs.
+pub fn serve_assistant(
+    mut program: Program,
+    runs: &str,
+    messages: crate::stdio::Messages,
+    drain: Duration,
+) -> Result<(), String> {
+    use std::io::BufRead;
+    // The doors are for those who come from elsewhere.
+    for w in &mut program.file.workflows {
+        for e in &mut w.body.exposes {
+            (e.key, e.open) = (None, false);
+        }
+    }
+    let server = build(
+        Arc::new(program),
+        runs,
+        false,
+        None,
+        true,
+        String::new(),
+        Arc::new(std::sync::OnceLock::new()),
+        None,
+        runs,
+    )?;
+    let names: Vec<String> = tools_of(&server).iter().map(|(_, e)| e.name()).collect();
+    if names.is_empty() {
+        return Err("no workflow of this program is a tool: say in one `expose \"/quote\" as visitor { describe: \"...\"  key: QUOTE_KEY  mcp: yes }`".into());
+    }
+    eprintln!(
+        "leash: {} tool(s) on standard input and output ({})  plan {}  runs in {runs}",
+        names.len(),
+        names.join(", "),
+        &server.program.plan[..12],
+    );
+    crate::serve_ops::keep_marks();
+    start_member(&server, "");
+    let desk = Arc::new(Desk {
+        server,
+        output: Mutex::new(messages.output),
+        asked: Default::default(),
+    });
+    let (mut client, mut batches) = (String::new(), 0);
+    let mut input = std::io::BufReader::new(messages.input);
+    loop {
+        let mut line = vec![];
+        match (&mut input).take(LONGEST).read_until(b'\n', &mut line) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        if line.trim_ascii().is_empty() {
+            continue;
+        }
+        let Ok(body) = serde_json::from_slice::<Value>(&line) else {
+            desk.send(&mcp::Fault::new(400, -32700, "the line is not JSON").answer(&Value::Null));
+            // The rest of one too long is no message either.
+            while !line.ends_with(b"\n") {
+                line.clear();
+                match (&mut input).take(LONGEST).read_until(b'\n', &mut line) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {}
+                }
+            }
+            continue;
+        };
+        // What was given up is answered no more. A run it began goes on: it
+        // is stopped with `run_cancel`, and looked at with its `id`.
+        if body["method"] == "notifications/cancelled" {
+            let id = body["params"]["requestId"].to_string();
+            if let Some(wanted) = lock(&desk.asked).get_mut(&id) {
+                *wanted = false;
+            }
+            continue;
+        }
+        // Several messages at once: only 2025-03-26 has it. They are
+        // answered together, so none of them is given up alone.
+        if let Value::Array(all) = body {
+            batches += 1;
+            let of = format!("batch {batches}");
+            lock(&desk.asked).insert(of.clone(), true);
+            let (desk, client) = (desk.clone(), client.clone());
+            std::thread::spawn(move || {
+                let said: Vec<Value> = all.iter().filter_map(|b| desk.told(b, &client)).collect();
+                if !said.is_empty() {
+                    desk.send(&json!(said));
+                }
+                lock(&desk.asked).remove(&of);
+            });
+            continue;
+        }
+        let call = match mcp::read(&body, None) {
+            Ok(None) => continue,
+            Ok(Some(call)) => call,
+            Err((_, fault)) => {
+                desk.send(&fault);
+                continue;
+            }
+        };
+        if let Some(name) = mcp::greeting_of(&call) {
+            client = name;
+        }
+        // A call may take its time: the next message is read meanwhile.
+        let id = call.id.to_string();
+        lock(&desk.asked).insert(id.clone(), true);
+        let (desk, client) = (desk.clone(), client.clone());
+        std::thread::spawn(move || {
+            let said = desk.told(&body, &client);
+            // Given up or not is settled as the answer goes out, and it is
+            // under way until it has.
+            let wanted = lock(&desk.asked).get(&id) != Some(&false);
+            if let Some(said) = said.filter(|_| wanted) {
+                desk.send(&said);
+            }
+            lock(&desk.asked).remove(&id);
+        });
+    }
+    // Whoever asked is gone, or has asked all it had to: what is under way
+    // has a moment to end, and a run cut is picked up at the next start.
+    let until = std::time::Instant::now() + drain;
+    while !lock(&desk.asked).is_empty() && std::time::Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let cut = crate::serve_ops::wind_up(until);
+    if cut > 0 {
+        eprintln!("leash: {cut} run(s) still under way are left in their journals, and go on at the next start");
+    }
+    Ok(())
+}
+
+/// Where the messages of an assistant are answered.
+struct Desk {
+    server: Arc<Server>,
+    output: Mutex<Box<dyn Write + Send>>,
+    /// What is being answered, by its id, and whether it is still wanted.
+    asked: Mutex<std::collections::HashMap<String, bool>>,
+}
+
+impl Desk {
+    /// The answer to one message, if it wants one.
+    fn told(&self, body: &Value, client: &str) -> Option<Value> {
+        let mut call = match mcp::read(body, None) {
+            Ok(call) => call?,
+            Err((_, fault)) => return Some(fault),
+        };
+        if call.client.is_empty() {
+            call.client = client.to_string();
+        }
+        let asked = Request {
+            method: "POST".into(),
+            path: mcp::PATH.into(),
+            under: String::new(),
+            query: String::new(),
+            token: None,
+            headers: Default::default(),
+            peer: None,
+            body: Value::Null,
+            garbled: false,
+            keep: true,
+            granted: None,
+        };
+        Some(tool_answer(&self.server, &asked, &tools_of(&self.server), &call).1)
+    }
+
+    /// One message, on a line of its own.
+    fn send(&self, message: &Value) {
+        let mut out = lock(&self.output);
+        let _ = out.write_all(format!("{message}\n").as_bytes());
+        let _ = out.flush();
+    }
+}
+
+/// The workflows an assistant is given as tools (`mcp: yes`).
+fn tools_of(server: &Server) -> Vec<(&Workflow, &Expose)> {
+    endpoint::all(&server.program.file)
+        .into_iter()
+        .filter(|(_, e)| e.mcp)
+        .collect()
+}
+
 /// Whether the page to look at runs is served, and has its address to itself.
 fn has_view(program: &Program) -> Result<bool, String> {
     let on = crate::serve_ops::settings().view;
@@ -1094,9 +1282,11 @@ fn start_member(server: &Arc<Server>, addr: &str) {
     if is_default {
         *lock(&server.tenants.addr) = addr.to_string();
     }
+    // With no address, it is spoken to by the one who started it.
+    let heard = is_default && !addr.is_empty();
     for (w, e) in endpoint::all(&server.program.file)
         .into_iter()
-        .filter(|_| is_default)
+        .filter(|_| heard)
     {
         let scheme = crate::serve_tls::scheme();
         println!(
@@ -1116,7 +1306,7 @@ fn start_member(server: &Arc<Server>, addr: &str) {
             }
         );
     }
-    if is_default && server.token.is_none() && !endpoint::all(&server.program.file).is_empty() {
+    if heard && server.token.is_none() && !endpoint::all(&server.program.file).is_empty() {
         println!(
             "leash: {tag}no LEASH_TOKEN: the server's own routes (/runs, /workflows, ...) answer only to programs of this machine. Behind a proxy, set one"
         );
@@ -3180,10 +3370,7 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
         }
     }
     if req.path.trim_end_matches('/') == mcp::PATH {
-        let tools: Vec<_> = endpoint::all(file)
-            .into_iter()
-            .filter(|(_, e)| e.mcp)
-            .collect();
+        let tools = tools_of(server);
         if !tools.is_empty() {
             return toolbox(server, &stream, &req, tools);
         }
@@ -6081,27 +6268,35 @@ fn tool_message(
     tools: &[(&Workflow, &Expose)],
     body: &Value,
 ) -> Option<(u16, Value)> {
-    let call = match mcp::read(body, &req.headers) {
-        Ok(call) => call?,
-        Err(refused) => return Some(refused),
-    };
+    match mcp::read(body, Some(&req.headers)) {
+        Ok(call) => Some(tool_answer(server, req, tools, &call?)),
+        Err(refused) => Some(refused),
+    }
+}
+
+fn tool_answer(
+    server: &Arc<Server>,
+    req: &Request,
+    tools: &[(&Workflow, &Expose)],
+    call: &mcp::Call,
+) -> (u16, Value) {
     let done = match call.method.as_str() {
         "initialize" if !call.now => Ok(mcp::greeted(&call.params)),
         "ping" if !call.now => Ok(json!({})),
         "server/discover" if call.now => Ok(mcp::discovered()),
         "tools/list" => Ok(mcp::listed(&server.program.file, tools)),
-        "tools/call" => tool_called(server, req, tools, &call),
+        "tools/call" => tool_called(server, req, tools, call),
         "prompts/list" => Ok(mcp::prompts(&server.program.file, tools)),
-        "prompts/get" => prompt_got(server, tools, &call),
+        "prompts/get" => prompt_got(server, tools, call),
         "resources/list" => runs_listed(server, tools, &call.params),
         "resources/templates/list" => Ok(mcp::templates()),
-        "resources/read" => run_read(server, tools, &call),
+        "resources/read" => run_read(server, tools, call),
         other => Err(mcp::Fault::method(other, call.now)),
     };
-    Some(match done {
-        Ok(result) => (200, mcp::sent(&call, result)),
+    match done {
+        Ok(result) => (200, mcp::sent(call, result)),
         Err(f) => (f.status, f.answer(&call.id)),
-    })
+    }
 }
 
 /// A workflow as a prompt, filled with what the person gave.

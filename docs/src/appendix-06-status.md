@@ -282,9 +282,9 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   tasks (its `tasks` extension), and the HTTP and SSE transport of 2024 is not.
   Its tools were tried against the official Python library, versions 1.30 and
   2.4, both ways, and against the official TypeScript clients, 1.32 and 2.6;
-  its prompts and resources against those two clients, and against the
-  protocol's own example server, 2.5; and none of it against an assistant in
-  service.
+  its prompts and resources, and `leash mcp`, against those two clients; a
+  server's resources against the protocol's own example server, 2.5; and none of
+  it against an assistant in service.
 - **Agent2Agent** is spoken over JSON-RPC, not gRPC or plain HTTP, in versions
   1.0 and 0.3. It was tried both ways against the protocol's own Python
   library in both versions, and against no agent in service. No file goes over

@@ -270,11 +270,9 @@ impl Drop for Walk {
     }
 }
 
-/// Takes connections until the server is told to stop, then drains: see the
-/// top of this file. Each connection is served on a thread of its own.
-pub(crate) fn accept(listener: TcpListener, serve: Arc<dyn Fn(Conn) + Send + Sync>) {
-    // The marks of the runs this process plays are kept fresh, so that a
-    // replica on another machine never takes one for abandoned.
+/// The marks of the runs this process plays are kept fresh, so that a
+/// replica on another machine never takes one for abandoned.
+pub(crate) fn keep_marks() {
     static BEAT: std::sync::Once = std::sync::Once::new();
     BEAT.call_once(|| {
         std::thread::spawn(|| loop {
@@ -282,6 +280,25 @@ pub(crate) fn accept(listener: TcpListener, serve: Arc<dyn Fn(Conn) + Send + Syn
             crate::journal::beat_marks();
         });
     });
+}
+
+/// Takes no new work, and gives what is under way until `until` to end: how
+/// many runs still walk then. They are in their journals.
+pub(crate) fn wind_up(until: Instant) -> i64 {
+    DRAINING.store(true, Ordering::SeqCst);
+    loop {
+        let runs = WALKING.load(Ordering::SeqCst).max(0);
+        if runs == 0 || Instant::now() >= until {
+            return runs;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Takes connections until the server is told to stop, then drains: see the
+/// top of this file. Each connection is served on a thread of its own.
+pub(crate) fn accept(listener: TcpListener, serve: Arc<dyn Fn(Conn) + Send + Sync>) {
+    keep_marks();
     let _ = listener.set_nonblocking(true);
     let mut until: Option<Instant> = None;
     let mut said_error = false;

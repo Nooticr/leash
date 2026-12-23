@@ -17,6 +17,24 @@ pick. It is off unless asked for.
   server lists.
 - A workflow that is a tool to assistants (`mcp: yes`) is now a prompt too, which a
   person picks and fills, and each of its runs a resource they can read again.
+- `leash mcp <program>` gives the same tools to an assistant on your own machine,
+  which starts the command and speaks to it directly: no server, no port, no key.
+
+**Fixed**
+
+- A program nested very deep (a thousand brackets, blocks or `+` in a row, as another
+  program may write one) ended the compiler with a stack overflow. It is refused now,
+  at the place, with what to do: blocks go 100 deep, brackets 200, and a value 400
+  operators long.
+- An error on a very long line shows the part around the place, not the whole line.
+- Branches of one run that want the same lock (`hold` inside a `parallel`, or a
+  `for ... parallel 4`) could stop the run, waiting for a lock that nobody held, when
+  one let go of it just as another looked: rare with two branches, common with many on
+  a busy machine. `leash serve` went on with it a little later; `leash run` and
+  `leash test` ended there, saying that it waits. It goes on at once now. 2.8.0 has
+  this fault.
+- `leash test --from` wrote that another run held a lock when it was another branch of
+  the run itself, and the test could then fail.
 
 **Also**
 

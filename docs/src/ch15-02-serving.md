@@ -812,11 +812,37 @@ curl -s localhost:7702/mcp -H "Authorization: Bearer k1" -d '{
   count that is no number is refused before any model is asked.
 - **A run can be read again.** Each is a *resource*, at `leash://runs/` and its
   `id`, so a client can list the runs of its key and put the result of one into a
-  conversation (`@quotes:leash://runs/…` in Claude Code). An endpoint that is `open` lists none: who has the `id` reads it.
+  conversation (`@quotes:leash://runs/…` in Claude Code). An endpoint that is
+  `open` lists none: who has the `id` reads it.
 - **What goes wrong** is told to the model in words: an input of the wrong type, a
   run that failed, a limit that is reached.
 - **What holds.** The key, the limit and the wait, and what a caller may see, are
   the endpoint's. A caller is shown the tools that its key opens.
+
+### On your own machine: `leash mcp`
+
+An assistant on your own machine needs no server and no key. Give it a command
+to start, and it speaks to that command directly:
+
+```bash
+claude mcp add quotes -- leash mcp /home/ana/quotes
+```
+
+Many assistants read the same thing from a settings file:
+
+```json
+{ "mcpServers": { "quotes": { "command": "leash", "args": ["mcp", "/home/ana/quotes"] } } }
+```
+
+Give the whole path of the program: the assistant may start the command from
+anywhere. The program works in its own folder, where its `.env` is read and its
+runs are kept, under `runs/`, so `leash status` and `leash serve . --view yes` show
+them as they do any other. The tools, prompts and runs are the same as above. The
+key is not asked for, since whoever starts the command could run the program; the
+role, the limit and what a person must decide are as you wrote them.
+
+If the assistant says that the tool did not start, its log has the reason: it is
+what `leash mcp` printed, a program that is refused or a variable that is not set.
 
 > **Note.** A model can be told to ask first, and may not. When a yes must be a
 > person's, ask it of a role that is not the caller's: `ask owner`, answered
