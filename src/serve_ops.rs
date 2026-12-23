@@ -79,6 +79,8 @@ pub struct Settings {
     /// How long one write of an answer may wait for the caller to read
     /// (`WRITE_WITHIN`).
     pub write_within: Duration,
+    /// `--view yes`: the page to look at runs (`page.rs`).
+    pub view: bool,
 }
 
 /// A rate: `per_sec` calls a second, `burst` of them at once.
@@ -97,6 +99,7 @@ static SETTINGS: Mutex<Settings> = Mutex::new(Settings {
     keep_alive_requests: 1000,
     rate: None,
     write_within: WRITE_WITHIN,
+    view: false,
 });
 
 pub fn settings() -> Settings {
@@ -125,6 +128,10 @@ pub fn set_drain(d: Duration) {
 
 pub fn set_metrics(m: MetricsAccess) {
     SETTINGS.lock().unwrap_or_else(|e| e.into_inner()).metrics = m;
+}
+
+pub fn set_view(on: bool) {
+    lock(&SETTINGS).view = on;
 }
 
 pub fn set_keep_alive(idle: Duration) {

@@ -111,7 +111,8 @@ through all of it with real output.
 - **Tools come from MCP servers or HTTP APIs**, with contracts, a lock, and a rule
   that text from outside cannot reach a tool that acts.
 - **One binary.** `leash serve` runs a program as an HTTP server (REST and a
-  socket), `leash docker` writes the image.
+  socket), with a page to follow its runs and answer their questions if you ask
+  for it (`--view yes`); `leash docker` writes the image.
 
 What Leash does not promise: that the model is clever. A model that cannot meet a
 check fails the task, loudly, and a person is told. The guarantee is that this is

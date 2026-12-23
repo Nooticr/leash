@@ -236,7 +236,8 @@ ends and which signals the run waits for; `origin` says what began it (a
 signal, a schedule, a `spawn`). `newest`
 says whether the run is on the program the server now holds
 ([Versions and migration](ch15-03-versions.md)). `GET /runs?as=owner&state=waiting`
-lists the runs a role may watch, with the same summary for each.
+lists the runs a role may watch, with the same summary for each; `&last=50`
+gives only the fifty written to last, without reading the others.
 
 `GET /runs/{id}/events?as=role` is the live feed, as server-sent events:
 each line of the journal as it is written, with its number as the event's
@@ -288,6 +289,52 @@ answer to a question already answered is a 409. The body also takes `value` for 
 changed ([Approvals and gates](ch09-02-approvals.md)), and `always` and
 `when` for an approval that should stand for
 calls like it ([Autonomy rules](ch09-03-autonomy.md)).
+
+## Looking at runs in a browser
+
+`leash serve . --view yes` adds a page, and says where it is:
+
+```text
+leash: serving 1 workflow(s) on http://127.0.0.1:7700  plan cf48d528888b  runs in runs  (no LEASH_TOKEN: open to anyone who can reach it)
+leash: its runs, in a browser: http://127.0.0.1:7700/view
+```
+
+It is for the person who runs the program, on their own machine or on a
+server they hold the token of. It shows:
+
+- **the runs**, the last to begin first: their state, when they began, how
+  long they took, what they cost, and which wait for an answer. *Waiting* or
+  *Failed* shows only those;
+- **one run, as it goes**: each step with its time and its agent. Open a step
+  to read what the model was asked, what it handed in, which checks held or
+  refused it, and which tools were called with what. A step that failed is
+  open already;
+- **the questions it asks**, with what they show. An approval has its
+  buttons, a type of a few words has one for each, and anything else has a
+  box to write in. A tool call that needs a yes is shown with everything it
+  would send, however long. Give your name at the top and it is kept with
+  each answer, beside the role;
+- **a way to stop it**, with why;
+- **a form to start one**, for a role that may: the workflow, and a box for
+  each of its inputs.
+
+Pick at the top which role you act as. The page has no way in of its own: it
+calls the routes of this chapter, so what a role may not watch or decide
+elsewhere it may not here. In a workspace you also pick the member, and in a
+program with tenants the tenant.
+
+If the server has a `LEASH_TOKEN` the page asks for it, and forgets it when
+the tab is closed. A tenant's own token
+([Tenants](ch15-04-tenants.md#a-token-for-each-tenant)) shows that tenant and
+nothing else; in a workspace, give its holder the member too:
+`/view?member=desk`.
+
+What a run holds was written by models and by strangers, so the page shows it
+as text and never as part of the page: a letter with a `<script>` in it is a
+letter with those words in it.
+
+The page is off unless you ask for it, and it takes the address `/view`: a
+program that exposes a workflow there is refused at the start.
 
 ## Signals
 
@@ -429,12 +476,12 @@ curl localhost:7700/ready
 
 | Route | What it does |
 |---|---|
-| `GET /workflows` | what the program can start |
+| `GET /workflows` | what the program can start, and its roles |
 | `GET /schedules` | the scheduled workflows and when each begins next |
 | `GET /listeners` | the workflows that begin when work is ready (`on ready`): each queue, whether work is ready now, how many runs begun for it failed in a row, and until when it is held back after them |
 | `GET /team` | the team's goal, figures, targets, spending and runs |
 | `POST /signals` | `{signal, value, as}`: begins what listens, wakes what waits |
-| `GET /runs?as=role&state=` | the runs this role may watch |
+| `GET /runs?as=role&state=&last=` | the runs this role may watch: in one state, or the last so many |
 | `POST /runs` | `{workflow, inputs, context, as}`: begins a run, answers its id |
 | `GET /runs/{id}?as=role` | the state, every step, the open questions, the cost |
 | `GET /runs/{id}/events?as=role` | the live feed (server-sent events) |
@@ -448,6 +495,7 @@ curl localhost:7700/ready
 | `GET /tenants`, `GET /tenants/{id}` | the tenants, their runs and quotas |
 | `/tenants/{id}/...` | any route above, for that tenant |
 | `GET /transport` | for a member on NATS: what it publishes, hears, took and refused |
+| `GET /view` | the page to look at runs, with `--view yes` |
 | `GET /health`, `GET /ready` | the probes, without a token |
 | `GET /metrics` | Prometheus metrics, with the token unless `--metrics open` |
 
@@ -464,11 +512,14 @@ The server keeps three doors shut by default:
 
   `--open yes` (or `LEASH_OPEN=yes`) says that is meant, on a network that
   is itself closed.
-- **No page in a browser.** Without a token, a call that says it comes from
+- **No page in a browser, but its own.** Without a token, a call that says it comes from
   a web page (an `Origin`, or a `Sec-Fetch-Site` of another site) is
   refused, as is one that reaches the server under a name that is not this
   machine's. A browser reaches `127.0.0.1` as easily as its owner does, so
-  this is what keeps a web page from driving your runs.
+  this is what keeps a web page from driving your runs. With `--view yes`
+  the server's own page is let in, by an address and not by a name:
+  `http://localhost:7700/view` or `http://10.0.0.5:7700/view`. Under a name
+  of its own (`http://leash.example.com`), give the server a token.
 - **HTTPS, if asked.** `--tls-cert cert.pem --tls-key key.pem` (or
   `LEASH_TLS_CERT` and `LEASH_TLS_KEY`) serves every route over TLS; without
   them the server speaks plain HTTP, and on the internet stands behind a

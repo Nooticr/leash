@@ -205,7 +205,10 @@ const USAGE: &str = "leash: a workflow language for agents
                [--transport nats://host:4222] [--max-runs N] [--shard i/n] [--max-connections 1024]
                [--drain-timeout 25] [--log text|json] [--metrics token|open|off]
                [--keep-alive 5] [--keep-alive-requests 1000] [--rate-limit N/s [--rate-burst N]]
-               [--tls-cert cert.pem --tls-key key.pem] [--model MODEL]
+               [--tls-cert cert.pem --tls-key key.pem] [--model MODEL] [--view yes]
+                                         --view yes: a page at /view to look at the runs and answer
+                                         what they ask, off unless asked for; it calls the
+                                         server's own routes, with LEASH_TOKEN if there is one;
                                          --model: every agent that asks a provider's model on
                                          MODEL, as `leash run --model` says, while it serves;
                                          --tls-cert, --tls-key (or LEASH_TLS_CERT, LEASH_TLS_KEY):
@@ -6009,6 +6012,10 @@ fn set_max_runs(flags: &HashMap<String, String>) -> Result<(), String> {
     } else if flags.contains_key("rate-burst") {
         return Err("--rate-burst goes with --rate-limit".into());
     }
+    let view = flags
+        .get("view")
+        .is_some_and(|v| !matches!(v.as_str(), "no" | "false" | "off"));
+    leash::serve_ops::set_view(view);
     match flags.get("metrics").map(String::as_str) {
         None | Some("token") => {}
         Some("open") => leash::serve_ops::set_metrics(leash::serve_ops::MetricsAccess::Open),

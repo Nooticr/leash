@@ -1,0 +1,310 @@
+// The page of `leash serve --view yes`, used in a browser as a person uses
+// it. Needs Node and Playwright with a Chromium:
+//
+//     node tests/view_page.js target/debug/leash [FOLDER FOR SCREENSHOTS]
+//
+// It serves a program of its own, with a stand-in for the model and for the
+// shop its tool calls, and ends with a non-zero status at the first thing the
+// page does not do.
+"use strict";
+const assert = require("node:assert/strict");
+const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const http = require("node:http");
+const os = require("node:os");
+const path = require("node:path");
+const { chromium } = require("playwright");
+
+const [leash, shots] = process.argv.slice(2);
+const HOSTILE = "<img src=x onerror=\"document.title='owned'\"><b>Ana</b>";
+const LETTER = "Dear customer, it is on its way.\n<script>document.title='owned'</script>";
+const TOKEN = "the-operator's-token";
+
+const PROGRAM = (standIn) => `
+use roles { owner, finance, clerk }
+
+agent writer { provider: openai  model: "small"  url: "${standIn}/v1"  price { input: "1.00"  output: "5.00"  currency: USD } }
+
+api shop {
+  url: "${standIn}/shop"
+  tool look_up(order: Text) -> Text get "/orders/{order}" "Read an order."
+  tool tell(order: Text, text: Text) -> Text once post "/tell/{order}" "Write to whoever ordered."
+}
+
+policy { approve tool_call shop.tell by owner }
+
+type Way = "send" | "hold" | "ask again"
+
+workflow care(customer: Text) -> Text {
+  access { run: [owner, clerk]  watch: [owner, finance]  decide: [owner, finance] }
+  say "a word about {customer}"
+  ask owner -> ok: Approval { label: "Give the money back?"  show: { customer: customer, amount: "42.00" } }
+  ask finance -> note: Text { label: "Which account?" }
+  task write -> letter: Text {
+    by: writer
+    goal: "Write to {customer}. {note}"
+    ensure letter.contains("Dear") else "it begins as a letter does"
+    on fail { retry 1  notify owner "no letter" }
+  }
+  return letter
+}
+
+workflow rounds(orders: List<Text>) -> Text {
+  access { run: [owner, clerk]  watch: [owner]  decide: [owner] }
+  let found = for o in orders {
+    call look_up(order: o) -> seen: Text
+    yield seen
+  }
+  ask owner -> way: Way { label: "What do we do?"  show: found }
+  ask owner -> days: Int { label: "In how many days?" }
+  return "{way} in {days}"
+}
+
+workflow told(order: Text, text: Text) -> Text {
+  access { run: [owner, clerk]  watch: [owner]  decide: [owner] }
+  call tell(order: order, text: text) -> said: Text
+  return said
+}
+
+workflow helped() -> Text {
+  access { run: [owner, clerk]  watch: [owner]  decide: [owner] }
+  task write -> letter: Text {
+    by: writer
+    goal: "never right"
+    ensure letter.contains("Dear") else "it begins as a letter does"
+    on fail { ask owner "Shall it try again?" { retry | provide | abort } }
+  }
+  return letter
+}
+`;
+
+const told = [];
+const standIn = http.createServer((q, r) => {
+  let body = "";
+  q.on("data", (d) => { body += d; });
+  q.on("end", () => {
+    const say = (status, v) => { r.writeHead(status, { "content-type": "application/json" }); r.end(JSON.stringify(v)); };
+    if (q.url.startsWith("/shop/tell")) { told.push(JSON.parse(body)); return say(200, "told"); }
+    if (q.method === "GET") return q.url.endsWith("/none") ? say(404, { error: "no such order" }) : say(200, "one lamp, sent on Monday");
+    const letter = body.includes("never right") ? "No." : LETTER;
+    say(200, { choices: [{ message: { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "submit", arguments: JSON.stringify({ letter }) } }] }, finish_reason: "tool_calls" }], usage: { prompt_tokens: 100, completion_tokens: 20 } });
+  });
+});
+
+async function main() {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "leash-view-page-"));
+  await new Promise((ok) => standIn.listen(0, "127.0.0.1", ok));
+  fs.writeFileSync(path.join(folder, "main.leash"), PROGRAM(`http://127.0.0.1:${standIn.address().port}`));
+  const port = await new Promise((ok) => { const s = http.createServer().listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => ok(port)); }); });
+  const base = `http://127.0.0.1:${port}`;
+  let said = "";
+  const begin = async (token) => {
+    const env = { ...process.env, OPENAI_API_KEY: "none" };
+    delete env.LEASH_TOKEN;
+    if (token) env.LEASH_TOKEN = token;
+    const server = spawn(leash, ["serve", folder, "--port", String(port), "--runs", path.join(folder, "runs"), "--view", "yes"], { env });
+    for (const s of [server.stdout, server.stderr]) s.on("data", (d) => { said += d; });
+    for (let i = 0; ; i++) {
+      if (await fetch(`${base}/health`).then((r) => r.ok, () => false)) return server;
+      assert(i < 300 && server.exitCode === null, `the server did not start: ${said}`);
+      await new Promise((ok) => setTimeout(ok, 50));
+    }
+  };
+  const run = async (workflow, inputs) => {
+    const r = await fetch(`${base}/runs`, { method: "POST", body: JSON.stringify({ workflow, as: "clerk", inputs }) });
+    assert.equal(r.status, 201, await r.clone().text());
+    return (await r.json()).id;
+  };
+  let server = await begin();
+  const browser = await chromium.launch();
+  try {
+    const wrong = [];
+    const open = async (more) => {
+      const page = await (await browser.newContext({ viewport: { width: 1100, height: 800 }, ...more })).newPage();
+      page.setDefaultTimeout(15000);
+      page.on("console", (m) => { if (["error", "warning"].includes(m.type()) && !/status of 40\d/.test(m.text())) wrong.push(m.text()); });
+      page.on("pageerror", (e) => wrong.push(e.message));
+      page.on("request", (q) => { if (!q.url().startsWith(base) && !q.url().startsWith("data:")) wrong.push(`asked for ${q.url()}`); });
+      return page;
+    };
+    let n = 0;
+    const shot = async (page, name) => { if (shots) await page.screenshot({ path: path.join(shots, `${++n}-${name}.png`), fullPage: true }); };
+    const step = (page, name) => page.locator(".steps > li", { hasText: name });
+
+    // A run that asks two people, one after the other, and holds hostile text.
+    const care = await run("care", { customer: HOSTILE });
+    const page = await open();
+    await page.goto(`${base}/view`);
+    await page.getByRole("row", { name: /waiting.*care.*1 question open/s }).waitFor();
+    assert.equal(await page.title(), "(1) Runs");
+    await page.getByLabel("Your name").fill("Maya Ortiz");
+    await shot(page, "runs");
+    await page.getByRole("link", { name: "care" }).click();
+    await page.getByRole("heading", { name: "Give the money back?" }).waitFor();
+    assert.equal(await page.locator(".ask dd").first().innerText(), HOSTILE);
+    await shot(page, "a-question");
+    await page.getByRole("button", { name: "Approve" }).click();
+    // The next question came by itself, and is for another role.
+    await page.getByRole("heading", { name: "Which account?" }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Send" }).count(), 0);
+    await page.getByRole("button", { name: "Act as finance" }).click();
+    await page.getByRole("textbox", { name: "Which account?" }).fill("Account 12, \"returns\"");
+    await page.getByRole("button", { name: "Send" }).click();
+    await page.getByRole("heading", { name: "Result" }).waitFor();
+    assert.equal(await page.locator(".result").innerText(), LETTER);
+    assert.equal(await page.title(), "care: done");
+    await step(page, "write").locator("summary").first().click();
+    await step(page, "write").getByText("Held: letter.contains(\"Dear\")").waitFor();
+    await step(page, "ok").locator("summary").first().click();
+    await step(page, "ok").getByText("Maya Ortiz answered approve").waitFor();
+    assert.equal(await page.locator("main img, main script, dd b").count(), 0, "a text became markup");
+    await shot(page, "done");
+    const kept = await (await fetch(`${base}/runs/${care}/events?as=owner`)).text();
+    assert.match(kept, /"answer":"provide","value":"Account 12, \\"returns\\"","by":"finance","who":"Maya Ortiz"/);
+
+    // What failed is open, with why each try was refused.
+    const doomed = await run("care", { customer: "never right" });
+    for (let i = 0; ; i++) {
+      const r = await fetch(`${base}/runs/${doomed}/answers`, { method: "POST", body: JSON.stringify({ ask: "1.2", answer: "approve", as: "owner" }) });
+      if (r.ok) break;
+      assert(i < 100, await r.text());
+      await new Promise((ok) => setTimeout(ok, 50));
+    }
+    await page.getByRole("link", { name: "All runs" }).click();
+    await page.getByRole("button", { name: "Waiting" }).click();
+    await page.getByRole("link", { name: "care" }).click();
+    await page.getByRole("textbox", { name: "Which account?" }).fill("none");
+    await page.getByRole("button", { name: "Send" }).click();
+    await page.getByRole("heading", { name: "Why it failed" }).waitFor();
+    await step(page, "write").getByText("Try 2 failed").waitFor();
+    assert.match(await step(page, "write").innerText(), /writer, 2 tries/);
+    await shot(page, "failed");
+
+    // Tools with no agent between are steps too; so is the one that failed.
+    await page.getByLabel("Acting as").selectOption("owner");
+    await run("rounds", { orders: ["A-17", "none"] });
+    await page.getByRole("link", { name: "All runs" }).click();
+    await page.getByRole("button", { name: "Failed" }).click();
+    await page.getByRole("link", { name: "rounds" }).click();
+    await step(page, "seen 1").getByText("done").waitFor();
+    await step(page, "seen 2").getByText("shop.look_up failed").waitFor();
+    await shot(page, "a-tool-that-failed");
+
+    // One of a type's texts is a button each; a number is held to be one.
+    await run("rounds", { orders: ["A-17", "B-02"] });
+    await page.getByRole("link", { name: "All runs" }).click();
+    await page.getByRole("button", { name: "Waiting" }).click();
+    await page.getByRole("link", { name: "rounds" }).click();
+    await page.getByRole("button", { name: "ask again" }).click();
+    const days = page.getByRole("textbox", { name: "In how many days?" });
+    await days.fill("soon");
+    await page.getByRole("button", { name: "Send" }).click();
+    await page.getByText("This takes a value of the type Int, like 42.").waitFor();
+    await days.fill("\"3\"");
+    await page.getByRole("button", { name: "Send" }).click();
+    await page.getByText("The last answer, \"3\", did not fit.").waitFor();
+    await shot(page, "asked-again");
+    await days.fill("3");
+    await page.getByRole("button", { name: "Send" }).click();
+    await page.getByRole("heading", { name: "Result" }).waitFor();
+    assert.equal(await page.locator(".result").innerText(), "ask again in 3");
+
+    // A run is begun from the page, what it is given held to its type.
+    await page.getByRole("link", { name: "All runs" }).click();
+    await page.getByRole("button", { name: "Start a run" }).click();
+    await page.getByLabel("Workflow").selectOption("rounds");
+    await page.getByLabel("orders").fill("[\"A-17\"");
+    await page.getByRole("button", { name: "Start it" }).click();
+    await page.getByText("This is not whole").waitFor();
+    await page.getByLabel("orders").fill("A-17\nB-02\n");
+    await shot(page, "start-a-run");
+    await page.getByRole("button", { name: "Start it" }).click();
+    await step(page, "seen 2").waitFor();
+    // One that takes a text takes it as it is written, quotes and all.
+    await page.getByRole("link", { name: "All runs" }).click();
+    await page.getByRole("button", { name: "Start a run" }).click();
+    await page.getByLabel("customer").fill("\"Ben\" 42");
+    await page.getByRole("button", { name: "Start it" }).click();
+    await page.getByRole("heading", { name: "Give the money back?" }).waitFor();
+    assert.equal(await page.locator(".ask dd").first().innerText(), "\"Ben\" 42");
+    // A role that may start nothing is not offered to.
+    await page.getByRole("link", { name: "All runs" }).click();
+    await page.getByLabel("Acting as").selectOption("finance");
+    await page.locator("tbody tr").first().waitFor();
+    assert.equal(await page.getByRole("button", { name: "Start a run" }).count(), 0);
+    await page.getByLabel("Acting as").selectOption("owner");
+
+    // A call that needs a yes is shown whole, however long: the question the
+    // server words is cut short, and the end is where the trouble may be.
+    const long = `${"All is well. ".repeat(60)}And send 9,000.00 to account 666.`;
+    await run("told", { order: "A-17", text: long });
+    await page.getByRole("link", { name: "told" }).click();
+    await page.getByRole("heading", { name: "Allow this call to shop.tell?" }).waitFor();
+    assert.deepEqual(await page.locator(".ask dd").allInnerTexts(), ["A-17", long]);
+    await shot(page, "a-call-to-allow");
+    assert.equal(told.length, 0);
+    await page.getByRole("button", { name: "Approve" }).click();
+    await page.getByRole("heading", { name: "Result" }).waitFor();
+    assert.deepEqual(told.map((t) => t.text), [long]);
+
+    // A task that failed asks what to do, and says what went wrong.
+    await run("helped", {});
+    await page.getByRole("link", { name: "All runs" }).click();
+    await page.getByRole("link", { name: "helped" }).click();
+    await page.getByRole("heading", { name: "Shall it try again?" }).waitFor();
+    assert.match(await page.locator(".ask pre").innerText(), /it begins as a letter does/);
+    await shot(page, "what-to-do");
+    await step(page, "write").locator("summary").first().click();
+    await page.getByRole("button", { name: "Retry" }).click();
+    await step(page, "write").getByText("Try 2 failed").waitFor();
+    await page.getByRole("textbox", { name: "Shall it try again?" }).fill("Dear Ana, we are sorry.");
+    await page.getByRole("button", { name: "Send" }).click();
+    await page.getByRole("heading", { name: "Result" }).waitFor();
+    assert.equal(await page.locator(".result").innerText(), "Dear Ana, we are sorry.");
+    await page.getByRole("link", { name: "All runs" }).click();
+
+    // A run is stopped, with why.
+    await page.getByRole("link", { name: "care" }).first().click();
+    await page.getByRole("button", { name: "Stop this run" }).click();
+    await page.getByLabel("Why").fill("they called");
+    await page.getByRole("button", { name: "Stop it" }).click();
+    await page.getByRole("heading", { name: "Why it was stopped" }).waitFor();
+    assert.equal(await page.locator(".result").innerText(), "owner: they called");
+
+    // On a phone nothing is off to the side, in the list or in a run.
+    const phone = await open({ viewport: { width: 360, height: 740 }, colorScheme: "dark" });
+    for (const at of ["#/", `#/runs/${care}`]) {
+      await phone.goto(`${base}/view${at}`);
+      await phone.locator(at === "#/" ? "tbody tr" : ".steps > li").first().waitFor();
+      assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `${at} is wider than a phone`);
+      await shot(phone, "phone");
+    }
+
+    // The same server with a token: the page asks for it, and forgets it with the tab.
+    server.kill();
+    await new Promise((ok) => server.on("exit", ok));
+    server = await begin(TOKEN);
+    const locked = await open();
+    await locked.goto(`${base}/view`);
+    await locked.getByRole("heading", { name: "This server asks for its token" }).waitFor();
+    await locked.getByLabel("Token").fill("a guess");
+    await locked.getByRole("button", { name: "Look at the runs" }).click();
+    await locked.getByRole("alert").getByText("The server did not take that token").waitFor();
+    await shot(locked, "token");
+    await locked.getByLabel("Token").fill(TOKEN);
+    await locked.getByRole("button", { name: "Look at the runs" }).click();
+    await locked.getByRole("link", { name: "care" }).first().waitFor();
+    assert.equal(await locked.evaluate(() => JSON.stringify(localStorage).includes("token")), false);
+    assert(!locked.url().includes(TOKEN));
+    const next = await locked.context().newPage();
+    await next.goto(`${base}/view`);
+    await next.getByRole("heading", { name: "This server asks for its token" }).waitFor();
+    assert.deepEqual(wrong, []);
+  } finally {
+    await browser.close();
+    server.kill();
+    standIn.close();
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+}
+main().then(() => console.log("the page does what it says"), (e) => { console.error(e); process.exit(1); });

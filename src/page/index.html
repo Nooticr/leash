@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Runs</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="view/view.css">
+<script src="view/view.js" defer></script>
+</head>
+<body data-server="program">
+<a class="skip" href="#main">Skip to the runs</a>
+<header>
+  <a class="home" href="#/">Leash <span>runs</span></a>
+  <form id="who" hidden>
+    <label id="member-of" hidden>Member <select id="member"></select></label>
+    <label id="tenant-of" hidden>Tenant <select id="tenant"></select></label>
+    <label>Acting as <select id="role"></select></label>
+    <label>Your name <input id="name" autocomplete="name" placeholder="kept with each answer"></label>
+  </form>
+</header>
+<main id="main" tabindex="-1"></main>
+<p id="told" role="status"></p>
+<noscript><p>This page needs JavaScript. <code>leash status RUN.jsonl</code> says the same in a terminal.</p></noscript>
+</body>
+</html>

@@ -408,6 +408,12 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   large drawing model takes minutes a picture (six for `sd_1_5` on four
   processors): a drawing is waited for an hour, any other model ten
   minutes.
+- **The page of `leash serve --view yes`** is played by a test in Chromium
+  (`tests/view_page.js`): lists, answers, refusals, a stop, a phone's width,
+  a token, hostile text. Firefox and Safari have what it uses, by their
+  documentation, and it was not opened in them. It does not show the queues,
+  the schedules, the versions or a `trial`, and a queued call is approved
+  there as it stands, not edited.
 - **Types** of values that come from outside (context, tools, what a model
   hands in) are checked when they arrive, not before.
 - **Borrowed from Rust, and what was left there.** A trait is not a type:

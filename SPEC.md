@@ -10539,7 +10539,7 @@ it came from is not touched, and is not forked while a process plays it.
 ```
 leash serve my-program/ --port 7700 --runs runs/      # --host 0.0.0.0 to listen beyond this machine
 
-GET  /workflows                 what the program can start
+GET  /workflows                 what the program can start, and its roles
 GET  /schedules                 the scheduled workflows and when each begins next; `?from=&to=` (ms): each
                                 one's moments in that window (§6)
 POST /schedules/skip            {run, skip?}  that moment begins no run (`skip: false`: it does after all)
@@ -10550,7 +10550,8 @@ PUT  /agents                    {agents: {name: {model, thinking}}}  chooses, al
 GET  /team                      the team's goal, figures, targets, spending and runs
 POST /signals                   {signal, value, as}   -> the runs it began
 GET  /runs?as=role&state=       the runs this role may watch; `&called=NAME`: only those in which an
-                                agent started that workflow as a tool, each with its calls (§4)
+                                agent started that workflow as a tool, each with its calls (§4);
+                                `&last=N`: only N of them, those written to last
 POST /runs                      {workflow, inputs, context, as, key?}   -> {id, new}; `Idempotency-Key`
                                 (or `key`): asked again under the same key, the run it began (200, `new: false`)
 GET  /runs/{id}?as=role         the state, every step, the open questions, the cost
@@ -10574,6 +10575,8 @@ GET  /health                    200 while the process answers (no token: for a p
 GET  /ready                     200 once the program is loaded, the transport (if any) is connected and the
                                 migration pass is done; 503 and what it waits for until then, and 503
                                 `draining` once it is told to stop (no token)
+GET  /view                      a page to look at the runs in a browser, with `--view yes` (no token: the
+                                page holds nothing, and what it calls asks for one)
 GET  /metrics                   the Prometheus text format (token, unless `--metrics open`)
      /tenants/{id}/…            any route above, for that tenant (or the header `X-Leash-Tenant: id`)
 ```
@@ -10640,9 +10643,37 @@ A server with no token is open to the applications of this machine and to no
 page in a browser: a call that says where a page came from (`Origin`, or a
 `Sec-Fetch-Site` of another site) is refused, as is one that reaches the
 address under a name that is not this machine's (a DNS rebinding), since a
-browser reaches `127.0.0.1` as easily as its owner does and the routes serve
-no page. Beyond this machine (`--host 0.0.0.0`) it does not start without a
+browser reaches `127.0.0.1` as easily as its owner does. The one page let in
+is the server's own (`--view yes`, below). Beyond this machine (`--host 0.0.0.0`) it does not start without a
 `LEASH_TOKEN`, unless `--open yes` says that is meant.
+
+*The page.* `leash serve --view yes` serves, at `/view`, a page for the
+person who runs the program: the runs and their state, one run step by step
+as it goes (each attempt, what the model was asked and handed in, the checks
+that held or refused it, the tools called, the time and the money), the
+questions open and a way to answer them, a form to start a run and a way to stop one. A
+workspace has one page for its members, and a program with tenants one for
+them all. It is off unless asked for.
+
+- *It has no way in of its own.* It calls the routes above, as the role the
+  person picks, with their name as `who` if they give one. What a role may
+  not watch or decide, it may not here.
+- *A person says yes to what they see.* A call that needs a yes is shown with
+  every input it would send, whole, and whatever else a question carries is
+  shown too, known to the page or not.
+- *The token is asked for.* With a `LEASH_TOKEN` the page asks the person for
+  it, or for a tenant's own token, which shows that tenant alone (in a
+  workspace, at `/view?member=NAME`). It is kept until the tab is closed, and
+  is never in an address.
+- *Without a token*, a call from a page is let in when the browser says it
+  comes from the very address it was sent to, and that address is
+  `localhost` or is written in figures: a name could be anybody's, pointed
+  here. Every other page is refused, as before.
+- *What a run holds is shown as text.* Models and strangers wrote it. It is
+  never made into markup, and the page's `Content-Security-Policy` lets it
+  run its own script and no other, call its own server and no other, and be
+  framed by no page.
+- An `expose` at `/view` and `--view yes` together are refused at the start.
 
 These routes are for the application that owns the program: whoever may
 call them says which role it acts as, and sees every step. They are not a
@@ -12025,6 +12056,12 @@ prints the command if it is not; `leash deploy` never stores credentials.
   large drawing model takes minutes a picture (six for `sd_1_5` on four
   processors): a drawing is waited for an hour, any other model ten
   minutes.
+- **The page of `leash serve --view yes`** is played by a test in Chromium
+  (`tests/view_page.js`): lists, answers, refusals, a stop, a phone's width,
+  a token, hostile text. Firefox and Safari have what it uses, by their
+  documentation, and it was not opened in them. It does not show the queues,
+  the schedules, the versions or a `trial`, and a queued call is approved
+  there as it stands, not edited.
 - **Types** of values that come from outside (context, tools, what a model
   hands in) are checked when they arrive, not before.
 - **Borrowed from Rust, and what was left there.** A trait is not a type:

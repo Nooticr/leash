@@ -40,7 +40,7 @@ worded as what they are known for.
 | Retries with backoff, per step | Temporal, Inngest, Prefect | **has, for tasks**: `on fail transient { retry 3 backoff 2s ... }`, a section for each kind of failure, `escalate to`; the service's own 429 and 5xx are retried honouring `Retry-After`. A plain `call` step has the engine's retries only: a tool to be tried again under a policy is given to a task |
 | One item failing without stopping the batch | Prefect mapped tasks, Inngest per-step errors, Temporal try/catch around a child | **lacked** (the first failure ended the loop and the run; `care` worked around it with a value). **Now has**: `for ... isolated as lost` |
 | Traces in OpenTelemetry | Pydantic AI + Logfire, OpenAI Agents tracing, Mastra, Prefect | **lacked** (the journal was readable only by Leash's own tools). **Now has**: `leash trace`, OTLP/JSON with `gen_ai.*` attributes |
-| A live view of a run | Prefect and Dagster UIs, LangGraph Studio, Temporal UI | **has, smaller**: the tree in the terminal, `leash status --watch`, the server's SSE feed, `GET /runs`. No web UI |
+| A live view of a run | Prefect and Dagster UIs, LangGraph Studio, Temporal UI | **has, smaller**: the tree in the terminal, `leash status --watch`, the server's SSE feed, `GET /runs`, and a page served by `leash serve --view yes`: the runs, each step as it goes, the questions answered there, a run started or stopped. No graph of the program, and no figures over many runs |
 | Cost, tokens and limits per run | Logfire, Prefect, OpenAI usage | **has**: per run in `status`, `limit money/turns`, `budget` |
 | Data-quality checks on what a step produced | Dagster asset checks | **has**: `ensure`, and `leash test` says which wrong results the checks let through |
 | Cross-run memory (what was said to this customer before) | LangGraph store, Mastra memory, OpenAI sessions, MCP resources | **has**: `memory` and `session`, by subject, read and written on the journal, erased on request; notes a workflow keeps between runs |
@@ -106,11 +106,10 @@ Of the ten things this list first held, nine are in the language now: a wait
 for an event, memory across runs, a workflow as an MCP server, a recorded run
 played on a new version, a declared backoff, long tool loops, a result used
 again across runs, a check that stops the work it runs beside, and a search over
-prompts. What is left:
+prompts. The tenth, a web view of runs, is `leash serve --view yes`. One thing
+was added to it since:
 
-1. **A web view** of runs. There is the terminal's tree, the server's feed and
-   the trace, which a tool that reads OpenTelemetry shows.
-2. **Resources and prompts over MCP**, beside the tools.
+1. **Resources and prompts over MCP**, beside the tools.
 
 What has not been tried on the real thing is not on this list but matters as
 much: see [Project status](../docs/src/appendix-06-status.md).

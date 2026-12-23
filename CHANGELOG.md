@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+**Look at runs in a browser.** `leash serve . --view yes` serves a page at `/view`:
+the runs and what they cost, each step as it goes, why one failed, the questions
+waiting for you with a way to answer them, a form to start a run and a way to stop
+one. It calls the
+routes the server already has, with the server's token if it has one, as the role you
+pick. It is off unless asked for.
+
+- `GET /runs?last=50` gives the runs written to last without reading the others, and
+  `GET /workflows` says the program's roles.
+- **Clearer words** for a workflow or a tool called as a function is
+  (`let a = greet("Ana")`): the compiler answers with the step to write,
+  `run greet(name: ...) -> result` or `call look_up(order: ...) -> result: Text`.
+
 **Other words, measured.** `leash tune . route --by coach --limit "2.00 USD"` tries
 other texts for a task's `goal` or an agent's `system` against an `eval`: right
 answers shown as examples, and texts an agent of yours writes from what went wrong.

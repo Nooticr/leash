@@ -264,6 +264,7 @@ pub fn serve_streaming(
     stream: bool,
 ) -> Result<(), String> {
     let (token, loopback) = guard(addr, &[&program])?;
+    let view = has_view(&program)?;
     let listener = TcpListener::bind(addr).map_err(|e| format!("{addr}: {e}"))?;
     let server = build(
         Arc::new(program),
@@ -287,6 +288,9 @@ pub fn serve_streaming(
             "  (no LEASH_TOKEN: open to anyone who can reach it)"
         }
     );
+    if view {
+        println!("leash: its runs, in a browser: {scheme}://{addr}/view");
+    }
     start_member(&server, addr);
     crate::serve_ops::accept(
         listener,
@@ -295,6 +299,15 @@ pub fn serve_streaming(
         }),
     );
     Ok(())
+}
+
+/// Whether the page to look at runs is served, and has its address to itself.
+fn has_view(program: &Program) -> Result<bool, String> {
+    let on = crate::serve_ops::settings().view;
+    if on {
+        crate::page::free(&program.file)?;
+    }
+    Ok(on)
 }
 
 /// One member of a workspace, served alone, in a process of its own (a
@@ -310,6 +323,7 @@ pub fn serve_member(
     remote: Remote,
 ) -> Result<(), String> {
     let (token, loopback) = guard(addr, &[&program])?;
+    let view = has_view(&program)?;
     let listener = TcpListener::bind(addr).map_err(|e| format!("{addr}: {e}"))?;
     let server = build(
         Arc::new(program),
@@ -334,6 +348,9 @@ pub fn serve_member(
             "  (no LEASH_TOKEN: open to anyone who can reach it)"
         }
     );
+    if view {
+        println!("leash: its runs, in a browser: {scheme}://{addr}/view");
+    }
     start_member(&server, addr);
     crate::serve_ops::accept(
         listener,
@@ -420,6 +437,9 @@ pub fn serve_workspace_over(
             "  (no LEASH_TOKEN: open to anyone who can reach it)"
         }
     );
+    if crate::serve_ops::settings().view {
+        println!("leash: its runs, in a browser: {scheme}://{addr}/view");
+    }
     for (n, server) in &built {
         let scheme = crate::serve_tls::scheme();
         println!(
@@ -635,7 +655,7 @@ fn front_request(front: &Arc<Front>, stream: Conn, mut req: Request) -> std::io:
         .iter()
         .map(|(n, s)| (n.clone(), s.up.load(Ordering::SeqCst)))
         .collect();
-    if let Some(done) = probe(&stream, &req, Some(&state)) {
+    if let Some(done) = probe(&stream, &req, Some(&state)).or_else(|| page(&stream, &req, true)) {
         return done;
     }
     let path = req.path.trim_matches('/').to_string();
@@ -810,6 +830,11 @@ fn front_request(front: &Arc<Front>, stream: Conn, mut req: Request) -> std::io:
                 &json!({"signal": signal, "id": id, "members": told}),
             )
         }
+        ("GET", ["view"]) => respond(
+            &stream,
+            404,
+            &json!({"error": "no page here: `leash serve --view yes` serves one, to look at the runs in a browser"}),
+        ),
         _ => respond(&stream, 404, &json!({"error": "no such route"})),
     }
 }
@@ -2875,6 +2900,7 @@ fn operations(
                 200,
                 "text/plain; version=0.0.4; charset=utf-8",
                 &crate::serve_ops::metrics_text(),
+                &[],
             ),
         });
     }
@@ -2891,8 +2917,14 @@ fn operations(
     None
 }
 
-/// An answer that is not JSON (`/metrics`).
-fn respond_text(mut stream: &Conn, status: u16, kind: &str, text: &str) -> std::io::Result<()> {
+/// An answer that is not JSON (`/metrics`, the files of `/view`).
+fn respond_text(
+    mut stream: &Conn,
+    status: u16,
+    kind: &str,
+    text: &str,
+    headers: &[(&str, &str)],
+) -> std::io::Result<()> {
     let mut head = format!(
         "HTTP/1.1 {status} OK\r\ncontent-type: {kind}\r\ncontent-length: {}\r\n{}",
         text.len(),
@@ -2900,6 +2932,9 @@ fn respond_text(mut stream: &Conn, status: u16, kind: &str, text: &str) -> std::
     );
     if let Some(id) = crate::serve_ops::request_id() {
         head.push_str(&format!("x-request-id: {id}\r\n"));
+    }
+    for (name, value) in headers {
+        head.push_str(&format!("{name}: {value}\r\n"));
     }
     head.push_str("\r\n");
     head.push_str(text);
@@ -2977,6 +3012,25 @@ fn own_ok(server: &Server, req: &Request) -> bool {
     }
 }
 
+/// The page to look at runs, when it is served (`--view yes`). It asks for no
+/// token: it holds nothing of the runs, and what it calls does ask.
+fn page(stream: &Conn, req: &Request, workspace: bool) -> Option<std::io::Result<()>> {
+    if req.method != "GET" || !crate::serve_ops::settings().view {
+        return None;
+    }
+    // Its files are found from `/view`, whatever a proxy puts before it.
+    if req.path == "/view/" {
+        return Some(respond_with(
+            stream,
+            308,
+            &json!({"at": "/view"}),
+            &[("location", "../view".into())],
+        ));
+    }
+    let (kind, text) = crate::page::file(&req.path, workspace)?;
+    Some(respond_text(stream, 200, kind, &text, crate::page::HEADERS))
+}
+
 /// What a probe says: `/health` that the process answers, `/ready` that the
 /// program is loaded, the transport (if any) is connected and the migration
 /// pass is done. No token: an orchestrator's probe carries none, and what is
@@ -3031,7 +3085,9 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
             server.me.clone()
         };
         let state = [(name, server.up.load(Ordering::SeqCst))];
-        if let Some(done) = probe(&stream, &req, Some(&state)) {
+        if let Some(done) =
+            probe(&stream, &req, Some(&state)).or_else(|| page(&stream, &req, false))
+        {
             return done;
         }
     }
@@ -3166,20 +3222,45 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
             // `?called=make_banner`: only the runs in which an agent started
             // that workflow as a tool, each with its calls.
             let called = query_value(&req.query, "called");
-            let mut ids: Vec<String> = std::fs::read_dir(&server.runs)
-                .into_iter()
-                .flatten()
-                .flatten()
-                .filter_map(|e| {
-                    let p = e.path();
-                    (p.extension().is_some_and(|x| x == "jsonl"))
-                        .then(|| p.file_stem().and_then(|s| s.to_str()).map(String::from))
-                        .flatten()
-                })
-                .collect();
-            ids.sort();
+            // `?last=50`: only so many, those written to last. The journals
+            // of the others are not opened, however many there are.
+            let last = match query_value(&req.query, "last").map(str::parse::<usize>) {
+                None => usize::MAX,
+                Some(Ok(n)) if n > 0 => n,
+                Some(_) => {
+                    return respond(
+                        &stream,
+                        400,
+                        &json!({"error": "`last` takes a number of runs, 1 or more"}),
+                    )
+                }
+            };
+            let mut ids: Vec<(Option<std::time::SystemTime>, String)> =
+                std::fs::read_dir(&server.runs)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .filter_map(|e| {
+                        let p = e.path();
+                        let id = (p.extension().is_some_and(|x| x == "jsonl"))
+                            .then(|| p.file_stem().and_then(|s| s.to_str()).map(String::from))
+                            .flatten()?;
+                        let written = (last != usize::MAX)
+                            .then(|| e.metadata().and_then(|m| m.modified()).ok())
+                            .flatten();
+                        Some((written, id))
+                    })
+                    .collect();
+            if last == usize::MAX {
+                ids.sort();
+            } else {
+                ids.sort_by(|a, b| b.cmp(a));
+            }
             let mut list = vec![];
-            for id in ids {
+            for (_, id) in ids {
+                if list.len() == last {
+                    break;
+                }
                 let Ok(path) = readable(server, &id, &req) else {
                     continue;
                 };
@@ -3210,6 +3291,8 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                 }
                 list.push(run);
             }
+            // In the order they have without `last`.
+            list.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
             respond(&stream, 200, &json!({"runs": list}))
         }
         (_, ["locks", ..]) => {
@@ -3413,7 +3496,7 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
             respond(
                 &stream,
                 200,
-                &json!({"plan": server.program.plan, "workflows": list}),
+                &json!({"plan": server.program.plan, "workflows": list, "roles": server.program.file.roles_written}),
             )
         }
         ("POST", ["runs"]) => start(server, &stream, &req),
@@ -3761,6 +3844,11 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                 Err(m) => respond(&stream, refusal_code(&m), &json!({"error": m})),
             }
         }
+        ("GET", ["view"]) => respond(
+            &stream,
+            404,
+            &json!({"error": "no page here: `leash serve --view yes` serves one, to look at the runs in a browser"}),
+        ),
         _ => respond(&stream, 404, &json!({"error": "no such route"})),
     }
 }
@@ -5218,18 +5306,47 @@ fn open_route_ok(server: &Server, req: &Request) -> bool {
             .headers
             .get("sec-fetch-site")
             .is_some_and(|v| v != "none" && v != "same-origin");
-    !browser && (!server.loopback || host_is_here(req))
+    (!browser || from_own_page(req)) && (!server.loopback || host_is_here(req))
+}
+
+/// Whether a call was made by the page this server serves (`--view yes`): the
+/// browser says it comes from the very address it was sent to. A site can
+/// point a name of its own at this machine, and its page is then from "the
+/// same address" too: so only `localhost` or an address in figures will do.
+fn from_own_page(req: &Request) -> bool {
+    if !crate::serve_ops::settings().view {
+        return false;
+    }
+    let (Some(origin), Some(host)) = (req.headers.get("origin"), req.headers.get("host")) else {
+        return false;
+    };
+    let its_own = origin
+        .split_once("://")
+        .is_some_and(|(_, at)| at.eq_ignore_ascii_case(host));
+    let same_site = req
+        .headers
+        .get("sec-fetch-site")
+        .is_none_or(|v| v == "same-origin");
+    let name = host_name(host);
+    its_own
+        && same_site
+        && (name.eq_ignore_ascii_case("localhost") || name.parse::<std::net::IpAddr>().is_ok())
+}
+
+/// The name in a `Host` header: no port, and no brackets.
+fn host_name(host: &str) -> &str {
+    let name = match host.rsplit_once(':') {
+        Some((name, port)) if port.chars().all(|c| c.is_ascii_digit()) => name,
+        _ => host,
+    };
+    name.trim_matches(['[', ']'])
 }
 
 fn host_is_here(req: &Request) -> bool {
     req.headers.get("host").is_none_or(|h| {
-        let name = match h.rsplit_once(':') {
-            Some((name, port)) if port.chars().all(|c| c.is_ascii_digit()) => name,
-            _ => h.as_str(),
-        };
+        let name = host_name(h);
         name.eq_ignore_ascii_case("localhost")
             || name
-                .trim_matches(['[', ']'])
                 .parse::<std::net::IpAddr>()
                 .is_ok_and(|ip| ip.is_loopback())
     })
@@ -5240,9 +5357,10 @@ fn host_is_here(req: &Request) -> bool {
 /// not sent by a page in a browser (which reaches `127.0.0.1` as easily as
 /// its owner does, and may have been told by another name that it is here).
 fn from_here(req: &Request) -> bool {
-    let passed_on = ["x-forwarded-for", "forwarded", "x-real-ip", "via", "origin"]
+    let passed_on = ["x-forwarded-for", "forwarded", "x-real-ip", "via"]
         .iter()
-        .any(|h| req.headers.contains_key(*h));
+        .any(|h| req.headers.contains_key(*h))
+        || (req.headers.contains_key("origin") && !from_own_page(req));
     let host_here = host_is_here(req);
     req.peer.is_none_or(|ip| ip.is_loopback()) && !passed_on && host_here
 }

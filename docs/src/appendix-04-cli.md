@@ -186,7 +186,10 @@ leash: a workflow language for agents
                [--transport nats://host:4222] [--max-runs N] [--max-connections 1024]
                [--drain-timeout 25] [--log text|json] [--metrics token|open|off]
                [--keep-alive 5] [--keep-alive-requests 1000] [--rate-limit N/s [--rate-burst N]]
-               [--tls-cert cert.pem --tls-key key.pem] [--model MODEL]
+               [--tls-cert cert.pem --tls-key key.pem] [--model MODEL] [--view yes]
+                                         --view yes: a page at /view to look at the runs and answer
+                                         what they ask, off unless asked for; it calls the
+                                         server's own routes, with LEASH_TOKEN if there is one;
                                          --model: every agent that asks a provider's model on
                                          MODEL, as `leash run --model` says, while it serves;
                                          --tls-cert, --tls-key (or LEASH_TLS_CERT, LEASH_TLS_KEY):

@@ -2461,8 +2461,11 @@ impl<'a> Checker<'a> {
         line: usize,
     ) {
         let Some(a) = self.f.agent(name) else {
-            let hint = near(name, self.f.agents.iter().map(|a| a.name.as_str()));
-            self.err(line, format!("agent `{name}` is not declared{hint}"));
+            let why = self.own_step(name).unwrap_or_else(|| {
+                let hint = near(name, self.f.agents.iter().map(|a| a.name.as_str()));
+                format!("agent `{name}` is not declared{hint}")
+            });
+            self.err(line, why);
             return;
         };
         for x in args {
@@ -5772,6 +5775,30 @@ impl<'a> Checker<'a> {
         ))
     }
 
+    /// A workflow or a tool called as a function is: what each of them does
+    /// is a step of its own, on the journal, and here is how it is written.
+    fn own_step(&self, name: &str) -> Option<String> {
+        let short = |n: &str| n.rsplit("::").next().unwrap_or(n).to_string();
+        let given = |inputs: Vec<&str>| {
+            let each: Vec<String> = inputs.iter().map(|i| format!("{i}: ...")).collect();
+            each.join(", ")
+        };
+        if let Some(w) = self.f.workflow(name) {
+            let inputs = given(w.params.iter().map(|p| p.name.as_str()).collect());
+            let n = short(name);
+            return Some(format!(
+                "`{n}` is a workflow, and is started by a step of its own: `run {n}({inputs}) -> result`, then `result`"
+            ));
+        }
+        let t = self.f.contract(name).filter(|t| t.name != "calc")?;
+        let inputs = given(t.inputs.iter().map(|(n, _)| n.as_str()).collect());
+        Some(format!(
+            "`{0}` is a tool, and is called by a step of its own: `call {0}({inputs}) -> result: {1}`, then `result`",
+            t.name,
+            t.output.as_ref().map(crate::expr::type_name).unwrap_or_else(|| "Text".into())
+        ))
+    }
+
     fn block_names(&mut self, b: &Block, scopes: &Scopes, locals: &mut Vec<String>, line: usize) {
         let before = locals.len();
         for (name, e) in &b.lets {
@@ -6229,7 +6256,7 @@ impl<'a> Checker<'a> {
                         let hint = habits::called(name)
                             .filter(|_| hint.is_empty())
                             .unwrap_or(hint);
-                        match self.no_shape(name) {
+                        match self.no_shape(name).or_else(|| self.own_step(name)) {
                             Some(why) => self.err(line, why),
                             None => self.err(
                                 line,
@@ -6294,6 +6321,17 @@ impl<'a> Checker<'a> {
                             self.names(x, scopes, locals, line)
                         }
                     }
+                }
+            }
+            // `shop.look_up(...)` in a value: a tool, by the name of its set.
+            Expr::Call(o, method, _)
+                if matches!(&**o, Expr::Var(n) if !locals.contains(n)
+                    && !scopes.iter().any(|s| s.contains(n))
+                    && self.f.tools.iter().any(|t| t.name == *n))
+                    && self.f.contract(method).is_some() =>
+            {
+                if let Some(why) = self.own_step(method) {
+                    self.err(line, why);
                 }
             }
             Expr::Call(o, method, args) => {

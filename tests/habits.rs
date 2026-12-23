@@ -922,3 +922,55 @@ fn an_editor_is_told_the_place_and_offered_the_fix() {
     );
     assert!(out.contains("\"newText\":\"Text\""), "{out}");
 }
+
+/// A workflow and a tool are steps, whichever way another language would
+/// call them: with names, without, by the name of the tool's set.
+#[test]
+fn a_workflow_or_a_tool_called_as_a_function_is_answered_with_its_step() {
+    let around = |step: &str| {
+        format!(
+            "api shop {{\n  url: \"http://x.example\"\n  tool look_up(order: Text) -> Text get \"/orders/{{order}}\" \"Read an order.\"\n}}\n\nworkflow greet(name: Text, loud: Bool = false) -> Text {{ return \"hi {{name}}\" }}\n\nworkflow main() -> Text {{\n  {step}\n  return a\n}}\n"
+        )
+    };
+    let run = "`greet` is a workflow, and is started by a step of its own: `run greet(name: ..., loud: ...) -> result`, then `result`";
+    let call = "`look_up` is a tool, and is called by a step of its own: `call look_up(order: ...) -> result: Text`, then `result`";
+    for (name, step, why) in [
+        ("wf-named", "let a = §greet§(name: \"Ana\")", run),
+        ("wf-given", "let a = §greet§(\"Ana\")", run),
+        ("tool-named", "let a = §look_up§(order: \"A-17\")", call),
+        ("tool-given", "let a = §look_up§(\"A-17\")", call),
+        (
+            "typed-run",
+            "run greet(name: \"Ana\") -> a§:§ Text",
+            "`greet` says what type it gives: here its result has a name and no type, `-> a`",
+        ),
+    ] {
+        points(name, &around(step), why);
+    }
+    // By the name of its set, the compiler says so and no more.
+    let dir = scratch("tool-of-a-set");
+    let main = around("let a = shop.look_up(\"A-17\")");
+    std::fs::write(dir.join("main.leash"), main).unwrap();
+    let said: Vec<String> = analyze(&dir.to_string_lossy())
+        .diagnostics
+        .into_iter()
+        .filter(|d| d.severity == Severity::Error)
+        .map(|d| d.message)
+        .collect();
+    assert_eq!(said, [call]);
+    // And what it answers with is right.
+    for (name, step) in [
+        ("run-right", "run greet(name: \"Ana\", loud: true) -> a"),
+        ("call-right", "call look_up(order: \"A-17\") -> a: Text"),
+    ] {
+        let dir = scratch(name);
+        std::fs::write(dir.join("main.leash"), around(step)).unwrap();
+        let errors: Vec<String> = analyze(&dir.to_string_lossy())
+            .diagnostics
+            .into_iter()
+            .filter(|d| d.severity == Severity::Error)
+            .map(|d| d.message)
+            .collect();
+        assert_eq!(errors, Vec::<String>::new(), "{name}");
+    }
+}

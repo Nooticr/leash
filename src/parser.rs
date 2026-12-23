@@ -8139,6 +8139,11 @@ impl<'s> Parser<'s> {
             let (args, names) = self.given(&target)?;
             self.expect_sym("->")?;
             let out_name = self.ident()?;
+            if matches!(self.peek(), Tok::Sym(":")) {
+                return self.err(&format!(
+                    "`{target}` says what type it gives: here its result has a name and no type, `-> {out_name}`"
+                ));
+            }
             Ok(Step::Run(Run {
                 target,
                 args,
