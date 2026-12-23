@@ -295,6 +295,242 @@ fn a_kind_with_no_section_is_not_taken_from_the_plain_policy_and_a_plain_one_cou
     assert_eq!(r.failed_kinds(), ["transient", "transient", "output"]);
 }
 
+// ----------------------------------------------- by what the failure says
+
+/// The kinds of the attempts that failed, each with how long the run was held
+/// after it.
+fn held_after(r: &Played) -> Vec<(String, Option<u64>)> {
+    let mut out: Vec<(String, Option<u64>)> = vec![];
+    for e in &r.events {
+        match e["kind"].as_str() {
+            Some("task.attempt_failed") => {
+                let status = e["data"]["status"].as_u64().unwrap_or(0);
+                out.push((status.to_string(), None));
+            }
+            Some("wait.started") => out.last_mut().unwrap().1 = e["data"]["ms"].as_u64(),
+            _ => {}
+        }
+    }
+    out
+}
+
+#[test]
+fn a_section_can_be_for_the_failures_a_condition_holds_for() {
+    // One status is worth waiting for, another of the same kind is not, and a
+    // third has no condition of its own: the section without one takes it.
+    let answers = [500u16, 503, 503, 502, 200];
+    let (crm, _) = service(move |n, _| {
+        let status = answers[(n / 6).min(4)];
+        said(status, if status == 200 { "\"found\"" } else { "down" })
+    });
+    let (m, _) = model(adds(5, submit("ok")));
+    let policy = format!(
+        "  on fail transient {{ retry 1 backoff 1s }}\n  on fail transient when failure_status == \"503\" {{ retry 2 backoff 10s }}\n  on fail when failure_reason.contains(\"HTTP 502\") && failed_tool == \"crm.add\" {{ retry 1 backoff 7s }}\n{PLAIN}"
+    );
+    let r = play(&program(&m, &crm, "", &policy), "when.jsonl");
+    assert!(r.done(), "{:?}", r.outcome);
+    let said = |s: &str, ms| (s.to_string(), Some(ms));
+    assert_eq!(
+        held_after(&r),
+        [
+            said("500", 1000),
+            said("503", 10_000),
+            said("503", 20_000),
+            said("502", 7000)
+        ]
+    );
+}
+
+#[test]
+fn a_condition_that_holds_for_none_leaves_the_failure_to_the_next_that_takes_it() {
+    let (crm, _) = service(|_, _| said(503, "down"));
+    let (m, _) = model(adds(2, submit("never")));
+    // Not this one, by its words; the plain policy has no more tries.
+    let policy = "  on fail when failure_reason.contains(\"deadlock\") { retry 5 }\n  on fail { retry 0 notify owner \"gave up: {failure}\" abort }";
+    let r = play(&program(&m, &crm, "", policy), "when-none.jsonl");
+    // The tool's failure is told to the agent, as with no section at all.
+    assert!(r.done(), "{:?}", r.outcome);
+    assert_eq!(r.failed_kinds(), Vec::<String>::new());
+    // Nothing is retried that the condition says is not worth it.
+    let (m, asked) = model(adds(6, submit("never")));
+    let policy = "  on fail transient when failure_status != \"503\" { retry 5 }\n  on fail transient { notify owner \"{source} is down\" abort }\n  on fail { retry 3 notify owner \"x\" abort }";
+    let r = play(&program(&m, &crm, "", policy), "when-not.jsonl");
+    assert!(!r.done());
+    assert_eq!(asked.lock().unwrap().len(), 1);
+    assert_eq!(r.kinds("notify.sent")[0]["data"]["message"], "crm is down");
+}
+
+#[test]
+fn a_call_chooses_by_a_condition_too() {
+    let (crm, _) = service(|n, _| match n / 6 {
+        0 => said(503, "deadlock, victim chosen"),
+        _ => said(503, "gone for the night"),
+    });
+    let src = format!(
+        r#"
+api crm {{ url: "{crm}"  tool add(id: Int) -> Text get "/c/{{id}}" "Find." }}
+use roles {{ owner }}
+workflow main() -> Text {{
+  call add(id: 1) -> got: Text? {{
+    on fail when failure_reason.lower.contains("deadlock") {{ retry 3 backoff 1s }}
+    on fail {{ skip }}
+  }}
+  return got ?? "none"
+}}"#
+    );
+    let r = play(&src, "when-call.jsonl");
+    assert!(r.done(), "{:?}", r.outcome);
+    assert_eq!(r.kinds("call.failed").len(), 2);
+    assert_eq!(holds_of(&r), [1000]);
+}
+
+#[test]
+fn jitter_cuts_each_wait_by_its_own_part_and_a_run_waits_the_same_when_played_again() {
+    let down = || service(|_, _| said(503, "down")).0;
+    let policy = format!("  on fail transient {{ retry 4 backoff 8s jitter }}\n{PLAIN}");
+    let held = |name: &str| {
+        let (m, _) = model(adds(9, submit("never")));
+        let src = program(&m, &down(), "", &policy);
+        let r = play(&src, name);
+        let first = holds_of(&r);
+        let same = again(&src, &r.journal, 0);
+        assert_eq!(holds_of(&same), first);
+        first
+    };
+    let (one, two) = (held("jitter-1.jsonl"), held("jitter-2.jsonl"));
+    for held in [&one, &two] {
+        assert_eq!(held.len(), 4);
+        for (n, ms) in held.iter().enumerate() {
+            let whole = 8000 << n;
+            assert!((whole / 2..=whole).contains(ms), "{ms} for {whole}");
+        }
+    }
+    // Two runs that failed together do not come back together.
+    assert_ne!(one, two);
+}
+
+#[test]
+fn a_condition_written_wrongly_is_refused_in_words() {
+    for (policy, words) in [
+        (
+            "on fail when failure_status { retry 1 }",
+            "`on fail ... when failure_status`",
+        ),
+        (
+            "on fail transient when failur == \"auth\" { retry 1 }",
+            "`on fail ... when failur == \"auth\"`: its condition reads `failur`",
+        ),
+        (
+            "on fail auth { retry 1 } on fail auth { retry 2 }",
+            "two `on fail auth`",
+        ),
+        (
+            "on fail when note.exists { retry 1 }",
+            "its condition reads `note`",
+        ),
+    ] {
+        let src = program(
+            "http://127.0.0.1:1",
+            "http://127.0.0.1:1",
+            "",
+            &format!("  {policy}\n{PLAIN}"),
+        );
+        let src = if words.contains("note") {
+            src.replace(&format!("  {policy}\n{PLAIN}"), "").replace(
+                "ensure note.exists",
+                &format!("ensure note.exists {policy}"),
+            )
+        } else {
+            src
+        };
+        let Err(e) = Program::parse(&src) else {
+            panic!("taken: {policy}");
+        };
+        let e = e.join("\n");
+        assert!(e.contains(words), "{policy}: {e}");
+    }
+}
+
+#[test]
+fn a_section_that_only_tries_again_leaves_the_end_to_the_plain_policy() {
+    // A call: past its two retries, it is told of and gone on without.
+    let (crm, _) = service(|_, _| said(503, "down"));
+    let src = format!(
+        r#"
+api crm {{ url: "{crm}"  tool add(id: Int) -> Text get "/c/{{id}}" "Find." }}
+use roles {{ owner }}
+workflow main() -> Text {{
+  call add(id: 1) -> got: Text? {{
+    on fail transient {{ retry 2 backoff 200ms }}
+    on fail {{ retry 5  notify owner "no contact: {{failure}}"  skip }}
+  }}
+  return got ?? "none"
+}}"#
+    );
+    let r = play(&src, "hands-on-call.jsonl");
+    assert!(r.done(), "{:?}", r.outcome);
+    assert_eq!(r.kinds("call.failed").len(), 3);
+    assert_eq!(holds_of(&r), [200, 400]);
+    assert_eq!(
+        r.kinds("notify.sent")[0]["data"]["message"],
+        "no contact: transient"
+    );
+    // A task: the owner is asked, may say to try once more, and is asked again.
+    let (crm, _) = service(|_, _| said(503, "down"));
+    let (m, asked) = model(adds(9, submit("never")));
+    let policy = "  on fail transient { retry 1 }\n  on fail { retry 5  ask owner \"{failure}\" { retry | abort } }";
+    let src = program(&m, &crm, "", policy);
+    let r = play(&src, "hands-on-ask.jsonl");
+    assert!(matches!(r.outcome, Outcome::Waiting), "{:?}", r.outcome);
+    assert_eq!(r.failed_kinds(), ["transient", "transient"]);
+    let ask = r.kinds("ask.waiting")[0]["data"]["id"].clone();
+    let ask = ask.as_str().unwrap_or("1.1").to_string();
+    leash::answer(&r.journal, &ask, "retry", None, "owner").unwrap();
+    let r = again(&src, &r.journal, 0);
+    assert!(matches!(r.outcome, Outcome::Waiting), "{:?}", r.outcome);
+    assert_eq!(asked.lock().unwrap().len(), 3);
+    // One that says how it ends ends there.
+    let (m, _) = model(adds(9, submit("never")));
+    let policy = "  on fail transient { retry 1 abort }\n  on fail { retry 5  notify owner \"plain\"  abort }";
+    let r = play(&program(&m, &crm, "", policy), "hands-on-not.jsonl");
+    assert!(!r.done());
+    // (The one word sent is the run's own, that it failed.)
+    let told = r.kinds("notify.sent");
+    assert!(
+        told.iter().all(|e| e["data"]["message"] != "plain"),
+        "{told:?}"
+    );
+}
+
+#[test]
+fn past_the_retries_of_a_section_the_task_goes_up_and_each_agent_has_them_anew() {
+    let (first, one) = service(|_, _| said(503, "down"));
+    let (second, two) = service(|_, _| said(503, "down"));
+    let src = format!(
+        r#"
+agent small {{ provider: openai url: "{first}" model: "s" }}
+agent big {{ provider: openai url: "{second}" model: "b" }}
+use roles {{ owner }}
+workflow main() -> Text {{
+  agent: small
+  on fail transient {{ retry 2 }}
+  on fail {{ escalate to big  notify owner "neither: {{failure}}"  abort }}
+  task t -> note: Text {{ goal: "g" ensure note.exists }}
+  return note
+}}"#
+    );
+    let r = play(&src, "hands-up.jsonl");
+    assert!(!r.done());
+    // Each attempt is four tries of the engine's own.
+    assert_eq!(one.lock().unwrap().len(), 12);
+    assert_eq!(two.lock().unwrap().len(), 12);
+    assert_eq!(r.kinds("task.escalated").len(), 1);
+    assert_eq!(
+        r.kinds("notify.sent")[0]["data"]["message"],
+        "neither: transient"
+    );
+}
+
 // ------------------------------------------------------------------ auth
 
 #[test]
@@ -964,9 +1200,9 @@ fn what_is_written_wrongly_about_kinds_is_refused_in_words() {
         "out of place",
     );
     refused(
-        "  on fail transient { retry 1 backoff 500ms }",
+        "  on fail transient { retry 1 backoff 5ms }",
         "",
-        "duration of a second or more",
+        "duration of 10ms or more",
     );
     refused(
         "  on fail transient { retry 1 notify nobody \"x\" }",

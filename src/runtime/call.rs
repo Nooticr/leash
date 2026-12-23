@@ -36,7 +36,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         // How many times it fell under each part of its policy: a kind that
         // has a section of its own is counted apart.
-        let mut fell: HashMap<&str, u32> = HashMap::new();
+        let mut fell: HashMap<String, u32> = HashMap::new();
+        let levels = [Level {
+            acts: policy,
+            agent_owned: false,
+        }];
         for n in 0.. {
             let f = match self.journal.recorded(&a, "call.failed", n) {
                 // It fell before this process began: what follows is read
@@ -58,23 +62,29 @@ impl<'a, 'h> Runtime<'a, 'h> {
             };
             let kind = f["kind"].as_str().and_then(FailKind::parse);
             let kind = kind.unwrap_or(FailKind::Other);
-            let (sect, of) = match failure::section(policy, kind) {
-                Some(s) => (s, kind.name()),
-                None => (failure::plain(policy), "plain"),
+            let (sect, of) = match self.in_charge(&levels, &f)? {
+                Some(c) => (c.acts, c.key()),
+                None => (failure::plain(policy), "plain".to_string()),
             };
             let nth = fell.entry(of).or_default();
             *nth += 1;
             let nth = *nth;
             let r = failure::retries(sect);
+            // Past its retries, a section that says nothing more leaves the
+            // end to the plain policy.
+            let sect = match nth > r.count && failure::hands_on(sect) {
+                true => failure::plain(policy),
+                false => sect,
+            };
             if nth <= r.count {
                 let waits = match r.wait {
                     Some(Some(ms)) => ms,
                     Some(None) => f["wait_ms"].as_u64().unwrap_or(60_000),
                     None => 0,
                 };
-                let back = r.backoff.map_or(0, |b| failure::backoff_ms(b, nth));
+                let back = r.held_ms(nth, &format!("{}/{a}", self.run_id));
                 if waits + back > 0 {
-                    self.hold(&a, &p, kind, n + 1, waits + back)?;
+                    self.hold(&a, &p, kind, n + 1, nth, waits + back)?;
                 }
                 continue;
             }
@@ -129,9 +139,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         // In a test, an answer that takes a while is there once so much time
         // has gone by.
+        let limit = self.limit_of(c.within.as_ref())?;
         let ms = self.host.tool_takes(&full, &args);
-        self.answer_after(&format!("{a}#call{n}"), p, ms)
-            .map_err(|_| Stop::Waiting)?;
+        let due = crate::quiet::Due::of(limit);
+        match self.answer_after(&format!("{a}#call{n}"), p, ms) {
+            Ok(()) => {}
+            Err(Fault::Kinded(f, _)) => {
+                return Ok(Err(Failure::of_tool(&full, &f.reason, &[])));
+            }
+            Err(_) => return Err(Stop::Waiting),
+        }
+        drop(due);
         // Done once: by an input, whichever run did it; without
         // one, sent and answered before this process died.
         // What it answered is the step's, and nothing is sent.
@@ -347,7 +365,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         let result = match own {
             Some(own) => own,
-            None => self.tool_from(a, None, &full, &args, &key),
+            None => {
+                // From here: what a person took to say yes is not of it.
+                let _due = crate::quiet::Due::of(limit);
+                self.tool_from(a, None, &full, &args, &key)
+            }
         };
         // What the tool's own declaration says of its failures,
         // and the kind the failure is of.

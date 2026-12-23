@@ -12,6 +12,7 @@
 //! options let it do, so list only those you would let an agent use, and put
 //! a person's yes on the ones that change things (`owner approves cli.git`).
 
+use crate::quiet::Pulse;
 use serde_json::{json, Value};
 use std::io::Read;
 use std::path::Path;
@@ -98,11 +99,21 @@ pub fn arguments_in(args: &Value, dir: Option<&Path>) -> Result<Vec<String>, Str
 }
 
 /// Reads at most `MOST` characters' worth, and lets the rest go by.
-fn capped(mut from: impl Read) -> (Vec<u8>, bool) {
-    let mut kept = vec![];
-    let _ = (&mut from).take((MOST * 4) as u64).read_to_end(&mut kept);
-    let more = std::io::copy(&mut from, &mut std::io::sink()).unwrap_or(0) > 0;
-    (kept, more)
+fn capped(mut from: impl Read, pulse: &Pulse) -> (Vec<u8>, bool) {
+    let (mut kept, mut more) = (vec![], false);
+    let mut piece = [0u8; 16 * 1024];
+    loop {
+        match from.read(&mut piece) {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Ok(0) | Err(_) => return (kept, more),
+            Ok(n) => {
+                pulse.beat();
+                let room = (MOST * 4).saturating_sub(kept.len()).min(n);
+                kept.extend_from_slice(&piece[..room]);
+                more |= room < n;
+            }
+        }
+    }
 }
 
 /// Every process that still carries this call's mark, stopped. A program
@@ -223,12 +234,35 @@ pub fn run(
     // something the group kill could not reach does not hold the call.
     let (to_out, read_out) = std::sync::mpsc::channel();
     let (to_err, read_err) = std::sync::mpsc::channel();
-    std::thread::spawn(move || to_out.send(capped(out)));
-    std::thread::spawn(move || to_err.send(capped(err)));
+    let quiet = crate::quiet::limit();
+    let limit = crate::quiet::at_most(limit);
+    let pulse = Pulse::new();
+    for (from, to) in [
+        (Box::new(out) as Box<dyn Read + Send>, to_out),
+        (Box::new(err), to_err),
+    ] {
+        let pulse = pulse.clone();
+        std::thread::spawn(move || to.send(capped(from, &pulse)));
+    }
     let began = Instant::now();
     let status = loop {
         if let Some(s) = child.try_wait().map_err(|e| e.to_string())? {
             break s;
+        }
+        if let Some(q) = quiet.filter(|q| pulse.silent() >= *q) {
+            stop_group(&mut child);
+            stop_marked(&mark);
+            return Err(format!(
+                "`{program}` was stopped, with all it had started: {}",
+                crate::quiet::said(q)
+            ));
+        }
+        if let Some(why) = crate::quiet::overdue() {
+            stop_group(&mut child);
+            stop_marked(&mark);
+            return Err(format!(
+                "`{program}` was stopped, with all it had started: {why}"
+            ));
         }
         if began.elapsed() > limit {
             stop_group(&mut child);

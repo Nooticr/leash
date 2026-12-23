@@ -123,7 +123,7 @@
     "budget" "by" "call" "called" "calls" "cancel" "cascade" "cases" "change" "changed" "check" "choices"
     "close" "context" "cron" "decide" "defer" "deny" "disclose" "edits" "egress" "emit" "emitted" "ensure"
     "eval" "event" "expect" "explore" "expose" "finalize" "follow" "forbid" "from" "gate" "gather"
-    "given" "goal" "handlers" "held" "hold" "hour" "idempotent" "injection_scan" "input" "isolated" "journals" "judge"
+    "given" "goal" "handlers" "held" "hold" "hour" "idempotent" "injection_scan" "input" "isolated" "jitter" "journals" "judge"
     "keep" "knowledge" "knows" "label" "later" "learns" "least" "lessons" "let" "limit" "live" "loaded"
     "local" "lock" "mask" "match" "may" "members" "memory" "metric" "migrate" "moderation" "most" "must" "never" "not"
     "note" "notes" "notified" "notify" "of" "on" "once" "only" "outside" "output" "owned" "per" "persona" "pick" "picks" "pii"

@@ -517,29 +517,38 @@ fn when_it_fails(file: &File, by: Option<&str>, around: &[Level]) -> String {
         if plain.is_some_and(|p| i > p) {
             break;
         }
-        for (kinds, _, sect) in crate::failure::sections(acts) {
-            // Only the kinds no nearer level has a section for.
-            let names: Vec<&str> = kinds
-                .iter()
-                .filter(|k| {
-                    !levels[..i]
-                        .iter()
-                        .any(|(_, l)| crate::failure::section(l, **k).is_some())
+        for s in crate::failure::sections(acts) {
+            // Only the kinds no nearer level takes whatever they say.
+            let taken = |k| {
+                levels[..i].iter().any(|(_, l)| {
+                    let all = crate::failure::sections(l);
+                    let mut whole = all.iter().filter(|s| s.when.is_none());
+                    whole.any(|s| s.takes(k))
                 })
+            };
+            let names: Vec<&str> = s
+                .kinds
+                .iter()
+                .filter(|k| !taken(**k))
                 .map(|k| k.name())
                 .collect();
-            if names.is_empty() {
+            if names.is_empty() && !s.kinds.is_empty() {
                 continue;
             }
-            let an = if names[0].starts_with(['a', 'e', 'i', 'o', 'u']) {
-                "an"
-            } else {
-                "a"
+            let an = match names.first() {
+                None => "any",
+                Some(n) if n.starts_with(['a', 'e', 'i', 'o', 'u']) => "an",
+                Some(_) => "a",
             };
+            let mut which = names.join(" or ");
+            if !which.is_empty() {
+                which.push(' ');
+            }
+            let when = s.when.map(|w| format!(" when `{}`", w.src));
             text.push_str(&format!(
-                "; {an} {} failure: {}",
-                names.join(" or "),
-                said_kind(sect)
+                "; {an} {which}failure{}: {}",
+                when.unwrap_or_default(),
+                said_kind(s.acts)
             ));
             if i != shown {
                 text.push_str(&format!(" ({name})"));
@@ -555,7 +564,8 @@ fn said_kind(sect: &[Action]) -> String {
     if r.count > 0 {
         let mut t = format!("{} retr{}", r.count, if r.count == 1 { "y" } else { "ies" });
         if let Some(b) = sect.iter().find_map(|a| match a {
-            Action::Backoff(d) => Some(d.clone()),
+            Action::Backoff(d, false) => Some(d.clone()),
+            Action::Backoff(d, true) => Some(format!("{d}, with jitter")),
             _ => None,
         }) {
             t.push_str(&format!(" with a backoff of {b}"));
@@ -576,6 +586,9 @@ fn said_kind(sect: &[Action]) -> String {
             Action::Skip => parts.push("the run goes on without it".to_string()),
             _ => {}
         }
+    }
+    if crate::failure::hands_on(sect) {
+        parts.push("what stands at the end of the plain `on fail`".to_string());
     }
     parts.join(", then ")
 }
@@ -598,7 +611,7 @@ fn said_plain(acts: &[Action]) -> String {
             Action::Abort => parts.push("the run fails".to_string()),
             Action::Skip => parts.push("the run goes on without it".to_string()),
             Action::Call(name) => parts.push(format!("the host's `{name}` is called")),
-            Action::Kind(..) | Action::Wait(_) | Action::Backoff(_) => {}
+            Action::Kind(..) | Action::Wait(_) | Action::Backoff(..) => {}
         }
     }
     parts.join(", then ")

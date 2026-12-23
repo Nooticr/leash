@@ -555,14 +555,14 @@ agent backed from small {               // its own `on fail`: the base's is not 
 
 - Every setting an agent does not write is its base's: `provider`, `model`,
   `does`, `serve`, `url`, `key`, `system`, `thinking`, `tool_calls`,
-  `max_tokens`, `max_turns`, `timeout`, `voice`, `size`, `language`, the
+  `max_tokens`, `max_turns`, `timeout`, `quiet`, `voice`, `size`, `language`, the
   `price` and the `on fail`.
 - What goes together is replaced together. A `model:` is the model whole (its
   file, its place on the hub, what it does): the new agent never has the
   base's file with its own source. `price { ... }` and `on fail { ... }` are
   blocks, replaced as blocks.
 - `thinking: none` (also `tool_calls`, `max_tokens`, `max_turns`, `key`,
-  `system`, `timeout`, `voice`, `size`, `language`, `serve`) says the agent
+  `system`, `timeout`, `quiet`, `voice`, `size`, `language`, `serve`) says the agent
   leaves the setting unsaid, whatever its base says of it.
 - The base's inputs (§2, "What an agent is given") are the new agent's first
   inputs, and the new agent may take more after them:
@@ -3181,6 +3181,42 @@ covers them.
 A call to a tool server or a handler that gets no answer within its `timeout`
 is tried again, then reported as failed: a silent server never holds a run. A
 server that has forgotten the session (it was restarted) is greeted again.
+
+### How long: `quiet`, `timeout`, `within`
+
+Three limits, for three questions.
+
+```
+agent writer { provider: anthropic  model: "claude-sonnet-5-6"  quiet: 30s }   // silent for so long: given up
+api   render { url: "https://render.example"  timeout: 10m  quiet: 20s  … }    // one call, whatever it says
+task film { goal: "…"  within: 5m  on fail transient { retry 2 } }             // one attempt, turns and tools together
+call render(scene: s.id) -> file: Url { within: s.seconds * 20s  on fail transient { retry 2 } }
+```
+
+| | Written on | Bounds |
+|---|---|---|
+| `quiet` | an `agent`, a `tools`, an `api` | how long nothing at all may come |
+| `timeout` | a `tools`, an `api`, a `remote` agent | one call, from its start to its end |
+| `within` | a `task`, a `call` | one attempt of the task, or one try of the call |
+
+- **`quiet: 20s`** (1 second to 24 hours) tells what has stopped from what takes long. Any sign
+  of life begins the count anew: a piece of a model's answer, or of its thinking; a keep-alive
+  line of a stream; a piece of a service's answer; a message of a tool server, its
+  `notifications/progress` among them (the engine asks for them when there is such a limit); a
+  line that a program of `tools cli` prints. An answer that takes an hour and never rests is waited for. With
+  the limit, a model is always asked for its answer in pieces, whoever watches. A program that
+  went quiet is stopped with everything it started. Not on a `remote` agent, whose runs are asked
+  after, nor on an agent that answers with a sound or a picture (`does`).
+- **`within: 2m`** (1 second to 1 day), or a number of the run's times a duration (`within: n *
+  1s`), worked out as each attempt begins: an item of a loop has the time that is its own. The
+  time a person takes to approve a call is not counted, and the attempt has its time again after
+  the yes. A workflow that the agent calls as a tool is let finish, and the limit looked at then.
+- **What it is, when it is over.** A failure of kind `transient` (§7): *it went quiet: nothing came for 20s*,
+  *it was not done within 2m*. The engine does not ask again by itself after one: `on fail
+  transient { retry 2 }` does. A call that does its thing `once` goes again under the same key. That a call was
+  given up does not say that nothing was done: the service may have done it.
+- In a test, `task film takes 20m returns …` and `tool render takes 1h returns …` go past a `within`, and
+  `tool render fails "went quiet"` stands for a silence.
 
 ### Knowledge: text the program holds, found before the model is asked
 
@@ -6320,7 +6356,7 @@ on fail { retry 2  notify owner "…"  abort }          // every other failure, 
 
 | Kind | What it is | Read from |
 |---|---|---|
-| `transient` | passing: asked again later it works | 408, 425, any 5xx; a timeout, a dropped or reset connection, "try again", "overloaded" |
+| `transient` | passing: asked again later it works | 408, 425, any 5xx; a timeout, a dropped or reset connection, "try again", "overloaded"; what went `quiet`, or was not done `within` its time (§3) |
 | `auth` | the credential is missing, expired or refused | 401, 403, 407; "unauthorized", "forbidden", "invalid api key", "token expired", "reconnect" |
 | `quota` | a limit is reached; there is room later, not now | 402, 429; "rate limit", "quota", "too many requests", "payment required". A 402 that names a price (x402) is `validation` |
 | `validation` | the call was malformed: the same call fails the same way | 400, 409, 413, 415, 422; "invalid argument", "missing required", "bad request" |
@@ -6361,16 +6397,21 @@ holds.
 - In a section, in this order: `retry n` (or `retry` alone, for one), with
   `backoff 2s` after it; `wait 1h` (or `wait` alone: as long as the service
   asked in `Retry-After`, or a minute); then `notify`, then one `ask` or
-  `abort`. `escalate to` is the plain block's. A section need not tell
-  anyone: when its retries are spent and it says nothing more, the task
-  fails with that reason, and the run tells whoever began it as for any
-  failure.
+  `abort`. `escalate to` is the plain block's.
+- **A section that says only how to try again** (`retry`, `backoff`, `wait`) leaves the end to
+  the plain `on fail`: once its retries are spent, the task goes up to the agent it
+  `escalate`s to (which has the section's retries anew), or its `notify`, `ask`, `abort` and
+  `skip` are played, with no retry more. With no plain `on fail` at any level, the task fails with that reason,
+  and the run tells whoever began it as for any failure. A section that says how it ends (`abort`,
+  `ask`, `notify`) ends there.
 - `wait` and `backoff` are written only in a section for a kind
   (`on fail transient { retry 3 backoff 2s }`); the plain `on fail` refuses
   them.
 - `wait` and `backoff` hold the work **before each retry**. The wait before
   retry *n* is the `wait`, plus the `backoff` doubled each time
-  (`backoff 2s` is 2s, 4s, 8s, ...; at most an hour for the backoff). Each
+  (`backoff 2s` is 2s, 4s, 8s, ...; at most an hour for the backoff). `backoff 2s jitter`
+  takes up to half off each, a part that is each run's own, so that a thousand runs that
+  failed together do not come back together; a run played again waits as it did. Each
   is written in the journal as it begins (`wait.started` at `<step>#retry<n>`,
   with the kind, the retry and `ms`), so a run killed while it holds waits
   only what is left. A hold of more than five minutes does not keep a
@@ -6382,9 +6423,26 @@ holds.
   failures the task has had. The plain `on fail` counts the failures that no
   section took charge of.
 
+**A section can be for the failures a condition holds for.** The kind says what a failure is in
+general; a service often says more, and only the program knows what it means:
+
+```
+on fail transient when failure_reason.contains("deadlock") { retry 10 backoff 50ms jitter }
+on fail when failed_tool == "crm.add" && failure_status == "423" { wait 1m  retry 3 }     // of any kind
+on fail transient { retry 2 backoff 5s }                                                  // the other transient ones
+```
+
+- `when` is followed by a yes or a no worked out from what a message can read of the failure
+  (below) and from what the program has there. It calls no tool. With no kind before it, the
+  section is for a failure of any kind.
+- Among the sections of a level, those with a condition are asked first, in the order written,
+  and then the one without. There may be several with a condition for one kind.
+- Each section with a condition counts its own retries.
+
 **Which one plays.** For a failure of a kind, the levels are read nearest
 first, as always: the task's own `on fail`, its agent's, then the workflows
-around it. A level that has a section for the kind plays it. A level that has
+around it. A level that has a section for the kind (and for this failure, when the section
+has a condition) plays it. A level that has
 a plain `on fail` and no section for the kind plays the plain one, and the
 levels beyond it are not read. A level that has only sections for other kinds
 says nothing of this one, and the next is read. So a program that writes no
@@ -6400,7 +6458,7 @@ declares, what the tool takes. A model that fails (its provider answered an
 error) always ends the attempt, and has its kind.
 
 **What a message reads.** The `notify` and `ask` of an `on fail`, plain or by
-kind, can read: `failure` (the kind, as text: `auth`), `source` (the tool set,
+kind, and the condition of a section, can read: `failure` (the kind, as text: `auth`), `source` (the tool set,
 `crm`, or the agent's provider for a model), `failed_tool` (`crm.add_note`,
 empty for a model), `failure_status` (the HTTP status, empty if none) and
 `failure_reason` (what it said). A name the program has of its own is the
@@ -12287,9 +12345,6 @@ prints the command if it is not; `leash deploy` never stores credentials.
 - **An agent cut short** keeps the turns it ended and the calls it made; the half of a
   sentence a model was writing when it was stopped is in the live feed, and is no
   result.
-- **A step that goes quiet** is not told from one that works: a `timeout` bounds the whole of
-  a task or a call, and there is none for so long without a sign of life. An `on fail` chooses
-  by kind of failure, and not by a condition of the program's own.
 - **A workflow that serves one subject** for years takes what comes to it one thing at a time:
   a question asked of it waits behind the command it is playing. `leash status` answers from
   outside meanwhile.

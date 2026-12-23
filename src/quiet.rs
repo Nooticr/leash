@@ -1,0 +1,324 @@
+//! Waiting for an answer, and when to stop waiting for it.
+//!
+//! Three things end a wait before the answer is there: the `race` the request
+//! is part of was won by another of its ways; the time the step may take is
+//! over (`within: 2m`); or nothing at all has come for as long as the program
+//! allows (`quiet: 20s`). The last is no limit on how long the work takes:
+//! every piece of an answer, a keep-alive, a line a program prints, begins
+//! the count anew.
+
+use crate::host::Halt;
+use std::io::{BufRead, Read};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// Said of a model or a tool whose answer nobody waits for any more.
+pub(crate) const LOST: &str =
+    "another way of its `race` came in first: its answer was not waited for";
+
+/// How often one who waits looks whether to go on.
+const GLANCE: Duration = Duration::from_millis(50);
+
+/// What ends the waits of this thread before their answer is there.
+#[derive(Clone, Default)]
+pub(crate) struct Watch {
+    race: Option<Halt>,
+    quiet: Option<Duration>,
+    /// When the time is over, and how long it was.
+    due: Option<(Instant, Duration)>,
+}
+
+thread_local! {
+    static WATCH: std::cell::RefCell<Watch> = const {
+        std::cell::RefCell::new(Watch { race: None, quiet: None, due: None })
+    };
+}
+
+/// While it stands, a request to a model, or one that only reads, may be
+/// left behind once its race is over.
+pub(crate) struct Racing;
+
+impl Racing {
+    pub(crate) fn with(halt: &Halt) -> Racing {
+        let race = halt.races().then(|| halt.clone());
+        WATCH.with(|w| w.borrow_mut().race = race);
+        Racing
+    }
+}
+
+impl Drop for Racing {
+    fn drop(&mut self) {
+        WATCH.with(|w| w.borrow_mut().race = None);
+    }
+}
+
+/// While it stands, what says nothing for this long is given up.
+pub(crate) struct Quiet;
+
+impl Quiet {
+    /// `said`: the setting as the program writes it.
+    pub(crate) fn of(said: Option<&str>) -> Quiet {
+        let quiet = said
+            .and_then(crate::expr::duration_ms)
+            .map(|ms| Duration::from_millis(ms.max(0) as u64));
+        WATCH.with(|w| w.borrow_mut().quiet = quiet);
+        Quiet
+    }
+}
+
+impl Drop for Quiet {
+    fn drop(&mut self) {
+        WATCH.with(|w| w.borrow_mut().quiet = None);
+    }
+}
+
+/// While it stands, no wait of this thread goes on past the time its step
+/// has. A step within a step has its own, and not that of the one around it.
+pub(crate) struct Due(Option<(Instant, Duration)>);
+
+impl Due {
+    pub(crate) fn of(ms: Option<u64>) -> Due {
+        let due = ms.map(|ms| {
+            let long = Duration::from_millis(ms);
+            (Instant::now() + long, long)
+        });
+        Due(WATCH.with(|w| std::mem::replace(&mut w.borrow_mut().due, due)))
+    }
+}
+
+impl Drop for Due {
+    fn drop(&mut self) {
+        WATCH.with(|w| w.borrow_mut().due = self.0);
+    }
+}
+
+/// How long the step under way may take, in milliseconds, if it says.
+pub(crate) fn allowed() -> Option<u64> {
+    WATCH.with(|w| w.borrow().due.map(|(_, long)| long.as_millis() as u64))
+}
+
+/// `limit`, or what is left of the time of the step under way when that is
+/// less.
+pub(crate) fn at_most(limit: Duration) -> Duration {
+    let due = WATCH.with(|w| w.borrow().due);
+    due.map_or(limit, |(at, _)| {
+        limit.min(at.saturating_duration_since(Instant::now()))
+    })
+}
+
+/// Why the step under way is over, if the time it had is.
+pub(crate) fn overdue() -> Option<String> {
+    WATCH.with(|w| w.borrow().overdue())
+}
+
+/// What a step that took longer than it may failed with.
+pub(crate) fn late(ms: u64) -> String {
+    let long = crate::runtime::spelled(ms);
+    format!("it was not done within {long}, and it was not waited for any longer")
+}
+
+/// How long the wait under way may hear nothing, if the program says.
+pub(crate) fn limit() -> Option<Duration> {
+    WATCH.with(|w| w.borrow().quiet)
+}
+
+/// What a wait that heard nothing for so long failed with.
+pub(crate) fn said(quiet: Duration) -> String {
+    let long = crate::runtime::spelled(quiet.as_millis() as u64);
+    format!("it went quiet: nothing came for {long}, and it was not waited for any longer")
+}
+
+/// The watch of this thread's wait, when there is anything to look out for.
+pub(crate) fn watched() -> Option<Watch> {
+    WATCH.with(|w| {
+        let w = w.borrow();
+        (w.race.is_some() || w.quiet.is_some() || w.due.is_some()).then(|| w.clone())
+    })
+}
+
+impl Watch {
+    pub(crate) fn lost(&self) -> bool {
+        self.race.as_ref().is_some_and(Halt::lost)
+    }
+
+    /// Why to stop waiting, when the last sign of life was so long ago.
+    fn over(&self, silent: Duration) -> Option<String> {
+        if self.lost() {
+            return Some(LOST.into());
+        }
+        self.overdue()
+            .or_else(|| self.quiet.filter(|q| silent >= *q).map(said))
+    }
+
+    fn overdue(&self) -> Option<String> {
+        let (at, long) = self.due?;
+        (Instant::now() >= at).then(|| late(long.as_millis() as u64))
+    }
+
+    /// Why to stop asking again, whatever the last try gave.
+    pub(crate) fn ended(&self) -> Option<String> {
+        self.lost()
+            .then(|| LOST.to_string())
+            .or_else(|| self.overdue())
+    }
+
+    /// The next look: soon, for a race; no later than the silence allows.
+    fn glance(&self, silent: Duration) -> Duration {
+        let soon = match self.race {
+            Some(_) => GLANCE,
+            None => Duration::from_secs(1),
+        };
+        let quiet = self.quiet.map(|q| q.saturating_sub(silent));
+        let due = self
+            .due
+            .map(|(at, _)| at.saturating_duration_since(Instant::now()));
+        let next = [quiet, due].into_iter().flatten().fold(soon, Ord::min);
+        next.max(Duration::from_millis(1))
+    }
+}
+
+/// When whoever works on an answer last gave a sign of life.
+#[derive(Clone)]
+pub(crate) struct Pulse(Arc<(Instant, AtomicU64)>);
+
+impl Pulse {
+    pub(crate) fn new() -> Pulse {
+        Pulse(Arc::new((Instant::now(), AtomicU64::new(0))))
+    }
+
+    pub(crate) fn beat(&self) {
+        let now = self.0 .0.elapsed().as_millis() as u64;
+        self.0 .1.store(now, Ordering::Relaxed);
+    }
+
+    pub(crate) fn silent(&self) -> Duration {
+        let last = Duration::from_millis(self.0 .1.load(Ordering::Relaxed));
+        self.0 .0.elapsed().saturating_sub(last)
+    }
+}
+
+/// What `f` gives, unless there is a reason to stop waiting for it first.
+/// `f` then goes on by itself until its answer comes, and drops it: a
+/// request that left cannot be unmade.
+pub(crate) fn attended<T: Send + 'static>(
+    watch: &Watch,
+    f: impl FnOnce(&Pulse) -> T + Send + 'static,
+) -> Result<T, String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let pulse = Pulse::new();
+    let beats = pulse.clone();
+    std::thread::spawn(move || {
+        let _ = tx.send(f(&beats));
+    });
+    loop {
+        match rx.recv_timeout(watch.glance(pulse.silent())) {
+            Ok(v) => return Ok(v),
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err("the request ended without an answer".into())
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                if let Some(why) = watch.over(pulse.silent()) {
+                    return Err(why);
+                }
+            }
+        }
+    }
+}
+
+/// The lines of an answer that comes in pieces, until there is a reason to
+/// stop: the connection is then closed, and the model stops writing.
+pub(crate) fn lines(
+    watch: Watch,
+    reader: impl BufRead + Send + 'static,
+) -> impl Iterator<Item = std::io::Result<String>> {
+    let (tx, rx) = std::sync::mpsc::sync_channel(64);
+    std::thread::spawn(move || {
+        for line in reader.lines() {
+            if tx.send(line).is_err() {
+                return;
+            }
+        }
+    });
+    let mut last = Instant::now();
+    std::iter::from_fn(move || loop {
+        if let Some(why) = watch.ended() {
+            return Some(Err(std::io::Error::other(why)));
+        }
+        match rx.recv_timeout(watch.glance(last.elapsed())) {
+            Ok(line) => {
+                last = Instant::now();
+                return Some(line);
+            }
+            Err(RecvTimeoutError::Disconnected) => return None,
+            Err(RecvTimeoutError::Timeout) => {
+                if let Some(why) = watch.over(last.elapsed()) {
+                    return Some(Err(std::io::Error::other(why)));
+                }
+            }
+        }
+    })
+}
+
+/// A body read to its end, every piece of it a sign of life. The same bound
+/// as `ureq::Response::into_string`: ten megabytes.
+pub(crate) fn body(resp: ureq::Response, pulse: &Pulse) -> std::io::Result<String> {
+    const MOST: usize = 10 * 1024 * 1024;
+    let mut from = resp.into_reader();
+    let mut all = vec![];
+    let mut piece = [0u8; 16 * 1024];
+    loop {
+        pulse.beat();
+        match from.read(&mut piece)? {
+            0 => return Ok(String::from_utf8_lossy(&all).into_owned()),
+            n => all.extend_from_slice(&piece[..n]),
+        }
+        if all.len() > MOST {
+            return Err(std::io::Error::other(
+                "the answer is longer than 10 MB, the most that is read",
+            ));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_says_nothing_is_given_up_and_what_goes_on_is_not() {
+        let watch = Watch {
+            quiet: Some(Duration::from_millis(200)),
+            ..Watch::default()
+        };
+        let slow = attended(&watch, |_| std::thread::sleep(Duration::from_secs(5)));
+        assert!(slow.unwrap_err().contains("went quiet"));
+        // Three times as long as the silence allowed, and never silent.
+        let busy = attended(&watch, |pulse| {
+            for _ in 0..12 {
+                std::thread::sleep(Duration::from_millis(50));
+                pulse.beat();
+            }
+            7
+        });
+        assert_eq!(busy, Ok(7));
+    }
+
+    #[test]
+    fn the_silence_is_said_as_it_was_written() {
+        assert!(said(Duration::from_secs(20)).contains("nothing came for 20s"));
+        assert!(said(Duration::from_millis(1500)).contains("nothing came for 1s500ms"));
+    }
+
+    #[test]
+    fn a_guard_that_ends_leaves_the_other_standing() {
+        let _race = Racing::with(&Halt::default());
+        {
+            let _quiet = Quiet::of(Some("20s"));
+            assert_eq!(limit(), Some(Duration::from_secs(20)));
+        }
+        assert_eq!(limit(), None);
+        assert!(watched().is_none());
+    }
+}

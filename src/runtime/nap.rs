@@ -3,7 +3,7 @@
 //! asks nothing twice.
 
 use super::*;
-use crate::ast::{Lasts, Wait};
+use crate::ast::{Lasts, Wait, Within};
 use crate::number::Num;
 
 /// The longest a run waits: 90 days.
@@ -12,17 +12,49 @@ const MOST_MS: u64 = 90 * 86_400_000;
 impl<'a, 'h> Runtime<'a, 'h> {
     /// How long `w` is from now, in milliseconds, and how the record says it.
     pub(super) fn nap(&mut self, w: &Wait) -> R<(u64, String)> {
-        let (ms, said) = match &w.how {
+        self.lasts(
+            &w.how,
+            &w.time,
+            "wait",
+            MOST_MS,
+            "a wait takes up to 90 days",
+        )
+    }
+
+    /// `within: 2m`: how long an attempt or a try may take, worked out as it
+    /// begins.
+    pub(super) fn limit_of(&mut self, w: Option<&Within>) -> R<Option<u64>> {
+        let Some(w) = w else { return Ok(None) };
+        let takes = "a limit is of 1 second to 1 day";
+        let (ms, said) = self.lasts(&w.how, &w.time, "within:", 86_400_000, takes)?;
+        if ms < 1000 {
+            return Err(Stop::Failed(format!(
+                "`within: {}` comes to {said}, and {takes}",
+                w.time
+            )));
+        }
+        Ok(Some(ms))
+    }
+
+    fn lasts(
+        &mut self,
+        how: &Lasts,
+        time: &str,
+        word: &str,
+        most: u64,
+        takes: &str,
+    ) -> R<(u64, String)> {
+        let (ms, said) = match how {
             Lasts::Fixed => (
-                expr::duration_ms(&w.time).unwrap_or(0) as u64,
-                w.time.clone(),
+                expr::duration_ms(time).unwrap_or(0) as u64,
+                time.to_string(),
             ),
             Lasts::Times(e, unit) => {
                 let one = expr::duration_ms(unit).unwrap_or(0);
                 let times = self.ev(e)?;
                 let ms = Num::read(&times)
                     .and_then(|n| n.times(&Num::read(&json!(one))?))
-                    .map_err(|why| Stop::Failed(format!("`wait {}`: {why}", w.time)))?
+                    .map_err(|why| Stop::Failed(format!("`{word} {time}`: {why}")))?
                     .floor()
                     .clamp(0, i128::from(u64::MAX)) as u64;
                 (ms, spelled(ms))
@@ -32,17 +64,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let text = day.as_str().unwrap_or("");
                 let at = crate::keep::moment(text, self.zone_of_day().as_deref()).ok_or_else(|| {
                     Stop::Failed(format!(
-                        "`wait {}` wants a date (2027-01-04) or a moment (2027-01-04T09:00:00Z), and got {text:?}",
-                        w.time
+                        "`{word} {time}` wants a date (2027-01-04) or a moment (2027-01-04T09:00:00Z), and got {text:?}"
                     ))
                 })?;
                 (at.saturating_sub(self.clock()), format!("until {text}"))
             }
         };
-        if ms > MOST_MS {
+        if ms > most {
             return Err(Stop::Failed(format!(
-                "`wait {}` comes to {}, and a wait takes up to 90 days",
-                w.time,
+                "`{word} {time}` comes to {}, and {takes}",
                 spelled(ms)
             )));
         }
@@ -51,7 +81,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
 }
 
 /// `90s`, `1h30m`, `2d`, `250ms`: a time worked out, as a person says it.
-fn spelled(ms: u64) -> String {
+pub(crate) fn spelled(ms: u64) -> String {
     if ms == 0 {
         return "0s".into();
     }

@@ -209,7 +209,7 @@ anywhere else: a value may be called `note` or `limit`.
 | `never`, `always`, `may change`, `propose rule`, `because`, `when` | rules the owner can adjust, and proposals to change them | [Autonomy rules](ch09-03-autonomy.md) |
 | `every action`, `even untrusted` | one rule over every tool that acts; a bound whose role's choice holds for untrusted text | [Autonomy rules](ch09-03-autonomy.md) |
 | `before`, `after` | hooks played before or after each task | [`on fail`](ch10-01-on-fail.md) |
-| `backoff` | in `on fail`: wait before each retry, doubled | [`on fail`](ch10-01-on-fail.md) |
+| `backoff`, `jitter` | in `on fail`: wait before each retry, doubled; each cut by a part of its own | [Kinds of failure](ch10-02-kinds.md) |
 | `skip` | in the `on fail` of a `call`: goes on without its answer | [`on fail`](ch10-01-on-fail.md#a-call-that-fails) |
 
 ### Teams, signals and work over time
@@ -239,6 +239,7 @@ anywhere else: a value may be called `note` or `limit`.
 | `lock`, `at most N` | at the top: what one run holds at a time, or a few | [Locks and unique ids](ch12-04-locks.md) |
 | `first N` | on a `for`: enough items are enough, and the rest are stopped | [Side by side](ch11-05-side-by-side.md) |
 | `hold`, `shared`, `within` | plays its block while the run holds a lock, alone or with others who only read; how long it waits | [Locks and unique ids](ch12-04-locks.md) |
+| `within`, `quiet` | on a task or a `call`: how long one attempt may take; on an agent, an `api` or `tools`: how long nothing may come | [Kinds of failure](ch10-02-kinds.md) |
 | `tenant`, `quota` | the client businesses one program serves | [Tenants](ch15-04-tenants.md) |
 
 ### Tests and evals

@@ -58,9 +58,9 @@ main.leash:5:11: `network` is not a kind of failure (the kinds: transient, auth,
 *Listing 10-17: the form of a section for a kind*
 
 ```leash,fragment
-on fail <kind>[, <kind>] {
+on fail [<kind>[, <kind>]] [when <condition>] {
   retry <N>
-  backoff <duration>
+  backoff <duration> [jitter]
   wait [<duration>]
   notify <role> "<message>"
   ask <role> "<message>" { retry | abort } | abort
@@ -76,7 +76,12 @@ a task, in any order. Its parts:
 - `retry <N>`: that many more attempts, counted for this kind alone. Three
   transient failures do not use up the retries of the plain `on fail`.
 - `backoff <duration>`: a pause before each retry, doubled each time:
-  `backoff 2s` waits 2s, then 4s, then 8s, and never more than an hour.
+  `backoff 2s` waits 2s, then 4s, then 8s, and never more than an hour. After
+  it, `jitter` takes up to half off each pause, a part that differs from run
+  to run: a hundred runs that failed at the same moment do not all come back
+  at the same moment.
+- `when <condition>`: this section is only for the failures the condition is
+  true of ([below](#a-section-with-a-condition)).
 - `wait <duration>`: a pause before each retry, the same each time. `wait`
   with no duration waits as long as the service asked in its `Retry-After`
   header, or a minute if it did not say.
@@ -86,10 +91,12 @@ a task, in any order. Its parts:
 `retry`, `backoff` and `wait` come first, in any order among themselves; then
 the `notify`s; then one `ask` or `abort`.
 
-Unlike the plain block, **a section need not tell anyone**. When its retries
-are spent and it says nothing more, the task fails with the reason, and the
-run tells whoever started it, as for any failure. The rule of the chapter
-holds: someone hears.
+Unlike the plain block, **a section need not say how it ends**. One that says
+only how to try again leaves the end to the plain `on fail`: when its retries
+are spent, the plain block's `escalate to`, `notify`, `ask` or `abort` is
+played. If there is no plain block, the task fails with the reason, and the run
+tells whoever started it, as for any failure. The rule of the chapter holds:
+someone hears.
 
 ## A section for each kind
 
@@ -492,13 +499,172 @@ that matches holds, and it outranks the engine's reading. Here `wait` has no
 duration: the run waits as long as the service asked. [Declaring
 tools](ch08-01-declaring.md) shows the rest of a tool's declaration.
 
+## A section with a condition
+
+The kind says what a failure is in general. The service often says more, and
+only the program knows what it means: a database that picked one of two
+transactions to give up will take it if it comes back at once, while the same
+status with other words means that it is down. `when`, after the kind, keeps a
+section for the failures its condition is true of:
+
+*Listing 10-25: a deadlock, a lock, and the rest (main.leash)*
+
+```leash
+use roles { owner }
+
+api stock {
+  url: "https://stock.example"
+  tool reserve(sku: Text) -> Text  once by sku post "/reservations"  "Reserves an item."
+}
+
+main(sku: Text = "a-17") {
+  call reserve(sku: sku) -> kept: Text? {
+    on fail transient when failure_reason.contains("deadlock") { retry 5 backoff 200ms jitter }
+    on fail when failure_status == "423" { wait 1m  retry }
+    on fail transient { retry 2 backoff 5s }
+    on fail { notify owner "Not reserved: {failure_reason}"  skip }
+  }
+  return kept ?? "nothing"
+}
+
+test "a deadlock is worth trying again at once" {
+  run main() as owner
+  tool reserve fails "HTTP 500: deadlock, chosen as the victim" then fails "HTTP 500: deadlock, chosen as the victim" then returns "r-1"
+  expect result == "r-1"
+}
+
+test "the item is locked for a moment" {
+  run main() as owner
+  tool reserve fails "HTTP 423: being counted" then returns "r-1"
+  later 1m
+  expect result == "r-1"
+}
+```
+
+```bash
+leash test .
+```
+
+```text
+ok    a deadlock is worth trying again at once  (20 events)
+ok    the item is locked for a moment  (14 events)
+2 test(s), 0 failed
+```
+
+The condition is an expression that gives a yes or a no. It reads the five
+values of [the messages](#what-a-message-can-read), and what the program has
+there; it calls no tool. `failure_status` is text, since there may be none.
+
+- With no kind before `when`, as in the second section, it is for a failure of
+  any kind.
+- At one level, the sections with a condition are asked first, in the order
+  they are written, then the one without.
+- Each section counts its own retries.
+
+None of the first three sections says how it ends, so each leaves that to the
+plain one: the owner is told, and the run goes on without the item.
+
+## A step that takes too long, and one that has stopped
+
+A service that needs ten minutes and one that hung after ten seconds look the
+same to a program that only waits. Three limits tell them apart:
+
+| | Written on | How long |
+|---|---|---|
+| `quiet` | an `agent`, a `tools`, an `api` | nothing at all may come |
+| `timeout` | a `tools`, an `api` | one call may take |
+| `within` | a `task`, between the braces of a `call` | one attempt of the task, or one try of the call, may take |
+
+*Listing 10-26: films, each in its own time (main.leash)*
+
+```leash
+use roles { owner }
+
+agent narrator {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  quiet:    30s
+}
+
+api studio {
+  url:     "https://studio.example"
+  timeout: 10m
+  quiet:   20s
+  tool render(scene: Text) -> Text  once by scene post "/films"  "Renders a scene."
+}
+
+type Scene { name: Text, seconds: Int }
+
+main(scenes: List<Scene>) {
+  agent: narrator
+  films = for s in scenes parallel 2 {
+    call render(scene: s.name) -> film: Text? {
+      within: s.seconds * 20s
+      on fail transient { retry 1 }
+      on fail { notify owner "{s.name}: {failure_reason}"  skip }
+    }
+    yield film ?? "{s.name}: not in time"
+  }
+  words: Text = task tell {
+    goal: "One line for each film: {films}"
+    within: 2m
+    ensure words.exists
+    on fail transient { retry 2 }
+  }
+  return words
+}
+
+test "the long one has more time than the short one" {
+  run main(scenes: [Scene { name: "a", seconds: 3 }, Scene { name: "b", seconds: 30 }]) as owner
+  tool render takes 5m returns "a film"
+  task tell returns "two lines"
+  later 1m
+  later 1m
+  later 4m
+  expect result == "two lines"
+  expect told tell "a: not in time"
+  expect told tell "a film"
+}
+```
+
+```bash
+leash test .
+```
+
+```text
+ok    the long one has more time than the short one  (23 events)
+1 test(s), 0 failed
+```
+
+- **`quiet: 30s`** counts from the last sign of life: a piece of a model's
+  answer or of its thinking, a piece of a service's answer, a message or a
+  report of progress of a tool server. A model that writes for ten minutes is
+  let write. One that says nothing for thirty seconds is given up.
+- **`within: s.seconds * 20s`** is worked out for each film as its call begins:
+  a scene of three seconds has a minute, one of thirty has ten. On a task,
+  `within: 2m` is for one attempt, its turns and its tools together.
+- **`timeout: 10m`** stays the most that any call to this service may take.
+
+Whichever limit is passed, the failure is `transient`, and what the program
+says of that kind is played: here, one retry, then the owner is told. The
+engine does not try again by itself after one of these. In the test,
+`takes 5m` is how long the tool takes, and each `later` lets that much time go by.
+
+A call that was given up may still have been carried out. `once by scene`
+gives the second try the same key as the first, so a service that reads the key does
+not render the film twice ([Declaring
+tools](ch08-01-declaring.md)).
+
 ## Summary
 
 - Every failure of a model or a tool has one of eight kinds, read from its
   status and its words; `output` is a refused answer.
 - `on fail <kind> { … }` handles a kind: its own retries, a `backoff` that
-  doubles, a `wait`, then `notify` and `ask` or `abort`. It need not tell
-  anyone; the run still does.
+  doubles, a `wait`, then `notify` and `ask` or `abort`. One that only tries
+  again leaves the end to the plain `on fail`.
+- `when` keeps a section for the failures its condition is true of.
+- `quiet` says how long nothing may come, `within` how long one attempt may
+  take. Both are `transient` failures.
 - Levels are read nearest first; a plain `on fail` ends the search.
 - An `ask` in a section is one question per kind and source.
 - A tool that is not connected is not called again in the same run.

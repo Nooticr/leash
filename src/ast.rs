@@ -463,15 +463,26 @@ pub enum Action {
     Call(String),
     /// In an `on fail` list: from here to the next marker, the actions are for
     /// these failure kinds alone (`on fail auth { ... }`). The plain actions
-    /// come before the first marker.
-    Kind(Vec<crate::failure::FailKind>, usize),
+    /// come before the first marker. With no kind named, for all of them;
+    /// with a condition (`on fail transient when failure_status == "503"`),
+    /// for the failures it holds for.
+    Kind(Vec<crate::failure::FailKind>, usize, Option<Only>),
     /// `wait 1h` in an `on fail <kind>`: held that long before each retry.
     /// With no duration, as long as the service asked, or a minute.
     Wait(Option<String>),
     /// `retry 3 backoff 2s`: the first wait before a retry, doubled each time.
-    Backoff(String),
+    /// With `jitter`, each is cut by up to half, differently for each step.
+    Backoff(String, bool),
     /// `skip`: the run goes on without it, its value `none`.
     Skip,
+}
+
+/// `when failure_reason.contains("deadlock")`: the failures a section of an
+/// `on fail` is for, and the condition as written.
+#[derive(Debug, Clone)]
+pub struct Only {
+    pub cond: Expr,
+    pub src: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -573,6 +584,7 @@ pub fn actions_mut<'a>(acts: &'a mut [Action], out: &mut Vec<&'a mut Expr>) {
         match a {
             Action::Notify(_, msg) | Action::Ask(_, msg, _) => parts_mut(msg, out),
             Action::Escalate(r) => out.extend(r.args.iter_mut()),
+            Action::Kind(_, _, Some(when)) => out.push(&mut when.cond),
             _ => {}
         }
     }
@@ -646,6 +658,7 @@ impl Step {
                 }
                 parts_mut(&mut t.goal, &mut out);
                 out.extend(t.fixes.iter_mut().map(|(e, _)| e));
+                out.extend(t.within.iter_mut().filter_map(|w| w.how.value_mut()));
                 out.extend(t.example.iter_mut().map(|(e, _)| e));
                 out.extend(t.kept.exprs_mut());
                 for f in &mut t.fixed {
@@ -683,6 +696,7 @@ impl Step {
             Step::Return(e, _) | Step::Yield(e, _) | Step::Let(_, e, _, _) => out.push(e),
             Step::Call(c) => {
                 out.extend(c.args.iter_mut().map(|(_, e)| e));
+                out.extend(c.within.iter_mut().filter_map(|w| w.how.value_mut()));
                 if let Some(acts) = &mut c.on_fail {
                     actions_mut(acts, &mut out);
                 }
@@ -754,10 +768,7 @@ impl Step {
                 KeepOp::Take { .. } | KeepOp::Count { .. } => {}
             },
             Step::Hold(h) => out.extend(h.on.iter_mut().flat_map(|o| o.args.iter_mut())),
-            Step::Wait(w) => match &mut w.how {
-                Lasts::Fixed => {}
-                Lasts::Times(e, _) | Lasts::Until(e) => out.push(e),
-            },
+            Step::Wait(w) => out.extend(w.how.value_mut()),
             Step::Made(_)
             | Step::Parallel(..)
             | Step::Race(_)
@@ -1144,6 +1155,7 @@ pub struct CallStep {
     /// `{ on fail transient { retry 3 backoff 2s } }`, of the call itself: a
     /// workflow's `on fail` is for its tasks.
     pub on_fail: Option<Vec<Action>>,
+    pub within: Option<Within>,
     pub line: usize,
     pub num: usize,
     pub def: u32,
@@ -1193,14 +1205,30 @@ pub enum Lasts {
     Until(Expr),
 }
 
-impl Wait {
+impl Lasts {
     /// The value it is worked out from, if it is.
     pub fn value(&self) -> Option<&Expr> {
-        match &self.how {
+        match self {
             Lasts::Fixed => None,
             Lasts::Times(e, _) | Lasts::Until(e) => Some(e),
         }
     }
+
+    pub fn value_mut(&mut self) -> Option<&mut Expr> {
+        match self {
+            Lasts::Fixed => None,
+            Lasts::Times(e, _) | Lasts::Until(e) => Some(e),
+        }
+    }
+}
+
+/// `within: 2m`, `within: item.seconds * 1s`: how long one attempt of a task,
+/// or one try of a call, may take.
+#[derive(Debug, Clone)]
+pub struct Within {
+    /// As written.
+    pub time: String,
+    pub how: Lasts,
 }
 
 /// `wait for signal customer_replied where reply.thread == tid timeout 3d ->
@@ -2361,6 +2389,8 @@ pub struct Task {
     /// it is checked, each in turn. For what a program does exactly and an
     /// agent does not: trimming, cutting to a length, lower case.
     pub fixes: Vec<(Expr, String)>,
+    /// `within: 2m`: how long one attempt may take.
+    pub within: Option<Within>,
     /// `example: "Tools that last!"`: one result of the right form, shown
     /// to the agent. A small model follows one example better than a
     /// paragraph of rules.
@@ -3666,6 +3696,9 @@ pub struct AgentDecl {
     /// For a `remote` agent: how long a task waits for the run it began on
     /// the other side, as written (`10m`). Ten minutes if unset.
     pub timeout: Option<String>,
+    /// `quiet: 30s`: a turn of its model from which nothing comes for that
+    /// long is given up.
+    pub quiet: Option<String>,
     /// `agent qwen35 from small { ... }`: the agent whose settings this one
     /// starts from, and the line it is named on. Settled when the files of
     /// a program are put together: afterwards every setting is the agent's own.
@@ -3768,6 +3801,9 @@ pub struct Endpoint {
     pub names: Vec<String>,
     /// How long one call may take, as written (`30s`). 60 seconds if unset.
     pub timeout: Option<String>,
+    /// `quiet: 20s`: a call from which nothing comes for that long is given
+    /// up, however long one may take.
+    pub quiet: Option<String>,
     /// For an `api`: how many times the engine sends one call at most, while
     /// the service is busy or briefly down. Six if unset.
     pub tries: Option<u64>,
@@ -4858,6 +4894,9 @@ impl AgentDecl {
         }
         if !writes(self, "timeout") {
             self.timeout = base.timeout.clone();
+        }
+        if !writes(self, "quiet") {
+            self.quiet = base.quiet.clone();
         }
         if !writes(self, "voice") {
             self.voice = base.voice.clone();

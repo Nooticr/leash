@@ -148,10 +148,10 @@ test "down twice, then there" {
   expect result == "charged: ok"
   expect event call.failed
 }
-test "down for good" {
+test "down for good: what the plain one says at its end" {
   run main()
   tool charge fails "HTTP 503 down"
-  expect failed
+  expect result == "not charged"
 }
 test "refused" {
   run main()
@@ -184,7 +184,7 @@ api bank {
         ("{ }", "nothing stands between its braces"),
         (
             "{ retry 3 }",
-            "between the braces of a `call` stands what it does",
+            "between the braces of a `call` stands how long it may take",
         ),
         ("{ on fail { } }", "`on fail` says nothing"),
         ("{ on fail { skip retry 2 } }", "is out of place"),

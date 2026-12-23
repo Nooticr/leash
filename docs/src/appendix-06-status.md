@@ -76,9 +76,6 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
 - **An agent cut short** keeps the turns it ended and the calls it made; the half of a
   sentence a model was writing when it was stopped is in the live feed, and is no
   result.
-- **A step that goes quiet** is not told from one that works: a `timeout` bounds the whole of
-  a task or a call, and there is none for so long without a sign of life. An `on fail` chooses
-  by kind of failure, and not by a condition of the program's own.
 - **A workflow that serves one subject** for years takes what comes to it one thing at a time:
   a question asked of it waits behind the command it is playing. `leash status` answers from
   outside meanwhile.

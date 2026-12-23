@@ -30,6 +30,15 @@ the compiler, and said what they could not write. None was out of reach; most mi
 the first time. What came of it is above and below, and the programs, with each verdict, are in
 [`compare/published`](compare/published/README.md).
 
+**What has stopped is told from what takes long.** `quiet: 30s` on an agent, an `api` or a tool
+server gives up on what has not said a word for so long: an answer that takes an hour and
+never rests is waited for. `within: 2m` on a task or a `call` is how long one attempt may take, and
+may be worked out: `within: scene.seconds * 20s`.
+
+**A failure is handled by what it says.** `on fail transient when
+failure_reason.contains("deadlock") { retry 5 backoff 200ms jitter }`: a condition of the
+program's own, beside the kind, and waits that do not bring a thousand runs back at once.
+
 **Also in the language**
 
 - `return` may end a branch: `if known != none { return known.says }`.
@@ -115,6 +124,10 @@ at their moment, where they could be half a minute late. A run that only waits c
 - `defer ... until 2027-01-04`, and `due`, are read in the zone of the run, and not in UTC.
 - `.matches("^[0-9]{4}")` is refused by `leash check`: in an ordinary text `{4}` is the value 4, and the
   pattern looked for `[0-9]4`. Write it as a raw text, `r"^[0-9]{4}"`.
+- `on fail transient { retry 3 }` beside a plain `on fail`: past its three retries, the plain
+  one's `notify`, `ask` or `escalate to` is played now. The task failed there before, and
+  what the plain one says at its end was passed over. A section that says how it ends (`abort`) ends there,
+  as it did.
 - For programs that embed the engine: `runtime::Spawn` has a new field, `context`.
 
 **Fixed.** All of these are in 2.8.0.

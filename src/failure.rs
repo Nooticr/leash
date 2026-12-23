@@ -6,7 +6,7 @@
 //! numbers read into a short, closed list. This is that list, and the one
 //! place that reads them (SPEC §7, "Failure kinds").
 
-use crate::ast::Action;
+use crate::ast::{Action, Only};
 
 /// The closed set of failure kinds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -261,6 +261,8 @@ fn by_words(msg: &str) -> FailKind {
             "temporarily unavailable",
             "timed out",
             "timeout",
+            "went quiet",
+            "was not done within",
             "connection reset",
             "connection closed",
             "broken pipe",
@@ -362,56 +364,65 @@ pub fn plain(acts: &[Action]) -> &[Action] {
     &acts[..end]
 }
 
-/// The actions written for this kind, if the list has a section for it.
-pub fn section(acts: &[Action], kind: FailKind) -> Option<&[Action]> {
-    let mut i = 0;
-    while i < acts.len() {
-        if let Action::Kind(kinds, _) = &acts[i] {
-            let end = acts[i + 1..]
-                .iter()
-                .position(|a| matches!(a, Action::Kind(..)))
-                .map(|p| i + 1 + p)
-                .unwrap_or(acts.len());
-            if kinds.contains(&kind) {
-                return Some(&acts[i + 1..end]);
-            }
-            i = end;
-        } else {
-            i += 1;
-        }
-    }
-    None
+/// One section of an `on fail`: the failures it is for, and what it does.
+#[derive(Clone, Copy)]
+pub struct Section<'a> {
+    pub kinds: &'a [FailKind],
+    pub when: Option<&'a Only>,
+    pub line: usize,
+    pub acts: &'a [Action],
 }
 
-/// Each section of the list: the kinds it is for, the line, its actions.
-pub fn sections(acts: &[Action]) -> Vec<(&[FailKind], usize, &[Action])> {
-    let mut out = vec![];
-    let mut i = 0;
-    while i < acts.len() {
-        if let Action::Kind(kinds, line) = &acts[i] {
-            let end = acts[i + 1..]
-                .iter()
-                .position(|a| matches!(a, Action::Kind(..)))
-                .map(|p| i + 1 + p)
-                .unwrap_or(acts.len());
-            out.push((kinds.as_slice(), *line, &acts[i + 1..end]));
-            i = end;
-        } else {
-            i += 1;
+impl Section<'_> {
+    /// Whether a failure of this kind may be its own: what its `when` says
+    /// is asked beside.
+    pub fn takes(&self, kind: FailKind) -> bool {
+        self.kinds.is_empty() || self.kinds.contains(&kind)
+    }
+
+    /// `on fail transient when ...`, as it is written.
+    pub fn head(&self) -> String {
+        let names: Vec<&str> = self.kinds.iter().map(|k| k.name()).collect();
+        let mut head = "on fail".to_string();
+        if !names.is_empty() {
+            head.push_str(&format!(" {}", names.join(", ")));
         }
+        if let Some(w) = self.when {
+            head.push_str(&format!(" when {}", w.src));
+        }
+        head
+    }
+}
+
+/// Each section of the list, as written.
+pub fn sections(acts: &[Action]) -> Vec<Section<'_>> {
+    let mut out: Vec<Section> = vec![];
+    let begins = |a: &Action| matches!(a, Action::Kind(..));
+    let mut i = plain(acts).len();
+    while let Some(Action::Kind(kinds, line, when)) = acts.get(i) {
+        let next = acts[i + 1..].iter().position(begins);
+        let end = next.map_or(acts.len(), |p| i + 1 + p);
+        out.push(Section {
+            kinds,
+            when: when.as_ref(),
+            line: *line,
+            acts: &acts[i + 1..end],
+        });
+        i = end;
     }
     out
 }
 
+/// What stands between `on fail` and its block: the kinds it is for, the
+/// condition, and the line.
+pub type Head = (Vec<FailKind>, usize, Option<Only>);
+
 /// Joins an `on fail` block into the list that holds a level's policy.
-/// `kinds` is None for the plain block. Order does not matter: the plain
-/// actions go first, the sections after.
-pub fn merge(
-    list: &mut Vec<Action>,
-    kinds: Option<(Vec<FailKind>, usize)>,
-    acts: Vec<Action>,
-) -> Result<(), String> {
-    match kinds {
+/// `head` is None for the plain block. Order does not matter between the
+/// plain actions, which go first, and the sections; among the sections of
+/// one kind, those with a condition are read first, in the order written.
+pub fn merge(list: &mut Vec<Action>, head: Option<Head>, acts: Vec<Action>) -> Result<(), String> {
+    match head {
         None => {
             if !plain(list).is_empty() {
                 return Err("two `on fail`".into());
@@ -420,22 +431,37 @@ pub fn merge(
             list.extend(acts);
             list.extend(rest);
         }
-        Some((ks, line)) => {
-            for k in &ks {
-                if section(list, *k).is_some() {
-                    return Err(format!("two `on fail {}`", k.name()));
+        Some((ks, line, when)) => {
+            if when.is_none() {
+                for k in &ks {
+                    if sections(list)
+                        .iter()
+                        .any(|s| s.when.is_none() && s.kinds.contains(k))
+                    {
+                        return Err(format!("two `on fail {}`", k.name()));
+                    }
                 }
             }
-            list.push(Action::Kind(ks, line));
+            list.push(Action::Kind(ks, line, when));
             list.extend(acts);
         }
     }
     Ok(())
 }
 
-/// Whether a list of `on fail` actions has a section for the kind.
+/// Whether a list of `on fail` actions has a section for the kind, whatever
+/// its condition.
 pub fn handles(acts: &[Action], kind: FailKind) -> bool {
-    section(acts, kind).is_some()
+    sections(acts).iter().any(|s| s.takes(kind))
+}
+
+/// The sections of a list that may take a failure of this kind, in the order
+/// they are asked: those with a condition first. Each with its place.
+pub fn candidates(acts: &[Action], kind: FailKind) -> Vec<(usize, Section<'_>)> {
+    let all = sections(acts).into_iter().enumerate();
+    let mut some: Vec<_> = all.filter(|(_, s)| s.takes(kind)).collect();
+    some.sort_by_key(|(i, s)| (s.when.is_none(), *i));
+    some
 }
 
 /// How a section's retries read: the count, the wait before each, and the
@@ -444,6 +470,39 @@ pub struct Retries {
     pub count: u32,
     pub wait: Option<Option<u64>>,
     pub backoff: Option<u64>,
+    /// Whether each wait of the backoff is cut by a part of its own.
+    pub jitter: bool,
+}
+
+impl Retries {
+    /// How long the backoff holds retry number `n`. `of`: the step, in its
+    /// run: what the jitter is made of, so that a run played again waits as
+    /// it did, and a thousand runs that failed together do not come back
+    /// together.
+    pub fn held_ms(&self, n: u32, of: &str) -> u64 {
+        let Some(ms) = self.backoff.map(|b| backoff_ms(b, n)) else {
+            return 0;
+        };
+        match self.jitter {
+            false => ms,
+            true => {
+                let part = u64::from(crate::journal::key_of(&[of, &n.to_string()])) % 1000;
+                ms / 2 + ms / 2 * part / 1000
+            }
+        }
+    }
+}
+
+/// Whether a section says only how to try again: once that is spent, what
+/// the plain `on fail` says at its end is played.
+pub fn hands_on(sect: &[Action]) -> bool {
+    let tries = |a: &Action| {
+        matches!(
+            a,
+            Action::Retry(_) | Action::Wait(_) | Action::Backoff(..) | Action::Log(_)
+        )
+    };
+    sect.iter().all(tries)
 }
 
 /// Whether what failed is gone on without: `on fail { ... skip }`.
@@ -456,6 +515,7 @@ pub fn retries(sect: &[Action]) -> Retries {
         count: 0,
         wait: None,
         backoff: None,
+        jitter: false,
     };
     for a in sect {
         match a {
@@ -467,7 +527,10 @@ pub fn retries(sect: &[Action]) -> Retries {
                         .map(|m| m as u64),
                 )
             }
-            Action::Backoff(d) => r.backoff = crate::expr::duration_ms(d).map(|m| m as u64),
+            Action::Backoff(d, jitter) => {
+                r.backoff = crate::expr::fine_ms(d).map(|m| m as u64);
+                r.jitter = *jitter;
+            }
             _ => {}
         }
     }

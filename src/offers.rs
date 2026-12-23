@@ -66,7 +66,7 @@ const TESTS: [&str; 12] = [
 ];
 
 /// What an agent is given.
-const AGENT: [&str; 35] = [
+const AGENT: [&str; 36] = [
     "provider",
     "model",
     "does",
@@ -97,6 +97,7 @@ const AGENT: [&str; 35] = [
     "forbid",
     "persona",
     "timeout",
+    "quiet",
     "price",
     "choices",
     "on",
@@ -105,7 +106,7 @@ const AGENT: [&str; 35] = [
 ];
 
 /// What a task is given.
-const TASK: [&str; 17] = [
+const TASK: [&str; 19] = [
     "label",
     "by",
     "system",
@@ -122,12 +123,14 @@ const TASK: [&str; 17] = [
     "best",
     "ensure",
     "should",
+    "within",
+    "reuse",
     "on",
 ];
 
 /// What is said of a failure, and around a step.
-const HOOK: [&str; 8] = [
-    "retry", "then", "notify", "ask", "escalate", "abort", "call", "log",
+const HOOK: [&str; 11] = [
+    "retry", "backoff", "wait", "then", "notify", "ask", "escalate", "abort", "skip", "call", "log",
 ];
 
 /// The words a value may begin with.
@@ -859,6 +862,7 @@ pub fn offers(file: &Path, line: usize, character: usize) -> Vec<Offer> {
                     | "db"
                     | "handlers"
                     | "task"
+                    | "call"
                     | "access"
                     | "on"
                     | "before"
@@ -1261,11 +1265,20 @@ pub fn offers(file: &Path, line: usize, character: usize) -> Vec<Offer> {
                 return out.0;
             }
             (_, "tools") => {
-                out.words(&["url", "key", "use", "reads", "untrusted", "tool", "timeout"]);
+                out.words(&[
+                    "url",
+                    "key",
+                    "use",
+                    "reads",
+                    "untrusted",
+                    "tool",
+                    "timeout",
+                    "quiet",
+                ]);
                 return out.0;
             }
             (_, "api" | "handlers") => {
-                out.words(&["url", "key", "tool", "header", "timeout"]);
+                out.words(&["url", "key", "tool", "header", "timeout", "quiet"]);
                 return out.0;
             }
             (_, "db") => {
@@ -1275,6 +1288,10 @@ pub fn offers(file: &Path, line: usize, character: usize) -> Vec<Offer> {
             (_, "access") => return vec![],
             (_, "on" | "before" | "after") => {
                 out.words(&HOOK);
+                return out.0;
+            }
+            (_, "call") => {
+                out.words(&["within", "on"]);
                 return out.0;
             }
             (_, "task") => out.words(&TASK),

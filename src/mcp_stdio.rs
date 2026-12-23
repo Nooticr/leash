@@ -60,6 +60,8 @@ static GREETED: Mutex<std::collections::BTreeSet<String>> =
 enum Missed {
     /// Not yet, within the time given.
     Late,
+    /// Not a word for as long as the program allows.
+    Quiet(Duration),
     /// Never: it closed its output.
     Gone,
 }
@@ -122,7 +124,7 @@ impl Server {
         }
         let asked = s
             .ask("server/discover", crate::mcp::alone(json!({})))
-            .map(|id| s.told(&[id], Instant::now() + limit.min(TOLD)));
+            .map(|id| s.told(&[id], Instant::now() + limit.min(TOLD), None));
         match asked {
             Ok(Ok((_, v))) => match crate::mcp::stands(&v) {
                 Ok(true) => {
@@ -140,9 +142,11 @@ impl Server {
                     }
                 })
             }
-            Ok(Err(Missed::Gone)) | Err(_) => Self::launch(set, command, args, env, dir)?
-                .greet(None, limit)
-                .inspect(|_| greeted()),
+            Ok(Err(Missed::Gone | Missed::Quiet(_))) | Err(_) => {
+                Self::launch(set, command, args, env, dir)?
+                    .greet(None, limit)
+                    .inspect(|_| greeted())
+            }
         }
     }
 
@@ -156,7 +160,7 @@ impl Server {
         let mut stands = Ok(false);
         loop {
             let (id, v) = self
-                .told(&ids, until)
+                .told(&ids, until, None)
                 .map_err(|m| self.missed(m, "initialize", limit))?;
             if id != hello {
                 stands = crate::mcp::stands(&v);
@@ -313,7 +317,9 @@ impl Server {
 
     fn missed(&mut self, m: Missed, method: &str, limit: Duration) -> String {
         self.failed(&match m {
-            Missed::Late => format!("no answer to `{method}` within {}s", limit.as_secs()),
+            Missed::Late => crate::quiet::overdue()
+                .unwrap_or_else(|| format!("no answer to `{method}` within {}s", limit.as_secs())),
+            Missed::Quiet(q) => crate::quiet::said(q),
             Missed::Gone => format!("it closed its output before answering `{method}`"),
         })
     }
@@ -331,7 +337,11 @@ impl Server {
         };
         let id = self.ask(method, params)?;
         let (_, v) = self
-            .told(&[id], Instant::now() + limit)
+            .told(
+                &[id],
+                Instant::now() + crate::quiet::at_most(limit),
+                crate::quiet::limit(),
+            )
             .map_err(|m| self.missed(m, method, limit))?;
         if let Some(e) = v.get("error") {
             return Err(format!(
@@ -351,13 +361,22 @@ impl Server {
         Ok(id)
     }
 
-    /// The first answer to come to one of these requests.
-    fn told(&mut self, ids: &[u64], until: Instant) -> Result<(u64, Value), Missed> {
+    /// The first answer to come to one of these requests. `quiet`: how long
+    /// the server may say nothing at all; how far it has got is a word.
+    fn told(
+        &mut self,
+        ids: &[u64],
+        until: Instant,
+        quiet: Option<Duration>,
+    ) -> Result<(u64, Value), Missed> {
         loop {
             let left = until.saturating_duration_since(Instant::now());
-            let line = match self.lines.recv_timeout(left) {
+            let quiet = quiet.filter(|q| *q < left);
+            let line = match self.lines.recv_timeout(quiet.unwrap_or(left)) {
                 Ok(l) => l,
-                Err(RecvTimeoutError::Timeout) => return Err(Missed::Late),
+                Err(RecvTimeoutError::Timeout) => {
+                    return Err(quiet.map_or(Missed::Late, Missed::Quiet))
+                }
                 Err(RecvTimeoutError::Disconnected) => return Err(Missed::Gone),
             };
             let Ok(v) = serde_json::from_str::<Value>(line.trim()) else {

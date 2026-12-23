@@ -5,6 +5,7 @@
 
 use crate::ast::{AgentDecl, ApiTool, Endpoint, File, KeyVar, OAuth, Type};
 use crate::host::{open_spec, Call, Host, Msg, ToolCall, ToolResult, ToolSpec, Turn, TurnRequest};
+use crate::quiet::{attended, watched, Quiet, Racing, LOST};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::time::Duration;
@@ -410,7 +411,7 @@ impl LiveHost {
         // A busy service is asked again so often, one that broke off half as
         // often: it may have done what it was asked.
         let most = ep.tries.unwrap_or(6);
-        let race = in_a_race();
+        let watch = watched();
         let mut tries = 0;
         loop {
             tries += 1;
@@ -437,10 +438,11 @@ impl LiveHost {
                     Some(b) => req.set("content-type", "application/json").send_string(&b),
                 })
             };
-            // What only reads is not waited for once its race is over.
-            let sent = match &race {
+            // What only reads is not waited for once its race is over, nor
+            // anything that says nothing for longer than the program allows.
+            let sent = match &watch {
                 None => send(),
-                Some(halt) => unless_lost(halt, send)?,
+                Some(w) => attended(w, |_| send()).map_err(|m| of_whom(&shown, m))?,
             };
             match *sent {
                 Ok(r) => {
@@ -467,7 +469,12 @@ impl LiveHost {
                         let path = crate::seen::keep(root.as_deref(), &tool.name, &bytes, &ctype)?;
                         return Ok(Value::String(path));
                     }
-                    let text = r.into_string().map_err(|e| format!("{shown}: {e}"))?;
+                    let text = match &watch {
+                        None => r.into_string(),
+                        Some(w) => attended(w, |pulse| crate::quiet::body(r, pulse))
+                            .map_err(|m| of_whom(&shown, m))?,
+                    };
+                    let text = text.map_err(|e| format!("{shown}: {e}"))?;
                     // JSON is read as the value it is; anything else is text.
                     return Ok(serde_json::from_str(&text).unwrap_or(Value::String(text)));
                 }
@@ -482,8 +489,12 @@ impl LiveHost {
                 {
                     let wait = r.header("retry-after").and_then(|v| v.parse::<u64>().ok());
                     self.nap(wait.unwrap_or(tries * 2).min(OWN_WAIT_SECS));
-                    if race.as_ref().is_some_and(crate::host::Halt::lost) {
-                        return Err(LOST.into());
+                    if let Some(why) = watch.as_ref().and_then(crate::quiet::Watch::ended) {
+                        return Err(if why == LOST {
+                            why
+                        } else {
+                            of_whom(&shown, why)
+                        });
                     }
                 }
                 // The token ran out before its time, or was taken back: it
@@ -694,9 +705,10 @@ impl LiveHost {
     fn whole(&self, url: &str, resp: ureq::Response) -> Result<Reply, String> {
         let ctype = resp.header("content-type").unwrap_or("").to_string();
         let session = resp.header("mcp-session-id").map(String::from);
-        let body = match in_a_race() {
+        let body = match watched() {
             None => resp.into_string(),
-            Some(halt) => unless_lost(&halt, move || resp.into_string())?,
+            Some(w) => attended(&w, |pulse| crate::quiet::body(resp, pulse))
+                .map_err(|m| of_whom(&crate::net::hide(url), m))?,
         };
         let body = body.map_err(|e| format!("{url}: {e}"))?;
         Ok(Reply {
@@ -732,7 +744,7 @@ impl LiveHost {
         crate::net::guard(url, crate::net::carries_a_key(headers))?;
         let shown = crate::net::hide(url);
         let agent = self.agent_for(url);
-        let race = in_a_race();
+        let watch = watched();
         let mut req = agent.post(url).set("content-type", "application/json");
         if let Some(limit) = limit {
             req = req.timeout(limit);
@@ -746,11 +758,12 @@ impl LiveHost {
         let mut tries = 0;
         let resp = loop {
             tries += 1;
-            let sent = match &race {
+            let sent = match &watch {
                 None => req.clone().send_string(&text),
-                Some(halt) => {
+                Some(w) => {
                     let (req, text) = (req.clone(), text.clone());
-                    *unless_lost(halt, move || Box::new(req.send_string(&text)))?
+                    *attended(w, move |_| Box::new(req.send_string(&text)))
+                        .map_err(|m| of_whom(&shown, m))?
                 }
             };
             let again = match sent {
@@ -779,8 +792,12 @@ impl LiveHost {
                 }
             };
             self.nap(again);
-            if race.as_ref().is_some_and(crate::host::Halt::lost) {
-                return Err(LOST.into());
+            if let Some(why) = watch.as_ref().and_then(crate::quiet::Watch::ended) {
+                return Err(if why == LOST {
+                    why
+                } else {
+                    of_whom(&shown, why)
+                });
             }
         };
         Ok(Ok(resp))
@@ -799,12 +816,15 @@ impl LiveHost {
         let resp = self.send(url, headers, body, None, 4)?;
         let reader = std::io::BufReader::new(resp.into_reader());
         let mut event = String::new();
-        let lines: Box<dyn Iterator<Item = std::io::Result<String>>> = match in_a_race() {
+        let lines: Box<dyn Iterator<Item = std::io::Result<String>>> = match watched() {
             None => Box::new(reader.lines()),
-            Some(halt) => Box::new(until_lost(halt, reader)),
+            Some(w) => Box::new(crate::quiet::lines(w, reader)),
         };
         for line in lines {
-            let line = line.map_err(|e| format!("{url}: the stream broke off ({e})"))?;
+            let line = line.map_err(|e| match e.get_ref() {
+                Some(why) => of_whom(url, why.to_string()),
+                None => format!("{url}: the stream broke off ({e})"),
+            })?;
             if let Some(name) = line.strip_prefix("event:") {
                 event = name.trim().to_string();
             } else if let Some(data) = line.strip_prefix("data:") {
@@ -939,6 +959,7 @@ impl LiveHost {
         url: &str,
         headers: &[(&str, String)],
         body: &Value,
+        shown: bool,
     ) -> Result<Value, String> {
         let mut body = body.clone();
         body["stream"] = json!(true);
@@ -948,6 +969,12 @@ impl LiveHost {
         let mut finish = Value::Null;
         let mut usage = json!({});
         let mut timings = Value::Null;
+        // An answer asked for as one JSON object is not words to show.
+        let piece = |kind, t: &str| {
+            if shown {
+                self.piece(req, kind, t);
+            }
+        };
         self.post_events(url, headers, &body, |_, v| {
             if v["usage"].is_object() {
                 usage = v["usage"].clone();
@@ -960,10 +987,10 @@ impl LiveHost {
             let d = &c["delta"];
             if let Some(t) = d["content"].as_str() {
                 text.push_str(t);
-                self.piece(req, "text", t);
+                piece("text", t);
             }
             if let Some(t) = d["reasoning_content"].as_str() {
-                self.piece(req, "thinking", t);
+                piece("thinking", t);
             }
             for tc in d["tool_calls"].as_array().into_iter().flatten() {
                 let i = tc["index"].as_u64().unwrap_or(calls.len() as u64) as usize;
@@ -977,7 +1004,7 @@ impl LiveHost {
                 if let Some(n) = tc["function"]["name"].as_str() {
                     let had = call["function"]["name"].as_str().unwrap_or("").to_string();
                     call["function"]["name"] = json!(had + n);
-                    self.piece(req, "tool", n);
+                    piece("tool", n);
                 }
                 if let Some(a) = tc["function"]["arguments"].as_str() {
                     let had = call["function"]["arguments"].as_str().unwrap_or("").to_string();
@@ -1387,7 +1414,9 @@ impl LiveHost {
             }
         };
         let whole = || self.post_json(&url, &headers, &body);
-        let v = if self.stream.is_some() {
+        // A silence is told from a long answer by the pieces it comes in.
+        let in_pieces = self.stream.is_some() || crate::quiet::limit().is_some();
+        let v = if in_pieces {
             self.anthropic_streamed(req, &url, &headers, &body, &begun)?
         } else if ahead.is_some() && req.same.looped && (base == ANTHROPIC || self.stream_ahead) {
             // Others wait for this answer to begin, which only a stream
@@ -1522,8 +1551,8 @@ impl LiveHost {
             headers.push(("authorization", format!("Bearer {k}")));
         }
         let url = format!("{base}/chat/completions");
-        let v = if self.stream.is_some() {
-            self.openai_streamed(req, &url, &headers, &body)?
+        let v = if self.stream.is_some() || crate::quiet::limit().is_some() {
+            self.openai_streamed(req, &url, &headers, &body, true)?
         } else {
             self.post_json(&url, &headers, &body)?
         };
@@ -1723,10 +1752,15 @@ impl LiveHost {
             .iter()
             .any(|c| e.contains(c))
         };
+        // A silence is told from a long answer by the pieces it comes in.
+        let ask = |body: &Value| match crate::quiet::limit() {
+            Some(_) => self.openai_streamed(req, &url, &headers, body, false),
+            None => self.post_json(&url, &headers, body),
+        };
         let v = match settled {
             Some(level) => {
                 body["response_format"] = said(level);
-                match self.post_json(&url, &headers, &body) {
+                match ask(&body) {
                     // A server that does not take a temperature: asked
                     // again without one, rather than failing the attempt on
                     // a help it did not need.
@@ -1734,7 +1768,7 @@ impl LiveHost {
                         if let Some(m) = body.as_object_mut() {
                             m.remove("temperature");
                         }
-                        self.post_json(&url, &headers, &body)?
+                        ask(&body)?
                     }
                     other => other?,
                 }
@@ -1746,9 +1780,14 @@ impl LiveHost {
                     body["response_format"] = said(level);
                     // Asked once: a refusal here is an answer. Anything
                     // else (busy, not reached) is asked again patiently.
-                    let asked = match self.post_json_once(&url, &headers, &body) {
-                        Err(e) if !refused(&e) => self.post_json(&url, &headers, &body),
-                        other => other,
+                    // A limit on silence asks as it always does: what fell
+                    // silent is not asked again here, the program says.
+                    let asked = match crate::quiet::limit() {
+                        Some(_) => ask(&body),
+                        None => match self.post_json_once(&url, &headers, &body) {
+                            Err(e) if !refused(&e) => ask(&body),
+                            other => other,
+                        },
                     };
                     match asked {
                         Ok(v) => break v,
@@ -2171,6 +2210,10 @@ impl LiveHost {
                     "the run it began at {url} ({id}) was told to stop, as this one was"
                 ));
             }
+            if let Some(why) = crate::quiet::overdue() {
+                let_go("its caller stopped waiting: the time it had for this was over");
+                return Err(format!("{url} ({id}): {why}"));
+            }
             if began.elapsed() >= limit {
                 let waited = a.timeout.as_deref().unwrap_or("10m");
                 let_go(&format!(
@@ -2351,6 +2394,10 @@ impl LiveHost {
         let mut params = json!({"name": remote, "arguments": args, "_meta": {"leash": self.from}});
         if !key.is_empty() {
             params["_meta"]["idempotencyKey"] = json!(key);
+        }
+        // A server that says how far it has got is not silent.
+        if crate::quiet::limit().is_some() {
+            params["_meta"]["progressToken"] = json!(format!("leash-{}", self.next_id + 1));
         }
         let mut r = self.tool_call(set, &mut params)?;
         // The server asks to be paid for this call: it is made again, paid.
@@ -3228,6 +3275,7 @@ impl Host for LiveHost {
         // A model that answers another way's question when a race is won is
         // not waited for. (A run begun on another server is: it is told.)
         let _race = Racing::with(req.halt);
+        let _quiet = Quiet::of(req.agent.quiet.as_deref());
         match req.agent.provider.as_str() {
             "anthropic" => self.anthropic(req),
             "openai" => self.openai(req),
@@ -3288,6 +3336,7 @@ impl Host for LiveHost {
 
     fn tool_keyed(&mut self, full: &str, args: &Value, key: &str) -> Result<Value, String> {
         let (set, name) = full.split_once('.').unwrap_or(("", full));
+        let _quiet = Quiet::of(self.tools.get(set).and_then(|e| e.quiet.as_deref()));
         // The engine's screens answer through the backend the program names.
         if set == crate::builtin::SET && matches!(name, "moderate" | "injection_scan") {
             return self.screen(name, args);
@@ -3772,6 +3821,14 @@ fn cache_key(a: &AgentDecl, task: &str) -> String {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     (&a.name, &a.model, task).hash(&mut h);
     format!("leash-{:016x}", h.finish())
+}
+
+/// Why an answer was not waited for, and whose it was.
+fn of_whom(shown: &str, why: String) -> String {
+    match why == LOST {
+        true => why,
+        false => format!("{shown}: {why}"),
+    }
 }
 
 fn call_limit(ep: &Endpoint) -> Duration {
@@ -4396,85 +4453,4 @@ fn custom_file(m: &crate::host::Attachment) -> Value {
             "data": crate::endpoint::base64(bytes)}),
         Attachment::Url(u) => json!({"name": m.name(), "url": u}),
     }
-}
-
-/// Said of a model or a tool whose answer nobody waits for any more.
-const LOST: &str = "another way of its `race` came in first: its answer was not waited for";
-
-thread_local! {
-    /// The race the turn or the call this thread makes is part of.
-    static RACE: std::cell::RefCell<Option<crate::host::Halt>> = const { std::cell::RefCell::new(None) };
-}
-
-/// While it stands, a request to a model, or one that only reads, may be
-/// left behind.
-pub(crate) struct Racing;
-
-impl Racing {
-    pub(crate) fn with(halt: &crate::host::Halt) -> Racing {
-        let race = halt.races().then(|| halt.clone());
-        RACE.with(|r| *r.borrow_mut() = race);
-        Racing
-    }
-}
-
-impl Drop for Racing {
-    fn drop(&mut self) {
-        RACE.with(|r| *r.borrow_mut() = None);
-    }
-}
-
-fn in_a_race() -> Option<crate::host::Halt> {
-    RACE.with(|r| r.borrow().clone())
-}
-
-/// How often one who waits looks whether the race is over.
-const GLANCE: Duration = Duration::from_millis(50);
-
-/// What `f` gives, unless the race is won first. `f` then goes on by itself
-/// until its answer comes, and drops it: a request that left cannot be unmade.
-fn unless_lost<T: Send + 'static>(
-    halt: &crate::host::Halt,
-    f: impl FnOnce() -> T + Send + 'static,
-) -> Result<T, String> {
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(f());
-    });
-    loop {
-        match rx.recv_timeout(GLANCE) {
-            Ok(v) => return Ok(v),
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                return Err("the request ended without an answer".into())
-            }
-            Err(_) if halt.lost() => return Err(LOST.into()),
-            Err(_) => {}
-        }
-    }
-}
-
-/// The lines of an answer that comes in pieces, until the race is won: the
-/// connection is then closed, and the model stops writing.
-fn until_lost(
-    halt: crate::host::Halt,
-    reader: impl std::io::BufRead + Send + 'static,
-) -> impl Iterator<Item = std::io::Result<String>> {
-    let (tx, rx) = std::sync::mpsc::sync_channel(64);
-    std::thread::spawn(move || {
-        for line in reader.lines() {
-            if tx.send(line).is_err() {
-                return;
-            }
-        }
-    });
-    std::iter::from_fn(move || loop {
-        if halt.lost() {
-            return Some(Err(std::io::Error::other(LOST)));
-        }
-        match rx.recv_timeout(GLANCE) {
-            Ok(line) => return Some(line),
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return None,
-            Err(_) => {}
-        }
-    })
 }

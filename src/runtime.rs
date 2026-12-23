@@ -24,6 +24,7 @@ mod kept;
 mod learn;
 mod lent;
 mod nap;
+pub(crate) use nap::spelled;
 mod notes;
 mod once;
 pub mod queued;
@@ -655,19 +656,26 @@ fn plain_level(l: Option<&[Action]>) -> Option<&[Action]> {
         .map(failure::plain)
 }
 
-/// What is written for a kind of failure: the section of the nearest level
-/// that has one, unless a nearer level has a plain `on fail`, which then
-/// takes it. None when the plain policy plays.
-fn kinded_for<'a>(levels: &[Level<'a>], kind: FailKind) -> Option<(&'a [Action], bool)> {
-    for l in levels {
-        if let Some(sect) = failure::section(l.acts, kind) {
-            return Some((sect, l.agent_owned));
-        }
-        if plain_level(Some(l.acts)).is_some() {
-            return None;
+/// The section of an `on fail` that takes charge of a failure.
+#[derive(Clone, Copy)]
+struct Charge<'a> {
+    acts: &'a [Action],
+    /// Whether the policy is an agent's own.
+    agent_owned: bool,
+    /// The kind of the failure, whose retries are counted apart.
+    kind: FailKind,
+    /// Which level, and which of its sections, where a condition chose it.
+    at: Option<(usize, usize)>,
+}
+
+impl Charge<'_> {
+    /// What its retries, its message and its question are counted under.
+    fn key(&self) -> String {
+        match self.at {
+            None => self.kind.name().to_string(),
+            Some((level, nth)) => format!("{}#{level}.{nth}", self.kind.name()),
         }
     }
-    None
 }
 
 /// What an `on fail` message can read of the failure itself.
@@ -1174,7 +1182,11 @@ pub struct Runtime<'a, 'h> {
 }
 
 /// What plays when the attempts are spent: the actions, their inputs and where they come from.
-type Spent<'a> = Option<(&'a [Action], Option<HashMap<String, Value>>, &'static str)>;
+type Spent<'a> = Option<(
+    &'a [Action],
+    Option<HashMap<String, Value>>,
+    Option<Charge<'a>>,
+)>;
 
 impl<'a, 'h> Runtime<'a, 'h> {
     pub fn new(
@@ -6125,7 +6137,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // What only reads is not waited for once another way of its race has
         // won; what a call does is done, and its answer belongs on record.
         let reads = self.file.contract(full).map(|c| !crate::taint::acts(c));
-        let race = (reads == Some(true)).then(|| crate::live::Racing::with(&self.halt));
+        let race = (reads == Some(true)).then(|| crate::quiet::Racing::with(&self.halt));
         let answer = self.host.tool_keyed(full, args, key);
         drop(race);
         let signed = [
@@ -6373,11 +6385,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             break;
         }
-        let total: u32 = rungs.iter().map(|r| r.attempts).sum();
         let mut granted = 0u32;
-        let mut granted_kind: HashMap<FailKind, u32> = HashMap::new();
+        let mut granted_kind: HashMap<String, u32> = HashMap::new();
         let mut asked = 0u32;
-        let mut notified: Vec<&'static str> = vec![];
+        let mut notified: Vec<String> = vec![];
 
         // An attempt that began and never ended either waited on a person
         // (a call it made needs a yes) or was cut by a dead process. One
@@ -6408,17 +6419,44 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // Which of the refused attempts a section of an `on fail` for
             // their kind takes charge of: the plain policy counts only the
             // others. With no sections written, all are the plain policy's.
-            let kinds: Vec<FailKind> = self
-                .journal
-                .fail_kinds(&a)
-                .iter()
-                .map(|k| FailKind::parse(k).unwrap_or(FailKind::Other))
-                .collect();
-            let sectioned = kinds
-                .iter()
-                .filter(|k| kinded_for(&levels, **k).is_some())
-                .count() as u32;
-            let failed_plain = failed.saturating_sub(sectioned);
+            let fell = self.journal.with(|j| j.failures(&a));
+            let mut taken = vec![];
+            for f in &fell {
+                taken.push(self.in_charge(&levels, f)?);
+            }
+            // Each failure is laid to the section that takes it, or to the
+            // plain policy; one past a section's retries, where the section
+            // says nothing more, is the end of the plain policy's too. Which
+            // agent is up is read from it, so a run picked up again goes on
+            // with the same one.
+            let mut at = 0;
+            let mut used = failed.saturating_sub(taken.len() as u32);
+            let mut failed_plain = used;
+            let mut counts: HashMap<String, u32> = HashMap::new();
+            let mut handed = false;
+            for c in &taken {
+                handed = false;
+                match c {
+                    None => {
+                        used += 1;
+                        failed_plain += 1;
+                    }
+                    Some(c) => {
+                        let n = counts.entry(c.key()).or_default();
+                        *n += 1;
+                        if failure::hands_on(c.acts) && *n > failure::retries(c.acts).count {
+                            handed = true;
+                            used = (used + 1).max(rungs[at].attempts);
+                        }
+                    }
+                }
+                // Another agent has the retries of each section anew.
+                if at + 1 < rungs.len() && used >= rungs[at].attempts {
+                    at += 1;
+                    used = 0;
+                    counts.clear();
+                }
+            }
             // A person said no to a call of this task: trying again would
             // only ask the model to get round them. Found with a real model,
             // which spent four attempts explaining that it could not.
@@ -6452,25 +6490,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 || last.contains("blocked by egress")
                 || last.contains("blocked by the data policy");
             // Nor will another agent get past a person's no or a shut gate.
-            let allowed = if refused.is_empty() && !shut {
-                total
+            let plain_spent = if refused.is_empty() && !shut {
+                at + 1 == rungs.len() && used >= rungs[at].attempts + granted
             } else {
-                1
+                failed_plain > granted
             };
-            // Which agent is up is read from how many attempts have failed,
-            // so a run picked up again goes on with the same one.
-            let mut at = 0;
-            let mut before = 0;
-            while at + 1 < rungs.len() && failed_plain >= before + rungs[at].attempts {
-                before += rungs[at].attempts;
-                at += 1;
-            }
             let up = rungs[at].agent.clone();
             self.climbs = at + 1 < rungs.len();
             // The task goes up a rung: on record once, so a test, `leash
             // status` and the coverage can tell that it was handed up.
             if at > 0
-                && failed_plain == before
+                && used == 0
                 && self
                     .journal
                     .recorded(&a, "task.escalated", at as u32)
@@ -6506,19 +6536,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // section for it: that section says what happens, and not the
             // plain `on fail`.
             let last = self.journal.last_failure(&a);
-            let section: Option<(FailKind, &'a [Action], bool)> = kinds
+            let section = taken
                 .last()
-                .filter(|_| refused.is_empty() && !shut)
-                .and_then(|k| kinded_for(&levels, *k).map(|l| (*k, l.0, l.1)));
+                .copied()
+                .flatten()
+                .filter(|_| refused.is_empty() && !shut && !handed);
             let mut hold: Option<(FailKind, u32, u64)> = None;
             // What plays when the attempts of its kind are spent: the
             // section, or the plain policy.
             let mut spent: Spent<'a> = None;
             match section {
-                Some((k, sect, agent_owned)) => {
-                    let n = kinds.iter().filter(|x| **x == k).count() as u32;
-                    let r = failure::retries(sect);
-                    if n <= r.count + granted_kind.get(&k).copied().unwrap_or(0) {
+                Some(c) => {
+                    let key = c.key();
+                    let n = counts.get(&key).copied().unwrap_or(0);
+                    let r = failure::retries(c.acts);
+                    if n <= r.count + granted_kind.get(&key).copied().unwrap_or(0) {
                         // Each retry is held back as the section says: its
                         // `wait`, and its `backoff` doubled each time.
                         let said = last["wait_ms"].as_u64();
@@ -6527,24 +6559,25 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             Some(None) => said.unwrap_or(60_000),
                             None => 0,
                         };
-                        let back = r.backoff.map(|b| failure::backoff_ms(b, n)).unwrap_or(0);
-                        hold = Some((k, n, waits + back));
+                        let back = r.held_ms(n, &format!("{}/{a}", self.run_id));
+                        hold = Some((c.kind, n, waits + back));
                     } else {
-                        let told = agent_owned.then(|| first.values.clone());
-                        spent = Some((sect, told, k.name()));
+                        let told = c.agent_owned.then(|| first.values.clone());
+                        spent = Some((c.acts, told, Some(c)));
                     }
                 }
-                None if failed_plain >= allowed + granted => {
-                    spent = Some((policy, told_with.clone(), "plain"));
+                None if plain_spent => {
+                    spent = Some((policy, told_with.clone(), None));
                 }
                 None => {}
             }
             if let Some((k, n, ms)) = hold {
                 if ms > 0 {
-                    self.hold(&a, &p, k, n, ms)?;
+                    self.hold(&a, &p, k, failed, n, ms)?;
                 }
             }
-            if let Some((xpolicy, xtold, key)) = spent {
+            if let Some((xpolicy, xtold, charge)) = spent {
+                let key = charge.map_or("plain".to_string(), |c| c.key());
                 // The failure says what it was, to whoever is told of it.
                 let mut told = xtold.unwrap_or_default();
                 for (name, value) in failure_values(&last, &self.journal.last_error(&a)) {
@@ -6554,10 +6587,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }
                 }
                 let told_with = Some(told);
-                let last_kind = kinds.last().copied().unwrap_or(FailKind::Other);
+                let last_kind = last["kind"].as_str().and_then(FailKind::parse);
+                let last_kind = last_kind.unwrap_or(FailKind::Other);
                 // Out of attempts: from here a human hears about it.
                 if !notified.contains(&key) {
-                    notified.push(key);
+                    notified.push(key.clone());
                     self.fail_words(xpolicy, told_with.as_ref(), &a, &p);
                 }
                 let Some((role, msg, choices)) = xpolicy.iter().find_map(|x| match x {
@@ -6579,7 +6613,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // One question for a source that is down for several: a
                 // credential that lapsed is asked after once, not once a task.
                 let source = last["source"].as_str().unwrap_or("");
-                let id = if key != "plain" && !source.is_empty() {
+                let id = if charge.is_some() && !source.is_empty() {
                     format!("fail:{key}:{source}")
                 } else {
                     a.clone()
@@ -6597,8 +6631,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 )?;
                 asked += 1;
                 match ans["answer"].as_str() {
-                    Some("retry") => match FailKind::parse(key) {
-                        Some(k) => *granted_kind.entry(k).or_default() += 1,
+                    Some("retry") => match charge {
+                        Some(_) => *granted_kind.entry(key).or_default() += 1,
                         None => granted += 1,
                     },
                     // A human's answer is held to the same `ensure` as an agent's.
@@ -6638,6 +6672,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
             }
             let given = json!(up.values);
+            // The time this attempt has, from here: what a person takes to
+            // answer is not of it.
+            let _due = crate::quiet::Due::of(self.limit_of(t.within.as_ref())?);
             let done = if t.best.is_some() {
                 self.attempt_best(t, agent, &given, &a, &p, attempt)
             } else {
@@ -6722,11 +6759,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
     }
 
     /// The run is held back before a retry: `wait` and `backoff` of an
-    /// `on fail <kind>`. The moment it ends is written down as it begins, so
+    /// `on fail <kind>`. `nth`: how many times the step has failed, which
+    /// tells this hold from the others; `retry`: which of its kind. The moment it ends is written down as it begins, so
     /// a run killed meanwhile waits only what is left; past five minutes no
     /// process is kept asleep, and the run is parked as a long `wait` is.
-    fn hold(&mut self, a: &str, p: &str, kind: FailKind, retry: u32, ms: u64) -> R<()> {
-        let at = format!("{a}#retry{retry}");
+    fn hold(&mut self, a: &str, p: &str, kind: FailKind, nth: u32, retry: u32, ms: u64) -> R<()> {
+        let at = format!("{a}#retry{nth}");
         if self.journal.recorded(&at, "wait.done", 0).is_some() {
             return Ok(());
         }
@@ -6778,8 +6816,18 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
     /// The same, for whatever answers at `at`.
     fn answer_after(&mut self, at: &str, p: &str, ms: u64) -> Result<(), Fault> {
+        // Not waited for past the time the step has (`within: 2m`).
+        let late = crate::quiet::allowed().filter(|most| ms > *most);
+        let ms = late.unwrap_or(ms);
+        let there = match late {
+            Some(ms) => Err(Fault::Kinded(
+                Failure::of_model("", &crate::quiet::late(ms)),
+                0,
+            )),
+            None => Ok(()),
+        };
         if ms == 0 || self.journal.recorded(at, "wait.done", 0).is_some() {
-            return Ok(());
+            return there;
         }
         let now = now_ms() + self.skew_ms;
         self.emit(
@@ -6795,7 +6843,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             return Err(Fault::Waiting);
         }
         self.emit(at, p, "wait.done", 0, json!({"why": "answer"}));
-        Ok(())
+        there
     }
 
     /// An attempt of a task with `best of N by expert "..."`: the agent makes
@@ -8255,6 +8303,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // asked: the server would only refuse it, after the time it
             // takes to read it.
             if replayed.is_none() {
+                if let Some(why) = crate::quiet::overdue() {
+                    return Err(Fault::Kinded(Failure::of_model(&agent.name, &why), turns));
+                }
                 if let Some(why) = too_long(agent, reads) {
                     return Err(Fault::Attempt(why, turns));
                 }
@@ -9025,10 +9076,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         attempt,
                         json!({"tool": full, "broken": true}),
                     );
-                    if self.sectioned(FailKind::Unavailable) {
-                        let mut f = Failure::of_tool(&full, &said, &[]);
-                        f.kind = FailKind::Unavailable;
-                        f.reason = format!("`{full}` is not connected in this run: {said}");
+                    let mut f = Failure::of_tool(&full, &said, &[]);
+                    f.kind = FailKind::Unavailable;
+                    f.reason = format!("`{full}` is not connected in this run: {said}");
+                    if self.sectioned(&f, turns)? {
                         return Err(Fault::Kinded(f, turns));
                     }
                     results.push(ToolResult {
@@ -9636,7 +9687,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // A kind the policy has a section for ends the attempt:
                     // the section says what is done. Without one the agent
                     // is told what failed, and goes on, as it always did.
-                    if self.sectioned(f.kind) {
+                    if self.sectioned(&f, turns)? {
                         // What a tool held to an answer says is not shown to
                         // the agent (the next attempt is told every refusal):
                         // it is on record under `tool.returned`.
@@ -9920,6 +9971,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         key: &str,
         told: (u32, usize),
     ) -> R<Value> {
+        // Its steps have their own times: the limit of the attempt that calls
+        // it is looked at when it is back.
+        let _own = crate::quiet::Due::of(None);
         self.workflow_at(wf, full, args, (a, p, task, agent), key, told, None)
     }
 
@@ -12419,9 +12473,57 @@ impl<'a, 'h> Runtime<'a, 'h> {
     }
 
     /// Whether the policy in force for the task being played has a section
-    /// for this kind of failure.
-    fn sectioned(&self, kind: FailKind) -> bool {
-        kinded_for(&self.levels, kind).is_some()
+    /// for this failure.
+    fn sectioned(&mut self, f: &Failure, turns: i64) -> Result<bool, Fault> {
+        let levels = self.levels.clone();
+        let mut data = f.data();
+        data["reason"] = json!(f.reason);
+        match self.in_charge(&levels, &data) {
+            Ok(c) => Ok(c.is_some()),
+            Err(Stop::Failed(why)) => Err(Fault::Attempt(why, turns)),
+            Err(_) => Err(Fault::Cancelled),
+        }
+    }
+
+    /// What is written for a failure: the section of the nearest level that
+    /// takes it, unless a nearer level has a plain `on fail`, which then
+    /// does. None when the plain policy plays.
+    fn in_charge<'l>(&mut self, levels: &[Level<'l>], f: &Value) -> R<Option<Charge<'l>>> {
+        let kind = f["kind"].as_str().and_then(FailKind::parse);
+        let kind = kind.unwrap_or(FailKind::Other);
+        for (nth, l) in levels.iter().enumerate() {
+            for (i, sect) in failure::candidates(l.acts, kind) {
+                if let Some(w) = sect.when {
+                    if !self.applies(w, f)? {
+                        continue;
+                    }
+                }
+                return Ok(Some(Charge {
+                    acts: sect.acts,
+                    agent_owned: l.agent_owned,
+                    kind,
+                    at: sect.when.map(|_| (nth, i)),
+                }));
+            }
+            if plain_level(Some(l.acts)).is_some() {
+                return Ok(None);
+            }
+        }
+        Ok(None)
+    }
+
+    /// Whether the condition of a section holds for a failure.
+    fn applies(&mut self, w: &crate::ast::Only, f: &Value) -> R<bool> {
+        let said = failure_values(f, f["reason"].as_str().unwrap_or(""));
+        let said = said.into_iter().map(|(n, v)| (n.to_string(), v)).collect();
+        // Under the program's own names, which win.
+        self.scopes.insert(0, said);
+        let held = self.eval(&w.cond);
+        self.scopes.remove(0);
+        match held {
+            Ok(v) => Ok(v == Value::Bool(true)),
+            Err(why) => Err(Stop::Failed(format!("`on fail ... when {}`: {why}", w.src))),
+        }
     }
 
     /// `on fail { ... skip }`: the run goes on without the task, and what it

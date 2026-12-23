@@ -1592,6 +1592,7 @@ main(name: Text = "Ana") {
 | `url:` | `"https://…"`, or a VARIABLE | an endpoint other than the default |
 | `key:` | a VARIABLE | the name of the variable that holds the key |
 | `timeout:` | a duration, 1s to 24h | for a `remote` agent only (10m if unset) |
+| `quiet:` | a duration, 1s to 24h | how long the model may say nothing at all; past it, the turn is given up, a `transient` failure ([a step that has stopped](ch10-02-kinds.md#a-step-that-takes-too-long-and-one-that-has-stopped)). Not on a `remote` agent, nor one that `does:` |
 | `does:` | `speech_to_text`, `text_to_speech`, `text_to_image` | a model that hears, speaks or draws |
 | `serve:` | `"cmd … {model} … {port}"` | the command that serves a `local` model |
 | `voice:`, `size:`, `language:` | a text | for models that speak, draw, hear |
@@ -2229,6 +2230,7 @@ tools <name> {
   [untrusted: [<tool>, ...]]
   [once: [<tool> [by <input>], ...]]
   [timeout: <duration>]
+  [quiet: <duration>]
   [tool [<server name> as] <contract>]
 }
 ```
@@ -2351,6 +2353,7 @@ api <name> {
   [x402 { wallet: <VARIABLE> network: "<network>" asset: "<token>" currency: <CODE> }]
   [header: "<header name>"]
   [timeout: <duration>]
+  [quiet: <duration>]
   [tries: <N>]
   tool <name>(<input>: <type>, ...) -> <type> [once [by <input>]] <get|post|put|patch|delete> "<path with {input}>" "<description>"
   tool <name> {
@@ -3403,6 +3406,7 @@ main(name: Text = "Ana") {
 | `example: <value>` | one result of the right form, shown as form, not as the answer |
 | `empty: ok` | an empty text is a result |
 | `unchecked: ok` | the result is free: taken as handed in, and not reported as unchecked |
+| `within: 2m` | how long one attempt may take, its turns and its tools together (1s to 1 day; `within: n * 1s` is worked out); past it, a `transient` failure |
 | `reuse: 30d` | its result is given again, to any run, for as long, when the task, its agent and all it reads are the same; the agent is not asked (`task.reused` on the journal). Refused with a tool that acts. `leash reuse <program>` lists and clears what is kept |
 | `autonomy: <auto \| notify \| ask>` | for this task only |
 | `explore: N` and `pick: "…"` | see [explore and pick](#explore-and-pick) |
@@ -3758,7 +3762,8 @@ main(n: Int = 3) {
 ```leash,fragment
 call <tool>(<input>: <value>, ...) -> <name>: <type>
 call <tool>(...) -> <name>: <type> {
-  on fail [<kind>] { [retry <N>] [backoff <duration>] [wait <duration>] [notify <role> "<message>"] [abort | skip] }
+  within: <duration>
+  on fail [<kind>] [when <condition>] { [retry <N>] [backoff <duration>] [wait <duration>] [notify <role> "<message>"] [abort | skip] }
 }
 ```
 
@@ -3770,7 +3775,9 @@ policy's gates, limits and approvals, and carries a key so that a run played
 again does not make it twice. With no `on fail` of its own, a call that fails
 ends the workflow. With one, the tool is asked again under the same key, and
 `skip` goes on without it: the step gives `none`, so its type is optional
-([A `call` that fails](ch10-01-on-fail.md#a-call-that-fails)).
+([A `call` that fails](ch10-01-on-fail.md#a-call-that-fails)). `within:` is how
+long one try may take ([a step that takes too
+long](ch10-02-kinds.md#a-step-that-takes-too-long-and-one-that-has-stopped)).
 
 **Example.**
 
@@ -4862,6 +4869,7 @@ on fail transient { retry 3 backoff 2s }
 on fail auth { ask <role> "<message>" { retry | abort } }
 on fail quota { wait 1h  retry }
 on fail validation, capability { notify <role> "{failed_tool}: {failure_reason}"  abort }
+on fail [<kind>] when <yes or no> { retry 5 backoff 200ms jitter }
 ```
 
 **Meaning.** Every failure of a tool or a model is read into one of eight
@@ -4881,10 +4889,16 @@ is refused.
 
 - A section for a kind is written beside the plain `on fail`, in any order;
   several kinds may share one. A kind is written once per level.
-- Its order: `retry n` (with `backoff 2s`, doubled each time), `wait 1h` (or
+- `when` holds a section for the failures its condition is true of
+  (`on fail transient when failure_reason.contains("deadlock") { … }`); it reads what the
+  messages read, and is asked before the sections with none.
+- Its order: `retry n` (with `backoff 2s`, doubled each time; `backoff 2s jitter` takes up to
+  half off each, differently in each run), `wait 1h` (or
   `wait` alone: as long as the service asked), then `notify`, then one `ask`
   or `abort`. `escalate to` belongs to the plain block. `wait` and `backoff`
-  are refused for `output`. A section need not tell anyone.
+  are refused for `output`.
+- A section that says only how to try again leaves the end to the plain `on fail`: past its
+  retries, that one's `escalate to`, `notify`, `ask`, `abort` or `skip` is played.
 - Levels are read nearest first. A level with a section for the kind plays
   it; a level with only a plain `on fail` plays that, and stops there.
 - In the messages: `failure` (the kind), `source` (the tool set or provider),

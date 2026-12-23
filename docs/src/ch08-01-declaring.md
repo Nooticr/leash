@@ -39,6 +39,7 @@ api <name> {
   [key: <VARIABLE>]
   [header: "<header name>"]
   [timeout: <duration>]
+  [quiet: <duration>]
   [tries: <N>]
   tool <name>(<input>: <type>, ...) -> <type> [once] [acts | reads] <get|post|put|patch|delete> "<path>" "<description>"
   ...
@@ -55,6 +56,9 @@ api <name> {
   Bearer ...`, or in the header `header:` names (`header: "X-Api-Key"`).
 - `timeout:` is how long one call may take (60s if unset). A call with no
   answer in that time is tried again, then fails.
+- `quiet:` is how long nothing at all may come while a call is waited for. A long answer
+  that comes in pieces is let come; one that stopped is given up ([A step that takes too
+  long](ch10-02-kinds.md#a-step-that-takes-too-long-and-one-that-has-stopped)).
 - `tries:` is how many times the engine sends one call at most while the service is
   busy or briefly down: six if unset. With `tries: 1` it is sent once, and its failure
   is the program's to deal with ([When the engine tries

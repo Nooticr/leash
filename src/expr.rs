@@ -406,6 +406,14 @@ pub fn duration_ms(d: &str) -> Option<i64> {
     n.checked_mul(unit)
 }
 
+/// The same, down to a thousandth of a second: `200ms`, for a `backoff`.
+pub fn fine_ms(d: &str) -> Option<i64> {
+    match d.strip_suffix("ms") {
+        Some(n) => n.parse().ok(),
+        None => duration_ms(d),
+    }
+}
+
 /// The names an expression reads from around it.
 pub fn reads(e: &Expr, bound: &mut Vec<String>, out: &mut Vec<String>) {
     match e {

@@ -1115,6 +1115,13 @@ impl Journal {
     pub fn fail_kinds(&self, addr: &str) -> Vec<String> {
         self.kinds.get(addr).cloned().unwrap_or_default()
     }
+    /// What each refused attempt at this step said of its failure.
+    pub fn failures(&self, addr: &str) -> Vec<Value> {
+        self.at(addr)
+            .filter(|e| e["kind"] == "task.attempt_failed")
+            .map(|e| e["data"].clone())
+            .collect()
+    }
     /// What the last refused attempt at this step said of its failure.
     pub fn last_failure(&self, addr: &str) -> Value {
         self.last_failure.get(addr).cloned().unwrap_or(Value::Null)

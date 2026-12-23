@@ -10,14 +10,14 @@ if the workflow does not come to its end. Elsewhere this is called a *saga*, or
 
 ## The form
 
-*Listing 10-25: the form of `undo`*
+*Listing 10-27: the form of `undo`*
 
 ```leash,fragment
 <a step that does something>
 undo { <steps that take it back> }
 ```
 
-*Listing 10-26: a trip that lets go of what it booked (main.leash)*
+*Listing 10-28: a trip that lets go of what it booked (main.leash)*
 
 ```leash
 use roles { owner }
@@ -75,7 +75,7 @@ There is a worse failure than a refusal: the hotel's server says nothing. Was th
 booked? Nobody knows, and an `undo` written after the call was never reached. So write it
 *before* the call, and give the booking a key that the program chose:
 
-*Listing 10-27: an `undo` ahead of the call it takes back (main.leash)*
+*Listing 10-29: an `undo` ahead of the call it takes back (main.leash)*
 
 ```leash
 use roles { owner }
@@ -138,7 +138,7 @@ Any step that does not wait for somebody: a `call`, with its own `on fail`; a `s
 task; a `run`. The rest is refused, since a run told to stop ends with its `undo`s, and
 cannot stand there for days:
 
-*Listing 10-28: an `undo` that waits for a person (main.leash)*
+*Listing 10-30: an `undo` that waits for a person (main.leash)*
 
 ```leash,fails
 use roles { owner }

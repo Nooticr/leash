@@ -2892,17 +2892,25 @@ impl<'a> Checker<'a> {
     /// could be read where the hook is played.
     fn words(&mut self, acts: &[Action], known: &Scopes, line: usize, reads: &str) {
         for act in acts {
-            let (what, msg) = match act {
-                Action::Notify(role, msg) => (format!("`notify {role}`"), msg),
-                Action::Ask(role, msg, _) => (format!("`ask {role}`"), msg),
+            let mut read = vec![];
+            let what = match act {
+                Action::Notify(who, msg) | Action::Ask(who, msg, _) => {
+                    for p in msg {
+                        if let Part::Expr(e) = p {
+                            crate::expr::reads(e, &mut vec![], &mut read);
+                        }
+                    }
+                    match act {
+                        Action::Notify(..) => format!("`notify {who}`: its message"),
+                        _ => format!("`ask {who}`: its message"),
+                    }
+                }
+                Action::Kind(_, _, Some(w)) => {
+                    crate::expr::reads(&w.cond, &mut vec![], &mut read);
+                    format!("`on fail ... when {}`: its condition", w.src)
+                }
                 _ => continue,
             };
-            let mut read = vec![];
-            for p in msg {
-                if let Part::Expr(e) = p {
-                    crate::expr::reads(e, &mut vec![], &mut read);
-                }
-            }
             read.sort();
             read.dedup();
             for name in read {
@@ -2916,7 +2924,7 @@ impl<'a> Checker<'a> {
                 let hint = near(&name, known.iter().flatten().map(String::as_str));
                 self.err(
                     line,
-                    format!("{what}: its message reads `{name}`, and nothing by that name exists here{hint}: {reads}"),
+                    format!("{what} reads `{name}`, and nothing by that name exists here{hint}: {reads}"),
                 );
             }
         }
@@ -3228,6 +3236,22 @@ impl<'a> Checker<'a> {
                     self.err(
                         a.line,
                         format!("agent `{}`: `timeout` is between 1s and 24h", a.name),
+                    );
+                }
+            }
+            if a.quiet.is_some() {
+                let why = match (a.provider.as_str(), a.does) {
+                    ("remote", _) => Some(
+                        "a `remote` agent's run is waited for as long as its `timeout` says"
+                            .to_string(),
+                    ),
+                    (_, Some(kind)) => Some(format!("it {}, and answers whole", kind.says())),
+                    _ => None,
+                };
+                if let Some(why) = why {
+                    self.err(
+                        a.line,
+                        format!("agent `{}`: `quiet` is how long a model may say nothing while it answers: {why}", a.name),
                     );
                 }
             }
@@ -4263,8 +4287,8 @@ impl<'a> Checker<'a> {
             }
         }
         self.plain_policy(acts, line, !sections.is_empty());
-        for (kinds, at, sect) in sections {
-            self.kind_policy(kinds, sect, at);
+        for s in sections {
+            self.kind_policy(Some(&s), s.acts, s.line);
         }
     }
 
@@ -4272,12 +4296,14 @@ impl<'a> Checker<'a> {
     /// Written in the order played: the retries and the waits before them,
     /// then who is told, then one `ask` or `abort`. Nobody has to be told: a
     /// failure it does not mend ends the task, and the run tells whoever began it.
-    fn kind_policy(&mut self, kinds: &[crate::failure::FailKind], acts: &[Action], line: usize) {
-        let names: Vec<&str> = kinds.iter().map(|k| k.name()).collect();
-        let what = match names.as_slice() {
-            [] => "`on fail`".to_string(),
-            some => format!("`on fail {}`", some.join(", ")),
-        };
+    /// `of`: the section, or none for the plain part of a `call`'s policy.
+    fn kind_policy(&mut self, of: Option<&crate::failure::Section>, acts: &[Action], line: usize) {
+        let what = of.map_or("`on fail`".to_string(), |s| format!("`{}`", s.head()));
+        if let Some(w) = of.and_then(|s| s.when) {
+            if crate::expr::has_check(&w.cond) {
+                self.err(line, format!("{what}: the condition calls a tool: it is asked of what the failure says (`failure`, `failure_status`, `failure_reason`, `failed_tool`, `source`)"));
+            }
+        }
         if acts.is_empty() {
             self.err(
                 line,
@@ -4292,7 +4318,7 @@ impl<'a> Checker<'a> {
                     retries += 1;
                     (0, "retry")
                 }
-                Action::Backoff(_) => {
+                Action::Backoff(..) => {
                     backoffs += 1;
                     (0, "backoff")
                 }
@@ -4345,7 +4371,8 @@ impl<'a> Checker<'a> {
                 format!("{what}: `wait` and `backoff` hold the work before a `retry`, and there is none"),
             );
         }
-        if kinds.contains(&crate::failure::FailKind::Output) && (backoffs > 0 || waits > 0) {
+        let output = crate::failure::FailKind::Output;
+        if of.is_some_and(|s| s.kinds.contains(&output)) && (backoffs > 0 || waits > 0) {
             self.err(
                 line,
                 format!("{what}: the model's own result is not held back: no `wait`, no `backoff`"),
@@ -4370,10 +4397,10 @@ impl<'a> Checker<'a> {
         }
         let plain = crate::failure::plain(all);
         if !plain.is_empty() || all.is_empty() {
-            self.kind_policy(&[], plain, c.line);
+            self.kind_policy(None, plain, c.line);
         }
-        for (kinds, at, sect) in crate::failure::sections(all) {
-            self.kind_policy(kinds, sect, at);
+        for s in crate::failure::sections(all) {
+            self.kind_policy(Some(&s), s.acts, s.line);
         }
         if crate::failure::skips(all) && !matches!(c.out_type, Type::Optional(_)) {
             let ty = crate::expr::type_name(&c.out_type);
@@ -4406,7 +4433,7 @@ impl<'a> Checker<'a> {
                     );
                     continue;
                 }
-                Action::Wait(_) | Action::Backoff(_) => {
+                Action::Wait(_) | Action::Backoff(..) => {
                     self.err(
                         line,
                         "`wait` and `backoff` belong in an `on fail` for a kind of failure (`on fail transient { retry 3 backoff 2s }`)".into(),
@@ -5104,7 +5131,7 @@ impl<'a> Checker<'a> {
                 }
                 Step::Say(say) => self.parts(&say.text, scopes, say.line),
                 Step::Wait(w) => {
-                    if let Some(e) = w.value() {
+                    if let Some(e) = w.how.value() {
                         self.names(e, scopes, &mut vec![], w.line);
                     }
                 }
@@ -5247,6 +5274,9 @@ impl<'a> Checker<'a> {
                             format!("`call {}`: tool is not imported{hint}", c.tool)
                         };
                         self.err(c.line, said);
+                    }
+                    if let Some(e) = c.within.as_ref().and_then(|w| w.how.value()) {
+                        self.names(e, scopes, &mut vec![], c.line);
                     }
                     for (_, x) in &c.args {
                         self.names(x, scopes, &mut vec![], c.line);
@@ -6246,6 +6276,9 @@ impl<'a> Checker<'a> {
             crate::types::WORKED_OUT.to_string(),
             t.out_name.clone(),
         ]));
+        if let Some(e) = t.within.as_ref().and_then(|w| w.how.value()) {
+            self.names(e, scopes, &mut vec![], t.line);
+        }
         for (fix, src) in &t.fixes {
             // The engine's own gesture on the result: it reaches no tool.
             if crate::expr::has_check(fix) {

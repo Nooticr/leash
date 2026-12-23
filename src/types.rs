@@ -4899,6 +4899,30 @@ impl<'a> Typer<'a> {
             if let Action::Escalate(r) = a {
                 self.agent_ref(r, scopes);
             }
+            if let Action::Kind(_, at, Some(w)) = a {
+                let t = self.expr(&w.cond, scopes, &mut vec![], *at);
+                self.boolean(&t, *at, &format!("`on fail ... when {}`", w.src));
+            }
+        }
+    }
+
+    /// How long something lasts: a number of times a duration, or up to a
+    /// moment. `what`: `it waits`, `the call may take`.
+    fn lasts(&mut self, how: &Lasts, scopes: &Scopes, line: usize, what: &str) {
+        match how {
+            Lasts::Fixed => {}
+            Lasts::Times(e, unit) => {
+                let got = self.expr(e, scopes, &mut vec![], line);
+                if got != Some(Type::Int) {
+                    let what = format!("how many times {unit} {what}");
+                    self.fits(&got, &Type::Number, line, &what);
+                }
+            }
+            Lasts::Until(e) => {
+                let got = self.expr(e, scopes, &mut vec![], line);
+                let what = "`until`, a date or a moment written as a text,";
+                self.fits(&got, &Type::Text, line, what);
+            }
         }
     }
 
@@ -5453,6 +5477,9 @@ impl<'a> Typer<'a> {
                         (WORKED_OUT.to_string(), Some(Type::Text)),
                         (t.out_name.clone(), Some(t.out_type.clone())),
                     ]));
+                    if let Some(w) = &t.within {
+                        self.lasts(&w.how, scopes, t.line, "an attempt may take");
+                    }
                     for (fix, src) in &t.fixes {
                         let got = self.expr(fix, scopes, &mut vec![], t.line);
                         // A fix on one of a few texts works on it as a text
@@ -5798,33 +5825,14 @@ impl<'a> Typer<'a> {
                     bind(scopes, name, got, two);
                 }
                 Step::Say(say) => self.parts(&say.text, scopes, say.line),
-                Step::Wait(w) => match &w.how {
-                    Lasts::Fixed => {}
-                    Lasts::Times(e, unit) => {
-                        let got = self.expr(e, scopes, &mut vec![], w.line);
-                        if got != Some(Type::Int) {
-                            self.fits(
-                                &got,
-                                &Type::Number,
-                                w.line,
-                                &format!("how many times {unit} it waits"),
-                            );
-                        }
-                    }
-                    Lasts::Until(e) => {
-                        let got = self.expr(e, scopes, &mut vec![], w.line);
-                        self.fits(
-                            &got,
-                            &Type::Text,
-                            w.line,
-                            "`until`, a date or a moment written as a text,",
-                        );
-                    }
-                },
+                Step::Wait(w) => self.lasts(&w.how, scopes, w.line, "it waits"),
                 Step::Fail(text, line) => self.parts(text, scopes, *line),
                 Step::Call(c) => {
                     if let Some(acts) = &c.on_fail {
                         self.actions(acts, scopes, c.line);
+                    }
+                    if let Some(w) = &c.within {
+                        self.lasts(&w.how, scopes, c.line, "the call may take");
                     }
                     // An api's tool says what it takes: held to it here,
                     // not on the wire.
