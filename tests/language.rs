@@ -7831,7 +7831,7 @@ fn what_the_program_says_of_a_tool_must_be_whole() {
     refused(&CONTRACTED.replace("output: Int", "output: Page"), "Page");
     refused(
         &CONTRACTED.replace("tool fetch {", "tool fetch { get \"/x\""),
-        "its request is the server's",
+        "is for a tool of an `api",
     );
     // A `call` is held to the contract of an MCP tool as it is to an api's.
     refused(

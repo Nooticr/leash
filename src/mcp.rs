@@ -32,6 +32,9 @@ const SERVER: &str = "io.modelcontextprotocol/serverInfo";
 
 /// The headers and the body of a request do not say the same.
 pub const MISMATCH: i64 = -32020;
+/// Nothing is at the address asked for, as the versions with a greeting say
+/// it; the later one has `-32602`, like any wrong parameter.
+const NOT_THERE: i64 = -32002;
 /// The version asked for is not spoken here.
 pub const UNSUPPORTED: i64 = -32022;
 
@@ -40,6 +43,9 @@ pub const LOOK: &str = "run_look";
 pub const ANSWER: &str = "run_answer";
 pub const CANCEL: &str = "run_cancel";
 pub const BESIDE: [&str; 3] = [LOOK, ANSWER, CANCEL];
+
+/// What the address of a run begins with, as a resource.
+const RUNS: &str = "leash://runs/";
 
 // ---- what is asked of a server ----
 
@@ -255,24 +261,40 @@ pub fn greeted(params: &Value) -> Value {
         .find(|v| **v == asked)
         .copied()
         .unwrap_or(BEFORE[0]);
-    json!({"protocolVersion": version, "capabilities": {"tools": {}},
+    json!({"protocolVersion": version, "capabilities": offers(),
         "serverInfo": itself(), "instructions": HOW})
+}
+
+/// Tools, for a model; prompts, for a person to pick; resources, for either
+/// to read again. No change of any of them is announced.
+fn offers() -> Value {
+    json!({"tools": {}, "prompts": {}, "resources": {}})
 }
 
 /// What a server is, for a client that greets nobody.
 pub fn discovered() -> Value {
-    lasting(
-        json!({"supportedVersions": [NOW], "capabilities": {"tools": {}},
-        "instructions": HOW, "_meta": {SERVER: itself()}}),
-    )
+    lasting(json!({"supportedVersions": [NOW], "capabilities": offers(),
+        "instructions": HOW, "_meta": {SERVER: itself()}}))
 }
 
 /// An answer that may be kept a while, by the one who asked: which tools
 /// there are depends on the key it holds.
-fn lasting(mut v: Value) -> Value {
-    v["ttlMs"] = json!(300_000);
+fn lasting(v: Value) -> Value {
+    kept(v, 300_000)
+}
+
+fn kept(mut v: Value, ms: u64) -> Value {
+    v["ttlMs"] = json!(ms);
     v["cacheScope"] = json!("private");
     v
+}
+
+/// What a workflow is for, in the words of its endpoint or its own.
+fn what(w: &Workflow, e: &Expose) -> String {
+    e.describe
+        .clone()
+        .or(w.body.label.clone())
+        .unwrap_or_else(|| format!("Runs the workflow `{}`", w.name))
 }
 
 /// The tools of a server: the workflows a caller may run, in the program's
@@ -282,14 +304,9 @@ pub fn listed(file: &File, open: &[(&Workflow, &Expose)]) -> Value {
     let mut all: Vec<Value> = open
         .iter()
         .map(|(w, e)| {
-            let what = e
-                .describe
-                .clone()
-                .or(w.body.label.clone())
-                .unwrap_or_else(|| format!("Runs the workflow `{}`", w.name));
             json!({
                 "name": e.name(),
-                "description": what,
+                "description": what(w, e),
                 "inputSchema": crate::endpoint::inputs_schema(file, w),
                 "outputSchema": crate::endpoint::run_schema(crate::expr::schema(&w.out_type, file)),
             })
@@ -347,8 +364,158 @@ pub fn refused(why: &str) -> Value {
     json!({"content": [{"type": "text", "text": why}], "isError": true})
 }
 
-/// Where a run stands (`endpoint::view`), as the answer of a tool.
-pub fn outcome(view: &Value) -> Value {
+// ---- what a person picks: prompts ----
+
+/// The workflows as prompts: a client shows them to the person who uses it
+/// (as `/quote`, say), who picks one and fills what it takes.
+pub fn prompts(file: &File, open: &[(&Workflow, &Expose)]) -> Value {
+    let all: Vec<Value> = open
+        .iter()
+        .map(|(w, e)| {
+            let takes: Vec<Value> = crate::endpoint::caller_inputs(file, w)
+                .iter()
+                .map(|p| {
+                    json!({"name": p.name, "description": takes_a(&p.ty, file),
+                        "required": p.default.is_none()})
+                })
+                .collect();
+            json!({"name": e.name(), "description": what(w, e), "arguments": takes})
+        })
+        .collect();
+    lasting(json!({"prompts": all}))
+}
+
+/// What to write in a box, in a few words: a type, or the texts to choose
+/// from.
+fn takes_a(ty: &Type, file: &File) -> String {
+    match crate::expr::schema(ty, file)["enum"].as_array() {
+        Some(all) => {
+            let all: Vec<String> = all.iter().map(crate::expr::text).collect();
+            all.join(" | ")
+        }
+        None => crate::expr::type_name(ty),
+    }
+}
+
+/// One of them, filled: the words that have the model run the workflow with
+/// just that. A client gives every value as text; each is read as its type,
+/// and what is wrong with one is said here, to the person who wrote it.
+pub fn prompt(file: &File, w: &Workflow, e: &Expose, given: &Value) -> Result<Value, Fault> {
+    let none = Map::new();
+    let given = match given {
+        Value::Null => &none,
+        Value::Object(m) => m,
+        _ => return Err(Fault::params("`arguments` is an object")),
+    };
+    let takes = crate::endpoint::caller_inputs(file, w);
+    if let Some(k) = given.keys().find(|k| !takes.iter().any(|p| &p.name == *k)) {
+        return Err(Fault::params(format!("`{}` takes no `{k}`", e.name())));
+    }
+    let mut inputs = Map::new();
+    for p in &takes {
+        // A box left empty is one that was not filled.
+        let v = given.get(&p.name).filter(|v| **v != "" && !v.is_null());
+        match v {
+            Some(v) => {
+                let v = crate::expr::conform_answer(v, &p.ty, file)
+                    .map_err(|m| Fault::params(format!("`{}`: {m}", p.name)))?;
+                inputs.insert(p.name.clone(), v);
+            }
+            None if p.default.is_none() => {
+                return Err(Fault::params(format!(
+                    "`{}` needs `{}`: {}",
+                    e.name(),
+                    p.name,
+                    takes_a(&p.ty, file)
+                )))
+            }
+            None => {}
+        }
+    }
+    let with = match inputs.is_empty() {
+        true => "with no arguments".to_string(),
+        false => format!("with exactly these arguments:\n\n{}", Value::Object(inputs)),
+    };
+    let words = format!(
+        "Call the tool `{}` once, {with}\n\nThen tell me what it answered. If it asks something, put the question to me and give it what I say: do not answer for me. If it is still under way, look at it again with `{LOOK}` and its `id`, rather than beginning another.",
+        e.name()
+    );
+    Ok(json!({"description": what(w, e), "messages": [
+        {"role": "user", "content": {"type": "text", "text": words}}]}))
+}
+
+// ---- what is read again: a run, as a resource ----
+
+/// The address of any run, for a client to fill in.
+pub fn templates() -> Value {
+    lasting(json!({"resourceTemplates": [{
+        "uriTemplate": format!("{RUNS}{{id}}"),
+        "name": "run",
+        "title": "A run",
+        "description": "A run begun with one of these tools, by its `id`: where it stands, what it asks, its result.",
+        "mimeType": "application/json",
+    }]}))
+}
+
+/// The run an address is of.
+pub fn run_at(uri: &str) -> Option<&str> {
+    uri.strip_prefix(RUNS)
+        .filter(|id| !id.is_empty() && !id.contains(['/', '?', '#']))
+}
+
+/// One run among the resources a client can show: which workflow, when it
+/// last moved, where it stands.
+pub fn run_listed(e: &Expose, view: &Value, moved: &str) -> Value {
+    let id = view["id"].as_str().unwrap_or("");
+    let state = view["state"].as_str().unwrap_or("running");
+    let day = moved.get(..16).unwrap_or(moved).replace('T', " ");
+    json!({
+        "uri": format!("{RUNS}{id}"),
+        "name": format!("{} {id}", e.name()),
+        "title": format!("{}, {day} UTC, {state}", e.name()),
+        "description": format!("A run of `{}`, {state}: what it asks, its result", e.name()),
+        "mimeType": "application/json",
+        "annotations": {"lastModified": moved},
+    })
+}
+
+/// The runs a page holds, and where the next one begins. A run moves on: the
+/// list is asked for again rather than kept.
+pub fn runs_listed(all: Vec<Value>, next: Option<String>) -> Value {
+    let mut v = kept(json!({"resources": all}), 0);
+    if let Some(next) = next {
+        v["nextCursor"] = json!(next);
+    }
+    v
+}
+
+/// A run read by its address. One that has ended says the same tomorrow.
+pub fn run_read(uri: &str, view: &Value) -> Value {
+    let ended = matches!(
+        view["state"].as_str(),
+        Some("done" | "failed" | "cancelled")
+    );
+    kept(
+        json!({"contents": [{"uri": uri, "mimeType": "application/json",
+            "text": serde_json::to_string_pretty(&told(view)).unwrap_or_default()}]}),
+        if ended { 60_000 } else { 0 },
+    )
+}
+
+/// Nothing is at this address, for whoever asks.
+pub fn not_there(uri: &str, now: bool) -> Fault {
+    let mut f = Fault::new(
+        200,
+        if now { -32602 } else { NOT_THERE },
+        "Resource not found: a run is read at `leash://runs/` and the `id` its tool answered with",
+    );
+    f.data = json!({"uri": uri});
+    f
+}
+
+/// A run as its caller is told of it: without what is empty, nor what only
+/// the endpoint's own callers count.
+fn told(view: &Value) -> Value {
     let mut run = view.clone();
     if let Some(r) = run.as_object_mut() {
         r.remove("usage");
@@ -360,6 +527,12 @@ pub fn outcome(view: &Value) -> Value {
             }
         }
     }
+    run
+}
+
+/// Where a run stands (`endpoint::view`), as the answer of a tool.
+pub fn outcome(view: &Value) -> Value {
+    let run = told(view);
     let state = view["state"].as_str().unwrap_or("");
     let open = view["asks"].as_array().is_some_and(|a| !a.is_empty());
     let next = match state {

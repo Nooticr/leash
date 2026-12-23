@@ -1130,6 +1130,9 @@ impl<'a> Checker<'a> {
                     );
                 }
             }
+            for t in e.contracts.iter().filter(|t| t.is_resource()) {
+                self.resource(e, t);
+            }
             for t in e.apis.iter().chain(&e.contracts) {
                 if let Some(by) = &t.once_by {
                     if !t.inputs.iter().any(|(n, _)| n == by) {
@@ -1227,6 +1230,8 @@ impl<'a> Checker<'a> {
                 if !api
                     && !e.cli
                     && !e.hub
+                    // Nothing its server says of a resource is told to an agent.
+                    && !contract.is_some_and(ApiTool::is_resource)
                     && !self.f.locking
                     && !self.f.lock.as_ref().is_some_and(|l| l.contains_key(&full))
                 {
@@ -1251,6 +1256,87 @@ impl<'a> Checker<'a> {
                     "policy `tools verified only`: {} tool(s) are not verified:\n    {}",
                     missing.len(),
                     missing.join("\n    ")
+                ),
+            );
+        }
+    }
+
+    /// What a path (or an address) leaves open must be something the tool is
+    /// given, and something that can stand there.
+    fn holes(&mut self, t: &'a ApiTool, what: &str) {
+        let Some(holes) = t.holes() else {
+            self.err(
+                t.line,
+                format!("tool `{}`: unclosed `{{` in its {what}", t.name),
+            );
+            return;
+        };
+        for (name, _) in holes {
+            match t.inputs.iter().find(|(n, _)| n == name) {
+                None => self.err(
+                    t.line,
+                    format!(
+                        "tool `{}`: its {what} takes `{{{name}}}`, which is not one of its inputs{}",
+                        t.name,
+                        near(name, t.inputs.iter().map(|(n, _)| n.as_str()))
+                    ),
+                ),
+                Some((_, ty)) if !matches!(ty, Type::Text | Type::Int | Type::Url) => self.err(
+                    t.line,
+                    format!("tool `{}`: `{{{name}}}` goes in the {what}, so it is a Text or an Int", t.name),
+                ),
+                Some(_) => {}
+            }
+        }
+    }
+
+    /// A tool that reads a resource of its MCP server: an address, made of
+    /// what the tool is given and nothing else, and nothing done by it.
+    fn resource(&mut self, e: &'a Endpoint, t: &'a ApiTool) {
+        let named = t.path.split('{').next().unwrap_or("");
+        let scheme = named.split_once(':').map_or("", |(s, _)| s);
+        if !scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            || !scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+        {
+            self.err(
+                t.line,
+                format!(
+                    "tool `{}`: `{}` is no address of a resource: it begins with a scheme, as its server lists it (`docs://{{name}}`, `file:///README.md`)",
+                    t.name, t.path
+                ),
+            );
+        }
+        self.holes(t, "address");
+        let holes = t.holes().unwrap_or_default();
+        for (name, _) in &t.inputs {
+            if !holes.iter().any(|(h, _)| h == name) {
+                self.err(
+                    t.line,
+                    format!(
+                        "tool `{}` takes `{name}`, and its address does not: a resource is read by its address (`{}`) and is told nothing else",
+                        t.name, t.path
+                    ),
+                );
+            }
+        }
+        if t.once || t.acts {
+            self.err(
+                t.line,
+                format!(
+                    "tool `{}` reads a resource, which does nothing: leave out `{}`",
+                    t.name,
+                    if t.once { "once" } else { "acts" }
+                ),
+            );
+        }
+        if e.remote.iter().any(|(n, _)| n == &t.name) {
+            self.err(
+                t.line,
+                format!(
+                    "tool `{}`: its server knows a resource by its address, which `resource` says; the name is the program's, without `as`",
+                    t.name
                 ),
             );
         }
@@ -1305,30 +1391,7 @@ impl<'a> Checker<'a> {
                     }
                     self.ty(ty, t.line);
                 }
-                // What the path leaves open must be something the tool is given.
-                let mut rest = t.path.as_str();
-                while let Some(i) = rest.find('{') {
-                    let Some(j) = rest[i..].find('}') else {
-                        self.err(
-                            t.line,
-                            format!("tool `{}`: unclosed `{{` in its path", t.name),
-                        );
-                        break;
-                    };
-                    let name = &rest[i + 1..i + j];
-                    match t.inputs.iter().find(|(n, _)| n == name) {
-                        None => self.err(
-                            t.line,
-                            format!("tool `{}`: its path takes `{{{name}}}`, which is not one of its inputs", t.name),
-                        ),
-                        Some((_, ty)) if !matches!(ty, Type::Text | Type::Int | Type::Url) => self.err(
-                            t.line,
-                            format!("tool `{}`: `{{{name}}}` goes in the path, so it is a Text or an Int", t.name),
-                        ),
-                        Some(_) => {}
-                    }
-                    rest = &rest[i + j + 1..];
-                }
+                self.holes(t, "path");
             }
         }
     }

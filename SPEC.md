@@ -2599,6 +2599,37 @@ in the middle of a call (`input_required`) is refused, with what it asked: what
 a person decides is an `ask` of the program, given to the tool as an input. One
 that only asks to be called again is.
 
+**What a server gives by its address.** Beside its tools, an MCP server may
+hold *resources*: documents, tables, files, each at an address of its own. A
+tool of the set reads one when its contract says at which address:
+
+```
+tools handbook {
+  url: HANDBOOK_MCP_URL
+  tool page(name: Text) -> Text untrusted resource "docs://{name}" "Read one page of the handbook."
+  tool notes(path: Text) -> Text resource "file:///notes/{+path}" "Read a note, by its path."
+  tool prices() -> List<Price> resource "docs://prices" "Read what things cost."
+}
+```
+
+It is a tool like the others: an agent is offered it by name, a `call` reads
+it, the policy, a test (`tool page returns "..."`) and the journal name it.
+
+- *The address* begins with a scheme and takes each input in its place, made
+  fit for an address (`a b` is `a%20b`, and a `/` is `%2F`). `{+path}` keeps the
+  slashes of a path. What would climb out of the address (`..`) is refused, and
+  nothing is sent. Every input has a place in it: a resource is told nothing
+  else.
+- *It only reads*, so it is not `once` and does not `acts`. What it reads is held
+  to the type the contract answers: a JSON is read as the value it spells, a
+  picture or another file is kept under `out/files/` and answered as its path.
+  Several contents at one address are a list for a contract that answers one,
+  and one text, a blank line between them, for any other.
+- *The words are the program's*: nothing the server says of a resource reaches an
+  agent before it is read, so it has no entry in `tools.lock`.
+- *A server's prompts are not read.* They are words that tell a model what to do,
+  written elsewhere: what an agent is told is the program's to say.
+
 **An MCP server started on this machine**, a package run by its tool
 (`npx`, `uvx`, a binary installed with `cargo install`):
 
@@ -2630,7 +2661,8 @@ to its error output. A set has a `url` or a `command`, not both; `args` and
 
 `leash tools add . @modelcontextprotocol/server-memory` writes such a set
 for a package of npm, PyPI (`--from pypi`) or crates.io (`--from crates`),
-its version pinned and its tools listed (§13).
+its version pinned and its tools listed (§13), and what it gives by its
+address, twenty at most, as contracts in comments, ready to keep.
 
 Its tools are the tools of any MCP server: named in `use`, held to a
 contract, described by `reads`, `untrusted` and `once`, locked in
@@ -3082,8 +3114,9 @@ then it is `held` (`run.held`, with the reason): `leash status` and the
 server say so, and the server looks at it again every half minute, reading
 the lock as it then is. A schedule waits behind a held run as behind any run
 that has not ended.
-The lock is committed with the program. An `api` has no entry in it: its
-tools are the program's own words, and the plan's fingerprint covers them.
+The lock is committed with the program. An `api` has no entry in it, nor has
+a `resource`: they are the program's own words, and the plan's fingerprint
+covers them.
 
 A call to a tool server or a handler that gets no answer within its `timeout`
 is tried again, then reported as failed: a silent server never holds a run. A
@@ -11007,10 +11040,22 @@ tenant), which an endpoint of the program cannot take then:
   not the caller's.**
 - *Once.* A call that carries `_meta.idempotencyKey` begins one run however
   often it is sent, as Leash's own calls to a server do.
+- *Prompts: what a person picks.* Each workflow is also a prompt of the same
+  name, with its inputs as arguments. A client offers prompts to the person who
+  uses it (`/quote`, say): they fill it, and the model is told to call the tool
+  with just that, once, and to bring them what it asks. Each value is read as
+  the input's type; one that is not of it is refused there, to the person, and
+  no model is asked.
+- *Resources: what is read again.* A run is a resource, at `leash://runs/<id>`:
+  where it stands, what it asks, its result, as `run_look` answers them, for
+  whoever could look at it. `resources/list` gives the runs begun over the
+  protocol at the endpoints whose key the caller holds, those that moved last
+  first, fifty at a time. An `open` endpoint lists nobody's.
 - *Versions.* 2026-07-28, in which every request stands alone, and 2025-11-25,
   2025-06-18 and 2025-03-26, which begin with a greeting (`initialize`; no
   session is kept). Over HTTP, each request answered with one JSON message: no
-  progress is sent, and no change of the list is announced.
+  progress is sent, and no change of a list or of a run is announced
+  (`subscriptions/listen` is not there: look again).
 
 **What holds the door.**
 
@@ -11925,11 +11970,14 @@ prints the command if it is not; `leash deploy` never stores credentials.
   not get through (the address is down, or it is an older server with no
   `cancel`), it goes on to its end unheard. In a test, a remote agent is scripted like any other and
   nothing is called.
-- **The Model Context Protocol** is spoken in tools only, both ways: no
-  resources, prompts, subscriptions or long tasks (its `tasks` extension), and
-  the HTTP and SSE transport of 2024 is not. It was tried against the official
-  Python library, versions 1.30 and 2.4, both ways, and against the official
-  TypeScript clients, 1.32 and 2.6; and against no assistant in service.
+- **The Model Context Protocol** is spoken in tools and resources, both ways,
+  and in prompts towards an assistant: no subscriptions, completions or long
+  tasks (its `tasks` extension), and the HTTP and SSE transport of 2024 is not.
+  Its tools were tried against the official Python library, versions 1.30 and
+  2.4, both ways, and against the official TypeScript clients, 1.32 and 2.6;
+  its prompts and resources against those two clients, and against the
+  protocol's own example server, 2.5; and none of it against an assistant in
+  service.
 - **Agent2Agent** is spoken over JSON-RPC, not gRPC or plain HTTP, in versions
   1.0 and 0.3. It was tried both ways against the protocol's own Python
   library in both versions, and against no agent in service. No file goes over

@@ -581,6 +581,59 @@ which answer text someone outside wrote, without a contract for each:
 tools](ch08-02-untrusted.md#a-set-described-in-short-reads-and-untrusted)
 shows them.
 
+### What a server holds: `resource`
+
+Some of what an MCP server offers is not a tool but a document: a page of a
+handbook, a table's columns, a file. The protocol calls these *resources*, and
+each has an address. A tool of yours reads one when you say where it is:
+
+```leash
+type Price { item: Text, price: Money }
+
+tools handbook {
+  url: HANDBOOK_MCP_URL
+  tool page(name: Text) -> Text untrusted resource "docs://{name}"   "Read one page of the handbook."
+  tool prices() -> List<Price> resource "docs://prices"   "Read what things cost."
+}
+
+agent desk { provider: local  model: hub::text::qwen_0_5b }
+
+main(question: Text = "How do I wash it?") {
+  agent: desk
+  call prices() -> sold: List<Price>
+  answer: Text = task reply {
+    goal:  "Answer from the handbook: {question}. The page `care` is a good place to begin."
+    tools: [page]
+    ensure answer.len <= 600
+    ensure sold.any(p => answer.contains(p.item)) else "it names something we sell"
+  }
+  return answer
+}
+
+test "the page is read, then the question answered" {
+  run main()
+  tool prices returns [Price { item: "cup", price: 7.00 EUR }]
+  task reply calls page(name: "care") returns "Wash the cup by hand."
+  tool page returns "Cups: by hand."
+  expect done
+}
+```
+
+- **It is a tool like any other**: offered to an agent, called by the program,
+  named in the policy, answered for by a test. It only reads.
+- **The address** takes each input in its place, made fit for an address. For a
+  path with slashes in it, write `{+path}`. A value that would climb out of the
+  address (`../secret`) is refused, and nothing is sent.
+- **The type** is held as for any tool: the server's JSON is read as your
+  `List<Price>`, and a picture or a PDF is kept as a file, of which you get the
+  path.
+- **Text written by others** is marked `untrusted` here too.
+
+`leash tools add` writes a line like these, in a comment, for each address the
+server lists: keep the ones you need and say in your words what they are for. A
+server may also offer *prompts*. Leash does not read them: what your agents are
+told is written in your program.
+
 ### The lock
 
 A server can change a tool's description or arguments without telling
@@ -590,8 +643,8 @@ only after it prints what each server says, so a person reads it first.
 From then on, a run whose tools are no longer what was locked does not
 start, and a run already under way waits, `held`, until a person has read
 the change and locked again. `leash tools check <program>` says whether
-anything has changed. An `api` has no entry: its tools are the program's own
-words.
+anything has changed. An `api` and a `resource` have no entry: they are the
+program's own words.
 
 `tools verified only` in the policy goes further: every tool needs a
 contract with `describe` and `output`, a test that calls it, and, on an MCP

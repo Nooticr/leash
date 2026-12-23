@@ -29,6 +29,8 @@ for line in sys.stdin:
              "secret": lambda: os.environ.get("MY_TOKEN", "none") + "/" + os.environ.get("OTHER_TOKEN", "none"),
              "count": lambda: str(calls)}[n]()
         r = {"content": [{"type": "text", "text": t}], "isError": False}
+    elif meth == "resources/read":
+        r = {"contents": [{"uri": m["params"]["uri"], "text": "at " + m["params"]["uri"]}]}
     else:
         print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "error": {"code": -32601, "message": "no"}}), flush=True)
         continue
@@ -171,6 +173,80 @@ workflow main() -> Text {
     let seen = leash::tools_lock::lock(&p).unwrap();
     assert_eq!(seen.len(), 1);
     assert_eq!(seen[0].description, "d shout");
+}
+
+/// A resource beside a tool: read by an agent and by the program, answered
+/// for by a test, and nothing of it to lock.
+#[test]
+fn its_resources_are_read_by_their_address() {
+    let dir = project(
+        "resources",
+        r#"
+policy { tools verified only }
+tools local {
+  command: "python3"
+  args: ["-I", "server.py"]
+  tool shout(text: Text) -> Text "Say it in capitals."
+  tool page(name: Text) -> Text untrusted resource "docs://{name}" "Read a page of the manual."
+}
+use roles { owner }
+agent helper { provider: anthropic model: "m" }
+workflow main() -> Text {
+  call page(name: "a b") -> a: Text
+  return a
+}
+workflow asked(topic: Text) -> Text {
+  task find -> found: Text {
+    by: helper
+    goal: "Say what the manual says of {topic}"
+    tools: [page]
+    ensure found.contains("wash") else "what the page says"
+    on fail { notify owner }
+  }
+  return found
+}
+test "the page is stood in for" {
+  run main()
+  tool page returns "a page"
+  expect done
+  expect result == "a page"
+}
+test "an agent reads it" {
+  run asked(topic: "care")
+  tool page returns "wash by hand"
+  task find calls page(name: "care") returns "It says: wash by hand"
+  expect done
+  expect result.contains("wash")
+}
+"#,
+    );
+    // A tool must be in the lock, under `tools verified only`; a resource is
+    // all in the program's own words.
+    let refused = Program::load(&dir).err().unwrap().join("\n");
+    assert!(refused.contains("`local.shout` lacks"), "{refused}");
+    assert!(!refused.contains("local.page"), "{refused}");
+    let main = std::fs::read_to_string(format!("{dir}/main.leash")).unwrap();
+    std::fs::write(
+        format!("{dir}/main.leash"),
+        main.replace("policy { tools verified only }\n", ""),
+    )
+    .unwrap();
+    let p = Program::load(&dir).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let seen = leash::tools_lock::lock(&p).unwrap();
+    let names: Vec<&str> = seen.iter().map(|s| s.full.as_str()).collect();
+    assert_eq!(names, ["local.shout"]);
+
+    let r = Engine::live(&p)
+        .journal(&journal("resources.jsonl"))
+        .run(Some("main"), &json!({}), &json!({}), "owner")
+        .unwrap();
+    match r.outcome {
+        Outcome::Done(v) => assert_eq!(v, "at docs://a%20b"),
+        other => panic!("{other:?}"),
+    }
+    for t in p.test() {
+        assert!(t.failures.is_empty(), "{}: {:?}", t.name, t.failures);
+    }
 }
 
 /// Servers of both generations of the protocol, and some that behave badly

@@ -47,6 +47,8 @@ syn keyword leashModifier    verified only shared held once idempotent retries u
 " Actions and clauses.
 syn keyword leashKeyword     run call start spawn ask expose ensure forbid disclose persona check judge learns reuse teaches told must should by emit post notify escalate backoff fails schedule cron every zone shift choices overlap on before after gate approve approves limit log expect cancel given returns takes calls called as allow deny quorum starter queued asked edits who clock mask egress spotlight quarantined pii secret datamark delimit cascade trial sample best picks trusted snapshot unsure with quota goal
 syn keyword leashKeyword     moderation injection_scan web_search sandbox delegates makes
+" A resource's address; elsewhere `resource` is a name like any other.
+syn match   leashKeyword     "\<resource\>\ze\s*\""
 
 " Constants.
 syn keyword leashBoolean     true false

@@ -281,6 +281,8 @@ async function main() {
     }
 
     // The same server with a token: the page asks for it, and forgets it with the tab.
+    // The pages opened so far go on asking: closed before the server is.
+    await Promise.all(browser.contexts().map((c) => c.close()));
     server.kill();
     await new Promise((ok) => server.on("exit", ok));
     server = await begin(TOKEN);

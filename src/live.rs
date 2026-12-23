@@ -372,29 +372,7 @@ impl LiveHost {
     ) -> Result<Value, String> {
         let base = ep.url.as_deref().unwrap_or("").trim_end_matches('/');
         let mut left = args.as_object().cloned().unwrap_or_default();
-        let mut path = String::new();
-        let mut rest = tool.path.as_str();
-        while let Some(i) = rest.find('{') {
-            let j = rest[i..].find('}').map(|j| i + j).unwrap_or(rest.len());
-            path.push_str(&rest[..i]);
-            let name = &rest[i + 1..j.min(rest.len())];
-            let v = left
-                .remove(name)
-                .ok_or_else(|| format!("`{}` needs `{name}`", tool.name))?;
-            let given = crate::expr::text(&v);
-            // `..` is a way out of the path the program wrote: the server
-            // (or a proxy before it) folds it into the path, and the call
-            // lands on a route the program never named.
-            if crate::net::climbs(&given) {
-                return Err(format!(
-                    "`{}`: `{name}` is `{given}`, which climbs out of the path `{}`",
-                    tool.name, tool.path
-                ));
-            }
-            path.push_str(&encoded(&given));
-            rest = &rest[(j + 1).min(rest.len())..];
-        }
-        path.push_str(rest);
+        let path = filled(tool, &mut left)?;
         let method = tool.method.to_uppercase();
         let in_query = matches!(method.as_str(), "GET" | "DELETE");
         let mut url = format!("{base}{path}");
@@ -2216,7 +2194,25 @@ impl LiveHost {
     /// restarted, or our greeting never reached it) is greeted again, once.
     /// The tools an MCP server lists, as it lists them.
     pub fn listed(&mut self, set: &str) -> Result<Vec<Value>, String> {
-        // A server may list its tools a page at a time.
+        self.pages(set, "tools/list", "tools")
+    }
+
+    /// What an MCP server gives by its address, as it lists it: resources,
+    /// then the templates of addresses to fill in. Many give none, and some
+    /// do not know the question: that is none too.
+    pub fn given(&mut self, set: &str) -> Vec<Value> {
+        let mut all = self
+            .pages(set, "resources/list", "resources")
+            .unwrap_or_default();
+        all.extend(
+            self.pages(set, "resources/templates/list", "resourceTemplates")
+                .unwrap_or_default(),
+        );
+        all
+    }
+
+    /// A list a server gives, which it may give a page at a time.
+    fn pages(&mut self, set: &str, method: &str, of: &str) -> Result<Vec<Value>, String> {
         let mut all = vec![];
         let mut cursor: Option<String> = None;
         for _ in 0..50 {
@@ -2224,8 +2220,8 @@ impl LiveHost {
                 Some(c) => json!({"cursor": c}),
                 None => json!({}),
             };
-            let list = self.rpc(set, "tools/list", params)?;
-            all.extend(list["tools"].as_array().cloned().unwrap_or_default());
+            let list = self.rpc(set, method, params)?;
+            all.extend(list[of].as_array().cloned().unwrap_or_default());
             cursor = list["nextCursor"].as_str().map(str::to_string);
             if cursor.is_none() {
                 break;
@@ -2374,12 +2370,55 @@ impl LiveHost {
         })
     }
 
-    /// A tool called, and called again while the server, which keeps nothing,
-    /// asks to be reminded of where it was. What it asks of a person has
-    /// nobody to answer it here.
+    /// What an MCP server gives by its address (`resource "docs://{name}"`):
+    /// a text, or a file, kept under `out/files/`. A server may give several
+    /// at one address: a contract that answers a list has each of them.
+    fn resource(&mut self, set: &str, tool: &ApiTool, args: &Value) -> Result<Value, String> {
+        let uri = filled(tool, &mut args.as_object().cloned().unwrap_or_default())?;
+        let mut params = json!({"uri": uri, "_meta": {"leash": self.from}});
+        let r = self
+            .answered(set, "resources/read", &mut params)
+            .map_err(|m| match m.contains(&uri) {
+                true => m,
+                false => format!("{m} ({uri})"),
+            })?;
+        let root = self.file.root.clone();
+        let mut all = vec![];
+        for c in r["contents"].as_array().into_iter().flatten() {
+            let mime = c["mimeType"].as_str().unwrap_or("");
+            all.push(match (c["text"].as_str(), c["blob"].as_str()) {
+                (Some(t), _) => t.to_string(),
+                (None, Some(data)) => {
+                    let bytes = crate::media::decode64(data)
+                        .map_err(|e| format!("{set}: what is at {uri} is {e}"))?;
+                    crate::seen::keep(root.as_deref(), &tool.name, &bytes, mime)?
+                }
+                (None, None) => continue,
+            });
+        }
+        // One text may be a list itself, written in JSON.
+        let list = |t: &String| matches!(serde_json::from_str(t), Ok(Value::Array(_)));
+        Ok(match (&all[..], &tool.output) {
+            ([], _) => return Err(format!("{set}: nothing is at {uri}")),
+            ([one], Some(Type::List(_))) if list(one) => json!(one),
+            (_, Some(Type::List(of))) => {
+                let one = |t: String| crate::expr::conform_answer(&json!(t), of, &self.file);
+                Value::Array(all.into_iter().map(one).collect::<Result<_, _>>()?)
+            }
+            _ => json!(all.join("\n\n")),
+        })
+    }
+
     fn tool_call(&mut self, set: &str, params: &mut Value) -> Result<Value, String> {
+        self.answered(set, "tools/call", params)
+    }
+
+    /// A tool called (or a resource read), and called again while the server,
+    /// which keeps nothing, asks to be reminded of where it was. What it asks
+    /// of a person has nobody to answer it here.
+    fn answered(&mut self, set: &str, method: &str, params: &mut Value) -> Result<Value, String> {
         for go in 0u64.. {
-            let r = self.rpc(set, "tools/call", params.clone())?;
+            let r = self.rpc(set, method, params.clone())?;
             let state = r["requestState"].as_str();
             match r["resultType"].as_str() {
                 None | Some("complete") => return Ok(r),
@@ -2714,8 +2753,12 @@ impl LiveHost {
         headers.push(("mcp-method", method.to_string()));
         let tool =
             (method == "tools/call").then(|| params["name"].as_str().unwrap_or("").to_string());
-        if let Some(tool) = &tool {
-            headers.push(("mcp-name", mcp::in_header(tool)));
+        let of = match method {
+            "resources/read" => params["uri"].as_str(),
+            _ => tool.as_deref(),
+        };
+        if let Some(of) = of {
+            headers.push(("mcp-name", mcp::in_header(of)));
         }
         let args = params["arguments"].clone();
         let params = mcp::alone(params);
@@ -3301,6 +3344,14 @@ impl Host for LiveHost {
             let purse = self.purse(ep, &mut args)?;
             return self.request(ep, tool, &args, key, purse.as_ref());
         }
+        let resource = self.tools.get(set).and_then(|e| {
+            e.contracts
+                .iter()
+                .find(|c| c.name == name && c.is_resource())
+        });
+        if let Some(tool) = resource.cloned() {
+            return self.resource(set, &tool, args);
+        }
         // The server's own name for the tool, which may not be the program's.
         let remote = self
             .tools
@@ -3700,6 +3751,40 @@ fn call_limit(ep: &Endpoint) -> Duration {
         .and_then(crate::expr::duration_ms)
         .unwrap_or(60_000);
     Duration::from_millis(ms.max(1000) as u64)
+}
+
+/// The path of a request, or the address of a resource, with what the tool
+/// was given in its places; what went there is taken out of `args`.
+fn filled(tool: &ApiTool, args: &mut serde_json::Map<String, Value>) -> Result<String, String> {
+    let mut path = String::new();
+    let mut rest = tool.path.as_str();
+    for (name, whole) in tool.holes().unwrap_or_default() {
+        let i = rest.find('{').unwrap_or(rest.len());
+        let j = rest.find('}').unwrap_or(rest.len());
+        path.push_str(&rest[..i]);
+        let v = args
+            .remove(name)
+            .ok_or_else(|| format!("`{}` needs `{name}`", tool.name))?;
+        let given = crate::expr::text(&v);
+        let parts: Vec<&str> = match whole {
+            true => given.split(['/', '\\']).collect(),
+            false => vec![&given],
+        };
+        // `..` is a way out of the path the program wrote: the server
+        // (or a proxy before it) folds it into the path, and the call
+        // lands on a route the program never named.
+        if parts.iter().any(|p| crate::net::climbs(p)) {
+            return Err(format!(
+                "`{}`: `{name}` is `{given}`, which climbs out of the path `{}`",
+                tool.name, tool.path
+            ));
+        }
+        let parts: Vec<String> = parts.iter().map(|p| encoded(p)).collect();
+        path.push_str(&parts.join("/"));
+        rest = &rest[(j + 1).min(rest.len())..];
+    }
+    path.push_str(rest);
+    Ok(path)
 }
 
 /// A text as it may stand in a path or a query.

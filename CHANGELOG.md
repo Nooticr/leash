@@ -9,6 +9,17 @@ one. It calls the
 routes the server already has, with the server's token if it has one, as the role you
 pick. It is off unless asked for.
 
+**Resources and prompts over MCP, both ways.**
+
+- A tool can read what an MCP server holds at an address: `tool page(name: Text) ->
+  Text resource "docs://{name}" "Read one page."`. It is offered, called, tested and
+  held to its type like any tool; `leash tools add` writes a line for each address a
+  server lists.
+- A workflow that is a tool to assistants (`mcp: yes`) is now a prompt too, which a
+  person picks and fills, and each of its runs a resource they can read again.
+
+**Also**
+
 - `GET /runs?last=50` gives the runs written to last without reading the others, and
   `GET /workflows` says the program's roles.
 - **Clearer words** for a workflow or a tool called as a function is

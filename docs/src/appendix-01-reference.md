@@ -2289,6 +2289,7 @@ tool <name> {
   input  { <input>: <type>, ... }
   output: <type>
   [once] [acts | reads] [untrusted]
+  [resource "<address with {input}>"]
   [require <condition> else "<words>"]
 }
 ```
@@ -2304,6 +2305,11 @@ description and arguments, never the server's. Arguments are checked against
   api `post` that only searches).
 - `untrusted`: its answer is text someone outside wrote.
 
+A tool of an MCP server with `resource "docs://{name}"` reads what the server
+holds at that address, instead of calling a tool of the server. Every input
+has its place in the address; `{+path}` keeps the slashes of a path. It only
+reads: neither `once` nor `acts`.
+
 The one-line form is the one the examples use. A tool of an MCP server with a
 contract must have a `describe` and an `input`.
 
@@ -2315,6 +2321,7 @@ agent writer { provider: local  model: hub::text::qwen_0_5b }
 tools web {
   url: "https://tools.example/mcp"
   tool fetch_page(url: Text) -> Text untrusted   "Read one page of a company's site."
+  tool guide(name: Text) -> Text resource "docs://guides/{name}"   "Read one of our guides."
   tool record_entry {
     describe: "Write one order's total into a ledger book."
     input  { book: Text, order_id: Text, total_cents: Int }
@@ -2325,6 +2332,7 @@ tools web {
 
 main(site: Text = "https://nord.example/about") {
   agent: writer
+  call guide(name: "ledger") -> how: Text
   call fetch_page(url: site) -> page: Text
   call record_entry(book: "2027", order_id: "A-1", total_cents: 1200) -> receipt: Text
   return receipt

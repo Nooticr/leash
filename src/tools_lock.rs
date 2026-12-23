@@ -125,14 +125,19 @@ pub fn look(file: &File, host: &mut LiveHost) -> Result<Vec<Seen>, String> {
     for e in file.tools.iter().filter(|e| {
         e.apis.is_empty() && e.header.is_none() && !e.builtin && !e.workflows && !e.cli && !e.hub
     }) {
-        if e.names.is_empty() {
+        // A resource is read by its address, which the program says: nothing
+        // its server says of it reaches an agent, so there is nothing to hold
+        // it to.
+        let resource = |n: &String| e.contracts.iter().any(|c| &c.name == n && c.is_resource());
+        let tools: Vec<&String> = e.names.iter().filter(|n| !resource(n)).collect();
+        if tools.is_empty() {
             continue;
         }
         let listed = host
             .listed(&e.name)
             .map_err(|m| format!("tools `{}`: its server could not be asked: {m}", e.name))?;
         host.keep(&e.name, &listed);
-        for name in &e.names {
+        for name in tools {
             let full = format!("{}.{name}", e.name);
             let locked = file.lock.as_ref().and_then(|l| l.get(&full).cloned());
             let remote = e.remote_name(name);

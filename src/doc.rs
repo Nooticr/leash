@@ -434,7 +434,7 @@ pub fn collect(program: &Program, all: bool) -> Docs {
                 named_in(o, &mut it.uses);
                 head = format!("{head} -> {}", crate::expr::type_name(o));
             }
-            let acts = t.acts || t.once || (!t.method.is_empty() && t.method != "get" && !t.reads);
+            let acts = crate::taint::acts(t);
             let mut notes = vec![];
             if !t.method.is_empty() {
                 notes.push(format!("{} {}", t.method, t.path));

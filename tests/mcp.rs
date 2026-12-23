@@ -152,7 +152,8 @@ fn alone(forms: bool, method: &str, mut params: Value) -> (u16, Value) {
     params["_meta"] = json!({VERSION: "2026-07-28",
         "io.modelcontextprotocol/clientInfo": {"name": "desk", "version": "3"},
         "io.modelcontextprotocol/clientCapabilities": able});
-    let name = params["name"].as_str().unwrap_or("").to_string();
+    let name = params["name"].as_str().or(params["uri"].as_str());
+    let name = name.unwrap_or("").to_string();
     let mut headers = vec![
         KEY,
         ("mcp-protocol-version", "2026-07-28"),
@@ -217,7 +218,10 @@ fn a_client_that_greets_calls_a_workflow_and_answers_it() {
     );
     let latest = hello("1999-01-01");
     assert_eq!(latest["result"]["protocolVersion"], "2025-11-25");
-    assert_eq!(latest["result"]["capabilities"], json!({"tools": {}}));
+    assert_eq!(
+        latest["result"]["capabilities"],
+        json!({"tools": {}, "prompts": {}, "resources": {}})
+    );
     // What wants no answer is taken, and gets none.
     let note = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
     assert_eq!(
@@ -226,7 +230,7 @@ fn a_client_that_greets_calls_a_workflow_and_answers_it() {
     );
     assert_eq!(before(true, "ping", json!({}))["result"], json!({}));
     assert_eq!(
-        before(true, "resources/list", json!({}))["error"]["code"],
+        before(true, "completion/complete", json!({}))["error"]["code"],
         -32601
     );
 
@@ -553,6 +557,199 @@ fn a_call_sent_twice_under_one_key_begins_one_run() {
     assert_eq!((code, v.as_array().unwrap().len()), (200, 2), "{v}");
 }
 
+#[test]
+fn a_workflow_is_a_prompt_a_person_fills() {
+    // Named and described as the tool it has the model call.
+    let list = before(true, "prompts/list", json!({}));
+    let all = list["result"]["prompts"].as_array().unwrap();
+    let names: Vec<&str> = all.iter().map(|p| p["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["quote", "say_loud", "many"]);
+    assert_eq!(all[0]["description"], "Prices a number of items");
+    assert_eq!(
+        all[0]["arguments"],
+        json!([{"name": "item", "description": "Text", "required": true},
+               {"name": "count", "description": "Int", "required": false}])
+    );
+    // Its answer may be kept, as the later version has it, and only there.
+    assert!(list["result"].get("ttlMs").is_none(), "{list}");
+    let (_, list) = alone(false, "prompts/list", json!({}));
+    assert_eq!(list["result"]["cacheScope"], "private");
+    // Without the key, those that are open.
+    let list = before(false, "prompts/list", json!({}));
+    assert_eq!(list["result"]["prompts"].as_array().unwrap().len(), 1);
+
+    // A client gives every value as text: each is read as its type.
+    let fill = |given: Value| {
+        before(
+            true,
+            "prompts/get",
+            json!({"name": "quote", "arguments": given}),
+        )
+    };
+    let v = fill(json!({"item": "cup \"L\"", "count": "3"}));
+    let m = &v["result"]["messages"][0];
+    assert_eq!(m["role"], "user");
+    let words = m["content"]["text"].as_str().unwrap();
+    assert!(words.starts_with("Call the tool `quote` once"), "{words}");
+    assert!(
+        words.contains(r#"{"item":"cup \"L\"","count":3}"#),
+        "{words}"
+    );
+    assert!(words.contains("do not answer for me"), "{words}");
+    // A box left empty was not filled: the default holds.
+    let v = fill(json!({"item": "cup", "count": ""}));
+    let words = v["result"]["messages"][0]["content"]["text"]
+        .as_str()
+        .unwrap();
+    assert!(words.contains(r#"{"item":"cup"}"#), "{words}");
+    // What is wrong is told to the person who filled it, before any model.
+    for (given, why) in [
+        (json!({}), "`quote` needs `item`: Text"),
+        (json!({"item": "cup", "count": "many"}), "`count`: "),
+        (
+            json!({"item": "cup", "size": "L"}),
+            "`quote` takes no `size`",
+        ),
+        (json!(["cup"]), "`arguments` is an object"),
+    ] {
+        let v = fill(given);
+        assert_eq!(v["error"]["code"], -32602, "{v}");
+        let said = v["error"]["message"].as_str().unwrap();
+        assert!(said.contains(why), "{said}");
+    }
+    let v = before(true, "prompts/get", json!({"name": "private"}));
+    assert_eq!(v["error"]["code"], -32602, "{v}");
+}
+
+#[test]
+fn a_run_is_a_resource_whoever_may_look_at_it_reads() {
+    let (_, begun) = alone(
+        false,
+        "tools/call",
+        json!({"name": "say_loud", "arguments": {"word": "resource"}}),
+    );
+    let run = &begun["result"]["structuredContent"];
+    assert_eq!(run["result"], "RESOURCE", "{begun}");
+    let uri = format!("leash://runs/{}", run["id"].as_str().unwrap());
+
+    let v = before(true, "resources/templates/list", json!({}));
+    let one = &v["result"]["resourceTemplates"][0];
+    assert_eq!(one["uriTemplate"], "leash://runs/{id}", "{v}");
+
+    // Listed to whoever holds the key of its endpoint, and to nobody else.
+    let of = |v: &Value| -> Vec<Value> { v["result"]["resources"].as_array().unwrap().clone() };
+    let (_, list) = alone(false, "resources/list", json!({}));
+    let mine = of(&list).into_iter().find(|r| r["uri"] == uri.as_str());
+    let mine = mine.unwrap_or_else(|| panic!("{list}"));
+    let title = mine["title"].as_str().unwrap();
+    assert!(
+        title.starts_with("say_loud, 20") && title.ends_with(" UTC, done"),
+        "{title}"
+    );
+    assert_eq!(list["result"]["ttlMs"], 0, "a run moves on: {list}");
+    // With no key there is only an endpoint that anyone may call: it lists
+    // nobody's runs.
+    let quoted = before(
+        false,
+        "tools/call",
+        json!({"name": "quote", "arguments": {"item": "cup"}}),
+    );
+    assert_eq!(
+        of(&before(false, "resources/list", json!({}))),
+        [] as [Value; 0]
+    );
+    let theirs = quoted["result"]["structuredContent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let theirs = format!("leash://runs/{theirs}");
+    assert!(!of(&before(true, "resources/list", json!({})))
+        .iter()
+        .any(|r| r["uri"] == theirs.as_str()));
+
+    // Read, it is what `run_look` would say.
+    let (code, v) = alone(false, "resources/read", json!({"uri": uri}));
+    assert_eq!(code, 200, "{v}");
+    let c = &v["result"]["contents"][0];
+    assert_eq!(
+        (&c["uri"], &c["mimeType"]),
+        (&json!(uri), &json!("application/json"))
+    );
+    let told: Value = serde_json::from_str(c["text"].as_str().unwrap()).unwrap();
+    assert_eq!(&told, run);
+    assert!(
+        v["result"]["ttlMs"].as_u64().unwrap() > 0,
+        "it has ended: {v}"
+    );
+    // Who holds the id of an open endpoint's run holds the run.
+    let v = before(false, "resources/read", json!({"uri": theirs}));
+    let told = v["result"]["contents"][0]["text"].as_str().unwrap();
+    assert!(told.contains("Is this price fine?"), "{told}");
+
+    // Any other address is of nothing, said as each version says it.
+    for bad in [
+        uri.replace("e", "f"),
+        "leash://runs/".into(),
+        "leash://runs/../secret".into(),
+        "file:///etc/passwd".into(),
+    ] {
+        let (_, v) = alone(false, "resources/read", json!({"uri": bad}));
+        assert_eq!(v["error"]["code"], -32602, "{bad}: {v}");
+        assert_eq!(v["error"]["data"]["uri"], bad.as_str());
+        let v = before(true, "resources/read", json!({"uri": bad}));
+        assert_eq!(v["error"]["code"], -32002, "{bad}: {v}");
+    }
+    // Nor is a run of an endpoint whose key is not held.
+    let v = before(false, "resources/read", json!({"uri": uri}));
+    assert_eq!(v["error"]["code"], -32002, "{v}");
+}
+
+#[test]
+fn a_long_list_of_runs_comes_in_pages() {
+    let src = r#"use roles { owner, visitor }
+workflow echo(word: Text) -> Text {
+  expose "/echo" as visitor { key: MCP_TEST_KEY  mcp: yes }
+  access { run: [visitor, owner]  decide: [owner] }
+  ensure word.exists
+  return word
+}"#;
+    let door = format!("{}/mcp", serve(src, "pages"));
+    let ask = |method: &str, params: Value| {
+        let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+        let (_, text) = call("POST", &door, &[KEY], Some(body));
+        serde_json::from_str::<Value>(&text).unwrap()["result"].clone()
+    };
+    for i in 0..53 {
+        ask(
+            "tools/call",
+            json!({"name": "echo", "arguments": {"word": i.to_string()}}),
+        );
+    }
+    // One begun at the endpoint itself is not among the assistants'.
+    let base = door.trim_end_matches("/mcp");
+    let (code, _) = call(
+        "POST",
+        &format!("{base}/echo"),
+        &[KEY],
+        Some(json!({"inputs": {"word": "x"}})),
+    );
+    assert!(code < 300, "{code}");
+    let first = ask("resources/list", json!({}));
+    let second = ask("resources/list", json!({"cursor": first["nextCursor"]}));
+    let uris = |v: &Value| -> Vec<String> {
+        let all = v["resources"].as_array().unwrap().iter();
+        all.map(|r| r["uri"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let (mut a, b) = (uris(&first), uris(&second));
+    assert_eq!((a.len(), b.len()), (50, 3), "{second}");
+    assert!(second.get("nextCursor").is_none(), "{second}");
+    a.extend(b);
+    a.sort();
+    a.dedup();
+    assert_eq!(a.len(), 53, "each once");
+}
+
 // ---- a program's tools, on servers that keep nothing ----
 
 type Heard = Arc<Mutex<Vec<(String, Value)>>>;
@@ -725,5 +922,211 @@ fn a_server_that_cannot_be_spoken_to_or_asks_a_person_is_a_failure_that_says_so(
     assert!(
         why.contains("a run has nobody to answer for it: Your name?"),
         "{why}"
+    );
+}
+
+// ---- what a server gives by its address ----
+
+/// Reads `docs://` and one address of a few files.
+fn library(_: &str, body: &Value) -> (u16, Value) {
+    let uri = body["params"]["uri"].as_str().unwrap_or("");
+    let text = |t: &str| json!({"uri": uri, "mimeType": "text/markdown", "text": t});
+    let json_of =
+        |v: Value| json!({"uri": uri, "mimeType": "application/json", "text": v.to_string()});
+    let contents = match (body["method"].as_str().unwrap(), uri) {
+        ("server/discover", _) => {
+            return (
+                200,
+                json!({"result": {"supportedVersions": ["2026-07-28"]}}),
+            )
+        }
+        ("resources/read", "docs://guide%20A") => vec![text("# Guide")],
+        ("resources/read", "docs://pages/2/a%3Fb/c.md") => vec![text("deep")],
+        ("resources/read", "docs://all") => vec![text("one"), text("two")],
+        ("resources/read", "docs://alone") => vec![text("one")],
+        ("resources/read", "docs://prices") => {
+            vec![json_of(json!([{"item": "cup", "cents": 700, "note": "x"}]))]
+        }
+        ("resources/read", "docs://logo") => {
+            vec![json!({"uri": uri, "mimeType": "image/png", "blob": "iVBORw0KGgo="})]
+        }
+        ("resources/read", "docs://empty") => vec![],
+        _ => {
+            return (
+                200,
+                json!({"error": {"code": -32602, "message": "Resource not found"}}),
+            )
+        }
+    };
+    (
+        200,
+        json!({"result": {"resultType": "complete", "contents": contents}}),
+    )
+}
+
+fn reads(url: &str, tools: &str, body: &str) -> Program {
+    accepted(&format!(
+        "type Row {{ item: Text, cents: Int }}\ntools lib {{\n  url: \"{url}\"\n{tools}\n}}\nuse roles {{ owner }}\nworkflow main(name: Text = \"guide A\") -> Text {{\n{body}\n}}"
+    ))
+}
+
+#[test]
+fn a_resource_is_read_by_its_address() {
+    let (url, heard) = stands_alone(library);
+    let p = reads(
+        &url,
+        r#"  tool guide(name: Text) -> Text resource "docs://{name}" "Read a page of the manual."
+  tool page(n: Int, path: Text) -> Text resource "docs://pages/{n}/{+path}" "Read a file of the site."
+  tool both() -> Text resource "docs://all" "Read it all."
+  tool each() -> List<Text> resource "docs://all" "Read it all, page by page."
+  tool one() -> List<Text> resource "docs://alone" "Read it all, page by page."
+  tool prices {
+    describe: "Read what things cost."
+    input {}
+    resource "docs://prices"
+    output: List<Row>
+  }
+  tool logo() -> Image resource "docs://logo" "See the logo.""#,
+        r#"  call guide(name: name) -> a: Text
+  call page(n: 2, path: "a?b/c.md") -> b: Text
+  call both() -> c: Text
+  call each() -> d: List<Text>
+  call one() -> e: List<Text>
+  call prices() -> f: List<Row>
+  call logo() -> g: Image
+  return "{a}|{b}|{c}|{d.len}{e.len}|{f}|{g}""#,
+    );
+    let out = Engine::live(&p)
+        .journal(&scratch("resources.jsonl"))
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap()
+        .outcome;
+    let said = said(out);
+    let mut parts = said.split('|');
+    let mut next = || parts.next().unwrap();
+    assert_eq!(
+        (next(), next(), next(), next()),
+        ("# Guide", "deep", "one\n\ntwo", "21")
+    );
+    // Held to what the program says it answers, like any tool's answer.
+    assert_eq!(next(), r#"[{"item":"cup","cents":700}]"#);
+    // A file is kept, and named by its path.
+    let logo = next();
+    assert!(
+        logo.contains("out/files/") && logo.ends_with(".png"),
+        "{logo}"
+    );
+    // The address is what the call is about, in the header as in the body.
+    let heard = heard.lock().unwrap();
+    let (heads, body) = heard
+        .iter()
+        .find(|(_, b)| b["method"] == "resources/read")
+        .unwrap();
+    assert_eq!(body["params"]["uri"], "docs://guide%20A");
+    assert!(
+        heads
+            .to_ascii_lowercase()
+            .contains("mcp-name: docs://guide%20a"),
+        "{heads}"
+    );
+    assert!(
+        body["params"]["_meta"]["leash"]["run"].is_string(),
+        "{body}"
+    );
+    // Nothing else was asked of it: not even which tools it has.
+    assert!(!heard.iter().any(|(_, b)| b["method"] == "tools/list"));
+}
+
+#[test]
+fn an_address_that_is_of_nothing_or_climbs_is_a_failure_that_says_so() {
+    let (url, heard) = stands_alone(library);
+    let p = reads(
+        &url,
+        r#"  tool guide(name: Text) -> Text resource "docs://{+name}" "Read a page of the manual.""#,
+        "  call guide(name: name) -> a: Text\n  return a",
+    );
+    let failed = |name: &str| {
+        let r = Engine::live(&p)
+            .journal(&scratch(&format!("no-{}.jsonl", name.len())))
+            .run(None, &json!({"name": name}), &json!({}), "owner")
+            .unwrap();
+        match r.outcome {
+            Outcome::Failed(why) => why,
+            other => panic!("{other:?}"),
+        }
+    };
+    let why = failed("nowhere");
+    assert!(why.contains("Resource not found (docs://nowhere)"), "{why}");
+    let why = failed("empty");
+    assert!(why.contains("nothing is at docs://empty"), "{why}");
+    // What climbs out of the address is not sent at all.
+    let sent = heard.lock().unwrap().len();
+    for name in ["a/../../secret", "..", "a/%2e%2E/b", "a\\..\\b"] {
+        let why = failed(name);
+        assert!(why.contains("climbs out of the path"), "{name}: {why}");
+    }
+    assert_eq!(heard.lock().unwrap().len(), sent);
+}
+
+#[test]
+fn a_resource_is_held_to_its_address_when_the_program_is_checked() {
+    let with = |tool: &str| {
+        format!("tools lib {{\n  url: \"https://x.example/mcp\"\n  {tool}\n}}\nuse roles {{ owner }}\nworkflow main() -> Text {{ return \"a\" }}")
+    };
+    for (tool, why) in [
+        (
+            r#"tool a(name: Text) -> Text resource "docs/{name}" "Read.""#,
+            "is no address of a resource",
+        ),
+        (
+            r#"tool a(name: Text) -> Text resource "{name}" "Read.""#,
+            "is no address of a resource",
+        ),
+        (
+            r#"tool a(name: Text) -> Text resource "docs://{nme}" "Read.""#,
+            "its address takes `{nme}`, which is not one of its inputs",
+        ),
+        (
+            r#"tool a(name: Text) -> Text resource "docs://{name" "Read.""#,
+            "unclosed `{` in its address",
+        ),
+        (
+            r#"tool a(name: Text, lang: Text) -> Text resource "docs://{name}" "Read.""#,
+            "takes `lang`, and its address does not",
+        ),
+        (
+            r#"tool a(all: Bool) -> Text resource "docs://{all}" "Read.""#,
+            "so it is a Text or an Int",
+        ),
+        (
+            r#"tool a(name: Text) -> Text once resource "docs://{name}" "Read.""#,
+            "leave out `once`",
+        ),
+        (
+            r#"tool a(name: Text) -> Text acts resource "docs://{name}" "Read.""#,
+            "leave out `acts`",
+        ),
+        (
+            r#"tool "b" as a(name: Text) -> Text resource "docs://{name}" "Read.""#,
+            "without `as`",
+        ),
+        (
+            r#"tool a(name: Text) -> Text resource "docs://{name}""#,
+            "has no `describe",
+        ),
+        (
+            r#"tool a() -> Text resource "docs://a" resource "docs://b" "Read.""#,
+            "has two `resource`",
+        ),
+        (
+            r#"tool a(id: Int) -> Text get "/a/{id}" "Read.""#,
+            "a request (`get \"/path\"`) is for a tool of an `api",
+        ),
+    ] {
+        refused(&with(tool), why);
+    }
+    refused(
+        "api lib {\n  url: \"https://x.example\"\n  tool a(id: Int) -> Text resource \"docs://{id}\" \"Read.\"\n}\nuse roles { owner }\nworkflow main() -> Text { return \"a\" }",
+        "a `resource` is an MCP server's",
     );
 }

@@ -277,11 +277,14 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   not get through (the address is down, or it is an older server with no
   `cancel`), it goes on to its end unheard. In a test, a remote agent is scripted like any other and
   nothing is called.
-- **The Model Context Protocol** is spoken in tools only, both ways: no
-  resources, prompts, subscriptions or long tasks (its `tasks` extension), and
-  the HTTP and SSE transport of 2024 is not. It was tried against the official
-  Python library, versions 1.30 and 2.4, both ways, and against the official
-  TypeScript clients, 1.32 and 2.6; and against no assistant in service.
+- **The Model Context Protocol** is spoken in tools and resources, both ways,
+  and in prompts towards an assistant: no subscriptions, completions or long
+  tasks (its `tasks` extension), and the HTTP and SSE transport of 2024 is not.
+  Its tools were tried against the official Python library, versions 1.30 and
+  2.4, both ways, and against the official TypeScript clients, 1.32 and 2.6;
+  its prompts and resources against those two clients, and against the
+  protocol's own example server, 2.5; and none of it against an assistant in
+  service.
 - **Agent2Agent** is spoken over JSON-RPC, not gRPC or plain HTTP, in versions
   1.0 and 0.3. It was tried both ways against the protocol's own Python
   library in both versions, and against no agent in service. No file goes over

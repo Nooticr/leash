@@ -3722,9 +3722,13 @@ pub struct Guard {
 #[derive(Debug, Clone, Default)]
 pub struct ApiTool {
     pub name: String,
-    /// `get`, `post`, `put`, `patch` or `delete`.
+    /// `get`, `post`, `put`, `patch` or `delete`; `sql` in a `db`; in the
+    /// set of an MCP server, `resource` for what is read there by its
+    /// address, or nothing for a tool, whose request is the server's.
     pub method: String,
-    /// The path after the api's `url`, with `{input}` where one goes in.
+    /// The path after the api's `url`, with `{input}` where one goes in. Of
+    /// a `resource`, its address: `docs://{name}`, or `docs://{+path}` for an
+    /// input that is a path and keeps its slashes.
     pub path: String,
     pub describe: String,
     pub inputs: Vec<(String, Type)>,
@@ -3763,6 +3767,32 @@ pub struct ApiTool {
     /// failures are classed when the engine's own reading is not right.
     pub fails: Vec<crate::failure::FailRule>,
     pub line: usize,
+}
+
+impl ApiTool {
+    /// Whether it reads a resource of its MCP server, by its address.
+    pub fn is_resource(&self) -> bool {
+        self.method == "resource"
+    }
+
+    /// The inputs its path takes, in order: each with whether it keeps its
+    /// slashes (`{+path}`). None when a `{` is not closed.
+    pub fn holes(&self) -> Option<Vec<(&str, bool)>> {
+        let mut all = vec![];
+        let mut rest = self.path.as_str();
+        while let Some(i) = rest.find('{') {
+            let j = i + rest[i..].find('}')?;
+            let name = &rest[i + 1..j];
+            all.push(
+                match name.strip_prefix('+').filter(|_| self.is_resource()) {
+                    Some(n) => (n, true),
+                    None => (name, false),
+                },
+            );
+            rest = &rest[j + 1..];
+        }
+        Some(all)
+    }
 }
 
 /// One scripted attempt of an agent in a test.

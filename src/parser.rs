@@ -3698,6 +3698,7 @@ impl<'s> Parser<'s> {
                 {
                     t.method = self.ident()?;
                     t.path = self.raw_string()?.replace(OPEN, "{").replace(CLOSE, "}");
+                } else if self.resource(&mut t, api)? {
                 } else if t.describe.is_empty() && matches!(self.peek(), Tok::Str(_)) {
                     t.describe = self.label()?;
                 } else {
@@ -3748,6 +3749,7 @@ impl<'s> Parser<'s> {
                     self.eat_sym(",");
                 }
                 self.expect_sym("}")?;
+            } else if self.resource(&mut t, api)? {
             } else if api
                 && matches!(self.peek(), Tok::Ident(_))
                 && matches!(self.peek_n(1), Tok::Str(_))
@@ -3761,7 +3763,7 @@ impl<'s> Parser<'s> {
                 ));
             } else {
                 return Err(format!(
-                    "line {}: a tool of an MCP server holds `describe: \"...\"`, `input {{ name: Type }}`, `output: Type`, `once`, `acts`, `reads`, `untrusted` and `require`; its request is the server's",
+                    "line {}: a tool of an MCP server holds `describe: \"...\"`, `input {{ name: Type }}`, `output: Type`, `once`, `acts`, `reads`, `untrusted`, `require`, and `resource \"docs://{{name}}\"` when it reads one; its request is the server's",
                     self.line()
                 ));
             }
@@ -3769,6 +3771,45 @@ impl<'s> Parser<'s> {
         }
         self.expect_sym("}")?;
         Ok(t)
+    }
+
+    /// `resource "docs://{name}"`: what an MCP server gives by its address,
+    /// and not through a tool of its own. An `api` has requests, and an MCP
+    /// server none: each is told which is which.
+    fn resource(&mut self, t: &mut ApiTool, api: bool) -> PResult<bool> {
+        if !matches!(self.peek_n(1), Tok::Str(_)) {
+            return Ok(false);
+        }
+        let word = match self.peek() {
+            Tok::Ident(w) => w.clone(),
+            _ => return Ok(false),
+        };
+        let line = self.line();
+        if word == "resource" {
+            if api {
+                return Err(format!(
+                    "line {line}: tool `{}`: a `resource` is an MCP server's, in a `tools` set; a tool of an `api` has a request, like `get \"/pages/{{id}}\"`",
+                    t.name
+                ));
+            }
+            if !t.method.is_empty() {
+                return Err(format!(
+                    "line {line}: tool `{}` has two `resource`: it reads one, at one address",
+                    t.name
+                ));
+            }
+            self.bump();
+            t.method = word;
+            t.path = self.raw_string()?.replace(OPEN, "{").replace(CLOSE, "}");
+            return Ok(true);
+        }
+        if !api && matches!(word.as_str(), "get" | "post" | "put" | "patch" | "delete") {
+            return Err(format!(
+                "line {line}: tool `{}`: a request (`{word} \"/path\"`) is for a tool of an `api {{ url: ... }}`; this set is an MCP server, which has its own tools, and gives what it holds by its address (`resource \"docs://{{name}}\"`)",
+                t.name
+            ));
+        }
+        Ok(false)
     }
 
     /// `"notion-fetch" as notion_fetch` or `create_branch as gitlab_create_branch`:

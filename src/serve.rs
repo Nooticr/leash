@@ -5481,6 +5481,28 @@ fn exposed_run(server: &Server, e: &Expose, id: &str) -> Option<String> {
         .flatten()
 }
 
+/// The runs of an endpoint, each with when it last moved, in no order.
+fn runs_of(server: &Server, e: &Expose) -> Vec<(u64, String)> {
+    let prefix = exposed_prefix(e);
+    std::fs::read_dir(&server.runs)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|f| {
+            let name = f.file_name().to_string_lossy().to_string();
+            let id = name.strip_suffix(".jsonl")?;
+            id.starts_with(&prefix)
+                .then(|| (moved_at(&f.path().to_string_lossy()), id.to_string()))
+        })
+        .collect()
+}
+
+/// Where a page of runs left off: when the last one moved, and its id.
+fn place(t: &str) -> Option<(u64, String)> {
+    let (at, id) = t.split_once(':')?;
+    Some((at.parse().ok()?, id.to_string()))
+}
+
 /// Why a start was refused: the status, the words, and how long to wait.
 type Refusal = (u16, String, Option<u64>);
 
@@ -6069,12 +6091,93 @@ fn tool_message(
         "server/discover" if call.now => Ok(mcp::discovered()),
         "tools/list" => Ok(mcp::listed(&server.program.file, tools)),
         "tools/call" => tool_called(server, req, tools, &call),
+        "prompts/list" => Ok(mcp::prompts(&server.program.file, tools)),
+        "prompts/get" => prompt_got(server, tools, &call),
+        "resources/list" => runs_listed(server, tools, &call.params),
+        "resources/templates/list" => Ok(mcp::templates()),
+        "resources/read" => run_read(server, tools, &call),
         other => Err(mcp::Fault::method(other, call.now)),
     };
     Some(match done {
         Ok(result) => (200, mcp::sent(&call, result)),
         Err(f) => (f.status, f.answer(&call.id)),
     })
+}
+
+/// A workflow as a prompt, filled with what the person gave.
+fn prompt_got(
+    server: &Server,
+    tools: &[(&Workflow, &Expose)],
+    call: &mcp::Call,
+) -> Result<Value, mcp::Fault> {
+    let name = call.params["name"].as_str().unwrap_or("");
+    let (wf, e) = tools
+        .iter()
+        .find(|(_, e)| e.name() == name)
+        .ok_or_else(|| {
+            mcp::Fault::params(format!(
+                "no prompt `{name}` here: `prompts/list` says which there are"
+            ))
+        })?;
+    mcp::prompt(&server.program.file, wf, e, &call.params["arguments"])
+}
+
+/// The runs begun with these tools, those that moved last first, for whoever
+/// holds the key. An `open` endpoint's are nobody's to list: who holds the id
+/// of one reads it.
+fn runs_listed(
+    server: &Server,
+    tools: &[(&Workflow, &Expose)],
+    p: &Value,
+) -> Result<Value, mcp::Fault> {
+    const PAGE: usize = 50;
+    let after = match p["cursor"].as_str() {
+        None => None,
+        Some(t) => Some(
+            place(t).ok_or_else(|| mcp::Fault::params("`cursor` is one an earlier list gave"))?,
+        ),
+    };
+    let mut found: Vec<((u64, String), &Expose)> = vec![];
+    for (_, e) in tools.iter().filter(|(_, e)| !e.open) {
+        found.extend(runs_of(server, e).into_iter().map(|r| (r, *e)));
+    }
+    found.sort_by(|a, b| b.0.cmp(&a.0));
+    let (mut all, mut next, mut last) = (vec![], None, String::new());
+    for ((at, id), e) in found {
+        if after.as_ref().is_some_and(|a| (at, id.clone()) >= *a) {
+            continue;
+        }
+        let path = format!("{}/{id}.jsonl", server.runs);
+        // One begun another way is not the assistants' to pick from.
+        if first_line(&path).is_none_or(|l| l["data"]["origin"]["mcp"].is_null()) {
+            continue;
+        }
+        if all.len() == PAGE {
+            next = Some(last);
+            break;
+        }
+        let view = endpoint::view(&path, &id, &e.role).unwrap_or(json!({"id": id}));
+        all.push(mcp::run_listed(e, &view, &crate::keep::stamp(at)));
+        last = format!("{at}:{id}");
+    }
+    Ok(mcp::runs_listed(all, next))
+}
+
+/// A run read by its address, by whoever could look at it with `run_look`.
+fn run_read(
+    server: &Server,
+    tools: &[(&Workflow, &Expose)],
+    call: &mcp::Call,
+) -> Result<Value, mcp::Fault> {
+    let uri = call.params["uri"].as_str().unwrap_or("");
+    let none = || mcp::not_there(uri, call.now);
+    let id = mcp::run_at(uri).ok_or_else(none)?;
+    let (path, e) = tools
+        .iter()
+        .find_map(|(_, e)| Some((exposed_run(server, e, id)?, *e)))
+        .ok_or_else(none)?;
+    let view = endpoint::view(&path, id, &e.role).map_err(|_| none())?;
+    Ok(mcp::run_read(uri, &view))
 }
 
 /// One tool called: a run begun, or one that is there looked at, answered or
@@ -6472,12 +6575,10 @@ fn tasks_listed(
             _ => return Err(Fault::params("`pageSize` is 1 to 100")),
         },
     };
-    let bad_token = || Fault::params("`pageToken` is one this agent gave");
     let after = match p["pageToken"].as_str().filter(|t| !t.is_empty()) {
         None => None,
         Some(t) => {
-            let (at, id) = t.split_once(':').ok_or_else(bad_token)?;
-            Some((at.parse::<u64>().map_err(|_| bad_token())?, id.to_string()))
+            Some(place(t).ok_or_else(|| Fault::params("`pageToken` is one this agent gave"))?)
         }
     };
     let since = match p["statusTimestampAfter"].as_str() {
@@ -6486,19 +6587,8 @@ fn tasks_listed(
             Fault::params("`statusTimestampAfter` is a moment, 2026-12-20T09:00:00Z")
         })?,
     };
-    let prefix = exposed_prefix(e);
-    let mut found: Vec<(u64, String)> = std::fs::read_dir(&server.runs)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|f| {
-            let name = f.file_name().to_string_lossy().to_string();
-            let id = name.strip_suffix(".jsonl")?;
-            id.starts_with(&prefix)
-                .then(|| (moved_at(&f.path().to_string_lossy()), id.to_string()))
-        })
-        .filter(|(at, _)| *at >= since)
-        .collect();
+    let mut found = runs_of(server, e);
+    found.retain(|(at, _)| *at >= since);
     found.sort_by(|a, b| b.cmp(a));
     let (mut tasks, mut total, mut next) = (vec![], 0usize, String::new());
     for (at, id) in found {

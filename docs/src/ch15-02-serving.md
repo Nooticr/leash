@@ -806,6 +806,13 @@ curl -s localhost:7702/mcp -H "Authorization: Bearer k1" -d '{
   shown the question, the amount, and the words to choose from, and the model
   is not in between. A client that cannot do this gives the question to the
   model, with `run_answer` to answer it and the instruction to ask first.
+- **Your user can start it themselves.** Each workflow is also a *prompt*: in a
+  client that shows them, `/quote` asks for the item and the count and has the
+  model call the tool with just that. In Claude Code it is `/quotes:quote`. A
+  count that is no number is refused before any model is asked.
+- **A run can be read again.** Each is a *resource*, at `leash://runs/` and its
+  `id`, so a client can list the runs of its key and put the result of one into a
+  conversation (`@quotes:leash://runs/…` in Claude Code). An endpoint that is `open` lists none: who has the `id` reads it.
 - **What goes wrong** is told to the model in words: an input of the wrong type, a
   run that failed, a limit that is reached.
 - **What holds.** The key, the limit and the wait, and what a caller may see, are

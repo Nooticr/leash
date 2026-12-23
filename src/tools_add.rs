@@ -5,7 +5,7 @@
 //! of the program's `main.leash`, every tool named, for a person to read,
 //! trim and lock.
 
-use crate::ast::{Endpoint, File};
+use crate::ast::{ApiTool, Endpoint, File};
 use serde_json::Value;
 use std::path::Path;
 use std::time::Duration;
@@ -151,12 +151,16 @@ fn quoted(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_default()
 }
 
+/// How many addresses are written out: a server may list every file it has.
+const MOST_READ: usize = 20;
+
 /// The block for a set, every tool named.
 pub fn block(
     set: &str,
     command: &str,
     args: &[String],
     tools: &[(String, String)],
+    reads: &[String],
     source: &str,
 ) -> String {
     let mut b = format!("\n// {source}: added by `leash tools add`. Keep the tools the program needs, then `leash tools lock`.\ntools {set} {{\n  command: {}\n", quoted(command));
@@ -188,17 +192,73 @@ pub fn block(
             }
         ));
     }
-    b.push_str("  ]\n  timeout: 60s\n}\n");
+    b.push_str("  ]\n");
+    // Read when the program says so, in its own words: written as comments.
+    if !reads.is_empty() {
+        b.push_str("  // It gives these by their address. To read one, uncomment its line and say what it is for:\n");
+        for r in reads.iter().take(MOST_READ) {
+            b.push_str(&format!("  // {r}\n"));
+        }
+        if reads.len() > MOST_READ {
+            b.push_str(&format!("  // and {} more\n", reads.len() - MOST_READ));
+        }
+    }
+    b.push_str("  timeout: 60s\n}\n");
     b
 }
 
-/// The tools a server started this way lists.
-pub fn listing(
-    dir: &Path,
-    set: &str,
-    command: &str,
-    args: &[String],
-) -> Result<Vec<(String, String)>, String> {
+/// A tool the program can write for what a server gives by its address: a
+/// line of it, or none when the address takes something no input can be.
+fn reader(given: &Value) -> Option<String> {
+    let uri = given["uri"].as_str().or(given["uriTemplate"].as_str())?;
+    let words = |k: &str| {
+        // What describes a tool is plain text: no `{...}` in it.
+        let said = given[k].as_str().unwrap_or("").replace(['{', '}'], "");
+        let said: Vec<&str> = said.split_whitespace().collect();
+        said.join(" ").chars().take(100).collect::<String>()
+    };
+    let tool = ApiTool {
+        method: "resource".into(),
+        path: uri.to_string(),
+        ..Default::default()
+    };
+    let mut takes = vec![];
+    if given["uri"].is_null() {
+        for (n, _) in tool.holes()? {
+            let name = !n.is_empty()
+                && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                && !n.starts_with(|c: char| c.is_ascii_digit());
+            if !name {
+                return None;
+            }
+            takes.push(format!("{n}: Text"));
+        }
+    } else if uri.contains('{') {
+        return None;
+    }
+    let name = match words("name") {
+        n if n.is_empty() => uri.to_string(),
+        n => n,
+    };
+    let does = match words("description") {
+        d if d.is_empty() => format!("Read {name}"),
+        d => d,
+    };
+    Some(format!(
+        "tool {}({}) -> Text resource {} {}",
+        program_name(&format!("read {name}")),
+        takes.join(", "),
+        quoted(uri),
+        quoted(&does)
+    ))
+}
+
+/// What a server started this way lists: its tools, each with what it says
+/// of it, and the tools a program can write to read what it gives by its
+/// address.
+type Listing = (Vec<(String, String)>, Vec<String>);
+
+pub fn listing(dir: &Path, set: &str, command: &str, args: &[String]) -> Result<Listing, String> {
     let file = File {
         root: Some(dir.to_path_buf()),
         tools: vec![Endpoint {
@@ -211,8 +271,13 @@ pub fn listing(
         ..Default::default()
     };
     let mut host = crate::live::LiveHost::new(&file);
-    let listed = host.listed(set)?;
-    Ok(listed
+    let given = host.given(set);
+    // One that only gives what it holds may not know what a tool is.
+    let listed = match host.listed(set) {
+        Err(_) if !given.is_empty() => vec![],
+        listed => listed?,
+    };
+    let tools = listed
         .iter()
         .filter_map(|t| {
             Some((
@@ -220,7 +285,8 @@ pub fn listing(
                 t["description"].as_str().unwrap_or("").to_string(),
             ))
         })
-        .collect())
+        .collect();
+    Ok((tools, given.iter().filter_map(reader).collect()))
 }
 
 /// Adds the package to the program in `dir`.
@@ -261,16 +327,18 @@ pub fn add(
             None => format!("`{command}` is not on this machine's PATH: it starts the package"),
         });
     }
-    let tools = listing(dir, &set, &command, &args)?;
-    if tools.is_empty() {
-        return Err(format!("{package} {version} lists no tool"));
+    let (tools, reads) = listing(dir, &set, &command, &args)?;
+    if tools.is_empty() && reads.is_empty() {
+        return Err(format!(
+            "{package} {version} lists no tool, and nothing to read"
+        ));
     }
     let source = match registry {
         Registry::Npm => format!("npm {package} {version}"),
         Registry::Pypi => format!("PyPI {package} {version}"),
         Registry::Crates => format!("crates.io {package} {version}"),
     };
-    let block = block(&set, &command, &args, &tools, &source);
+    let block = block(&set, &command, &args, &tools, &reads, &source);
     let mut out = text;
     if !out.ends_with('\n') {
         out.push('\n');
@@ -291,6 +359,7 @@ pub fn add(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn names_and_commands() {
@@ -322,6 +391,7 @@ mod tests {
                 ("notion-fetch".into(), "Fetch a page.".into()),
                 ("search".into(), String::new()),
             ],
+            &["tool read_a() -> Text resource \"n://a\" \"Read a\"".into()],
             "npm notion 1",
         );
         assert!(
@@ -330,5 +400,30 @@ mod tests {
         );
         assert!(b.contains("    search,\n"), "{b}");
         assert!(b.contains("args: [\"-y\", \"notion@1\"]"), "{b}");
+        assert!(b.contains("  // tool read_a() -> Text resource"), "{b}");
+    }
+
+    #[test]
+    fn what_a_server_gives_is_written_as_a_tool_that_reads_it() {
+        let line = |v: Value| reader(&v);
+        assert_eq!(
+            line(
+                json!({"uri": "docs://guide.md", "name": "guide.md", "description": "The\n guide"})
+            )
+            .as_deref(),
+            Some(r#"tool read_guide_md() -> Text resource "docs://guide.md" "The guide""#)
+        );
+        assert_eq!(
+            line(json!({"uriTemplate": "docs://{lang}/{+path}", "name": "Page", "description": "The page {path}"})).as_deref(),
+            Some(
+                r#"tool read_page(lang: Text, path: Text) -> Text resource "docs://{lang}/{+path}" "The page path""#
+            )
+        );
+        // An address no input of a tool can fill.
+        assert_eq!(
+            line(json!({"uriTemplate": "docs://x{?q,lang}", "name": "x"})),
+            None
+        );
+        assert_eq!(line(json!({"uri": "docs://{odd}", "name": "x"})), None);
     }
 }
