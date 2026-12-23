@@ -274,6 +274,14 @@ pub fn sweep_at(dir: &Path, rules: &Rules, dry: bool, now: SystemTime) -> Report
             _ => report.redacted.push(path),
         }
     }
+    // What was of a run that is gone is of nobody.
+    let mut folders: Vec<&Path> = report.deleted.iter().filter_map(|p| p.parent()).collect();
+    folders.dedup();
+    if !dry {
+        for f in folders {
+            crate::others::sweep(f, crate::inbox::now_ms());
+        }
+    }
     report
 }
 

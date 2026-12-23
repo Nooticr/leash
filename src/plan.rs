@@ -753,7 +753,8 @@ fn touched(events: &[Value]) -> Vec<(String, &'static str)> {
             "follow.started" | "watch.looked" | "follow.looked" | "lock.taken" => "running",
             "undo.ready" | "call.done" | "said" | "signal.emitted" | "wait.done"
             | "run.spawned" | "metric.posted" | "note.written" | "follow.done" | "watch.done"
-            | "lock.released" | "lock.timeout" | "uuid.made" | "now.read" => "done",
+            | "lock.released" | "lock.timeout" | "uuid.made" | "now.read" | "run.shown"
+            | "run.looked" | "run.stopped" | "run.spoken" => "done",
             k if k.starts_with("queue.") => "done",
             _ => continue,
         };

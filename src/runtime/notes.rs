@@ -21,7 +21,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let file = self.file;
         if seen.keys().any(|n| !n.contains('.')) {
             if let Some(wf) = file.workflow(&self.kept_wf) {
-                now.extend(self.read_notes(&wf.name, &wf.body.notes, "")?);
+                let holder = self.holder.clone();
+                now.extend(self.read_notes(&holder, &wf.body.notes, "")?);
             }
         }
         for set in &file.shared_notes {

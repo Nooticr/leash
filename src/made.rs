@@ -387,7 +387,14 @@ impl Walk<'_> {
                 Step::Watch(_) => self.err(0, "a workflow written by an agent does not `watch`".into()),
                 Step::Keep(k) => self.err(
                     k.line,
-                    "a workflow written by an agent keeps nothing beyond the run: no notes or queues".into(),
+                    match &k.op {
+                        crate::ast::KeepOp::Show { .. } => "a workflow written by an agent shows nothing of its own: the run it is played in does",
+                        crate::ast::KeepOp::Stand { .. }
+                        | crate::ast::KeepOp::Stop { .. }
+                        | crate::ast::KeepOp::Tell { .. } => "a workflow written by an agent neither looks at other runs, nor stops or speaks to them",
+                        _ => "a workflow written by an agent keeps nothing beyond the run: no notes or queues",
+                    }
+                    .into(),
                 ),
                 Step::Hold(h) => self.err(
                     h.line,

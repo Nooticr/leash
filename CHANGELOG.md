@@ -16,6 +16,17 @@ the same workflow in its place, with an empty journal. Signals that nobody took 
 with it, and none is taken twice. It is the way to write an account, a subscription, or a
 reminder at an hour each customer chose.
 
+**One run for each, and what others ask of it.** `one per user` keeps one run at a time for each
+account, with notes of its own: a signal that comes meanwhile is heard by it, or played after it, in
+order. `show State { ... }` is what others see of a run, and `let a = account.status(user)` reads it at
+once, however busy that run is. `tell account(user) "..."` speaks to its agents, `cancel
+account(user) "..." -> stopped` stops it, and both say whether somebody was there. Tests say how the other
+runs stand: `given account("ana") running shows State { ... }`, `expect cancelled account("ana")`.
+
+**Fixed: an item of a parallel loop could read what another had written.** With more items than
+workers, a worker's second item read the notes as its first had left them, so a result could depend
+on which worker was quicker. Every item now reads them as the loop found them.
+
 **What the program knows, the agent does not write.** `tools: [refund(customer:
 order.customer)]` gives that input itself: the agent is not told of it and cannot change it, while
 the policy, the person asked and the journal see the whole call.

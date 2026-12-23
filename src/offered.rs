@@ -331,6 +331,15 @@ fn steps_act(
             }
             Step::Run(r) => acts(file, map, &r.target, seen),
             Step::Emit(e) => Some(format!("it says the signal `{}`", e.signal)),
+            Step::Keep(k) => match &k.op {
+                crate::ast::KeepOp::Stop { workflow, .. } => {
+                    Some(format!("it stops a run of `{workflow}`"))
+                }
+                crate::ast::KeepOp::Tell { workflow, .. } => {
+                    Some(format!("it speaks to the agents of a run of `{workflow}`"))
+                }
+                _ => None,
+            },
             Step::Workflow(w) => steps_act(file, map, &w.body.steps, seen),
             _ => s
                 .blocks()

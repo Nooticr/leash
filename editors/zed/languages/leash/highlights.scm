@@ -115,6 +115,18 @@
   (call_expression function: (identifier) @_again)
   (#eq? @_again "again")
   (#eq? @keyword.return "begin"))
+; `one per user`, `shows State`, `show value`, `tell account(user) "..."`.
+(clause
+  .
+  (identifier) @keyword
+  .
+  (identifier) @_per
+  (#eq? @_per "per")
+  (#eq? @keyword "one"))
+(clause
+  .
+  (identifier) @keyword
+  (#any-of? @keyword "show" "shows" "tell"))
 (clause
   (identifier) @keyword
   (#any-of? @keyword

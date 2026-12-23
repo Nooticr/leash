@@ -95,7 +95,11 @@ pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 129] = [
+pub const EVENT_KINDS: [&str; 133] = [
+    "run.shown",
+    "run.looked",
+    "run.stopped",
+    "run.spoken",
     "once.claimed",
     "once.found",
     "task.reused",
@@ -305,6 +309,7 @@ pub fn check(f: &File) -> Vec<String> {
     c.exposes();
     c.webhooks();
     c.program_policy();
+    c.of_its_runs();
     for (line, m) in crate::keep::check(f) {
         c.err(line, m);
     }
@@ -2953,7 +2958,14 @@ impl<'a> Checker<'a> {
                 Step::Keep(k) => {
                     if let crate::ast::KeepOp::Take { bind, .. }
                     | crate::ast::KeepOp::Look { bind, .. }
-                    | crate::ast::KeepOp::Count { bind, .. } = &k.op
+                    | crate::ast::KeepOp::Count { bind, .. }
+                    | crate::ast::KeepOp::Stand { bind, .. }
+                    | crate::ast::KeepOp::Stop {
+                        bind: Some(bind), ..
+                    }
+                    | crate::ast::KeepOp::Tell {
+                        bind: Some(bind), ..
+                    } = &k.op
                     {
                         out.insert(bind.clone());
                     }
@@ -3813,6 +3825,20 @@ impl<'a> Checker<'a> {
                             ),
                         )
                     }
+                    TestStep::GivenRun(g) => {
+                        let name = &g.workflow;
+                        match self.f.workflow(name) {
+                            None => {
+                                let hint = near(name, self.f.workflows.iter().map(|w| w.name.as_str()));
+                                self.err(g.line, format!("test \"{}\": `given {name}(...) {}`: `{name}` is no workflow{hint}", t.name, g.state));
+                            }
+                            Some(w) if w.body.shows.is_none() && g.shows.is_some() => self.err(
+                                g.line,
+                                format!("test \"{}\": `{name}` shows nothing: it has no `shows` in its settings", t.name),
+                            ),
+                            _ => {}
+                        }
+                    }
                     TestStep::GivenQueue(q, _, line) if self.f.queue(q).is_none() => self.err(
                         *line,
                         format!(
@@ -3949,6 +3975,13 @@ impl<'a> Checker<'a> {
                                 self.err(*line, format!("test \"{}\": `expect told {task}`: no task of that name", t.name))
                             }
                             Expectation::Told(..) => {}
+                            Expectation::Reached { workflow, which, .. } => {
+                                if self.f.workflow(workflow).is_none() {
+                                    let hint = near(workflow, self.f.workflows.iter().map(|w| w.name.as_str()));
+                                    self.err(*line, format!("test \"{}\": `{workflow}` is no workflow{hint}", t.name));
+                                }
+                                self.names(which, &vec![HashSet::new()], &mut vec![], *line);
+                            }
                             Expectation::Rule(name, _) => {
                                 if let Err(m) = crate::autonomy::rule(self.f, name) {
                                     self.err(*line, format!("test \"{}\": `expect rule {name}`: {m}", t.name));
@@ -4122,6 +4155,12 @@ impl<'a> Checker<'a> {
                     TestStep::GivenKept(_, k, e) => values.extend([(k, t.line), (e, t.line)]),
                     TestStep::GivenHeld(on, _, line) => {
                         values.extend(on.args.iter().map(|a| (a, *line)))
+                    }
+                    TestStep::GivenRun(g) => {
+                        values.push((&g.which, g.line));
+                        for e in g.shows.iter().chain(&g.returns).chain(&g.why) {
+                            values.push((e, g.line));
+                        }
                     }
                     TestStep::GivenQueue(_, e, line)
                     | TestStep::Signal(_, e, line)
@@ -5402,6 +5441,43 @@ impl<'a> Checker<'a> {
                             }
                         }
                         KeepOp::Count { bind, .. } => self.bind(scopes, bind, k.line),
+                        KeepOp::Show { value } => self.names(value, scopes, &mut vec![], k.line),
+                        KeepOp::Stand {
+                            workflow,
+                            which,
+                            bind,
+                        } => {
+                            self.names(which, scopes, &mut vec![], k.line);
+                            self.reaches(k, workflow, inh);
+                            self.bind(scopes, bind, k.line);
+                        }
+                        KeepOp::Stop {
+                            workflow,
+                            which,
+                            bind,
+                            ..
+                        }
+                        | KeepOp::Tell {
+                            workflow,
+                            which,
+                            bind,
+                            ..
+                        } => {
+                            self.names(which, scopes, &mut vec![], k.line);
+                            match &k.op {
+                                KeepOp::Tell { text, .. } => {
+                                    self.names(text, scopes, &mut vec![], k.line)
+                                }
+                                KeepOp::Stop {
+                                    reason: Some(r), ..
+                                } => self.names(r, scopes, &mut vec![], k.line),
+                                _ => {}
+                            }
+                            self.reaches(k, workflow, inh);
+                            if let Some(b) = bind {
+                                self.bind(scopes, b, k.line);
+                            }
+                        }
                         KeepOp::Take { bind, .. } => self.bind(scopes, bind, k.line),
                         KeepOp::Look { key, bind, .. } => {
                             self.names(key, scopes, &mut vec![], k.line);
@@ -7172,6 +7248,144 @@ impl<'a> Checker<'a> {
                             locals.pop();
                         }
                     }
+                }
+            }
+        }
+    }
+
+    /// A step that asks how the run of a workflow stands, stops it or says
+    /// something to it: there is such a workflow, whose runs are begun, and
+    /// whoever may start this one may do that to it.
+    fn reaches(&mut self, k: &Keep, workflow: &str, inh: &Inherited<'a>) {
+        use crate::ast::KeepOp;
+        let what = k.label();
+        let Some(w) = self.f.workflow(workflow) else {
+            let hint = near(workflow, self.f.workflows.iter().map(|w| w.name.as_str()));
+            let queue = match &k.op {
+                KeepOp::Stand { .. } => ", nor a queue",
+                _ => "",
+            };
+            return self.err(
+                k.line,
+                format!("`{what}`: `{workflow}` is no workflow{queue}{hint}"),
+            );
+        };
+        if let Some(why) = w.not_startable() {
+            return self.err(
+                k.line,
+                format!("`{what}`: no run of `{workflow}` is begun on its own: {why}"),
+            );
+        }
+        let Some(acc) = &w.body.access else { return };
+        let (who, verb): (Vec<&String>, &str) = match &k.op {
+            KeepOp::Stand { .. } if acc.watch.is_empty() => return,
+            KeepOp::Stand { .. } => (
+                acc.watch
+                    .iter()
+                    .chain(&acc.run)
+                    .chain(&acc.decide)
+                    .collect(),
+                "see how it stands",
+            ),
+            KeepOp::Tell { .. } if acc.decide.is_empty() => {
+                (acc.run.iter().collect(), "speak to its agents")
+            }
+            KeepOp::Tell { .. } => (acc.decide.iter().collect(), "speak to its agents"),
+            _ => (acc.run.iter().chain(&acc.decide).collect(), "stop it"),
+        };
+        if who.is_empty() {
+            return;
+        }
+        let mine = inh.access.map(|a| a.run.as_slice()).unwrap_or(&[]);
+        let outside = mine.iter().find(|r| !who.contains(r));
+        if mine.is_empty() || outside.is_some() {
+            let mut names: Vec<&str> = vec![];
+            for r in &who {
+                if !names.contains(&r.as_str()) {
+                    names.push(r);
+                }
+            }
+            let who = names;
+            self.err(
+                k.line,
+                format!(
+                    "`{what}`: only {} may {verb}, but this workflow can be started by {}",
+                    who.join(", "),
+                    outside.map(String::as_str).unwrap_or("anyone")
+                ),
+            );
+        }
+    }
+
+    /// `one per user` and `shows State`: what a workflow says of its runs.
+    fn of_its_runs(&mut self) {
+        fn shown(steps: &[Step], out: &mut Vec<usize>) {
+            for s in steps {
+                match s {
+                    Step::Keep(k) if matches!(k.op, crate::ast::KeepOp::Show { .. }) => {
+                        out.push(k.line)
+                    }
+                    Step::Workflow(w) => shown(&w.body.steps, out),
+                    _ => {}
+                }
+                s.blocks().into_iter().for_each(|b| shown(b, out));
+            }
+        }
+        fn nested<'a>(steps: &'a [Step], out: &mut Vec<&'a Workflow>) {
+            for s in steps {
+                if let Step::Workflow(w) = s {
+                    out.push(w);
+                    nested(&w.body.steps, out);
+                }
+                s.blocks().into_iter().for_each(|b| nested(b, out));
+            }
+        }
+        for w in &self.f.workflows {
+            let mut said = vec![];
+            shown(&w.body.steps, &mut said);
+            match (&w.body.shows, said.first()) {
+                (Some((_, line)), None) => self.err(
+                    *line,
+                    format!("`{}` says what its runs show, and never shows it: `show ...` where it changes", w.name),
+                ),
+                (None, Some(line)) => self.err(
+                    *line,
+                    format!("`show`: say of what type, in the settings of `{}`: `shows State`, or `shows Text`", w.name),
+                ),
+                (Some((ty, line)), Some(_)) => self.ty(ty, *line),
+                _ => {}
+            }
+            if let Some(one) = &w.body.one_per {
+                if let Some(why) = w.not_startable() {
+                    self.err(one.line, format!("`one per {}`: {why}", one.src));
+                }
+                let known: HashSet<String> = w.params.iter().map(|p| p.name.clone()).collect();
+                let mut read = vec![];
+                crate::expr::reads(&one.on, &mut vec![], &mut read);
+                if !read.iter().any(|n| known.contains(n)) {
+                    self.err(one.line, format!(
+                        "`one per {}`: it reads no input of `{}`, and is the same for all its runs: `concurrent 1` lets one be played at a time",
+                        one.src, w.name));
+                }
+                self.names(&one.on, &vec![known], &mut vec![], one.line);
+                if let Some(l) = w.body.listens.iter().find(|l| l.gather.is_some()) {
+                    self.err(one.line, format!(
+                        "`one per {}`: `on signal {} gather ...` gives a run many signals at once, and those may be of several: without `gather`, each goes to the run of what it is of",
+                        one.src, l.signal));
+                }
+            }
+            let mut inner = vec![];
+            nested(&w.body.steps, &mut inner);
+            for n in inner {
+                if let Some(one) = &n.body.one_per {
+                    self.err(one.line, format!(
+                        "`one per {}`: `{}` is played inside a run of `{}`, and has no run of its own: write it where runs are begun",
+                        one.src, n.name, w.name));
+                }
+                if let Some((_, line)) = &n.body.shows {
+                    self.err(*line, format!(
+                        "`{}` is played inside a run of `{}`, which is what shows: `shows` goes in the settings of `{}`",
+                        n.name, w.name, w.name));
                 }
             }
         }

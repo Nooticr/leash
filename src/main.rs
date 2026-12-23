@@ -2643,7 +2643,15 @@ fn emit_into(
             println!("{w}: kept to be gathered; `leash tick` or `leash serve` begins the run when its window ends");
         }
     }
-    if got.begun.is_empty() && got.waiting.is_empty() && got.gathered.is_empty() && !got.duplicate {
+    for (w, run) in &got.lives {
+        println!("{w}: run {run} lives for it, and hears it: none is begun");
+    }
+    if got.begun.is_empty()
+        && got.waiting.is_empty()
+        && got.gathered.is_empty()
+        && got.lives.is_empty()
+        && !got.duplicate
+    {
         println!("signal {signal}: nobody listens and no run waits for it now; it is kept for 7 days for a run that begins to wait for it");
     }
     for req in &got.begun {
@@ -4537,6 +4545,20 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
     } else {
         program.workflow(named.as_deref())?
     };
+    // `--file a.csv`, as many programs take what they are given: said, or
+    // the run ends on a missing input that is there to see on the line.
+    let dashed = wf.params.iter().find(|p| {
+        begun.is_none()
+            && flags.contains_key(&p.name)
+            && inputs[p.name.as_str()].is_null()
+            && !given.iter().any(|(k, _)| *k == p.name)
+    });
+    if let Some(p) = dashed.filter(|p| p.default.is_none()) {
+        return Err(format!(
+            "input `{0}` is missing: an input is written without dashes, `{0}={1}`",
+            p.name, flags[&p.name]
+        ));
+    }
     // Each input is read as what the workflow says it is: `name=42` is the
     // text "42" where a Text is expected, and the number where an Int is.
     for (k, v) in given {
@@ -4625,6 +4647,13 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
         // A tenant's run is always kept, in the tenant's folder.
         None if tenant_dir.is_some() => {
             let dir = tenant_dir.clone().unwrap();
+            leash::private::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            Some(fresh_journal(&dir, &wf.name)?)
+        }
+        // One that knows of other runs is kept beside them, where `leash
+        // emit` and `leash runs` have theirs.
+        None if leash::others::knows(&program.file, wf) => {
+            let dir = std::path::PathBuf::from(flags.get("runs").map_or("runs", String::as_str));
             leash::private::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
             Some(fresh_journal(&dir, &wf.name)?)
         }
@@ -4718,6 +4747,8 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
         let board = leash::board::FileBoard(beside.join("board.json"));
         let (signal_dir, signal_program_path, signal_env) =
             (beside.clone(), program_path.clone(), env_file.clone());
+        let (stop_dir, stop_path, stop_env) =
+            (beside.clone(), program_path.clone(), env_file.clone());
         let seen = view.clone();
         let mut engine = Engine::live(&program)
             .print_events(!quiet && !tree)
@@ -4732,6 +4763,11 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
             })
             .board(board)
             .meet(meet.clone())
+            .on_stopped(move |run| {
+                // One that waits is played now, only to be wound up.
+                let journal = stop_dir.join(format!("{run}.jsonl"));
+                let _ = wake(&journal, &stop_path, stop_env.as_ref());
+            })
             .on_signal(move |sig| {
                 // What this run emits wakes the runs that wait for it, each in
                 // a process of its own, and begins what was gathered once its
@@ -4833,6 +4869,14 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
         );
         if let Some(s) = screen {
             s.finish();
+        }
+        // One that did not begin leaves nothing behind.
+        if let (None, Some(j)) = (flags.get("journal"), &journal) {
+            if std::fs::metadata(j).is_ok_and(|m| m.len() == 0)
+                && !matches!(&run, Ok(r) if !matches!(r.outcome, Outcome::Failed(_)))
+            {
+                let _ = std::fs::remove_file(j);
+            }
         }
         let run = run?;
         // A signal that arrived while it walked to where it waits is taken
@@ -6019,6 +6063,9 @@ fn print_waits(s: &Value) {
             .map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string())
             .unwrap_or_default()
     };
+    if !s["shown"].is_null() {
+        println!("shows: {}", leash::expr::short(&s["shown"], 400));
+    }
     if let Some(next) = s["goes_on"].as_str() {
         println!("goes on as: run {next}");
     }

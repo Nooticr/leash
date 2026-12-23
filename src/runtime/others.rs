@@ -1,0 +1,382 @@
+//! What a run knows of other runs, and says to them (`others.rs`): `show`,
+//! `account.status(user)`, `cancel account(user)`, `tell account(user)
+//! "..."`; and the run of a workflow that is `one per` something, which is
+//! begun once while it lives.
+
+use super::*;
+use crate::ast::{Keep, KeepOp, Workflow};
+use crate::others::{self, Place, Reach};
+
+/// The run of a subject: the one that lives, or the place taken for a new one.
+pub(super) enum Of {
+    Lives(String),
+    Free(Option<Place>),
+    /// Free, where runs are kept in memory only: the id it goes by.
+    New(String),
+}
+
+/// A run a test says there is: of which workflow, by which id or subject,
+/// and how it stands.
+#[derive(Debug, Clone)]
+pub struct Given {
+    pub workflow: String,
+    pub which: Value,
+    pub stands: Value,
+    /// When it comes to that, in ms since the epoch: it runs until then.
+    pub from: u64,
+    /// Whether a `spawn` has been given it already.
+    pub begun: bool,
+}
+
+impl Given {
+    /// How it stands at this moment.
+    fn at(&self, now: u64) -> Value {
+        if now >= self.from {
+            return self.stands.clone();
+        }
+        let mut s = others::none();
+        (s["state"], s["alive"]) = (json!("running"), json!(true));
+        for k in ["run", "shown", "began"] {
+            s[k] = self.stands[k].clone();
+        }
+        s
+    }
+}
+
+/// What a test says of runs, and those a run kept in memory has begun.
+#[derive(Debug, Default)]
+pub struct Beside {
+    pub runs: Vec<Given>,
+    /// What the `wait`s of the test would have taken, in ms: nothing sleeps
+    /// in a test, and other runs go on meanwhile.
+    pub slept: u64,
+}
+
+pub type Runs = Arc<Mutex<Beside>>;
+
+impl<'a, 'h> Runtime<'a, 'h> {
+    /// The runs of other workflows a test speaks of.
+    pub fn given_runs(&mut self, runs: Runs) {
+        self.others = runs;
+    }
+
+    /// How this run reaches another: to stop it, or to say something to its
+    /// agents.
+    pub fn reacher(&mut self, f: others::Reacher<'a>) {
+        self.reacher = Some(f);
+    }
+
+    /// The folder this run's journal is in, and those of the others.
+    fn folder(&self) -> Option<std::path::PathBuf> {
+        self.journal.with(|j| j.folder())
+    }
+
+    fn given(&self, workflow: &str, which: &Value) -> Option<Value> {
+        let all = self.others.lock().unwrap_or_else(|e| e.into_inner());
+        let one =
+            all.runs.iter().rev().find(|g| {
+                g.workflow == workflow && (g.which == *which || g.stands["run"] == *which)
+            });
+        one.map(|g| g.at(self.clock() + all.slept))
+    }
+
+    /// A run kept in memory only begins another: which one that is for a
+    /// test, the next it speaks of, or one of its own.
+    fn in_memory(&self, wf: &Workflow, of: Option<Value>, id: &str) -> String {
+        let mut all = self.others.lock().unwrap_or_else(|e| e.into_inner());
+        if of.is_none() {
+            let next = all
+                .runs
+                .iter_mut()
+                .find(|g| g.workflow == wf.name && !g.begun)
+                .and_then(|g| {
+                    g.begun = true;
+                    g.stands["run"].as_str().map(String::from)
+                });
+            if let Some(run) = next {
+                return run;
+            }
+        }
+        let mut stands = others::none();
+        (stands["state"], stands["alive"], stands["run"]) =
+            (json!("running"), json!(true), json!(id));
+        all.runs.push(Given {
+            workflow: wf.name.clone(),
+            which: of.unwrap_or_else(|| json!(id)),
+            stands,
+            from: 0,
+            begun: true,
+        });
+        id.to_string()
+    }
+
+    /// Whether a run of `wf` with these inputs may begin as `id`, or one
+    /// lives already for what it is `one per` of.
+    pub(super) fn one_of(&self, wf: &Workflow, inputs: &Value, id: &str) -> Result<Of, String> {
+        let Some(of) = others::subject(self.file, wf, inputs)? else {
+            return Ok(match self.folder() {
+                Some(_) => Of::Free(None),
+                None => Of::New(self.in_memory(wf, None, id)),
+            });
+        };
+        if let Some(s) = self.given(&wf.name, &of) {
+            if let (true, Some(run)) = (s["alive"] == true, s["run"].as_str()) {
+                return Ok(Of::Lives(run.to_string()));
+            }
+        }
+        let Some(dir) = self.folder() else {
+            return Ok(Of::New(self.in_memory(wf, Some(of), id)));
+        };
+        let place = others::place_of(wf, &of, &dir);
+        match place.claim(id, self.clock())? {
+            Some(run) => Ok(Of::Lives(run)),
+            None => Ok(Of::Free(Some(place))),
+        }
+    }
+
+    /// The id of the run a step speaks of: what it is given, or the run that
+    /// is of it.
+    fn run_meant(&self, workflow: &str, which: &Value) -> R<Option<String>> {
+        let said = |m: String| Stop::Failed(m);
+        let wf = self
+            .file
+            .workflow(workflow)
+            .expect("checked at compile time");
+        if let Some(s) = self.given(workflow, which) {
+            return Ok(s["run"].as_str().map(String::from));
+        }
+        if wf.body.one_per.is_none() {
+            let id = which
+                .as_str()
+                .ok_or_else(|| said(format!("the id of a run is a text, and this is {which}")))?;
+            return Ok(Some(id.to_string()));
+        }
+        Ok(self
+            .folder()
+            .and_then(|dir| others::place_of(wf, which, &dir).run()))
+    }
+
+    fn stands(&self, workflow: &str, which: &Value) -> R<Value> {
+        if let Some(s) = self.given(workflow, which) {
+            return Ok(s);
+        }
+        let (Some(id), Some(dir)) = (self.run_meant(workflow, which)?, self.folder()) else {
+            return Ok(others::none());
+        };
+        others::stand(&dir, &id, workflow).map_err(Stop::Failed)
+    }
+
+    /// Plays a step that speaks of runs; `true`: read back from the journal.
+    pub(super) fn of_runs(&mut self, k: &'a Keep, a: &str, p: &str) -> R<()> {
+        let event = k.event();
+        let heard = |ev: &Value| ev["data"]["heard"].clone();
+        if let Some(ev) = self.journal.recorded(a, event, 0) {
+            match &k.op {
+                KeepOp::Stand { bind, .. } => self.bind(bind, ev["data"]["status"].clone()),
+                KeepOp::Stop { bind: Some(b), .. } | KeepOp::Tell { bind: Some(b), .. } => {
+                    self.bind(b, heard(&ev))
+                }
+                _ => {}
+            }
+            return Ok(());
+        }
+        self.stop_here()?;
+        let label = k.label();
+        let fail = |m: String| Stop::Failed(format!("`{label}`: {m}"));
+        match &k.op {
+            KeepOp::Show { value } => {
+                let v = self.ev(value)?;
+                let ty = self
+                    .file
+                    .workflow(&self.kept_wf)
+                    .and_then(|w| w.body.shows.as_ref())
+                    .map(|(t, _)| t);
+                if let Some(ty) = ty {
+                    conform(&v, ty, self.file).map_err(fail)?;
+                }
+                self.emit(a, p, event, 0, json!({"value": v, "def": k.def}));
+            }
+            KeepOp::Stand {
+                workflow,
+                which,
+                bind,
+            } => {
+                let which = self.ev(which)?;
+                let status = self.stands(workflow, &which).map_err(|s| match s {
+                    Stop::Failed(m) => fail(m),
+                    s => s,
+                })?;
+                self.emit(
+                    a,
+                    p,
+                    event,
+                    0,
+                    json!({"workflow": workflow, "which": which, "status": status, "def": k.def}),
+                );
+                self.bind(bind, status);
+            }
+            KeepOp::Stop {
+                workflow, which, ..
+            }
+            | KeepOp::Tell {
+                workflow, which, ..
+            } => {
+                let which = self.ev(which)?;
+                let (tell, reason, bind) = match &k.op {
+                    KeepOp::Tell { text, bind, .. } => {
+                        let t = self.ev(text)?.as_str().unwrap_or("").to_string();
+                        (Some(t), String::new(), bind)
+                    }
+                    KeepOp::Stop { reason, bind, .. } => {
+                        let why = match reason {
+                            Some(e) => self.ev(e)?.as_str().unwrap_or("").to_string(),
+                            None => String::new(),
+                        };
+                        (None, why, bind)
+                    }
+                    _ => unreachable!(),
+                };
+                let status = self.stands(workflow, &which)?;
+                let run = status["run"].as_str().unwrap_or("").to_string();
+                let mut heard = false;
+                if status["alive"] == true {
+                    if run == self.own_id() {
+                        return Err(fail("a run does not speak to itself".into()));
+                    }
+                    let ask = Reach {
+                        workflow: workflow.clone(),
+                        run: run.clone(),
+                        tell: tell.clone(),
+                        reason: reason.clone(),
+                        role: self.role.clone(),
+                        from: self.own_id(),
+                    };
+                    heard = match &self.reacher {
+                        Some(f) => f(&ask).map_err(fail)?,
+                        None => return Err(fail("nothing here can reach another run".into())),
+                    };
+                }
+                let mut data = json!({"workflow": workflow, "which": which, "run": run, "heard": heard,
+                    "def": k.def});
+                match &tell {
+                    Some(t) => data["text"] = json!(t),
+                    None => data["reason"] = json!(reason),
+                }
+                self.emit(a, p, event, 0, data);
+                match bind {
+                    Some(b) => self.bind(b, json!(heard)),
+                    // A word nobody was there to hear is not said in silence.
+                    None if tell.is_some() && !heard => {
+                        return Err(fail(format!(
+                            "{}: `-> heard` takes whether it was, and the run goes on",
+                            match status["alive"] == true {
+                                true => "no agent is at work in that run",
+                                false => "that run is not going on",
+                            }
+                        )))
+                    }
+                    None => {}
+                }
+            }
+            _ => unreachable!("a step of the board"),
+        }
+        Ok(())
+    }
+
+    /// The id others know this run by: the name of its journal.
+    pub(super) fn own_id(&self) -> String {
+        self.journal
+            .with(|j| j.named())
+            .unwrap_or_else(|| self.run_id.clone())
+    }
+
+    /// The run is about to end, and is of something: a signal that came for
+    /// that while it lived began no other run, and one it did not take begins
+    /// one now, in its place. Whoever brings a signal waits until the end is
+    /// on record: it finds this run at work, and the signal is seen here; or
+    /// it finds the next, which hears it.
+    pub(super) fn follow_on(&mut self, wf: &Workflow) -> Option<others::Turn> {
+        if self.next_run.is_some() || !wf.body.listens.iter().any(|l| l.gather.is_none()) {
+            return None;
+        }
+        let first = self.journal.with(|j| j.events.first().cloned())?;
+        let dir = self.folder()?;
+        let place = others::place(self.file, wf, &first["data"]["inputs"], &dir).ok()??;
+        let turn = match place.turn() {
+            Ok(t) => t,
+            Err(m) => {
+                eprintln!("leash: run {}: {m}", self.own_id());
+                return None;
+            }
+        };
+        if place.run().is_some_and(|r| r != self.own_id()) {
+            return Some(turn);
+        }
+        if let Err(m) = self.begin_left(wf, &place, &first["data"]["inputs"]) {
+            eprintln!(
+                "leash: run {}: a signal that came for the next one began no run: {m}",
+                self.own_id()
+            );
+        }
+        Some(turn)
+    }
+
+    fn begin_left(&mut self, wf: &Workflow, place: &Place, inputs: &Value) -> Result<(), String> {
+        let (Some(inbox), Some(of)) = (self.inbox.clone(), others::subject(self.file, wf, inputs)?)
+        else {
+            return Ok(());
+        };
+        let now = self.clock();
+        let (began, had, at) = self.journal.with(|j| {
+            (
+                crate::inbox::began(&j.events),
+                crate::inbox::taken(&j.events),
+                crate::inbox::taken_at(&j.events),
+            )
+        });
+        let mut left = vec![];
+        for l in wf.body.listens.iter().filter(|l| l.gather.is_none()) {
+            for s in inbox.list(&l.signal, began, now, &had)? {
+                let with = json!({wf.params[0].name.clone(): s.value});
+                if others::subject(self.file, wf, &with).ok().flatten() != Some(of.clone()) {
+                    continue;
+                }
+                if let Some((bound, cond, src)) = &l.skip {
+                    if crate::events::skips(self.file, bound, cond, src, &s.value)? {
+                        continue;
+                    }
+                }
+                left.push((s.at, s.id.clone(), s.by.clone(), with, l));
+            }
+        }
+        left.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+        let Some((since, id, by, with, l)) = left.into_iter().next() else {
+            return Ok(());
+        };
+        let taken: serde_json::Map<String, Value> = at
+            .into_iter()
+            .filter(|(id, at)| *at >= since && had.contains(id))
+            .map(|(id, at)| (id, json!(at)))
+            .collect();
+        let next = Spawn {
+            id: crate::run_of_signal(&l.signal, &id, &wf.name),
+            workflow: wf.name.clone(),
+            inputs: with,
+            context: json!({}),
+            role: l.role.clone(),
+            origin: json!({"signal": l.signal, "from": "outside", "by": by, "after": self.own_id(),
+                "since": since, "taken": taken,
+                "signals": [{"id": id, "at": since, "by": by}]}),
+        };
+        let begin = self.spawner.clone().ok_or("nothing here can begin it")?;
+        place.hand_over(&self.own_id(), &next.id, now)?;
+        begin(&next)?;
+        self.followed_by = Some(next.id);
+        Ok(())
+    }
+
+    /// The last thing the run showed, for the one that goes on in its place.
+    pub(super) fn shown(&self) -> Option<Value> {
+        self.journal.with(|j| crate::others::shown(&j.events))
+    }
+}

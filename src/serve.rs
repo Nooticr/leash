@@ -3834,6 +3834,12 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
         (_, ["notes", ..] | ["carried", ..]) => {
             let board =
                 crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
+            // `/notes/account("ana")`, as a URL writes it.
+            let whole: Vec<String> = segments
+                .iter()
+                .map(|s| decoded(&s.replace('+', "%2B")))
+                .collect();
+            let segments: Vec<&str> = whole.iter().map(String::as_str).collect();
             let (status, body) = crate::keep_admin::route(
                 &server.program.file,
                 &board,
@@ -4482,12 +4488,14 @@ fn post_signal(
                 }
                 begun.push(json!({"workflow": r.workflow, "id": r.id}));
             }
-            (
-                if received.duplicate { 200 } else { 201 },
-                json!({"signal": signal, "id": received.signal.id, "at": crate::keep::stamp(received.signal.at),
+            let mut said = json!({"signal": signal, "id": received.signal.id, "at": crate::keep::stamp(received.signal.at),
                         "duplicate": received.duplicate, "begun": begun, "woke": woke,
-                        "skipped": received.skipped, "gathered": received.gathered, "urgent": received.urgent}),
-            )
+                        "skipped": received.skipped, "gathered": received.gathered, "urgent": received.urgent});
+            if !received.lives.is_empty() {
+                let of = |(w, run): &(String, String)| json!({"workflow": w, "id": run});
+                said["lives"] = received.lives.iter().map(of).collect();
+            }
+            (if received.duplicate { 200 } else { 201 }, said)
         }
     }
 }
@@ -5163,6 +5171,9 @@ fn start(server: &Arc<Server>, stream: &Conn, req: &Request) -> std::io::Result<
                 ),
             };
         }
+        if let Some(done) = answer_living(stream, server, wf, &inputs, &id) {
+            return done;
+        }
         if let Some(who) = b["who"].as_str().filter(|w| !w.is_empty()) {
             lock(&server.starters).insert(id.clone(), who.to_string());
         }
@@ -5194,6 +5205,9 @@ fn start(server: &Arc<Server>, stream: &Conn, req: &Request) -> std::io::Result<
             break;
         }
     }
+    if let Some(done) = answer_living(stream, server, wf, &inputs, &id) {
+        return done;
+    }
     if let Some(who) = b["who"].as_str().filter(|w| !w.is_empty()) {
         lock(&server.starters).insert(id.clone(), who.to_string());
     }
@@ -5205,6 +5219,26 @@ fn start(server: &Arc<Server>, stream: &Conn, req: &Request) -> std::io::Result<
         201,
         &json!({"id": id, "workflow": wf.name, "plan": server.program.plan, "new": true}),
     )
+}
+
+/// Answers a start with the run that lives already for what it would be of
+/// (`one per`), or with why it is of nothing; `None`: it may begin.
+fn answer_living(
+    stream: &Conn,
+    server: &Arc<Server>,
+    wf: &Workflow,
+    inputs: &Value,
+    id: &str,
+) -> Option<std::io::Result<()>> {
+    match one_lives(server, &wf.name, inputs, id) {
+        Ok(None) => None,
+        Ok(Some(run)) => Some(respond(
+            stream,
+            200,
+            &json!({"id": run, "workflow": wf.name, "plan": server.program.plan, "new": false, "lives": true}),
+        )),
+        Err(m) => Some(respond(stream, 400, &json!({"error": m}))),
+    }
 }
 
 /// The lock of one idempotency key in this process: calls under the same
@@ -5312,6 +5346,12 @@ fn begin_as(
         }
         return Ok(false);
     }
+    // One lives already for what it is of: this one takes no place.
+    let living = one_lives(server, workflow, &inputs, id)?;
+    if let Some(run) = living {
+        let wf = server.program.file.workflow(workflow);
+        return Err(wf.map_or(String::new(), |w| crate::others::taken(w, &run)));
+    }
     // Whose run it is: the tenant's profile, where the program asks for one
     // that is kept in a file, read now so that a tenant with none (or a
     // wrong one) is refused before there is a run; then the tenant's quota.
@@ -5392,6 +5432,24 @@ fn begin_as(
         )),
     );
     Ok(true)
+}
+
+/// The run that lives for what a run with these inputs would be of, for a
+/// workflow that is `one per` something. With none, the place is `id`'s.
+fn one_lives(
+    server: &Server,
+    workflow: &str,
+    inputs: &Value,
+    id: &str,
+) -> Result<Option<String>, String> {
+    crate::others::begins(
+        &server.program.file,
+        workflow,
+        inputs,
+        std::path::Path::new(&server.runs),
+        id,
+        crate::inbox::now_ms(),
+    )
 }
 
 /// The status a refusal to begin a run is answered with: a tenant over its
@@ -5601,6 +5659,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                     }
                 };
                 let told = server.clone();
+                let stopped = server.clone();
                 let elsewhere = server.clone();
                 let mut engine = Engine::live(&program);
                 if server.stream {
@@ -5679,6 +5738,8 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                             req.origin.clone(),
                         )
                     })
+                    // A run it told to stop is played now, only to be wound up.
+                    .on_stopped(move |run| spawn_run(&stopped, run.to_string(), None))
                     // What this run emits wakes the runs that wait for it.
                     .on_signal(move |sig| {
                         if let Some(r) = &told.remote {
@@ -5871,6 +5932,9 @@ fn deliver(
         )
         .map_err(|m| format!("member `{name}`: {m}"))?;
         out.push(json!({"member": name, "workflow": r.workflow, "run": r.id}));
+    }
+    for (w, run) in &got.lives {
+        out.push(json!({"member": name, "workflow": w, "run": run, "lives": true}));
     }
     for w in &got.gathered {
         out.push(json!({"member": name, "workflow": w, "gathered": true}));
@@ -6619,6 +6683,22 @@ fn start_exposed(
         }
         spawn_run(server, id.clone(), None);
         return Ok((id, false));
+    }
+    // One lives already for what this one would be of. Its caller is shown it
+    // where every caller has the endpoint's key, and it began here.
+    match one_lives(server, &wf.name, &inputs, &id) {
+        Ok(None) => {}
+        Ok(Some(run)) if e.key.is_some() && run.starts_with(&exposed_prefix(e)) => {
+            return Ok((run, false))
+        }
+        Ok(Some(_)) => {
+            return Err((
+                409,
+                format!("a run of `{}` for this is under way already", wf.name),
+                None,
+            ))
+        }
+        Err(m) => return Err((400, m, None)),
     }
     // Counted here: looking at a run costs nothing, beginning one does.
     if let Err(secs) = lock(&server.limiter).take(e, who) {

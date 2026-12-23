@@ -41,6 +41,11 @@ struct T {
     spot: Option<Spot>,
 }
 
+/// Where what the runs of a workflow show is kept, beside what they give.
+fn shown_key(workflow: &str) -> String {
+    format!("{workflow}.shown")
+}
+
 /// One bit for each kind of data a label names: the five kinds the
 /// detectors find, and secrets.
 fn bit(word: &str) -> u8 {
@@ -2495,6 +2500,80 @@ impl<'f> Taint<'f> {
                         ty: Some(Type::Named(crate::ast::FIGURES.into())),
                     },
                 );
+            }
+            // What a run shows is read where its status is.
+            KeepOp::Show { value } => {
+                let v = self.ev(value, &mut vec![]);
+                let t = self.whole(&v);
+                let slot = self.rets.entry(shown_key(&self.wf)).or_default();
+                let before = slot.clone();
+                slot.join(&t);
+                if *slot != before {
+                    self.changed = true;
+                }
+            }
+            KeepOp::Stand {
+                workflow,
+                which,
+                bind,
+            } => {
+                self.ev(which, &mut vec![]);
+                let of = |k: &str| self.rets.get(k).cloned().unwrap_or_default();
+                let (result, shown) = (of(workflow), of(&shown_key(workflow)));
+                let mut t = T::default();
+                t.fields.insert("result".into(), result);
+                t.fields.insert("shown".into(), shown);
+                // Why it failed is what a tool or a service answered; what it
+                // asks holds what its inputs held.
+                if !self.private {
+                    for (f, what) in [("error", "why it failed"), ("asks", "what it asks")] {
+                        t.fields
+                            .insert(f.into(), T::of(format!("{what}, of a run of `{workflow}`")));
+                    }
+                }
+                t.fields.retain(|_, t| !t.is_clean());
+                self.bind(
+                    bind,
+                    V {
+                        t,
+                        ty: Some(Type::Named(crate::others::type_name(workflow))),
+                    },
+                );
+            }
+            KeepOp::Stop {
+                which,
+                reason,
+                bind,
+                ..
+            } => {
+                self.ev(which, &mut vec![]);
+                if let Some(r) = reason {
+                    self.ev(r, &mut vec![]);
+                }
+                if let Some(b) = bind {
+                    self.bind(b, V::clean(Some(Type::Bool)));
+                }
+            }
+            // Read by the agents of that run as the program's own word.
+            KeepOp::Tell {
+                workflow,
+                which,
+                text,
+                bind,
+            } => {
+                self.ev(which, &mut vec![]);
+                let v = self.ev(text, &mut vec![]);
+                if let Some(o) = v.t.origin() {
+                    self.err(
+                        k.line,
+                        format!(
+                            "`tell {workflow}(...)` says untrusted text to its agents, who read it as the program's own word: {o}. Narrow it to a choice type, send it as a signal the run waits for, or say why it is safe with `.vouch(\"...\")`"
+                        ),
+                    );
+                }
+                if let Some(b) = bind {
+                    self.bind(b, V::clean(Some(Type::Bool)));
+                }
             }
             KeepOp::Close { .. } | KeepOp::Mark { .. } => self.work_texts(k),
             KeepOp::Refuse { .. } | KeepOp::Propose { .. } => {}

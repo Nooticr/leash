@@ -1112,10 +1112,95 @@ fn given_queue(
     Ok(())
 }
 
+/// `given account("ana") done after 10m returns State { ... }`.
+fn given_run(
+    file: &File,
+    g: &crate::ast::GivenRun,
+    start: u64,
+) -> Result<crate::runtime::others::Given, String> {
+    let w = file
+        .workflow(&g.workflow)
+        .ok_or("there is no such workflow")?;
+    let which = eval_in(file, &g.which, &Value::Null)?;
+    let value = |e: &Option<Expr>, ty: Option<&Type>| -> Result<Value, String> {
+        let Some(e) = e else { return Ok(Value::Null) };
+        let v = eval_in(file, e, &Value::Null)?;
+        if let Some(ty) = ty {
+            crate::expr::conform(&v, ty, file)?;
+        }
+        Ok(v)
+    };
+    let shows = w.body.shows.as_ref().map(|(t, _)| t);
+    let (shown, result) = (
+        value(&g.shows, shows)?,
+        value(&g.returns, Some(&w.out_type))?,
+    );
+    if g.state == "done" && result.is_null() && !matches!(w.out_type, Type::Optional(_)) {
+        return Err(format!(
+            "a run that is done gave something: `returns ...`, of type `{}`",
+            crate::expr::type_name(&w.out_type)
+        ));
+    }
+    let why = value(&g.why, Some(&Type::Text))?;
+    let after = g.after.as_deref().and_then(crate::expr::duration_ms);
+    let from = start + after.unwrap_or(0) as u64;
+    let over = matches!(g.state.as_str(), "done" | "failed" | "cancelled");
+    let moment = |ms: u64| {
+        chrono::DateTime::from_timestamp_millis(ms as i64)
+            .map(|t| json!(t.format("%Y-%m-%dT%H:%M:%SZ").to_string()))
+            .unwrap_or(Value::Null)
+    };
+    // The id of a run that is of something is any: it is named by that.
+    let run = match (&w.body.one_per, which.as_str()) {
+        (None, Some(id)) => id.to_string(),
+        _ => format!(
+            "{}-of-{}",
+            g.workflow,
+            crate::expr::short(&which, 60).replace('"', "")
+        ),
+    };
+    Ok(crate::runtime::others::Given {
+        workflow: g.workflow.clone(),
+        which,
+        stands: json!({
+            "state": g.state, "alive": !over, "run": run, "shown": shown, "result": result,
+            "error": why, "asks": [], "began": moment(start),
+            "ended": if over { moment(from) } else { Value::Null },
+        }),
+        from: if after.is_some() { from } else { 0 },
+        begun: w.body.one_per.is_some(),
+    })
+}
+
+/// What a run says to another in a test: one that runs hears a word, and one
+/// that is told to stop has stopped.
+fn reacher(runs: crate::runtime::others::Runs) -> crate::others::Reacher<'static> {
+    Arc::new(move |ask| {
+        let mut all = runs.lock().unwrap_or_else(|e| e.into_inner());
+        let one = all
+            .runs
+            .iter_mut()
+            .rev()
+            .find(|g| g.workflow == ask.workflow && g.stands["run"] == ask.run.as_str());
+        let Some(one) = one else { return Ok(false) };
+        if ask.tell.is_some() {
+            // One that waits has no agent at work.
+            return Ok(one.stands["state"] != "waiting");
+        }
+        let s = &mut one.stands;
+        (s["state"], s["alive"], s["error"]) =
+            (json!("cancelled"), json!(false), json!(ask.reason));
+        (s["result"], s["ended"]) = (Value::Null, s["began"].clone());
+        one.from = 0;
+        Ok(true)
+    })
+}
+
 /// What an expectation can read: the run's result and the team's figures.
 fn scope_after(
     file: &File,
     wf: &str,
+    holder: &str,
     result: &Value,
     board: &dyn crate::board::Board,
     now: u64,
@@ -1130,7 +1215,7 @@ fn scope_after(
             board,
             "",
             &Op::Notes {
-                workflow: wf.to_string(),
+                workflow: holder.to_string(),
             },
             0,
         )
@@ -1417,6 +1502,9 @@ fn play<'f>(
         }
     };
     let mut context = Map::new();
+    // Whose notes the run's are: refused as it begins if that cannot be told.
+    let holder = crate::others::holder(file, wf, &Value::Object(inputs.clone()))
+        .unwrap_or_else(|_| wf.name.clone());
     // The team's board for this test: its own, begun from what the test gives.
     let board = Arc::new(crate::board::MemoryBoard::default());
     for s in &test.steps {
@@ -1462,7 +1550,7 @@ fn play<'f>(
                             &*board,
                             "",
                             &crate::keep::Op::NoteSet {
-                                workflow: wf.name.clone(),
+                                workflow: holder.clone(),
                                 name: name.clone(),
                                 value: v,
                             },
@@ -1576,6 +1664,22 @@ fn play<'f>(
         if let TestStep::GivenQueue(q, e, line) = s {
             if let Err(m) = given_queue(file, &*board, q, e, start) {
                 fail(&mut report, format!("line {line}: given queue {q}: {m}"));
+            }
+        }
+    }
+    // The runs of other workflows, as this one finds them.
+    let runs: crate::runtime::others::Runs = Arc::default();
+    for s in &test.steps {
+        if let TestStep::GivenRun(g) = s {
+            match given_run(file, g, start) {
+                Ok(one) => runs.lock().unwrap().runs.push(one),
+                Err(m) => fail(
+                    &mut report,
+                    format!(
+                        "line {}: given {}(...) {}: {m}",
+                        g.line, g.workflow, g.state
+                    ),
+                ),
             }
         }
     }
@@ -1695,6 +1799,8 @@ fn play<'f>(
             Ok(())
         });
         rt.spawner(spawner.clone());
+        rt.given_runs(runs.clone());
+        rt.reacher(reacher(runs.clone()));
         rt.board(board.clone());
         rt.inbox(inbox.clone());
         rt.seen(watched.clone());
@@ -1746,6 +1852,8 @@ fn play<'f>(
             );
             let mut rt = Runtime::new(file, &mut host, j, vec![]);
             rt.spawner(spawner.clone());
+            rt.given_runs(runs.clone());
+            rt.reacher(reacher(runs.clone()));
             rt.board(board.clone());
             rt.inbox(inbox.clone());
             rt.seen(watched.clone());
@@ -2224,7 +2332,7 @@ fn play<'f>(
     // What an expression of an `expect` reads: the run's result, what the
     // run left, the day and the moment it began.
     let scope_now = || {
-        let mut scope = scope_after(file, &test.workflow, &result, &*board, clock_now);
+        let mut scope = scope_after(file, &test.workflow, &holder, &result, &*board, clock_now);
         // The day and the moment the run began, as its steps read
         // them (a test's `clock` sets them).
         let began = match frozen {
@@ -2302,6 +2410,52 @@ fn play<'f>(
                 );
                 runs_begun(file, c, &all, &scope_now(), many)
             }
+            Expectation::Reached {
+                workflow,
+                which,
+                text,
+                stopped,
+            } => match eval_in(file, which, &scope_now()) {
+                Err(m) => Some(m),
+                Ok(of) => {
+                    let (kind, says, did) = match stopped {
+                        true => ("run.stopped", "reason", "cancelled"),
+                        false => ("run.spoken", "text", "told"),
+                    };
+                    let to = |ev: &Value| {
+                        ev["kind"] == kind
+                            && ev["data"]["workflow"] == workflow.as_str()
+                            && (ev["data"]["which"] == of || ev["data"]["run"] == of)
+                    };
+                    let holds = |ev: &Value| {
+                        let said = ev["data"][says].as_str().unwrap_or("");
+                        text.as_ref().is_none_or(|t| said.contains(t.as_str()))
+                    };
+                    let did = match text {
+                        Some(t) => format!("{did} \"{t}\""),
+                        None => did.to_string(),
+                    };
+                    let who = format!("`{workflow}({})` was", crate::expr::short(&of, 60));
+                    counted(&who, &did, &|ev| {
+                        to(ev) && holds(ev) && ev["data"]["heard"] == true
+                    })
+                    .map(|m| {
+                        let all = journal.events.iter().chain(child_events.iter());
+                        let mut said: Vec<String> = vec![];
+                        for ev in all.filter(|ev| to(ev)) {
+                            let words = crate::expr::short(&ev["data"][says], 200);
+                            said.push(match ev["data"]["heard"] == true {
+                                true => words,
+                                false => format!("{words}, and nobody was there to hear"),
+                            });
+                        }
+                        match said.is_empty() || many == Some(0) {
+                            true => m,
+                            false => format!("{m} (it was said: {})", said.join("; ")),
+                        }
+                    })
+                }
+            },
             Expectation::Emitted(sig) => counted(&format!("`{sig}` was"), "emitted", &|ev| {
                 ev["kind"] == "signal.emitted" && ev["data"]["signal"] == sig.as_str()
             }),

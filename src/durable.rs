@@ -114,6 +114,14 @@ pub fn locked<T>(
     what: &str,
     f: impl FnOnce() -> Result<T, String>,
 ) -> Result<T, String> {
+    let held = hold(lock, wait, what)?;
+    let out = f();
+    let _ = held.unlock();
+    out
+}
+
+/// The same lock, held until the file is let go of.
+pub fn hold(lock: &Path, wait: Duration, what: &str) -> Result<std::fs::File, String> {
     if let Some(dir) = lock.parent().filter(|d| !d.as_os_str().is_empty()) {
         let _ = crate::private::create_dir_all(dir);
     }
@@ -140,9 +148,7 @@ pub fn locked<T>(
             Err(std::fs::TryLockError::Error(e)) => return Err(format!("{}: {e}", lock.display())),
         }
     }
-    let out = f();
-    let _ = file.unlock();
-    out
+    Ok(file)
 }
 
 /// Flushes a folder's entries: a file renamed or made in it stays there

@@ -3919,6 +3919,91 @@ test "today at eight, then tomorrow" {
 [SPEC §6, A run that lives for years](https://github.com/nooticr/leash/blob/main/SPEC.md#a-run-that-lives-for-years-begin-again),
 [A run that lives for years](ch11-06-long-lives.md)
 
+### one per, shows, show
+
+```leash,fragment
+one per <expression>            // settings of a workflow
+shows <type>
+show <value>                    // a step
+```
+
+**Meaning.** `one per` says what a run is of, worked out from its inputs: a text, a whole
+number, or a record or tuple of such. While a run lives for one (it is not done, failed or
+cancelled), no other begins for the same. A signal that comes for it is heard by the run,
+or begins the next once that is over, in the order it came. `spawn` and `POST /runs` give
+the id of the one that lives; `leash run` is refused. The workflow's own `notes` are kept for
+each. Refused beside `gather`.
+
+`shows` is the type of what others may see of a run, and `show` says it, in place of what
+it said before: read by `<workflow>.status(...)`, `leash status`, `leash runs`, `GET
+/runs/{id}` (`shown`) and the page.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+type State { at: Text, of: Int }
+
+workflow import(file: Text, rows: List<Text>) -> Int {
+  one per file
+  shows State
+  for row in rows {
+    show State { at: row, of: rows.len }
+    wait 1s
+  }
+  return rows.len
+}
+```
+
+[SPEC §6, One run for each](https://github.com/nooticr/leash/blob/main/SPEC.md#one-run-for-each-and-what-runs-know-of-each-other-one-per),
+[One run for each, and asking how it stands](ch11-07-one-for-each.md)
+
+### status, tell, cancel (another run)
+
+```leash,fragment
+let <name> = <workflow>.status(<which>)
+tell <workflow>(<which>) <text> [-> <heard>]
+cancel <workflow>(<which>) [<why>] [-> <stopped>]
+```
+
+**Meaning.** `<which>` is what the run is `one per` of, or, for a workflow that is not `one
+per` anything, the id `spawn` gave. `status` answers at once, from the journal, whatever that
+run is busy with: `state` (`"none"` when there is no such run), `alive`, `run`, `shown`,
+`result`, `error`, `asks`, `began`, `ended`. `tell` says something to the agents at work in it, read at
+their next turn; with no `-> heard`, a word nobody hears fails the step. `cancel` stops it and plays its
+`undo`s; `stopped` is `false` when it was over already. Each is on record, and held to the `access`
+of the other workflow. Untrusted text is refused in a `tell`.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+workflow import(file: Text) -> Int {
+  one per file
+  wait 1h
+  return 3
+}
+
+workflow hurry(file: Text) -> Text {
+  let i = import.status(file)
+  if !i.alive { return i.error ?? "it is over" }
+  cancel import(file) "taking too long" -> stopped
+  return if stopped { "stopped" } else { "over a moment ago" }
+}
+
+test "one that runs is stopped" {
+  given import("a.csv") running
+  run hurry(file: "a.csv") as owner
+  expect cancelled import("a.csv") "too long"
+  expect result == "stopped"
+}
+```
+
+[SPEC §6, One run for each](https://github.com/nooticr/leash/blob/main/SPEC.md#one-run-for-each-and-what-runs-know-of-each-other-one-per),
+[One run for each, and asking how it stands](ch11-07-one-for-each.md)
+
 ### ask
 
 ```leash,fragment
@@ -6856,6 +6941,8 @@ never asked for.
 | `run wf(a: v) [as role]` | the run to play (required) |
 | `given name = value` | a context value, a team metric or a note, as the run begins |
 | `given tool("value") = answer` | a tool done `once by` an input was done for that value before the run, with that answer |
+| `given <workflow>(<which>) running \| waiting [shows v]` | another run there is: by what it is `one per` of, or by its id, which a `spawn` is then given |
+| `given <workflow>(<which>) done [after <duration>] returns v`, `failed "<why>"`, `cancelled "<why>"` | one that is over, or will be after so long |
 | `given queue q has [<item>, ...]` | items in a queue before the run: the type's fields, and `state`, `priority`, `due`, `assignee`, `stage`, `next`, `evidence`, `reopened`, `handoff` |
 | `task t returns v` | what the agent hands in for task `t` |
 | `task t returns v then returns w` | by attempt: the first, the next, the last for every attempt after |
@@ -6887,6 +6974,7 @@ never asked for.
 | `expect called <tool> <N> times`, `expect !called <tool>` | so many went out, or none; one made again because it failed is one |
 | `expect begun <workflow>[(<input>: <value>, ...)]` | a `spawn`, a signal or a `begin again` began that workflow, with these inputs |
 | `expect told <task> "text"` | the agent of that task was sent this text in its first message (what it is shown of `lessons`, a rubric's criteria) |
+| `expect cancelled <workflow>(<which>) ["<why>"]`, `expect told <workflow>(<which>) "<text>"` | the run stopped that other one, or said this to its agents; `!` and `<N> times` as for a call |
 | `expect loaded <skill>` | the run loaded that skill (`load_skill`) |
 | `expect read <skill> "<path>"` | the run read that file of the skill (`read_skill_file`) |
 | `expect emitted <signal>` | the run said that signal, whoever listens (in a workspace, another member) |

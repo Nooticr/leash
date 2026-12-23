@@ -5915,6 +5915,88 @@ workflow account(user: Text, points: Int = 0) -> Int {
 - **In a test**, the run ends there: `expect begun account(points: 40)` says what the
   next was given (§9).
 
+### One run for each, and what runs know of each other: `one per`
+
+An account, a conversation or a device is a workflow that keeps one run for each, and other runs
+ask it things, or stop it.
+
+```
+type State { balance: Int  doing: Text }
+
+workflow account(first: Command) -> Int {
+  on signal command as svc
+  one per first.user                       // one run at a time for each user
+  shows State                              // what its runs let others see
+  notes { balance: Int = 0 }               // kept for each user, not for all of them
+  …
+  show State { balance: balance, doing: "a transfer" }
+  call move_money(…) -> done: Text         // this may take an hour
+  …
+}
+
+workflow support(user: Text) -> Text {
+  let a = account.status(user)             // answered at once, whatever that run is busy with
+  if a.alive && a.shown?.doing == "a transfer" {
+    tell account(user) "The customer is on the line" -> heard
+    cancel account(user) "asked by the customer" -> stopped
+  }
+  return "{a.state}: {a.shown?.balance ?? 0}"
+}
+```
+
+- **`one per <expression>`**, in the settings of a workflow that is begun on its own, says what a run
+  is of: a text, a whole number, or a record or tuple of such, worked out from its inputs. While a run
+  lives for one, no other begins for the same:
+  - a **signal** that would begin one begins none. The run that lives hears it if it waits for it
+    (`wait for signal … where`), now or later;
+  - what that run did not take when it ends begins the next run, in the order it came: nothing is lost
+    between two runs, and a workflow that hears nothing while it works does what comes for each one
+    after the other, and for different ones side by side;
+  - **`spawn`** gives the id of the run that lives, and `POST /runs` answers `200` with
+    `{"id", "new": false, "lives": true}`; `leash run`, a schedule, and an endpoint asked under
+    another key are refused, and say which run lives.
+
+  A run lives until it is done, failed or cancelled; one that waits, is paused, or is begun and not
+  played yet, lives, and so does the one a `begin again` goes on in. It holds across the processes and
+  servers that share a folder of runs. Its own `notes` are kept for each (`account("ana")`), and so
+  are read and set: `leash notes main.leash 'account("ana")'`, `GET /notes/account(%22ana%22)`;
+  `leash notes main.leash account` lists them. `on signal … gather` is refused beside it: what is
+  gathered may be of several.
+- **`shows T`** and **`show value`**: what others may see of a run while it goes on, held to its type,
+  each `show` in place of the one before. `leash status`, `leash runs`, `GET /runs/{id}` (`shown`), the
+  page, and the caller of an endpoint that began the run read it. It is on record (`run.shown`), and
+  a run that begins again shows the last of the one before until it says something new.
+- **`let a = account.status(which)`**: how a run stands, read from its journal at that moment, and
+  recorded by the run that asks (`run.looked`): played again, it reads the same. `which` is what the
+  run is of, or, for a workflow that is not `one per` anything, the id that `spawn` gave. The record:
+
+  | Field | |
+  |---|---|
+  | `state` | `"none"` (there is no such run), `"starting"`, `"running"`, `"waiting"`, `"paused"`, `"held"`, `"done"`, `"failed"`, `"cancelled"`: a type of its own, so `match` is held to all of them or a `_` |
+  | `alive` | whether it goes on |
+  | `run` | its id |
+  | `shown` | what it last showed (`T?`), if the workflow `shows` |
+  | `result` | what it gave, once done (`R?`) |
+  | `error` | why it failed or was cancelled |
+  | `asks` | what it waits for a person to answer: a list of texts |
+  | `began`, `ended` | the moments, as text in UTC |
+
+  What a run shows or gives that comes from outside is untrusted where it is read, as in the run that
+  showed it (§3).
+- **`cancel account(which) "why" -> stopped`** stops it as `leash cancel` does (§11): its `undo`s are
+  played. `stopped` is `false` when nothing was going on. Reason and name may be left out.
+- **`tell account(which) "text" -> heard`** says something to the agents at work in it, as `leash tell`
+  does (§11): read at their next turn. `heard` is `false` when no agent was at work. With no name for it, a
+  word nobody hears fails the step. Untrusted text is refused here, as it is in a goal.
+- **Who may.** A run asks with its role, and is held to the `access` of the other workflow: `status` to
+  those who may `watch` it (anybody, where it names nobody; else they and those who run or decide), `cancel` to
+  those who may run or decide, `tell` to those who decide (or run, where nobody is named to decide). The compiler refuses a workflow whose roles may not.
+- A run does not cancel or tell itself (`return`, `begin again`), and a workflow written by an agent
+  does none of this.
+
+In a test (§9): `given account("ana") running shows State { … }`, `expect cancelled account("ana") "why"`,
+`expect told account("ana") "text"`.
+
 ### Waiting for days: `wait 3d`
 
 ```
@@ -8322,7 +8404,7 @@ board is `--runs DIR`'s `board.json`.
 
 | | Command line | Server |
 |---|---|---|
-| notes of every workflow, or one | `leash notes <program> [workflow]` | `GET /notes`, `GET /notes/{workflow}` |
+| notes of every workflow, or one (of a `one per`: `'account("ana")'`, or all of them) | `leash notes <program> [workflow]` | `GET /notes`, `GET /notes/{workflow}` |
 | write one, held to its type | `leash notes <program> <workflow> set NAME JSON` | `PUT /notes/{workflow}/{name}` `{"value": …}` |
 | clear one, or all | `… clear [NAME]` | `DELETE /notes/{workflow}[/{name}]` |
 | queues, what is in each state, overdue and escalated, the owner and helpers | `leash carried <program>` | `GET /carried` |
@@ -9118,6 +9200,14 @@ its own; the run a `queued` call is handed to is the exception, played beside
 the test's run and answered with `answer queued`), and `expect begun account(points:
 40)` with what, which a `begin again` is read by too (§6); `expect emitted name` says the run said that signal, whoever listens
 (a member of a workspace tests what it tells the others this way, §8).
+Other runs a program looks at, stops or speaks to (§6, *One run for each*) are said by the test, and
+nothing is played: `given account("ana") running shows State { balance: 40 }`, or `waiting`, `done returns
+12`, `failed "the bank is closed"`, `cancelled "asked"`; `done after 10m returns "red"` runs until the
+test's `wait`s come to that. Between the brackets is what the run is of, or, where the workflow is not `one
+per` anything, its id: then a `spawn` of it is given the runs said, in their order. What is said of no run
+finds none (`"none"`), and one the test's own run spawned runs. `expect cancelled account("ana") "why"` and
+`expect told account("ana") "text"` hold if it was stopped, or told, with that in the words; `!` and `2
+times` go with them.
 `given refund_order("A-17") = "refunded"` says that a tool done `once by` an
 input was done for that value before the run, with that answer (§3, *Done
 once*): the run is given it and sends nothing.
@@ -10034,6 +10124,10 @@ read.
 - a test that speaks of what does not exist, or expects nothing;
 - a `start` with no `await` in the same block, a result read before its
   `await`, an `await` out of turn;
+- `one per` what reads no input of the workflow, is not a text, a whole number or a record or tuple of
+  such, or stands beside `gather`; `shows` with no `show`, and the reverse; a `status`, a `cancel` or a `tell` of
+  what is no workflow, that names a run by another type than the workflow is `one per`, or by a role its
+  `access` does not let; untrusted text told to a run (§6);
 - a workflow that would begin itself again, through a `spawn` or a ring of
   signals (one that goes on for ever says `begin again`);
 - a `schedule` or an `on signal` in a nested workflow, for a role that may not
@@ -11127,13 +11221,15 @@ PUT  /shifts                    {shifts: {name: {time | cron | every, zone, quie
 GET  /agents                    the agents whose model a tenant may choose, with what is chosen (§3, `choices`)
 PUT  /agents                    {agents: {name: {model, thinking}}}  chooses, all at once
 GET  /team                      the team's goal, figures, targets, spending and runs
-POST /signals                   {signal, value, as}   -> the runs it began
+POST /signals                   {signal, value, as}   -> the runs it began (`begun`), and those that live for
+                                the same and will hear it (`lives`: §6, `one per`)
 GET  /runs?as=role&state=       the runs this role may watch; `&called=NAME`: only those in which an
                                 agent started that workflow as a tool, each with its calls (§4);
                                 `&last=N`: only N of them, those written to last
 POST /runs                      {workflow, inputs, context, as, key?}   -> {id, new}; `Idempotency-Key`
-                                (or `key`): asked again under the same key, the run it began (200, `new: false`)
-GET  /runs/{id}?as=role         the state, every step, the open questions, the cost
+                                (or `key`): asked again under the same key, the run it began (200, `new: false`);
+                                and so the run that lives, for a workflow that is `one per` something (`lives: true`)
+GET  /runs/{id}?as=role         the state, every step, the open questions, the cost, what it `show`s (`shown`)
 GET  /runs/{id}/events?as=role  the live feed (server-sent events); `Last-Event-ID: N` (or `?after=N`)
                                 goes on after the Nth event
 POST /runs/{id}/answers         {ask, answer, value, reason, as, always, when, n}   (`reason`: why a no;
@@ -11525,6 +11621,7 @@ values, not the program's workers, so such an input must have a default.
   "cancelling": true,                // told to stop, and not there yet
   "asks":   [{ "ask", "message", "choices", "context" }],   // open questions put to the caller's role
   "said":   ["Reading about the company", …],               // the workflow's own `say`
+  "shown":  …,                       // what it says of itself now (`show`, §6)
   "usage":  { "model_turns", "input_tokens", "output_tokens" } }
 ```
 
@@ -12424,9 +12521,6 @@ prints the command if it is not; `leash deploy` never stores credentials.
   the program is served in, and hands it inputs and signals, nothing else: what is
   carried in a queue, a note or a lock is the board's, and stays there. A run that
   another waits for (`run`, `await`) cannot go on in a fresh one.
-- **A workflow that serves one subject** for years takes what comes to it one thing at a time:
-  a question asked of it waits behind the command it is playing. `leash status` answers from
-  outside meanwhile.
 - **A person's forms** are the questions of `ask`, answered in the terminal, over HTTP or by an
   application's own page. The page `leash serve --view` shows runs, and is no place to make forms.
 - **Packages** (§1) come from git or from a folder: there is no registry. A

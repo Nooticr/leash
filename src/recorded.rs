@@ -844,6 +844,108 @@ fn duration(ms: u64) -> String {
     }
 }
 
+/// The other runs this one looked at, stopped or spoke to, each as it found
+/// it: `given account("ana") running shows State { ... }`. One it began has
+/// the id it went by, and those are in the order they were begun.
+fn runs_met(file: &File, events: &[Value], w: &mut Writer) -> Vec<String> {
+    let began = events.first().and_then(|e| e["ts"].as_u64()).unwrap_or(0);
+    let mut met: Vec<(String, Value, Vec<&Value>)> = vec![];
+    for e in events {
+        let d = &e["data"];
+        let (workflow, which) = match text(&e["kind"]) {
+            "run.looked" | "run.stopped" | "run.spoken" => (text(&d["workflow"]), &d["which"]),
+            // The next of them that a `spawn` is given.
+            "run.spawned" => (text(&d["workflow"]), &d["run"]),
+            _ => continue,
+        };
+        match met.iter_mut().find(|(m, x, _)| m == workflow && x == which) {
+            Some((_, _, all)) => all.push(e),
+            None => met.push((workflow.to_string(), which.clone(), vec![e])),
+        }
+    }
+    let looked = |all: &[&Value]| all.iter().any(|e| e["kind"] != "run.spawned");
+    let asked: HashSet<String> = met
+        .iter()
+        .filter(|(_, _, all)| looked(all))
+        .map(|(m, _, _)| m.clone())
+        .collect();
+    let mut out = vec![];
+    for (workflow, which, all) in met {
+        let Some(wf) = file
+            .workflow(&workflow)
+            .filter(|_| asked.contains(&workflow))
+        else {
+            continue;
+        };
+        let of = match lit(&which, None, file, 2) {
+            Ok(v) => format!("{workflow}({v})"),
+            Err(m) => {
+                w.notes
+                    .push(format!("`given {workflow}(...)` is left out: {m}"));
+                continue;
+            }
+        };
+        let looks: Vec<(u64, &Value)> = all
+            .iter()
+            .filter(|e| e["kind"] == "run.looked")
+            .map(|e| (e["ts"].as_u64().unwrap_or(0), &e["data"]["status"]))
+            .collect();
+        let over = |s: &Value| matches!(text(&s["state"]), "done" | "failed" | "cancelled");
+        let last_alive = looks.iter().rev().find(|(_, s)| s["alive"] == true);
+        let stopped = all
+            .iter()
+            .find(|e| e["kind"] == "run.stopped" && e["data"]["heard"] == true)
+            .and_then(|e| e["ts"].as_u64());
+        // Stopped by this one, it was going on until then.
+        let end = looks
+            .iter()
+            .find(|(at, s)| over(s) && stopped.is_none_or(|t| *at < t));
+        let heard = all.iter().any(|e| e["data"]["heard"] == true);
+        let begun = all.iter().any(|e| e["kind"] == "run.spawned");
+        let said = match (end, last_alive) {
+            (Some((at, s)), before) => {
+                let mut line = text(&s["state"]).to_string();
+                if let Some((t, _)) = before.filter(|(t, _)| t < at) {
+                    let half = (t + at) / 2;
+                    line.push_str(&format!(" after {}", duration(half.saturating_sub(began))));
+                }
+                let mut and = |word: &str, v: &Value, ty: Option<&Type>| match lit(v, ty, file, 2) {
+                    _ if v.is_null() => {}
+                    Ok(v) => line.push_str(&format!(" {word}{v}")),
+                    Err(m) => w.notes.push(format!("what `{of}` gave is left out: {m}")),
+                };
+                and("", &s["error"], None);
+                and(
+                    "shows ",
+                    &s["shown"],
+                    wf.body.shows.as_ref().map(|(t, _)| t),
+                );
+                and("returns ", &s["result"], Some(&wf.out_type));
+                line
+            }
+            (None, Some((_, s))) => {
+                let mut line = match text(&s["state"]) {
+                    "waiting" => "waiting",
+                    _ => "running",
+                }
+                .to_string();
+                let ty = wf.body.shows.as_ref().map(|(t, _)| t);
+                match lit(&s["shown"], ty, file, 2) {
+                    _ if s["shown"].is_null() => {}
+                    Ok(v) => line.push_str(&format!(" shows {v}")),
+                    Err(m) => w.notes.push(format!("what `{of}` shows is left out: {m}")),
+                }
+                line
+            }
+            (None, None) if heard || begun => "running".to_string(),
+            // There was none.
+            (None, None) => continue,
+        };
+        out.push(format!("given {of} {said}"));
+    }
+    out
+}
+
 /// The `answer` line of a question answered in the recorded run.
 fn answer_line(
     file: &File,
@@ -1527,6 +1629,7 @@ fn beginning(file: &File, events: &[Value], w: &mut Writer) -> Result<Vec<String
             out.push(format!("trial {} takes {took}", t.name));
         }
     }
+    let others_met = runs_met(file, events, w);
     let mut given = |name: String, v: &Value, ty: Option<&Type>| match lit(v, ty, file, 2) {
         Ok(v) => out.push(format!("given {name} = {v}")),
         Err(m) => w.notes.push(format!("`given {name}` is left out: {m}")),
@@ -1560,7 +1663,7 @@ fn beginning(file: &File, events: &[Value], w: &mut Writer) -> Result<Vec<String
     }
     let mut kept = HashSet::new();
     // What another run held, and for how long, when this one wanted it.
-    let mut held: Vec<String> = vec![];
+    let mut held: Vec<String> = others_met;
     for (i, e) in events.iter().enumerate() {
         // One it would not wait for at all says so at once.
         let at_once = e["kind"] == "lock.timeout"
@@ -1840,6 +1943,21 @@ fn expected(file: &File, events: &[Value], played: &[Value], w: &mut Writer) -> 
             "run.spawned" => format!("expect begun {}", text(&e["data"]["workflow"])),
             "signal.emitted" => format!("expect emitted {}", text(&e["data"]["signal"])),
             "handler.called" => format!("expect called {}", text(&e["data"]["handler"])),
+            "run.stopped" | "run.spoken" if e["data"]["heard"] == true => {
+                let d = &e["data"];
+                let Ok(which) = lit(&d["which"], None, file, 2) else {
+                    continue;
+                };
+                let (verb, words) = match kind {
+                    "run.stopped" => ("cancelled", text(&d["reason"])),
+                    _ => ("told", text(&d["text"])),
+                };
+                let of = format!("expect {verb} {}({which})", text(&d["workflow"]));
+                match words.is_empty() {
+                    true => of,
+                    false => format!("{of} {}", quoted(words)),
+                }
+            }
             _ => continue,
         };
         // An attempt that failed on a check is said by the check.

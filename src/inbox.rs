@@ -436,10 +436,11 @@ pub fn open_waits(events: &[Value]) -> Vec<Value> {
         .collect()
 }
 
-/// What began a run that goes on in the place of another (`begin again`).
+/// What began a run that goes on in the place of another (`begin again`), or
+/// comes after it for the same (`one per`).
 fn before(events: &[Value]) -> Option<&Value> {
     let origin = &events.first()?["data"]["origin"];
-    origin["again"].is_u64().then_some(origin)
+    (origin["again"].is_u64() || origin["after"].is_string()).then_some(origin)
 }
 
 /// The moment from which signals are a run's own: when it was asked for,
@@ -456,9 +457,16 @@ pub fn began(events: &[Value]) -> u64 {
         .unwrap_or(line)
 }
 
-/// The signals a run has heard, and those the runs before it had, each with
-/// the moment it arrived.
+/// The signals a run has heard, those it was begun by and those the runs
+/// before it had, each with the moment it arrived.
 pub fn taken_at(events: &[Value]) -> Vec<(String, u64)> {
+    let begun = events
+        .first()
+        .and_then(|e| e["data"]["origin"]["signals"].as_array());
+    let begun = begun.into_iter().flatten().filter_map(|s| {
+        let id = s["id"].as_str()?.to_string();
+        Some((id, s["at"].as_u64().unwrap_or(u64::MAX)))
+    });
     let earlier = before(events).and_then(|o| o["taken"].as_object());
     let earlier = earlier
         .into_iter()
@@ -471,7 +479,7 @@ pub fn taken_at(events: &[Value]) -> Vec<(String, u64)> {
             let id = e["data"]["id"].as_str()?.to_string();
             Some((id, e["data"]["at"].as_u64().unwrap_or(u64::MAX)))
         });
-    earlier.chain(own).collect()
+    begun.chain(earlier).chain(own).collect()
 }
 
 /// Whether a run's journal has a wait that something in the inbox answers: it

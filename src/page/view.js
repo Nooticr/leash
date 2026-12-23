@@ -311,7 +311,7 @@ function one(id) {
     const live = ["running", "waiting", "starting", "paused"].includes(run.state);
     const start = events.find((e) => e.kind === "run.started");
     document.title = `${run.workflow || "Run"}: ${run.state}`;
-    if (changed("head", [run.state, run.cost, run.ended_at, run.cancelling, run.wakes_at, run.waits_for, run.waits_lock, run.paused, run.newest, run.at_work, run.told, run.goes_on, start && start.data.by])) {
+    if (changed("head", [run.state, run.cost, run.ended_at, run.cancelling, run.wakes_at, run.waits_for, run.waits_lock, run.paused, run.newest, run.at_work, run.told, run.goes_on, run.shown, start && start.data.by])) {
       const tokens = run.cost ? run.cost.input_tokens + run.cost.output_tokens : 0;
       fill(head, el("h1", null, run.workflow || id), el("div", { class: "facts" },
         state(run.state), el("span", { class: "mono" }, id),
@@ -325,6 +325,7 @@ function one(id) {
         run.paused && el("span", null, `paused by ${run.paused.by}${run.paused.reason ? `: ${run.paused.reason}` : ""}${run.paused.of === "run" ? "" : run.paused.of === "workflow" ? " (every run of this workflow)" : " (every run of the program)"}`),
         run.wakes_at && !run.paused && el("span", null, `goes on by ${new Date(run.wakes_at).toLocaleString()} at the latest`)),
       live && (run.cancelling ? el("p", { class: "quiet" }, "It has been told to stop.") : el("div", { class: "row" }, pausing(), (run.at_work || []).length > 0 && speaking(), stopping())),
+      run.shown !== null && run.shown !== undefined && el("div", { class: "told" }, el("h2", null, live ? "What it shows" : "What it last showed"), el("pre", null, words(run.shown))),
       (run.told || []).length > 0 && el("div", { class: "told" }, el("h2", null, "What it was told"), el("ul", null, run.told.map((w) => el("li", null,
         `${w.who || w.by}: ${w.text} `, el("span", { class: "quiet" }, w.read.length ? `read by ${words(w.read.map((r) => r.step))}` : live ? "not read yet" : "never read"))))));
     }

@@ -675,7 +675,7 @@ fn a_note_that_no_longer_fits_the_program_stops_the_run_before_it_does_anything(
     }
     // Nothing was written, and clearing the note lets the run begin again.
     assert_eq!(d.notes("desk")["runs"]["value"], 1);
-    leash::keep_admin::note_clear(&d.board(), "desk", Some("runs")).unwrap();
+    leash::keep_admin::note_clear(&p.file, &d.board(), "desk", Some("runs")).unwrap();
     let out = Engine::new(&p, Shop::default())
         .journal(&d.journal())
         .board(d.board())
@@ -709,7 +709,7 @@ fn a_person_reads_edits_and_clears_notes_and_items() {
     assert!(leash::keep_admin::note_set(f, &b, "desk", "nope", &json!(1)).is_err());
     done(d.go(&shop, &d.journal(), "desk", json!({}), 0));
     assert_eq!(d.notes("desk")["runs"]["value"], 42);
-    leash::keep_admin::note_clear(&b, "desk", None).unwrap();
+    leash::keep_admin::note_clear(f, &b, "desk", None).unwrap();
     assert!(d.notes("desk").as_object().unwrap().is_empty());
     // Work: handed in from outside, made ready by hand, closed by hand.
     leash::keep_admin::add(

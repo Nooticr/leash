@@ -415,9 +415,10 @@ The settings, one by one:
 | `on fail { ... }` | What happens when a task inside runs out of attempts: here, one more try, then the owner is told and the run stops. See [`on fail`](ch10-01-on-fail.md). |
 
 A few more settings make a workflow start on its own or keep things between
-runs: `schedule`, `expose`, `notes`, `on signal` and `on ready`. They belong
-to later chapters ([Signals](ch11-01-signals.md),
-[Serving](ch15-02-serving.md), [Notes and carried work](ch12-03-notes.md)).
+runs: `schedule`, `expose`, `notes`, `on signal`, `on ready`, `one per` and `shows`. They
+belong to later chapters ([Signals](ch11-01-signals.md), [One run for
+each](ch11-07-one-for-each.md), [Serving](ch15-02-serving.md), [Notes and carried
+work](ch12-03-notes.md)).
 
 Two of these settings can also be left out. A program with exactly one agent
 that takes no inputs need not name it: every task is that agent's. And a

@@ -27,6 +27,7 @@ mod nap;
 pub(crate) use nap::spelled;
 mod notes;
 mod once;
+pub mod others;
 pub mod queued;
 mod race;
 mod reuse;
@@ -1029,6 +1030,9 @@ pub struct Runtime<'a, 'h> {
     /// The workflow this run began as, and the version of each of its notes
     /// that the run last read or wrote (shared by what runs side by side).
     kept_wf: String,
+    /// The name its own notes are kept under: the workflow's, or, for one
+    /// that is `one per` something, the one of what this run is of.
+    holder: String,
     note_versions: Arc<Mutex<HashMap<String, u64>>>,
     /// Held while a note is written and its line put on the journal.
     noting: Arc<Mutex<()>>,
@@ -1078,6 +1082,12 @@ pub struct Runtime<'a, 'h> {
     /// call and turn says which agent made it.
     scoped: bool,
     spawner: Option<Spawner<'a>>,
+    reacher: Option<crate::others::Reacher<'a>>,
+    /// The runs of other workflows a test speaks of, and those a run kept in
+    /// memory only has begun.
+    others: others::Runs,
+    /// The run a signal it had not taken began as this one ended.
+    followed_by: Option<String>,
     /// Where signals are kept for the runs that wait for them, what is told
     /// when this run leaves one there, and what a `watch` has seen.
     inbox: Option<Arc<dyn crate::inbox::Inbox + 'a>>,
@@ -1232,6 +1242,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             begun: None,
             board_at_start: Default::default(),
             kept_wf: String::new(),
+            holder: String::new(),
             note_versions: Default::default(),
             noting: Default::default(),
             active: Default::default(),
@@ -1254,6 +1265,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             call_at: None,
             scoped: crate::policy_scope::scoped(file),
             spawner: None,
+            reacher: None,
+            others: Arc::default(),
+            followed_by: None,
             inbox: None,
             on_signal: None,
             beyond: None,
@@ -1514,6 +1528,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             begun: None,
             board_at_start: self.board_at_start.clone(),
             kept_wf: self.kept_wf.clone(),
+            holder: self.holder.clone(),
             note_versions: self.note_versions.clone(),
             noting: self.noting.clone(),
             active: self.active.clone(),
@@ -1536,6 +1551,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             call_at: None,
             scoped: self.scoped,
             spawner: self.spawner.clone(),
+            reacher: self.reacher.clone(),
+            others: self.others.clone(),
+            followed_by: None,
             inbox: self.inbox.clone(),
             on_signal: self.on_signal.clone(),
             beyond: self.beyond.clone(),
@@ -1848,11 +1866,36 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // begins. It goes on the run's first line with the version of each
         // note: a run played again reads it from there, and a run that
         // writes is told if another wrote first.
+        self.holder = match crate::others::holder(self.file, wf, inputs) {
+            Ok(h) => h,
+            Err(m) => return Outcome::Failed(m),
+        };
+        // One at a time lives for what it is of; the one before it has
+        // written its last by then.
+        let mut place = None;
+        if self.fresh && queued.is_none() && wf.body.one_per.is_some() {
+            match self.one_of(wf, inputs, &self.own_id()) {
+                Ok(others::Of::Lives(run)) => {
+                    return Outcome::Failed(crate::others::taken(wf, &run));
+                }
+                Ok(others::Of::Free(p)) => place = p,
+                Ok(_) => {}
+                Err(m) => return Outcome::Failed(m),
+            }
+        }
+        // One that does not begin after all leaves the place free.
+        let unbegun = |rt: &Self, m: String| {
+            if let Some(p) = &place {
+                p.leave(&rt.own_id());
+            }
+            Outcome::Failed(m)
+        };
         let mut notes = serde_json::Map::new();
         if self.fresh && !wf.body.notes.is_empty() {
-            match self.read_notes(&wf.name, &wf.body.notes, "") {
+            let holder = self.holder.clone();
+            match self.read_notes(&holder, &wf.body.notes, "") {
                 Ok(n) => notes = n,
-                Err(m) => return Outcome::Failed(m),
+                Err(m) => return unbegun(self, m),
             }
         }
         // The shared notes it reads or writes, the same way, each under its
@@ -1867,7 +1910,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     Ok(n) => {
                         shared.insert(set.name.clone(), Value::Object(n));
                     }
-                    Err(m) => return Outcome::Failed(m),
+                    Err(m) => return unbegun(self, m),
                 }
             }
         }
@@ -2192,6 +2235,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if let Some(m) = self.journal.broken() {
             return Outcome::Failed(m);
         }
+        let _turn = match (&result, &wf.body.one_per) {
+            (Err(Stop::Waiting), _) | (_, None) => None,
+            _ if queued.is_some() => None,
+            _ => self.follow_on(wf),
+        };
         match result {
             Ok((v, steps)) => {
                 let out = Outcome::Done(v);
@@ -2206,6 +2254,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
                 if let Some(next) = &self.next_run {
                     data["goes_on"] = json!(next);
+                }
+                if let Some(next) = &self.followed_by {
+                    data["followed_by"] = json!(next);
                 }
                 self.emit("1", &wf.name, "run.done", 0, data);
                 Outcome::Done(v)
@@ -2545,6 +2596,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let a = format!("{addr}.{}{idx}", k.num);
         let p = format!("{path}/{}{idx}", k.label().replace(' ', "_"));
         let event = k.event();
+        if k.of_runs() {
+            return self.of_runs(k, &a, &p);
+        }
         // Played already: what it answered is read back, and nothing is
         // written to the store again.
         if let KeepOp::Take { queue, bind, .. } = &k.op {
@@ -2623,7 +2677,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     Some(seen.get(&full).copied().unwrap_or(0))
                 };
                 let op = Op::Write {
-                    workflow: set.clone().unwrap_or_else(|| self.kept_wf.clone()),
+                    workflow: set.clone().unwrap_or_else(|| self.holder.clone()),
                     name: name.clone(),
                     value: v.clone(),
                     add: *add,
@@ -2655,6 +2709,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 );
                 drop(turn);
             }
+            KeepOp::Show { .. }
+            | KeepOp::Stand { .. }
+            | KeepOp::Stop { .. }
+            | KeepOp::Tell { .. } => unreachable!("played by `of_runs`"),
             KeepOp::Look { queue, key, bind } => {
                 let q = self.file.queue(queue).expect("checked at compile time");
                 let kv = self.ev(key)?;
@@ -4317,6 +4375,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 }
                                 self.stop_here()?;
                             }
+                        } else {
+                            let mut beside = self.others.lock().unwrap_or_else(|e| e.into_inner());
+                            beside.slept += left;
                         }
                         self.emit(&a, &p, "wait.done", 0, json!({"def": w.def}));
                     }
@@ -4424,7 +4485,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             origin: json!({ "step": a }),
                         })));
                     }
-                    let req = Spawn {
+                    let mut req = Spawn {
                         id: format!("{}-{place}", self.run_id),
                         workflow: target.name.clone(),
                         inputs: Value::Object(inputs),
@@ -4433,11 +4494,31 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         origin: self
                             .in_its_day(json!({"run": self.run_id, "step": a, "spawn": true})),
                     };
+                    let of = self
+                        .one_of(target, &req.inputs, &req.id)
+                        .map_err(|m| Stop::Failed(format!("`spawn {}`: {m}", r.target)))?;
+                    if let others::Of::Lives(run) = of {
+                        self.emit(
+                            &a,
+                            &p,
+                            "run.spawned",
+                            0,
+                            json!({"workflow": req.workflow, "inputs": req.inputs, "child": run, "lives": true}),
+                        );
+                        self.bind(&r.out_name, Value::String(run));
+                        continue;
+                    }
+                    if let others::Of::New(run) = &of {
+                        req.id = run.clone();
+                    }
                     let begun = match &self.spawner {
                         Some(begin) => begin(&req),
                         None => Err("nothing here can begin a background run".to_string()),
                     };
                     if let Err(m) = begun {
+                        if let others::Of::Free(Some(place)) = of {
+                            place.leave(&req.id);
+                        }
                         return Err(Stop::Failed(format!("`spawn {}`: {m}", r.target)));
                     }
                     self.emit(
@@ -4933,6 +5014,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         let slots: Vec<Slot> = items.iter().map(|_| Mutex::new(None)).collect();
                         let items = &items;
                         let held = &held;
+                        // Every item reads the notes as the loop found them,
+                        // whoever plays it: a worker's second item does not
+                        // read what its first wrote.
+                        let kept = &self.notes_kept();
                         let mut workers: Vec<Runtime> =
                             forks.iter_mut().map(|h| self.worker(&mut **h)).collect();
                         let beside = self.beside || workers.len() > 1;
@@ -4990,6 +5075,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                             }
                                         }
                                         begun[i].store(true, Ordering::SeqCst);
+                                        w.notes_again(kept);
                                         w.begin_item(held, i);
                                         w.scopes.push(HashMap::from([(
                                             f.var.clone(),
@@ -12631,6 +12717,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
         }
         let (mut begun, mut skipped, mut gathered) = (vec![], vec![], vec![]);
+        let mut lives = vec![];
         for (w, listen) in self.file.listeners(name) {
             if let Some((bound, cond, src)) = &listen.skip {
                 if crate::events::skips(self.file, bound, cond, src, &v)
@@ -12658,6 +12745,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 origin: json!({"run": self.run_id, "step": a, "signal": name,
                     "signals": [{"id": format!("{}-{place}", self.run_id), "at": now_ms() + self.skew_ms, "by": self.run_id}]}),
             };
+            // One that lives for it hears the signal itself.
+            let of = self
+                .one_of(w, &req.inputs, &req.id)
+                .map_err(|m| Stop::Failed(format!("`emit {name}`: {m}")))?;
+            if let others::Of::Lives(run) = of {
+                lives.push(json!({"workflow": req.workflow, "run": run}));
+                continue;
+            }
             let res = match &self.spawner {
                 Some(begin) => begin(&req),
                 None => Err("nothing here can begin the runs that listen".to_string()),
@@ -12687,6 +12782,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                    "gathered": gathered, "def": def});
         if !elsewhere.is_empty() {
             data["to"] = Value::Array(elsewhere);
+        }
+        if !lives.is_empty() {
+            data["lives"] = Value::Array(lives);
         }
         self.emit(a, p, "signal.emitted", 0, data);
         Ok(())

@@ -219,6 +219,9 @@ anywhere else: a value may be called `note` or `limit`.
 |---|---|---|
 | `where` | `wait for signal … where`: only signals that match | [Waiting](ch11-02-waiting.md) |
 | `begin again` | ends the run and begins a fresh one of the same workflow in its place | [A run that lives for years](ch11-06-long-lives.md) |
+| `one per` | one run at a time for each account, file or conversation | [One run for each](ch11-07-one-for-each.md) |
+| `shows`, `show` | what others see of a run while it goes on | [One run for each](ch11-07-one-for-each.md) |
+| `status`, `tell`, `cancel` | how another run stands; a word to its agents; stopping it | [One run for each](ch11-07-one-for-each.md) |
 | `follow`, `every` | calls a tool again and again until a condition holds | [Waiting](ch11-02-waiting.md) |
 | `watch`, `changed` | looks at a tool on a clock and emits what is new | [Watchers and follow-ups](ch11-03-watchers.md) |
 | `webhook`, `from`, `any` | an address GitHub, Stripe, Slack and others call; each call says a signal | [Serving](ch15-02-serving.md#what-another-service-says-webhook) |

@@ -326,6 +326,11 @@ pub enum Op {
     Notes {
         workflow: String,
     },
+    /// The names notes are kept under, for a workflow that is `one per`
+    /// something: one for each (`account("ana")`).
+    Holders {
+        workflow: String,
+    },
     /// `note name = value` (or `+=`). `expect` is the version of the note
     /// the run last saw; `None` (`anyway`) writes over whatever is there.
     /// `start` is what the note is before anyone has written it.
@@ -495,7 +500,11 @@ impl Op {
         match self {
             Op::Memory(m) => m.changes(),
             Op::Lock(l) => l.changes(),
-            Op::Notes { .. } | Op::Items { .. } | Op::Status { .. } | Op::Figures { .. } => false,
+            Op::Notes { .. }
+            | Op::Holders { .. }
+            | Op::Items { .. }
+            | Op::Status { .. }
+            | Op::Figures { .. } => false,
             _ => true,
         }
     }
@@ -780,6 +789,14 @@ pub fn figures(items: &[Value], now: u64) -> Value {
 
 fn run(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
     match op {
+        Op::Holders { workflow } => {
+            let of = format!("{workflow}(");
+            let all = m["notes"].as_object().into_iter().flatten();
+            Ok(all
+                .filter(|(h, n)| h.starts_with(&of) && n.as_object().is_some_and(|n| !n.is_empty()))
+                .map(|(h, _)| json!(h))
+                .collect())
+        }
         Op::Notes { workflow } => Ok(m["notes"]
             .get(workflow)
             .cloned()

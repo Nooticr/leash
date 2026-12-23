@@ -86,6 +86,7 @@ pub mod offers;
 pub mod on_model;
 pub mod once;
 pub mod org;
+pub mod others;
 pub mod packages;
 mod page;
 pub mod parser;
@@ -266,6 +267,7 @@ fn verify_as_written(file: &mut ast::File) -> Vec<String> {
     // The type of a turn of each session, before anything reads a type.
     let mut errs = memory::derive_types(file);
     errs.extend(work::derive_types(file));
+    errs.extend(others::derive_types(file));
     // Types that take types, and the methods of each type, are in place
     // before anything reads them.
     errs.extend(generic::prepare(file));
@@ -2175,6 +2177,9 @@ pub struct Run {
     pub handlers_failed: Vec<(String, String)>,
 }
 
+/// Who is told of a run by its id.
+type Told<'a> = std::sync::Arc<dyn Fn(&str) + Send + Sync + 'a>;
+
 pub struct Engine<'a> {
     program: &'a Program,
     host: Box<dyn Host + 'a>,
@@ -2186,6 +2191,7 @@ pub struct Engine<'a> {
     meet: Option<meet::Meet>,
     inbox: Option<std::sync::Arc<dyn inbox::Inbox + 'a>>,
     on_signal: Option<runtime::SignalWatcher<'a>>,
+    on_stopped: Option<Told<'a>>,
     beyond: Option<runtime::Beyond<'a>>,
     seen: Option<std::sync::Arc<dyn events::Seen + 'a>>,
     skew_ms: u64,
@@ -2220,6 +2226,7 @@ impl<'a> Engine<'a> {
             meet: None,
             inbox: None,
             on_signal: None,
+            on_stopped: None,
             beyond: None,
             seen: None,
             skew_ms: 0,
@@ -2427,6 +2434,14 @@ impl<'a> Engine<'a> {
     /// one, the runs take it when they are next played.
     pub fn on_signal(mut self, f: impl Fn(&inbox::Signal) + Send + Sync + 'a) -> Self {
         self.on_signal = Some(std::sync::Arc::new(f));
+        self
+    }
+
+    /// Told the id of another run when this one has told it to stop (`cancel
+    /// account(user)`): one that nobody plays now can be played, only to be
+    /// wound up. The server does so, and the command line.
+    pub fn on_stopped(mut self, f: impl Fn(&str) + Send + Sync + 'a) -> Self {
+        self.on_stopped = Some(std::sync::Arc::new(f));
         self
     }
 
@@ -2698,6 +2713,21 @@ impl<'a> Engine<'a> {
         }
         if let Some(f) = self.on_signal {
             rt.on_signal(f);
+        }
+        if let Some(j) = &self.journal {
+            let dir = std::path::Path::new(j)
+                .parent()
+                .map(|d| d.to_path_buf())
+                .filter(|d| !d.as_os_str().is_empty())
+                .unwrap_or_else(|| PathBuf::from("."));
+            let (program, told) = (self.program, self.on_stopped.clone());
+            rt.reacher(std::sync::Arc::new(move |ask| {
+                let heard = others::reach(program, &dir, ask)?;
+                if let (true, None, Some(told)) = (heard, &ask.tell, &told) {
+                    told(&ask.run);
+                }
+                Ok(heard)
+            }));
         }
         rt.origin = self.origin;
         rt.no_sleep = self.no_sleep;
@@ -3518,6 +3548,9 @@ pub fn status(journal: &str) -> Result<Value, String> {
     if let Some(next) = j.goes_on() {
         shown["goes_on"] = json!(next);
     }
+    if let Some(v) = others::shown(&j.events) {
+        shown["shown"] = v;
+    }
     Ok(shown)
 }
 
@@ -4174,9 +4207,24 @@ pub struct Received {
     /// Of those, the ones whose `urgent` holds for this signal: it is a batch
     /// of its own, begun at the next look, with no window to wait for.
     pub urgent: Vec<String>,
+    /// The workflows whose run for what the signal is of lives already (`one
+    /// per`), each with that run: it hears the signal, and none is begun.
+    pub lives: Vec<(String, String)>,
     /// The journals of runs that wait for this signal and have not taken it:
     /// each is to be played now.
     pub waiting: Vec<PathBuf>,
+}
+
+/// The id of the run a signal from outside begins: made from the signal's, so
+/// that the same signal told twice names the same run.
+pub(crate) fn run_of_signal(signal: &str, id: &str, workflow: &str) -> String {
+    let plain = |t: &str| -> String {
+        t.chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect()
+    };
+    let hash = events::hash_of(&serde_json::json!(id));
+    format!("sig-{}-{hash}-{}", plain(signal), plain(workflow))
 }
 
 /// A signal from outside, kept for the runs that wait for it and told to the
@@ -4225,13 +4273,8 @@ pub fn receive_signal_at(
             sig.by = first.by;
         }
     }
-    let plain = |t: &str| -> String {
-        t.chars()
-            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-            .collect()
-    };
-    let hash = events::hash_of(&serde_json::json!(id));
     let (mut begun, mut skipped, mut gathered, mut urgent) = (vec![], vec![], vec![], vec![]);
+    let mut lives = vec![];
     for (w, listen) in program.file.listeners(signal) {
         if let Some((bound, cond, src)) = &listen.skip {
             if events::skips(&program.file, bound, cond, src, value)? {
@@ -4248,10 +4291,19 @@ pub fn receive_signal_at(
             gathered.push(w.name.clone());
             continue;
         }
+        let run = run_of_signal(signal, &id, &w.name);
+        let inputs = serde_json::json!({w.params[0].name.clone(): value});
+        // One that lives for it hears the signal itself, or leaves it to the
+        // run that comes after it.
+        let one = others::begins(&program.file, &w.name, &inputs, runs, &run, inbox::now_ms())?;
+        if let Some(living) = one {
+            lives.push((w.name.clone(), living));
+            continue;
+        }
         begun.push(runtime::Spawn {
-            id: format!("sig-{}-{hash}-{}", plain(signal), plain(&w.name)),
+            id: run,
             workflow: w.name.clone(),
-            inputs: serde_json::json!({w.params[0].name.clone(): value}),
+            inputs,
             context: serde_json::json!({}),
             role: listen.role.clone(),
             origin: serde_json::json!({"signal": signal, "from": "outside", "by": by,
@@ -4260,6 +4312,7 @@ pub fn receive_signal_at(
     }
     Ok(Received {
         waiting: inbox::waiting_for(runs, &sig),
+        lives,
         signal: sig,
         duplicate: !kept,
         begun,

@@ -124,7 +124,9 @@ deep as its data is worked out by a function.
 | Autonomous agent | a `task` with `tools`, under a [`policy`](ch09-02-approvals.md): what it may do, what waits for a person, how long it may go on |
 | Hedged call | `race isolated as lost { … } or { … } or { wait 60s … }` |
 | Saga, or compensation | [`undo { … }`](ch10-03-undo.md) next to each step that did something: played, the last first, when the workflow fails or is stopped |
-| Entity, or actor | [a run for each](ch11-06-long-lives.md), which waits for the signals that concern it and ends with `begin again(...)`. Without a run that stays: `on signal`, with a [shared note](ch12-03-notes.md#notes-several-workflows-keep) for what is known and a [lock](ch12-04-locks.md) for each |
+| Entity, or actor | [`one per user`](ch11-07-one-for-each.md) with `on signal`: one run at a time for each, with notes of its own. One that stays waits for the signals that concern it and ends with [`begin again(...)`](ch11-06-long-lives.md) |
+| Query, and update | `show` in the run, [`account.status(user)`](ch11-07-one-for-each.md) in the one that asks: answered while the run is busy. A signal changes it |
+| Cancel or hurry a child | [`cancel report(id) "why"`, `tell report(id) "..."`](ch11-07-one-for-each.md) |
 | Continue as new | `begin again(input: value)` |
 | A schedule for each person | `wait until`, then `begin again(day: day.add_days(1))` |
 | Person in the loop, who may say no and why | [`approve … refused skip`](ch09-02-approvals.md): the agent hears the reason and goes on |

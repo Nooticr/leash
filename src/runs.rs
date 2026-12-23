@@ -123,6 +123,8 @@ fn hour(ms: &Value) -> String {
 fn why(s: &Value) -> String {
     let first = |k: &str| s[k].as_array().and_then(|a| a.first()).cloned();
     match s["state"].as_str().unwrap_or("") {
+        // What it says of itself comes first, where it says something.
+        "running" | "starting" if !s["shown"].is_null() => said(&s["shown"]),
         "done" => match s["goes_on"].as_str() {
             Some(next) => format!("goes on as {next}"),
             None => said(&s["output"]),

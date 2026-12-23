@@ -207,6 +207,7 @@ pub fn run_schema(output: Value) -> Value {
                     "context": {},
                 }}},
             "said": {"type": "array", "items": {"type": "string"}},
+            "shown": {"description": "What the run says of itself now, in place of what it said before"},
             "usage": {"type": "object", "properties": {
                 "model_turns": {"type": "integer"},
                 "input_tokens": {"type": "integer"},
@@ -386,6 +387,10 @@ pub fn view(journal: &str, id: &str, role: &str) -> Result<Value, String> {
     }
     if state == "cancelled" {
         v["cancelled"] = s["cancelled"].clone();
+    }
+    // What the run says of itself (`show`), for whoever asks how it stands.
+    if !s["shown"].is_null() {
+        v["shown"] = s["shown"].clone();
     }
     // Told to stop and not there yet: it stops before its next step.
     if s["cancelling"] == true {

@@ -73,9 +73,6 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   the program is served in, and hands it inputs and signals, nothing else: what is
   carried in a queue, a note or a lock is the board's, and stays there. A run that
   another waits for (`run`, `await`) cannot go on in a fresh one.
-- **A workflow that serves one subject** for years takes what comes to it one thing at a time:
-  a question asked of it waits behind the command it is playing. `leash status` answers from
-  outside meanwhile.
 - **A person's forms** are the questions of `ask`, answered in the terminal, over HTTP or by an
   application's own page. The page `leash serve --view` shows runs, and is no place to make forms.
 - **Packages** ([§1](https://github.com/nooticr/leash/blob/main/SPEC.md#1-a-program)) come from git or from a folder: there is no registry. A

@@ -14,20 +14,45 @@ fn now() -> u64 {
 }
 
 /// The notes of each workflow: what is declared (with what is kept, or the
-/// version 0 it starts as) and what is kept that no program declares.
+/// version 0 it starts as) and what is kept that no program declares. A
+/// workflow that is `one per` something has those of each: `account("ana")`.
 pub fn notes(file: &File, board: &dyn Board, only: Option<&str>) -> Result<Value, String> {
-    let mut out = serde_json::Map::new();
+    let mut holders: Vec<(String, &[crate::ast::NoteDecl])> = vec![];
+    let every = |w: &crate::ast::Workflow| -> Result<Vec<String>, String> {
+        let workflow = w.name.clone();
+        let all = kept(board, "", &Op::Holders { workflow }, now())?;
+        let all = all.as_array().into_iter().flatten();
+        Ok(all.filter_map(|h| h.as_str().map(String::from)).collect())
+    };
     // Each workflow's own notes, then the shared ones, each set under its
     // name: the board keeps both the same way.
-    let holders = file
-        .workflows
-        .iter()
-        .map(|w| (&w.name, &w.body.notes))
-        .chain(file.shared_notes.iter().map(|s| (&s.name, &s.notes)));
-    for (holder, decls) in holders {
-        if only.is_some_and(|o| o != holder) {
-            continue;
+    match only {
+        Some(o) => match (file.workflow(o), file.shared(o)) {
+            (Some(w), _) if w.body.one_per.is_some() => {
+                holders.extend(every(w)?.into_iter().map(|h| (h, &w.body.notes[..])))
+            }
+            (Some(w), _) => holders.push((w.name.clone(), &w.body.notes)),
+            (None, Some(s)) => holders.push((s.name.clone(), &s.notes)),
+            (None, None) => match crate::others::holder_named(file, o)? {
+                Some((w, holder)) => holders.push((holder, &w.body.notes)),
+                None => return Err(format!("no workflow and no shared notes `{o}`")),
+            },
+        },
+        None => {
+            for w in &file.workflows {
+                match w.body.one_per {
+                    Some(_) => {
+                        holders.extend(every(w)?.into_iter().map(|h| (h, &w.body.notes[..])))
+                    }
+                    None => holders.push((w.name.clone(), &w.body.notes)),
+                }
+            }
+            let shared = file.shared_notes.iter();
+            holders.extend(shared.map(|s| (s.name.clone(), &s.notes[..])));
         }
+    }
+    let mut out = serde_json::Map::new();
+    for (holder, decls) in holders {
         let held = kept(
             board,
             "",
@@ -62,12 +87,7 @@ pub fn notes(file: &File, board: &dyn Board, only: Option<&str>) -> Result<Value
             }
         }
         if !list.is_empty() {
-            out.insert(holder.clone(), Value::Object(list));
-        }
-    }
-    if let Some(o) = only {
-        if file.workflow(o).is_none() && file.shared(o).is_none() {
-            return Err(format!("no workflow and no shared notes `{o}`"));
+            out.insert(holder, Value::Object(list));
         }
     }
     Ok(Value::Object(out))
@@ -80,9 +100,12 @@ pub fn note_set(
     name: &str,
     value: &Value,
 ) -> Result<Value, String> {
-    let decls = match (file.workflow(workflow), file.shared(workflow)) {
-        (Some(w), _) => &w.body.notes,
-        (None, Some(s)) => &s.notes,
+    let (decls, holder) = match (
+        crate::others::holder_named(file, workflow)?,
+        file.shared(workflow),
+    ) {
+        (Some((w, holder)), _) => (&w.body.notes, holder),
+        (None, Some(s)) => (&s.notes, s.name.clone()),
         (None, None) => return Err(format!("no workflow and no shared notes `{workflow}`")),
     };
     let n = decls
@@ -95,7 +118,7 @@ pub fn note_set(
         board,
         "",
         &Op::NoteSet {
-            workflow: workflow.into(),
+            workflow: holder,
             name: name.into(),
             value: value.clone(),
         },
@@ -103,12 +126,22 @@ pub fn note_set(
     )
 }
 
-pub fn note_clear(board: &dyn Board, workflow: &str, name: Option<&str>) -> Result<Value, String> {
+pub fn note_clear(
+    file: &File,
+    board: &dyn Board,
+    workflow: &str,
+    name: Option<&str>,
+) -> Result<Value, String> {
+    // What a program no longer declares can still be cleared.
+    let holder = match crate::others::holder_named(file, workflow)? {
+        Some((_, holder)) => holder,
+        None => workflow.to_string(),
+    };
     kept(
         board,
         "",
         &Op::NoteClear {
-            workflow: workflow.into(),
+            workflow: holder,
             name: name.map(String::from),
         },
         now(),
@@ -510,8 +543,8 @@ pub fn route(
             Some(v) => ok(note_set(file, board, wf, name, v)),
             None => failed("the body is {\"value\": ...}".into()),
         },
-        ("DELETE", ["notes", wf]) => ok(note_clear(board, wf, None)),
-        ("DELETE", ["notes", wf, name]) => ok(note_clear(board, wf, Some(name))),
+        ("DELETE", ["notes", wf]) => ok(note_clear(file, board, wf, None)),
+        ("DELETE", ["notes", wf, name]) => ok(note_clear(file, board, wf, Some(name))),
         ("GET", ["carried"]) => ok(counts(file, board).map(|c| json!({"queues": c}))),
         ("GET", ["carried", "figures"]) if file.queue("figures").is_none() => {
             ok(figures(file, board, runs))
@@ -780,11 +813,11 @@ pub fn notes_command(file: &File, board: &dyn Board, args: &[String]) -> Result<
             println!("`{name}` of `{wf}` is now version {}", r["version"]);
         }
         [wf, clear] if clear == "clear" => {
-            let r = note_clear(board, wf, None)?;
+            let r = note_clear(file, board, wf, None)?;
             println!("cleared {} note(s) of `{wf}`", r["cleared"]);
         }
         [wf, clear, name] if clear == "clear" => {
-            let r = note_clear(board, wf, Some(name))?;
+            let r = note_clear(file, board, wf, Some(name))?;
             println!("cleared {} note(s) of `{wf}`", r["cleared"]);
         }
         _ => {

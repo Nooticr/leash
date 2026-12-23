@@ -4364,8 +4364,11 @@ impl<'s> Parser<'s> {
         let none = self.is_sym("!");
         let at = usize::from(none);
         let named = matches!(self.peek_n(at + 1), Tok::Ident(_));
+        // `cancelled account("ana")`, `told account("ana") "..."`: another run.
+        let to_run = matches!(self.peek_n(at + 2), Tok::Sym("("));
         let of = ["event", "begun", "emitted", "notified"]
             .into_iter()
+            .chain(["cancelled", "told"].into_iter().filter(|_| to_run))
             .find(|w| named && self.is_kw_at(at, w));
         let Some(of) = of else {
             return Ok(None);
@@ -4384,6 +4387,23 @@ impl<'s> Parser<'s> {
             }
             "begun" => Expectation::Begun(self.seen()?),
             "emitted" => Expectation::Emitted(self.ident()?),
+            "cancelled" | "told" => {
+                let workflow = self.ident()?;
+                let which = self.which_run(&format!("expect {of} {workflow}"))?;
+                let text = match self.peek() {
+                    Tok::Str(_) => Some(self.string()?),
+                    _ if of == "told" && !none => {
+                        return self.err("expected what it was told: a text")
+                    }
+                    _ => None,
+                };
+                Expectation::Reached {
+                    workflow,
+                    which,
+                    text,
+                    stopped: of == "cancelled",
+                }
+            }
             _ => {
                 let role = self.ident()?;
                 let text = match self.peek() {
@@ -4427,6 +4447,68 @@ impl<'s> Parser<'s> {
         }
         self.expect_sym(")")?;
         Ok(args)
+    }
+
+    /// `given account("ana") running shows State { ... }`, `... done returns
+    /// ...`, `... failed "why"`: how a run of another workflow stands.
+    fn given_run(&mut self, steps: &mut Vec<TestStep>) -> PResult<bool> {
+        const STATES: [&str; 5] = ["running", "waiting", "done", "failed", "cancelled"];
+        if !matches!(self.peek(), Tok::Ident(_)) || !matches!(self.peek_n(1), Tok::Sym("(")) {
+            return Ok(false);
+        }
+        let mut depth = 0;
+        let end = self.toks[self.pos + 1..].iter().position(|t| {
+            match t.tok {
+                Tok::Sym("(") => depth += 1,
+                Tok::Sym(")") => depth -= 1,
+                _ => {}
+            }
+            depth == 0
+        });
+        let after = end
+            .and_then(|e| self.toks.get(self.pos + e + 2))
+            .map(|t| &t.tok);
+        if !matches!(after, Some(Tok::Ident(w)) if STATES.contains(&w.as_str())) {
+            return Ok(false);
+        }
+        let line = self.line();
+        let workflow = self.ident()?;
+        let which = self.which_run(&format!("given {workflow}"))?;
+        let mut g = GivenRun {
+            workflow,
+            which,
+            state: self.ident()?,
+            after: None,
+            shows: None,
+            returns: None,
+            why: None,
+            line,
+        };
+        if self.is_kw("after") {
+            self.bump();
+            g.after = Some(self.duration("`after`")?);
+        }
+        if matches!(g.state.as_str(), "failed" | "cancelled") && matches!(self.peek(), Tok::Str(_))
+        {
+            g.why = Some(self.expr()?);
+        }
+        loop {
+            if g.returns.is_none() && self.eat_kw("returns") {
+                if g.state != "done" {
+                    return Err(format!(
+                        "line {line}: only a run that is done has a result: `given {}(...) done returns ...`",
+                        g.workflow
+                    ));
+                }
+                g.returns = Some(self.expr()?);
+            } else if g.shows.is_none() && self.eat_kw("shows") {
+                g.shows = Some(self.expr()?);
+            } else {
+                break;
+            }
+        }
+        steps.push(TestStep::GivenRun(Box::new(g)));
+        Ok(true)
     }
 
     /// `account("A-17") held`, `deploy held shared for 5m`, after `given`;
@@ -4521,7 +4603,7 @@ impl<'s> Parser<'s> {
                 }
                 // `given account("A-17") held`, `given prices held shared for
                 // 5m`: a lock another run holds.
-                if self.given_held(&mut t.steps)? {
+                if self.given_held(&mut t.steps)? || self.given_run(&mut t.steps)? {
                     continue;
                 }
                 let mut n = self.ident()?;
@@ -4875,7 +4957,7 @@ impl<'s> Parser<'s> {
                 let e = if self.is_kw("done")
                     || self.is_kw("failed")
                     || self.is_kw("waiting")
-                    || self.is_kw("cancelled")
+                    || (self.is_kw("cancelled") && !matches!(self.peek_n(2), Tok::Sym("(")))
                     || self.is_kw("refused")
                 {
                     let state = self.ident()?;
@@ -7627,6 +7709,28 @@ impl<'s> Parser<'s> {
                 b.schedules.push(self.schedule()?);
             } else if self.is_kw("notes") && matches!(self.peek_n(1), Tok::Sym("{")) {
                 b.notes.extend(self.notes_block()?);
+            } else if self.is_kw("one") && self.is_kw_at(1, "per") {
+                let line = self.line();
+                self.bump();
+                self.bump();
+                let (on, src) = self.expr_src()?;
+                if b.one_per.is_some() {
+                    return Err(format!(
+                        "line {line}: a workflow says once what its runs are of: `one per {src}`"
+                    ));
+                }
+                b.one_per = Some(OnePer { on, src, line });
+            } else if self.is_kw("shows") && matches!(self.peek_n(1), Tok::Ident(_)) {
+                let line = self.line();
+                self.bump();
+                let ty = self.ty()?;
+                if b.shows.is_some() {
+                    return Err(format!(
+                        "line {line}: a workflow says once what its runs show: `shows {}`",
+                        crate::expr::type_name(&ty)
+                    ));
+                }
+                b.shows = Some((ty, line));
             } else if self.is_kw("expose") && matches!(self.peek_n(1), Tok::Str(_)) {
                 b.exposes.push(self.expose()?);
             } else if self.is_kw("access") && matches!(self.peek_n(1), Tok::Sym("{")) {
@@ -8933,6 +9037,26 @@ impl<'s> Parser<'s> {
                     && matches!(self.peek_n(4), Tok::Sym("=" | "+="))))
         {
             self.step_note(n, line)
+        } else if self.is_kw("show")
+            && !matches!(
+                self.peek_n(1),
+                Tok::Sym("=" | ":" | "." | "->" | "," | "+=") | Tok::Eof
+            )
+        {
+            let start = self.pos;
+            self.bump();
+            let value = self.expr()?;
+            Ok(Step::Keep(Keep {
+                op: KeepOp::Show { value },
+                line,
+                num: next_num(n),
+                def: self.fingerprint(start),
+            }))
+        } else if (self.is_kw("cancel") || self.is_kw("tell"))
+            && matches!(self.peek_n(1), Tok::Ident(_))
+            && matches!(self.peek_n(2), Tok::Sym("("))
+        {
+            self.step_reach(n, line)
         } else if matches!(self.peek(), Tok::Ident(k) if matches!(k.as_str(), "mark" | "refuse"))
             && matches!(self.peek_n(1), Tok::Ident(q) if self.is_queue(q))
         {
@@ -9223,7 +9347,93 @@ impl<'s> Parser<'s> {
                 def: self.fingerprint(start),
             }));
         }
+        // `let a = account.status(user)`: how a run of that workflow stands.
+        if ty.is_none()
+            && matches!(self.peek(), Tok::Ident(_))
+            && matches!(self.peek_n(1), Tok::Sym("."))
+            && self.is_kw_at(2, "status")
+            && matches!(self.peek_n(3), Tok::Sym("("))
+            && !self.has_fn("status")
+        {
+            let workflow = self.ident()?;
+            self.bump();
+            self.bump();
+            let which = self.which_run(&format!("{workflow}.status"))?;
+            return some(Step::Keep(Keep {
+                op: KeepOp::Stand {
+                    workflow,
+                    which,
+                    bind: name,
+                },
+                line,
+                num: next_num(n),
+                def: self.fingerprint(start),
+            }));
+        }
         Ok(None)
+    }
+
+    /// `(user)`: which run of a workflow is meant, by its id, or by what the
+    /// workflow is `one per` of.
+    fn which_run(&mut self, what: &str) -> PResult<Expr> {
+        let line = self.line();
+        self.expect_sym("(")?;
+        if self.is_sym(")") {
+            return Err(format!(
+                "line {line}: `{what}(...)` says which run: the id `spawn` gave, or, for a workflow that is `one per` something, that"
+            ));
+        }
+        let which = self.expr()?;
+        self.eat_sym(",");
+        self.expect_sym(")")?;
+        Ok(which)
+    }
+
+    /// `cancel account(user) "why" -> stopped`, `tell account(user) "..." ->
+    /// heard`: what a run says to another.
+    #[inline(never)]
+    fn step_reach(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
+        let start = self.pos;
+        let verb = self.ident()?;
+        let workflow = self.ident()?;
+        let which = self.which_run(&format!("{verb} {workflow}"))?;
+        // What is said is on the same line: the next one may begin with a text.
+        let said = matches!(self.peek(), Tok::Str(_)) || {
+            let here = self.toks[self.pos - 1].line;
+            self.line() == here && matches!(self.peek(), Tok::Ident(_))
+        };
+        let words = if said { Some(self.expr()?) } else { None };
+        let bind = if self.eat_sym("->") {
+            Some(self.ident()?)
+        } else {
+            None
+        };
+        let op = if verb == "cancel" {
+            KeepOp::Stop {
+                workflow,
+                which,
+                reason: words,
+                bind,
+            }
+        } else {
+            let Some(text) = words else {
+                return Err(format!(
+                    "line {line}: `tell {workflow}(...)` says something to the agents at work in that run: `tell {workflow}(...) \"Look in France only\"`"
+                ));
+            };
+            KeepOp::Tell {
+                workflow,
+                which,
+                text,
+                bind,
+            }
+        };
+        Ok(Step::Keep(Keep {
+            op,
+            line,
+            num: next_num(n),
+            def: self.fingerprint(start),
+        }))
     }
 
     /// A branch of `step`, out of line: each arm inlined there made the

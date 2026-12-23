@@ -204,7 +204,7 @@ punctuation."
     "egress" "spotlight" "quarantined" "pii" "secret" "datamark" "delimit"
     "cascade" "trial" "webhook" "sample" "best" "picks" "trusted" "snapshot" "unsure" "with" "quota"
     "goal" "mark" "hand" "refuse" "helped" "priority" "due" "assign" "stage"
-    "evidence" "comment" "received"
+    "evidence" "comment" "received" "show" "shows" "tell"
     "moderation" "injection_scan" "web_search" "sandbox" "delegates" "makes")
   "The other keywords.  Leash keywords are keywords by their place.")
 

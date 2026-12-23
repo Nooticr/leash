@@ -103,11 +103,10 @@ instead.
 
 ## Beginning the first
 
-A signal can begin the first run, or an application, with an id of its own. What must not
-happen is two runs for one account. Over HTTP, `POST /runs` with a `key` (`"key": "ana"`) begins one run
-however often it is asked. In the program, a workflow that answers "somebody new" can keep
-a [shared note](ch12-03-notes.md) of who has an account, under a
-[lock](ch12-04-locks.md) for each, and `spawn account(user: who) -> id` when there is none.
+A signal can begin the first run, or a `spawn`, or an application over HTTP. What must not
+happen is two runs for one account. `one per user`, in the settings of the workflow, sees to
+that: while a run lives for Ana, whatever would begin another gets that one. [The next
+section](ch11-07-one-for-each.md) is about it, and about asking a run how it stands.
 
 A workflow that begins again is a run of its own. `run account(...)`, which waits for a
 result, is refused, and the compiler says to `spawn` it.
@@ -180,6 +179,5 @@ Runs that end within a second of beginning are counted, and after as many as the
 - `leash runs` and `leash status` say which run goes on; `expect begun w(input: value)` tests what
   was handed over.
 
-The next chapter, [What outlives a run](ch12-00-outlive.md), turns to what a program
-keeps from one run to the next: what it remembers of each customer, the
-knowledge it answers from, and the work it carries over.
+The next section, [One run for each, and asking how it stands](ch11-07-one-for-each.md), keeps
+two runs from serving one customer, and lets others ask how the one there is stands.

@@ -440,7 +440,13 @@ impl<'a> Asked<'a> {
             .cloned()
             .collect();
         if !own.is_empty() {
-            globals.extend(notes_of(&workflow.name, &own)?);
+            // Those of the run the moment would begin.
+            let mut with = serde_json::Map::new();
+            for (n, e) in &s.inputs {
+                with.insert(n.clone(), crate::testing::eval_in(file, e, &Value::Null)?);
+            }
+            let holder = crate::others::holder(file, workflow, &Value::Object(with))?;
+            globals.extend(notes_of(&holder, &own)?);
         }
         for set in file.shared_notes.iter().filter(|x| read.contains(&x.name)) {
             let v = notes_of(&set.name, &set.notes)?;

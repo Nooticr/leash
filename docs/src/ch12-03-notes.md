@@ -597,6 +597,8 @@ Shared notes are notes in all else, held to the same rules:
 - Each write is a line `note.written`, untrusted text is refused unless the
   note says `untrusted`, and the `policy` keeps and redacts them as it does
   a workflow's own.
+- A workflow that keeps [one run for each](ch11-07-one-for-each.md) keeps its own notes for each; a
+  shared set is one for all of them.
 - `leash notes <program> care`, `GET /notes/care` and `PUT
   /notes/care/{name}` show and edit them; `given care.week = 12` and `expect
   care.week == 0` in a test.

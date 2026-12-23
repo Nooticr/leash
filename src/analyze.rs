@@ -651,6 +651,7 @@ fn read(path: &str) -> Report {
     // The type of a turn of each session, before anything reads a type.
     let mut linked = crate::memory::derive_types(&mut file);
     linked.extend(crate::work::derive_types(&mut file));
+    linked.extend(crate::others::derive_types(&mut file));
     linked.extend(crate::generic::prepare(&mut file));
     if linked.is_empty() {
         linked = crate::link::link(&mut file);

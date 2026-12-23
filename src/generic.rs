@@ -518,6 +518,12 @@ pub fn each_expr(file: &mut File, f: &mut dyn FnMut(&mut Expr)) {
                     go(k, f);
                     go(e, f);
                 }
+                TestStep::GivenRun(g) => {
+                    go(&mut g.which, f);
+                    for e in g.shows.iter_mut().chain(&mut g.returns).chain(&mut g.why) {
+                        go(e, f);
+                    }
+                }
                 TestStep::Task(_, attempts, _) => {
                     for a in attempts {
                         for (_, args) in &mut a.calls {

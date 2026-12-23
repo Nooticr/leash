@@ -20,6 +20,8 @@ struct Typer<'a> {
     errs: Vec<String>,
     /// The workflow whose steps are being read.
     wf: String,
+    /// The type of what each workflow is `one per` of, once known.
+    of_runs: HashMap<String, Type>,
     /// For each open workflow, the agent that performs its tasks that name
     /// none, when the program says which by name.
     performers: Vec<Option<String>>,
@@ -403,6 +405,7 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         f,
         errs: vec![],
         wf: String::new(),
+        of_runs: HashMap::new(),
         performers: vec![],
         yields: vec![],
         yield_mix: vec![],
@@ -622,6 +625,30 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
             );
         }
     }
+    // What each workflow is `one per` of, known before the steps that speak
+    // of its runs are read.
+    for w in &f.workflows {
+        let Some(one) = &w.body.one_per else { continue };
+        let inputs = w
+            .params
+            .iter()
+            .map(|p| (p.name.clone(), Some(p.ty.clone())))
+            .collect();
+        let scopes: Scopes = vec![inputs];
+        if let Some(ty) = t.expr(&one.on, &scopes, &mut vec![], one.line) {
+            if !names_one(f, &ty, 0) {
+                t.err(
+                    one.line,
+                    format!(
+                        "`one per {}`: it is {}, and what a run is of is a text, a whole number, a choice, or a record or tuple of these",
+                        one.src,
+                        article(&ty)
+                    ),
+                );
+            }
+            t.of_runs.insert(w.name.clone(), ty);
+        }
+    }
     for w in &f.workflows {
         ITEM.with(|i| i.set(if recording() { w.line } else { 0 }));
         let mut globals: HashMap<String, Ty> =
@@ -733,6 +760,25 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
                 TestStep::GivenKept(_, k, e) => {
                     read(k, test.line, &mut t);
                     read(e, test.line, &mut t);
+                }
+                TestStep::GivenRun(g) => {
+                    let w = f.workflow(&g.workflow);
+                    let shows = w.and_then(|w| w.body.shows.as_ref()).map(|(t, _)| t);
+                    let gives = w.map(|w| &w.out_type);
+                    let text = Type::Text;
+                    let of = subject_type(f, &g.workflow, &t.of_runs);
+                    let mut held = |e: &Option<Expr>, ty: Option<&Type>, what: &str| {
+                        let Some(e) = e else { return };
+                        let got = t.expr(e, &scopes, &mut vec![], g.line);
+                        if let Some(ty) = ty {
+                            t.member(e, &Some(ty.clone()), g.line);
+                            t.fits(&got, ty, g.line, what);
+                        }
+                    };
+                    held(&g.shows, shows, "what the run shows");
+                    held(&g.returns, gives, "what the run gave");
+                    held(&g.why, Some(&text), "why it ended");
+                    held(&Some(g.which.clone()), of.as_ref(), "which run is meant");
                 }
                 TestStep::Task(_, attempts, _) => {
                     for a in attempts {
@@ -1706,6 +1752,28 @@ impl<'a> Typer<'a> {
                 &format!("the evidence of an item of `{}`", q.name),
             );
         }
+    }
+
+    /// `account(user)`, in a step that speaks of a run: what the workflow is
+    /// `one per` of, or the id of the run.
+    fn which_run(&mut self, workflow: &str, which: &Expr, scopes: &Scopes, k: &crate::ast::Keep) {
+        let got = self.expr(which, scopes, &mut vec![], k.line);
+        let Some(want) = subject_type(self.f, workflow, &self.of_runs) else {
+            return;
+        };
+        self.member(which, &Some(want.clone()), k.line);
+        let of = self
+            .f
+            .workflow(workflow)
+            .and_then(|w| w.body.one_per.as_ref())
+            .map(|o| format!("its `{}`", o.src))
+            .unwrap_or_else(|| "the id of a run".into());
+        self.fits(
+            &got,
+            &want,
+            k.line,
+            &format!("what says which run of `{workflow}` is meant ({of})"),
+        );
     }
 
     fn fits(&mut self, got: &Ty, want: &Type, line: usize, what: &str) {
@@ -6087,6 +6155,59 @@ impl<'a> Typer<'a> {
                         let got = self.expr(reason, scopes, &mut vec![], k.line);
                         self.fits(&got, &Type::Text, k.line, "a reason");
                     }
+                    KeepOp::Show { value } => {
+                        // `wf` may be one nested in the workflow that shows.
+                        let ty = self
+                            .f
+                            .workflow(&self.wf)
+                            .or_else(|| self.f.workflow(wf))
+                            .and_then(|w| w.body.shows.clone());
+                        if let Some((ty, _)) = ty {
+                            self.member(value, &Some(ty.clone()), k.line);
+                            let got = self.expr(value, scopes, &mut vec![], k.line);
+                            self.fits(&got, &ty, k.line, "what is shown");
+                        }
+                    }
+                    KeepOp::Stand {
+                        workflow,
+                        which,
+                        bind: name,
+                    } => {
+                        self.which_run(workflow, which, scopes, k);
+                        let made = self
+                            .f
+                            .workflow(workflow)
+                            .map(|_| Type::Named(crate::others::type_name(workflow)));
+                        bind(scopes, name, made, None);
+                    }
+                    KeepOp::Stop {
+                        workflow,
+                        which,
+                        reason,
+                        bind: name,
+                    } => {
+                        self.which_run(workflow, which, scopes, k);
+                        if let Some(r) = reason {
+                            let got = self.expr(r, scopes, &mut vec![], k.line);
+                            self.fits(&got, &Type::Text, k.line, "why a run is stopped");
+                        }
+                        if let Some(n) = name {
+                            bind(scopes, n, Some(Type::Bool), None);
+                        }
+                    }
+                    KeepOp::Tell {
+                        workflow,
+                        which,
+                        text,
+                        bind: name,
+                    } => {
+                        self.which_run(workflow, which, scopes, k);
+                        let got = self.expr(text, scopes, &mut vec![], k.line);
+                        self.fits(&got, &Type::Text, k.line, "what is told");
+                        if let Some(n) = name {
+                            bind(scopes, n, Some(Type::Bool), None);
+                        }
+                    }
                     KeepOp::Count { bind: name, .. } => {
                         bind(
                             scopes,
@@ -6263,6 +6384,32 @@ fn bind(scopes: &mut Scopes, name: &str, ty: Ty, mixed: Option<String>) {
         scope.insert(mixed_key(name), Some(Type::Named(why)));
     } else {
         scope.remove(&mixed_key(name));
+    }
+}
+
+/// Whether a value of this type can say which run is meant: written the same
+/// each time, whoever gives it.
+fn names_one(f: &File, t: &Type, depth: usize) -> bool {
+    if depth > 6 {
+        return false;
+    }
+    match t {
+        Type::Text | Type::Int | Type::Url | Type::Bool => true,
+        Type::Tuple(all) => all.iter().all(|t| names_one(f, t, depth + 1)),
+        Type::Named(n) => f.type_decl(n).is_some_and(|d| {
+            !d.choices.is_empty()
+                || (!d.fields.is_empty()
+                    && d.fields.iter().all(|(_, t)| names_one(f, t, depth + 1)))
+        }),
+        _ => false,
+    }
+}
+
+/// The type of what says which run of a workflow is meant.
+fn subject_type(f: &File, workflow: &str, of_runs: &HashMap<String, Type>) -> Option<Type> {
+    match &f.workflow(workflow)?.body.one_per {
+        Some(_) => of_runs.get(workflow).cloned(),
+        None => Some(Type::Text),
     }
 }
 

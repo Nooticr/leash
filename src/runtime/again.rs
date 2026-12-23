@@ -69,6 +69,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
         } else if first["data"]["who"].is_string() {
             next.origin["who"] = first["data"]["who"].clone();
         }
+        // What it showed is shown until the next one says otherwise; and it is
+        // the next one that is now of what this one was.
+        if let Some(v) = self.shown() {
+            next.origin["shown"] = v;
+        }
+        let wf = self.file.workflow(&next.workflow);
+        if let (Some(wf), Some(dir)) = (wf, self.journal.with(|j| j.folder())) {
+            let place = crate::others::place(self.file, wf, &next.inputs, &dir)
+                .map_err(|m| Stop::Failed(format!("`begin again`: {m}")))?;
+            if let Some(place) = place {
+                place
+                    .hand_over(&self.own_id(), &next.id, now)
+                    .map_err(|m| Stop::Failed(format!("`begin again`: {m}")))?;
+            }
+        }
         let begun = match &self.spawner {
             Some(begin) => begin(&next),
             None => Err("nothing here can begin a run".to_string()),

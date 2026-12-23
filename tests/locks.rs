@@ -1462,5 +1462,8 @@ workflow blind() -> List<Int> {
 test "alike" { run blind() as owner  expect result == [0, 0, 0, 3] }
 test "beside" { run beside() as owner  expect result.at(5) == "1" }
 "#;
-    tested(&format!("{KEEPERS}{both}"));
+    // The same whoever plays an item: one worker may play several.
+    for _ in 0..12 {
+        tested(&format!("{KEEPERS}{both}"));
+    }
 }

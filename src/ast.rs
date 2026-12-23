@@ -765,6 +765,13 @@ impl Step {
                 }
                 KeepOp::Propose { because, .. } => out.push(because),
                 KeepOp::Look { key, .. } => out.push(key),
+                KeepOp::Show { value } => out.push(value),
+                KeepOp::Stand { which, .. } => out.push(which),
+                KeepOp::Stop { which, reason, .. } => {
+                    out.push(which);
+                    out.extend(reason.iter_mut());
+                }
+                KeepOp::Tell { which, text, .. } => out.extend([which, text]),
                 KeepOp::Take { .. } | KeepOp::Count { .. } => {}
             },
             Step::Hold(h) => out.extend(h.on.iter_mut().flat_map(|o| o.args.iter_mut())),
@@ -999,10 +1006,23 @@ pub struct Body {
     /// `on ready fixes as ops`: a run begins when work carried in that queue
     /// is ready.
     pub ready_listens: Vec<ReadyListen>,
+    /// `one per user`: one run at a time lives for each value of it.
+    pub one_per: Option<OnePer>,
+    /// `shows State`: the type of what its runs `show`, and the line.
+    pub shows: Option<(Type, usize)>,
     pub steps: Vec<Step>,
     /// A fingerprint of everything in the body that is not a step: its
     /// settings and its hooks.
     pub frame: u32,
+}
+
+/// `one per user`, in a workflow: what its runs are of, worked out of its
+/// inputs. While one lives, no other begins for the same.
+#[derive(Debug, Clone)]
+pub struct OnePer {
+    pub on: Expr,
+    pub src: String,
+    pub line: usize,
 }
 
 /// `expose "/sdr" as visitor { key: SDR_KEY  limit: 60 per minute }`, in a
@@ -1571,6 +1591,32 @@ pub enum KeepOp {
         key: Expr,
         bind: String,
     },
+    /// `show State { ... }`: what this run says of itself, for whoever asks
+    /// how it stands. The last one said counts.
+    Show { value: Expr },
+    /// `let a = account.status(user)`: how the run of that workflow stands,
+    /// by its id, or by what it is `one per` of.
+    Stand {
+        workflow: String,
+        which: Expr,
+        bind: String,
+    },
+    /// `cancel account(user) "asked to leave" -> stopped`: that run is told
+    /// to stop.
+    Stop {
+        workflow: String,
+        which: Expr,
+        reason: Option<Expr>,
+        bind: Option<String>,
+    },
+    /// `tell account(user) "Look in France only" -> heard`: a word to the
+    /// agents at work in that run.
+    Tell {
+        workflow: String,
+        which: Expr,
+        text: Expr,
+        bind: Option<String>,
+    },
     /// `propose rule refunds auto when cents <= 5000 because "..."`: the
     /// run asks the roles that may change the rule; only a yes sets it.
     Propose {
@@ -1606,6 +1652,13 @@ impl Keep {
     pub fn op_work_exprs(&self) -> Vec<&Expr> {
         self.work().map(|w| w.exprs()).unwrap_or_default()
     }
+    /// Whether it speaks of runs, and needs no board to do so.
+    pub fn of_runs(&self) -> bool {
+        matches!(
+            self.op,
+            KeepOp::Show { .. } | KeepOp::Stand { .. } | KeepOp::Stop { .. } | KeepOp::Tell { .. }
+        )
+    }
     /// The event the journal holds when the step has been played.
     pub fn event(&self) -> &'static str {
         match self.op {
@@ -1619,6 +1672,10 @@ impl Keep {
             KeepOp::Refuse { .. } => "queue.refused",
             KeepOp::Count { .. } => "queue.counted",
             KeepOp::Propose { .. } => "rule.proposed",
+            KeepOp::Show { .. } => "run.shown",
+            KeepOp::Stand { .. } => "run.looked",
+            KeepOp::Stop { .. } => "run.stopped",
+            KeepOp::Tell { .. } => "run.spoken",
         }
     }
     /// What the step is called in a plan and in the journal's addresses.
@@ -1642,6 +1699,10 @@ impl Keep {
             KeepOp::Refuse { queue, .. } => format!("refuse {queue}"),
             KeepOp::Count { queue, .. } => format!("count {queue}"),
             KeepOp::Propose { rule, .. } => format!("propose {rule}"),
+            KeepOp::Show { .. } => "show".into(),
+            KeepOp::Stand { workflow, .. } => format!("status {workflow}"),
+            KeepOp::Stop { workflow, .. } => format!("cancel {workflow}"),
+            KeepOp::Tell { workflow, .. } => format!("tell {workflow}"),
         }
     }
     pub fn says(&self) -> &'static str {
@@ -1659,6 +1720,10 @@ impl Keep {
             KeepOp::Refuse { .. } => "refuses an item handed in, back to where it came from",
             KeepOp::Count { .. } => "reads a queue's work figures, from its history",
             KeepOp::Propose { .. } => "proposes a change to a rule; a person decides",
+            KeepOp::Show { .. } => "says how the run stands, for whoever asks",
+            KeepOp::Stand { .. } => "reads how another run stands",
+            KeepOp::Stop { .. } => "tells another run to stop",
+            KeepOp::Tell { .. } => "says something to the agents of another run",
         }
     }
 }
@@ -4135,6 +4200,15 @@ pub enum Expectation {
     /// `expect told describe "refused before"`: what a task's agent was
     /// sent, as its first message, holds this text.
     Told(String, String),
+    /// `expect cancelled account("ana")`, `expect told account("ana") "..."`:
+    /// what the run said to another.
+    Reached {
+        workflow: String,
+        which: Expr,
+        text: Option<String>,
+        /// It was told to stop, and not only told.
+        stopped: bool,
+    },
     /// `expect snapshot`, `expect snapshot "name" of result.summary`: the
     /// value, as the run left it, is the one a file of `snapshots/` holds.
     /// The expression is `result` when none is written.
@@ -4176,6 +4250,21 @@ impl Expectation {
             _ => &mut [],
         }
     }
+}
+
+/// `given account("ana") done returns State { ... }`, in a test.
+#[derive(Debug, Clone)]
+pub struct GivenRun {
+    pub workflow: String,
+    pub which: Expr,
+    /// `running`, `waiting`, `done`, `failed` or `cancelled`.
+    pub state: String,
+    /// `after 10m`: until then it runs.
+    pub after: Option<String>,
+    pub shows: Option<Expr>,
+    pub returns: Option<Expr>,
+    pub why: Option<Expr>,
+    pub line: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -4233,6 +4322,9 @@ pub enum TestStep {
     /// `given account("A-17") held`, `given prices held shared for 5m`: a
     /// lock another run holds before the run, for ever or for a time.
     GivenHeld(HoldOn, Option<String>, usize),
+    /// `given account("ana") running shows State { ... }`: how a run of
+    /// another workflow stands.
+    GivenRun(Box<GivenRun>),
     /// `signal customer_replied(Reply { ... })`: while the run waits, this
     /// signal arrives from outside.
     Signal(String, Expr, usize),

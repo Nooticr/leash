@@ -973,6 +973,28 @@ impl Journal {
         })
     }
 
+    /// The folder the journal is in, if it is a file.
+    pub fn folder(&self) -> Option<std::path::PathBuf> {
+        let dir = std::path::Path::new(self.path.as_deref()?).parent()?;
+        Some(match dir.as_os_str().is_empty() {
+            true => std::path::PathBuf::from("."),
+            false => dir.to_path_buf(),
+        })
+    }
+
+    /// The name of the journal's file without its ending: the id others know
+    /// the run by.
+    pub fn named(&self) -> Option<String> {
+        let stem = std::path::Path::new(self.path.as_deref()?).file_stem()?;
+        stem.to_str().map(String::from)
+    }
+
+    /// When the last line was written, in ms since the epoch.
+    pub fn last_at(&self) -> u64 {
+        let last = self.events.last();
+        last.and_then(|e| e["ts"].as_u64()).unwrap_or(0)
+    }
+
     /// The run that goes on in the place of this one (`begin again`).
     pub fn goes_on(&self) -> Option<&str> {
         self.over()?["data"]["goes_on"].as_str()
@@ -1722,6 +1744,35 @@ pub fn fmt_event(ev: &Value) -> String {
             if d["add"] == true { "+" } else { "=" },
             short(&d["value"], 40),
             short(&d["now"], 40)
+        ),
+        "run.shown" => short(&d["value"], 80),
+        "run.looked" => format!(
+            "{}({}): {}{}",
+            s(&d["workflow"]),
+            short(&d["which"], 40),
+            s(&d["status"]["state"]),
+            match d["status"]["shown"].is_null() {
+                true => String::new(),
+                false => format!(", shows {}", short(&d["status"]["shown"], 60)),
+            }
+        ),
+        "run.stopped" | "run.spoken" => format!(
+            "{}({}) {}{}",
+            s(&d["workflow"]),
+            short(&d["which"], 40),
+            short(
+                if d["text"].is_null() {
+                    &d["reason"]
+                } else {
+                    &d["text"]
+                },
+                60
+            ),
+            match (d["heard"] == true, kind.as_str()) {
+                (true, _) => "",
+                (_, "run.stopped") => ": it was not going on",
+                _ => ": nobody was there to hear",
+            }
         ),
         "note.written" => format!(
             "{} {} {} -> now {} (version {})",
