@@ -26,7 +26,8 @@ included. One that fails is told to a person, and the others are still played.
 
 **A `call` has a policy of its own.** `call charge(...) -> receipt: Text { on fail
 transient { retry 5 backoff 2s }  on fail { skip } }`: tried again under one key, so that a
-service does it once, or gone on without.
+service does it once, or gone on without. `calls { within: 20s  on fail transient { retry 5 backoff 2s } }`
+says it once for every `call` of a workflow.
 
 **A run that lives for years.** `begin again(points: now)` ends a run and begins a fresh one of
 the same workflow in its place, with an empty journal. Signals that nobody took go on

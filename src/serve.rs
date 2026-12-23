@@ -7112,17 +7112,22 @@ fn start_exposed(
     Ok((id, true))
 }
 
-/// The run as its caller sees it, once it has moved on from `running` or
-/// the wait is over.
+/// The run as its caller sees it, once it is over or asks the caller
+/// something, or the wait is. One that waits for a signal, a moment or
+/// somebody else may go on while the caller waits.
 fn view_after(file: &crate::ast::File, path: &str, id: &str, e: &Expose, wait: Duration) -> Value {
     let until = std::time::Instant::now() + wait;
     loop {
         let v = endpoint::view(file, path, id, e)
             .unwrap_or_else(|_| json!({"id": id, "state": "running", "asks": [], "said": []}));
-        if v["state"] != "running" || std::time::Instant::now() >= until {
+        let asks = v["asks"].as_array().is_some_and(|a| !a.is_empty());
+        let goes_on = v["state"] == "running" || v["state"] == "waiting" && !asks;
+        if !goes_on || std::time::Instant::now() >= until {
             return v;
         }
-        std::thread::sleep(Duration::from_millis(50));
+        // One that waits is looked at less often: each look reads its journal.
+        let nap = if v["state"] == "running" { 50 } else { 200 };
+        std::thread::sleep(Duration::from_millis(nap));
     }
 }
 

@@ -533,9 +533,9 @@ pub fn retries(sect: &[Action]) -> Retries {
                 )
             }
             Action::Backoff(d, most, jitter) => {
-                let ms = |d: &str| crate::expr::fine_ms(d).map(|m| m as u64);
-                r.backoff = ms(d);
-                r.most = most.as_deref().and_then(ms);
+                r.backoff = crate::expr::fine_ms(d).map(|m| m as u64);
+                let most = most.as_deref().and_then(crate::expr::fine_ms);
+                r.most = most.map(|m| m as u64);
                 r.jitter = *jitter;
             }
             _ => {}

@@ -1013,6 +1013,9 @@ pub struct Body {
     pub ready_listens: Vec<ReadyListen>,
     /// `one per user`: one run at a time lives for each value of it.
     pub one_per: Option<OnePer>,
+    /// `calls { ... }`: what its calls do that do not say so themselves.
+    /// They have it already; this is where it was said.
+    pub calls: Option<Calls>,
     /// `shows State`: the type of what its runs `show`, and the line.
     pub shows: Option<(Type, usize)>,
     pub steps: Vec<Step>,
@@ -1203,9 +1206,49 @@ pub struct CallStep {
     /// workflow's `on fail` is for its tasks.
     pub on_fail: Option<Vec<Action>>,
     pub within: Option<Within>,
+    /// The line of the `calls { ... }` whose `on fail` it has, when it says
+    /// none of its own.
+    pub shared: Option<usize>,
     pub line: usize,
     pub num: usize,
     pub def: u32,
+}
+
+/// `calls { within: 20s  on fail transient { retry 3 } }`, in a workflow: what
+/// every `call` of it has that does not say so itself.
+#[derive(Debug, Clone)]
+pub struct Calls {
+    pub on_fail: Option<Vec<Action>>,
+    pub within: Option<Within>,
+    pub line: usize,
+}
+
+impl Calls {
+    /// Gives it to the calls below, and says whether there is one.
+    pub fn give(&self, steps: &mut [Step]) -> bool {
+        let mut any = false;
+        for s in steps {
+            match s {
+                Step::Call(c) => {
+                    any = true;
+                    if c.on_fail.is_none() && self.on_fail.is_some() {
+                        c.on_fail = self.on_fail.clone();
+                        c.shared = Some(self.line);
+                    }
+                    if c.within.is_none() {
+                        c.within = self.within.clone();
+                    }
+                }
+                Step::Workflow(w) => any |= self.give(&mut w.body.steps),
+                s => {
+                    for b in s.blocks_mut() {
+                        any |= self.give(b);
+                    }
+                }
+            }
+        }
+        any
+    }
 }
 
 #[derive(Debug, Clone)]

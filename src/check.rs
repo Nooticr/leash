@@ -28,6 +28,8 @@ struct Inherited<'a> {
 }
 
 struct Checker<'a> {
+    /// The lines of the `calls { ... }` whose policy was read already.
+    calls_held: HashSet<usize>,
     /// Set while reading an `ensure`, the one place a `check` may stand.
     in_ensure: bool,
     f: &'a File,
@@ -235,6 +237,7 @@ pub const EVENT_KINDS: [&str; 135] = [
 
 pub fn check(f: &File) -> Vec<String> {
     let mut c = Checker {
+        calls_held: HashSet::new(),
         in_ensure: false,
         f,
         errs: vec![],
@@ -4516,19 +4519,30 @@ impl<'a> Checker<'a> {
     /// those of a task; the plain part holds back its retries too, since no
     /// agent reads the failure and does better at once.
     fn call_policy(&mut self, c: &CallStep, all: &[Action]) {
-        let what = format!("`call {}`", c.tool);
+        // One that several calls share (`calls { ... }`) is held to its rules
+        // once, where it is written.
+        if let Some(at) = c.shared {
+            if !self.calls_held.insert(at) {
+                return;
+            }
+        }
+        let line = c.shared.unwrap_or(c.line);
+        let what = match c.shared {
+            Some(_) => "`calls`".to_string(),
+            None => format!("`call {}`", c.tool),
+        };
         for a in all {
             let word = match a {
                 Action::Escalate(_) => "`escalate to` hands a task to another agent",
                 Action::Ask(..) => "`ask` is for a task",
                 _ => continue,
             };
-            self.err(c.line, format!("the `on fail` of {what}: {word}, and no agent makes a `call`: write `skip`, and an `if {} == none` after it that asks", c.out_name));
+            self.err(line, format!("the `on fail` of {what}: {word}, and no agent makes a `call`: write `skip`, and an `if {} == none` after it that asks", c.out_name));
             return;
         }
         let plain = crate::failure::plain(all);
         if !plain.is_empty() || all.is_empty() {
-            self.kind_policy(None, plain, c.line);
+            self.kind_policy(None, plain, line);
         }
         for s in crate::failure::sections(all) {
             self.kind_policy(Some(&s), s.acts, s.line);

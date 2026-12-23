@@ -535,6 +535,58 @@ does the thing once, and a limit of the policy counts one call. What is made aga
 a tool that *failed*. A call the policy blocks, or one a person refused, would end the
 same way a second time, and ends the workflow.
 
+### The same for every call
+
+A workflow that calls ten tools of a service that is down now and then need not say so
+ten times. `calls { … }`, among the settings of the workflow, holds for every `call` in
+it, inside its loops, its branches and its `undo`s too:
+
+*Listing 10-13: one policy for all the calls (main.leash)*
+
+```leash
+use roles { owner }
+
+api shop {
+  url: "https://shop.example/api"
+  tool stock(item: Text) -> Int get "/stock/{item}" "How many are left."
+  tool parcel(order: Text) -> Text post "/parcels" "Orders a parcel, and gives its number."
+  tool label(number: Text) -> Text get "/labels/{number}" "The label of a parcel."
+}
+
+main(order: Text = "A-17", item: Text = "lamp") {
+  calls {
+    within: 20s
+    on fail transient { retry 5 backoff 2s up to 10s }
+    on fail           { notify owner "{order} stands still: {failure_reason}"  abort }
+  }
+  call stock(item: item) -> left: Int? { on fail { skip } }
+  call parcel(order: order) -> number: Text
+  call label(number: number) -> label: Text
+  return "{number}: {label}; {left ?? 0} left; asked {work(number).attempts} times"
+}
+
+test "the shop was down twice" {
+  run main() as owner
+  tool stock fails "503 busy"
+  tool parcel fails "503 busy" then fails "503 busy" then returns "P-9"
+  tool label returns "A-17 to Lyon"
+  expect result == "P-9: A-17 to Lyon; 0 left; asked 3 times"
+}
+
+test "an order the shop does not know" {
+  run main() as owner
+  tool stock returns 3
+  tool parcel fails "422 no such order"
+  expect failed
+  expect notified owner "A-17 stands still"
+}
+```
+
+`stock` has an `on fail` of its own, and that one alone: it is not tried again. It says
+nothing of time, so its `within` is the 20 seconds of the others. `skip` cannot stand in
+`calls`: going on without an answer is for each call to say, since its type is
+optional then.
+
 An `on fail` on a workflow that has no task in it is played by nothing, and `leash
 check` warns of it.
 
@@ -567,7 +619,7 @@ that can be tried again is offered either only reads or is done once.
 Sometimes the program itself knows that the work cannot go on. The `fail`
 step stops the workflow there, failed, with a reason:
 
-*Listing 10-13: `fail`, with the hooks that observe the end (main.leash)*
+*Listing 10-14: `fail`, with the hooks that observe the end (main.leash)*
 
 ```leash
 use roles { owner }
@@ -624,7 +676,7 @@ A hook is a block of actions attached to a moment of a workflow. Unlike
 observe: they tell people, write a line on the journal, or call your
 application. They never change what the run does.
 
-*Listing 10-14: the forms of the hooks*
+*Listing 10-15: the forms of the hooks*
 
 ```leash,fragment
 before task      { <actions> }     // before each task inside the workflow
@@ -647,7 +699,7 @@ The actions a hook may hold are:
 
 Here is the welcome note with every kind of hook:
 
-*Listing 10-15: hooks around the welcome note (main.leash)*
+*Listing 10-16: hooks around the welcome note (main.leash)*
 
 ```leash
 use roles { owner }

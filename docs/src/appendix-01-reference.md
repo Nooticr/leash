@@ -3774,6 +3774,7 @@ call <tool>(...) -> <name>: <type> {
   within: <duration>
   on fail [<kind>] [when <condition>] { [retry <N>] [backoff <duration> [up to <duration>]] [wait <duration>] [notify <role> "<message>"] [abort | skip] }
 }
+calls { within: <duration>  on fail … { … } }    // a setting of a workflow
 ```
 
 **Meaning.** The engine calls a tool itself, with no model in between. The
@@ -3787,6 +3788,9 @@ ends the workflow. With one, the tool is asked again under the same key, and
 ([A `call` that fails](ch10-01-on-fail.md#a-call-that-fails)). `within:` is how
 long one try may take ([a step that takes too
 long](ch10-02-kinds.md#a-step-that-takes-too-long-and-one-that-has-stopped)).
+`calls { … }` is the same for every `call` of the workflow that does not say it
+itself, without `skip` ([The same for every
+call](ch10-01-on-fail.md#the-same-for-every-call)).
 
 **Example.**
 

@@ -1009,9 +1009,7 @@ impl LiveHost {
                         b["input"] = if text.trim().is_empty() {
                             json!({})
                         } else {
-                            serde_json::from_str(&text).map_err(|e| {
-                                format!("the model's tool arguments are not JSON ({e})")
-                            })?
+                            crate::host::arguments(&text)
                         };
                     }
                 }
@@ -1685,8 +1683,7 @@ impl LiveHost {
             turn.calls.push(ToolCall {
                 id: c["id"].as_str().unwrap_or("").to_string(),
                 name: c["function"]["name"].as_str().unwrap_or("").to_string(),
-                args: serde_json::from_str(raw_args)
-                    .map_err(|e| format!("the model's tool arguments are not JSON ({e})"))?,
+                args: crate::host::arguments(raw_args),
             });
         }
         Ok(turn)

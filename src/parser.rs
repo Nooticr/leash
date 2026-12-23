@@ -7432,6 +7432,7 @@ impl<'s> Parser<'s> {
             out_type: Type::List(Box::new(item_ty)),
             on_fail: None,
             within: None,
+            shared: None,
             line,
             num: next_num(&mut n),
             def: self.fingerprint(start),
@@ -7926,6 +7927,24 @@ impl<'s> Parser<'s> {
                 b.exposes.push(self.expose()?);
             } else if self.is_kw("access") && matches!(self.peek_n(1), Tok::Sym("{")) {
                 b.access = Some(self.access()?);
+            } else if self.is_kw("calls") && matches!(self.peek_n(1), Tok::Sym("{")) {
+                let line = self.line();
+                self.bump();
+                self.bump();
+                if b.calls.is_some() {
+                    return Err(format!("line {line}: a workflow has `calls` once"));
+                }
+                let (on_fail, within) = self.call_policy("calls", "", line)?;
+                if on_fail.as_deref().is_some_and(crate::failure::skips) {
+                    return Err(format!(
+                        "line {line}: `calls`: `skip` goes on without the answer, and each `call` says for itself whether it can (its type is `Text?` then): write it between that call's own braces"
+                    ));
+                }
+                b.calls = Some(Calls {
+                    on_fail,
+                    within,
+                    line,
+                });
             } else if self.is_kw("before") || self.is_kw("after") {
                 let before = self.bump() == Tok::Ident("before".into());
                 let target = match self.ident()?.as_str() {
@@ -8068,6 +8087,14 @@ impl<'s> Parser<'s> {
             }
         }
         b.frame = crate::journal::key_of(&[&frame]);
+        if let Some(calls) = &b.calls {
+            if !calls.give(&mut b.steps) {
+                return Err(format!(
+                    "line {}: `calls` is what every `call` of this workflow does, and it has none (a tool an agent calls is given its time where it is declared, `within`, and a task tried again by its `on fail`)",
+                    calls.line
+                ));
+            }
+        }
         Ok(b)
     }
 
@@ -8874,40 +8901,39 @@ impl<'s> Parser<'s> {
 
     /// `call pay(id: id) -> r: Text { within: 10s  on fail transient { retry 3 } }`:
     /// how long a try of the call may take, and what it does when its tool
-    /// fails.
+    /// fails. `calls { ... }` holds the same, for every call of a workflow.
+    /// `what` is what the braces belong to, and `rest` what stands before them.
     #[allow(clippy::type_complexity)]
     fn call_policy(
         &mut self,
-        tool: &str,
+        what: &str,
+        rest: &str,
         line: usize,
     ) -> PResult<(Option<Vec<Action>>, Option<Within>)> {
         let (mut held, mut within) = (None, None);
-        if !self.eat_sym("{") {
-            return Ok((held, within));
-        }
         while !self.eat_sym("}") {
             if self.eat_sym(",") {
                 continue;
             }
             if self.setting("within")? {
                 if within.is_some() {
-                    return self.err("a `call` says `within:` once");
+                    return self.err(&format!("`{what}` says `within:` once"));
                 }
                 within = Some(self.within()?);
                 continue;
             }
             if !(self.is_kw("on") && self.is_kw_at(1, "fail")) {
                 return self.err(&format!(
-                    "between the braces of a `call` stands how long it may take, and what it does when the tool fails: `call {tool}(...) -> x: Text {{ within: 20s  on fail transient {{ retry 3 backoff 2s }} }}`"
+                    "between the braces of `{what}` stands how long a call may take, and what it does when the tool fails: `{what}{rest} {{ within: 20s  on fail transient {{ retry 3 backoff 2s }} }}`"
                 ));
             }
             self.bump();
             self.bump();
-            self.fail_into(&mut held, &format!("`call {tool}`"), line)?;
+            self.fail_into(&mut held, &format!("`{what}`"), line)?;
         }
         if held.is_none() && within.is_none() {
             return Err(format!(
-                "line {line}: `call {tool}`: nothing stands between its braces: leave them out, or say how long it may take (`within: 20s`) and what it does when the tool fails (`on fail transient {{ retry 3 backoff 2s }}`)"
+                "line {line}: `{what}`: nothing stands between its braces: leave them out, or say how long a call may take (`within: 20s`) and what it does when the tool fails (`on fail transient {{ retry 3 backoff 2s }}`)"
             ));
         }
         Ok((held, within))
@@ -9140,7 +9166,10 @@ impl<'s> Parser<'s> {
             // What is done when it fails is no part of what it is: a run
             // under way keeps a call it made under another policy.
             let (num, def) = (next_num(n), self.fingerprint(start));
-            let (on_fail, within) = self.call_policy(&tool, line)?;
+            let (on_fail, within) = match self.eat_sym("{") {
+                true => self.call_policy(&format!("call {tool}"), "(...) -> x: Text", line)?,
+                false => (None, None),
+            };
             Ok(Step::Call(CallStep {
                 tool,
                 args,
@@ -9148,6 +9177,7 @@ impl<'s> Parser<'s> {
                 out_type,
                 on_fail,
                 within,
+                shared: None,
                 line,
                 num,
                 def,
@@ -9474,6 +9504,7 @@ impl<'s> Parser<'s> {
                 out_type: ty.clone().unwrap_or(Type::Text),
                 on_fail: None,
                 within: None,
+                shared: None,
                 line,
                 num: next_num(n),
                 def: self.fingerprint(start),
@@ -9502,6 +9533,7 @@ impl<'s> Parser<'s> {
                 out_type: ty.clone().unwrap_or(Type::Text),
                 on_fail: None,
                 within: None,
+                shared: None,
                 line,
                 num: next_num(n),
                 def: self.fingerprint(start),
@@ -9730,6 +9762,7 @@ impl<'s> Parser<'s> {
             out_type,
             on_fail: None,
             within: None,
+            shared: None,
             line,
             num: next_num(n),
             def: self.fingerprint(start),

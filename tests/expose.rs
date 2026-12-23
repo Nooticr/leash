@@ -83,6 +83,27 @@ workflow said() -> Text {
   return out
 }
 
+// A caller who asks another run something, and has its answer in one request.
+type Ask { id: Text, n: Int }
+type Sum { id: Text, total: Int }
+signal asked: Ask
+signal summed: Sum
+
+workflow adds(a: Ask) -> Text {
+  on signal asked as owner
+  emit summed(Sum { id: a.id, total: a.n * 2 })
+  return "ok"
+}
+
+workflow double(n: Int) -> Int {
+  expose "/double" as visitor { open: yes }
+  access { run: [visitor]  decide: [owner] }
+  let id = uuid()
+  emit asked(Ask { id: id, n: n })
+  wait for signal summed where s.id == id timeout 20s -> s
+  return s?.total ?? 0
+}
+
 workflow staff(word: Text = "x") -> Text {
   expose "/staff" as owner { key: EXPOSE_TEST_KEY }
   access { decide: [owner] }
@@ -308,7 +329,7 @@ fn an_endpoint_answers_over_http() {
             .map(|e| e["path"].as_str().unwrap().to_string())
             .collect()
     };
-    assert_eq!(paths(&index), ["/quote", "/said"]);
+    assert_eq!(paths(&index), ["/quote", "/said", "/double"]);
     let bearer = [("authorization", "Bearer s3cret")];
     let (_, index, _) = call(
         "GET",
@@ -316,7 +337,10 @@ fn an_endpoint_answers_over_http() {
         &bearer,
         None,
     );
-    assert_eq!(paths(&index), ["/quote", "/desk/answer", "/said", "/staff"]);
+    assert_eq!(
+        paths(&index),
+        ["/quote", "/desk/answer", "/said", "/double", "/staff"]
+    );
     // The card says what it takes and answers.
     let (code, card, _) = call("GET", &format!("{base}/quote"), &[], None);
     assert_eq!(code, 200);
@@ -976,4 +1000,18 @@ fn an_exposed_answer_names_its_asking() {
     assert_eq!(code, 200, "{v}");
     let (_, done, _) = call("GET", &format!("{base}/said/runs/{id}?wait=5"), &[], None);
     assert_eq!(done["result"], "sent", "{done}");
+}
+
+/// A caller asks to be kept until the run is over or asks it something: a
+/// run that waits for another run is neither, and goes on while it waits.
+#[test]
+fn a_caller_is_kept_while_the_run_waits_for_another() {
+    let (code, run, _) = call(
+        "POST",
+        &format!("{}/double?wait=20", server()),
+        &[],
+        Some(json!({"inputs": {"n": 21}})),
+    );
+    assert_eq!((code, &run["state"]), (201, &json!("done")), "{run}");
+    assert_eq!(run["result"], 42, "{run}");
 }

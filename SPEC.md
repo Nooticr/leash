@@ -6568,6 +6568,17 @@ if paid == none { … }
   `output`; not a tool that does its thing `once`: it did it, and would answer the same).
   A call the policy blocks, one a person refused: these would end the same way, and end
   the workflow.
+- **`calls { … }`**, once in a workflow, holds the same for every `call` in it, those in its
+  loops, branches and `undo`s included. A call that says its own `on fail` has that one alone, and one that
+  says its own `within:` has that time; what it does not say it has from there. `skip` is
+  not said there: whether the work goes on without an answer is each call's to say.
+
+```
+calls {
+  within: 20s
+  on fail transient { retry 5 backoff 2s up to 1m }
+}
+```
 - A part that could never be played is warned of by `leash check`: an `on fail` on a
   workflow in which no task and no `call` reads it.
 
@@ -10339,7 +10350,8 @@ read.
   `race` or a loop with `first`; `run` of a workflow that ends with `begin again`:
   it is begun with `spawn`;
 - a `call` whose `on fail` hands over to an agent or asks, or says `skip` where its
-  type does not end in `?`;
+  type does not end in `?`; a `calls { … }` said twice, one that says `skip`, and one in a
+  workflow without a `call`;
 - an input of a tool the program gives where a task offers it, that the tool does not
   have, given twice or of the wrong type; a tool offered twice by one task; a call
   scripted in a test that names such an input (§3);

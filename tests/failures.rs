@@ -409,6 +409,39 @@ fn jitter_cuts_each_wait_by_its_own_part_and_a_run_waits_the_same_when_played_ag
     assert_ne!(one, two);
 }
 
+/// Arguments that are not JSON are the model's to write again: the call is
+/// not made, it is told why, and the attempt goes on.
+#[test]
+fn arguments_that_are_not_json_are_asked_for_again() {
+    let (crm, asked) = service(|_, _| said(200, "\"found\""));
+    let garbled = |tool: &str, text: &str| {
+        let mut v = call(tool, json!({}));
+        v["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"] = json!(text);
+        v
+    };
+    let (m, heard) = model(vec![
+        garbled("add", "{\"id\": 1,}"),
+        call("add", json!({"id": 1})),
+        garbled("submit", "{\"note\": \"fine"),
+        submit("fine"),
+    ]);
+    let r = play(&program(&m, &crm, "", PLAIN), "garbled.jsonl");
+    assert!(r.done(), "{:?}", r.outcome);
+    assert_eq!(r.kinds("task.attempt_failed").len(), 0);
+    assert_eq!(asked.lock().unwrap().len(), 1);
+    let heard = heard.lock().unwrap();
+    for (turn, tool) in [(1, "add"), (3, "submit")] {
+        let last = heard[turn]["messages"].as_array().unwrap().last().unwrap();
+        let told = last["content"].as_str().unwrap();
+        assert!(
+            told.starts_with(&format!(
+                "`{tool}` was not called: its arguments are not JSON ("
+            )) && told.contains("as one JSON object"),
+            "{told}"
+        );
+    }
+}
+
 /// `backoff 1s up to 3s`: doubled to there, and no further.
 #[test]
 fn a_backoff_grows_to_the_longest_wait_it_names() {
@@ -1481,4 +1514,84 @@ main() -> Text {
     );
     let why = Program::parse(&src).err().expect("refused").join("\n");
     assert!(why.contains("text"), "{why}");
+}
+
+/// `calls { ... }`: what every `call` of a workflow does that does not say so
+/// itself, whatever it stands in.
+#[test]
+fn a_workflow_says_once_what_its_calls_do() {
+    // Down once for each address, then answers.
+    let (shop, asked) = service(|n, path| {
+        if path.starts_with("/c/3") || n % 7 != 6 {
+            said(503, "down")
+        } else {
+            said(200, "\"found\"")
+        }
+    });
+    let src = |calls: &str, own: &str| {
+        format!(
+            r#"
+api crm {{
+  url: "{shop}"
+  tool add(id: Int) -> Text get "/c/{{id}}" "Find a contact."
+}}
+use roles {{ owner }}
+workflow main() -> Text {{
+{calls}
+  call add(id: 1) -> one: Text
+  for i in [2] {{
+    call add(id: i) -> two: Text
+    say two
+  }}
+  call add(id: 3) -> three: Text? {own}
+  return "{{work(one).attempts}} {{three ?? "none"}} {{work(three).attempts}}"
+}}"#
+        )
+    };
+    // Six requests an attempt: the seventh is the second attempt's first.
+    let all = "  calls { on fail transient { retry 2 backoff 4s } }";
+    let r = play(&src(all, "{ on fail { skip } }"), "calls.jsonl");
+    assert!(r.done(), "{:?}", r.outcome);
+    assert!(
+        matches!(&r.outcome, Outcome::Done(v) if *v == json!("2 none 1")),
+        "{:?}",
+        r.outcome
+    );
+    assert_eq!(holds_of(&r), [4000, 4000]);
+    assert_eq!(asked.lock().unwrap().len(), 7 + 7 + 6);
+    // Without it, the first one that fails ends the run.
+    let r = play(&src("", "{ on fail { skip } }"), "calls-none.jsonl");
+    assert!(!r.done());
+    for (calls, own, why) in [
+        (
+            "calls { on fail { skip } }",
+            "",
+            "each `call` says for itself whether it can",
+        ),
+        ("calls { }", "", "nothing stands between its braces"),
+        (
+            "calls { within: 2s } calls { within: 3s }",
+            "",
+            "a workflow has `calls` once",
+        ),
+        (
+            "calls { on fail { escalate to x } }",
+            "",
+            "the `on fail` of `calls`: `escalate to`",
+        ),
+        ("calls { retry 2 }", "", "between the braces of `calls`"),
+    ] {
+        match Program::parse(&src(calls, own)) {
+            Ok(_) => panic!("accepted: {calls}"),
+            Err(e) => {
+                let said: Vec<&String> = e.iter().filter(|e| e.contains(why)).collect();
+                assert_eq!(said.len(), 1, "{calls}: {e:?}");
+            }
+        }
+    }
+    let Err(e) = Program::parse("workflow w() -> Int {\n  calls { within: 2s }\n  return 1\n}")
+    else {
+        panic!("accepted without a call");
+    };
+    assert!(e.join(" ").contains("and it has none"), "{e:?}");
 }

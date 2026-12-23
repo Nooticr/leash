@@ -132,6 +132,27 @@ pub struct ToolCall {
     pub args: Value,
 }
 
+/// What stands in the place of arguments that are not JSON.
+const NOT_JSON: &str = "_not_json";
+
+/// The arguments of a call as a model wrote them. Text that is not JSON is
+/// kept as it is, under a name no tool has, so that the call is not made and
+/// the model is told (`ToolCall::garbled`).
+pub fn arguments(text: &str) -> Value {
+    serde_json::from_str(text).unwrap_or_else(|_| serde_json::json!({NOT_JSON: text}))
+}
+
+impl ToolCall {
+    /// Why the arguments cannot be read, when they are not JSON.
+    pub fn garbled(&self) -> Option<String> {
+        let args = self.args.as_object().filter(|o| o.len() == 1)?;
+        let text = args.get(NOT_JSON)?.as_str()?;
+        serde_json::from_str::<Value>(text)
+            .err()
+            .map(|e| format!("its arguments are not JSON ({e})"))
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ToolResult {
     pub id: String,

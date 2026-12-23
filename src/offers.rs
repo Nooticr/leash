@@ -52,11 +52,11 @@ const TOP: [&str; 35] = [
 ];
 
 /// The words that begin a line of a workflow.
-const STEPS: [&str; 35] = [
+const STEPS: [&str; 36] = [
     "undo", "task", "workflow", "run", "spawn", "call", "let", "await", "say", "wait", "fail",
     "emit", "post", "start", "ask", "for", "if", "match", "repeat", "ensure", "return", "yield",
     "agent", "agents", "access", "budget", "schedule", "expose", "before", "after", "on", "break",
-    "continue", "hold", "race",
+    "continue", "hold", "race", "calls",
 ];
 
 /// The words that begin a line of a test.
@@ -1292,7 +1292,7 @@ pub fn offers(file: &Path, line: usize, character: usize) -> Vec<Offer> {
                 out.words(&HOOK);
                 return out.0;
             }
-            (_, "call") => {
+            (_, "call" | "calls") => {
                 out.words(&["within", "on"]);
                 return out.0;
             }

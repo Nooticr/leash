@@ -416,7 +416,7 @@ pub fn deaf(file: &File) -> Vec<(usize, String)> {
             Some((
                 w.line,
                 format!(
-                    "the `on fail` of `{}` speaks for its tasks, and it has none: a `call` that fails has its own, `call {tool}(...) -> x: Text {{ on fail {{ retry 2 }} }}`, and `on error {{ notify owner \"...\" }}` tells somebody that the workflow failed",
+                    "the `on fail` of `{}` speaks for its tasks, and it has none: a `call` that fails has its own, `call {tool}(...) -> x: Text {{ on fail {{ retry 2 }} }}` (or every call of the workflow, `calls {{ on fail {{ retry 2 }} }}`), and `on error {{ notify owner \"...\" }}` tells somebody that the workflow failed",
                     w.name
                 ),
             ))

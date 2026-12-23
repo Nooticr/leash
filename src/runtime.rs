@@ -9110,6 +9110,30 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }
                     None => call,
                 };
+                // Arguments that are not JSON (a quote not closed, a comma too
+                // many) are the model's to write again, not a failed attempt.
+                if let Some(why) = call.garbled() {
+                    let full = self.file.full_tool(&call.name);
+                    self.emit(
+                        a,
+                        p,
+                        "tool.denied",
+                        attempt,
+                        json!({"tool": full.unwrap_or_else(|| call.name.clone()), "contract": why}),
+                    );
+                    results.push(ToolResult {
+                        id: call.id.clone(),
+                        name: call.name.clone(),
+                        content: format!(
+                            "`{}` was not called: {why}. Call it again with its arguments as one JSON object.",
+                            call.name
+                        ),
+                        is_error: true,
+                        media: vec![],
+                    });
+                    certain = true;
+                    continue;
+                }
                 // What the program gives the tool itself is what it says,
                 // whatever the agent wrote.
                 let given;
