@@ -13522,6 +13522,59 @@ workflow main() -> Text {{
         .any(|p| p.kind == "run.forked"));
 }
 
+/// What a fork sets in the place of a task's result is held to what the
+/// task's own is: the steps after it count on that.
+#[test]
+fn a_value_set_by_a_fork_is_held_to_the_checks_of_its_task() {
+    let submit = |v: &str| {
+        json!({"choices": [{"message": {"role": "assistant", "content": null, "tool_calls": [
+            {"id": "s", "type": "function", "function": {"name": "submit", "arguments": json!({"topic": v, "b": v}).to_string()}}]}}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1}})
+    };
+    let (url, seen) = model_server(vec![submit("socks"), submit("A joke."), submit("Another.")]);
+    let p = accepted(&format!(
+        r#"
+agent a {{ provider: openai url: "{url}" model: "tiny" }}
+use roles {{ owner }}
+workflow main(most: Int = 3) -> Text {{
+  agent: a
+  on fail {{ retry 0 then notify owner "x" then abort }}
+  task pick -> topic: Text {{ goal: "A topic" ensure topic.words <= most }}
+  task second -> b: Text {{ goal: "A joke about {{topic}}" ensure b.exists }}
+  return "{{topic}}: {{b}}"
+}}"#
+    ));
+    let play = |j: &str| {
+        let run = Engine::live(&p).journal(j);
+        let run = run.run(None, &json!({}), &json!({}), "owner");
+        run.unwrap().outcome
+    };
+    let journal = scratch("fork-held.jsonl");
+    assert!(matches!(play(&journal), Outcome::Done(v) if v == "socks: A joke."));
+    let fork = |to: &str, topic: &str| {
+        let back = leash::travel::Back {
+            set: vec![("pick".into(), json!(topic))],
+            ..Default::default()
+        };
+        let to = scratch(to);
+        leash::travel::fork(&p.file, &journal, &to, &back, "owner").unwrap();
+        to
+    };
+    let long = fork("fork-held-long.jsonl", "a topic of far too many words");
+    match play(&long) {
+        Outcome::Failed(why) => {
+            assert!(why.contains("main/pick: what the fork set"), "{why}");
+            assert!(why.contains("topic.words <= most"), "{why}");
+        }
+        other => panic!("{other:?}"),
+    }
+    // Nothing was asked of a model on its account.
+    assert_eq!(seen.lock().unwrap().len(), 2);
+    let short = fork("fork-held-short.jsonl", "ducks");
+    assert!(matches!(play(&short), Outcome::Done(v) if v == "ducks: Another."));
+    assert!(p.audit(&short).unwrap().problems.is_empty());
+}
+
 // ---------------------------------------------------------------- members
 
 #[test]

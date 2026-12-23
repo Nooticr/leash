@@ -11316,7 +11316,9 @@ journal. `leash fork` writes a new run, from one of these:
 - **`--set STEP=JSON`**: the run with that step's result replaced by this one,
   or with an input of the workflow replaced (`--set start='"x"'`). It may be
   said several times. The value is held to the step's or the input's type
-  first, and refused if it is not one. With no `--before` or `--at`, the run
+  first, and refused if it is not one; and where the step is a task, to its
+  `ensure`s once the run gets there, with all the task could read: one they
+  refuse ends the run, for what comes after counts on them. With no `--before` or `--at`, the run
   goes on from the last thing changed: everything after it is played again, on
   the new value. With one, what lies before that point is kept as it was, but
   for what is changed.

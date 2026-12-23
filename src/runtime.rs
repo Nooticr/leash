@@ -248,6 +248,10 @@ struct Picking {
     kept: Option<Kept>,
 }
 
+/// The number the checks of a value set by a fork are written under: no
+/// attempt of the task has it.
+const SET_BY_FORK: u32 = 2000;
+
 /// One `notify` of a workflow's `on fail`, for a step that failed under it.
 /// Those words are the workflow's: a step set aside by an `isolated` loop
 /// leaves the workflow going, so they are held, and said if it fails itself.
@@ -6467,10 +6471,35 @@ impl<'a, 'h> Runtime<'a, 'h> {
         r
     }
 
+    /// A result that a person put in the place of the task's when the run was
+    /// forked (`leash fork --set`) is held to what the task's own is: once,
+    /// where the task stands, with all it can read. What comes after counts
+    /// on it.
+    fn held_as_set(&mut self, t: &'a Task, v: &Value, a: &str, p: &str) -> R<()> {
+        let set = self.journal.with(|j| {
+            j.of_kind("run.forked").any(|e| {
+                let mut all = e["data"]["set"].as_array().into_iter().flatten();
+                all.any(|s| s["addr"] == a && s["now"] == *v)
+            })
+        });
+        if !set || self.journal.recorded(a, "fork.held", 0).is_some() {
+            return Ok(());
+        }
+        self.stop_here()?;
+        if let Err(why) = self.validate(t, None, v, a, p, SET_BY_FORK) {
+            return Err(Stop::Failed(format!(
+                "{p}: what the fork set in the place of its result is refused as the task's own would be: {why}"
+            )));
+        }
+        self.emit(a, p, "fork.held", 0, json!({"output": v}));
+        Ok(())
+    }
+
     fn task_run(&mut self, t: &'a Task, addr: &str, path: &str, idx: &str) -> R<()> {
         let a = format!("{addr}.{}{idx}", t.num);
         let p = format!("{path}/{}{idx}", t.name);
         if let Some(v) = self.journal.done(&a) {
+            self.held_as_set(t, &v, &a, &p)?;
             self.bind(&t.out_name, v);
             return Ok(());
         }
