@@ -751,7 +751,8 @@ impl Journal {
             }
         }
         if kind == "agent.turn" {
-            self.turns += 1;
+            // One read back from this journal was counted when it was had.
+            self.turns += i64::from(d["replayed"] != true);
             for k in ["input_tokens", "cache_read", "cache_write"] {
                 self.tokens.0 += d[k].as_i64().unwrap_or(0);
             }
@@ -952,7 +953,7 @@ impl Journal {
             let d = &e["data"];
             match e["kind"].as_str() {
                 Some("agent.turn") => {
-                    credits += 1;
+                    credits += i64::from(d["replayed"] != true);
                     ms += d["ms"].as_i64().unwrap_or(0);
                 }
                 Some("tool.returned") => ms += d["ms"].as_i64().unwrap_or(0),

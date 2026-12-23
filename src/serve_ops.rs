@@ -851,7 +851,7 @@ pub(crate) fn walked(journal: &str, outcome: &str, written: &str, began_ms: Opti
         let d = &e["data"];
         match e["kind"].as_str() {
             Some("agent.turn") => {
-                turns += 1;
+                turns += u64::from(d["replayed"] != true);
                 for k in ["input_tokens", "output_tokens", "cache_read", "cache_write"] {
                     *tokens.entry(k).or_default() += d[k].as_u64().unwrap_or(0);
                 }

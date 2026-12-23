@@ -592,7 +592,7 @@ fn read_run(
             "task.attempt_failed" => task.1 += 1,
             "agent.turn" => {
                 let d = &e["data"];
-                arm.turns += 1;
+                arm.turns += u64::from(d["replayed"] != true);
                 arm.input += d["input_tokens"].as_u64().unwrap_or(0);
                 arm.output += d["output_tokens"].as_u64().unwrap_or(0);
                 arm.ms += d["ms"].as_u64().unwrap_or(0);

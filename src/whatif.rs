@@ -417,7 +417,7 @@ fn stops(file: &File, runs: &[&[Value]]) -> Vec<Option<(usize, String)>> {
     let mut turns: Vec<(u64, usize, usize)> = vec![];
     for (r, events) in runs.iter().enumerate() {
         for (i, e) in events.iter().enumerate() {
-            if e["kind"] == "agent.turn" {
+            if e["kind"] == "agent.turn" && e["data"]["replayed"] != true {
                 turns.push((e["ts"].as_u64().unwrap_or(0), r, i));
             }
         }

@@ -1152,3 +1152,46 @@ fn what_is_said_for_one_run_is_on_no_board() {
         "{out:?}"
     );
 }
+
+/// Three questions put one after the other over the calls of one turn: the
+/// agent took two turns, whatever the number of times its step was played
+/// again to go on. `limit turns 3` stopped such a run at its second answer.
+#[test]
+fn a_turn_read_back_after_an_answer_is_counted_once() {
+    let src = r#"
+use roles { owner }
+agent helper { provider: openai  model: "m"  url: "http://127.0.0.1:1/v1"  on fail { notify owner "x"  abort } }
+api shop { url: "http://127.0.0.1:1"
+  tool cancel(id: Int) -> Text once post "/cancel/{id}" "Cancels an order." }
+policy {
+  limit turns 3
+  rule cancels for shop.cancel { ask owner otherwise }
+}
+workflow w() -> Text {
+  budget { credits: 3  time: 1h }
+  agent: helper
+  task a -> reply: Text { goal: "Cancel 1, 2 and 3."  tools: [cancel]  ensure reply.words <= 20 }
+  task b -> after: Text { goal: "Go on: {reply}"  ensure after.words <= 20 }
+  return after
+}
+test "three yeses" {
+  run w() as owner
+  task a calls cancel(id: 1) calls cancel(id: 2) calls cancel(id: 3) returns "Done."
+  task b returns "ok"
+  tool cancel returns "Cancelled"
+  answer a with approve
+  answer a with approve
+  answer a with approve
+  expect result == "ok"
+}
+"#;
+    let p = Program::parse(src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    for r in p.test() {
+        assert!(
+            r.failures.is_empty(),
+            "{}: {}",
+            r.name,
+            r.failures.join("\n")
+        );
+    }
+}

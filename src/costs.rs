@@ -391,7 +391,9 @@ pub fn report(program: &Program, o: &Options) -> Value {
             if o.by == By::Version {
                 g.current = on_current;
             }
-            if kind == "agent.turn" {
+            if kind == "agent.turn" && d["replayed"] == true {
+                // Counted and paid for when it was had.
+            } else if kind == "agent.turn" {
                 g.turn(&id, d);
                 all.turn(&id, d);
             } else {

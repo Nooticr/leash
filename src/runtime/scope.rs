@@ -407,7 +407,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 None => {
                     let (turns, micros) = self.journal.with(|j| {
                         let (mut t, mut m) = (0i64, 0i64);
-                        for e in j.of_kind("agent.turn") {
+                        let asked = |e: &&Value| e["data"]["replayed"] != true;
+                        for e in j.of_kind("agent.turn").filter(asked) {
                             if !e["data"]["agent"]
                                 .as_str()
                                 .is_some_and(|by| ps::covers(file, &c.agent, by))

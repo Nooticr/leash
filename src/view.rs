@@ -516,9 +516,10 @@ impl View {
                 st.ask = None;
             }
             "agent.turn" => {
-                self.credits += 1;
+                let asked = d["replayed"] != true;
+                self.credits += i64::from(asked);
                 let st = self.steps.entry(addr).or_default();
-                st.turns += 1;
+                st.turns += u64::from(asked);
                 st.tokens.0 += d["input_tokens"].as_u64().unwrap_or(0);
                 st.tokens.1 += d["output_tokens"].as_u64().unwrap_or(0);
                 if let Some(w) = d["text"].as_str().filter(|w| !w.trim().is_empty()) {

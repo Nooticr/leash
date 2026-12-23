@@ -3491,7 +3491,13 @@ pub fn status(journal: &str) -> Result<Value, String> {
     };
     let cost = json!({
         "money": money,
-        "model_turns": count("agent.turn"),
+        // Those that were asked: a turn read back when a step is played again
+        // was counted when it was had.
+        "model_turns": j
+            .events
+            .iter()
+            .filter(|e| e["kind"] == "agent.turn" && e["data"]["replayed"] != true)
+            .count(),
         "input_tokens": sum("agent.turn", "input_tokens"),
         "output_tokens": sum("agent.turn", "output_tokens"),
         "cache_read": sum("agent.turn", "cache_read"),
@@ -3687,7 +3693,7 @@ fn played(events: &[Value]) -> std::collections::HashMap<String, Value> {
                 m["attempts"] = json!(n);
             }
             "agent.turn" => {
-                add(m, "turns", 1);
+                add(m, "turns", u64::from(d["replayed"] != true));
                 add(m, "input_tokens", d["input_tokens"].as_u64().unwrap_or(0));
                 add(m, "output_tokens", d["output_tokens"].as_u64().unwrap_or(0));
                 add(m, "ms", d["ms"].as_u64().unwrap_or(0));
