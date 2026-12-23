@@ -285,6 +285,14 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   its prompts and resources, and `leash mcp`, against those two clients; a
   server's resources against the protocol's own example server, 2.5; and none of
   it against an assistant in service.
+- **Webhooks** are held to the signature their service documents. Three were
+  called with calls signed by the services' own libraries (Stripe's, GitHub's,
+  Standard Webhooks'), Slack's and GitHub's against the examples they publish, and
+  none by the service itself. GitHub and Shopify sign neither a time nor the
+  delivery's id: who holds an old call could send it again under another id. A
+  service that signs another way (Twilio, Discord, one that asks for a `GET` first,
+  as Meta does, or Standard Webhooks with a public key) is not heard: something
+  else must hear it, and say the signal.
 - **Agent2Agent** is spoken over JSON-RPC, not gRPC or plain HTTP, in versions
   1.0 and 0.3. It was tried both ways against the protocol's own Python
   library in both versions, and against no agent in service. No file goes over

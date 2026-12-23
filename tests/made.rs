@@ -596,7 +596,9 @@ fn a_person_reads_each_workflow_written_before_it_runs_when_the_policy_says_so()
         "policy { approve tool_call leash.new_workflow by owner }\nworkflow main(",
     );
     let p = accepted(&src);
-    let script = || {
+    // One model all along: what it wrote is not asked for again once a person
+    // has read it.
+    let desk = {
         Desk::new(vec![
             (
                 "produce",
@@ -613,7 +615,7 @@ fn a_person_reads_each_workflow_written_before_it_runs_when_the_policy_says_so()
     };
     let d = dir("approve");
     let j = d.join("run.jsonl").to_string_lossy().to_string();
-    let out = play(&p, &script(), &j, &d);
+    let out = play(&p, &desk, &j, &d);
     assert!(matches!(out, Outcome::Waiting), "{out:?}");
     let evs = events(&j);
     // Nothing was made yet: the person sees the source whole.
@@ -624,7 +626,7 @@ fn a_person_reads_each_workflow_written_before_it_runs_when_the_policy_says_so()
     assert_eq!(data["context"]["tool"], "leash.new_workflow");
     let id = data["id"].as_str().unwrap().to_string();
     leash::answer(&j, &id, "approve", None, "owner").unwrap();
-    let out = play(&p, &script(), &j, &d);
+    let out = play(&p, &desk, &j, &d);
     assert!(matches!(out, Outcome::Done(_)), "{out:?}");
     assert_eq!(count(&events(&j), "workflow.made"), 1);
 }

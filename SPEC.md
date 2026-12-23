@@ -1970,8 +1970,9 @@ the other fields of the same record are not (`mail.from` and `mail.id` are
 the shop's own). An input marked `untrusted` is untrusted in the workflow,
 and in every workflow it is given to by `run`, `spawn` or `emit`. A tool
 marked `untrusted` answers text that is: what a `call` gets from it, and
-what an agent that is offered it reads. A program that marks nothing is
-read as it always was.
+what an agent that is offered it reads. What a `webhook` hears (§12) is
+untrusted without being marked, unless its type marks the fields that are. A
+program that marks nothing, and has no `webhook`, is read as it always was.
 
 **What acts** is said by the tool's contract: `acts`, or `once` (a tool that
 does a thing), or an `api` tool whose request is a `post`, `put`, `patch` or
@@ -6358,8 +6359,9 @@ for` that agent (below).
   of the same tasks, and a tool nothing describes is not counted.
 - **`approve`**: no such call goes out before a person of that role has said
   yes to that very call, tool and arguments. The run waits, and while it waits
-  no model is called. On a yes the agent is told which call was let through
-  and makes it, in the same attempt: waiting on a person is not a new
+  no model is called. On a yes that call is made and the agent goes on from
+  there, in the same attempt: the turns it had and the calls it made before
+  are read back (§11, *Resuming*), waiting on a person is not a new
   attempt, spends none of the task's retries (`task.attempt_resumed` in the
   journal), and a later attempt that asks for a `once` call the person let
   through finds it done (`once.found`). On a no the task fails there and then: nothing is sent, no
@@ -7222,8 +7224,8 @@ team's as it is each member's. A gate of the policy may read the figures:
 while an incident is open, including one from a run that began before it.
 
 A signal can also come from outside the program: `leash emit <program>
-<signal> --as role --value '{…}'`, or `POST /signals {signal, value, as}` on
-the server. The value is held to the signal's type, and every workflow that
+<signal> --as role --value '{…}'`, `POST /signals {signal, value, as}` on
+the server, or a service that calls a `webhook` (§12). The value is held to the signal's type, and every workflow that
 listens begins a run, as it would for a signal emitted by a workflow. This is
 how the application says that something happened (a webhook, a mail, a
 payment) without naming who should care.
@@ -9682,6 +9684,11 @@ read.
   anything but the tool's inputs or is not a condition; a `call` written out
   in full that does not meet one; a `limit total` of a tool, or an input of
   it, that does not exist or is not an `Int`;
+- a `webhook` whose path is not plain words under `/`, is one of the server's own,
+  or is another's; one `from` a service that is not known; a `key` that is not the
+  name of a variable; a role that is not declared; one that hears nothing, or a
+  line that a line above leaves nothing to; `event:` or `id:` where the service has
+  its own; a signal that is not declared, or a value that is not of its type;
 - an `expose` that is not in a workflow of the file, whose path is not
   plain words under `/`, is one of the server's own, ends in `runs` or
   `socket`, or lies inside another's; one with no role, a role that is not
@@ -10158,6 +10165,59 @@ An application that embeds the engine gives it a `Stopper` and calls
 `stop(by, reason)`; a host that waits long on something of its own reads
 `halt` on the turn it is given.
 
+### Pausing: one run, a workflow, the whole program
+
+A stop is for good. A pause is not: what is paused does nothing new until a
+person says that it goes on, and then goes on from where it was.
+
+```
+leash pause  my-program/ runs/r1.jsonl --as owner --reason "the prices are wrong"
+leash pause  my-program/ --workflow refund --as owner       every run of a workflow
+leash pause  my-program/ --as owner                         every run of the program
+leash pause  my-program/                                    what is paused, by whom and why
+leash resume my-program/ [runs/r1.jsonl] [--workflow NAME] --as owner
+
+POST /runs/{id}/pause   /runs/{id}/resume     {as, reason}              one run (§12)
+POST /pause             /resume               {as, reason, workflow?}   a workflow, or all
+GET  /pause                                   what is paused
+```
+
+A pause is a line of `.pauses`, a file of the runs folder, and so is what
+lifts it: who, when, of what and why. Nothing in it is rewritten, and it
+reaches a run whoever plays it, as the word to stop does.
+
+- **Who may.** Whoever may stop it: for a run, whoever began it, runs its
+  workflow or decides in it; for a workflow, a role that runs it or decides in
+  it; for the program, a role that may do so for each of its workflows.
+- **What waits.** Nothing new begins: no step, no attempt, no turn of a model,
+  no tool call. What is under way on the outside is let to finish and put on
+  record. The run's state is `paused`, and `paused` in its status says by whom,
+  why, since when and of what (`run`, `workflow` or `program`). The journal
+  says `run.paused`, then `run.resumed` with who let it go on.
+- **Where it goes on.** From there. An agent paused between two turns goes on
+  with the attempt it was in: the turns it had and the calls it made are read
+  back (*Resuming*, below), so nothing is paid for or done twice, and no
+  retry is spent.
+- **What comes meanwhile is taken, and waits.** A run begun by a call, a
+  signal, a webhook or an endpoint begins and stands at its first step. An
+  answer to a question is kept, and acted on once the run goes on.
+- **What is passed over.** The moments of a `schedule`: a day of them would
+  otherwise all begin at once. A `watch` looks again, and `on ready` finds what
+  its queue holds, once the pause is lifted.
+- **What does not stop.** Time. The hour of a `wait` and the limit of a
+  question run on, and are seen when the run goes on. What a run holds it
+  keeps, a lock included: a run paused inside a `hold` keeps others waiting.
+- **Two pauses are two.** A run may be held by its own, by its workflow's and
+  by the program's; lifting one leaves the others, and says so.
+- **A stop goes through.** A paused run told to stop is stopped.
+- **Where it reaches.** The runs of that folder, and of those under it: the
+  tenants of a program, the members of a workspace (`leash pause <workspace>`,
+  or `POST /pause` on the server of the workspace, holds them all). Servers
+  that keep their runs apart are told one by one.
+- **When it is lifted.** The server that is told plays the paused runs at
+  once. One that is not (`leash resume` on its folder) finds them at its next
+  sweep, within half a minute. With no server, `leash run` on the journal goes on.
+
 ### The plan and the journal
 
 At compile time each step gets a stable address (`1.2.1[3].2`), and each block
@@ -10269,8 +10329,16 @@ process is recorded (`task.attempt_interrupted`) and replayed in full, without
 counting as a failure; but each model turn is recorded whole, with a
 fingerprint of what it was asked, and a turn the dead process had been
 answered is read back, not asked again, as long as the attempt asks the
-same thing (`"replayed": true`, no tokens counted). A task that worked with
-a tool over several turns pays only for the turn it was cut in. A
+same thing (`"replayed": true`, no tokens counted). So is what each call of
+that turn was answered: a call on record with its answer is not made again,
+whether the tool `reads` or `acts`. (An answer longer than the 20,000
+characters a journal keeps is had again from a tool that only reads; of one
+that acts, what was kept is given.) A task that worked with
+a tool over several turns pays only for the turn it was cut in. The same holds
+of an attempt that waited for a person to approve a call, or that was paused:
+it goes on from the turn it was in. Where what its task reads has changed
+meanwhile, so that it no longer asks the same thing, the model starts anew and
+is told which calls a person approved. A
 half-written last line is removed on resume.
 
 No failure is silent: if nothing told anyone on the way, the run tells those
@@ -10600,6 +10668,10 @@ POST /runs/{id}/migrate         {as, dry_run}   carry a parked run to the newest
 GET  /versions                  the versions kept, the runs on each, which can be pruned
 POST /runs/{id}/cancel          {as, reason, spawned}   stops it (§11): 200 stopped, 202 being stopped
 DELETE /runs/{id}?as=role&reason=…&spawned=true         the same
+POST /runs/{id}/pause           {as, reason}            it does nothing new until it is resumed (§11, *Pausing*)
+POST /runs/{id}/resume          {as}                    it goes on from where it was
+POST /pause, POST /resume       {as, reason, workflow?} every run of a workflow, or of the program (of a workspace)
+GET  /pause                     what is paused: by whom, why, since when
 GET  /tenants                   the tenants: profile, runs by state, quota used (§8, *tenants*)
 GET  /tenants/{id}              one tenant
 POST /tenants/{id}/tokens       {label?}  a token of the tenant's own, shown once (operator only)
@@ -10685,7 +10757,7 @@ is the server's own (`--view yes`, below). Beyond this machine (`--host 0.0.0.0`
 person who runs the program: the runs and their state, one run step by step
 as it goes (each attempt, what the model was asked and handed in, the checks
 that held or refused it, the tools called, the time and the money), the
-questions open and a way to answer them, a form to start a run and a way to stop one. A
+questions open and a way to answer them, a form to start a run and a way to pause or stop one. A
 workspace has one page for its members, and a program with tenants one for
 them all. It is off unless asked for.
 
@@ -10832,6 +10904,70 @@ leash serve app/ --host 0.0.0.0 --runs /runs \
   keeps. Every journal is read at the start and every 10 minutes, for the
   runs this process did not see begin (another replica's, or one whose
   replica stopped: its marks are taken over after 15 minutes anyway).
+
+### What another service says: `webhook`
+
+```
+webhook "/github" from github key GITHUB_WEBHOOK_SECRET as robot {
+  on "issues" e: IssueEvent where e.action == "opened"
+    emit issue_opened(Opened { repo: e.repository.full_name, issue: e.issue })
+  on "issues" e: IssueEvent where e.action == "closed"
+    emit issue_closed(Closed { repo: e.repository.full_name, number: e.issue.number })
+}
+```
+
+GitHub, Stripe, Slack and most others say that something happened by calling an
+address. A `webhook`, at the top of a file, is that address: it holds the call to
+its signature, reads it, and says one of the program's signals (§6), as the role
+written. What listens begins, what waits goes on, as for any signal said from
+outside. No server of yours stands between.
+
+- *Who calls.* `from` says how the call is signed, and `key` names the variable
+  that holds the key it is signed with:
+
+| `from` | Signed with | The event is | The delivery is |
+|---|---|---|---|
+| `github` | `X-Hub-Signature-256` | `X-GitHub-Event` | `X-GitHub-Delivery` |
+| `stripe` | `Stripe-Signature`, held to the time in it | the body's `type` | the body's `id` |
+| `slack` | `X-Slack-Signature`, held to its time | the inner event's `type`, or the command (`"/deploy"`), or the interaction's `type` | `event_id`, or `trigger_id` |
+| `shopify` | `X-Shopify-Hmac-Sha256` | `X-Shopify-Topic` | `X-Shopify-Webhook-Id` |
+| `linear` | `Linear-Signature`, held to the time in the body | `Linear-Event` | `Linear-Delivery` |
+| `standard` | the Standard Webhooks headers, held to their time (keys `whsec_…`) | the body's `type` | `webhook-id` |
+| `from header "X-…"` | that header: HMAC-SHA256 of the body, in hexadecimal or base 64, with or without `sha256=` before it | the header `event:` names | the header `id:` names |
+
+  A call that is not signed with the key is a `401`, and so is one whose time is
+  more than five minutes away, for the services that sign one. The signature is of
+  the bytes as they came, compared in constant time. A server does not begin while
+  a `key` is not set. To change a key with no call lost, set `<KEY>_PREVIOUS` to
+  the old one until the service signs with the new.
+- *What it says.* The first line whose event and `where` fit is played, and no
+  other. The body is held to the line's type, which names what is read of it:
+  what the service sends beside is dropped. A body that does not fit is a `422`
+  with the reason, which the service shows its owner. `on any` hears every event,
+  and `on "opened", "reopened" e: …` either. A call no line hears is a `200` with
+  `{"heard": false}`: a service that hears an error sends again, and then stops.
+- *Once.* A service that has no answer in time sends the call again. The delivery's
+  id is the signal's: the second is a `duplicate` and begins nothing. With
+  `from header` and no `id:`, each call is a new one.
+- *Slack* asks that an address prove itself (`url_verification`): it is answered.
+  What a command answers is shown to whoever typed it: the answer is empty, and
+  the workflow says the rest in its own time.
+- *What is in it is a stranger's.* The signature says that the service sent the
+  call, not that nobody else wrote what is in it: the title of an issue is
+  whoever's opened it. All of a body is untrusted text (§8), unless its type marks
+  the fields that are (`title: Text untrusted`), which says of the others that they
+  are the service's own.
+- *Tenants and members.* A tenant's service calls `/tenants/<id>/github`, and signs
+  with that tenant's own key (`<KEY>__<TENANT>`, or the one given in `PUT
+  /tenants/<id>`); one with no key has no such address (`404`). A member's webhook
+  is at `/members/<name>/github`, and the signal reaches the members that hear it.
+- *Without the service.* `leash webhook <program> /github --event issues --body
+  issue.json` says which line hears a call and what it says, and begins nothing;
+  with `--to http://localhost:7700` it signs the body with the key and sends it, as
+  the service would.
+
+A body may be 16 MiB, in JSON or as a form. The run's first line, and `leash
+status`, say which webhook and which event began it.
 
 ### A workflow reached from outside: `expose`
 
@@ -11122,6 +11258,7 @@ that holds it.
 | `leash once <program> [tool] [clear TOOL [VALUE]] [--runs DIR]` | what tools done `once by` an input have done, by which run, with what answer; `clear` forgets it, and the next run that asks does it again (§3) |
 | `leash analyze [--json yes] [--deny warnings]` | every error at once, and what is legal but probably not meant |
 | `leash lsp` | the analyzer as a language server, for an editor |
+| `leash webhook <program> <path> --body FILE [--event NAME] [--id ID] [--to URL]` | what a `webhook` makes of a call: the line that hears it, the signal and its value, what begins (exit code 2: no line hears it). With `--to`, signs the body and sends it to a server |
 | `leash mcp <program> [--runs DIR] [--model MODEL]` | the workflows that say `mcp: yes` as the tools of an assistant on this machine, which starts the command and speaks to it on its standard input and output (§12) |
 | `leash dap` | a step debugger for an editor (the Debug Adapter Protocol, on standard input and output): a test played with its script, or a run on its models, stopped at breakpoints and stepped through, its values read where it stands (below, *Debugging*) |
 | `leash repl [program]` | Leash a line at a time: an expression is printed with its value and its type, `let` names a value for the lines after it, `fn`, `type` and `enum` are kept (declared again, replaced); the program's declarations are there. Nothing reaches a model, a tool or a person (below, *At the prompt*) |
@@ -11150,6 +11287,8 @@ that holds it.
 | `leash adopt <program> <RUN.jsonl> [--workflow NAME] [--as NAME]` | keeps a workflow an agent wrote in that run as `workflows/NAME.leash`, for a person to read and keep; never writes over a file (§4, *Tasks and workflows an agent makes*) |
 | `leash steps <program> [--runs DIR] [--since 7d] [--workflow NAME] [--all-versions yes] [--json yes]` | per task across finished runs: attempts, first-try pass rate, refusing `ensure`s, judge refusals, escalations, tokens and money per agent, and a verdict on whether the small model holds it (§9) |
 | `leash cancel <program> <journal> --as <role>` | tells a run to stop (§11); `--reason`, `--spawned yes` |
+| `leash pause <program> [journal] --as <role>` | a run, a workflow's (`--workflow NAME`) or the program's do nothing new until resumed (§11, *Pausing*); `--reason`, `--runs DIR`; with no `--as`, says what is paused |
+| `leash resume <program> [journal] --as <role>` | lets it go on, each run from where it was; `--workflow NAME`, `--runs DIR` |
 | `leash migrate` | carries a parked run over to the newest version, when what it waits for is in it |
 | `leash versions` | lists the versions of the program that runs are on, and prunes those no run needs |
 | `leash run`, `serve` | real agents; refuse to start if a key is missing |
@@ -12000,6 +12139,14 @@ prints the command if it is not; `leash deploy` never stores credentials.
   its prompts and resources, and `leash mcp`, against those two clients; a
   server's resources against the protocol's own example server, 2.5; and none of
   it against an assistant in service.
+- **Webhooks** are held to the signature their service documents. Three were
+  called with calls signed by the services' own libraries (Stripe's, GitHub's,
+  Standard Webhooks'), Slack's and GitHub's against the examples they publish, and
+  none by the service itself. GitHub and Shopify sign neither a time nor the
+  delivery's id: who holds an old call could send it again under another id. A
+  service that signs another way (Twilio, Discord, one that asks for a `GET` first,
+  as Meta does, or Standard Webhooks with a public key) is not heard: something
+  else must hear it, and say the signal.
 - **Agent2Agent** is spoken over JSON-RPC, not gRPC or plain HTTP, in versions
   1.0 and 0.3. It was tried both ways against the protocol's own Python
   library in both versions, and against no agent in service. No file goes over

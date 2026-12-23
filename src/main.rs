@@ -108,6 +108,13 @@ const USAGE: &str = "leash: a workflow language for agents
   leash cancel <program> <RUN.jsonl> --as ROLE [--reason TEXT] [--spawned yes]
                                          stop a run: nothing more is done in it, and each
                                          workflow under way plays its `on cancel`
+  leash pause  <program> [RUN.jsonl] --as ROLE [--reason TEXT] [--workflow NAME] [--runs DIR]
+                                         a run, every run of a workflow, or every run of the program
+                                         does nothing new until it is resumed: what is under way is
+                                         let to finish, and runs that begin wait at their first step.
+                                         With no --as: say what is paused
+  leash resume <program> [RUN.jsonl] --as ROLE [--workflow NAME] [--runs DIR]
+                                         let it go on, each run from where it stopped
   leash status <RUN.jsonl> [program] [--watch yes] [--view tree|lines] [--format text|json]
                                          the run; in a terminal, as the tree `leash run`
                                          draws (its program named, or this directory's);
@@ -312,6 +319,10 @@ const USAGE: &str = "leash: a workflow language for agents
                                          listens and wakes the runs waiting for it (given a workspace,
                                          in every member that listens; with --transport, published
                                          to the log for members on other machines)
+  leash webhook <program> <path> --body FILE [--event NAME] [--to URL] [--id ID]
+                                         what a `webhook` makes of a call: the line that hears it and
+                                         the signal it says; with --to, the call signed as its
+                                         service would sign it, and sent to a server
   leash tick   <program> [--runs DIR]    begin the runs of signals gathered over their window
                                          (`leash serve` does it by itself)
   leash notes  <program> [workflow] [set NAME JSON | clear [NAME]] [--runs DIR]
@@ -586,6 +597,7 @@ fn real_main() -> i32 {
                 | "plan"
                 | "run"
                 | "serve"
+                | "webhook"
                 | "mcp"
                 | "doctor"
                 | "docker"
@@ -746,6 +758,9 @@ fn real_main() -> i32 {
         Some("new") if pos.len() == 2 => cmd_new(&pos[1], flags.get("agent").map(String::as_str)),
         Some("answer") if pos.len() == 4 => cmd_answer(&pos[1], &pos[2], &pos[3], &flags),
         Some("cancel") if pos.len() == 3 => cmd_cancel(&pos[1], &pos[2], &flags),
+        Some(word @ ("pause" | "resume")) if pos.len() == 2 || pos.len() == 3 => {
+            cmd_pause(word == "pause", &pos[1], pos.get(2).map(String::as_str), &flags)
+        }
         Some("status") if pos.len() == 2 || pos.len() == 3 => {
             cmd_status(&pos[1], pos.get(2).map(String::as_str), &flags)
         }
@@ -811,6 +826,7 @@ fn real_main() -> i32 {
         Some("schedule") if pos.len() == 2 => cmd_schedule(&pos[1]),
         Some("team") if pos.len() == 2 => cmd_team(&pos[1], &flags),
         Some("emit") if pos.len() == 3 => cmd_emit(&pos[1], &pos[2], &flags),
+        Some("webhook") if pos.len() == 3 => cmd_webhook(&pos[1], &pos[2], &flags),
         Some("tenants") if (2..=4).contains(&pos.len()) => cmd_tenants(&pos[1..], &flags),
         Some("once") if pos.len() >= 2 => load(&pos[1]).and_then(|program| {
             let dir = flags.get("runs").map(String::as_str).unwrap_or("runs");
@@ -1976,7 +1992,13 @@ fn origin_line(o: &serde_json::Map<String, Value>) -> String {
             text("step")
         );
     }
-    if text("from") == "outside" {
+    if o.contains_key("webhook") {
+        format!(
+            "{what}, from webhook {} ({})",
+            text("webhook"),
+            text("event")
+        )
+    } else if text("from") == "outside" {
         format!("{what}, from outside (said by {})", text("by"))
     } else if text("from") == "gather" {
         // A batch: the signals gathered over a window, said by whoever
@@ -2325,6 +2347,117 @@ fn tenant_text(sum: &Value) -> String {
         ));
     }
     out
+}
+
+/// `leash webhook PROGRAM /github --event pull_request --body call.json`: what
+/// the program makes of a call of another service, with no service. With
+/// `--to URL`, the call is signed as the service would sign it and sent there.
+fn cmd_webhook(path: &str, at: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+    use leash::webhook;
+    let program = load(path)?;
+    let file = &program.file;
+    let hook = webhook::find(file, at).ok_or_else(|| {
+        let have: Vec<&str> = file.webhooks.iter().map(|h| h.path.as_str()).collect();
+        if have.is_empty() {
+            "this program has no `webhook`".to_string()
+        } else {
+            format!(
+                "no webhook at `{at}` (this program has: {})",
+                have.join(", ")
+            )
+        }
+    })?;
+    let from = flags
+        .get("body")
+        .ok_or("--body FILE is required: the call, as the service sends it")?;
+    let body = std::fs::read(from).map_err(|e| format!("{from}: {e}"))?;
+    let event = flags.get("event").map(String::as_str).unwrap_or("");
+    if event.is_empty() {
+        if let Some(h) = webhook::event_header(hook) {
+            return Err(format!(
+                "--event NAME is required: {} says what happened in the header `{h}`, not in the call itself",
+                if hook.from == "header" { "this service" } else { &hook.from }
+            ));
+        }
+    }
+    let id = flags
+        .get("id")
+        .cloned()
+        .unwrap_or_else(|| leash::inbox::fresh_id("call"));
+    let now = (leash::inbox::now_ms() / 1000) as i64;
+    let form = !body.trim_ascii_start().starts_with(b"{");
+    let kind = if form {
+        "application/x-www-form-urlencoded"
+    } else {
+        "application/json"
+    };
+    if let Some(to) = flags.get("to") {
+        let key = std::env::var(&hook.key)
+            .ok()
+            .filter(|k| !k.trim().is_empty())
+            .ok_or_else(|| {
+                format!(
+                    "`{}` is not set: it is what the call is signed with",
+                    hook.key
+                )
+            })?;
+        let url = format!("{}{}", to.trim_end_matches('/'), hook.path);
+        let mut req = ureq::post(&url)
+            .timeout(std::time::Duration::from_secs(30))
+            .set("content-type", kind);
+        for (k, v) in webhook::sign(hook, &key, event, &id, &body, now)? {
+            req = req.set(&k, &v);
+        }
+        let (code, said) = match req.send_bytes(&body) {
+            Ok(r) => (r.status(), r.into_string().unwrap_or_default()),
+            Err(ureq::Error::Status(code, r)) => (code, r.into_string().unwrap_or_default()),
+            Err(e) => return Err(format!("{url}: {e}")),
+        };
+        println!("{url} answered {code} {said}");
+        return Ok(if code < 300 { 0 } else { 1 });
+    }
+    // Signed and read back with a key of no account: what a header says is
+    // read as it would be of a true call.
+    let key = if hook.from == "standard" {
+        "whsec_bGVhc2g="
+    } else {
+        "leash"
+    };
+    let mut headers: webhook::Headers = webhook::sign(hook, key, event, &id, &body, now)?
+        .into_iter()
+        .map(|(k, v)| (k.to_ascii_lowercase(), v))
+        .collect();
+    headers.insert("content-type".into(), kind.into());
+    let e = webhook::read(hook, &headers, &body)?;
+    let what = if e.name.is_empty() {
+        "a call that names no event".to_string()
+    } else {
+        format!("`{}`", e.name)
+    };
+    match webhook::outcome(file, hook, &e)? {
+        webhook::Outcome::Unheard => {
+            println!("{what}: no line of webhook \"{}\" hears it", hook.path);
+            Ok(2)
+        }
+        webhook::Outcome::Says(line, value) => {
+            leash::inbox::signal_for(file, &line.signal, &value, &id, &hook.role, 0)?;
+            println!(
+                "{what}: heard at {}, as {}\n  signal {} {value}",
+                leash::workspace::place(&program, line.line),
+                hook.role,
+                line.signal
+            );
+            for (w, l) in file.listeners(&line.signal) {
+                println!("  begins {} as {}", w.name, l.role);
+            }
+            let waits =
+                |h: &leash::workspace::Hears| h.signal == line.signal && h.how != "on signal";
+            if leash::workspace::facts(file).hears.iter().any(waits) {
+                println!("  a run that waits for `{}` takes it", line.signal);
+            }
+            Ok(0)
+        }
+    }
 }
 
 fn cmd_emit(path: &str, signal: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
@@ -4733,6 +4866,13 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
                     _ => Ok(0),
                 }
             }
+            Outcome::Waiting if held_by(journal.as_deref()).is_some() => {
+                println!(
+                    "-- paused by {}",
+                    held_by(journal.as_deref()).unwrap_or_default()
+                );
+                Ok(2)
+            }
             Outcome::Waiting
                 if run.pending.is_empty() && parked_until(journal.as_deref()).is_some() =>
             {
@@ -4921,6 +5061,13 @@ fn told_in_tree(
             handlers();
             kept("kept");
             Ok(Some(3))
+        }
+        Outcome::Waiting if held_by(journal).is_some() => {
+            println!(
+                "{DIM}paused by{OFF} {}",
+                held_by(journal).unwrap_or_default()
+            );
+            Ok(Some(2))
         }
         Outcome::Waiting if run.pending.is_empty() && parked_until(journal).is_some() => {
             println!("{DIM}waiting:{OFF} {}", timer_said(journal));
@@ -5343,6 +5490,122 @@ fn cmd_cancel(program: &str, path: &str, flags: &HashMap<String, String>) -> Res
     Ok(code)
 }
 
+/// Who holds a run that stopped at a pause, and why.
+fn held_by(journal: Option<&str>) -> Option<String> {
+    let s = leash::status(journal?).ok()?;
+    (s["state"] == "paused").then(|| leash::pause::told(&s["paused"]))
+}
+
+/// `leash pause` and `leash resume`: one run, the runs of a workflow, or all
+/// of the program's (of a workspace's members, when it is one).
+fn cmd_pause(
+    on: bool,
+    path: &str,
+    journal: Option<&str>,
+    flags: &HashMap<String, String>,
+) -> Result<i32, String> {
+    let word = if on { "pause" } else { "resume" };
+    let role = flags.get("as").map(String::as_str);
+    let reason = flags.get("reason").map(String::as_str).unwrap_or("");
+    let workflow = flags.get("workflow").map(String::as_str);
+    let served = "`leash serve`, if it plays these runs, does so within half a minute";
+    if let Some(journal) = journal {
+        tenant_guard(journal, flags)?;
+        if workflow.is_some() || flags.contains_key("runs") {
+            return Err(format!(
+                "`leash {word}` takes a run, or `--workflow` and `--runs`: not both"
+            ));
+        }
+        let role = role.ok_or(format!("--as ROLE is required: who says {word}?"))?;
+        let program = load(path)?;
+        let s = if on {
+            leash::pause_run(&program, journal, role, reason)?
+        } else {
+            leash::resume_run(&program, journal, role)?
+        };
+        match (on, &s["paused"]) {
+            (true, by) => println!("paused: {journal}, by {}", leash::pause::told(by)),
+            (false, by) if by.is_object() => {
+                println!("{journal} is still paused, by {}", leash::pause::told(by))
+            }
+            (false, _) if s["state"] == "paused" => println!(
+                "it goes on when it is played: {served}; without one, run again with the same journal"
+            ),
+            (false, _) => println!("not paused: {journal}"),
+        }
+        return Ok(0);
+    }
+    let (programs, dir) = paused_where(path, flags)?;
+    let list = |dir: &std::path::Path| {
+        let on = leash::pause::in_force(dir);
+        for l in &on {
+            let what = match l["name"].as_str() {
+                Some(n) => format!("{} {n}", l["of"].as_str().unwrap_or("")),
+                None => "everything".into(),
+            };
+            let why = l["reason"].as_str().filter(|r| !r.is_empty());
+            println!(
+                "paused: {what}, by {}{}",
+                l["by"].as_str().unwrap_or(""),
+                why.map(|r| format!(": {r}")).unwrap_or_default()
+            );
+        }
+        on.is_empty()
+    };
+    let Some(role) = role else {
+        if !on {
+            return Err("--as ROLE is required: who says resume?".into());
+        }
+        if list(&dir) {
+            println!("nothing is paused in {}", dir.display());
+        }
+        return Ok(0);
+    };
+    let has = |p: &&Program| workflow.is_none_or(|w| p.file.workflows.iter().any(|x| x.name == w));
+    let mut what = Err(format!("no workflow `{}`", workflow.unwrap_or("")));
+    for p in programs.iter().filter(has) {
+        what = Ok(leash::may_pause_all(p, workflow, role)?);
+    }
+    let what = what?;
+    let changed = if on {
+        leash::pause::pause(&dir, &what, role, reason)?
+    } else {
+        leash::pause::resume(&dir, &what, role)?
+    };
+    match (on, changed) {
+        (true, true) => println!(
+            "{} is paused: what is under way finishes its turn, and nothing new is done until `leash resume`",
+            what.told()
+        ),
+        (true, false) => println!("{} was paused already", what.told()),
+        (false, true) => println!("{} goes on: {served}", what.told()),
+        (false, false) => println!("{} was not paused", what.told()),
+    }
+    if !changed || !on {
+        list(&dir);
+    }
+    Ok(0)
+}
+
+/// The programs `leash pause` speaks of, and the folder their runs are in:
+/// one and its `--runs`, a tenant's in it, or a workspace's members.
+fn paused_where(
+    path: &str,
+    flags: &HashMap<String, String>,
+) -> Result<(Vec<Program>, std::path::PathBuf), String> {
+    let runs = std::path::Path::new(flags.get("runs").map(String::as_str).unwrap_or("runs"));
+    if leash::workspace::is_workspace(path) {
+        let ws = load_workspace(path)?;
+        let programs = ws.members.into_iter().map(|m| m.program).collect();
+        return Ok((programs, runs.to_path_buf()));
+    }
+    let dir = match flags.get("tenant") {
+        Some(t) => leash::tenant::dir_of(runs, t)?,
+        None => runs.to_path_buf(),
+    };
+    Ok((vec![load(path)?], dir))
+}
+
 /// `leash status RUN.jsonl [program]`: in a terminal, the run as the tree
 /// `leash run` shows, when its program is named or is this directory's;
 /// `--watch yes` keeps it up to date until the run ends. Otherwise, and with
@@ -5429,6 +5692,10 @@ fn cmd_status(
             Some(why) => println!("stopped by: {by} ({why})"),
             None => println!("stopped by: {by}"),
         }
+    } else if s["paused"].is_object() {
+        println!("paused by: {}", leash::pause::told(&s["paused"]));
+    } else if s["state"] == "paused" {
+        println!("no longer paused: it goes on when it is next played");
     } else if let Some(why) = s["reason"].as_str() {
         println!("why: {why}");
     }
@@ -5482,7 +5749,7 @@ fn cmd_status(
         let mark = match state {
             "done" => "✓",
             "failed" => "✗",
-            "waiting" => "⏸",
+            "waiting" | "paused" => "⏸",
             "retrying" => "↻",
             "cancelled" => "■",
             _ => "●",

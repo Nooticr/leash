@@ -201,7 +201,7 @@ function trouble(e, where) {
 }
 
 function all() {
-  const states = ["all", "waiting", "running", "failed", "done", "cancelled"];
+  const states = ["all", "waiting", "running", "paused", "failed", "done", "cancelled"];
   let wanted = "all", last = 50, before = "", had = [];
   const wrong = el("p", { class: "wrong", role: "alert", hidden: true });
   const rows = el("tbody");
@@ -308,10 +308,10 @@ function one(id) {
     return true;
   };
   function draw() {
-    const live = ["running", "waiting", "starting"].includes(run.state);
+    const live = ["running", "waiting", "starting", "paused"].includes(run.state);
     const start = events.find((e) => e.kind === "run.started");
     document.title = `${run.workflow || "Run"}: ${run.state}`;
-    if (changed("head", [run.state, run.cost, run.ended_at, run.cancelling, run.wakes_at, run.waits_for, run.waits_lock, run.newest, start && start.data.by])) {
+    if (changed("head", [run.state, run.cost, run.ended_at, run.cancelling, run.wakes_at, run.waits_for, run.waits_lock, run.paused, run.newest, start && start.data.by])) {
       const tokens = run.cost ? run.cost.input_tokens + run.cost.output_tokens : 0;
       fill(head, el("h1", null, run.workflow || id), el("div", { class: "facts" },
         state(run.state), el("span", { class: "mono" }, id),
@@ -321,8 +321,9 @@ function one(id) {
         run.newest === false && el("span", null, "on an earlier version of the program"),
         (run.waits_for || []).map((w) => el("span", null, `waits to hear ${w.signal}`)),
         (run.waits_lock || []).map((w) => el("span", null, `waits for the lock ${w.lock || words(w.locks)}`)),
-        run.wakes_at && el("span", null, `goes on by ${new Date(run.wakes_at).toLocaleString()} at the latest`)),
-      live && (run.cancelling ? el("p", { class: "quiet" }, "It has been told to stop.") : stopping()));
+        run.paused && el("span", null, `paused by ${run.paused.by}${run.paused.reason ? `: ${run.paused.reason}` : ""}${run.paused.of === "run" ? "" : run.paused.of === "workflow" ? " (every run of this workflow)" : " (every run of the program)"}`),
+        run.wakes_at && !run.paused && el("span", null, `goes on by ${new Date(run.wakes_at).toLocaleString()} at the latest`)),
+      live && (run.cancelling ? el("p", { class: "quiet" }, "It has been told to stop.") : el("div", { class: "row" }, pausing(), stopping())));
     }
     for (const q of run.pending || []) {
       const key = `${q.id}#${q.n}`;
@@ -410,6 +411,16 @@ function one(id) {
   document.addEventListener("visibilitychange", seen);
   look();
   follow();
+
+  // What holds every run of a workflow, or of the program, is let go of by
+  // whoever said it, from the command line: not from the page of one run.
+  function pausing() {
+    const held = run.paused, bad = el("span", { class: "wrong", role: "alert" });
+    if (held && held.of !== "run") return null;
+    return el("div", null, el("button", { onclick: async () => {
+      try { await ask(`${path}/${held ? "resume" : "pause"}`, { as: at.role }); tell(held ? "The run goes on." : "The run is paused after what is under way."); look(); } catch (e) { bad.textContent = e.message; }
+    } }, held ? "Go on" : "Pause this run"), bad);
+  }
 
   function stopping() {
     const why = el("input", { "aria-label": "Why", placeholder: "why (kept in the journal)" });

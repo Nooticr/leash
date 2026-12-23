@@ -219,6 +219,20 @@ pub fn collect(program: &Program, all: bool) -> Docs {
                 format!("signal {} as {}", l.signal, l.role),
             ));
         }
+        // Whom a signal it hears comes from, outside the program.
+        for h in &f.webhooks {
+            for l in &h.lines {
+                if w.body.listens.iter().any(|x| x.signal == l.signal) {
+                    let what = if l.events.is_empty() {
+                        "any event".to_string()
+                    } else {
+                        l.events.join(", ")
+                    };
+                    it.facts
+                        .push(("said by".into(), format!("webhook {} ({what})", h.path)));
+                }
+            }
+        }
     }
     let mut methods: BTreeMap<String, Vec<(String, Option<String>)>> = BTreeMap::new();
     for x in &f.fns {

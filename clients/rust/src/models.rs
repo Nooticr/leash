@@ -62,6 +62,9 @@ pub enum RunState {
     Waiting,
     /// Held back by the host: a locked tool changed (`reason` says which).
     Held,
+    /// Paused by a person (`paused` says by whom and why): it goes on from
+    /// where it was once it is resumed.
+    Paused,
     /// Ended with its output.
     Done,
     /// Ended in failure (`reason` says why).
@@ -80,6 +83,7 @@ impl RunState {
             RunState::Running => "running",
             RunState::Waiting => "waiting",
             RunState::Held => "held",
+            RunState::Paused => "paused",
             RunState::Done => "done",
             RunState::Failed => "failed",
             RunState::Cancelled => "cancelled",
@@ -96,9 +100,9 @@ impl RunState {
     }
 
     /// Ended, or waiting for something from outside (a person, a signal, a
-    /// time), or held: the run will not move on its own right now.
+    /// time), held or paused: the run will not move on its own right now.
     pub fn is_settled(&self) -> bool {
-        self.is_ended() || matches!(self, RunState::Waiting | RunState::Held)
+        self.is_ended() || matches!(self, RunState::Waiting | RunState::Held | RunState::Paused)
     }
 }
 
@@ -109,6 +113,7 @@ impl From<String> for RunState {
             "running" => RunState::Running,
             "waiting" => RunState::Waiting,
             "held" => RunState::Held,
+            "paused" => RunState::Paused,
             "done" => RunState::Done,
             "failed" => RunState::Failed,
             "cancelled" => RunState::Cancelled,
@@ -370,6 +375,9 @@ pub struct RunStatus {
     /// Told to stop, and whoever plays it has not got there yet.
     #[serde(default)]
     pub cancelling: bool,
+    /// What holds it, if a person paused it, its workflow or the program.
+    #[serde(default)]
+    pub paused: Option<Paused>,
     /// What the run took, as it was handed in, that no check read.
     #[serde(default)]
     pub unchecked: Value,
@@ -481,6 +489,24 @@ pub struct Cancelled {
     pub by: Value,
     #[serde(default)]
     pub reason: Value,
+}
+
+/// Who paused what, and why.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Paused {
+    #[serde(default)]
+    pub by: Value,
+    #[serde(default)]
+    pub reason: Value,
+    /// Since when, in ms since the epoch.
+    #[serde(default)]
+    pub at: Option<u64>,
+    /// `run`, `workflow` or `program`.
+    #[serde(default)]
+    pub of: String,
+    /// Which run or workflow.
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
 /// A question a run put to people (`ask`), open until answered.

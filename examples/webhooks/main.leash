@@ -1,0 +1,103 @@
+// What other services say, straight into the program: no server of your own
+// between GitHub or Slack and the agents.
+//
+//   - GitHub says that an issue is opened: `triage` reads it, sorts it, and
+//     asks a maintainer before a label goes on it;
+//   - GitHub says that an issue is closed: the run that waited goes on;
+//   - somebody types `/oncall web` in Slack: `page` finds who is on call.
+//
+// Each call is let in by its signature, made with a key only the service and
+// this program know, and one the service sends twice begins one run.
+//
+//   leash test    examples/webhooks
+//   leash webhook examples/webhooks /github --event issues \
+//        --body examples/webhooks/issue.json        (what it says, begins nothing)
+//   GITHUB_WEBHOOK_SECRET=... SLACK_SIGNING_SECRET=... \
+//        leash serve examples/webhooks --runs runs
+//
+// On GitHub: Settings, Webhooks, the address https://<your server>/github,
+// content type application/json, the same secret, the event "Issues".
+
+use roles { robot, maintainer }
+
+agent sorter {
+  provider: anthropic
+  model: "claude-haiku-5-5"
+  key: ANTHROPIC_API_KEY
+  on fail { retry 1 notify maintainer "An issue could not be sorted" abort }
+}
+
+// Only what is read of the call. The title and the text are a stranger's:
+// they are marked, and reach no tool that acts.
+type Issue { number: Int, title: Text untrusted, body: Text? untrusted }
+type Repo { full_name: Text }
+type IssueEvent { action: Text, issue: Issue, repository: Repo }
+
+type Opened { repo: Text, issue: Issue }
+type Closed { repo: Text, number: Int }
+type Asked { service: Text, by: Text }
+type Command { text: Text, user_name: Text }
+
+type Label = "bug" | "question" | "feature"
+type Put { name: Text }
+
+signal issue_opened: Opened
+signal issue_closed: Closed
+signal oncall_asked: Asked
+
+webhook "/github" from github key GITHUB_WEBHOOK_SECRET as robot {
+  on "issues" e: IssueEvent where e.action == "opened"
+    emit issue_opened(Opened { repo: e.repository.full_name, issue: e.issue })
+  on "issues" e: IssueEvent where e.action == "closed"
+    emit issue_closed(Closed { repo: e.repository.full_name, number: e.issue.number })
+}
+
+webhook "/slack" from slack key SLACK_SIGNING_SECRET as robot {
+  on "/oncall" c: Command emit oncall_asked(Asked { service: c.text, by: c.user_name })
+}
+
+api github {
+  url: "https://api.github.com"
+  tool add_label(repo: Text, number: Int, label: Label) -> List<Put>
+    once post "/repos/{repo}/issues/{number}/labels" "Puts a label on an issue."
+}
+
+policy {
+  approve tool_call github.add_label by maintainer
+}
+
+workflow triage(it: Opened) -> Text {
+  on signal issue_opened as robot
+  access { decide: [maintainer]  watch: [maintainer] }
+
+  task sort -> label: Label {
+    by: sorter
+    goal: "Is this issue a bug, a question or a feature asked for? {it.issue.title}: {it.issue.body ?? ""}"
+    unchecked: ok
+  }
+  call add_label(repo: it.repo, number: it.issue.number, label: label) -> labels: List<Put>
+  wait for signal issue_closed where c.repo == it.repo && c.number == it.issue.number timeout 30d -> c
+  return if c == none { "{label}, still open" } else { "{label}, closed" }
+}
+
+workflow page(asked: Asked) -> Text {
+  on signal oncall_asked as robot
+  let who = if asked.service == "web" { "Ana" } else { "Luc" }
+  say "{asked.by} asks for {asked.service}: {who} is on call"
+  return who
+}
+
+test "an issue is sorted, labelled once a maintainer agrees, and followed to its end" {
+  run triage(it: Opened { repo: "acme/shop", issue: Issue { number: 7, title: "It crashes", body: none } }) as robot
+  task sort returns "bug"
+  tool add_label returns "[{\"name\": \"bug\"}]"
+  answer labels with approve
+  signal issue_closed(Closed { repo: "acme/shop", number: 7 })
+  expect event tool.called in labels
+  expect result == "bug, closed"
+}
+
+test "somebody asks who is on call" {
+  run page(asked: Asked { service: "web", by: "luc" }) as robot
+  expect result == "Ana"
+}

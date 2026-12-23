@@ -95,6 +95,12 @@ pub fn all(file: &File) -> Vec<(&Workflow, &Expose)> {
         .collect()
 }
 
+/// Whether a program can be reached by others than its operator: a workflow
+/// is exposed, or another service calls it.
+pub fn has_door(file: &File) -> bool {
+    !file.webhooks.is_empty() || file.workflows.iter().any(|w| !w.body.exposes.is_empty())
+}
+
 /// The endpoint a request's path is for, and what follows its own path.
 pub fn find<'f, 'p>(
     file: &'f File,
@@ -339,7 +345,8 @@ pub fn view(journal: &str, id: &str, role: &str) -> Result<Value, String> {
         "done" => "done",
         "failed" => "failed",
         "cancelled" => "cancelled",
-        "waiting" => "waiting",
+        // One its owner paused waits on its own side, as a caller sees it.
+        "waiting" | "paused" => "waiting",
         _ => "running",
     };
     let asks: Vec<Value> = s["pending"]

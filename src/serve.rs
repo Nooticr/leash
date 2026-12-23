@@ -23,6 +23,7 @@ use crate::mcp;
 use crate::serve_ops::lock;
 use crate::serve_tls::Conn;
 use crate::transport::{self, Transport};
+use crate::webhook;
 use crate::{Engine, Outcome, Program};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -81,6 +82,9 @@ struct Server {
     /// For each endpoint that has a `key`, by its path: the token its
     /// callers present, read from the variable it names as the server began.
     keys: std::collections::HashMap<String, String>,
+    /// What the calls at each `webhook` of the default tenant are signed
+    /// with. A tenant's own are read as it is called (`hook_keys`).
+    hooks: std::collections::HashMap<String, Vec<String>>,
     /// The hours the tenant set for the program's shifts, and the moments it
     /// skips. The clock holds it while it begins a run, so that a moment
     /// answered as skipped has not begun and does not.
@@ -228,6 +232,27 @@ fn on_version<'a>(server: &'a Server, journal: &str) -> Result<On<'a>, String> {
     Ok(On::Earlier(p))
 }
 
+/// What a path of the server is, before the request at it is read.
+#[derive(Clone, Copy, PartialEq)]
+enum Door {
+    /// The operator's own routes.
+    Own,
+    /// A workflow exposed there.
+    Endpoint,
+    /// Where another service says that something happened.
+    Webhook,
+}
+
+fn door_of(file: &crate::ast::File, path: &str) -> Door {
+    if endpoint::find(file, path).is_some() {
+        Door::Endpoint
+    } else if webhook::find(file, path).is_some() {
+        Door::Webhook
+    } else {
+        Door::Own
+    }
+}
+
 struct Request {
     method: String,
     path: String,
@@ -241,6 +266,8 @@ struct Request {
     /// The address the request came from.
     peer: Option<std::net::IpAddr>,
     body: Value,
+    /// The body as it came, of a call at a `webhook`: what is signed.
+    raw: Vec<u8>,
     /// The body was there and was not JSON.
     garbled: bool,
     /// The caller would keep the connection for another request.
@@ -282,7 +309,7 @@ pub fn serve_streaming(
         "leash: serving {} workflow(s) on {scheme}://{addr}  plan {}  runs in {runs}{}",
         server.program.file.workflows.len(),
         &server.program.plan[..12],
-        if server.token.is_some() || !endpoint::all(&server.program.file).is_empty() {
+        if server.token.is_some() || endpoint::has_door(&server.program.file) {
             ""
         } else {
             "  (no LEASH_TOKEN: open to anyone who can reach it)"
@@ -466,6 +493,7 @@ impl Desk {
             headers: Default::default(),
             peer: None,
             body: Value::Null,
+            raw: vec![],
             garbled: false,
             keep: true,
             granted: None,
@@ -530,7 +558,7 @@ pub fn serve_member(
         server.remote.as_ref().map(|r| r.workspace.as_str()).unwrap_or(""),
         &server.program.plan[..12],
         server.remote.as_ref().map(|r| r.transport.describe()).unwrap_or_default(),
-        if server.token.is_some() || !endpoint::all(&server.program.file).is_empty() {
+        if server.token.is_some() || endpoint::has_door(&server.program.file) {
             ""
         } else {
             "  (no LEASH_TOKEN: open to anyone who can reach it)"
@@ -618,7 +646,7 @@ pub fn serve_workspace_over(
         if token.is_some()
             || built
                 .iter()
-                .any(|(_, s)| !endpoint::all(&s.program.file).is_empty())
+                .any(|(_, s)| endpoint::has_door(&s.program.file))
         {
             ""
         } else {
@@ -639,7 +667,7 @@ pub fn serve_workspace_over(
     }
     let exposes = built
         .iter()
-        .any(|(_, s)| !endpoint::all(&s.program.file).is_empty());
+        .any(|(_, s)| endpoint::has_door(&s.program.file));
     let front = Arc::new(Front {
         members: built,
         org,
@@ -811,24 +839,23 @@ impl Front {
         self.members.iter().find(|(n, _)| n == name).map(|(_, s)| s)
     }
 
-    /// Whether a path is the endpoint of a workflow of a member.
-    fn is_endpoint(&self, path: &str) -> bool {
+    /// What a path is of a member.
+    fn door(&self, path: &str) -> Door {
         let segs: Vec<&str> = path.trim_matches('/').split('/').collect();
         match segs.as_slice() {
-            ["members", name, rest @ ..] => self.member(name).is_some_and(|s| {
-                endpoint::find(
+            ["members", name, rest @ ..] => self.member(name).map_or(Door::Own, |s| {
+                door_of(
                     &s.program.file,
                     &strip_tenant_prefix(&format!("/{}", rest.join("/"))),
                 )
-                .is_some()
             }),
-            _ => false,
+            _ => Door::Own,
         }
     }
 }
 
 fn handle_front(front: &Arc<Front>, stream: Conn) -> std::io::Result<()> {
-    connection(stream, &|p| front.is_endpoint(p), &|stream, req| {
+    connection(stream, &|p| front.door(p), &|stream, req| {
         front_request(front, stream, req)
     })
 }
@@ -957,6 +984,12 @@ fn front_request(front: &Arc<Front>, stream: Conn, mut req: Request) -> std::io:
                 .collect();
             respond(&stream, 200, &json!({"members": list}))
         }
+        (_, ["pause" | "resume"]) => {
+            let all: Vec<Arc<Server>> = front.members.iter().map(|(_, s)| s.clone()).collect();
+            // The folder the members' own are in: it holds them all.
+            let runs = std::path::Path::new(&first.runs);
+            brake(&stream, &req, &all, runs.parent().unwrap_or(runs))
+        }
         // Something happened outside: every member that hears it is told.
         ("POST", ["signals"]) => {
             let b = &req.body;
@@ -1008,7 +1041,7 @@ fn front_request(front: &Arc<Front>, stream: Conn, mut req: Request) -> std::io:
                         continue;
                     }
                 };
-                let (c, body) = post_signal(s, signal, &b["value"], by, Some(&id));
+                let (c, body) = post_signal(s, signal, &b["value"], by, Some(&id), &Value::Null);
                 code = code.max(c);
                 told.insert(n.clone(), body);
             }
@@ -1065,7 +1098,7 @@ fn guard(addr: &str, programs: &[&Program]) -> Result<(Option<String>, bool), St
     // beyond this machine they are reached with a token or not at all.
     if !loopback
         && token.is_none()
-        && programs.iter().all(|p| endpoint::all(&p.file).is_empty())
+        && !programs.iter().any(|p| endpoint::has_door(&p.file))
         && !std::env::var("LEASH_OPEN").is_ok_and(|v| matches!(v.as_str(), "yes" | "1" | "true"))
     {
         return Err(format!(
@@ -1218,6 +1251,28 @@ fn build_for(
             }
         }
     }
+    // The keys other services sign with, the same way.
+    let mut hooks = std::collections::HashMap::new();
+    for h in &program.file.webhooks {
+        if tenant != "default" {
+            break;
+        }
+        let its = hook_keys(h, None, tenant).map_err(|m| format!("webhook \"{}\": {m}", h.path))?;
+        if its.is_empty() {
+            return Err(format!(
+                "webhook \"{}\": {} signs its calls with the key `{}` holds, and `{}` is not set",
+                h.path,
+                if h.from == "header" {
+                    "the service"
+                } else {
+                    &h.from
+                },
+                h.key,
+                h.key,
+            ));
+        }
+        hooks.insert(h.path.clone(), its);
+    }
     let meet = meeting(
         &program,
         runs,
@@ -1248,6 +1303,7 @@ fn build_for(
         token,
         counter: AtomicU64::new(0),
         keys,
+        hooks,
         shifts: Mutex::new(TenantShifts::load(std::path::Path::new(runs))),
         limiter: Mutex::new(endpoint::Limiter::default()),
         secret,
@@ -1284,6 +1340,24 @@ fn start_member(server: &Arc<Server>, addr: &str) {
     }
     // With no address, it is spoken to by the one who started it.
     let heard = is_default && !addr.is_empty();
+    for h in server.program.file.webhooks.iter().filter(|_| heard) {
+        let scheme = crate::serve_tls::scheme();
+        println!(
+            "leash: {tag}webhook at {scheme}://{addr}{}{} for {}, whose calls `{}` signs",
+            if server.me.is_empty() || server.peers.get().is_none() {
+                String::new()
+            } else {
+                format!("/members/{}", server.me)
+            },
+            h.path,
+            if h.from == "header" {
+                "a service"
+            } else {
+                &h.from
+            },
+            h.key,
+        );
+    }
     for (w, e) in endpoint::all(&server.program.file)
         .into_iter()
         .filter(|_| heard)
@@ -1306,7 +1380,7 @@ fn start_member(server: &Arc<Server>, addr: &str) {
             }
         );
     }
-    if heard && server.token.is_none() && !endpoint::all(&server.program.file).is_empty() {
+    if heard && server.token.is_none() && endpoint::has_door(&server.program.file) {
         println!(
             "leash: {tag}no LEASH_TOKEN: the server's own routes (/runs, /workflows, ...) answer only to programs of this machine. Behind a proxy, set one"
         );
@@ -1509,6 +1583,10 @@ fn sweep_once(sweeper: &Arc<Server>, st: &mut SweepState, full_every: Duration, 
             if let Some(state) = s["state"].as_str() {
                 crate::serve_ops::run_state(&journal, state);
             }
+            // Paused: what its time or its signals would do waits with it.
+            if !s["paused"].is_null() && s["cancelling"] != true {
+                return false;
+            }
             let open = s["pending"].as_array().is_some_and(|p| !p.is_empty());
             // A signal that came while the run was not being played (the
             // server was down, the delivery was cut short) is taken now.
@@ -1516,7 +1594,7 @@ fn sweep_once(sweeper: &Arc<Server>, st: &mut SweepState, full_every: Duration, 
                 && crate::signal_ready(&journal);
             (s["state"] == "waiting"
                 && (open || signalled || s["wakes_at"].as_u64().is_none_or(|t| t <= now)))
-                || s["state"] == "held"
+                || matches!(s["state"].as_str(), Some("held" | "paused"))
         });
         if waiting {
             spawn_run(sweeper, id, None);
@@ -1884,6 +1962,12 @@ fn clock_tick(
             // by the process before this one.
             let journal = std::path::Path::new(&clock.runs).join(format!("{}.jsonl", moment.run));
             if std::fs::metadata(&journal).is_ok_and(|m| m.len() > 0) {
+                continue;
+            }
+            // Paused: the moment is passed over, as one whose `when` does not
+            // hold is. A day of them would all begin at once.
+            if crate::pause::holds_workflow(std::path::Path::new(&clock.runs), &w.name).is_some() {
+                PASSED_OVER.fetch_add(1, Ordering::Relaxed);
                 continue;
             }
             // `when`: read before the run is made, so that a moment it
@@ -2621,7 +2705,7 @@ fn begin_ready(
                 })
             }),
         };
-        if busy {
+        if busy || crate::pause::holds_workflow(runs, &wf).is_some() {
             continue;
         }
         let tag = if server.tenant == "default" {
@@ -2767,7 +2851,7 @@ type Unread = Option<(u16, &'static str)>;
 fn read_request(
     stream: &Conn,
     early: &mut Vec<u8>,
-    is_endpoint: &dyn Fn(&str) -> bool,
+    door: &dyn Fn(&str) -> Door,
 ) -> Result<Request, Unread> {
     let head = Timed {
         stream,
@@ -2837,8 +2921,10 @@ fn read_request(
         .get("authorization")
         .and_then(|v| v.strip_prefix("Bearer ").or(v.strip_prefix("bearer ")))
         .map(|t| t.trim().to_string());
-    // What a stranger sends is smaller than what the application does.
-    let most = if is_endpoint(path) {
+    // What a stranger sends is smaller than what the application does, or
+    // another service, which says all it knows of what happened.
+    let door = door(path);
+    let most = if door == Door::Endpoint {
         1024 * 1024
     } else {
         16 * 1024 * 1024
@@ -2925,7 +3011,12 @@ fn read_request(
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
     let body = serde_json::from_slice(&raw).unwrap_or(Value::Null);
     let garbled = body.is_null() && raw.iter().any(|b| !b.is_ascii_whitespace());
+    // The bytes themselves are what the caller of a webhook signed.
+    if door != Door::Webhook {
+        raw = vec![];
+    }
     Ok(Request {
+        raw,
         method,
         path: path.to_string(),
         query: query.to_string(),
@@ -3024,7 +3115,7 @@ fn handle(server: &Arc<Server>, stream: Conn) -> std::io::Result<()> {
     let file = &server.program.file;
     connection(
         stream,
-        &|p| endpoint::find(file, &strip_tenant_prefix(p)).is_some(),
+        &|p| door_of(file, &strip_tenant_prefix(p)),
         &|stream, req| {
             if let Some(done) = operations(&stream, &req, &|r| own_ok(server, r)) {
                 return done;
@@ -3041,13 +3132,13 @@ fn handle(server: &Arc<Server>, stream: Conn) -> std::io::Result<()> {
 /// answer that could not be written, or a caller that says `close`.
 fn connection(
     stream: Conn,
-    is_endpoint: &dyn Fn(&str) -> bool,
+    door: &dyn Fn(&str) -> Door,
     one: &dyn Fn(Conn, Request) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
     let mut early = Vec::new();
     let mut served = 0usize;
     loop {
-        let req = match read_request(&stream, &mut early, is_endpoint) {
+        let req = match read_request(&stream, &mut early, door) {
             Ok(req) => req,
             Err(why) => {
                 crate::serve_ops::close_after();
@@ -3192,7 +3283,7 @@ fn refuse_tenant_token(stream: &Conn, holder: &str, why: &str) -> std::io::Resul
 /// holds `LEASH_TOKEN`, or, with none set, it is a program of this machine.
 /// A tenant's token is never the operator's (`tenant_token`).
 fn own_ok(server: &Server, req: &Request) -> bool {
-    let exposes = !endpoint::all(&server.program.file).is_empty();
+    let exposes = endpoint::has_door(&server.program.file);
     match &server.token {
         Some(t) => req.token.as_deref().is_some_and(|x| server_token(x, t)),
         // A server with a door to the outside and no token of its own keeps
@@ -3288,7 +3379,7 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
         match tenant_of_request(&req) {
             Err(m) => return respond(&stream, 400, &json!({"error": m})),
             Ok(Some((id, rest))) => {
-                let is_door = endpoint::find(file, &rest).is_some();
+                let is_door = door_of(file, &rest) != Door::Own;
                 if !is_door && !own_ok(server, &req) {
                     // A tenant's own token opens its own routes, and not
                     // the ones by which the operator gives tokens out.
@@ -3377,6 +3468,9 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
     }
     if let Some((wf, e, rest)) = endpoint::find(file, &req.path) {
         return exposed(server, &stream, &req, wf, e, &rest);
+    }
+    if let Some(hook) = webhook::find(file, &req.path) {
+        return called(server, &stream, &req, hook);
     }
     // A tenant's server is reached through the router above only, which
     // grants the tenant's own token to its own tenant.
@@ -3787,7 +3881,7 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
             let id = b["id"]
                 .as_str()
                 .or_else(|| req.headers.get("idempotency-key").map(String::as_str));
-            let (code, body) = post_signal(server, signal, &b["value"], by, id);
+            let (code, body) = post_signal(server, signal, &b["value"], by, id, &Value::Null);
             respond(&stream, code, &body)
         }
         // What the runs are following, and what the gathering listeners hold.
@@ -4002,6 +4096,34 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                 },
             }
         }
+        (_, ["pause" | "resume"]) => brake(
+            &stream,
+            &req,
+            std::slice::from_ref(server),
+            std::path::Path::new(&server.runs),
+        ),
+        ("POST", ["runs", id, word @ ("pause" | "resume")]) => {
+            let Some(path) = journal_path(server, id) else {
+                return respond(&stream, 404, &json!({"error": "no such run"}));
+            };
+            let role = req.body["as"].as_str().unwrap_or("");
+            let done = if *word == "pause" {
+                let reason = req.body["reason"].as_str().unwrap_or("");
+                crate::pause_run(&server.program, &path, role, reason)
+            } else {
+                crate::resume_run(&server.program, &path, role)
+            };
+            match done {
+                Ok(mut s) => {
+                    if let_go(&path) {
+                        spawn_run(server, id.to_string(), None);
+                    }
+                    s["id"] = json!(id);
+                    respond(&stream, 200, &s)
+                }
+                Err(m) => respond(&stream, refusal_code(&m), &json!({"error": m})),
+            }
+        }
         // Told to stop: by whoever began the run, runs its workflow or
         // decides in it. `DELETE /runs/{id}?as=role` says the same.
         ("POST", ["runs", id, "cancel"]) | ("DELETE", ["runs", id]) => {
@@ -4044,12 +4166,16 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
 /// else is done, the runs that wait for it played now, and one that cannot be
 /// played yet takes it when it is (the sweep looks too); each workflow that
 /// listens begins a run.
+///
+/// `through` is what brought it, kept with what began the run: the webhook
+/// and the event, when it was another service.
 fn post_signal(
     server: &Arc<Server>,
     signal: &str,
     value: &Value,
     by: &str,
     id: Option<&str>,
+    through: &Value,
 ) -> (u16, Value) {
     match crate::receive_signal(
         &server.program,
@@ -4070,6 +4196,10 @@ fn post_signal(
             }
             let mut begun = vec![];
             for r in &received.begun {
+                let mut origin = r.origin.clone();
+                for (k, v) in through.as_object().into_iter().flatten() {
+                    origin[k.as_str()] = v.clone();
+                }
                 if let Err(m) = begin(
                     server,
                     &r.id,
@@ -4077,7 +4207,7 @@ fn post_signal(
                     r.inputs.clone(),
                     json!({}),
                     &r.role,
-                    r.origin.clone(),
+                    origin,
                 ) {
                     return (begin_code(&m), json!({"error": m, "begun": begun}));
                 }
@@ -4091,6 +4221,179 @@ fn post_signal(
             )
         }
     }
+}
+
+/// What the calls at a `webhook` are signed with: the key in use, and the one
+/// it replaces (`<KEY>_PREVIOUS`) while the service is moved to the new one.
+/// A tenant's are its own, those kept in its folder first.
+fn hook_keys(
+    hook: &crate::ast::Webhook,
+    folder: Option<&std::path::Path>,
+    tenant: &str,
+) -> Result<Vec<String>, String> {
+    let mut its = vec![];
+    for name in [hook.key.clone(), format!("{}_PREVIOUS", hook.key)] {
+        let key = if tenant == "default" {
+            std::env::var(&name).ok()
+        } else {
+            crate::tenant::key(folder, tenant, &name)
+        };
+        let Some(key) = key.filter(|k| !k.trim().is_empty()) else {
+            continue;
+        };
+        webhook::key_ok(&hook.from, &key).map_err(|m| format!("`{name}`: {m}"))?;
+        its.push(key);
+    }
+    Ok(its)
+}
+
+/// A call of another service at a `webhook`: held to its signature, read, and
+/// said as a signal to this program and to the members of its workspace that
+/// hear it. It is answered at once, before any run it begins has done
+/// anything: a service waits a few seconds, then sends the call again.
+fn called(
+    server: &Arc<Server>,
+    stream: &Conn,
+    req: &Request,
+    hook: &crate::ast::Webhook,
+) -> std::io::Result<()> {
+    let keys = match server.hooks.get(&hook.path) {
+        Some(keys) => keys.clone(),
+        None => match hook_keys(
+            hook,
+            Some(std::path::Path::new(&server.runs)),
+            &server.tenant,
+        ) {
+            Ok(keys) => keys,
+            Err(m) => {
+                eprintln!(
+                    "leash: webhook \"{}\" of tenant {}: {m}",
+                    hook.path, server.tenant
+                );
+                vec![]
+            }
+        },
+    };
+    // A tenant with no key of its own has no door here.
+    if keys.is_empty() {
+        return respond(stream, 404, &json!({"error": "no such endpoint"}));
+    }
+    if req.method != "POST" {
+        return respond_with(
+            stream,
+            405,
+            &json!({"error": "a webhook is called with a POST"}),
+            &[("allow", "POST".into())],
+        );
+    }
+    let now = (crate::inbox::now_ms() / 1000) as i64;
+    if let Err(m) = webhook::verify(hook, &keys, &req.headers, &req.raw, now) {
+        return respond(stream, 401, &json!({"error": m}));
+    }
+    let event = match webhook::read(hook, &req.headers, &req.raw) {
+        Ok(e) => e,
+        Err(m) => return respond(stream, 400, &json!({"error": m})),
+    };
+    if let Some(text) = webhook::challenge(hook, &event) {
+        return respond_text(stream, 200, "text/plain; charset=utf-8", text, &[]);
+    }
+    let file = &server.program.file;
+    let (line, value) = match webhook::outcome(file, hook, &event) {
+        Ok(webhook::Outcome::Says(line, value)) => (line, value),
+        Ok(webhook::Outcome::Unheard) => {
+            return respond(stream, 200, &json!({"event": event.name, "heard": false}))
+        }
+        Err(m) => {
+            // The program's to mend, so it is said here too and not only to
+            // the service.
+            eprintln!("leash: webhook \"{}\": {m}", hook.path);
+            return respond(stream, 422, &json!({"error": m}));
+        }
+    };
+    let id =
+        webhook::delivery(hook, &event).unwrap_or_else(|| crate::inbox::fresh_id(&line.signal));
+    let through = json!({"webhook": hook.path, "event": event.name});
+    if let Err(m) = say_to_others(server, &line.signal, &value, &id, &through) {
+        return respond(stream, 503, &json!({"error": m}));
+    }
+    let (code, body) = post_signal(
+        server,
+        &line.signal,
+        &value,
+        &hook.role,
+        Some(&id),
+        &through,
+    );
+    if code >= 400 {
+        eprintln!(
+            "leash: webhook \"{}\": {}",
+            hook.path,
+            body["error"].as_str().unwrap_or("")
+        );
+        return respond(stream, code, &body);
+    }
+    // What a command answers in Slack is shown to whoever typed it.
+    if hook.from == "slack" {
+        return respond_text(stream, 200, "text/plain; charset=utf-8", "", &[]);
+    }
+    respond(stream, 200, &body)
+}
+
+/// A signal another service said to this member, passed on to the others of
+/// its workspace that hear it, under the same id.
+fn say_to_others(
+    server: &Arc<Server>,
+    signal: &str,
+    value: &Value,
+    id: &str,
+    through: &Value,
+) -> Result<(), String> {
+    let from = through["webhook"].as_str().unwrap_or("");
+    let step = through["event"].as_str().unwrap_or("");
+    let at = crate::inbox::now_ms();
+    if let Some(r) = &server.remote {
+        if !for_others(&server.program, signal) {
+            return Ok(());
+        }
+        let env = transport::Envelope {
+            id: id.to_string(),
+            signal: signal.to_string(),
+            value: value.clone(),
+            at,
+            member: server.me.clone(),
+            run: format!("webhook {from}"),
+            step: step.to_string(),
+        };
+        // Two tenants may be sent the same delivery: the log's own dedup is
+        // not to take one for the other.
+        let once = match server.tenant.as_str() {
+            "default" => id.to_string(),
+            t => format!("{t}~{id}"),
+        };
+        return r.transport.publish(
+            &transport::subject_for(&r.workspace, &server.tenant, signal),
+            &once,
+            &env.to_bytes(),
+        );
+    }
+    for (name, other) in server.peers.get().into_iter().flatten() {
+        if *name == server.me || !other.hears.contains(signal) {
+            continue;
+        }
+        let other = &tenant_server(other, &server.tenant, true)
+            .map_err(|(_, m)| format!("member `{name}`: {m}"))?;
+        deliver(
+            other,
+            &server.me,
+            signal,
+            value,
+            id,
+            &format!("webhook {from}"),
+            step,
+            at,
+        )?;
+    }
+    Ok(())
 }
 
 /// The answer to give an answer that names the `n`th asking of `ask`, when that asking is not
@@ -4170,7 +4473,7 @@ fn answered_before(journal: &str, ask: &str) -> Option<(String, Value, Value)> {
 /// What a refusal to stop a run is, as a status: not allowed, too late, or
 /// not understood.
 fn refusal_code(why: &str) -> u16 {
-    if why.contains("may not stop") {
+    if why.contains("may not stop") || why.contains("may not pause") {
         403
     } else if why.contains("already ended") {
         409
@@ -4247,6 +4550,86 @@ fn cancel_run(
             return Ok((s, also));
         }
         std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+/// Whether a run stands still at a pause that has been lifted.
+fn let_go(path: &str) -> bool {
+    crate::pause::ever(path)
+        && crate::status(path).is_ok_and(|s| s["state"] == "paused" && s["paused"].is_null())
+}
+
+/// Plays the runs that a pause held and holds no more: those of this server,
+/// and of its tenants when it is the program's own.
+fn go_on(server: &Arc<Server>) {
+    let watched: Vec<String> = lock(&server.watch).iter().cloned().collect();
+    for id in watched {
+        if let_go(&format!("{}/{id}.jsonl", server.runs)) {
+            spawn_run(server, id, None);
+        }
+    }
+    if server.tenant == "default" {
+        let tenants: Vec<Arc<Server>> = lock(&server.tenants.map).values().cloned().collect();
+        tenants
+            .iter()
+            .filter(|t| t.tenant != "default")
+            .for_each(go_on);
+    }
+}
+
+/// `/pause` and `/resume`: every run of the program, or of one workflow, or of
+/// the whole workspace (`over`: its members, and the folder theirs are in).
+fn brake(
+    stream: &Conn,
+    req: &Request,
+    of: &[Arc<Server>],
+    runs: &std::path::Path,
+) -> std::io::Result<()> {
+    let list = || json!({"paused": crate::pause::in_force(runs)});
+    let on = match (req.method.as_str(), req.path.trim_matches('/')) {
+        ("GET", _) => return respond(stream, 200, &list()),
+        ("POST", p) => !p.ends_with("resume"),
+        _ => return respond(stream, 405, &json!({"error": "use GET or POST"})),
+    };
+    let b = &req.body;
+    let Some(role) = b["as"].as_str() else {
+        return respond(
+            stream,
+            400,
+            &json!({"error": "the body must be {as, reason, workflow}: `as` says who"}),
+        );
+    };
+    // Of a workspace, one member may have the workflow: the others are asked
+    // nothing of it.
+    let workflow = b["workflow"].as_str();
+    let has = |s: &&Arc<Server>| {
+        workflow.is_none_or(|w| s.program.file.workflows.iter().any(|x| x.name == w))
+    };
+    let asked: Vec<&Arc<Server>> = of.iter().filter(has).collect();
+    let mut what = Err(format!("no workflow `{}`", workflow.unwrap_or("")));
+    for s in &asked {
+        what = crate::may_pause_all(&s.program, workflow, role);
+        if what.is_err() {
+            break;
+        }
+    }
+    let done = what.and_then(|what| {
+        if on {
+            crate::pause::pause(runs, &what, role, b["reason"].as_str().unwrap_or(""))
+        } else {
+            crate::pause::resume(runs, &what, role)
+        }
+    });
+    match done {
+        Ok(changed) => {
+            if !on {
+                asked.iter().for_each(|s| go_on(s));
+            }
+            let mut said = list();
+            said["changed"] = json!(changed);
+            respond(stream, 200, &said)
+        }
+        Err(m) => respond(stream, refusal_code(&m), &json!({"error": m})),
     }
 }
 
@@ -4379,7 +4762,9 @@ fn resume_unfinished(server: &Arc<Server>) {
         }
         // Under way, or told to stop while the server was down: wound up now.
         if state.is_some_and(|s| {
-            s["state"] == "running" || s["state"] == "held" || s["cancelling"] == true
+            matches!(s["state"].as_str(), Some("running" | "held"))
+                || (s["state"] == "paused" && s["paused"].is_null())
+                || s["cancelling"] == true
         }) {
             println!("leash: resuming run {id}");
             spawn_run(server, id, None);
@@ -4917,7 +5302,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                 let open = crate::pending(&path).map(|p| p.len()).unwrap_or(waiting_on);
                 // The same for the word to stop: left while the run walked
                 // to where it waits, it is heard on the next walk.
-                if open < waiting_on || crate::cancelling(&path) {
+                if open < waiting_on || crate::cancelling(&path) || let_go(&path) {
                     continue;
                 }
                 active.remove(&id);

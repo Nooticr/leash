@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+**What GitHub, Stripe and Slack say begins a run.** A `webhook` is an address other
+services call:
+
+```
+webhook "/github" from github key GITHUB_WEBHOOK_SECRET as robot {
+  on "issues" e: IssueEvent where e.action == "opened" emit issue_opened(e.issue)
+}
+```
+
+Each call is held to its signature, read as a type, and said as a signal. One the
+service sends twice begins one run. What is in it is untrusted text, which the
+compiler keeps from what acts. `github`, `stripe`, `slack`, `shopify`, `linear`,
+`standard` (Standard Webhooks) and any that signs with HMAC-SHA256 in a header.
+`leash webhook . /github --event issues --body issue.json` tries one without the
+service.
+
+**Hold the agents, and let them go on.** `leash pause . --as owner --reason "the price
+list is wrong"` holds every run of the program; with a journal, that run; with
+`--workflow refund`, those of a workflow. Nothing new is done until `leash resume`:
+what is under way finishes, runs that begin wait at their first step, answers are kept.
+Each run then goes on from where it was, an agent from the turn it was in. The same over
+HTTP (`POST /pause`, `POST /runs/{id}/pause`), for a whole workspace, and with a button on
+the page.
+
 **Look at runs in a browser.** `leash serve . --view yes` serves a page at `/view`:
 the runs and what they cost, each step as it goes, why one failed, the questions
 waiting for you with a way to answer them, a form to start a run and a way to stop
@@ -22,6 +46,12 @@ pick. It is off unless asked for.
 
 **Fixed**
 
+- **What an agent did before a person approved a call was done again after it.** Once
+  the answer was in, the model was asked every turn of the attempt anew, and the calls
+  it had made before (an email sent, a page read) were made again, unless the tool was
+  marked `once`. The turns and the answers are now read back from the journal and the
+  agent goes on from the call that was approved. The same after a crash, where the
+  turns were read back and the calls were not.
 - A program nested very deep (a thousand brackets, blocks or `+` in a row, as another
   program may write one) ended the compiler with a stack overflow. It is refused now,
   at the place, with what to do: blocks go 100 deep, brackets 200, and a value 400

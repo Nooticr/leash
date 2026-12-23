@@ -125,6 +125,14 @@ fn all(
                     && (at == 0 || toks[at - 1].start < h.span.0)
                     && (h.shut || !matches!(toks[at].tok, Tok::Ident(_)))
             });
+        // A word changed over with the `}` before it leaves the rest of its
+        // line behind that bracket: `test } "a name" {`.
+        let behind = at >= 2
+            && toks[at - 1].tok == Tok::Sym("}")
+            && toks[at - 1].line == toks[at].line
+            && holes
+                .iter()
+                .any(|h| toks[at - 2].end <= h.span.0 && h.span.1 <= toks[at - 1].start);
         let spoiled = dirty.iter().any(|d| {
             *d == line
                 || (toks[from].line <= *d
@@ -158,7 +166,7 @@ fn all(
                 lacks = Some(toks[from - 1].line);
             }
         }
-        if !explained && !rest && !spoiled && !errors.contains(&e) {
+        if !explained && !rest && !behind && !spoiled && !errors.contains(&e) {
             errors.push(match lacks {
                 Some(n) if n < line => {
                     fault::reworded(&e, &format!("{e} (line {n} seems to lack its end)"))

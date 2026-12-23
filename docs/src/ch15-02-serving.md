@@ -314,7 +314,7 @@ server they hold the token of. It shows:
   box to write in. A tool call that needs a yes is shown with everything it
   would send, however long. Give your name at the top and it is kept with
   each answer, beside the role;
-- **a way to stop it**, with why;
+- **a way to pause it** and let it go on, and **to stop it**, with why;
 - **a form to start one**, for a role that may: the workflow, and a box for
   each of its inputs.
 
@@ -357,6 +357,91 @@ sent again under the same id, it is a `duplicate` and begins nothing. `leash
 emit . refund_asked --as shop --value '{...}'` does the same from the command
 line.
 
+## What another service says: `webhook`
+
+GitHub, Stripe, Slack and most services say that something happened by calling
+an address you give them. A `webhook` is that address, written in the program.
+It checks who calls, reads the call, and says one of your signals:
+
+*Listing 15-3b: an issue on GitHub begins a run (hooked/main.leash)*
+
+```leash
+use roles { robot }
+
+type Issue { number: Int, title: Text untrusted }
+type IssueEvent { action: Text, issue: Issue }
+
+signal issue_opened: Issue
+
+webhook "/github" from github key GITHUB_WEBHOOK_SECRET as robot {
+  on "issues" e: IssueEvent where e.action == "opened" emit issue_opened(e.issue)
+}
+
+workflow greet(it: Issue) -> Text {
+  on signal issue_opened as robot
+  say "Issue {it.number}: {it.title}"
+  return "seen"
+}
+```
+
+- **`from github`** says how the call is signed, and **`key`** names the variable
+  that holds the secret you typed on GitHub. A call that is not signed with it is
+  refused with a `401`. The server does not begin while the variable is not set.
+- **`on "issues" e: IssueEvent`** is the event, and what to read of it. GitHub sends
+  some two hundred fields; the type names the ones you use, and the rest is
+  dropped. A call without them is refused with a `422` that says what is missing.
+- **`where`** leaves out what you do not want: here, an issue that is edited or
+  closed. The first line that fits is played. A call that no line hears gets a
+  `200`, since a service that hears errors ends by not calling any more.
+- **`emit`** says the signal, `as robot`. What listens begins, and a run that
+  waits for it goes on, as in [Signals](ch11-01-signals.md).
+
+Save what GitHub shows under *Recent deliveries* in a file, and see what the
+program makes of it. Nothing is begun, and no server is needed:
+
+```bash
+leash webhook . /github --event issues --body issue.json
+```
+
+```text
+`issues`: heard at ./main.leash:9, as robot
+  signal issue_opened {"number":7,"title":"It crashes when the cart is empty"}
+  begins greet as robot
+```
+
+With `--to http://localhost:7700`, the same command signs the file with the key
+and sends it to your server, as GitHub would.
+
+**The same call twice.** A service that has no answer in time calls again. The
+call has an id, which becomes the signal's: the second one is a `duplicate`, and
+begins nothing.
+
+**A stranger wrote it.** The signature proves that GitHub sent the call. It does
+not prove who typed the title. So everything in a call is [untrusted
+text](ch08-02-untrusted.md), and the compiler stops it from reaching a tool that
+acts, unless the type says which fields are a stranger's: with `title: Text
+untrusted`, the number is taken for GitHub's own.
+
+| `from` | Who |
+|---|---|
+| `github`, `stripe`, `slack`, `shopify`, `linear` | that service. For `slack`, the event is the inner event's type, or the command typed: `on "/deploy" c: Command` |
+| `standard` | the many that follow [Standard Webhooks](https://www.standardwebhooks.com/) (a key that begins with `whsec_`) |
+| `from header "X-Acme-Signature"` | one that signs the body with HMAC-SHA256 in a header of its own; `event: "X-Acme-Event"` and `id: "X-Acme-Delivery"`, inside the braces, name its other two |
+
+Three things to know:
+
+- **Give the `id:`** of a service you name by its header. Without it, a call sent
+  twice begins two runs.
+- **To change a secret**, set `GITHUB_WEBHOOK_SECRET_PREVIOUS` to the old one
+  beside the new. Both open the door until you take it away.
+- **What it does not hear.** Twilio, Discord and Meta sign in ways of their own,
+  which Leash does not check. Put something in front that does, and that says the
+  signal with `POST /signals`.
+
+[`examples/webhooks`](https://github.com/nooticr/leash/tree/main/examples/webhooks/)
+sorts the issues of a repository with an agent, asks a maintainer before it puts a
+label on one, and answers a Slack command.
+
 ## Stopping
 
 `POST /runs/{id}/cancel` with `{as, reason, spawned}`, or `DELETE
@@ -376,6 +461,24 @@ The answer is the run, now `cancelled`, with `"cancelled": {"by": "shop",
 "reason": "sent by mistake"}`. It is `200` when the run is stopped, `202`
 with `"cancelling": true` when another process plays it and has yet to get
 there, and `409` with the run as it ended when it had already ended.
+
+## Pausing
+
+`POST /runs/{id}/pause` and `POST /runs/{id}/resume` with `{as, reason}` hold one
+run and let it go on ([Pausing](ch15-01-runs.md#pausing-leash-pause-and-leash-resume)).
+`POST /pause` and `POST /resume` do so for every run of the program, or of one
+workflow: `{as, reason, workflow}`.
+
+```bash
+curl -H "Authorization: Bearer s3cret" -X POST localhost:7700/pause \
+  -d '{"as": "owner", "reason": "the price list is wrong"}'
+```
+
+The answer, and that of `GET /pause`, is what is paused: `{"paused": [{"of":
+"program", "by": "owner", "reason": "the price list is wrong", "at":
+1797999598774}]}`. The server goes on taking runs, signals, webhooks and answers,
+and plays them once it is resumed. `/pause` on a server of a
+[workspace](ch13-02-workspaces.md) holds every member.
 
 ## Who holds what: `/locks`
 
@@ -487,6 +590,9 @@ curl localhost:7700/ready
 | `GET /runs/{id}/events?as=role` | the live feed (server-sent events) |
 | `POST /runs/{id}/answers` | `{ask, answer, value, edits, as, always, when}` |
 | `POST /runs/{id}/cancel` | `{as, reason, spawned}`; `DELETE /runs/{id}` does the same |
+| `POST /runs/{id}/pause`, `/resume` | `{as, reason}`: the run does nothing new until it is resumed |
+| `POST /pause`, `POST /resume` | `{as, reason, workflow}`: every run of a workflow, or of the program |
+| `GET /pause` | what is paused: by whom, why, since when |
 | `POST /runs/{id}/migrate` | `{as, dry_run}`: carries a parked run to the newest version |
 | `GET /locks` | the locks held and waited for: by which run, since when |
 | `POST /locks/{name}/release` | `{key}`: lets go of one whose run is gone |
@@ -496,6 +602,7 @@ curl localhost:7700/ready
 | `/tenants/{id}/...` | any route above, for that tenant |
 | `GET /transport` | for a member on NATS: what it publishes, hears, took and refused |
 | `GET /view` | the page to look at runs, with `--view yes` |
+| `POST /<path>` | a [`webhook`](#what-another-service-says-webhook) or an [`expose`](#a-door-for-others-expose) of the program, held to its own key |
 | `GET /health`, `GET /ready` | the probes, without a token |
 | `GET /metrics` | Prometheus metrics, with the token unless `--metrics open` |
 

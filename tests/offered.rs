@@ -501,7 +501,7 @@ fn the_policy_asks_a_person_before_the_workflow_starts() {
         (
             "produce",
             vec![
-                ("workflow_make_banner", json!({"theme": "autumn"})),
+                // Asked for once: the turn is read back after the yes.
                 ("workflow_make_banner", json!({"theme": "autumn"})),
                 ("submit", json!({"out": "out/b.png"})),
             ],

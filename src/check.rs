@@ -90,7 +90,7 @@ pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 119] = [
+pub const EVENT_KINDS: [&str; 122] = [
     "once.claimed",
     "once.found",
     "task.reused",
@@ -154,6 +154,8 @@ pub const EVENT_KINDS: [&str; 119] = [
     "run.done",
     "run.failed",
     "run.cancelled",
+    "run.paused",
+    "run.resumed",
     "workflow.started",
     "workflow.done",
     "workflow.failed",
@@ -168,6 +170,7 @@ pub const EVENT_KINDS: [&str; 119] = [
     "task.attempt_failed",
     "task.attempt_interrupted",
     "task.attempt_resumed",
+    "task.paused",
     "task.escalated",
     "task.done",
     "task.failed",
@@ -286,6 +289,7 @@ pub fn check(f: &File) -> Vec<String> {
     c.tests();
     c.schedules();
     c.exposes();
+    c.webhooks();
     c.program_policy();
     for (line, m) in crate::keep::check(f) {
         c.err(line, m);
@@ -2022,6 +2026,140 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// A webhook is a door to another service: it says whose calls it takes,
+    /// what they are signed with, and which signal each event says.
+    fn webhooks(&mut self) {
+        let mut seen: Vec<&str> = vec![];
+        for h in &self.f.webhooks {
+            let what = format!("webhook \"{}\"", h.path);
+            if let Err(m) = crate::endpoint::path_ok(&h.path) {
+                self.err(h.line, format!("{what}: {m}"));
+            }
+            let door = crate::mcp::PATH;
+            if h.path == door || h.path.starts_with(&format!("{door}/")) {
+                self.err(
+                    h.line,
+                    format!("{what}: `{door}` is where a program's tools are called: give the webhook another path"),
+                );
+            }
+            if seen.contains(&h.path.as_str()) {
+                self.err(
+                    h.line,
+                    format!("{what}: another webhook is already there: one path, one service"),
+                );
+            }
+            seen.push(&h.path);
+            for w in &self.f.workflows {
+                for e in &w.body.exposes {
+                    if h.path == e.path || h.path.starts_with(&format!("{}/", e.path)) {
+                        self.err(
+                            h.line,
+                            format!("{what}: `{}` is exposed at \"{}\", and what comes after its path is its own: give the webhook another path", w.name, e.path),
+                        );
+                    }
+                }
+            }
+            let known = crate::webhook::SENDERS;
+            if h.from != "header" && !known.contains(&h.from.as_str()) {
+                let hint = near(&h.from, known.iter().copied());
+                self.err(
+                    h.line,
+                    format!(
+                        "{what}: `{}` is not a service whose signature is known by name{hint}. These are: {}. For another that signs the body with HMAC-SHA256: `from header \"X-Acme-Signature\"`",
+                        h.from,
+                        known.map(|k| format!("`{k}`")).join(", ")
+                    ),
+                );
+            }
+            if h.from != "header" && (h.event.is_some() || h.id.is_some()) {
+                self.err(
+                    h.line,
+                    format!("{what}: where `{}` says the event and the delivery is known: `event:` and `id:` are for `from header`", h.from),
+                );
+            }
+            for (word, name) in [
+                ("from header", (h.from == "header").then_some(&h.header)),
+                ("event", h.event.as_ref()),
+                ("id", h.id.as_ref()),
+            ] {
+                let Some(name) = name else { continue };
+                let plain = !name.is_empty()
+                    && name
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+                if !plain {
+                    self.err(
+                        h.line,
+                        format!("{what}: `{word}` takes the name of a header, letters, digits and `-`: \"X-Acme-Signature\""),
+                    );
+                }
+            }
+            if !h
+                .key
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+            {
+                self.err(
+                    h.line,
+                    format!("{what}: `key` is the NAME of a variable on the server, in capitals (`GITHUB_SECRET`), never the key itself"),
+                );
+            }
+            if !self.f.roles.contains(&h.role) {
+                let hint = near(&h.role, self.f.roles.iter().map(|r| r.as_str()));
+                self.err(
+                    h.line,
+                    format!("{what}: role `{}` is not declared{hint}", h.role),
+                );
+            }
+            if h.lines.is_empty() {
+                self.err(
+                    h.line,
+                    format!("{what}: it hears nothing: `on \"issues\" i: IssueEvent emit issue_changed(i)`"),
+                );
+            }
+            // A line after one that takes every call of its event is never
+            // read.
+            let mut taken: Vec<&str> = vec![];
+            let mut all = false;
+            for l in &h.lines {
+                let left: Vec<&String> = l
+                    .events
+                    .iter()
+                    .filter(|e| !taken.contains(&e.as_str()))
+                    .collect();
+                if all || (!l.events.is_empty() && left.is_empty()) {
+                    self.err(
+                        l.line,
+                        format!("{what}: a line above hears every call this one would: an event goes to the first line that names it and whose `where` holds"),
+                    );
+                }
+                if let Some(e) = l.events.iter().find(|e| e.trim().is_empty()) {
+                    self.err(
+                        l.line,
+                        format!("{what}: \"{e}\" names no event: `on any` hears whatever comes"),
+                    );
+                }
+                if l.cond.is_none() {
+                    all = all || l.events.is_empty();
+                    taken.extend(l.events.iter().map(|e| e.as_str()));
+                }
+                self.ty(&l.ty, l.line);
+                if self.f.signal(&l.signal).is_none() {
+                    let hint = near(&l.signal, self.f.signals.iter().map(|s| s.name.as_str()));
+                    self.err(
+                        l.line,
+                        format!("`emit {}`: no signal of that name{hint}", l.signal),
+                    );
+                }
+                let scope = vec![HashSet::from([l.bind.clone()])];
+                if let Some((cond, _)) = &l.cond {
+                    self.names(cond, &scope, &mut vec![], l.line);
+                }
+                self.names(&l.value, &scope, &mut vec![], l.line);
+            }
+        }
+    }
+
     /// An endpoint is a door to the outside: it says who may come through,
     /// as whom, and it opens on a workflow that a stranger can start.
     fn exposes(&mut self) {
@@ -2359,7 +2497,7 @@ impl<'a> Checker<'a> {
             "run.failed" => "use `on error`",
             "run.cancelled" | "workflow.cancelled" => "use `on cancel`",
             "ask.answered" | "hook.fired" | "handler.called" | "handler.failed" | "run.spawned"
-            | "run.migrated" => "no hook can see it",
+            | "run.migrated" | "run.paused" | "run.resumed" | "task.paused" => "no hook can see it",
             "approval.decided" => {
                 "it is written by the run a queued call is handed to: listen for the signal `approval_decided`"
             }

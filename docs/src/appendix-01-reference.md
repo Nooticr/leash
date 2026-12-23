@@ -227,6 +227,7 @@ What to notice:
 | `now()` | the moment a step is reached, the same when the run is played again | [now()](#now) |
 | `wait` | do nothing for a while; wait for a signal | [wait](#wait), [wait for signal](#wait-for-signal) |
 | `watch` | look at a tool on a clock and emit what is new | [watch](#watch) |
+| `webhook` | an address another service calls, whose calls say a signal | [webhook](#webhook) |
 | `web_search` | where the engine's `web_search` tool asks, and the protocol it speaks | [web_search](#web_search) |
 | `within` | how long a `hold` waits for its locks; how long a handoff may take | [hold](#hold), [Work items](#work-items-mark-hand-refuse) |
 | `workflow` | a container of steps with a typed result | [workflow](#workflow) |
@@ -6631,6 +6632,49 @@ workflow main(goal: Text, seller: Text = "Atelier Nord") -> Text {
 
 [SPEC §12, expose](https://github.com/nooticr/leash/blob/main/SPEC.md#a-workflow-reached-from-outside-expose)
 
+### webhook
+
+```leash,fragment
+webhook "<path>" from <github | stripe | slack | shopify | linear | standard | header "<name>"> key <VARIABLE> as <role> {
+  [event: "<header>"]
+  [id: "<header>"]
+  on <"<event>" [, "<event>"] | any> <name>: <Type> [where <condition>] emit <signal>(<value>)
+  ...
+}
+```
+
+**Meaning.** At the top of a file: an address of `leash serve` that another
+service calls to say that something happened. The call is held to the signature
+the service documents, made with the key the variable holds; its body is read as
+the type of the first line whose event and `where` fit, and that line says the
+signal, as the role. The delivery's id is the signal's: one sent twice is taken
+once. `event:` and `id:` are for `from header`, and name the headers that hold
+them. All of a body is untrusted text, unless its type marks the fields that are.
+`leash webhook` tries one without the service.
+
+**Example.**
+
+```leash
+use roles { till }
+
+type Object { id: Text, amount_paid: Int }
+type Data { object: Object }
+type Paid { data: Data }
+
+signal invoice_paid: Object
+
+webhook "/stripe" from stripe key STRIPE_WEBHOOK_SECRET as till {
+  on "invoice.paid" p: Paid emit invoice_paid(p.data.object)
+}
+
+workflow note(invoice: Object) -> Text {
+  on signal invoice_paid as till
+  return "{invoice.id}: {invoice.amount_paid}"
+}
+```
+
+[SPEC §12, webhook](https://github.com/nooticr/leash/blob/main/SPEC.md#what-another-service-says-webhook)
+
 ## Tests and evals
 
 ### test
@@ -7553,6 +7597,7 @@ no program, `leash run` uses the current directory.
 | `leash fmt <file-or-dir> [--check yes]` | one layout for every program |
 | `leash doc [program] [--out DIR] [--format md\|html] [--all yes] [--check]` | a page for each module and an index: each declaration's signature, `///` text, place and whether it is `public`; `--check` exits 1 on a `public` declaration with no `///` |
 | `leash lsp` | a language server, for an editor |
+| `leash webhook <program> <path> --body FILE [--event NAME] [--id ID] [--to URL]` | what a `webhook` makes of a call, with no service and nothing begun; with `--to`, signs it and sends it |
 | `leash mcp <program> [--runs DIR] [--model MODEL]` | the workflows that say `mcp: yes`, as the tools of an assistant on this machine that starts the command ([On your own machine](ch15-02-serving.md#on-your-own-machine-leash-mcp)) |
 | `leash dap` | a step debugger, for an editor: a test or a run, step by step ([Debugging](ch14-03-debugging.md)) |
 | `leash repl [program]` | Leash a line at a time: an expression's value and type; `let`, `fn`, `type`, `enum` kept; the program's declarations there; no model, tool or person reached |
@@ -7571,6 +7616,8 @@ no program, `leash run` uses the current directory.
 | `leash rules <program> set <rule> <level> [for <scope>] [when <cond>] --as ROLE [--reason TEXT]` | changes a rule while the program runs, for every call or one tool, set, agent or workflow, within the bounds in the code |
 | `leash rules <program> reset <rule> [for <scope>] --as ROLE` | gives a rule (or one scope of it) back to the code |
 | `leash cancel <program> <RUN.jsonl> --as ROLE [--reason TEXT] [--spawned yes]` | tells a run to stop |
+| `leash pause <program> [RUN.jsonl] --as ROLE [--reason TEXT] [--workflow NAME] [--runs DIR]` | a run, a workflow's or the program's do nothing new until resumed; with no `--as`, says what is paused |
+| `leash resume <program> [RUN.jsonl] --as ROLE [--workflow NAME] [--runs DIR]` | lets it go on, each run from where it was |
 | `leash audit <program> <RUN.jsonl> [--verify] [--pubkey HEX] [--head HASH] [--format json]` | was the whole plan played? and is the journal as the run wrote it (a chain of hashes, signatures where the policy signs, and the head kept beside it in `.heads/`, or the one given with `--head`); exits 1 on the first line edited, removed or added, or on a journal cut back behind its head (`--verify`: also on a journal not chained, or signed and not checked), 2 for a run not ended |
 | `leash policy check <program> --against RUNS [--format json] [--settings code\|board]` | what the policy would have done to the calls of real past runs (refused, asked, notified, let through) against what happened; nothing is called |
 | `leash trial <program> [name] [--runs DIR] [--since DATE] [--format json]` | what each agent of a `trial` gave on the runs that drew it, and whether more than chance tells them apart |

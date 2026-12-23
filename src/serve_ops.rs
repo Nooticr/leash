@@ -1008,7 +1008,15 @@ pub fn metrics_text() -> String {
         for s in r.states.values() {
             *by.entry(s.as_str()).or_default() += 1;
         }
-        for s in ["running", "waiting", "held", "done", "failed", "cancelled"] {
+        for s in [
+            "running",
+            "waiting",
+            "paused",
+            "held",
+            "done",
+            "failed",
+            "cancelled",
+        ] {
             by.entry(s).or_default();
         }
         for (s, n) in by {

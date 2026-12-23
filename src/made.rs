@@ -202,6 +202,7 @@ fn besides(f: &File) -> Vec<&'static str> {
     );
     say(!f.egress.is_empty(), "`egress`");
     say(!f.signals.is_empty(), "a `signal`");
+    say(!f.webhooks.is_empty(), "a `webhook`");
     say(
         !f.queues.is_empty() || !f.shared_notes.is_empty() || !f.locks.is_empty(),
         "a queue, shared notes or a lock",

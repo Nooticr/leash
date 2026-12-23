@@ -114,7 +114,7 @@
     "runs" "sample" "say" "schedule" "score" "secret" "session" "set" "shared" "shift" "should" "show" "sign" "signal"
     "since" "skill" "skills" "skip" "snapshot" "spawn" "spotlight" "start" "starter" "steps" "system" "takes" "target"
     "task" "teaches" "team" "tenant" "test" "then" "timeout" "to" "tokens" "tool" "tool_call" "tools"
-    "total" "trial" "trusted" "turns" "type" "unlimited" "unsure" "untrusted" "urgent" "verified" "wait" "wake" "watch"
+    "total" "trial" "trusted" "turns" "type" "unlimited" "unsure" "untrusted" "urgent" "verified" "wait" "wake" "watch" "webhook"
     "where" "with" "within" "workflow" "workspace" "zone"
     "mark" "hand" "refuse" "helped" "priority" "due" "assign" "stage" "next" "evidence" "comment" "taken" "attempts" "received"
     "web_search" "sandbox" "delegates" "makes" "package"))

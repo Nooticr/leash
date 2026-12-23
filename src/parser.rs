@@ -1711,6 +1711,10 @@ impl<'s> Parser<'s> {
             } else if self.at_sandbox() {
                 // `sandbox { root: "work"  timeout: 60s }`
                 self.sandbox_decl(&mut f)?;
+            } else if self.is_kw("webhook") && matches!(self.peek_n(1), Tok::Str(_)) {
+                // `webhook "/github" from github key GITHUB_SECRET as robot`
+                let h = self.webhook()?;
+                f.webhooks.push(h);
             } else if self.is_kw("zone") && matches!(self.peek_n(1), Tok::Str(_)) {
                 // `zone "Europe/Paris"`: the time zone of the run's day.
                 let line = self.line();
@@ -7166,6 +7170,129 @@ impl<'s> Parser<'s> {
         }
         self.expect_sym("}")?;
         Ok(e)
+    }
+
+    /// `webhook "/github" from github key GITHUB_SECRET as robot { on
+    /// "pull_request" p: PullEvent where p.action == "opened" emit
+    /// pr_opened(p.pull_request) }`, at the top of a file.
+    #[inline(never)]
+    fn webhook(&mut self) -> PResult<Webhook> {
+        const FORM: &str =
+            "`webhook \"/github\" from github key GITHUB_SECRET as robot { on \"issues\" i: IssueEvent emit issue_changed(i) }`";
+        let line = self.line();
+        self.bump();
+        let path = self.string()?;
+        let (mut from, mut header, mut key, mut role) = (None, String::new(), None, None);
+        while !self.is_sym("{") {
+            if self.is_kw("from") && from.is_none() {
+                self.bump();
+                let who = self.ident()?;
+                if who == "header" {
+                    if !matches!(self.peek(), Tok::Str(_)) {
+                        return Err(format!(
+                            "line {}: `from header` names the header the signature is in: `from header \"X-Acme-Signature\"`",
+                            self.line()
+                        ));
+                    }
+                    header = self.string()?;
+                }
+                from = Some(who);
+            } else if self.is_kw("key") && key.is_none() {
+                self.bump();
+                self.eat_sym(":");
+                key = Some(self.key_name()?);
+            } else if self.is_kw("as") && role.is_none() {
+                self.bump();
+                role = Some(self.ident()?);
+            } else {
+                return Err(format!(
+                    "line {}: a webhook says who calls, the variable that holds their key, and as whom the program hears it: {FORM}",
+                    self.line()
+                ));
+            }
+        }
+        let (Some(from), Some(key), Some(role)) = (from, key, role) else {
+            return Err(format!(
+                "line {line}: a webhook says who calls (`from`), the variable that holds their key (`key`), and as whom the program hears it (`as`): {FORM}"
+            ));
+        };
+        let mut h = Webhook {
+            path,
+            from,
+            header,
+            event: None,
+            id: None,
+            key,
+            role,
+            lines: vec![],
+            line,
+        };
+        self.expect_sym("{")?;
+        while !self.is_sym("}") {
+            let l = self.line();
+            if self.is_kw("event") && h.event.is_none() {
+                self.bump();
+                self.expect_sym(":")?;
+                h.event = Some(self.string()?);
+            } else if self.is_kw("id") && h.id.is_none() {
+                self.bump();
+                self.expect_sym(":")?;
+                h.id = Some(self.string()?);
+            } else if self.eat_kw("on") {
+                h.lines.push(self.heard(l)?);
+            } else {
+                return Err(format!(
+                    "line {l}: a webhook holds the events it hears: `on \"issues\" i: IssueEvent emit issue_changed(i)`"
+                ));
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        Ok(h)
+    }
+
+    /// One line of a `webhook`, after its `on`.
+    fn heard(&mut self, line: usize) -> PResult<Heard> {
+        let mut events = vec![];
+        if !self.eat_kw("any") {
+            loop {
+                if !matches!(self.peek(), Tok::Str(_)) {
+                    return Err(format!(
+                        "line {line}: `on` names the event as the service does, between quotes, or `any`: `on \"issues\" i: IssueEvent emit issue_changed(i)`"
+                    ));
+                }
+                events.push(self.string()?);
+                if !self.eat_sym(",") {
+                    break;
+                }
+            }
+        }
+        let bind = self.ident()?;
+        self.expect_sym(":")?;
+        let ty = self.ty()?;
+        let cond = if self.eat_kw("where") {
+            Some(self.expr_src()?)
+        } else {
+            None
+        };
+        if !self.eat_kw("emit") {
+            return Err(format!(
+                "line {line}: a webhook says a signal for what it hears: `on \"issues\" {bind}: ... emit issue_changed({bind})`"
+            ));
+        }
+        let signal = self.ident()?;
+        self.expect_sym("(")?;
+        let value = self.expr()?;
+        self.expect_sym(")")?;
+        Ok(Heard {
+            events,
+            bind,
+            ty,
+            cond,
+            signal,
+            value,
+            line,
+        })
     }
 
     fn body(&mut self) -> PResult<Body> {

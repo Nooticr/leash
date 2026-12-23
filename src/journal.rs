@@ -20,6 +20,8 @@ pub struct Approval {
     /// How long the question may wait, as the line that asked it said:
     /// `Some(None)` is no limit. `None`: asked before the journal held it.
     pub limit: Option<Option<u64>>,
+    /// Which of the run's events asked for it.
+    pub nth: usize,
 }
 
 /// Where the chain of a journal stands: the file read up to `pos`, the hash
@@ -922,7 +924,12 @@ impl Journal {
         // it: what that workflow writes is under its own place.
         let asked = mine()
             .filter(|(i, e)| {
-                *i > began && (e["kind"] == "ask.waiting" || e["kind"] == "workflow.waiting")
+                *i > began
+                    && matches!(
+                        e["kind"].as_str(),
+                        // Paused between two turns: it goes on too.
+                        Some("ask.waiting" | "workflow.waiting" | "task.paused")
+                    )
             })
             .map(|(i, _)| i)
             .next_back()
@@ -931,6 +938,7 @@ impl Journal {
             .filter(|(i, e)| {
                 *i > began
                     && e["kind"] != "workflow.waiting"
+                    && e["kind"] != "task.paused"
                     && !e["kind"].as_str().unwrap_or("").starts_with("ask.")
             })
             .map(|(i, _)| i)
@@ -1085,7 +1093,8 @@ impl Journal {
     pub fn approvals(&self, addr: &str) -> Vec<Approval> {
         let prefix = format!("{addr}!");
         let mut out = vec![];
-        for e in self.events.iter().filter(|e| e["kind"] == "ask.waiting") {
+        let asked = self.events.iter().enumerate();
+        for (nth, e) in asked.filter(|(_, e)| e["kind"] == "ask.waiting") {
             let d = &e["data"];
             let Some(id) = d["id"].as_str().filter(|i| i.starts_with(&prefix)) else {
                 continue;
@@ -1102,9 +1111,18 @@ impl Journal {
                 timed_out: answered.is_some_and(|a| a["by"] == "timeout"),
                 at: d["at"].as_u64().unwrap_or(0),
                 limit: d["context"].get("timeout_ms").map(|t| t.as_u64()),
+                nth,
             });
         }
         out
+    }
+
+    /// Where, among the events, the attempt under way at this step begins:
+    /// after the last one that failed. One that waited, or that a process died
+    /// in, goes on: it is the same attempt, and its turns are read back.
+    pub fn attempt_from(&self, addr: &str) -> usize {
+        let failed = |e: &Value| e["addr"] == addr && e["kind"] == "task.attempt_failed";
+        self.events.iter().rposition(failed).map_or(0, |i| i + 1)
     }
 
     /// Says no to a question nobody answered in time, in the engine's name.

@@ -287,7 +287,8 @@ not is played. In detail:
   attempt is played again in full, without counting as a failure. Each model
   turn is recorded whole with a fingerprint of what it was asked, so a turn
   the dead process had already been answered is read back, not asked again
-  (`"replayed": true`, no tokens counted). A task that worked over several
+  (`"replayed": true`, no tokens counted), and so is the answer to each call
+  that turn made. A task that worked over several
   turns pays only for the turn it was cut in.
 - **A tool call** carries a key made of the run, the step, the tool and the
   arguments. Played again, it is the same key (sent to an MCP server as
@@ -358,6 +359,60 @@ three.jsonl: role `nobody` may not stop `main`: that is for whoever began the ru
 A run that has ended cannot be stopped (`run.jsonl: the run has already
 ended: done`). Runs begun by this one with `spawn` or a signal go on unless
 `--spawned yes` stops them too.
+
+## Pausing: `leash pause` and `leash resume`
+
+A stop is for good. When a price list turns out wrong, or an agent does
+something you want to look at first, what you want is for it to wait. `leash
+pause` holds one run, every run of a workflow, or every run of the program:
+
+```bash
+leash pause . --as owner --reason "the price list is wrong"
+```
+
+```text
+the program is paused: what is under way finishes its turn, and nothing new is done until `leash resume`
+```
+
+A run that begins meanwhile is taken, and stands at its first step:
+
+```bash
+leash run . order=D-4 cents=800 --as support --journal runs/d4.jsonl
+```
+
+```text
+-- paused by owner (the whole program): the price list is wrong
+```
+
+With no role, `leash pause` says what is paused; `leash resume` lets it go on:
+
+```bash
+leash pause .
+leash resume . --as owner
+```
+
+```text
+paused: everything, by owner: the price list is wrong
+the program goes on: `leash serve`, if it plays these runs, does so within half a minute
+```
+
+- **One run**: `leash pause . runs/d4.jsonl --as support`. **One workflow**:
+  `leash pause . --workflow refund --as owner`. Who may is who may stop it.
+- **It goes on from where it was.** What was under way when it was paused (a
+  model answering, a tool called) is let finish and is on the journal. An agent
+  in the middle of a task goes on with its next turn: nothing it did is paid for
+  or done twice.
+- **Nothing that comes meanwhile is lost.** Runs begin and wait; an answer to a
+  question is kept until the run goes on. Only the moments of a `schedule` are
+  passed over, so that a day of them does not begin all at once.
+- **Time does not stop.** A `wait 1h` paused for two hours goes on at once when it
+  is resumed, and a question whose limit has passed has passed it. A run paused
+  inside a `hold` keeps its lock.
+- **Pauses add up.** A run paused by itself and with the program waits for both to
+  be lifted; `leash status` says who holds it.
+
+The pauses are in `runs/.pauses`, one line for each and one for what lifts it, so
+who held the agents, when and why is on record.
 
 ## Was everything played? `leash audit`
 

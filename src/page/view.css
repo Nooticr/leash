@@ -48,7 +48,7 @@ button:disabled { opacity: .55; cursor: default; }
 
 .state { display: inline-block; font-size: .8125rem; font-weight: 600; white-space: nowrap; color: var(--ink-3); }
 .state::before { content: ""; display: inline-block; width: .5rem; height: .5rem; margin-right: .375rem; border-radius: 50%; background: currentColor; }
-.state.done { color: var(--done); } .state.waiting, .state.held { color: var(--wait); }
+.state.done { color: var(--done); } .state.waiting, .state.held, .state.paused { color: var(--wait); }
 .state.failed { color: var(--bad); } .state.running, .state.starting, .state.retrying { color: var(--run); }
 
 table { width: 100%; border-collapse: collapse; margin: .75rem 0; }

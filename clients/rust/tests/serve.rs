@@ -215,6 +215,44 @@ async fn a_run_is_stopped_and_its_feed_ends_with_it() {
     assert!(e.is_conflict(), "{e}");
 }
 
+/// Paused, a run keeps what it hears and does nothing with it; resumed, it
+/// goes on. The same for all of them at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_and_a_program_are_paused_and_go_on() {
+    let s = Served::start(None);
+    let leash = s.client().as_role("owner");
+    let id = leash.start_run("waits", json!({})).await.unwrap();
+    leash.wait_until_done_or_waiting(&id, WAIT).await.unwrap();
+    let st = leash.pause(&id, "look first").await.unwrap();
+    let held = st.paused.unwrap();
+    assert_eq!((held.of.as_str(), &held.by), ("run", &json!("owner")));
+    assert_eq!(held.reason, json!("look first"));
+    leash.signal("ping", "here").await.unwrap();
+    let st = leash
+        .wait_until(&id, WAIT, |s| s.state == RunState::Paused)
+        .await
+        .unwrap();
+    assert!(st.state.is_settled() && !st.state.is_ended());
+    let st = leash.resume(&id).await.unwrap();
+    assert!(st.paused.is_none(), "{st:?}");
+    let st = leash.wait_until_ended(&id, WAIT).await.unwrap();
+    assert_eq!(st.output, json!("here"));
+
+    let on = leash.pause_all(Some("waits"), "all of them").await.unwrap();
+    assert_eq!(on.len(), 1);
+    assert_eq!(on[0].name.as_deref(), Some("waits"));
+    let id = leash.start_run("waits", json!({})).await.unwrap();
+    leash
+        .wait_until(&id, WAIT, |s| s.state == RunState::Paused)
+        .await
+        .unwrap();
+    assert!(leash.resume_all(Some("waits")).await.unwrap().is_empty());
+    leash
+        .wait_until(&id, WAIT, |s| s.state == RunState::Waiting)
+        .await
+        .unwrap();
+}
+
 /// A queued call is approved with an input changed: the call is made with it,
 /// once. Edits the tool does not take are refused in the server's words, and
 /// other edits to a question already answered are a conflict.

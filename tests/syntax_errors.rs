@@ -379,3 +379,16 @@ fn a_program_too_deep_is_refused_and_never_a_crash() {
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// What a swapped `}` leaves behind it on its line is not a second mistake;
+/// one further on is.
+#[test]
+fn a_bracket_changed_over_with_the_next_word_is_one_error() {
+    let src =
+        "main() -> Text {\n  return \"a\"\n\ntest } \"one\" {\n  run main()\n  expect done\n}\n";
+    let said = parse_whole(src, 0, None).err().unwrap();
+    assert_eq!(said.len(), 1, "{said:?}");
+    let two = format!("{src}\ntest \"two\" {{\n  run main()\n  exect done\n}}\n");
+    let said = parse_whole(&two, 0, None).err().unwrap();
+    assert_eq!(said.len(), 2, "{said:?}");
+}

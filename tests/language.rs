@@ -5679,23 +5679,33 @@ fn no_call_the_policy_guards_goes_out_without_a_persons_yes() {
     // Only who the policy names may say yes.
     assert!(leash::answer(&j, &id, "approve", None, "member").is_err());
     leash::answer(&j, &id, "approve", None, "owner").unwrap();
+    let answered = std::fs::read_to_string(&j).unwrap();
     let done = play(&p, &j, &mut host);
     assert!(matches!(done, Outcome::Done(_)), "{done:?}");
     assert_eq!(host.sent, 1, "sent once, after the yes");
-    assert!(
-        host.told
-            .last()
-            .unwrap()
-            .contains("A person approved these calls. Make them exactly as written:\n- mail.send {\"to\":\"ana@example.org\"}"),
-        "{}",
-        host.told.last().unwrap()
-    );
+    // The turn that asked for it is read back: the model is asked only for
+    // what comes after the call, and was told nothing else at the start.
+    assert_eq!(host.turns, 2, "{:?}", host.told);
+    let approved = "A person approved these calls. Make them exactly as written:\n- mail.send {\"to\":\"ana@example.org\"}";
+    assert!(!host.told.iter().any(|t| t.contains(approved)));
     let a = p.audit(&j).unwrap();
     assert!(
         a.problems.is_empty() && a.remaining.is_empty(),
         "{:?}",
         a.problems
     );
+
+    // What its task reads has changed since (its first turn was asked
+    // otherwise): the model starts anew, and is told what was approved.
+    let j = scratch("policy-approve-anew.jsonl");
+    let print = answered.split("\"print\":\"").nth(1).unwrap();
+    let print = print.split('"').next().unwrap();
+    std::fs::write(&j, answered.replace(print, "another")).unwrap();
+    let mut host = mailer(&["ana@example.org"]);
+    let done = play(&p, &j, &mut host);
+    assert!(matches!(done, Outcome::Done(_)), "{done:?}");
+    assert_eq!((host.sent, host.turns), (1, 2));
+    assert!(host.told[0].contains(approved), "{}", host.told[0]);
 
     // A no ends the task there and then: nothing goes out, no model is called
     // to hear it, and nothing is tried again. Found with a real model, which
@@ -10289,6 +10299,8 @@ fn a_required_write_cut_before_its_answer_is_asked_again_as_it_was() {
         // (The attempt that was cut is counted: this one is the second.)
         vec![
             ("submit", json!({"out": "unused"})),
+            // (The turn that made the call is on record, and is read back.)
+            ("submit", json!({"out": "unused"})),
             ("fetch", json!({"url": "another note altogether"})),
             ("submit", json!({"out": "good"})),
         ],
@@ -10300,6 +10312,7 @@ fn a_required_write_cut_before_its_answer_is_asked_again_as_it_was() {
         .unwrap();
     assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
     assert_eq!(host.keys, [first_key], "the same call, once, and no other");
+    assert_eq!(host.told[0], "written, id 41", "{:?}", host.told);
     assert!(
         host.told.iter().any(|t| t.contains("has done its work")),
         "{:?}",

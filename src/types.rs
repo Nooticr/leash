@@ -555,6 +555,33 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
             t.actions(acts, &scopes, *line);
         }
     }
+    // What a webhook hears is true or false, and what it says is its signal.
+    for h in &f.webhooks {
+        for l in &h.lines {
+            let mut scope: HashMap<String, Ty> = f
+                .texts
+                .iter()
+                .map(|x| (x.name.clone(), Some(Type::Text)))
+                .collect();
+            scope.insert(l.bind.clone(), Some(l.ty.clone()));
+            let scopes: Scopes = vec![scope];
+            if let Some((cond, src)) = &l.cond {
+                let got = t.expr(cond, &scopes, &mut vec![], l.line);
+                t.boolean(&got, l.line, &format!("`where {src}`"));
+            }
+            let want = f.signal(&l.signal).map(|s| s.ty.clone());
+            t.member(&l.value, &want, l.line);
+            let got = t.expr(&l.value, &scopes, &mut vec![], l.line);
+            if let Some(want) = &want {
+                t.fits(
+                    &got,
+                    want,
+                    l.line,
+                    &format!("what the webhook emits as `{}`", l.signal),
+                );
+            }
+        }
+    }
     // What each shared note is before it is written.
     for set in &f.shared_notes {
         let scope: HashMap<String, Ty> = f

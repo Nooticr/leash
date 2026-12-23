@@ -233,6 +233,8 @@ pub fn used(f: &File) -> bool {
         || f.knowledge.iter().any(|k| k.tool.is_some())
         || !f.sessions.is_empty()
         || f.agents.iter().any(|a| a.quarantined)
+        // What another service passes on, strangers wrote.
+        || !f.webhooks.is_empty()
 }
 
 /// Whether the program labels anything as personal data or a secret.
@@ -487,7 +489,42 @@ fn leaks(f: &File) -> Vec<String> {
 }
 
 impl<'f> Taint<'f> {
+    /// What a webhook brings is untrusted: the service signs that it sent
+    /// it, not that nobody else wrote what is in it. A type that marks some
+    /// of its fields has said which, and the others are the service's own.
+    fn webhooks(&mut self) {
+        for h in &self.f.webhooks {
+            for l in &h.lines {
+                self.wf = format!("webhook {}", h.path);
+                self.vars.clear();
+                self.ambient.clear();
+                self.line = l.line;
+                let marked = self.marks(&l.ty, 0).is_some();
+                let t = if self.private || marked || self.closed(&l.ty, 0) {
+                    T::default()
+                } else {
+                    T::of(format!("what the webhook \"{}\" hears", h.path))
+                };
+                self.bind(
+                    &l.bind,
+                    V {
+                        t,
+                        ty: Some(l.ty.clone()),
+                    },
+                );
+                let v = self.ev(&l.value, &mut vec![]);
+                self.give_signal(&l.signal, &v.t);
+                for (w, _) in self.f.listeners(&l.signal) {
+                    if let Some(p) = w.params.first() {
+                        self.give(&w.name, &p.name, &v.t);
+                    }
+                }
+            }
+        }
+    }
+
     fn round(&mut self) {
+        self.webhooks();
         for w in &self.f.workflows {
             self.wf = w.name.clone();
             self.vars.clear();

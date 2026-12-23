@@ -263,8 +263,16 @@ async function main() {
     assert.equal(await page.locator(".result").innerText(), "Dear Ana, we are sorry.");
     await page.getByRole("link", { name: "All runs" }).click();
 
-    // A run is stopped, with why.
+    // A run is paused, and let go on.
     await page.getByRole("link", { name: "care" }).first().click();
+    await page.getByRole("button", { name: "Pause this run" }).click();
+    await page.getByText("paused by owner").waitFor();
+    await shot(page, "paused");
+    await page.getByRole("button", { name: "Go on" }).click();
+    await page.getByRole("button", { name: "Pause this run" }).waitFor();
+    assert.equal(await page.getByText("paused by owner").count(), 0);
+
+    // A run is stopped, with why.
     await page.getByRole("button", { name: "Stop this run" }).click();
     await page.getByLabel("Why").fill("they called");
     await page.getByRole("button", { name: "Stop it" }).click();

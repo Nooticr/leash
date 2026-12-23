@@ -50,6 +50,8 @@ tool fetch_page(url: Url) -> Text untrusted "Read one page."   // a tool's answe
   own record of who wrote and which mail it is.
 - An **input** marked `untrusted` is untrusted in the workflow, and in every
   workflow it is given to.
+- What a [**webhook**](ch15-02-serving.md#what-another-service-says-webhook) hears
+  is untrusted, unless its type marks the fields that are.
 - A **tool** marked `untrusted` answers text someone outside wrote: what a
   `call` gets from it, and what an agent offered it reads.
 

@@ -90,6 +90,13 @@ leash: a workflow language for agents
   leash cancel <program> <RUN.jsonl> --as ROLE [--reason TEXT] [--spawned yes]
                                          stop a run: nothing more is done in it, and each
                                          workflow under way plays its `on cancel`
+  leash pause  <program> [RUN.jsonl] --as ROLE [--reason TEXT] [--workflow NAME] [--runs DIR]
+                                         a run, every run of a workflow, or every run of the program
+                                         does nothing new until it is resumed: what is under way is
+                                         let to finish, and runs that begin wait at their first step.
+                                         With no --as: say what is paused
+  leash resume <program> [RUN.jsonl] --as ROLE [--workflow NAME] [--runs DIR]
+                                         let it go on, each run from where it stopped
   leash status <RUN.jsonl> [program] [--watch yes] [--view tree|lines] [--format text|json]
                                          the run; in a terminal, as the tree `leash run`
                                          draws (its program named, or this directory's);
@@ -294,6 +301,10 @@ leash: a workflow language for agents
                                          listens and wakes the runs waiting for it (given a workspace,
                                          in every member that listens; with --transport, published
                                          to the log for members on other machines)
+  leash webhook <program> <path> --body FILE [--event NAME] [--to URL] [--id ID]
+                                         what a `webhook` makes of a call: the line that hears it and
+                                         the signal it says; with --to, the call signed as its
+                                         service would sign it, and sent to a server
   leash tick   <program> [--runs DIR]    begin the runs of signals gathered over their window
                                          (`leash serve` does it by itself)
   leash notes  <program> [workflow] [set NAME JSON | clear [NAME]] [--runs DIR]
@@ -370,6 +381,8 @@ The NATS transport speaks TLS with `tls://host:4222`, and the server's certifica
 | `leash answer <journal> <ask> <answer> --as <role> [--who <name>]` | a person's answer to a waiting question; `--who` names the person, for a policy that separates duties |
 | `leash policy show <program>` | what each agent may do with each tool, and the lines of each `policy for` |
 | `leash cancel <program> <journal> --as <role>` | tells a run to stop; `--reason`, and `--spawned yes` for the runs it began |
+| `leash pause <program> [journal] --as <role>` | a run, every run of a workflow (`--workflow NAME`) or of the program does nothing new until it is resumed; `--reason`, `--runs DIR`; with no `--as`, what is paused |
+| `leash resume <program> [journal] --as <role>` | lets it go on, each run from where it was; `--workflow NAME`, `--runs DIR` |
 | `leash status <journal> [program] [--format text\|json]` | where a run stands, who is awaited, what it cost; `json`: the same as data, each step played with its `state`, `attempts`, `agent`, `model`, `turns`, tokens, `ms`, `ensures` with their verdicts, `output` (500 characters at most) and open `asks`; with the program, `graph`, the whole plan with each step's state (`done`, `running`, `waiting`, `failed`, `cancelled`, `skipped`, `not played`) |
 | `leash audit <program> <journal> [--verify] [--pubkey HEX] [--format json]` | whether the whole plan was played, and how the journal's chain of hashes stands; exits 1 on the first line edited, removed or added, 2 for a run not ended; `--verify` also exits 1 on a journal not chained, or a signature that does not verify |
 | `leash policy check <program> --against RUNS [--format json] [--settings code\|board]` | what the policy would have done to the calls of real past runs: refused, asked, notified or let through, against what happened; nothing is called |
@@ -403,6 +416,7 @@ The NATS transport speaks TLS with `tls://host:4222`, and the server's certifica
 | `leash doc [program] --check` | writes nothing; exits 1 listing each `public` declaration of the program with no `///`, for CI |
 | `leash analyze <program>` | every error at once, then what is legal but probably not meant; `--json yes` for a tool |
 | `leash lsp` | the same, as a language server for an editor |
+| `leash webhook <program> <path> --body FILE [--event NAME] [--id ID] [--to URL]` | what a `webhook` makes of a call: the line that hears it, the signal, what begins; with `--to`, signs the body and sends it to a server ([What another service says](ch15-02-serving.md#what-another-service-says-webhook)) |
 | `leash mcp <program> [--runs DIR] [--model MODEL]` | the workflows that say `mcp: yes` as the tools of an assistant on this machine, which starts the command ([On your own machine](ch15-02-serving.md#on-your-own-machine-leash-mcp)) |
 | `leash dap` | a step debugger for an editor (Debug Adapter Protocol): a test played with its script, or a run on its models, stopped at breakpoints, stepped through, its values read where it stands ([Debugging](ch14-03-debugging.md)) |
 | `leash repl [program]` | Leash a line at a time: each expression printed with its value and its type, `let` and declarations (`fn`, `type`, `enum`) kept for the lines after; the program's declarations are there; `:type`, `:list`, `:load`, `:reset`, `:quit`. Nothing reaches a model, a tool or a person |

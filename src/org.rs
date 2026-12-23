@@ -98,6 +98,11 @@ fn member_json(m: &Member) -> Value {
         },
         "uses": f.uses.iter().map(|u| json!({"member": u.member, "names": u.names})).collect::<Vec<_>>(),
         "tests": f.tests.len(),
+        // Where other services say that something happened, and as what.
+        "webhooks": f.webhooks.iter().map(|h| json!({
+            "path": h.path, "from": h.from, "as": h.role,
+            "says": h.lines.iter().map(|l| l.signal.clone()).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
         // Work carried between runs, and whose it is.
         "queues": f.queues.iter().map(|q| json!({
             "name": q.name, "type": crate::expr::type_name(&q.ty), "by": q.by, "owner": q.owner,

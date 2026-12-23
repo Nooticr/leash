@@ -88,6 +88,7 @@ pub mod org;
 pub mod packages;
 mod page;
 pub mod parser;
+pub mod pause;
 pub mod plan;
 pub mod policy_scope;
 pub mod private;
@@ -136,6 +137,7 @@ pub mod uuid;
 pub mod versions;
 pub mod view;
 pub mod web;
+pub mod webhook;
 pub mod whatif;
 pub mod workspace;
 pub mod x402;
@@ -1310,6 +1312,7 @@ fn merge_read(
         merged.fns.extend(f.fns);
         merged.policy.extend(f.policy);
         merged.signals.extend(f.signals);
+        merged.webhooks.extend(f.webhooks);
         merged.queues.extend(f.queues);
         merged.locks.extend(f.locks);
         merged.shared_notes.extend(f.shared_notes);
@@ -1555,6 +1558,7 @@ fn package_file(
     f.packages.clear();
     f.zone = None;
     f.shifts.clear();
+    f.webhooks.clear();
     f.sandbox = None;
     f.team = None;
     f.tenant = None;
@@ -2683,6 +2687,9 @@ impl<'a> Engine<'a> {
             None => self.halt,
         };
         rt.halt_on(halt);
+        if let Some(path) = &word {
+            rt.brake_on(pause::Brake::of(path, &wf.name));
+        }
         let outcome = rt.launch(wf, inputs, context, role);
         // The word has been heard, or came too late: either way it is spent.
         if let (Some(path), false) = (&word, matches!(outcome, Outcome::Waiting)) {
@@ -2856,6 +2863,108 @@ pub fn cancel(program: &Program, journal: &str, role: &str, reason: &str) -> Res
     status(journal)
 }
 
+/// Pauses a run: whoever plays it lets the model turn or the tool call under
+/// way finish, and does nothing after it until `resume`. A question it asks
+/// may be answered meanwhile. Who may: whoever may stop it (see `cancel`).
+/// Pausing one that is paused changes nothing: the first word stands. Returns
+/// the run's status, with what holds it in `paused`.
+pub fn pause_run(
+    program: &Program,
+    journal: &str,
+    role: &str,
+    reason: &str,
+) -> Result<Value, String> {
+    let (dir, id) = may_pause(program, journal, role)?;
+    pause::pause(&dir, &pause::Of::Run(id), role, reason)?;
+    status(journal)
+}
+
+/// Lets a paused run go on: played again, it does from where it stopped. One
+/// that something else holds too (its workflow, the program) stays paused,
+/// and `paused` in the status returned says by what.
+pub fn resume_run(program: &Program, journal: &str, role: &str) -> Result<Value, String> {
+    let (dir, id) = may_pause(program, journal, role)?;
+    pause::resume(&dir, &pause::Of::Run(id), role)?;
+    status(journal)
+}
+
+/// Whether `role` may pause or resume a workflow: whoever may stop it.
+fn may_hold(wf: &ast::Workflow, role: &str, began: &str) -> Result<(), String> {
+    runtime::may_cancel(wf, role, began).map_err(|m| m.replace("may not stop", "may not pause"))
+}
+
+/// The folder and the name of a run that `role` may pause.
+fn may_pause(
+    program: &Program,
+    journal: &str,
+    role: &str,
+) -> Result<(std::path::PathBuf, String), String> {
+    let on = versions::on(program, journal)?;
+    let program = on.as_ref().unwrap_or(program);
+    let j = Journal::existing(journal)?;
+    if let Some(first) = j.events.first() {
+        if first["kind"] != "run.started" {
+            return Err(format!("{journal}: not the journal of a run"));
+        }
+        let wf = program.workflow(first["data"]["workflow"].as_str())?;
+        may_hold(wf, role, first["data"]["by"].as_str().unwrap_or(""))?;
+        if j.cancelled().is_some() || j.ended().is_some() {
+            return Err("the run has already ended".into());
+        }
+    }
+    let path = std::path::Path::new(journal);
+    let dir = match path.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d.to_path_buf(),
+        _ => std::path::PathBuf::from("."),
+    };
+    let id = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    Ok((dir, id.to_string()))
+}
+
+/// Pauses every run of a folder, or those of one workflow, and those that
+/// begin meanwhile: they begin, and wait at their first step. `role` must be
+/// one that may stop them. `false`: it was paused already.
+pub fn pause_all(
+    program: &Program,
+    runs: &std::path::Path,
+    workflow: Option<&str>,
+    role: &str,
+    reason: &str,
+) -> Result<bool, String> {
+    pause::pause(runs, &may_pause_all(program, workflow, role)?, role, reason)
+}
+
+/// Lets go of what `pause_all` paused. `false`: it was not paused.
+pub fn resume_all(
+    program: &Program,
+    runs: &std::path::Path,
+    workflow: Option<&str>,
+    role: &str,
+) -> Result<bool, String> {
+    pause::resume(runs, &may_pause_all(program, workflow, role)?, role)
+}
+
+/// Whether `role` may pause this workflow, or all of them.
+pub fn may_pause_all(
+    program: &Program,
+    workflow: Option<&str>,
+    role: &str,
+) -> Result<pause::Of, String> {
+    match workflow {
+        Some(name) => {
+            let wf = program.workflow(Some(name))?;
+            may_hold(wf, role, "")?;
+            Ok(pause::Of::Workflow(wf.name.clone()))
+        }
+        None => {
+            for wf in &program.file.workflows {
+                may_hold(wf, role, "")?;
+            }
+            Ok(pause::Of::All)
+        }
+    }
+}
+
 /// Whether a run was told to stop and has not been wound up yet.
 pub fn cancelling(journal: &str) -> bool {
     stop_word(journal).is_some()
@@ -2964,6 +3073,8 @@ pub fn status(journal: &str) -> Result<Value, String> {
     // Held back by the host (a locked tool that changed) and not picked up
     // since: anything the run does afterwards means it is no longer held.
     let mut held = Value::Null;
+    // Stopped at a pause, and not played since.
+    let mut parked = Value::Null;
     let mut cancelled = Value::Null;
     // What a run that ended took as it was handed in.
     let mut unchecked = Value::Null;
@@ -2975,6 +3086,12 @@ pub fn status(journal: &str) -> Result<Value, String> {
             "run.held" => held = ev["data"]["reason"].clone(),
             "notify.sent" => {}
             _ => held = Value::Null,
+        }
+        match ev["kind"].as_str().unwrap_or("") {
+            "run.paused" => parked = ev["data"].clone(),
+            // Its people may be told, and may answer, while it stands still.
+            "notify.sent" | "ask.answered" => {}
+            _ => parked = Value::Null,
         }
         let s = match ev["kind"].as_str().unwrap_or("") {
             "run.done" => {
@@ -3116,6 +3233,20 @@ pub fn status(journal: &str) -> Result<Value, String> {
         run = "held";
         reason = held;
     }
+    // What holds it now: lifted, a run that stands still at a pause is only
+    // waiting to be played again.
+    let paused = if matches!(run, "done" | "failed" | "cancelled") {
+        None
+    } else {
+        pause::holding(
+            journal,
+            j.events[0]["data"]["workflow"].as_str().unwrap_or(""),
+        )
+    };
+    if !parked.is_null() && matches!(run, "running" | "waiting") {
+        run = "paused";
+        reason = parked["reason"].clone();
+    }
     // Told to stop, and whoever plays it has not got there yet.
     let ended = matches!(run, "done" | "failed" | "cancelled");
     let cancelling = !ended && stop_word(journal).is_some();
@@ -3256,7 +3387,7 @@ pub fn status(journal: &str) -> Result<Value, String> {
         "unread_lines": j.unread,
         "pending": pending, "wakes_at": wakes_at, "waits_for": waits_for, "waits_lock": waits_lock,
         "follows": follows, "output": output, "reason": reason,
-        "cancelled": cancelled, "cancelling": cancelling,
+        "cancelled": cancelled, "cancelling": cancelling, "paused": paused,
         "unchecked": unchecked, "calls": calls, "branches": branches,
         "queued": queued,
     }))
@@ -3663,6 +3794,16 @@ impl Program {
                 set: has(var),
                 from: from(var),
                 required: true,
+            });
+        }
+        // What the calls of another service are signed with, the same way.
+        for h in &self.file.webhooks {
+            out.push(Need {
+                what: format!("webhook {}", h.path),
+                var: h.key.clone(),
+                set: has(&h.key),
+                from: from(&h.key),
+                required: false,
             });
         }
         // What an endpoint's callers present: the server reads it as it

@@ -120,8 +120,10 @@ head: the head the engine kept beside it (efa0097f58dd) is its last line
 ```
 
 When an agent makes the call, the same happens in the middle of its task:
-the run waits, and *no model is called while it waits*. On a yes, the agent
-is told which call was let through and makes it. The wait is not an attempt
+the run waits, and *no model is called while it waits*. On a yes, that call is
+made and the agent goes on from there. What it did before is read back from the
+journal: no turn is paid for twice, and no call it had made is made again. The
+wait is not an attempt
 of its own: the task goes on as the same attempt (the journal says
 `task.attempt_resumed`), and none of its retries is spent on it. In a test,
 the first `returns` answers that attempt, before and after the answer:

@@ -179,7 +179,9 @@ played again after a crash begins nobody twice.
 
 Many events happen outside the program: a payment, a web hook, a mail. The
 application says so with the same signal, from the command line or over
-HTTP, without naming who should care.
+HTTP, without naming who should care. A service that calls an address itself, as
+GitHub, Stripe and Slack do, is heard by a
+[`webhook`](ch15-02-serving.md#what-another-service-says-webhook).
 
 ```bash
 $ leash emit . signup_spike --as owner --value '{"day":"Friday","signups":300}' --runs runs

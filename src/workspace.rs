@@ -1991,6 +1991,13 @@ pub struct Facts {
 /// What each workflow of a program says, hears, asks and runs.
 pub fn facts(file: &File) -> Facts {
     let mut f = Facts::default();
+    for h in &file.webhooks {
+        f.says.extend(h.lines.iter().map(|l| Says {
+            signal: l.signal.clone(),
+            workflow: format!("webhook {}", h.path),
+            line: l.line,
+        }));
+    }
     fn walk(steps: &[Step], wf: &str, f: &mut Facts) {
         for s in steps {
             match s {

@@ -493,7 +493,69 @@ impl Client {
         .await
     }
 
-    /// Polls the run until it is done, failed, cancelled, held, or waits
+    /// `POST /runs/{id}/pause`: the run does nothing new until it is resumed.
+    /// The answer is the run, with what holds it in [`RunStatus::paused`].
+    pub async fn pause(&self, run: impl AsRef<str>, reason: &str) -> Result<RunStatus> {
+        let path = format!("/runs/{}/pause", seg(run.as_ref()));
+        self.told(path, json!({"reason": reason})).await
+    }
+
+    /// `POST /runs/{id}/resume`: it goes on from where it was, unless
+    /// something else holds it too ([`RunStatus::paused`] says what).
+    pub async fn resume(&self, run: impl AsRef<str>) -> Result<RunStatus> {
+        let path = format!("/runs/{}/resume", seg(run.as_ref()));
+        self.told(path, json!({})).await
+    }
+
+    /// `POST /pause`: every run of the program, or of one workflow, waits.
+    /// Runs that begin meanwhile wait at their first step. Gives what is
+    /// paused.
+    pub async fn pause_all(&self, workflow: Option<&str>, reason: &str) -> Result<Vec<Paused>> {
+        let mut body = json!({"reason": reason});
+        if let Some(w) = workflow {
+            body["workflow"] = json!(w);
+        }
+        self.brake("/pause", body).await
+    }
+
+    /// `POST /resume`: lets go of what [`Client::pause_all`] paused. Gives what
+    /// is still paused.
+    pub async fn resume_all(&self, workflow: Option<&str>) -> Result<Vec<Paused>> {
+        let mut body = json!({});
+        if let Some(w) = workflow {
+            body["workflow"] = json!(w);
+        }
+        self.brake("/resume", body).await
+    }
+
+    async fn brake(&self, path: &str, body: Value) -> Result<Vec<Paused>> {
+        #[derive(serde::Deserialize)]
+        struct Said {
+            #[serde(default)]
+            paused: Vec<Paused>,
+        }
+        let said: Said = self.told(path.to_string(), body).await?;
+        Ok(said.paused)
+    }
+
+    /// A `POST` that says who says it.
+    async fn told<T: serde::de::DeserializeOwned>(
+        &self,
+        path: String,
+        mut body: Value,
+    ) -> Result<T> {
+        if let Some(r) = &self.role {
+            body["as"] = json!(r);
+        }
+        let c = self.tenant_call(Method::POST, path, None);
+        self.json(Call {
+            body: Some(body),
+            ..c
+        })
+        .await
+    }
+
+    /// Polls the run until it is done, failed, cancelled, held, paused, or waits
     /// for something from outside (a person, a signal, a time): what an
     /// application acts on. Gives [`Error::Timeout`] after `timeout`.
     pub async fn wait_until_done_or_waiting(

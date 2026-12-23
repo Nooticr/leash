@@ -1094,6 +1094,11 @@ pub struct Runtime<'a, 'h> {
     hands: Arc<Mutex<Hands>>,
     /// Whether the run was told to stop, asked at every step.
     halt: crate::host::Halt,
+    /// Whether it is paused, asked at the same places.
+    brake: Option<Arc<crate::pause::Brake>>,
+    /// The pause this play of the run met. Every branch stops at it, though it
+    /// is lifted meanwhile: the run is then played again.
+    paused: Arc<Mutex<Option<Value>>>,
     /// The run is being wound up after a stop: what `on cancel` and `on
     /// finalize` do is done, not stopped in its turn.
     winding: bool,
@@ -1211,6 +1216,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             words: vec![],
             hands: Arc::default(),
             halt: Default::default(),
+            brake: None,
+            paused: Default::default(),
             winding: false,
             racing: false,
             spots: Default::default(),
@@ -1487,6 +1494,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             words: vec![],
             hands: self.hands.clone(),
             halt: self.halt.clone(),
+            brake: self.brake.clone(),
+            paused: self.paused.clone(),
             winding: self.winding,
             racing: self.racing,
             spots: self.spots.clone(),
@@ -1508,7 +1517,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
         context: &Value,
         role: &str,
     ) -> Outcome {
+        self.say_paused(wf, true);
         let out = self.launch_run(wf, inputs, context, role);
+        if matches!(out, Outcome::Waiting) {
+            self.say_paused(wf, false);
+        }
         // A run that is over lets go of the work it took and did not close:
         // the next run finds it ready, one attempt older. A run played again
         // from a journal that has ended holds nothing, and writes nothing.
@@ -2181,7 +2194,66 @@ impl<'a, 'h> Runtime<'a, 'h> {
     fn stop_here(&self) -> R<()> {
         match self.halted() {
             Some(_) => Err(Stop::Cancelled),
+            // Paused: it waits here, as it would for a person.
+            None if self.held_back() => Err(Stop::Waiting),
             None => Ok(()),
+        }
+    }
+
+    /// Whether the run is paused. Not asked while it is wound up, as `halted`.
+    fn held_back(&self) -> bool {
+        if self.winding {
+            return false;
+        }
+        let mut met = self.paused.lock().unwrap_or_else(|e| e.into_inner());
+        if met.is_none() {
+            *met = self.brake.as_ref().and_then(|b| b.on());
+        }
+        met.is_some()
+    }
+
+    /// The run waits while its folder, its workflow or itself is paused.
+    pub fn brake_on(&mut self, brake: crate::pause::Brake) {
+        self.brake = Some(Arc::new(brake));
+    }
+
+    /// Paused in the middle of an attempt, between two turns or two calls:
+    /// what it did is on the journal, and it goes on from there.
+    fn attempt_held(&mut self, a: &str, p: &str, attempt: u32) -> bool {
+        if !self.held_back() {
+            return false;
+        }
+        let n = self.journal.with(|j| j.events.len()) as u32;
+        self.emit(a, p, "task.paused", n, json!({"attempt": attempt}));
+        true
+    }
+
+    /// On record: that a run stopped at a pause, or that it goes on after one.
+    fn say_paused(&mut self, wf: &Workflow, began: bool) {
+        let last = self.journal.with(|j| {
+            let mut its = j.events.iter().rev();
+            its.find(|e| e["kind"] == "run.paused" || e["kind"] == "run.resumed")
+                .filter(|e| e["kind"] == "run.paused")
+                .map(|e| e["data"].clone())
+        });
+        let n = self.journal.with(|j| j.events.len()) as u32;
+        let met = self
+            .paused
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        match (began, last) {
+            // Played, and stopped at a pause it had not said yet.
+            (false, None) => {
+                if let Some(data) = met {
+                    self.emit("1", &wf.name, "run.paused", n, data);
+                }
+            }
+            (true, Some(was)) if self.brake.as_ref().is_none_or(|b| b.on().is_none()) => {
+                let by = self.brake.as_ref().map_or(Value::Null, |b| b.let_go(&was));
+                self.emit("1", &wf.name, "run.resumed", n, json!({"by": by}));
+            }
+            _ => {}
         }
     }
 
@@ -7715,15 +7787,29 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 ));
             }
         }
-        // What a person has already said about this task's calls. The model
-        // starts again from nothing: it must be told which call was let
-        // through, to make that one and not another.
-        let decided = self.journal.approvals(a);
+        // What a person has already said about this task's calls. After an
+        // attempt that failed the model starts again from nothing: it must be
+        // told which call was let through, to make that one and not another.
+        // An attempt that waited for the answer goes on instead, and what it
+        // is told then is what it was told before (`unsaid`, below).
+        let from = self.journal.with(|j| j.attempt_from(a));
+        let (decided, lately): (Vec<_>, Vec<_>) = self
+            .journal
+            .approvals(a)
+            .into_iter()
+            .partition(|ap| ap.nth < from);
+        // What to tell it if its turns cannot be read back: something its
+        // task reads has changed meanwhile.
+        let mut unsaid: Vec<Unsaid> = lately
+            .into_iter()
+            .filter(|ap| ap.answer.as_deref() == Some("approve"))
+            .map(|ap| Unsaid::Approved {
+                tool: ap.tool,
+                args: ap.args,
+            })
+            .collect();
         for (verdict, head) in [
-            (
-                "approve",
-                "A person approved these calls. Make them exactly as written:",
-            ),
+            ("approve", APPROVED),
             (
                 "reject",
                 "A person refused these calls. Do not make them again:",
@@ -7823,7 +7909,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if !self.file.is_once(&full) {
                 continue;
             }
-            let (answer, doubt) = self.journal.with(|j| {
+            let (answer, doubt, first) = self.journal.with(|j| {
+                let its = |e: &Value| {
+                    e["addr"] == a
+                        && e["data"]["tool"] == full.as_str()
+                        && e["data"]["by"].is_null()
+                        && e["kind"] == "tool.called"
+                };
+                let first = j.events.iter().position(its).unwrap_or(0);
                 let mine: Vec<&Value> = j
                     .events
                     .iter()
@@ -7860,7 +7953,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let unfit = next.is_some_and(|n| n["data"]["doubt"] == true);
                     (cut || unfit).then(|| (e["data"]["args"].clone(), e["data"]["key"].clone()))
                 });
-                (answer.map(|a| (a, sent)), doubt)
+                (answer.map(|a| (a, sent)), doubt, first)
             });
             let mut done = answer;
             if let (None, Some((sent, Value::String(key)))) = (&done, &doubt) {
@@ -7953,7 +8046,6 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
             }
             if let Some((answer, sent)) = done {
-                answered_by.push(short.clone());
                 let note = format!(
                     "\n\n`{short}` was already called for this task, with {}, and answered (quoted): {}. It does its work once and is not called again: go on from there and hand in the result.",
                     expr::one_line(&expr::short(&sent, 300)),
@@ -7961,6 +8053,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // heading or a line of the engine's own into the prompt.
                     expr::one_line(&Value::String(expr::short(&answer, 4000)).to_string())
                 );
+                // Done by the attempt that goes on: it is in its turns.
+                if first >= from {
+                    unsaid.push(Unsaid::Done {
+                        tool: short.clone(),
+                        note,
+                    });
+                    continue;
+                }
+                answered_by.push(short.clone());
                 if let Some(Msg::User(first)) = messages.first_mut() {
                     first.push_str(&note);
                 }
@@ -8039,6 +8140,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if self.halted().is_some() {
                 return Err(Fault::Cancelled);
             }
+            if self.attempt_held(a, p, attempt) {
+                return Err(Fault::Waiting);
+            }
             // A turn a dead process was answered and recorded, asked again
             // the same way (same task, same failures before it, same
             // conversation so far): what the model answered is in the
@@ -8109,6 +8213,40 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     })
                     .map(|e| (e["data"]["reply"].clone(), tokens_read(&e["data"])))
             });
+            // A turn nobody answered yet: from here the model is asked. What
+            // the turns read back do not show it, it is told first.
+            if held.is_none() && !unsaid.is_empty() {
+                let mut note = String::new();
+                let mut calls: Vec<String> = vec![];
+                for u in std::mem::take(&mut unsaid) {
+                    match u {
+                        Unsaid::Approved { tool, args } => {
+                            let line = expr::one_line(&format!("- {tool} {args}"));
+                            let made = turn > 0 && self.called_since(a, from, &tool, &args);
+                            if !made && !calls.contains(&line) {
+                                calls.push(line);
+                            }
+                        }
+                        Unsaid::Done { tool, note: said } => {
+                            if !answered_by.contains(&tool) {
+                                answered_by.push(tool);
+                                note.push_str(&said);
+                            }
+                        }
+                    }
+                }
+                if !calls.is_empty() {
+                    note.push_str(&format!("\n\n{APPROVED}\n{}", calls.join("\n")));
+                }
+                if !note.is_empty() {
+                    if let Some(Msg::User(first)) = messages.first_mut() {
+                        first.push_str(&note);
+                    }
+                    sieve.masker.take();
+                    next = turn;
+                    continue;
+                }
+            }
             let reads = crate::room::chars(&system, &messages, &tools, &sieve.spot);
             let replayed = held.map(|(reply, tokens)| {
                 room.rate = crate::room::Rate::measured(tokens, reads);
@@ -8463,7 +8601,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // The calls that handed it in, to be answered if it is asked for
             // once more.
             let mut handed_in: Vec<(String, String)> = vec![];
-            for call in &reply.calls {
+            for (i, call) in reply.calls.iter().enumerate() {
                 // Asked once more for the result, it is not at work again:
                 // no tool is called beside it.
                 if self.picking.kept.is_some()
@@ -8554,6 +8692,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 {
                     if self.halted().is_some() {
                         return Err(Fault::Cancelled);
+                    }
+                    if self.attempt_held(a, p, attempt) {
+                        return Err(Fault::Waiting);
                     }
                     let result = self.skill_call(&skills, call, a, p, attempt, &mut asked);
                     certain |= result.is_error;
@@ -8711,6 +8852,62 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         certain = true;
                         continue;
                     }
+                }
+                // This turn was had before, and so was the answer to this call.
+                let again = format!("{full} {}", canonical(&call.args));
+                let had = replayed.as_ref().and_then(|_| {
+                    let nth = reply.calls[..i]
+                        .iter()
+                        .filter(|c| c.name == call.name && c.args == call.args)
+                        .count();
+                    self.answered_in(a, (&key, &print), &full, &call.args, nth)
+                });
+                if let Some((content, false)) = &had {
+                    // It answered what its contract does not allow, and is
+                    // not called again for it.
+                    if content.contains("` answered something that is not a ") {
+                        unfit_calls.insert(again, content.clone());
+                    }
+                    results.push(ToolResult {
+                        id: call.id.clone(),
+                        name: call.name.clone(),
+                        content: content.clone(),
+                        is_error: true,
+                        media: vec![],
+                    });
+                    continue;
+                }
+                if let Some((content, _)) = had {
+                    self.worked.push(content.clone());
+                    if !answered_by.contains(&call.name) {
+                        answered_by.push(call.name.clone());
+                    }
+                    *asked.entry(again.clone()).or_insert(0) += 1;
+                    last.insert(full.clone(), (again, content.clone()));
+                    let whole = serde_json::from_str(&content)
+                        .unwrap_or_else(|_| Value::from(content.clone()));
+                    let files = match crate::seen::paths_in(&whole) {
+                        paths if paths.is_empty() => Default::default(),
+                        paths => self.show_files(agent, a, &paths, true).unwrap_or_else(|e| {
+                            crate::seen::Shown {
+                                unshown: vec![e],
+                                ..Default::default()
+                            }
+                        }),
+                    };
+                    let taken = self.passed_on(
+                        (a, p, attempt),
+                        t,
+                        call,
+                        &full,
+                        (content, false),
+                        files,
+                        &answered_by,
+                        &mut sieve,
+                        &mut submitted,
+                    );
+                    results.push(taken);
+                    continue;
                 }
                 // A tool that does a thing once (its contract says so, or
                 // its set's `once:`): a model that loses its
@@ -9125,6 +9322,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 if self.halted().is_some() {
                     return Err(Fault::Cancelled);
                 }
+                if self.attempt_held(a, p, attempt) {
+                    return Err(Fault::Waiting);
+                }
                 {
                     // Counting and recording are one gesture: two tasks side
                     // by side cannot both make the last call allowed.
@@ -9469,52 +9669,18 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // answer that would not is only an answer, as before.
                 // Not before the tools the task requires have answered: a
                 // taken answer is a hand-in, and waits for them like one.
-                if !is_error
-                    && submitted.is_none()
-                    && t.answer_from.contains(&call.name)
-                    && t.requires.iter().all(|r| answered_by.contains(r))
-                {
-                    let v = serde_json::from_str::<Value>(content.trim())
-                        .unwrap_or_else(|_| Value::from(content.trim()));
-                    if self.would_pass(t, &v) {
-                        self.emit(
-                            a,
-                            p,
-                            "output.taken",
-                            attempt,
-                            json!({"from": call.name, "output": v}),
-                        );
-                        submitted = Some(v);
-                    }
-                }
-                // What a tool answers that someone outside wrote is kept
-                // back, to be marked as the next turn is sent.
-                // The engine's tools answer the engine's text, but for the
-                // web's (`fetch_page`, `web_search`), whose text is outside's.
-                let content = match self.marked_as(&full) {
-                    Some(mode) if !is_error => sieve.spot.hold(&content, mode),
-                    _ => content,
-                };
-                // What it handed back as files: those shown as words follow
-                // its answer, marked as text from outside; why one is not
-                // shown, said.
-                let mut content = content;
-                if !tool_files.words.is_empty() {
-                    content.push_str(&format!(
-                        "\n\nThe files it handed back, as text:\n{}",
-                        sieve.spot.hold(&tool_files.text(), None)
-                    ));
-                }
-                for why in &tool_files.unshown {
-                    content.push_str(&format!("\n\n(A file it handed back is not shown: {why}.)"));
-                }
-                results.push(ToolResult {
-                    id: call.id.clone(),
-                    name: call.name.clone(),
-                    content,
-                    is_error,
-                    media: tool_files.media,
-                });
+                let taken = self.passed_on(
+                    (a, p, attempt),
+                    t,
+                    call,
+                    &full,
+                    (content, is_error),
+                    tool_files,
+                    &answered_by,
+                    &mut sieve,
+                    &mut submitted,
+                );
+                results.push(taken);
             }
             if let Some(handed) = submitted {
                 // A record sent as text (its JSON, or the parts of a tool
@@ -10109,6 +10275,146 @@ impl<'a, 'h> Runtime<'a, 'h> {
             None if self.file.short_contract(full).is_some_and(|(_, u)| !u) => None,
             None => Some(None),
         }
+    }
+
+    /// What an agent is given of a call that came back: its answer, marked
+    /// where someone outside wrote it, and the files it handed back. A tool
+    /// the task may take its result from (`answer`) hands it in here.
+    #[allow(clippy::too_many_arguments)]
+    fn passed_on(
+        &mut self,
+        (a, p, attempt): (&str, &str, u32),
+        t: &'a Task,
+        call: &crate::host::ToolCall,
+        full: &str,
+        (content, is_error): (String, bool),
+        tool_files: crate::seen::Shown,
+        answered_by: &[String],
+        sieve: &mut crate::data_policy::Sieve,
+        submitted: &mut Option<Value>,
+    ) -> ToolResult {
+        if !is_error
+            && submitted.is_none()
+            && t.answer_from.contains(&call.name)
+            && t.requires.iter().all(|r| answered_by.contains(r))
+        {
+            let v = serde_json::from_str::<Value>(content.trim())
+                .unwrap_or_else(|_| Value::from(content.trim()));
+            if self.would_pass(t, &v) {
+                self.emit(
+                    a,
+                    p,
+                    "output.taken",
+                    attempt,
+                    json!({"from": call.name, "output": v}),
+                );
+                *submitted = Some(v);
+            }
+        }
+        // What a tool answers that someone outside wrote is kept
+        // back, to be marked as the next turn is sent.
+        // The engine's tools answer the engine's text, but for the
+        // web's (`fetch_page`, `web_search`), whose text is outside's.
+        let content = match self.marked_as(full) {
+            Some(mode) if !is_error => sieve.spot.hold(&content, mode),
+            _ => content,
+        };
+        // What it handed back as files: those shown as words follow
+        // its answer, marked as text from outside; why one is not
+        // shown, said.
+        let mut content = content;
+        if !tool_files.words.is_empty() {
+            content.push_str(&format!(
+                "\n\nThe files it handed back, as text:\n{}",
+                sieve.spot.hold(&tool_files.text(), None)
+            ));
+        }
+        for why in &tool_files.unshown {
+            content.push_str(&format!("\n\n(A file it handed back is not shown: {why}.)"));
+        }
+        ToolResult {
+            id: call.id.clone(),
+            name: call.name.clone(),
+            content,
+            is_error,
+            media: tool_files.media,
+        }
+    }
+
+    /// What a call of a turn that is read back was answered: in the attempt
+    /// that waited on a person or was paused, or in the process that died. The
+    /// call is not made again, so what it did is done once, and the next turn
+    /// asks what it asked. `nth`: of those the turn makes that are the same.
+    ///
+    /// None: it was not answered, or what it was answered was too long to be
+    /// kept. (Of a tool that acts, what was kept is given: it is not to act
+    /// twice.) The engine's own tools, and workflows started as tools, are
+    /// played again: they have their own ways to do so.
+    fn answered_in(
+        &self,
+        a: &str,
+        (turn, print): (&str, &str),
+        full: &str,
+        args: &Value,
+        nth: usize,
+    ) -> Option<(String, bool)> {
+        if full.starts_with("leash.")
+            || crate::made::is(full)
+            || self.file.offered_workflow(full).is_some()
+        {
+            return None;
+        }
+        let args = canonical(args);
+        let (answer, ok) = self.journal.with(|j| {
+            let (mut its, mut same) = (false, false);
+            let mine = j.events.iter().filter(|e| e["addr"] == a);
+            mine.filter(|e| e["data"]["by"].is_null())
+                .filter_map(|e| {
+                    let d = &e["data"];
+                    match e["kind"].as_str() {
+                        // The turn as it was first had, and each time it
+                        // was read back: the calls that follow are its.
+                        Some("agent.turn") => {
+                            its = d["key"] == turn && d["print"] == print;
+                            same = false;
+                        }
+                        Some("tool.called") => {
+                            same = its && d["tool"] == full && canonical(&d["args"]) == args
+                        }
+                        Some("tool.returned") if std::mem::take(&mut same) => {
+                            let ok = d["ok"] == true;
+                            let kept = [&d["answer"], &d["whole"], &d["result"]];
+                            let mut kept = kept.iter().skip(if ok { 0 } else { 2 });
+                            return Some((kept.find_map(|v| v.as_str())?.to_string(), ok));
+                        }
+                        _ => {}
+                    }
+                    None
+                })
+                .nth(nth)
+        })?;
+        if !ok {
+            // As `result` keeps it: whole, or cut.
+            return (answer.chars().count() < 400).then_some((answer, false));
+        }
+        let acts = match self.file.contract(full) {
+            Some(c) => crate::taint::acts(c),
+            None => self.file.short_contract(full).is_none_or(|(acts, _)| acts),
+        };
+        (acts || answer.chars().count() < WHOLE_CHARS).then_some((answer, true))
+    }
+
+    /// Whether this call was made at this step since the event `from`.
+    fn called_since(&self, a: &str, from: usize, full: &str, args: &Value) -> bool {
+        let args = canonical(args);
+        self.journal.with(|j| {
+            j.events[from.min(j.events.len())..].iter().any(|e| {
+                e["addr"] == a
+                    && e["kind"] == "tool.called"
+                    && e["data"]["tool"] == full
+                    && canonical(&e["data"]["args"]) == args
+            })
+        })
     }
 
     /// A call to `load_skill` or `read_skill_file`. On record like any call
@@ -12918,6 +13224,17 @@ fn turn_print(
     ));
     h.iter().take(12).map(|b| format!("{b:02x}")).collect()
 }
+
+/// Said and done since the attempt under way began: in the turns it reads
+/// back, and told to the model only where those can no longer be.
+enum Unsaid {
+    /// A person's yes to a call.
+    Approved { tool: String, args: Value },
+    /// A tool the task `requires`, that does its work once and did.
+    Done { tool: String, note: String },
+}
+
+const APPROVED: &str = "A person approved these calls. Make them exactly as written:";
 
 /// The tools a task's agent is offered: those the task names, and `calc`.
 /// A model writes figures it was not given (a total, a difference, a date

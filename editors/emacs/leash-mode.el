@@ -202,7 +202,7 @@ punctuation."
     "approves" "limit" "log" "expect" "cancel" "given" "returns" "takes" "calls"
     "called" "as" "allow" "deny" "quorum" "starter" "queued" "asked" "edits" "who" "clock" "mask"
     "egress" "spotlight" "quarantined" "pii" "secret" "datamark" "delimit"
-    "cascade" "trial" "sample" "best" "picks" "trusted" "snapshot" "unsure" "with" "quota"
+    "cascade" "trial" "webhook" "sample" "best" "picks" "trusted" "snapshot" "unsure" "with" "quota"
     "goal" "mark" "hand" "refuse" "helped" "priority" "due" "assign" "stage"
     "evidence" "comment" "received"
     "moderation" "injection_scan" "web_search" "sandbox" "delegates" "makes")

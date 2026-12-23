@@ -1018,6 +1018,48 @@ impl Expose {
     }
 }
 
+/// `webhook "/github" from github key GITHUB_SECRET as robot { ... }`: where
+/// another service says that something happened. The server checks that the
+/// call is signed with the key, and the line that hears it says a signal.
+#[derive(Debug, Clone)]
+pub struct Webhook {
+    /// `/github`: where the service sends its calls.
+    pub path: String,
+    /// Whose way of signing it is: one of `webhook::SENDERS`, or `header`
+    /// for a service that signs the body under a header of its own.
+    pub from: String,
+    /// `from header "X-Acme-Signature"`: where the signature is.
+    pub header: String,
+    /// `event: "X-Acme-Event"`, of a `from header`: the header that names
+    /// what happened. Unsaid, it is the `type` of the body.
+    pub event: Option<String>,
+    /// `id: "X-Acme-Delivery"`, of a `from header`: the header that names
+    /// the delivery, the same when it is sent again.
+    pub id: Option<String>,
+    /// The NAME of the variable that holds the key. Never the key.
+    pub key: String,
+    /// The role the signals are said as.
+    pub role: String,
+    pub lines: Vec<Heard>,
+    pub line: usize,
+}
+
+/// `on "pull_request" p: PullEvent where p.action == "opened" emit
+/// pr_opened(p.pull_request)`, in a `webhook`.
+#[derive(Debug, Clone)]
+pub struct Heard {
+    /// The events it hears, by the names the service gives them; none for
+    /// `on any`.
+    pub events: Vec<String>,
+    pub bind: String,
+    pub ty: Type,
+    /// With its text.
+    pub cond: Option<(Expr, String)>,
+    pub signal: String,
+    pub value: Expr,
+    pub line: usize,
+}
+
 /// `signal signup_spike: Spike`: something that happened, with what is known
 /// about it. A workflow emits it; others begin because of it.
 #[derive(Debug, Clone)]
@@ -4146,6 +4188,8 @@ pub struct File {
     pub fns: Vec<FnDecl>,
     pub policy: Vec<Policy>,
     pub signals: Vec<SignalDecl>,
+    /// `webhook "/github" from github key GITHUB_SECRET as robot { ... }`.
+    pub webhooks: Vec<Webhook>,
     /// `queue fixes: Fix by store`: work carried from one run to a later one.
     pub queues: Vec<QueueDecl>,
     /// `lock account(id: Text)`: what one run does at a time.
