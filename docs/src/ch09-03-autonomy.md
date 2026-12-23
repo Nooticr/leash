@@ -15,7 +15,7 @@ audited, never depends on the setting of the day.
 
 ## A rule in the policy
 
-*Listing 9-13: refunds an agent may give alone, and how far the owner may
+*Listing 9-15: refunds an agent may give alone, and how far the owner may
 let it (main.leash)*
 
 ```leash
@@ -128,7 +128,7 @@ someone: the owner.
 
 A rule is checked like the rest of the policy. A rule with no `otherwise`:
 
-*Listing 9-14: a rule that leaves calls with no level*
+*Listing 9-16: a rule that leaves calls with no level*
 
 ```leash,fails
 use roles { owner, clerk }
@@ -160,7 +160,7 @@ line for a role not in `use roles`, a ceiling of `never` (it would let
 nothing more), and a ceiling no looser than the arms already are. And a
 ceiling must not reach the calls the code says `never` to:
 
-*Listing 9-15: a ceiling that would reach what the code forbids*
+*Listing 9-17: a ceiling that would reach what the code forbids*
 
 ```leash,fails
 use roles { owner, clerk }
@@ -334,7 +334,7 @@ propose rule <rule> <level> [when <condition>] because "<why>"
 `propose rule` is a step. It asks the roles of the rule's `may change`
 lines, with the change and the reason. A yes sets the rule as `leash rules
 set` would, held to the bounds of whoever said yes; a no sets nothing. The
-run goes on either way. Added to Listing 9-13:
+run goes on either way. Added to Listing 9-15:
 
 ```leash,fragment
 workflow calm() -> Text {

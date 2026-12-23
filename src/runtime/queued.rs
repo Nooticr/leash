@@ -483,6 +483,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             id: child.clone(),
             workflow: self.kept_wf.clone(),
             inputs: json!({}),
+            context: self.context_given(),
             role: self.role.clone(),
             origin: json!({"run": self.run_id, "step": a, "queued": spec}),
         };

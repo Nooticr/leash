@@ -222,7 +222,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:5:3: `on fail` is played in this order: `retry`, then `escalate to`, then `notify`, then one `ask` or `abort`: `retry` is out of place
+main.leash:5:3: `on fail` is played in this order: `retry`, then `escalate to`, then `notify`, then one `ask`, `skip` or `abort`: `retry` is out of place
 ```
 
 ## Asking a person
@@ -418,10 +418,8 @@ end the task at once: another agent would not get past them either.
 A task plays the nearest: its own `on fail`, else its agent's, else that of
 the workflow around it, then the workflow around that one.
 
-`on fail` is for tasks. A `call` step that fails is not played by it: once
-the engine's own patience with a passing failure is spent, the workflow
-fails, its `on error` plays, and whoever began the run is told. A tool that
-must be tried again under a policy is given to a task, in its `tools:`.
+These three are for tasks. A `call` step, where the program calls a tool with
+no agent, does not play them: it has a policy of its own, or none ([below](#a-call-that-fails)).
 
 *Listing 10-10: an agent's policy and a task's own (main.leash)*
 
@@ -475,6 +473,63 @@ main(name: Text = "Ana") {
 main.leash:2:7: agent `writer` escalates to itself: name the agent that takes what it could not do
 ```
 
+## A `call` that fails
+
+Without a policy, a `call` whose tool fails ends the workflow, once the engine's
+own patience with a passing failure is spent: its `on error` plays, and whoever
+began the run is told. To do better, write what happens after the call, between
+braces:
+
+*Listing 10-12: two calls, each with its own policy (main.leash)*
+
+```leash
+use roles { owner }
+
+api shop {
+  url: "https://shop.example/api"
+  tool stock(item: Text) -> Int get "/stock/{item}" "How many are left."
+  tool parcel(order: Text) -> Text post "/parcels" "Orders a parcel, and gives its number."
+}
+
+main(order: Text = "A-17", item: Text = "lamp") {
+  call stock(item: item) -> left: Int? {
+    on fail { retry 2  skip }
+  }
+  call parcel(order: order) -> number: Text {
+    on fail transient { retry 5 backoff 2s }
+    on fail           { notify owner "No parcel for {order}: {failure_reason}"  abort }
+  }
+  return "{order} is on its way ({number}); {left ?? 0} {item}s left"
+}
+
+test "the shop was down once, the stock all day" {
+  run main() as owner
+  tool stock fails "503 busy"
+  tool parcel fails "503 busy" then returns "P-9"
+  expect result == "A-17 is on its way (P-9); 0 lamps left"
+  expect called stock then parcel
+}
+```
+
+The stock is good to know and no more, so its policy ends with `skip`: after
+three tries the program goes on without it. The step then gives `none`, which is
+why its type is `Int?`; written `Int`, it is refused. The parcel is the point of
+the program, so it is worth five more tries when the shop is down for a moment, and
+the owner hears of it when nothing helps.
+
+The parts are the ones a task has, plain or for a [kind of
+failure](ch10-02-kinds.md): `retry`, `backoff` and `wait`, `notify`, then `abort` or
+`skip`. There is no `escalate to` and no `ask`, since no agent makes the call: after
+a `skip`, an `if left == none { ask owner … }` asks.
+
+All the tries of a call carry one key, so a service that reads `Idempotency-Key`
+does the thing once, and a limit of the policy counts one call. What is made again is
+a tool that *failed*. A call the policy blocks, or one a person refused, would end the
+same way a second time, and ends the workflow.
+
+An `on fail` on a workflow that has no task in it is played by nothing, and `leash
+check` warns of it.
+
 ## What a retry must not do twice
 
 An attempt that is refused may already have done something: sent a reply,
@@ -504,7 +559,7 @@ that can be tried again is offered either only reads or is done once.
 Sometimes the program itself knows that the work cannot go on. The `fail`
 step stops the workflow there, failed, with a reason:
 
-*Listing 10-12: `fail`, with the hooks that observe the end (main.leash)*
+*Listing 10-13: `fail`, with the hooks that observe the end (main.leash)*
 
 ```leash
 use roles { owner }
@@ -561,7 +616,7 @@ A hook is a block of actions attached to a moment of a workflow. Unlike
 observe: they tell people, write a line on the journal, or call your
 application. They never change what the run does.
 
-*Listing 10-13: the forms of the hooks*
+*Listing 10-14: the forms of the hooks*
 
 ```leash,fragment
 before task      { <actions> }     // before each task inside the workflow
@@ -584,7 +639,7 @@ The actions a hook may hold are:
 
 Here is the welcome note with every kind of hook:
 
-*Listing 10-14: hooks around the welcome note (main.leash)*
+*Listing 10-15: hooks around the welcome note (main.leash)*
 
 ```leash
 use roles { owner }
@@ -687,6 +742,7 @@ call must meet, and it is covered with the other checks on tools in
 - The nearest policy plays: the task's, its agent's, then the workflows'
   around it.
 - What a person provides is held to the task's `ensure`s.
+- A `call` has its policy between braces after it, and may end with `skip`.
 - The other hooks observe and tell; they do not change the run.
 
 The next section, [Kinds of failure](ch10-02-kinds.md), gives a policy one

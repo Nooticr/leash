@@ -285,7 +285,7 @@ feed sent five more events (`ask.answered`, `ask.done`, `said`,
 `"refunded 4500 cents on A-17"`. The same answer sent again, as a client
 that lost the response would, is `{"recorded":true,"again":true}`; another
 answer to a question already answered is a 409. The body also takes `value` for a
-`provide`, `edits` for a queued call approved with some of its inputs
+`provide`, `reason` for a `reject`, `edits` for a queued call approved with some of its inputs
 changed ([Approvals and gates](ch09-02-approvals.md)), and `always` and
 `when` for an approval that should stand for
 calls like it ([Autonomy rules](ch09-03-autonomy.md)).
@@ -594,7 +594,7 @@ curl localhost:7700/ready
 | `POST /runs` | `{workflow, inputs, context, as}`: begins a run, answers its id |
 | `GET /runs/{id}?as=role` | the state, every step, the open questions, the cost |
 | `GET /runs/{id}/events?as=role` | the live feed (server-sent events) |
-| `POST /runs/{id}/answers` | `{ask, answer, value, edits, as, always, when}` |
+| `POST /runs/{id}/answers` | `{ask, answer, value, reason, edits, as, always, when}` |
 | `POST /runs/{id}/cancel` | `{as, reason, spawned}`; `DELETE /runs/{id}` does the same |
 | `POST /runs/{id}/pause`, `/resume` | `{as, reason}`: the run does nothing new until it is resumed |
 | `POST /pause`, `POST /resume` | `{as, reason, workflow}`: every run of a workflow, or of the program |
@@ -699,9 +699,16 @@ LEASH_TOKEN=s3cret leash serve . --host 0.0.0.0 --runs /runs \
   idempotency keys and endpoint ids are the same on all. A
   [lock](ch12-04-locks.md) held on one is held on all. Each counts its
   own `--max-runs` and metrics. See SPEC.md §12, "In production", for what
-  the folder must be. Each server looks every 30 seconds at the runs it
-  knows are not over (a question's timeout, a `wait`), and at every
-  journal of the folder every 10 minutes.
+  the folder must be.
+- **A server that dies.** The runs it was playing are taken up by those that are
+  left, from where their journals end, each by one of them. A server looks at the
+  whole folder when it starts and every 10 minutes; the mark of a process of another
+  machine is given up once it is 15 minutes old. So such a run stands still for up to 25
+  minutes, and one of the same machine for up to 10. Starting the server again
+  takes them up at once.
+- **On time.** A `wait`, the `timeout` of a question or a signal, a backup role:
+  the server knows the moment each waiting run goes on at, and plays it then. A run
+  that only waits costs it next to nothing.
 
 ## A door for others: `expose`
 

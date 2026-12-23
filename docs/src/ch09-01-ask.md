@@ -191,7 +191,7 @@ The form of the command:
 
 ```leash,fragment
 leash answer <RUN.jsonl> <ask-id> <approve|reject|retry|provide|abort>
-             --as <ROLE> [--who <NAME>] [--value <JSON>] [--always] [--when <COND>]
+             --as <ROLE> [--who <NAME>] [--value <JSON>] [--reason <TEXT>] [--always] [--when <COND>]
 ```
 
 `--who` names the person, for a policy that must tell two people of one role
@@ -204,7 +204,8 @@ there.
 
 A `reject` ends the step failed, and with it the run, unless an `on fail`
 says otherwise ([Failures](ch10-00-failures.md)): nothing after the
-question is played.
+question is played. `--reason "too early"` says why, and is in the journal and in the
+failure.
 
 ## Questions with other answers
 
@@ -468,8 +469,8 @@ say "{sent.len} repl(ies) sent three days ago; {lost.len} left for a person"
 
 Each question waits for the owner, with a reminder after two days. The
 `wait 3d` that follows parks the run: the moment it ends is written to the
-journal, the run says `waiting`, and nothing sleeps. `leash serve` looks at
-its waiting runs every thirty seconds and takes each up when its moment has
+journal, the run says `waiting`, and nothing sleeps. `leash serve` takes each
+waiting run up when its moment has
 come; `leash run --journal` does it by hand; a restart of the machine
 changes nothing. Its tests, run on a copy:
 

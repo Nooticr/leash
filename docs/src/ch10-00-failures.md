@@ -29,7 +29,7 @@ and as it ends (`on error`, `on finalize`, `on cancel`), and that tell people
 or call your application. They change nothing in the run; they make sure the
 people and systems around it hear what it did.
 
-This chapter has two sections:
+This chapter has three sections:
 
 - [`on fail`](ch10-01-on-fail.md) writes a failure policy step by step:
   `retry`, `escalate to`, `notify`, `ask` and `abort`, where a policy may be
@@ -39,3 +39,6 @@ This chapter has two sections:
   failure into one of eight kinds, how `on fail transient`, `on fail auth`
   and the others give each its own handling, with waits and backoff, and why
   a tool that is not connected is not called again in the same run.
+- [Putting right what was done](ch10-03-undo.md) takes back the hotel when the flight
+  cannot be had: `undo`, which is played when a workflow fails or is stopped, the last
+  thing done first.

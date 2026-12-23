@@ -1221,6 +1221,13 @@ fn cmd_test_workspace(path: &str, ask: &TestAsk) -> Result<i32, String> {
 }
 
 fn load(path: &str) -> Result<Program, String> {
+    // `leash cancel RUN.jsonl PROGRAM`: some commands take the run first.
+    if path.ends_with(".jsonl") && std::path::Path::new(path).is_file() {
+        return Err(format!(
+            "{path} is the journal of a run, and this command takes the program ahead of it: `leash {} . {path}`",
+            std::env::args().nth(1).unwrap_or_default()
+        ));
+    }
     Program::load(path).map_err(|errs| refused(path, &errs))
 }
 
@@ -4756,6 +4763,9 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
                     "--journal".into(),
                     journal.to_string_lossy().to_string(),
                 ];
+                if req.context.as_object().is_some_and(|c| !c.is_empty()) {
+                    args.extend(["--context".to_string(), req.context.to_string()]);
+                }
                 args.extend(["--origin".to_string(), req.origin.to_string()]);
                 if let Some(f) = &env_file {
                     args.extend(["--env-file".to_string(), f.clone()]);

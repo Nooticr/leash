@@ -15,7 +15,7 @@ the invoice goes out. `ask` stops the run until someone answers; it is
 covered in [Roles and `ask`](ch09-01-ask.md), and here it is a step
 that waits.
 
-*Listing 4-11: the order desk, with an approval (desk/main.leash)*
+*Listing 4-12: the order desk, with an approval (desk/main.leash)*
 
 ```leash
 use roles { owner }
@@ -68,7 +68,7 @@ a workflow, and everything below rests on it.
 The fingerprint is a hash of what the program says: its words, the texts it
 imports, the files of its skills. It is blind to comments and to layout, so
 reformatting a file, or explaining it, does not change it. Add a comment at the
-top of Listing 4-11 and the plan is the same:
+top of Listing 4-12 and the plan is the same:
 
 ```text
 plan ff08e23feda8
@@ -167,7 +167,7 @@ went on.
 The same holds when a process dies in the middle of a run. Take a workflow
 that waits five seconds between two lines:
 
-*Listing 4-12: a run that can be interrupted (wait/main.leash)*
+*Listing 4-13: a run that can be interrupted (wait/main.leash)*
 
 ```leash
 main(name: Text = "Ana") {

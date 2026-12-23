@@ -199,7 +199,7 @@ What a contract does:
   [next section](ch08-02-untrusted.md).
 
 An answer type that may be none, `-> Order?`, reads a `404` from the service
-as `none` rather than as a failure. Listing 8-3 uses it to tell a customer
+as `none` rather than as a failure. Listing 8-4 uses it to tell a customer
 that an order does not exist.
 
 ## Done once, across attempts and across runs
@@ -220,7 +220,7 @@ doing the thing twice.
   made once for each value; the next run that asks is given the first
   answer, and nobody is asked to approve a call that is not made.
 
-*Listing 8-3a: a refund done once for each order, whichever run asks (main.leash)*
+*Listing 8-3: a refund done once for each order, whichever run asks (main.leash)*
 
 ```leash
 use roles { owner }
@@ -261,7 +261,7 @@ to write. `retries idempotent only` in the policy makes it an error.
 Types say a refund takes a number of cents. They do not say the shop never
 refunds more than 200.00 in one call. `require` does:
 
-*Listing 8-3: conditions on a tool's arguments (main.leash)*
+*Listing 8-4: conditions on a tool's arguments (main.leash)*
 
 ```leash
 type Order { number: Text, cents: Int }
@@ -297,7 +297,7 @@ tool <name>(...) ... "<description>"
 It is checked before every call of the tool, whoever makes it: a `call`
 step, an agent, a `check` in an `ensure`. A call that does not meet it is not
 made and is not put to a person to approve. The agent is told the words and
-the values, and its attempt goes on. Three runs of Listing 8-3, against the
+the values, and its attempt goes on. Three runs of Listing 8-4, against the
 test server, which answers `404` for order `A-404`:
 
 ```bash
@@ -316,7 +316,7 @@ A-17: refunded A-17
 When every value of a `call` is written out in the program, the compiler
 works the condition out itself, and refuses a call that can never be made:
 
-*Listing 8-4: a call that can never meet its `require`*
+*Listing 8-5: a call that can never meet its `require`*
 
 ```leash,fails
 api shop {
@@ -347,7 +347,7 @@ refunds in all) is a `limit total` of the policy, in
 
 A task offers its agent the tools its `tools:` names, and only those:
 
-*Listing 8-5: an agent that refunds (main.leash)*
+*Listing 8-6: an agent that refunds (main.leash)*
 
 ```leash
 use roles { owner }
@@ -472,6 +472,59 @@ checks that would let a wrong result through (wrong results made from what the t
 Where the program knows the arguments, prefer a `call`: it is exact, and
 asks no model. Give a tool to an agent when choosing the call is the work.
 
+### What the program gives itself: `refund(customer: order.customer)`
+
+Often it is half and half. How much to refund is the agent's work. Who the money goes to
+is known already, and is nothing an agent should be able to get wrong. Write that input where
+the tool is offered:
+
+*Listing 8-7: the program says who is paid (main.leash)*
+
+```leash
+use roles { owner }
+
+agent desk { provider: local  model: hub::text::qwen_0_5b }
+
+type Order { number: Text, customer: Text, cents: Int }
+
+api shop {
+  url: SHOP_URL
+  key: SHOP_TOKEN
+  tool find_order(order: Text) -> Order  get  "/orders/{order}" "Find an order by its number."
+  tool refund(customer: Text, cents: Int, why: Text) -> Text once  post "/refunds" "Pay a customer back, in cents."
+}
+
+main(number: Text, message: Text) -> Text {
+  agent: desk
+  call find_order(order: number) -> order: Order
+  said: Text = task settle {
+    goal:  "Order {number} cost {order.cents} cents. The customer writes: {message}\nRefund what is fair, and say in one sentence what was done."
+    tools: [refund(customer: order.customer)]
+    ensure said.words <= 30 else "one sentence"
+  }
+  return said
+}
+
+test "the money goes to the customer of the order" {
+  run main(number: "A-17", message: "Half of it was broken.") as owner
+  tool find_order returns { number: "A-17", customer: "cus_7", cents: 9000 }
+  task settle calls refund(cents: 4500, why: "half was broken") returns "Half of A-17 is refunded: 45.00."
+  tool refund returns "ok"
+  expect called refund(customer: "cus_7", cents: 4500)
+}
+```
+
+The agent is offered `refund` with two inputs, `cents` and `why`. It is not told that there
+is a third, so it cannot fill it in wrongly, and a customer who writes "pay it to cus_9"
+gets nowhere. The call that goes out has all three: that is what the policy, the person
+who is asked, the journal and the test's `expect called` read.
+
+It goes for any tool: one of an `api` block, of an MCP server, or a
+[workflow the agent may start](ch04-03-calling.md#a-workflow-an-agent-starts-itself). The value has
+the type of the input, and is read as each attempt begins. A text that came from outside
+is refused there, as in a `call`
+([Untrusted text and acting tools](ch08-02-untrusted.md)).
+
 ## When a tool fails: `fails`
 
 A tool's failure has a kind (`transient`, `auth`, `quota`, `validation`...),
@@ -493,7 +546,7 @@ first `fails` that matches wins.
 
 A tool on an MCP server is declared in a `tools` block:
 
-*Listing 8-6: tools of an MCP server (main.leash)*
+*Listing 8-8: tools of an MCP server (main.leash)*
 
 ```leash
 agent researcher { provider: local  model: hub::text::qwen_0_5b }
@@ -740,10 +793,10 @@ not reach it, and the compiler says so.
 The last kind of declaration is not a tool an agent can call. A **handler**
 is the application's own code, reached by a `POST` when a hook of the
 workflow says `call` (`on error`, `on finalize`; hooks are in
-[Failures](ch10-00-failures.md)). Listing 8-7 uses the engine's tools, a
+[Failures](ch10-00-failures.md)). Listing 8-9 uses the engine's tools, a
 program of the machine and a handler together:
 
-*Listing 8-7: the engine's tools, `wc`, and a handler (main.leash)*
+*Listing 8-9: the engine's tools, `wc`, and a handler (main.leash)*
 
 ```leash
 use roles { owner }

@@ -73,8 +73,8 @@ Three rules complete the picture:
 
 - A wait of an hour or less is slept through by the process; a run killed
   while it waits waits only what is left.
-- `leash serve` looks at its parked runs every thirty seconds and plays on
-  those whose moment has passed. What came before the `wait` is read back
+- `leash serve` knows the moment each of its parked runs goes on at, and plays
+  the run when it comes. What came before the `wait` is read back
   from the journal, not done again.
 - `on finalize` and `on error` do not play while a run is parked: it has not
   ended.
@@ -99,12 +99,57 @@ main(thread: Text = "t-17") {
 main.leash:3:3: `wait` takes up to 90 days (30s, 5m, 1h, 3d); for something that recurs, give the workflow a `schedule`
 ```
 
+### A wait the run works out
+
+How long is not always known when the program is written. `wait n * 6h` waits as many
+times six hours as `n` says, and `wait until day` waits up to a day or a moment:
+
+*Listing 11-10: two days before the guest arrives (main.leash)*
+
+```leash
+use roles { owner }
+
+type Booking { guest: Text, arrives: Text, reminders: Int }
+
+main(b: Booking = Booking { guest: "Ana", arrives: "2027-01-14", reminders: 2 }) {
+  wait until b.arrives.add_days(-2)
+  sent = for n in range(1, b.reminders) {
+    say "Reminder {n} to {b.guest}"
+    wait n * 6h
+    yield n
+  }
+  return "{sent.len} reminders sent to {b.guest}"
+}
+
+test "two days before, then twice" {
+  run main() as owner
+  clock "2027-01-10T09:00:00Z"
+  later 40h
+  later 6h
+  later 12h
+  expect said "Reminder 2 to Ana"
+  expect result == "2 reminders sent to Ana"
+}
+```
+
+```text
+ok    two days before, then twice  (13 events)
+1 test(s), 0 failed
+```
+
+A day, `"2027-01-14"`, is its first minute where the program or the client is
+([the zone](std/time.md)); a moment says its offset, `"2027-01-14T09:00:00Z"`. One that
+has gone by is no wait at all: a guest who books the day before is reminded at once. What
+was worked out is on the journal, so a run that is played again waits for the same moment,
+even if the value it was worked out from has changed since. When the number itself is worked out, it
+goes in parentheses: `wait (n + 1) * 6h`.
+
 ## Waiting for a signal
 
 A fixed wait follows up whether or not the customer answered. Better: wait
 for the answer, and follow up only if it does not come.
 
-*Listing 11-10: waiting for the customer's reply (main.leash)*
+*Listing 11-11: waiting for the customer's reply (main.leash)*
 
 ```leash
 use roles { owner }
@@ -239,20 +284,21 @@ signal **once**, however often it is played:
   on its own journal. That line is the commit. A run killed before it takes
   the signal when played again; one killed after reads the signal from its
   journal and never asks the inbox again.
-- A signal that arrived after the run began, but before it reached its wait,
-  is kept for it. One that came before the run began is not its own.
+- A signal that arrived after the run was asked for, but before it reached its wait,
+  is kept for it. One that came before that is not its own.
+- What the run emits itself, it hears too, if a wait of its own comes after.
 - At the timeout, `signal.timeout` is written and the result is `none`. A
   signal that arrives after it is not taken.
 
-`leash serve` plays a waiting run as soon as a signal fits it, and also looks
-at waiting runs every thirty seconds, which covers signals that came while
+`leash serve` plays a waiting run as soon as a signal fits it, and looks at all of its
+runs when it starts, which covers signals that came while
 the server was down.
 
 ### What the compiler refuses
 
 A wait with no end:
 
-*Listing 11-11: no timeout (main.leash)*
+*Listing 11-12: no timeout (main.leash)*
 
 ```leash,fails
 use roles { owner }
@@ -270,7 +316,7 @@ main.leash:5:3: a wait for a signal has an end, so that the run is never left wa
 
 A condition that is not true or false:
 
-*Listing 11-12: a `where` that is a text (main.leash)*
+*Listing 11-13: a `where` that is a text (main.leash)*
 
 ```leash,fails
 use roles { owner }
@@ -289,7 +335,7 @@ main.leash:5:36: `where reply.thread` is a Text: it must be true or false
 And a result read as if it were always there, when the time may have run
 out:
 
-*Listing 11-13: forgetting the timeout's `none` (main.leash)*
+*Listing 11-14: forgetting the timeout's `none` (main.leash)*
 
 ```leash,fails
 use roles { owner }
@@ -321,7 +367,7 @@ by one. Begin a run with a model for each, and a busy afternoon becomes a
 large bill, mostly spent on five-star reviews that need no answer. Three
 words on `on signal` shape the flow:
 
-*Listing 11-14: a listener that gathers, caps and skips (main.leash)*
+*Listing 11-15: a listener that gathers, caps and skips (main.leash)*
 
 ```leash
 use roles { owner }
@@ -408,7 +454,7 @@ ever in two batches. A signal waits at most a day to be gathered.
 `at most` needs `gather`, since what is over the cap must ride on a later
 run:
 
-*Listing 11-15: a cap with nowhere to put the rest (main.leash)*
+*Listing 11-16: a cap with nowhere to put the rest (main.leash)*
 
 ```leash,fails
 use roles { owner }
@@ -426,7 +472,7 @@ main.leash:5:3: `on signal review_received ... at most N per hour`: what comes o
 
 And a workflow that gathers takes the list:
 
-*Listing 11-16: gathering into a single value (main.leash)*
+*Listing 11-17: gathering into a single value (main.leash)*
 
 ```leash,fails
 use roles { owner }
@@ -451,7 +497,7 @@ Gathering is right for routine work, and wrong for a site that is down: that
 signal should not wait two minutes for others, nor for the hour's cap.
 `urgent e when …` says which signals begin their run at once, alone:
 
-*Listing 11-17: a listener with an urgent path (main.leash)*
+*Listing 11-18: a listener with an urgent path (main.leash)*
 
 ```leash
 use roles { owner }
@@ -504,7 +550,7 @@ each signal of its batch, in the same order, with the signal's `id`, the
 moment it arrived (`at`), who said it (`by`), its `priority` and whether it
 came `urgent`. The priority is the declaration's:
 
-*Listing 11-18: each signal by its id (main.leash)*
+*Listing 11-19: each signal by its id (main.leash)*
 
 ```leash
 use roles { owner }
@@ -539,6 +585,7 @@ signal alert (evt-9): already received at 2026-12-15 10:00:00Z: the same event, 
 ## Summary
 
 - `wait 3d` parks a run until a moment; up to an hour, the process sleeps.
+  `wait n * 6h` and `wait until day` wait what the run works out.
 - `wait for signal … where … timeout … -> name` parks it until its own signal
   comes, or the time runs out, and takes the signal exactly once.
 - `gather`, `at most` and `skip` let a listener turn many signals into few

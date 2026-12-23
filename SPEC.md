@@ -96,10 +96,14 @@ Five steps need no agent:
 | Step | What it does |
 |---|---|
 | `let name = value` | gives a name to a value |
-| `call tool(name: value) -> out: Type` | the engine calls a tool itself, with no model in between; what the tool answers is held to the type |
+| `call tool(name: value) -> out: Type` | the engine calls a tool itself, with no model in between; what the tool answers is held to the type. With `{ on fail { … } }` after it, it is made again when the tool fails (§7) |
 | `say "text {x}"` | a line for whoever follows the run; on record, said once |
-| `wait 30s` | nothing happens for that long; a run killed while it waits waits only what is left. Past an hour (up to 90 days) the run is parked until its moment (§6) |
+| `wait 30s` | nothing happens for that long; a run killed while it waits waits only what is left. Past an hour (up to 90 days) the run is parked until its moment (§6). `wait n * 1m` and `wait until day` wait what the run works out |
 | `fail "reason"` | the workflow stops there, failed, for that reason |
+
+`return value` ends the workflow with its result: as its last step, or
+sooner, from inside an `if` or a `match` (§6). `undo { … }` says how what was
+just done is put right, should the workflow fail or be stopped later (§6).
 
 `notify` is not a step: it is an action of a hook or an `on fail` (§7). A
 step that tells someone is a `say`, or an `ask` that waits for them.
@@ -1935,6 +1939,38 @@ writes `retries idempotent only` makes each of these an error, and a tool
 that nothing describes one too: under it, every tool a task that can be
 tried again is offered either only reads or is `once` (§8).
 
+### What the program gives a tool itself: `refund(customer: order.customer)`
+
+An agent offered `refund` writes every input of it: how much, and to whom. Who
+the money goes to is often known already, and nothing the agent should choose or
+could get wrong. The program gives it where the tool is offered:
+
+```
+task settle -> done: Text {
+  goal:  "Settle the complaint: {order.complaint}"
+  tools: [look_up, refund(customer: order.customer, currency: "EUR")]
+  ensure done.words <= 60
+}
+```
+
+- **The agent is not told of it.** `customer` and `currency` are not among the inputs
+  the model is shown, and are nowhere in what it reads, unless the goal says them.
+  If it sends one all the same, the program's value takes its place.
+- **The rest sees the whole call.** The tool's contract, a `require`, the policy's
+  rules and limits, the person asked, the journal and a test (`expect called
+  refund(customer: "cus_7")`) read the call as it is made, with what the program
+  gave.
+- **Held by the compiler.** Each is an input the tool has, given a value of its type,
+  once; a test's `calls refund(...)` that names one is refused, since the agent
+  cannot give it. Text from outside is not given to a tool that acts (below), as in
+  a `call`.
+- **It goes for any tool**: an `api` tool, an MCP server's with a contract, a workflow
+  offered as a tool (`tools: [give_back(order: order.id)]`). What `new_task` and
+  `new_workflow` take is the agent's. A tool given an input is not among those the
+  agent may hand on to a task it makes, which would write all of it.
+- Values are read at the start of each attempt, and are part of what `reuse:`
+  compares.
+
 ### Text from outside, and what acts
 
 An agent reads text it did not choose: a customer's mail, a page, a file,
@@ -1990,7 +2026,7 @@ program, name by name, `let`, `fn`, task result, loop, `run`, and refuses
 two things:
 
 - a `call` of a tool that acts, one of whose inputs is a value the text
-  reached;
+  reached, or a tool that acts given one where a task offers it;
 
   ```
   line 31: `call reply` acts, and its input `text` is untrusted text: the result
@@ -3850,12 +3886,15 @@ plan: Plan = task produce {
   workflow are untrusted, and the rules on untrusted text hold inside it
   as for an input marked so. What the workflow returns is untrusted where
   its result can hold untrusted text.
+- *Shared notes.* A workflow that uses `notes` shared by several (§8) reads them, begun
+  by an agent, by `run` or on its own.
 - *Done once.* A call that ended with an answer, with the same arguments, in
   this attempt of the task or an earlier one, is not begun again: its result
   is read back from the journal (a crash after the workflow finished does
   not start it twice). One that had begun and not ended goes on where it
   stands when the run is played again, as any step does. One that failed is
-  begun afresh if the agent asks again.
+  begun afresh if the agent asks again; a run played again reads the failure back,
+  and does nothing twice.
 - *A person asked inside it.* An `ask` of the workflow, or an approval one
   of its calls needs, parks the task that started it, and the run waits
   (`workflow.waiting`). Once answered, the task goes on as the same attempt:
@@ -5116,8 +5155,10 @@ contacts = for lead in leads parallel 5 {
 }
 ```
 
-With `parallel N`, up to N items really run at the same time. Results are
-gathered in the order of the list, whatever order they finish in. An item
+With `parallel N`, up to N items really run at the same time. N may be a value
+of the run, an `Int` read as the loop begins: `for lead in leads parallel
+asked.at_once { … }` (under 1 or over 1 000, the workflow fails and says so).
+Results are gathered in the order of the list, whatever order they finish in. An item
 waiting for a person does not hold the others back; a failure stops the loop:
 no new item is begun, unless the loop is `isolated` (below). A host that panics
 in an item stops the loop in every case, `isolated` or not: the other items
@@ -5250,7 +5291,9 @@ parallel {
   something (`task`, `call`, `run`, `ask`, `hold`, `wait`, a loop, an `if`).
   None reads what another is producing; everything they produced is there once
   the block ends. A step waiting for a person does not hold the others back.
-  A `let`, an `ensure` or a `yield` there is refused: it would follow nothing.
+  One that fails stops the others, as a way of a `race` that is lost is stopped
+  (below): the workflow has failed, and what its other branches would still do
+  is not paid for. A `let`, an `ensure` or a `yield` there is refused: it would follow nothing.
 - **`parallel { … } and { … }`**: the same, where each branch is a block whose
   steps follow one another. The block ends when the last branch has. What a
   branch names is read after the block by that name, by no other branch before,
@@ -5292,7 +5335,9 @@ parallel {
   told nothing of the loop: asked to make `verdict.evaluation == "PASS"`
   hold, a judge would say PASS. The others are told that what they hand in
   is then measured, and on the next round they are given the measure whole
-  (the verdict with its reasons, not only the word the condition read).
+  (the verdict with its reasons, not only the word the condition read). A task
+  that reads what a person said in the round, or what a signal brought, is told
+  nothing of the loop either: it is not for it to make the person say yes.
 
   ```
   code = repeat up to 4 until verdict.evaluation == "PASS" {
@@ -5408,6 +5453,75 @@ replies = for t in tickets {
   `continue` in the same block is refused: it could never be played.
   `break` and `continue` are words of the language and name no value.
 
+### Ending sooner: `return` in a branch
+
+`return` is the last step of a workflow, and may be the last of a branch too:
+
+```
+workflow answer(q: Text) -> Text {
+  let known = faq.find(f => f.asks == q)
+  if known != none { return known.says }       // done here
+  task write -> reply: Text { goal: "Answer {q}"  ensure reply.words <= 80 }
+  return reply
+}
+```
+
+- What follows is not played and not owed; the branch taken is on record, so a
+  run played again ends at the same place.
+- After an `if` that ends every one of its branches, a step would never be
+  played, and is refused; so is one after a `return` in the same block.
+- **Where it is refused.** Inside a loop (`yield` the value, `break`, and return
+  what the loop gave), in what is played beside something else (a branch of
+  `parallel`, a way of a `race`, between a `start` and its `await`), and in an
+  `undo`. In a workflow written inside another it ends that one.
+
+### Putting right what was done: `undo`
+
+```
+call book_hotel(city: city) -> hotel: Booking
+undo { call cancel_hotel(id: hotel.id) -> gone: Text }
+
+call book_flight(city: city) -> flight: Booking
+undo { call cancel_flight(id: flight.id) -> gone: Text }
+
+call charge(city: city, amount: price) -> paid: Text
+```
+
+An `undo` plays nothing where it stands: it is written down, with the values its
+steps read as they are there. If the workflow then fails, or the run is stopped,
+those it wrote down are played, **the last one first**: here a refused `charge`
+lets go of the flight, then of the hotel. A workflow that comes to its end plays
+none. (Elsewhere this is called a saga, or compensation.)
+
+- **Each once.** `undo.ready`, `undo.begun`, `undo.done` and `undo.failed` are on
+  the journal. A run killed half-way through goes on with those that are left,
+  and plays none of the workflow's own steps again: what failed might pass this
+  time, over things already put right.
+- **One that fails** does not keep the others from being played. What could not be
+  put right is said in the reason the workflow failed for, and to those who
+  decide in it.
+- **What it may hold.** Any step that does not wait for somebody: an `ask`, a
+  `wait for signal`, a `follow` or a `watch` in it is refused, since a run told to
+  stop at once ends with its `undo`s. Nor may it `return`, or hold an `undo`. A
+  task may stand in it, a `call` with its own `on fail`, a `run`.
+- **When it is played.** Before the workflow's `on cancel`, `on error` and `on
+  finalize`. A workflow begun with `run` that ended well has nothing left to undo:
+  if what comes after it must undo it too, the caller writes the `undo`.
+- **In a loop** each item writes its own. In an `isolated` loop an item that fails
+  plays its own before it is set aside, and the others keep what they did.
+- **Where it is refused.** In a way of a `race` and in a loop with `first`, which
+  give up on what they began: put the steps and the `undo` in a workflow, and `run`
+  it there. One that is given up on is undone.
+- **A call that may have been made.** A service that fails without an answer may
+  have done the thing. Write the `undo` *ahead* of such a call, with a key the
+  program chose, and let the service say that there was nothing to undo:
+
+  ```
+  let key = uuid()
+  undo { call cancel_hotel(key: key) -> gone: Text }
+  call book_hotel(key: key, city: city) -> hotel: Booking
+  ```
+
 ### Whichever comes first: `race` and `first N`
 
 ```
@@ -5445,8 +5559,10 @@ yes = for reader in [a, b, c] parallel 3 first 2 {
   - a question is withdrawn: an answer given after is refused, and says why;
   - a lock is let go of once the steps under it have wound up;
   - a workflow under way plays its `on cancel` and `on finalize`.
-  Nothing a way did outside is undone. An act that must be done once belongs
-  after the race.
+  Nothing a way did outside is undone, but by the `undo`s of a workflow it was
+  running. An act that must be done once belongs after the race.
+  - A signal that a way which lost had taken is given back: the next wait for it
+    finds it, in the next round of a loop or later in the run.
 - **It is decided once.** `race.won` (which way, and which others were left)
   is written before the others are stopped, `loop.enough` the same for a loop. A
   run that dies then winds up the others when it is picked up, and never begins
@@ -5647,12 +5763,55 @@ spawn archive(note) -> child       // a run of its own; this one does not wait
   again from its journal begins no second child. Who begins it is up to what
   embeds the engine: `leash run` starts a process on a journal beside its own,
   `leash serve` a run on the same server, a Rust program gives
-  `Engine::on_spawn`. With nothing to begin it the step fails and says so. A
-  workflow cannot spawn itself, directly or not.
+  `Engine::on_spawn`. With nothing to begin it the step fails and says so. What
+  the program is given as a run starts (`use context`, §3), the child has as this
+  run had it. A workflow cannot spawn itself, directly or not: a run that goes on in a fresh
+  one says `begin again` (below).
 
 From the command line, `leash run … --journal run.jsonl --background yes`
 begins a run and returns at once; `leash status run.jsonl` follows it. Over
 HTTP a run is always begun that way: `POST /runs` answers with its id.
+
+### A run that lives for years: `begin again`
+
+A run is played from its journal, so one that never ends (the account of a
+customer, a device, a subscription) would have more to read each time it is
+woken. It ends instead, and another of the same workflow goes on in its place:
+
+```
+workflow account(user: Text, points: Int = 0) -> Int {
+  day = repeat until left || round == 500 {
+    let before = previous(now) ?? points
+    wait for signal command where c.user == user timeout 90d -> c
+    let now = before + (c?.points ?? 0)
+    let left = (c?.kind ?? "") == "close"
+    yield (now, left)
+  }
+  let (now, left) = day
+  if left { return now }
+  begin again(points: now)
+}
+```
+
+- **What it is given.** Its inputs, by name; one that is not named keeps the value
+  this run has. That is all that goes on: the next run has an empty journal.
+- **Signals are lost by neither.** Those that arrived and that this run did not take,
+  while it ended included, are the next one's, and none is taken twice. The run
+  that began the first, and its day, go with it.
+- **One run after the other.** The next one's id is made from the first's
+  (`acct-7-r2`, `-r3`, …), so a run killed while it hands over begins the same one,
+  once. The run that ended is `done`, and says which goes on: `leash status`,
+  `leash runs`, `GET /runs/{id}` (`goes_on`) and the page give it, and `leash
+  cancel` or `leash tell` on an ended one names it. A run waited for with `run` or
+  `await` cannot go on in another, so a workflow that begins again is begun with
+  `spawn`, by a signal, a schedule, the command line or the server.
+- **Where it stands.** As the last step, or the last of a branch, like `return`,
+  and it is refused where `return` is.
+- **Never round and round.** Runs that each begin the next within a second, waiting
+  for nothing, are counted: after as many as `limit rounds` allows (§8; 1 000 by
+  default) the last one fails and says so.
+- **In a test**, the run ends there: `expect begun account(points: 40)` says what the
+  next was given (§9).
 
 ### Waiting for days: `wait 3d`
 
@@ -5662,12 +5821,21 @@ wait 3d                                // a reply has three days
 task follow_up -> reminder: Text { goal: "Follow up on: {note}" … }
 ```
 
+**A time the run works out.** `wait n * 30s` waits as many times that long as `n`
+says (an `Int` or a `Number`; in parentheses when it is worked out: `wait (n + 1)
+* 1h`), and `wait until day` waits up to a day or a moment, a text as everywhere: a day
+(`2027-01-04`) is its start where the program or the client is (`zone`, below), and
+a moment says its offset (`2027-01-04T09:00:00Z`). A moment gone by, or a time of
+nothing or less, is no wait. More than 90 days fails the workflow, which says
+what it came to. What was worked out is on the journal: a run played again waits
+for the same moment.
+
 A `wait` of an hour or less is slept through by the process that plays the
 run. A longer one (up to 90 days) is **parked**: the moment it ends is written
 to the journal (`wait.started`, with `until`), the run says `waiting`, nothing
 is held in memory and no process sleeps. When the moment has passed, whoever
 plays the run again goes on from there: `leash serve` looks at its waiting
-runs every thirty seconds, `leash run <program> --journal run.jsonl` does it
+runs, each when its moment comes, `leash run <program> --journal run.jsonl` does it
 by hand, and a restart changes nothing. Played before its moment, the run
 parks again, asking no one and calling no model. What came before the `wait`
 is read back from the journal, not done again; `on finalize` and `on error`
@@ -5916,8 +6084,11 @@ can do both.
   wait of the same run does not take it again. The same signal is taken
   separately by each run whose wait it fits.
 - **A signal just before the wait** is kept: a run takes the signals that
-  arrived from the moment it began, up to the end of its wait. One that came
-  before the run began is not its own.
+  arrived from the moment it was asked for (`POST /runs`, `spawn`, `leash run`),
+  up to the end of its wait. One that came before is not its own, unless the run
+  goes on after another (`begin again`).
+- **A run hears what it says itself.** A signal the run emits is there for a wait of
+  its own that comes after, as for any other run.
 - **Time.** `timeout` is written to the journal as a moment
   (`signal.waiting`, with `until`); played before it with nothing to take,
   the run parks again, calling no model and no tool. At the moment it writes
@@ -6059,10 +6230,35 @@ on fail {
 
 `on fail` is written in a workflow, in a task, or in an agent (§2). A task
 plays the nearest: its own, else its agent's, else the workflow's around it.
-It is played by tasks only: a `call` step that fails (once the engine's own
-retries of a passing failure are spent, §3) fails its workflow, whose
-`on error` plays, and whoever began the run is told. A tool to be tried
-again under a policy is given to a task (`tools:`).
+The nearest is a task's to play: a `call` step that says nothing and whose tool
+fails (once the engine's own retries of a passing failure are spent, §3) fails its
+workflow, whose `on error` plays, and whoever began the run is told.
+
+**A `call` with its own.** What a `call` does when its tool fails is written after it:
+
+```
+call charge(card: card, cents: 1200) -> paid: Receipt? {
+  on fail transient { retry 5 backoff 2s }
+  on fail quota     { wait 1h  retry 3 }
+  on fail           { retry 2  notify owner "{failed_tool}: {failure_reason}"  skip }
+}
+if paid == none { … }
+```
+
+- The parts are those of a task's, by kind (below) or plain: `retry`, `backoff` and
+  `wait`, then `notify`, then `abort` (what it is without a word) or `skip`. In the
+  plain one too the retries may be held back: no agent reads the failure and does
+  better at once. `escalate to` and `ask` belong to a task: after a `skip`, an `if`
+  asks.
+- **`skip`** goes on without it: the step gives `none`, so its type ends in `?`.
+- Each try is on the journal under its number (`call.failed`, with the kind and the
+  attempt), and a run killed between two goes on with the next. All of them carry
+  one idempotency key, and a limit of the policy counts one call.
+- What is made again is a tool that failed. A call the policy blocks, one a person
+  refused, an answer that is not of the type: these would end the same way, and
+  end the workflow.
+- A part that could never be played is warned of by `leash check`: an `on fail` on a
+  workflow in which no task and no `call` reads it.
 
 **`escalate to agent`.** Once the task's agent is out of attempts, the task
 goes to the named agent, and is given everything that was refused so far.
@@ -6285,8 +6481,8 @@ ask owner -> ok: Approval {
 ```
 
 Once the `timeout` has passed, what is written happens once, and the question
-stays open (or the run stops, with `abort`). The server looks at waiting runs
-every thirty seconds.
+stays open (or the run stops, with `abort`). The server does it when the moment
+comes.
 
 An `Approval` is a gate, not a choice: a person's *reject* fails the `ask`
 (`rejected by owner`), and what follows is the `on fail`'s to say. Past the
@@ -6373,9 +6569,20 @@ for` that agent (below).
   are read back (§11, *Resuming*), waiting on a person is not a new
   attempt, spends none of the task's retries (`task.attempt_resumed` in the
   journal), and a later attempt that asks for a `once` call the person let
-  through finds it done (`once.found`). On a no the task fails there and then: nothing is sent, no
+  through finds it done (`once.found`). The calls one turn asks for are put to people
+  together, not one after the answer to another. On a no the task fails there and then: nothing is sent, no
   model is called to hear it, nothing is tried again, and the failure policy
-  tells who it must. Asked again with other arguments, it is another call and
+  tells who it must.
+  With `refused skip` (`approve tool_call mail.send by owner, timeout 24h, refused
+  skip`) the agent hears the no instead: the call is not made, its answer says that a
+  person refused it, and why if they said, and the agent goes on in the same attempt.
+  Words after it are what it is told besides: `refused skip "Offer a voucher"`. A
+  question left past its `timeout` is a no like another. `refused fail` says what
+  holds without a word. A call the engine makes itself (`call`) fails on a no
+  either way.
+  A no may carry its reason: `leash answer RUN ask-id reject --reason "too early"`,
+  `"reason"` on the server's answers route, a line on the page. It is on the journal,
+  in the failure, and in what the agent hears. Asked again with other arguments, it is another call and
   another question. Asked again with the same arguments after it was
   answered, the person is told it is a call already made. With `timeout`, a question nobody answered in that time
   is a no, said in the engine's name: a run does not wait on a person for
@@ -6506,7 +6713,9 @@ policy {
   workflow's `decide` roles (or, with none, the roles that may change the
   rule); `ask <role>` is `approve`: no call goes out before a person of that
   role says yes to that very call, no model is called while the run waits, and
-  a no fails the task there and then, not tried again; `never` refuses the
+  a no fails the task there and then, not tried again, unless the arm says `refused
+  skip` (`ask owner otherwise, refused skip "Offer a voucher"`), as an `approve`
+  does (above); `never` refuses the
   call as a shut gate does. An arm that cannot be read on a call (a name the
   call does not give) decides it as the strictest arm of the rule.
 - *Bounds in the code.* `owner may change it up to auto when cents <= 20000`
@@ -7748,7 +7957,7 @@ number): the same store is the same item, whichever run finds it.
 | Step | What it does |
 |---|---|
 | `add fixes item` | carries the item, ready at once |
-| `defer fixes item until 2027-01-04` | carries it, ready on that date (or a moment, `"2027-01-04T09:00:00Z"`, or any text that is one) |
+| `defer fixes item until 2027-01-04` | carries it, ready on that date (or a moment, `"2027-01-04T09:00:00Z"`, or any text that is one); a day, or a moment that says no offset, is one where the program or the client is (`zone`, §6) |
 | `defer fixes item for 1d` | carries it, ready this long after the step |
 | `defer fixes item until connected(item.store)` | carries it, ready when the rule holds; asked of the item each time a run looks for what is ready |
 | `for f in fixes.ready { … }` | takes what is ready, oldest first (`limit N`: at most N), and loops over it |
@@ -7764,7 +7973,8 @@ Any of the first four takes a reason after it, a text: `defer fixes f for 1d
 - *What an item is, in a loop.* `f` has the fields of its type, and what the
   queue knows of it: `f.attempts` (how many times a run has taken it,
   counting this one) and `f.reason` (the last reason given by whoever carried,
-  deferred, closed or let go of it, `""` if none). Each item keeps its last 40
+  deferred, closed or let go of it, `""` if none). A field of the type that has one of
+  these names is the type's: an item whose type has a `reason` reads its own. Each item keeps its last 40
   lines of history (`added`, `deferred`, `taken`, `released`, `done`,
   `blocked`, `reopened`, `failed`, `set aside`: when, which run, why), which `leash carried` shows.
   `f` can be given back to `defer`, `add` and `close` as it is.
@@ -8003,7 +8213,8 @@ of the journal.
 **In a test.** `given last_run = "2026-12-13"` (or `given care.last_run =
 …` for a shared note) sets a note as an earlier run left it; `given queue
 fixes has [Fix { ... }, { store: "b", problem: "x", priority: "urgent",
-state: "taken" }]` puts items in a queue as earlier runs left them (a field
+state: "taken" }]` puts items in a queue as earlier runs left them (written as the type, `Fix { …,
+state: "done" }`, or as bare braces; a field
 the item's type does not have is what the queue knows of it: `state`,
 `priority`, `due`, `assignee`, `stage`, `next`, `evidence`, `reopened`,
 `attempts`, `failed`, `reason`, `until`, and `handoff: { from: "fixes", by: "desk",
@@ -8701,6 +8912,7 @@ test "a note that is too long goes up to the owner" {
 
   answer write with provide "Hello Louis Garnier"   // what the person answers
   answer ok with approve
+  answer settle with reject "too early"             // a no, and why
   answer ok when lead.name == "Bo" with reject      // of the times it is asked, those this holds for
   answer ok with approve as finance who dana        // a named person of a role (§8, *Separation of duties*)
   answer queued mail.send with approve              // a queued call's question (§8, *A question that does not hold the run*)
@@ -8711,7 +8923,9 @@ test "a note that is too long goes up to the owner" {
 
   expect done                                       // done | failed | waiting | cancelled | refused
   expect result.len == 1
-  expect called archive_run
+  expect called refund(cents: 500) then notify_owner   // the tools and handlers called, in this order
+  expect called refund 2 times                      // how many; `expect !called refund`: none
+  expect said "sent to Ana"                         // a `say` whose text holds this
   expect event tool.denied in research
   expect snapshot "leads" of result                 // the value a file of snapshots/ keeps (below)
 }
@@ -8724,7 +8938,8 @@ run's `zone`, §6; the moment a
 `clock` line sets, else when the test began it); `expect begun name` says a workflow was begun by a `spawn` or a
 signal (it is put on record, not played: it is a run of its own, with tests of
 its own; the run a `queued` call is handed to is the exception, played beside
-the test's run and answered with `answer queued`); `expect emitted name` says the run said that signal, whoever listens
+the test's run and answered with `answer queued`), and `expect begun account(points:
+40)` with what, which a `begin again` is read by too (§6); `expect emitted name` says the run said that signal, whoever listens
 (a member of a workspace tests what it tells the others this way, §8).
 `given refund_order("A-17") = "refunded"` says that a tool done `once by` an
 input was done for that value before the run, with that answer (§3, *Done
@@ -8748,10 +8963,21 @@ before and after the answer.
 Each item of a `for` and each round of a `repeat` begins the sequence again,
 so a result refused once is refused once an item.
 
+`expect called` reads the calls that went out, to a tool or to a handler of the
+application (`call archive_run` in a hook): with the inputs named, those that have
+these values; `then` says one came after the other, and `1 time`, `3 times` how many
+there were in all. One made again because it failed is one call, as it is for a
+limit. A call the policy refused, or a person, did not go out. `expect
+failed "too many"` holds when the run failed for a reason that has these words. An
+`expect` that does not hold says what the values were (`result.len is 6`), and not
+only that it is false.
+
 `fails "529 overloaded"` in the place of `returns` says that the model, or the
 tool, did not answer, and with which words: the kind of the failure is read
 from them (§7), and the `on fail` of that kind is played. `task write fails
-"529 overloaded" then returns "…"` is a model that was down once. A tool's
+"529 overloaded" then returns "…"` is a model that was down once. An HTTP status at
+the head of the words is read as one: `tool charge fails "503 busy"` is a service that
+answered 503. A tool's
 answers go on in turn too: `tool job returns "running" then returns "done"`
 answers the first call with one and every later one with the other, `tool
 charge fails "503" then returns "ok"` fails once. They are counted for each
@@ -8782,7 +9008,13 @@ whose `when` held for no question fails the test.
 `task draft takes 20m returns …` says that the answer comes after so long: the
 run waits until a `later` brings it on. It is how a test says which way of a
 `race` ends first, or that a deadline passes while a model works. Each attempt
-has its own (`takes 1m returns … then takes 5m returns …`).
+has its own (`takes 1m returns … then takes 5m returns …`). `tool fetch takes 5s
+returns …` says it of a tool that the program calls itself (`call`); the time an
+agent's calls take is its task's.
+
+`signal` lines are sent one at a time, in the order written, each once the run waits
+again, so a `race` or a loop hears them in that order; and a run hears the signals it
+emits itself. `uuid()` gives the same ids each time a test is played.
 
 ```
 task write when round == 1 returns "far too many words in this draft"
@@ -8832,7 +9064,10 @@ skill, or read that file of it.
   answers was never asked for: an `answer` no question took, a `task` line
   that never answered (the task never ran, or other lines answered every
   time), a `tool` line other lines always answered first, a `when` that never
-  held;
+  held. An answer the run did not take is said with why;
+- it fails if a tool was called that the test does not answer: the agent, or the
+  step, is told so as a failure of the tool, and a program that goes on after one
+  would pass otherwise. `tool x fails "…"` says that a failure is meant;
 - a refused launch (role, inputs, context) is `refused`, not `failed`;
 - `cancel as` is played like `later`, when the run waits on a person and the
   test has no answer left to give; a run that ended first fails the test,
@@ -9600,7 +9835,17 @@ read.
   it is named where no step begins);
 - an autonomy looser than the parent's, an access wider than the parent's;
 - a workflow that starts itself; a workflow that does not produce its output;
-- a step written after `return` (it would never be played);
+- a step written after `return` or `begin again`, or after an `if` whose every branch
+  ends with one (it would never be played); a `return` or a `begin again` in a loop,
+  in what is played beside something else, or in an `undo` (§6);
+- an `undo` that waits for somebody, stands in another, or stands in a way of a
+  `race` or a loop with `first`; `run` of a workflow that ends with `begin again`:
+  it is begun with `spawn`;
+- a `call` whose `on fail` hands over to an agent or asks, or says `skip` where its
+  type does not end in `?`;
+- an input of a tool the program gives where a task offers it, that the tool does not
+  have, given twice or of the wrong type; a tool offered twice by one task; a call
+  scripted in a test that names such an input (§3);
 - two steps of the same name in a workflow; a type that contains itself;
 - a method that does not exist (`.size(…)`), an event that does not exist
   (`on event task.finished`), a `gate` that matches no declared tool;
@@ -9611,7 +9856,7 @@ read.
 - a `start` with no `await` in the same block, a result read before its
   `await`, an `await` out of turn;
 - a workflow that would begin itself again, through a `spawn` or a ring of
-  signals;
+  signals (one that goes on for ever says `begin again`);
 - a `schedule` or an `on signal` in a nested workflow, for a role that may not
   run it, or on a workflow with an input nobody would be there to give;
 - a cron that never comes, a time zone that does not exist;
@@ -10705,7 +10950,8 @@ POST /runs                      {workflow, inputs, context, as, key?}   -> {id, 
 GET  /runs/{id}?as=role         the state, every step, the open questions, the cost
 GET  /runs/{id}/events?as=role  the live feed (server-sent events); `Last-Event-ID: N` (or `?after=N`)
                                 goes on after the Nth event
-POST /runs/{id}/answers         {ask, answer, value, as, always, when, n}   (`always`: §8, Rules the owner can adjust);
+POST /runs/{id}/answers         {ask, answer, value, reason, as, always, when, n}   (`reason`: why a no;
+                                `always`: §8, Rules the owner can adjust);
                                 the same answer sent again is 200 `again: true`, another one 409; `n`: the
                                 asking it answers, as `pending` lists it (one not waiting is 409)
 GET  /rules                     the policy's rules: the code, what is set now, the history
@@ -10933,7 +11179,10 @@ leash serve app/ --host 0.0.0.0 --runs /runs \
   journal for the one walking it. A process renews its marks every minute;
   a mark left by a process of another machine is taken over once it is 15
   minutes old, one of this machine's at once, so the machines need names of
-  their own (as containers have). Ids of runs never meet (each process adds
+  their own (as containers have). The runs of a process that has died are gone on
+  with by those that are left, from where their journals end: each is taken up by
+  one of them, at its next look at the whole folder (at its start, and every 10
+  minutes) once the mark is given up. Ids of runs never meet (each process adds
   its own part), the secret that endpoint ids and idempotency keys are made
   from is kept in the folder (`.server-secret`), and a schedule's moment is
   begun once whichever replica's clock fires first. `--max-runs`, the
@@ -10942,16 +11191,20 @@ leash serve app/ --host 0.0.0.0 --runs /runs \
   durable consumers give each signal to one of them, and what it writes is
   in the journals every one of them reads. Two processes of one member on
   separate folders would split its runs between them.
+- **Moments.** A `wait`, the `timeout` of a question or of a signal, an
+  escalation: a server keeps the moment each of its waiting runs goes on at, and
+  plays the run when it comes, to the second.
 - **The sweeper.** Every 30 seconds a server looks again at the runs that
-  may need it: a question whose `timeout` or escalation has come, a `wait`
-  whose moment has come, a signal that arrived while the run was not being
-  played, a run held back by a changed tool. It looks only at the runs it
+  may need it for another reason: a signal that arrived while the run was not
+  being played, a run held back by a changed tool, one left under way by a
+  process that is gone. It looks only at the runs it
   has begun or walked and not yet seen end, and those its last full look
   found not ended: a run done, failed or cancelled is dropped from the
   list, so a tick costs the runs still going, not every journal the folder
-  keeps. Every journal is read at the start and every 10 minutes, for the
-  runs this process did not see begin (another replica's, or one whose
-  replica stopped: its marks are taken over after 15 minutes anyway).
+  keeps. One that waits for a person or for a moment costs a look at the date of
+  its file, and no more. Every journal is read at the start and every 10 minutes,
+  for the runs this process did not see begin (another replica's, or one whose
+  replica stopped). `LEASH_SWEEP_SECS` and `LEASH_RESCAN_SECS` change the two.
 
 ### What another service says: `webhook`
 
@@ -11300,7 +11553,7 @@ that holds it.
 | Command | What it does |
 |---|---|
 | `leash new <dir> [--agent anthropic\|local]` | a program to start from; with `--agent`, one that asks a model, with a test that needs none |
-| `leash check` | what the compiler refuses, every error at its line and column, with the closest name; then, as warnings, each task that can be tried again and is offered a tool that acts and is not `once` (§3, *Done once*), and each `isolated as` whose name nothing reads |
+| `leash check` | what the compiler refuses, every error at its line and column, with the closest name; then, as warnings, each task that can be tried again and is offered a tool that acts and is not `once` (§3, *Done once*), each `isolated as` whose name nothing reads, and each `on fail` of a workflow that nothing in it plays (§7) |
 | `leash trial <program> [name] [--runs DIR] [--since DATE] [--format json]` | what each agent of a `trial` gave on the runs that drew it, and whether more than chance tells them apart |
 | `leash reuse <program> [task] [clear [TASK]] [--runs DIR]` | the results tasks keep to be used again (`reuse: 30d`): what, from which run, until when; `clear` forgets them, and the next run asks the agent |
 | `leash once <program> [tool] [clear TOOL [VALUE]] [--runs DIR]` | what tools done `once by` an input have done, by which run, with what answer; `clear` forgets it, and the next run that asks does it again (§3) |
@@ -11972,6 +12225,13 @@ prints the command if it is not; `leash deploy` never stores credentials.
   tenants) over its folder of runs that cannot yet be handed to a newer one in
   the same process, and two servers on one folder would play the same runs. A member started alone, outside
   its workspace's process, tells nobody else.
+- **Runs that go on for ever** (§6): `begin again` begins the next run on the version
+  the program is served in, and hands it inputs and signals, nothing else: what is
+  carried in a queue, a note or a lock is the board's, and stays there. A run that
+  another waits for (`run`, `await`) cannot go on in a fresh one.
+- **An agent cut short** keeps the turns it ended and the calls it made; the half of a
+  sentence a model was writing when it was stopped is in the live feed, and is no
+  result.
 - **Packages** (§1) come from git or from a folder: there is no registry. A
   range of versions takes the highest tag in it on its own: two declarations
   of one package whose ranges take two commits are refused, not reconciled

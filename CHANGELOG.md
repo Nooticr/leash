@@ -2,6 +2,41 @@
 
 ## Unreleased
 
+**What was done for nothing is put right.** `undo { call cancel_hotel(key: key) -> gone:
+Text }` next to a step says how it is taken back. When the workflow fails, or is stopped,
+the `undo`s it reached are played, the last first, each once, a crash in the middle
+included. One that fails is told to a person, and the others are still played.
+
+**A `call` has a policy of its own.** `call charge(...) -> receipt: Text { on fail
+transient { retry 5 backoff 2s }  on fail { skip } }`: tried again under one key, so that a
+service does it once, or gone on without.
+
+**A run that lives for years.** `begin again(points: now)` ends a run and begins a fresh one of
+the same workflow in its place, with an empty journal. Signals that nobody took go on
+with it, and none is taken twice. It is the way to write an account, a subscription, or a
+reminder at an hour each customer chose.
+
+**What the program knows, the agent does not write.** `tools: [refund(customer:
+order.customer)]` gives that input itself: the agent is not told of it and cannot change it, while
+the policy, the person asked and the journal see the whole call.
+
+**A person's no may be the start of something.** `approve tool_call shop.refund by owner,
+refused skip "Offer a voucher"`: the agent hears the no, with the reason (`leash answer ...
+reject --reason "too soon"`), and goes on in the same attempt.
+
+**Also in the language**
+
+- `return` may end a branch: `if known != none { return known.says }`.
+- `wait n * 30s` and `wait until day` wait what the run works out.
+- `for x in xs parallel n`, with `n` a value of the run.
+- When a branch of a `parallel` fails, the others are stopped where they are, and not paid for.
+- Tests: `expect called refund(cents: 500) then notify_owner`, `expect called refund 2 times`,
+  `expect !called refund`, `expect said "..."`, `expect failed "too many"`, `expect begun
+  account(points: 40)`, `answer ok with reject "why"`, `tool fetch takes 5s returns ...`. One
+  that does not hold says what the values were.
+- `leash runs` says which run goes on in the place of one that ended.
+- A journal given where a command takes the program is said so, and not read as a program.
+
 **What GitHub, Stripe and Slack say begins a run.** A `webhook` is an address other
 services call:
 
@@ -52,8 +87,37 @@ pick. It is off unless asked for.
 - `leash mcp <program>` gives the same tools to an assistant on your own machine,
   which starts the command and speaks to it directly: no server, no port, no key.
 
-**Fixed**
+**Several servers, and long waits.** The runs of a `leash serve` that died are taken up by
+the servers left on the same folder. A `wait`, and the `timeout` of a question or a signal, end
+at their moment, where they could be half a minute late. A run that only waits costs next to nothing.
 
+**What behaves differently**
+
+- A test whose program calls a tool that no `tool` line answers fails, and says which line to add.
+  Before, an agent that went on after the failed call could hide it.
+- A test sends its `signal` lines one at a time, each once the run waits again, and
+  `uuid()` gives the same ids each time a test is played.
+- `fails "503 busy"` in a test is a service that answered 503, by its number.
+- `defer ... until 2027-01-04`, and `due`, are read in the zone of the run, and not in UTC.
+- `.matches("^[0-9]{4}")` is refused by `leash check`: in an ordinary text `{4}` is the value 4, and the
+  pattern looked for `[0-9]4`. Write it as a raw text, `r"^[0-9]{4}"`.
+- For programs that embed the engine: `runtime::Spawn` has a new field, `context`.
+
+**Fixed.** All of these are in 2.8.0.
+
+- **A run could charge twice.** A workflow offered to an agent as a tool, which failed, was begun again
+  each time the run was taken up.
+- **Text from outside lost its mark** through some methods (`.to_json`, `.flatten`, a lambda that rebuilds a
+  record, and others), and could then reach a tool that acts without the compiler saying so. The ways found, 43
+  of them, are closed. `leash check` also lists every `.vouch` now: it left some out.
+- **Signals were lost.** One sent just after a run was asked for, before its first line was written;
+  and one taken by a way of a `race` that then lost.
+- **Runs that never went on.** One begun by `spawn`, or by an approval that is `queued`, in a program with `use
+  context`, was never given its values and stayed at `starting`. One whose agent worked beside an open
+  question or wait was not taken up after a restart.
+- **A test could pass that checked nothing**, when an agent's tool was never answered.
+- Waking a run was slow in a folder with many thousands of signals.
+- Three tests of the project failed in a fresh clone.
 - **A run of thousands of agents was slow of itself.** Before each turn the engine read
   the whole journal of the run to find that agent's part, so twice the agents took four
   times the work: with 4,000 of them, 25 seconds of processor time for the engine alone.

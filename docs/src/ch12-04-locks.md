@@ -252,7 +252,8 @@ account("A-17")
 
 That is on purpose. Nobody knows how far it went, and a lock that let go of
 itself after some minutes would also let go under a run that is only slow. The
-run is played again (`leash serve` does that when it starts), finds that it
+run is played again (`leash serve` does that when it starts, and in time for the
+runs of [another server that died](ch15-02-serving.md#in-production)), finds that it
 still holds the lock, finishes the block, and lets go:
 
 ```bash

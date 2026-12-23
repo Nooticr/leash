@@ -190,7 +190,7 @@ punctuation."
     ;; control
     "if" "else" "match" "then" "otherwise" "when" "for" "in" "parallel"
     "race" "or" "repeat" "up" "to" "until" "return" "yield" "await" "fail" "abort"
-    "retry" "wait" "break" "continue" "hold"
+    "retry" "wait" "break" "continue" "hold" "undo"
     ;; modifiers
     "verified" "only" "once" "idempotent" "retries" "untrusted" "acts" "reads" "require" "total"
     "local" "within" "most" "per" "metric" "target" "shared" "held"

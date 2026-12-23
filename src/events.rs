@@ -353,6 +353,7 @@ pub fn tick(
                 id: id.clone(),
                 workflow: w.name.clone(),
                 inputs: b["inputs"].clone(),
+                context: json!({}),
                 role: b["role"].as_str().unwrap_or("").to_string(),
                 origin: b["origin"].clone(),
             };

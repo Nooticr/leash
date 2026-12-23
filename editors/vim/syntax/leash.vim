@@ -40,6 +40,11 @@ syn keyword leashSelf        self Self
 syn keyword leashConditional if else match then otherwise when
 syn keyword leashRepeat      for in parallel race or repeat up to until break continue
 syn keyword leashStatement   return yield await fail abort retry wait hold
+" `undo { ... }`, `begin again(...)`, `skip }` and `refused skip`: names elsewhere.
+syn match   leashStatement   "\<undo\>\ze\s*{"
+syn match   leashStatement   "\<begin\s\+again\>\ze\s*("
+syn match   leashStatement   "\<skip\>\ze\s*}"
+syn match   leashStatement   "\%(\<refused\s\+\)\@<=skip\>"
 
 " Modifiers.
 syn keyword leashModifier    verified only shared held once idempotent retries untrusted acts reads require total local within most per metric target

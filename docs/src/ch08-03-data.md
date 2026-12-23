@@ -42,7 +42,7 @@ A prompt injection that steals data needs three things at once: something
 private to read, text from outside that tells the agent to send it, and a
 way out. The compiler refuses a task that has all three:
 
-*Listing 8-16: a task that reads private data and untrusted text, and may
+*Listing 8-18: a task that reads private data and untrusted text, and may
 reach the network*
 
 ```leash,fails
@@ -125,10 +125,10 @@ policy {
 - **`allow emails to tool crm.*`**: an exception to a `deny` written in the
   same place. An `allow` with nothing to be an exception to is refused.
 
-Listing 8-17 masks addresses, keeps cards from every model, and keeps
+Listing 8-19 masks addresses, keeps cards from every model, and keeps
 personal data from every tool except the CRM's, whose work it is:
 
-*Listing 8-17: masks and denials (main.leash)*
+*Listing 8-19: masks and denials (main.leash)*
 
 ```leash
 use roles { owner, clerk }
@@ -256,7 +256,7 @@ masked words the turn sent, and counts (`data.masked`), never the values.
 The compiler applies the same lines to what it can see. A `call` that gives
 a tool data the policy shuts out of it is refused before the run:
 
-*Listing 8-18: an address given to a tool the policy shuts it out of*
+*Listing 8-20: an address given to a tool the policy shuts it out of*
 
 ```leash,fails
 use roles { owner }
@@ -327,7 +327,7 @@ policy for <agent> { egress allow [<host>, ...] }
 The compiler reads every address the program writes. One that no list
 allows is refused:
 
-*Listing 8-19: a tool set at a host `egress` does not allow*
+*Listing 8-21: a tool set at a host `egress` does not allow*
 
 ```leash,fails
 use roles { owner }
@@ -367,7 +367,7 @@ not checked until these are fixed: where each agent's failure goes, where text f
 Addresses the program does not write, such as the `Url` an agent passes to
 `read_page`, are held by the engine as each call is made:
 
-*Listing 8-20: an agent that reads pages, and one that is sent to the
+*Listing 8-22: an agent that reads pages, and one that is sent to the
 machine's own network (main.leash)*
 
 ```leash

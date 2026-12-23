@@ -97,6 +97,20 @@
 (clause
   (identifier) @keyword.control.exception
   (#any-of? @keyword.control.exception "fail" "fails" "retry" "abort" "escalate" "error"))
+; `undo { ... }` and `begin again(points: now)`: names anywhere else.
+(clause
+  .
+  (identifier) @keyword.control.exception
+  .
+  (block)
+  (#eq? @keyword.control.exception "undo"))
+(clause
+  .
+  (identifier) @keyword.control.return
+  .
+  (call_expression function: (identifier) @_again)
+  (#eq? @_again "again")
+  (#eq? @keyword.control.return "begin"))
 (clause
   (identifier) @keyword
   (#any-of? @keyword

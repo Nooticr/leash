@@ -18,7 +18,7 @@ cheaper model.
 The workflow under evaluation is the desk's first step on its own, with its
 agent taken as an input (`brain: Agent`) so that an eval can swap it later.
 
-*Listing 14-5: the sorting step and an eval of it (sorter/main.leash)*
+*Listing 14-6: the sorting step and an eval of it (sorter/main.leash)*
 
 ```leash
 use roles { owner, support }
@@ -69,7 +69,7 @@ prices are made up for the example.
 The cases are a JSON file beside the program, one object for each case,
 with the input and what the right answer is:
 
-*Listing 14-6: the cases (sorter/evals/messages.json)*
+*Listing 14-7: the cases (sorter/evals/messages.json)*
 
 ```json
 [
@@ -153,7 +153,7 @@ conditions that read `case` and `result` and nothing else.
 
 ## Reading the report
 
-The report of Listing 14-5, line by line:
+The report of Listing 14-6, line by line:
 
 - **`4 case(s), 8 run(s) of sort_one`**: what was played.
 - **`ended done 8/8`**: runs that ended `done`. A run that failed (a task
@@ -240,7 +240,7 @@ journal.
 ## Several models side by side: `against`
 
 To choose between models, one eval can be played by several agents. Add it
-to Listing 14-5:
+to Listing 14-6:
 
 ```leash,fragment
 eval "which model sorts" {
@@ -303,7 +303,7 @@ that have an `against` with those agents in place of the ones they name.
 The compiler refuses an `against` input that is not an `Agent`, an agent
 that does not exist or needs inputs, and an input the `run` gives as well:
 
-*Listing 14-7: an input given twice*
+*Listing 14-8: an input given twice*
 
 ```leash,fails
 use roles { owner, support }
@@ -354,7 +354,7 @@ a score is not only a measure of how well you fitted the first file. Write
 the eval once with inputs, as a workflow takes them, and make each eval from
 it with one line:
 
-*Listing 14-8: an eval template and three evals made from it (sorter/main.leash)*
+*Listing 14-9: an eval template and three evals made from it (sorter/main.leash)*
 
 ```leash
 use roles { owner, support }

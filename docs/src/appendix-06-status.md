@@ -68,6 +68,13 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   tenants) over its folder of runs that cannot yet be handed to a newer one in
   the same process, and two servers on one folder would play the same runs. A member started alone, outside
   its workspace's process, tells nobody else.
+- **Runs that go on for ever** ([§6](https://github.com/nooticr/leash/blob/main/SPEC.md#6-order-loops-and-branches)): `begin again` begins the next run on the version
+  the program is served in, and hands it inputs and signals, nothing else: what is
+  carried in a queue, a note or a lock is the board's, and stays there. A run that
+  another waits for (`run`, `await`) cannot go on in a fresh one.
+- **An agent cut short** keeps the turns it ended and the calls it made; the half of a
+  sentence a model was writing when it was stopped is in the live feed, and is no
+  result.
 - **Packages** ([§1](https://github.com/nooticr/leash/blob/main/SPEC.md#1-a-program)) come from git or from a folder: there is no registry. A
   range of versions takes the highest tag in it on its own: two declarations
   of one package whose ranges take two commits are refused, not reconciled

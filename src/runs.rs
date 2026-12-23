@@ -87,6 +87,7 @@ pub fn list(dir: &Path, w: &Wanted) -> (Vec<Value>, usize) {
             "started_at": s["started_at"],
             "ended_at": s["ended_at"],
             "cost": s["cost"],
+            "goes_on": s["goes_on"],
             "why": why(&s),
         }));
     }
@@ -122,7 +123,10 @@ fn hour(ms: &Value) -> String {
 fn why(s: &Value) -> String {
     let first = |k: &str| s[k].as_array().and_then(|a| a.first()).cloned();
     match s["state"].as_str().unwrap_or("") {
-        "done" => said(&s["output"]),
+        "done" => match s["goes_on"].as_str() {
+            Some(next) => format!("goes on as {next}"),
+            None => said(&s["output"]),
+        },
         "cancelled" => {
             let by = s["cancelled"]["by"].as_str().unwrap_or("");
             match s["cancelled"]["reason"].as_str().filter(|r| !r.is_empty()) {

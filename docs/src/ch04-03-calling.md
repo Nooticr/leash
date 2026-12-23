@@ -16,7 +16,7 @@ audit.
 Split the order desk in three: a workflow that totals, one that prices
 shipping, and `main`, which uses both.
 
-*Listing 4-13: main runs two other workflows (desk/main.leash)*
+*Listing 4-14: main runs two other workflows (desk/main.leash)*
 
 ```leash
 type Line { item: Text, cents: Int }
@@ -103,7 +103,7 @@ otherwise. With a discount of 9000 cents:
 Sometimes a part of a workflow is worth a name, its own checks or its own
 settings, but is used in one place only. Write it where it is used:
 
-*Listing 4-14: a nested workflow (desk/main.leash)*
+*Listing 4-15: a nested workflow (desk/main.leash)*
 
 ```leash
 type Line { item: Text, cents: Int }
@@ -180,7 +180,7 @@ await <job> -> <name>
 `await` it. The result is bound to `<name>` at the `await`, and cannot be read
 before.
 
-*Listing 4-15: start, await and spawn (desk/main.leash)*
+*Listing 4-16: start, await and spawn (desk/main.leash)*
 
 ```leash
 type Line { item: Text, cents: Int }
@@ -228,7 +228,7 @@ of the plan, it is recorded, resumed and audited like any other step.
 The compiler holds you to the `await`. A `start` with no `await` in the same
 block is refused, so nothing begun is left behind:
 
-*Listing 4-16: a start that is never awaited*
+*Listing 4-17: a start that is never awaited*
 
 ```leash,fails
 workflow enrich(company: Text) -> Text {
@@ -249,7 +249,7 @@ With several jobs, what is started last is awaited first.
 
 ## `spawn`: a run of its own
 
-Listing 4-15 ends with `spawn archive(...) -> child`. A spawned workflow is
+Listing 4-16 ends with `spawn archive(...) -> child`. A spawned workflow is
 not part of this run at all. It is a **separate run**, with its own id, its
 own journal and its own audit, started as the same role, and this run does
 not wait for it. `child` is the new run's id, a `Text`.
@@ -291,12 +291,12 @@ the same each time that step of that run is played, so a run resumed from its
 journal begins no second child. Use `spawn` for work whose result this run
 does not need: archiving, a follow-up, a report to someone else. Stopping a
 run does not stop what it spawned unless asked (`leash cancel ... --spawned
-yes`).
+yes`). What this run was given from outside (`use context`) is given to the child too.
 
 A workflow cannot spawn itself, or run itself, directly or through others.
 The compiler refuses it, since the plan would never end:
 
-*Listing 4-17: a workflow that runs itself*
+*Listing 4-18: a workflow that runs itself*
 
 ```leash,fails
 workflow again(n: Int) -> Text {
@@ -314,7 +314,9 @@ main {
 main.leash:1:10: workflow `again` runs itself, directly or through a spawn or a signal: it would never end
 ```
 
-A loop is the way to repeat work; see [Control flow](ch03-05-control-flow.md).
+A loop is the way to repeat work; see [Control flow](ch03-05-control-flow.md). For work
+that never ends, such as the account of a customer, a run ends with `begin again(...)`, and a
+fresh one goes on in its place: [A run that lives for years](ch11-06-long-lives.md).
 
 ## A workflow an agent starts itself
 
@@ -374,7 +376,11 @@ the tools as the model gets them. When it calls the
 tool, the engine plays the workflow inside the run, as `run` would, and hands
 its result back; a workflow that fails is a tool error the agent reads, and
 its attempt goes on. A workflow in a module is named by its path, as
-anywhere else: `tools: [workflows::design::make_banner]`.
+anywhere else: `tools: [workflows::design::make_banner]`. An input the program knows
+is given there, `tools: [make_banner(theme: collection)]`, and the agent
+[does not see it](ch08-01-declaring.md#what-the-program-gives-itself-refundcustomer-ordercustomer).
+What the workflow writes to [shared notes](ch12-03-notes.md#notes-several-workflows-keep)
+is there for the task and the steps that follow.
 
 It is a tool from end to end. The policy calls it `workflow.make_banner`, so
 `approve tool_call workflow.make_banner by owner` asks a person before each
@@ -505,7 +511,7 @@ asks a model for a result; it is the subject of
 can be declared once, at the top of a file, and played with `run` as a
 workflow is.
 
-*Listing 4-18: a task declared once, run from main (desk/main.leash)*
+*Listing 4-19: a task declared once, run from main (desk/main.leash)*
 
 ```leash
 use roles { owner }
@@ -583,7 +589,7 @@ ok    the note and the total  (14 events)
 1 test(s), 0 failed
 ```
 
-Listing 4-18 also puts this section's pieces together: `total` runs while the
+Listing 4-19 also puts this section's pieces together: `total` runs while the
 model writes the note, and `main` awaits it only when it needs the sum.
 
 ## Summary

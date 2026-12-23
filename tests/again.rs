@@ -311,3 +311,65 @@ fn where_it_cannot_stand() {
         "begin again",
     );
 }
+
+/// `use context`: what the first run was given, those it begins have too,
+/// one in its place as one of its own.
+#[test]
+fn what_the_program_is_given_goes_on() {
+    let src = r#"
+use roles { owner }
+use context { quota }
+workflow beat(n: Int = 0) -> Text {
+  say "beat {n} of {quota}"
+  if n >= 2 { return "{n} of {quota}" }
+  begin again(n: n + 1)
+}
+workflow mother() -> Text {
+  spawn beat(n: 2) -> id
+  return id
+}
+"#;
+    let p = accepted(src);
+    let dir = std::env::temp_dir().join(format!("leash-again-context-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for (wf, runs, last) in [("beat", 3, "2 of 5"), ("mother", 2, "2 of 5")] {
+        let asked: Arc<Mutex<Vec<Spawn>>> = Arc::default();
+        let mut next = Spawn {
+            id: wf.to_string(),
+            workflow: wf.to_string(),
+            inputs: json!({}),
+            context: json!({"quota": 5}),
+            role: "owner".into(),
+            origin: Value::Null,
+        };
+        let mut said = vec![];
+        loop {
+            let more = asked.clone();
+            let journal = dir.join(format!("{}.jsonl", next.id));
+            let r = Engine::live(&p)
+                .print_events(false)
+                .journal(journal.to_str().unwrap())
+                .on_spawn(move |s| {
+                    more.lock().unwrap().push(s.clone());
+                    Ok(())
+                })
+                .run(Some(wf_of(&next)), &next.inputs, &next.context, "owner")
+                .unwrap();
+            match r.outcome {
+                Outcome::Done(v) => said.push(v),
+                o => panic!("{wf}: {o:?}"),
+            }
+            match asked.lock().unwrap().pop() {
+                Some(s) => next = s,
+                None => break,
+            }
+        }
+        assert_eq!(said.len(), runs, "{wf}: {said:?}");
+        assert_eq!(said.last().unwrap(), last, "{wf}");
+    }
+}
+
+fn wf_of(s: &Spawn) -> &str {
+    &s.workflow
+}

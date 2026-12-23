@@ -71,9 +71,9 @@ whatever it was asked: its result is untrusted, and so is everything made
 from it. Two things are refused.
 
 **First, a `call` of a tool that acts, given a value the text reached.**
-Listing 8-8 drafts a reply to a mail and sends it:
+Listing 8-10 drafts a reply to a mail and sends it:
 
-*Listing 8-8: a reply written from a mail, sent by a tool that acts*
+*Listing 8-10: a reply written from a mail, sent by a tool that acts*
 
 ```leash,fails
 use roles { owner }
@@ -115,7 +115,7 @@ the rest of this section takes in turn. `to: mail.from` is not mentioned:
 acts.** What a task reads can tell its agent what to call and with what, and
 no `ensure` on its result can undo a call made on the way:
 
-*Listing 8-9: a task that reads a mail and may refund*
+*Listing 8-11: a task that reads a mail and may refund*
 
 ```leash,fails
 use roles { owner }
@@ -174,10 +174,10 @@ shop's own orders, not the mail. *Which* branch or item was taken is not
 followed, on purpose: the mail may choose among values the program wrote,
 and the program wrote each of them.
 
-Listing 8-10 is the desk rebuilt on both ideas, after
+Listing 8-12 is the desk rebuilt on both ideas, after
 [`examples/inbox`](https://github.com/nooticr/leash/blob/main/examples/inbox/main.leash):
 
-*Listing 8-10: a mail read in a word; the program picks the order and the
+*Listing 8-12: a mail read in a word; the program picks the order and the
 reply (main.leash)*
 
 ```leash
@@ -274,7 +274,7 @@ Sometimes a model's own words must go out: the answer to a customer's
 question. `.vouch("why")` gives the value back, trusted, and says in words
 why it is safe to send:
 
-*Listing 8-11: a reply held by checks, and vouched for (main.leash)*
+*Listing 8-13: a reply held by checks, and vouched for (main.leash)*
 
 ```leash
 use roles { owner }
@@ -318,21 +318,21 @@ ok: 1 workflow(s), 1 agent(s), 0 test(s) in 1 file(s)
 
 `.vouch` is the one place a program says "trust me", and the reason must be
 written out: `.vouch("")` is refused. Put `ensure`s beside it that make the
-words true, as Listing 8-11 does.
+words true, as Listing 8-13 does.
 
 ### A person who sees each call: `approve`
 
 The fourth way out is a person. With `approve tool_call shop.reply by owner`
 in the policy, no call of `reply` goes out before someone of the role
 `owner` has seen that very call, its arguments included, and said yes.
-Listing 8-8 with that one line added is accepted:
+Listing 8-10 with that one line added is accepted:
 
 ```leash,fragment
 policy { approve tool_call shop.reply by owner }
 ```
 
 [Approvals and gates](ch09-02-approvals.md) explains approvals in full. The
-same line lifts the refusal of Listing 8-9, for the task offered `refund`.
+same line lifts the refusal of Listing 8-11, for the task offered `refund`.
 
 A `rule` of the policy that asks a person of every call to the tool counts as
 the same yes: `rule actions for every action { ask owner otherwise }` lifts
@@ -346,7 +346,7 @@ each call that goes out on that setting is marked on the journal
 In a program that marks something untrusted, a tool with no contract is
 taken to act, so the refusal says what is missing:
 
-*Listing 8-12: an untrusted value given to a tool that says nothing of
+*Listing 8-14: an untrusted value given to a tool that says nothing of
 itself*
 
 ```leash,fails
@@ -487,7 +487,7 @@ The compiler then refuses, for every task the agent may perform:
 
 An agent that starts from a quarantined agent is quarantined too.
 
-*Listing 8-13: a quarantined agent asked for a free text*
+*Listing 8-15: a quarantined agent asked for a free text*
 
 ```leash,fails
 agent reader { provider: local  model: hub::text::qwen_0_5b  quarantined }
@@ -509,7 +509,7 @@ main.leash:5:24: task `read` of `main` may be performed by `reader`, which is `q
 1 error(s): nothing was run
 ```
 
-Listing 8-14 gives the reader a result it may hand in: the wish, a word of
+Listing 8-16 gives the reader a result it may hand in: the wish, a word of
 the program's, and the sentence it quoted, in a field marked `untrusted`.
 The program may act on the wish; the compiler keeps the quote away from
 anything that acts.
@@ -536,7 +536,7 @@ agent writer { provider: local  model: hub::text::qwen_0_5b  spotlight: delimit 
 - `spotlight: delimit` (or `datamark`) on an agent is the mode for every
   untrusted text it reads whose declaration says none.
 
-*Listing 8-14: a quarantined reader, with the mail spotlit (main.leash)*
+*Listing 8-16: a quarantined reader, with the mail spotlit (main.leash)*
 
 ```leash
 agent reader { provider: local  model: hub::text::qwen_0_5b  quarantined }
@@ -611,7 +611,7 @@ or whether it gives orders to a model. The engine brings two tools for this,
 or `flagged: <what it found>`. Where the answer comes from is the program's
 to say, in one block each: an address, or a tool the program declares.
 
-*Listing 8-15: a scan before the model reads, moderation after it writes
+*Listing 8-17: a scan before the model reads, moderation after it writes
 (main.leash)*
 
 ```leash

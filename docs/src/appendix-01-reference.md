@@ -3202,7 +3202,7 @@ main(name: Text = "Ana", company: Text = "Atelier Nord") {
 /// What it does, in words the agent reads.
 workflow <name>(<input>: <type>, ...) -> <type> { ... }
 
-task <task> { tools: [<path::of::name>, ...] ... }
+task <task> { tools: [<path::of::name>, <name>(<input>: <value>), ...] ... }
 ```
 
 **Meaning.** A workflow named in a task's `tools:` is offered to its agent as
@@ -3212,7 +3212,8 @@ calling it starts a workflow of the program, which may take a while and may
 wait for a person's approval, with
 its inputs as arguments (one with a default may be left out; one that holds
 an `Agent` is not an argument and needs a default) and its result as the
-answer. A call plays it inside the run as `run` does, as the run's role; its
+answer; an input the program gives (`make_banner(theme: collection)`) is not
+among them. A call plays it inside the run as `run` does, as the run's role; its
 failure is a tool error the agent reads. The policy names it
 `workflow.<name>`. It acts unless every tool it reaches only reads and it
 begins no run and says no signal. A call that ended is read back, never begun
@@ -3383,6 +3384,7 @@ main(name: Text = "Ana") {
 | `by: <agent>` | the agent that does this task |
 | `system: "…"` | added to the system prompt |
 | `tools: [a, b]` | the tools the agent is offered; `[]` for none |
+| `tools: [refund(customer: order.customer)]` | the program gives that input: the agent is not told of it, and the call that is checked, asked about and sent holds it ([Declaring tools](ch08-01-declaring.md#what-the-program-gives-itself-refundcustomer-ordercustomer)) |
 | `reads: [x, y]` | more values for the agent to read; `customer(c.id)` reads a [memory](#memory) or a [session](#session) for one subject; an `Image` (or a list of them) is shown to a model that can see, as the picture itself |
 | `remembers: customer(c.id) { f, g: expr }` | what the task proposes to write to a [memory](#memory), kept once every `ensure` has passed |
 | `knows: [policies top 4]` | passages of a [knowledge](#knowledge) source, found by the engine before the model is asked |
@@ -3749,6 +3751,9 @@ main(n: Int = 3) {
 
 ```leash,fragment
 call <tool>(<input>: <value>, ...) -> <name>: <type>
+call <tool>(...) -> <name>: <type> {
+  on fail [<kind>] { [retry <N>] [backoff <duration>] [wait <duration>] [notify <role> "<message>"] [abort | skip] }
+}
 ```
 
 **Meaning.** The engine calls a tool itself, with no model in between. The
@@ -3756,7 +3761,10 @@ answer is held to the type. Inputs are given by name. A call to a tool with a
 contract is checked against its `input` before the run; a call to an `api`
 tool must give every input the tool declares. The call goes through the
 policy's gates, limits and approvals, and carries a key so that a run played
-again does not make it twice.
+again does not make it twice. With no `on fail` of its own, a call that fails
+ends the workflow. With one, the tool is asked again under the same key, and
+`skip` goes on without it: the step gives `none`, so its type is optional
+([A `call` that fails](ch10-01-on-fail.md#a-call-that-fails)).
 
 **Example.**
 
@@ -3839,8 +3847,9 @@ spawn <workflow>(<values>) -> <id>
 **Meaning.** Begins a separate run in the background, with its own id,
 journal and audit, started as the same role. This run records `run.spawned`
 and goes on; `<id>` is the child's run id, a `Text`. The id is the same each
-time that step is played, so a run played again begins no second child. A
-workflow cannot spawn itself, directly or not.
+time that step is played, so a run played again begins no second child. The
+child is given what this run was given with `use context`. A
+workflow cannot spawn itself, directly or not: see [begin again](#begin-again).
 
 **Example.**
 
@@ -3856,6 +3865,44 @@ main(note: Text = "done for today") {
 ```
 
 [SPEC §6, Not waiting](https://github.com/nooticr/leash/blob/main/SPEC.md#not-waiting-start-await-and-spawn)
+
+### begin again
+
+```leash,fragment
+begin again(<input>: <value>, ...)
+```
+
+**Meaning.** Ends this run and begins another of the same workflow in its place,
+with an empty journal, its inputs those named and, for the others, those this run
+has. The last step of a workflow or of a branch, as `return` is, and refused where
+`return` is. Signals that this run did not take are the next one's. The run is
+`done`; `leash runs`, `leash status` and `GET /runs/{id}` (`goes_on`) say which goes
+on, whose id is made from the first's (`-r2`, `-r3`...). A workflow that begins again
+is begun by `spawn`, a signal, a schedule, the command line or the server, not by `run`
+or `start`. Runs that each begin the next within a second are held to `limit rounds`.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+workflow remind(who: Text, day: Text, at: Text, text: Text) -> Text {
+  wait until "{day}T{at}:00Z"
+  say "To {who}: {text}"
+  begin again(day: day.add_days(1))
+}
+
+test "today at eight, then tomorrow" {
+  run remind(who: "Ana", day: "2027-01-10", at: "08:00", text: "Water the plants") as owner
+  clock "2027-01-10T06:00:00Z"
+  later 2h
+  expect said "To Ana: Water the plants"
+  expect begun remind(day: "2027-01-11")
+}
+```
+
+[SPEC §6, A run that lives for years](https://github.com/nooticr/leash/blob/main/SPEC.md#a-run-that-lives-for-years-begin-again),
+[A run that lives for years](ch11-06-long-lives.md)
 
 ### ask
 
@@ -3983,7 +4030,8 @@ for (<a>, <b>) in <list of tuples> { ... }
 **Meaning.** A loop over a list. Its value is the list of what each item
 yields, in the order of the list, whatever order they finish in.
 
-- `parallel N`: up to N items run at the same time. An item waiting for a
+- `parallel N`: up to N items run at the same time; N is a number or an `Int` of the
+  run, from 1 to 1 000. An item waiting for a
   person does not hold the others back.
 - `first N`: the loop gives the first N items that yield, and stops the rest as
   a [race](#race) stops its other ways. Fewer, when the list ends before.
@@ -4172,6 +4220,7 @@ there once the block ends, by its name.
 - A `let`, `ensure`, `yield`, `fail`, `return`, `break` or `continue` is refused
   in the first form, where it would follow nothing.
 - A branch may hold any step, but hands nothing out: no `yield`, no `return`.
+- When a branch fails, the workflow fails, and the others are stopped where they are.
 - Two steps, or two branches, may not give the same name.
 
 **Example.**
@@ -4239,9 +4288,13 @@ main(order: Text = "A-17") {
 
 ```leash,fragment
 wait <duration>
+wait <number> * <duration>
+wait until <day or moment>
 ```
 
-**Meaning.** Nothing happens for that long, up to 90 days. Up to an hour,
+**Meaning.** Nothing happens for that long, up to 90 days; or for as many times that long
+as a value says; or up to a day (its first minute, in the run's [zone](#zone)) or a moment
+(`"2027-01-04T09:00:00Z"`). A moment gone by is no wait. Up to an hour,
 the process sleeps through it; a run killed while it waits waits only what is
 left. Longer, the run is parked on its journal (`waiting`, with `wakes_at`),
 and `leash serve`, or `leash run --journal`, picks it up when the moment has
@@ -4690,7 +4743,9 @@ yield <value>
 ```
 
 **Meaning.** `return` ends the workflow with its result, which must have the
-workflow's type. A step written after `return` is refused. `yield` is the
+workflow's type. In a branch of an `if` or a `match` it ends the workflow from there, and
+what comes after the branch is not played. It is refused in a loop, a `parallel` and a
+`race`, which `break` and `yield` leave. A step written after `return` is refused. `yield` is the
 value a block hands out: each item of a `for`, each round of a `repeat`, a
 branch of an `if` or `match` that holds steps. A nested workflow returns by
 giving its `-> <output>` name a value.
@@ -4707,6 +4762,41 @@ main(names: List<Text> = ["ana", "louis"]) {
 ```
 
 [SPEC §4](https://github.com/nooticr/leash/blob/main/SPEC.md#4-workflow-and-task)
+
+### undo
+
+```leash,fragment
+undo { <steps> }
+```
+
+**Meaning.** How what was just done is taken back, or, written ahead of a call, what to do
+if the call may have been done. Nothing is played where it stands; the values its steps
+read are kept. If the workflow then fails, or its run is stopped (`leash cancel`), the
+`undo`s it reached are played, the last first, each once, before `on error` and `on
+cancel`; a run that died is taken up again there. One that fails is told to those who
+decide, and the others are still played. A step that waits for a person, a signal or days
+is refused in it, and so is an `undo` in a way of a `race` or in a loop with `first`.
+Journal: `undo.ready`, `undo.begun`, `undo.done`, `undo.failed`.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+main(price: Int = 500) {
+  say "Hotel booked"
+  undo { say "Hotel let go of" }
+
+  say "Flight booked"
+  undo { say "Flight let go of" }
+
+  if price > 400 { fail "the card was refused for {price}" }
+  return "Paid {price}"
+}
+```
+
+[SPEC §6, Putting right what was done](https://github.com/nooticr/leash/blob/main/SPEC.md#putting-right-what-was-done-undo),
+[Putting right what was done](ch10-03-undo.md)
 
 ## Hooks and failures
 
@@ -4729,7 +4819,8 @@ it, the nearest first. Actions are written in the order they are played:
 `retry`, then any `escalate to`, then the `notify`s, then one `ask` or
 `abort`. Any other order is refused. `then` between actions is optional. An
 `on fail` must tell or ask someone. With no `on fail` anywhere, the engine's
-own holds: `retry 2`, then the run fails and whoever started it is told.
+own holds: `retry 2`, then the run fails and whoever started it is told. A
+[call](#call) takes one of its own, which ends with `abort` or `skip`.
 
 In the `ask` of an `on fail`, the person chooses: `retry` (one more attempt),
 `provide` (they supply the result, held to the same `ensure`s) or `abort`.
@@ -5550,7 +5641,7 @@ main(order: Text = "A-17") {
 
 ```leash,fragment
 policy {
-  approve tool_call <pattern> by <role> [, not starter] [, quorum <N> of [<role>, ...]] [, else <role> after <duration>] [timeout <duration> [skip "<why>" | fail]]
+  approve tool_call <pattern> by <role> [, not starter] [, quorum <N> of [<role>, ...]] [, else <role> after <duration>] [timeout <duration> [skip "<why>" | fail]] [, refused skip ["<words>"] | refused fail]
   gate tool_call <pattern> { require business_hours("<zone>"[, "<from>", "<to>"][, holidays: ["<YYYY-MM-DD | MM-DD>", ...]]) }
 }
 ```
@@ -5563,6 +5654,7 @@ policy {
 | `quorum 2 of [finance, owner]` | two different people, each of one of those roles, must say yes; the engine asks one question for each |
 | `else admin after 4h` | a question nobody answered in 4 hours may be answered by `admin` too; the journal says so once (`ask.escalated`). An `ask` step takes it as well: `ask ... else admin after 4h` |
 | `timeout 24h skip "why"` | unanswered in time, an agent's call is not made and the agent goes on (`approval.skipped`, with the reason); `fail` (the default) is a no. A `call` step cannot be skipped |
+| `refused skip "Offer a voucher"` | a person's no does not fail the task: the agent is told that the call was refused, the reason if one was given (`leash answer ... reject --reason`), and these words, and goes on. `refused fail` (the default) fails it |
 | `business_hours("Europe/Berlin")` | true on a weekday, in that zone, from 09:00 up to 17:00 (or the hours given); read from the clock the journal holds for this call, so a run played again gets the same answer. `holidays: ["2026-04-06", "12-25"]` shuts it on those days, a date or a day of every year; no country's calendar is known |
 
 A person is named with `--who NAME` when a run is started
@@ -6709,22 +6801,27 @@ never asked for.
 | `task t when <condition> returns v` | answers only when the condition holds (the loop's item, `round` …) |
 | `tool x [when <condition>] returns v` | what a tool answers (the condition reads its arguments) |
 | `tool x returns v then returns w` | in turn, for each set of arguments: the first call, the next, the last for every call after; `fails "<words>"` in the place of a `returns`: that call fails |
+| `tool x takes <duration> returns v` | a tool the program calls itself answers after so long, when a `later` brings it on |
 | `judge t returns true \| false ["why"]` | what the `judge` of task `t` says, with the reason for a no; several lines are its answers in turn |
 | `judge t by critic returns true \| false ["why"]` | what that judge says, when `ensure judge by` names several |
 | `judge t by critic returns true unsure` | a cascade's judge says yes and is not sure |
 | `judge t by expert picks 2 ["why"]` | the candidate a `best of` picker names, among those that passed (from 1) |
 | `trusted t [since N]` | before the run: the sampled checks of task `t` have their record, and `N` runs have gone by without a judge |
 | `answer q with approve \| reject \| retry \| abort` | what a person answers to `q`; lines go in order to the open questions named `q`, in the order of the plan (item 1 of a `parallel` loop first) |
+| `answer q with reject "<why>"` | a no, and its reason |
 | `answer q with provide <value>` | a person provides the value |
 | `answer q when <condition> with …` | answers each question `q` the condition holds for (the loop's item, `round` …); a line without a `when` leaves those to it |
 | `later <duration>` | time goes by: a timeout or a wait comes; after the run, the board looks at its handoffs again |
-| `signal s(<value>)` | a signal arrives while the run waits |
+| `signal s(<value>)` | a signal arrives while the run waits; several are sent one at a time, each once the run waits again |
 | `cancel as role ["<reason>"]` | the run is told to stop where it waits |
 | `expect done \| failed \| waiting \| cancelled \| refused` | how the run ended |
-| `expect <condition>` | over `result`, the metrics, notes and queues |
+| `expect failed "<words>"` | the run failed, for a reason that has these words |
+| `expect <condition>` | over `result`, the metrics, notes and queues; when it does not hold, the values are said |
+| `expect said "<text>"` | a `say` has this text |
 | `expect event <name> [in <step>]` | the journal holds this event |
-| `expect called <handler>` | a handler was called |
-| `expect begun <workflow>` | a `spawn` or a signal began that workflow |
+| `expect called <tool or handler>[(<input>: <value>, ...)] [then <another> ...]` | the call went out, with these inputs; `then`: one after the other |
+| `expect called <tool> <N> times`, `expect !called <tool>` | so many went out, or none; one made again because it failed is one |
+| `expect begun <workflow>[(<input>: <value>, ...)]` | a `spawn`, a signal or a `begin again` began that workflow, with these inputs |
 | `expect told <task> "text"` | the agent of that task was sent this text in its first message (what it is shown of `lessons`, a rubric's criteria) |
 | `expect loaded <skill>` | the run loaded that skill (`load_skill`) |
 | `expect read <skill> "<path>"` | the run read that file of the skill (`read_skill_file`) |
@@ -7201,7 +7298,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:7:3: `on fail` is played in this order: `retry`, then `escalate to`, then `notify`, then one `ask` or `abort`: `retry` is out of place
+main.leash:7:3: `on fail` is played in this order: `retry`, then `escalate to`, then `notify`, then one `ask`, `skip` or `abort`: `retry` is out of place
        7 |   on fail { notify owner "failed"  retry 2  abort }
 ```
 

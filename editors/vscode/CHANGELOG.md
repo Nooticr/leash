@@ -5,7 +5,8 @@
 - *Show Workflow* and *Show Run* draw a `race` with its ways side by side, the
   branches of a `parallel { … } and { … }`, and the steps under a `hold`, which
   were not drawn.
-- `race`, `or` and `takes` are coloured as words of the language.
+- `race`, `or`, `takes`, `undo`, `begin again` and `refused skip` are coloured as words of
+  the language.
 
 ## 1.2.0
 

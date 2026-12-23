@@ -826,6 +826,9 @@ pub struct Spawn {
     pub id: String,
     pub workflow: String,
     pub inputs: Value,
+    /// What the program is given as a run starts (`use context`): the values
+    /// of the run that asks for this one.
+    pub context: Value,
     pub role: String,
     /// What began it: the run and the step that asked, and the signal if
     /// there was one. It goes on the new run's first line.
@@ -1402,6 +1405,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if ap.answer.is_none() && limit.is_some_and(|l| waited >= l as u64) {
                 self.journal.time_out(&ap.id);
             }
+        }
+    }
+
+    /// What this run was given as it started (`use context`): the program
+    /// reads it everywhere, so a run this one begins is given the same.
+    fn context_given(&self) -> Value {
+        let first = self.journal.with(|j| j.events.first().cloned());
+        match first {
+            Some(e) if e["data"]["context"].is_object() => e["data"]["context"].clone(),
+            _ => json!({}),
         }
     }
 
@@ -4348,6 +4361,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             id: String::new(),
                             workflow: target.name.clone(),
                             inputs: Value::Object(inputs),
+                            context: self.context_given(),
                             role: self.role.clone(),
                             origin: json!({ "step": a }),
                         })));
@@ -4356,6 +4370,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         id: format!("{}-{place}", self.run_id),
                         workflow: target.name.clone(),
                         inputs: Value::Object(inputs),
+                        context: self.context_given(),
                         role: self.role.clone(),
                         origin: self
                             .in_its_day(json!({"run": self.run_id, "step": a, "spawn": true})),
@@ -12451,6 +12466,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 id: format!("{}-{place}-{wname}", self.run_id),
                 workflow: w.name.clone(),
                 inputs: json!({w.params[0].name.clone(): v}),
+                context: self.context_given(),
                 role: listen.role.clone(),
                 origin: json!({"run": self.run_id, "step": a, "signal": name,
                     "signals": [{"id": format!("{}-{place}", self.run_id), "at": now_ms() + self.skew_ms, "by": self.run_id}]}),

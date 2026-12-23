@@ -303,7 +303,7 @@ the exclamation mark, and run the tests again:
 
 ```text
 FAIL  it greets whoever it is given
-        ./main.leash:16: expected result == "Hello, Ana.", it is false
+        ./main.leash:16: expected result == "Hello, Ana.": result is "Hello, Ana!"
 1 test(s), 1 failed
 ```
 

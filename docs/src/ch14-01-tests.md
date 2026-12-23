@@ -225,7 +225,7 @@ quotes, `"A17"`, and nothing of the run is read here``. What `run`, `given`,
 out; the `when` of a tool reads the call's arguments; a `task` line reads
 what the task can read.
 
-Three more mistakes compile and then fail. Each is shown here on the desk of
+Four more mistakes compile and then fail. Each is shown here on the desk of
 Listing 14-1, with one test changed.
 
 **A step the test says nothing about.** A test for a question, that forgets
@@ -249,6 +249,30 @@ FAIL  a question is answered
 
 The engine does not invent an answer for a model. A task that runs with no
 line for it fails, and the test says so.
+
+**A tool the test does not answer.** A refund that is approved, with no `tool refund` line:
+
+```leash,fragment
+test "a refund" {
+  run main(order: "A-17", message: "Broken. Money back please.") as support
+  task sort returns "refund"
+  tool find_order returns Order { id: "A-17", cents: 4500, delivered: true }
+  answer ok with approve
+  task answer returns "Your order A-17 is refunded."
+  expect done
+}
+```
+
+```text
+FAIL  a refund
+        ./main.leash: tool `refund` was called, but the test does not say what it answers: add `tool refund returns ...`, or `tool refund fails "..."`
+        ./main.leash: the 1st `task answer` line never answered: task `answer` never ran
+        ./main.leash:49: expected done, the run is failed (`call refund`: this test does not say what tool `refund` returns)
+1 test(s), 1 failed
+```
+
+It fails wherever the call was made: an agent whose tool fails may go on and
+hand in all the same, and a test that says nothing of the tool would not show it.
 
 **An answer nobody asked for.** The same test with an `answer ok with
 approve` line, and a `task answer` line:
@@ -461,7 +485,61 @@ transient` of the task, if it has one, then its second attempt. The last line
 shows that a tool's answers go on in turn as well, which is how a loop that
 asks until a job is done is tested. A tool's answers are counted for each set
 of arguments by itself: ten jobs asked about side by side are each queued,
-then running, then done.
+then running, then done. A number at the head of the words is read as the
+service's status: `fails "503 busy"` is a service that answered 503.
+
+### An answer that takes its time: `takes`
+
+Where the program goes on with whichever comes first, a test has to say what is
+slow:
+
+*Listing 14-4: a writer who may be too slow (main.leash)*
+
+```leash
+use roles { owner }
+
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+main(name: Text = "Ana") -> Text {
+  agent: writer
+  letter = race {
+    note: Text = task draft {
+      goal: "A welcome note for {name}"
+      ensure note.contains(name) else "it names the person"
+      ensure note.words <= 60    else "at most sixty words"
+    }
+    yield note
+  } or {
+    wait 10m
+    yield "Welcome, {name}!"
+  }
+  return letter
+}
+
+test "a writer that is too slow is not waited for" {
+  run main() as owner
+  task draft takes 20m returns "Welcome aboard, Ana."
+  later 10m
+  expect result == "Welcome, Ana!"
+}
+
+test "one that is in time writes the letter" {
+  run main() as owner
+  task draft takes 2m returns "Welcome aboard, Ana."
+  later 2m
+  expect result == "Welcome aboard, Ana."
+}
+```
+
+```text
+ok    a writer that is too slow is not waited for  (12 events)
+ok    one that is in time writes the letter  (16 events)
+2 test(s), 0 failed
+```
+
+`takes 20m` says that the answer comes after twenty minutes of the test's
+clock, which stands still until a `later` line moves it. No test waits for real. `tool fetch takes 5s
+returns ...` says it of a tool the program calls itself.
 
 ## How a run can end
 
@@ -478,7 +556,8 @@ then running, then done.
 The four new tests of Listing 14-3 each end one way:
 
 - **`answer ok with reject`**: a no to an `Approval` fails the step, and the
-  run with it. The refund is never called, and `expect failed` holds.
+  run with it. The refund is never called, and `expect failed` holds. `reject "too
+  early"` gives the reason, for a program or an agent that reads it.
 - **`later 49h`**: time goes by in the test as it would on the server. The
   question's `timeout 48h then notify owner ...` fires once the 48 hours
   are past; the question stays open, so the run is still `waiting`, and the
@@ -504,14 +583,25 @@ An outcome is one kind of expectation. The others read what the run left:
 |---|---|
 | `expect result.starts_with("Your order")` | the condition holds; `result` is what the run returned |
 | `expect handled == 1` | a note, a figure or a queue the run wrote is so |
+| `expect called refund(cents: 4500)` | the call went out, to a tool or to a handler (a function of the application), with these inputs |
+| `expect called refund then notify_owner` | both did, the second after the first |
+| `expect called refund 2 times`, `expect !called refund` | so many did, or none. A call made again because it failed is one |
+| `expect said "sent to Ana"` | a `say` had these words |
+| `expect failed "too many"` | the run failed, for a reason that has these words |
 | `expect event ensure.failed in answer` | the journal has that event, in that step if `in` is given |
-| `expect called archive_run` | a handler (a function of the application) was called |
 | `expect told answer "A-17"` | the agent of task `answer` was sent that text in its first message |
-| `expect begun celebrate` | a `spawn` or a signal began that workflow (put on record, not played) |
+| `expect begun celebrate` | a `spawn` or a signal began that workflow (put on record, not played); `expect begun celebrate(who: "Ana")`, with this |
 | `expect emitted order_paid` | the run said that signal |
 | `expect loaded refunds` | the run loaded that skill |
 | `expect read refunds "references/windows.md"` | the run read that file of the skill |
 | `expect snapshot`, `expect snapshot "name" of result.summary` | the value is the one kept in `snapshots/` ([below](#snapshots-expect-snapshot)) |
+
+A call that the policy blocked, or a person refused, did not go out, and `expect called`
+does not find it. When a condition does not hold, the test says what the values were:
+
+```text
+        ./main.leash:28: expected result == ["refund", "question"]: result is ["question","question"]
+```
 
 The events are the journal's names: `task.done`, `task.attempt_failed`,
 `task.failed`, `ensure.failed`, `ensure.passed`, `judge.voted`,
@@ -526,7 +616,7 @@ for each item of a loop, the items usually need different answers. A line
 with `when` answers only where its condition holds; the line without one
 answers the rest.
 
-*Listing 14-4: one line for each kind of message (inbox/main.leash)*
+*Listing 14-5: one line for each kind of message (inbox/main.leash)*
 
 ```leash
 use roles { owner, support }
@@ -583,7 +673,7 @@ as `m.contains("money")`, lower case, and the first message, which says
 ```text
 FAIL  each message is sorted on its own
         ./main.leash: the 1st `task sort` line never answered: its `when` held nowhere the task ran
-        ./main.leash:28: expected result == ["refund", "question"], it is false
+        ./main.leash:28: expected result == ["refund", "question"]: result is ["question","question"]
 1 test(s), 1 failed
 ```
 
@@ -657,7 +747,8 @@ test "a note that is too long goes up to the owner" {
   is given it and sends nothing (`expect event once.found`;
   [Done once](ch08-01-declaring.md#done-once-across-attempts-and-across-runs)).
 - `signal s(value)` delivers a signal while the run waits for it
-  ([Waiting](ch11-02-waiting.md)).
+  ([Waiting](ch11-02-waiting.md)). Several are sent one at a time, in the order written,
+  each once the run waits again. What the run emits itself, it hears without a line.
 - `rule refunds set auto [as owner] [when cents <= 10000]` plays the run
   with one of the [rules the owner can adjust](ch09-03-autonomy.md) set as
   the owner would have set it.
@@ -861,7 +952,7 @@ writes the new value in the `.snap.new` again:
 ```text
 $ leash test examples/triage --holes off --filter small
 FAIL  a small refund goes out by itself
-        examples/triage/main.leash:111: expected result == "billing, within 2h: refund of 20 EUR sent to the customer (refund of 20 EUR on order A-17)", it is false
+        examples/triage/main.leash:111: expected result == "billing, within 2h: refund of 20 EUR sent to the customer (refund of 20 EUR on order A-17)": result is "billing, within 2h: refund of 25 EUR sent to the customer (refund of 25 EUR on order A-17)"
         examples/triage/main.leash:112: snapshot snapshots/a-small-refund-goes-out-by-itself.snap changed (`leash test --snapshots accept` keeps the new one):
           --- snapshots/a-small-refund-goes-out-by-itself.snap (accepted)
           +++ this run

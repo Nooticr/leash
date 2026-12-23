@@ -26,7 +26,7 @@ Shops that speak the Universal Commerce Protocol (UCP) answer over MCP. A
 `tools` block says that it is one with `ucp:`, the address of the profile that
 says who buys, which you publish:
 
-*Listing 8-21: a purchase, held by a rule (main.leash)*
+*Listing 8-23: a purchase, held by a rule (main.leash)*
 
 ```leash
 use roles { buyer, finance }
@@ -104,7 +104,7 @@ Protocol (AP2) calls that proof a *mandate*: a signed statement that this
 person agreed to this checkout. A `mandate` in the shop's block has the engine
 sign one, with a key you keep in a variable and publish the public half of:
 
-*Listing 8-22: a purchase signed for, and a rule that asks nobody*
+*Listing 8-24: a purchase signed for, and a rule that asks nobody*
 
 ```leash,fails
 use roles { buyer }
@@ -178,7 +178,7 @@ Some services sell one answer at a time. They reply "402 Payment Required" and
 say what they ask, in a digital currency, by the x402 protocol. An `x402` block
 says what the program pays with, and `pay: Money` the most a call may cost:
 
-*Listing 8-23: a quote that is paid for (main.leash)*
+*Listing 8-25: a quote that is paid for (main.leash)*
 
 ```leash
 use roles { analyst }

@@ -34,7 +34,7 @@ the steps reads what another makes, since none of them has ended yet.
 Often one side of the work is itself a few steps, each going by the one
 before. Then give it a block of its own, and join the blocks with `and`:
 
-*Listing 11-29: two branches at once (order/main.leash)*
+*Listing 11-31: two branches at once (order/main.leash)*
 
 ```leash
 main(order: Text = "A-17") {
@@ -78,7 +78,7 @@ two branches may not give the same name.
 A step that goes by the one before it does not belong among steps that begin
 at once, and the compiler says so:
 
-*Listing 11-30: a step that would follow another (main.leash)*
+*Listing 11-32: a step that would follow another (main.leash)*
 
 ```leash,fails
 main(order: Text = "A-17") {
@@ -100,7 +100,7 @@ not checked until these are fixed: the rules of the language, the types, where e
 
 Nor does one branch read what another is still making:
 
-*Listing 11-31: a branch that reads the other's (main.leash)*
+*Listing 11-33: a branch that reads the other's (main.leash)*
 
 ```leash,fails
 main(order: Text = "A-17") {
@@ -121,9 +121,58 @@ not checked until these are fixed: where each agent's failure goes, where text f
 1 error(s): nothing was run
 ```
 
+When a branch fails, the workflow has failed, so the others are stopped where they
+are: what they would still do is not paid for. A branch that must not take the
+others with it is a loop's item, with `isolated`
+([Control flow](ch03-05-control-flow.md)), or a `call` that ends with
+[`skip`](ch10-01-on-fail.md#a-call-that-fails).
+
+### As many as an input says
+
+`for … parallel 4` plays four items of a list at once. The number may be a value of the
+run, so that whoever starts it says how hard it may work:
+
+*Listing 11-34: at most so many at once (main.leash)*
+
+```leash
+use roles { owner }
+
+api shop {
+  url: "https://shop.example/api"
+  tool price(item: Text) -> Int get "/price/{item}" "What it costs, in cents."
+}
+
+main(items: List<Text> = ["lamp", "desk", "sofa", "rug"], at_once: Int = 2) {
+  prices = for item in items parallel at_once {
+    call price(item: item) -> cents: Int
+    yield cents
+  }
+  return "{prices.sum} cents in all"
+}
+
+test "all of them, two at a time" {
+  run main() as owner
+  tool price returns 1000
+  expect called price 4 times
+  expect result == "4000 cents in all"
+}
+```
+
+```text
+ok    all of them, two at a time  (17 events)
+1 test(s), 0 failed
+```
+
+```bash
+leash run . at_once=8
+```
+
+It is read as the loop begins, and has to be between 1 and 1 000. The results come in
+the order of the list, whichever item ends first.
+
 ### What time it is: `now()`
 
-The run in Listing 11-29 reads the time with `let left = now()`. It is a step:
+The run in Listing 11-31 reads the time with `let left = now()`. It is a step:
 the moment is written on the journal (`now.read`) and a run played again after
 a crash reads the same one. `started` is the moment the run began, and does
 not move; `now()` is the moment the step is reached. Both are texts such as
@@ -136,7 +185,7 @@ A `race` runs its ways side by side and goes on with the first to end. The
 others are stopped. This one waits for a person, and for no longer than it
 should:
 
-*Listing 11-32: an answer, or a time (late/main.leash)*
+*Listing 11-35: an answer, or a time (late/main.leash)*
 
 ```leash
 use roles { owner }
@@ -178,7 +227,7 @@ process while it waits, as any [wait](ch11-02-waiting.md) does.
 A `race` that has a name gives what the way that came in yields, so each way
 yields, since any of them may be the first:
 
-*Listing 11-33: a way that gives nothing (main.leash)*
+*Listing 11-36: a way that gives nothing (main.leash)*
 
 ```leash,fails
 main(order: Text = "A-17") {
@@ -212,7 +261,7 @@ the ways are different means to one end, one of them failing is no reason to
 give up. `isolated as lost` sets it aside, and the race fails only once every
 way has; `lost` then lists, for each, its position and the reason:
 
-*Listing 11-34: the same question to two models, and a minute at most (quote/main.leash)*
+*Listing 11-37: the same question to two models, and a minute at most (quote/main.leash)*
 
 ```leash
 use roles { owner }
@@ -286,7 +335,7 @@ happen once after the race.
 A `for` may be content with some of its items. `parallel 3 first 2` begins
 three and stops once two have yielded something:
 
-*Listing 11-35: two votes of three (votes/main.leash)*
+*Listing 11-38: two votes of three (votes/main.leash)*
 
 ```leash
 use roles { owner }
@@ -339,7 +388,7 @@ gives what it has, and the program says what that means: here, `yes.len >= 2`.
 The same rule makes a `race` with no name useful inside a loop. One of its
 ways may yield and the other not:
 
-*Listing 11-36: a week for each guest (remind/main.leash)*
+*Listing 11-39: a week for each guest (remind/main.leash)*
 
 ```leash
 use roles { owner }
@@ -381,12 +430,12 @@ answers for Bo, and eight days later the loop ends without them.
 `and`, each branch has steps of its own that follow one another. `race` goes
 on with the first way to end, and stops the others cleanly: questions are
 withdrawn, locks let go of, `on cancel` played, and a tool call already made
-is waited for. `first N` stops a loop once enough items have yielded. All of
+is waited for. `first N` stops a loop once enough items have yielded. A signal
+that a way took before it lost is given back, for the next wait. All of
 it is on the journal, so a run that dies in the middle of a race picks up the
 same race, and one that was won stays won.
 
 [Workflow patterns](appendix-07-patterns.md) lists forty-three known ways
 to split, join, choose and stop work, and how each is written. The next
-chapter, [What outlives a run](ch12-00-outlive.md), turns to what a program
-keeps from one run to the next: what it remembers of each customer, the
-knowledge it answers from, and the work it carries over.
+section, [A run that lives for years](ch11-06-long-lives.md), is about work that has
+no end.

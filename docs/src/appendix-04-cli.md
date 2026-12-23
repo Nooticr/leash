@@ -82,8 +82,10 @@ leash: a workflow language for agents
                With no program, the one in this directory; with no workflow,
                `main`; with no role, the first that may run it.
   leash answer <RUN.jsonl> <ask-id> <approve|reject|retry|provide|abort>
-                --as ROLE [--who NAME] [--value JSON] [--edits JSON]
+                --as ROLE [--who NAME] [--value JSON] [--reason TEXT] [--edits JSON]
                 [--always] [--when COND] [--program DIR]
+                                         `--reason`: with `reject`, why: on record, and what an
+                                         agent hears where the policy says `refused skip`
                                          `--edits`: a queued call approved with these inputs changed
                                          `approve --always`: yes, and from now on calls like it go
                                          alone (`reject --always`: never), as far as the rule lets
@@ -386,7 +388,7 @@ The NATS transport speaks TLS with `tls://host:4222`, and the server's certifica
 | `leash explain <program> [--test NAME] [--task NAME] [--unsaid yes]` | what the program leaves to the engine, then what each agent is sent, word for word, as the tests play it: the task as the engine words it, the shape it hands in, what it is told after a refusal |
 | `leash plan <program> [--workflow NAME] [--format text\|json]` | the plan, its addresses and its fingerprint; `json`: `{"plan", "workflows": [...]}`, each workflow a tree of steps, each with `addr`, `name`, `kind`, `file`, `line`, what its kind holds (a task's `agent`, `ensure`, `ensures`, `tools`; an ask's `role` and `type`; a call's `tool`; an `if`'s `condition`) and its `children` ([The plan and a run as data](ch04-02-the-plan.md#the-plan-and-a-run-as-data)) |
 | `leash run [program] [workflow] [name=value…]` | plays a workflow; `name=@file` gives the text of a file; `--journal` keeps the run so it can resume, `--background yes` returns at once, `--view tree\|lines` the live tree (the default in a terminal) or one line an event, `--stream yes` the models' answers as they come (`thinking`: their thinking too; one line an event then) |
-| `leash answer <journal> <ask> <answer> --as <role> [--who <name>]` | a person's answer to a waiting question; `--who` names the person, for a policy that separates duties |
+| `leash answer <journal> <ask> <answer> --as <role> [--who <name>] [--reason <text>]` | a person's answer to a waiting question; `--who` names the person, for a policy that separates duties; `--reason` says why with a `reject` |
 | `leash policy show <program>` | what each agent may do with each tool, and the lines of each `policy for` |
 | `leash cancel <program> <journal> --as <role>` | tells a run to stop; `--reason`, and `--spawned yes` for the runs it began |
 | `leash pause <program> [journal] --as <role>` | a run, every run of a workflow (`--workflow NAME`) or of the program does nothing new until it is resumed; `--reason`, `--runs DIR`; with no `--as`, what is paused |

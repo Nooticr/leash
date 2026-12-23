@@ -513,7 +513,7 @@ refund.
 
 Two words after the list change how a `for` plays its items. `parallel N`
 plays up to N items at the same time, which matters when each item waits on
-a model or a person. `isolated as lost` lets an item fail alone: the loop
+a model or a person; N is a number, or a value of the run (`parallel at_once`). `isolated as lost` lets an item fail alone: the loop
 gives what the other items yielded, and `lost` lists the positions and
 reasons of those that failed. `trip 5` after it takes five failures in a
 row for the loop's, not each item's (a service that is down fails them

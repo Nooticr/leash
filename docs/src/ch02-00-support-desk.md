@@ -627,7 +627,7 @@ to `"Your parcel arrives today."`:
 
 ```text
 FAIL  a question gets an answer
-        desk/main.leash:48: expected result == "Your parcel arrives today.", it is false
+        desk/main.leash:48: expected result == "Your parcel arrives today.": result is "Your parcel left this morning and arrives tomorrow."
 ok    a refund waits for the owner  (7 events)
 ok    a refund the owner approves is promised  (11 events)
 ok    an answer of one word is refused, and the owner is told  (25 events)

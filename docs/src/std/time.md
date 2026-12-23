@@ -258,11 +258,13 @@ main {
 main.leash:2:15: `5m` is a time, and no value: it stands where a step or a setting waits, `wait 5m`
 ```
 
+A `wait` may be a number of times a duration, `wait n * 5m`: the number is a value.
+
 It is written where a step or a setting waits or keeps something:
 
 | Where | Example | Chapter |
 |---|---|---|
-| `wait` | `wait 3d` | [Waiting](../ch11-02-waiting.md) |
+| `wait` | `wait 3d`, `wait n * 6h`, `wait (n + 1) * 5m` | [Waiting](../ch11-02-waiting.md) |
 | `wait for signal … timeout` | `wait for signal replied timeout 3d -> r` | [Waiting](../ch11-02-waiting.md) |
 | an `ask`'s `timeout` | `timeout 48h then notify admin "…"` | [Roles and `ask`](../ch09-01-ask.md) |
 | `follow … every … for` | `every 30m for 2d` | [Waiting](../ch11-02-waiting.md) |

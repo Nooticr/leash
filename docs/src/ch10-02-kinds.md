@@ -36,7 +36,7 @@ refused.
 
 The set is closed. Any other name after `on fail` is refused, with the list:
 
-*Listing 10-15: a kind that does not exist (main.leash)*
+*Listing 10-16: a kind that does not exist (main.leash)*
 
 ```leash,fails
 use roles { owner }
@@ -55,7 +55,7 @@ main.leash:5:11: `network` is not a kind of failure (the kinds: transient, auth,
 
 ## The form
 
-*Listing 10-16: the form of a section for a kind*
+*Listing 10-17: the form of a section for a kind*
 
 ```leash,fragment
 on fail <kind>[, <kind>] {
@@ -95,7 +95,7 @@ holds: someone hears.
 
 Here is the note with four sections and a plain `on fail` for the rest:
 
-*Listing 10-17: a policy by kind (main.leash)*
+*Listing 10-18: a policy by kind (main.leash)*
 
 ```leash
 use roles { owner }
@@ -238,7 +238,7 @@ the program, whose `wait` holds the work as long as it says. Programs with no
 `wait` and `backoff` are refused where they mean nothing. In a plain
 `on fail` there is no kind to say how long to wait:
 
-*Listing 10-18: a wait in the plain `on fail` (main.leash)*
+*Listing 10-19: a wait in the plain `on fail` (main.leash)*
 
 ```leash,fails
 use roles { owner }
@@ -257,7 +257,7 @@ main.leash:5:21: `wait` and `backoff` belong in an `on fail` for a kind of failu
 And for `output`, the failure is the model's own answer: waiting would not
 change it.
 
-*Listing 10-19: holding back a refused answer (main.leash)*
+*Listing 10-20: holding back a refused answer (main.leash)*
 
 ```leash,fails
 use roles { owner }
@@ -277,7 +277,7 @@ main.leash:5:3: `on fail output`: the model's own result is not held back: no `w
 `escalate to` is the plain block's, since it decides who takes over the task,
 whatever went wrong:
 
-*Listing 10-20: escalating in a section (main.leash)*
+*Listing 10-21: escalating in a section (main.leash)*
 
 ```leash,fails
 use roles { owner }
@@ -313,7 +313,7 @@ The same rule decides between the section and the plain block at one level.
 Here is the note pointed at an address where nothing listens, with a section
 for `unavailable` beside a plain policy that would retry twice:
 
-*Listing 10-21: a section beside the plain policy (main.leash)*
+*Listing 10-22: a section beside the plain policy (main.leash)*
 
 ```leash
 use roles { owner }
@@ -364,7 +364,7 @@ values that describe the failure:
 | `failure_status` | the HTTP status, empty if there was none |
 | `failure_reason` | what the service said |
 
-In Listing 10-21, `{source}` became `openai` and `{failure_reason}` the
+In Listing 10-22, `{source}` became `openai` and `{failure_reason}` the
 words of the refused connection. If the program has a value of its own by
 one of these names, the name means the program's value.
 
@@ -388,7 +388,7 @@ time, and a model offered it keeps trying. So the first time a tool says it,
 
 Here a loop looks up two contacts with a tool whose server is not there:
 
-*Listing 10-22: a tool that is not connected (main.leash)*
+*Listing 10-23: a tool that is not connected (main.leash)*
 
 ```leash
 use roles { owner }
@@ -451,7 +451,7 @@ a 409 that means "this note is already there", or an error whose words say
 "plan limit" whatever its status. A tool's declaration can correct the reading with `fails`, a status
 or some words, then `as` a kind, or `as ok`:
 
-*Listing 10-23: a tool that reads its own failures (main.leash)*
+*Listing 10-24: a tool that reads its own failures (main.leash)*
 
 ```leash
 use roles { owner }
@@ -498,7 +498,6 @@ tools](ch08-01-declaring.md) shows the rest of a tool's declaration.
 - An `ask` in a section is one question per kind and source.
 - A tool that is not connected is not called again in the same run.
 
-The chapter as a whole: a failure in Leash always reaches someone, said in
-the program's own words, with the cure that fits its kind. The next chapter,
-[Teams, signals and waiting](ch11-00-teams.md), lets several workflows work
-together, and lets a run wait for days for what it needs.
+A cure that fits its kind still leaves what was already done when nothing helped:
+the hotel that is booked, for a trip that is not. The next section, [Putting right
+what was done](ch10-03-undo.md), takes it back.

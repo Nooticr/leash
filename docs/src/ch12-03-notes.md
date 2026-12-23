@@ -299,7 +299,7 @@ it is still open is not added twice, and keeps its history.
 |---|---|
 | `add fixes f` | carries the item, ready at once |
 | `defer fixes f for 1d` | carries it, ready this long after the step |
-| `defer fixes f until 2027-01-04` | carries it, ready on that date (or a moment) |
+| `defer fixes f until 2027-01-04` | carries it, ready on that date, where the program or the client is ([zone](std/time.md)), or at a moment |
 | `defer fixes f until connected(f.store)` | carries it, ready when a `rule` holds, asked each time a run looks |
 | `for f in fixes.ready limit 20 { … }` | takes what is ready, oldest first, at most 20, and loops over it |
 | `close fixes f done` | ends the item |

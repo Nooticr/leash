@@ -52,7 +52,7 @@ main(order: Text = "A-17") -> Text {
 The form:
 
 ```leash,fragment
-approve tool_call <set>.<tool | *> by <role> [, not starter] [, quorum <N> of [<role>, ...]] [timeout <duration>]
+approve tool_call <set>.<tool | *> by <role> [, not starter] [, quorum <N> of [<role>, ...]] [, timeout <duration>] [, refused skip ["<words>"]]
 ```
 
 - `tool_call shop.refund` names the calls: one tool, or every tool of a
@@ -147,6 +147,69 @@ tool). On a no, the task fails
 there and then: nothing is sent, no model is called to hear it, and nothing
 is tried again, since another attempt would only ask the same question.
 
+When an agent asks for several calls in one turn, their questions are put together, and
+may be answered in any order.
+
+### A no the agent hears: `refused skip`
+
+Sometimes a no is not the end of the work: the refund is refused, and a voucher would
+do. `refused skip` at the end of the line has the agent hear it and go on:
+
+*Listing 9-9: refused, the agent does something else (main.leash)*
+
+```leash
+use roles { owner }
+
+agent desk { provider: local  model: hub::text::qwen_0_5b }
+
+api shop {
+  url: SHOP_URL
+  key: SHOP_TOKEN
+  tool refund(order: Text, cents: Int) -> Text once   post "/orders/{order}/refund"  "Refund an order, in cents."
+  tool voucher(order: Text, cents: Int) -> Text once  post "/orders/{order}/voucher" "Give the customer a voucher, in cents."
+}
+
+policy {
+  approve tool_call shop.refund by owner, timeout 24h, refused skip "Offer a voucher instead"
+}
+
+main(order: Text = "A-17", complaint: Text = "It came broken.") -> Text {
+  agent: desk
+  said: Text = task settle {
+    goal:  "Order {order} cost 45.00. The customer writes: {complaint}\nSettle it, and say in one sentence what was done."
+    tools: [refund(order: order), voucher(order: order)]
+    ensure said.words <= 30 else "one sentence"
+  }
+  return said
+}
+
+test "refused, the desk offers a voucher" {
+  run main() as owner
+  task settle calls refund(cents: 4500) calls voucher(cents: 2000) returns "The customer has a voucher of 20.00."
+  answer settle with reject "too soon after the last one"
+  tool voucher returns "ok"
+  expect !called refund
+  expect called voucher(order: "A-17", cents: 2000)
+}
+```
+
+Whoever says no can say why:
+
+```bash
+leash answer run.jsonl '1.1!c372f60a' reject --as owner --reason "too soon after the last one"
+```
+
+The refund is not made. The agent reads, as the answer to its call, that a person refused it,
+the reason, and the words of the line:
+
+```text
+refund: `refund` was not called: a person refused its call to shop.refund: too soon after the last one. Offer a voucher instead. Do not make this very call again. Go on without it, or make another one that answers what was said; if the task is done, hand in the result with `submit`.
+```
+
+It is the same attempt, so what it had read and done is not paid for again. A question left past its
+`timeout` is a no like any other. The reason is kept on the journal with or without
+`refused skip`; without it, the task fails and its failure says why.
+
 An approval is also one of the four ways to let untrusted text reach a tool
 that acts ([Untrusted text and acting tools](ch08-02-untrusted.md)): a
 person sees each call before it is made.
@@ -168,9 +231,9 @@ answered (`leash run --as clerk --who ana`, `leash answer ... --as finance
 A gate may read the clock, through `business_hours`, true on a weekday from
 09:00 to 17:00 in a time zone (or the hours given), except on the days you
 list as `holidays: ["2026-12-24", "12-25"]` (a date, or the same day every
-year). Listing 9-9 puts these together, with a limit:
+year). Listing 9-10 puts these together, with a limit:
 
-*Listing 9-9: two people, neither the starter, in office hours, and 500.00
+*Listing 9-10: two people, neither the starter, in office hours, and 500.00
 a run at most (main.leash)*
 
 ```leash
@@ -261,7 +324,7 @@ A question waits for a person, and people are away. `else <role> after
 `timeout` says when waiting is over: unanswered, the call is a no; with
 `skip "why"`, the call is let go and the agent goes on without it.
 
-*Listing 9-13: a backup for refunds, and notes that may be skipped (main.leash)*
+*Listing 9-11: a backup for refunds, and notes that may be skipped (main.leash)*
 
 ```leash
 use roles { owner, finance, admin }
@@ -322,8 +385,8 @@ test "nobody answers the note in a day: it is not made" {
 }
 ```
 
-- The backup is asked once the time has passed, at the next look at the
-  run (`leash serve` looks every thirty seconds): a line `ask.escalated`,
+- The backup is asked once the time has passed (under `leash serve`, at that
+  moment; without it, when the run is next played): a line `ask.escalated`,
   once, and the question now names both roles. Before then, `admin` may not
   answer it.
 - `timeout 24h` alone is a no in the engine's name; `skip "why"` lets the
@@ -480,10 +543,10 @@ the context, the team's figures, the clock through `business_hours`.
 
 The **context** is a set of values given when a run starts, by the
 application that starts it (`leash run --context JSON`, or `context` in
-`POST /runs`), declared with `use context`. Listing 9-10 stops sending mail
+`POST /runs`), declared with `use context`. Listing 9-12 stops sending mail
 once the week's quota is used:
 
-*Listing 9-10: a gate in a workflow, on a context value (main.leash)*
+*Listing 9-12: a gate in a workflow, on a context value (main.leash)*
 
 ```leash
 use roles { owner }
@@ -543,7 +606,7 @@ checks that would let a wrong result through (wrong results made from what the t
 ask a [rule](ch07-04-traits.md#rules-a-condition-with-a-name). A gate that
 matches no declared tool is refused, since it would guard nothing:
 
-*Listing 9-11: a gate on tools that do not exist*
+*Listing 9-13: a gate on tools that do not exist*
 
 ```leash,fails
 use roles { owner }
@@ -602,7 +665,7 @@ should find orders and reply, and never refund; the billing agent refunds,
 with finance's yes, and never writes to customers. A `policy for <agent>`
 block says what holds for that agent, on top of the program's policy:
 
-*Listing 9-12: what each of two agents may do (main.leash)*
+*Listing 9-14: what each of two agents may do (main.leash)*
 
 ```leash
 use roles { owner, finance }
@@ -686,7 +749,7 @@ ok: 1 workflow(s), 2 agent(s), 0 test(s) in 1 file(s)
 follows every agent that may perform a task (the one it names, those an
 `Agent` value may hold, those an `escalate to` may hand it to) and refuses a
 task offered a tool one of them is denied. With `agent: care` in place of
-`agent: billing`, Listing 9-12 is refused:
+`agent: billing`, Listing 9-14 is refused:
 
 ```text
 main.leash:31:21: task `settle` of `main` is offered `shop.refund`, and agent `care` may perform it: the policy for care allows only [shop.find_order, shop.reply]. Take `shop.refund` out of the task's tools, give the task another agent (`by:`), or change the policy

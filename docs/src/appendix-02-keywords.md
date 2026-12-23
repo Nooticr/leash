@@ -82,7 +82,7 @@ every word below as taken.
 | `post` | sets or adds to a team metric | [Shared figures and team rules](ch11-04-figures.md) |
 | `fail` | stops the workflow, failed, with a reason | [`on fail`](ch10-01-on-fail.md) |
 | `ensure` | a condition a result must meet | [`ensure`](ch06-02-ensure.md) |
-| `return` | what the workflow hands back | [The plan](ch04-02-the-plan.md) |
+| `return` | what the workflow hands back, at its end or from a branch | [Declaring a workflow](ch04-01-declaring.md) |
 | `yield` | the value a block or a loop's round hands out | [Control flow](ch03-05-control-flow.md) |
 
 ### Control flow
@@ -150,6 +150,7 @@ anywhere else: a value may be called `note` or `limit`.
 |---|---|---|
 | `agents` | a workflow's setting: several agents for one workflow | [Declaring a workflow](ch04-01-declaring.md) |
 | `budget` | credits and time for one workflow | [Declaring a workflow](ch04-01-declaring.md) |
+| `undo` | how a step is taken back when the workflow fails or is stopped | [Putting right what was done](ch10-03-undo.md) |
 | `system` | an agent's or a task's own instructions | [Declaring an agent](ch05-01-declaring.md) |
 | `from` | an agent that starts from another | [Variants, fallbacks and agent values](ch05-03-variants.md) |
 | `persona` | role, voice and language of an agent; the language is checked | [Declaring an agent](ch05-01-declaring.md) |
@@ -201,6 +202,7 @@ anywhere else: a value may be called `note` or `limit`.
 | `edits` | in a test, `answer queued … with approve edits (…)`: the inputs an approver changed | [Approvals and gates](ch09-02-approvals.md) |
 | `else … after` | `else admin after 4h`: a backup role for a question nobody answered | [Approvals and gates](ch09-02-approvals.md) |
 | `skip`, `fail` | after `timeout`: an unanswered call is let go with a reason, or is a no | [Approvals and gates](ch09-02-approvals.md) |
+| `refused` | `refused skip`: a person's no is told to the agent, which goes on | [Approvals and gates](ch09-02-approvals.md) |
 | `keep`, `redact`, `after` | how long journals and notes are kept; what is scrubbed | [Approvals and gates](ch09-02-approvals.md) |
 | `autonomy` | `auto`, `notify` or `ask` before a task runs | [Autonomy rules](ch09-03-autonomy.md) |
 | `auto` | acts alone | [Autonomy rules](ch09-03-autonomy.md) |
@@ -208,12 +210,14 @@ anywhere else: a value may be called `note` or `limit`.
 | `every action`, `even untrusted` | one rule over every tool that acts; a bound whose role's choice holds for untrusted text | [Autonomy rules](ch09-03-autonomy.md) |
 | `before`, `after` | hooks played before or after each task | [`on fail`](ch10-01-on-fail.md) |
 | `backoff` | in `on fail`: wait before each retry, doubled | [`on fail`](ch10-01-on-fail.md) |
+| `skip` | in the `on fail` of a `call`: goes on without its answer | [`on fail`](ch10-01-on-fail.md#a-call-that-fails) |
 
 ### Teams, signals and work over time
 
 | Word | Where, and what it does | Chapter |
 |---|---|---|
 | `where` | `wait for signal … where`: only signals that match | [Waiting](ch11-02-waiting.md) |
+| `begin again` | ends the run and begins a fresh one of the same workflow in its place | [A run that lives for years](ch11-06-long-lives.md) |
 | `follow`, `every` | calls a tool again and again until a condition holds | [Waiting](ch11-02-waiting.md) |
 | `watch`, `changed` | looks at a tool on a clock and emits what is new | [Watchers and follow-ups](ch11-03-watchers.md) |
 | `webhook`, `from`, `any` | an address GitHub, Stripe, Slack and others call; each call says a signal | [Serving](ch15-02-serving.md#what-another-service-says-webhook) |

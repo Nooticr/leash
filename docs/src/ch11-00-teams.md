@@ -32,19 +32,21 @@ the signal arrives. A watcher looks at an outside service on a clock with no
 model, and turns what is new into signals. A follow-up looks at one thing
 again and again until it is done.
 
-This chapter has five sections:
+This chapter has six sections:
 
 - [Signals](ch11-01-signals.md): declaring a signal, emitting it, beginning
   a workflow on it, sending one from outside, and what the compiler refuses.
 - [Waiting](ch11-02-waiting.md): `wait 3d`, `wait for signal … timeout …`,
-  and how a listener copes with a flood of signals (`gather`, `at most`,
-  `skip`).
+  waits the run works out, and how a listener copes with a flood of signals
+  (`gather`, `at most`, `skip`).
 - [Watchers and follow-ups](ch11-03-watchers.md): `schedule`, `watch` and
   `follow`, which start and continue work on the clock.
 - [Shared figures and team rules](ch11-04-figures.md): the `team` block,
   `post`, a policy gate that reads the figures, and `leash team`.
 - [Side by side, and whichever comes first](ch11-05-side-by-side.md):
   `parallel`, `race` and `first N`, for work that goes on at the same time.
+- [A run that lives for years](ch11-06-long-lives.md): `begin again`, for a run that
+  stands for an account or a subscription and has no end.
 
 A team is the workflows of one program. Several programs that work together,
 each with its own agents and people, form an organisation, which [Workspaces

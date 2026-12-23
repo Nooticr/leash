@@ -5464,7 +5464,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                             &req.id,
                             &req.workflow,
                             req.inputs.clone(),
-                            json!({}),
+                            req.context.clone(),
                             &req.role,
                             req.origin.clone(),
                         )

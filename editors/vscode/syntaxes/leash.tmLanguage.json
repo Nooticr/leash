@@ -198,7 +198,7 @@
     },
     "step": {
       "name": "keyword.control.leash",
-      "match": "\\b(if|else|match|for|in|parallel|race|or|repeat|up|to|until|yield|return|await|fail|abort|retry|then|wait|break|continue|hold)\\b"
+      "match": "\\b(if|else|match|for|in|parallel|race|or|repeat|up|to|until|yield|return|await|fail|abort|retry|then|wait|break|continue|hold|undo(?=\\s*\\{)|begin\\s+again(?=\\s*\\()|skip(?=\\s*\\})|(?<=refused\\s)skip)\\b"
     },
     "setting": {
       "match": "(?<![\\p{L}\\p{N}_.])([\\p{L}_][\\p{L}\\p{N}_]*)(?=\\s*:(?!:))",

@@ -123,6 +123,13 @@ deep as its data is worked out by a function.
 | Evaluator and optimizer | `repeat up to 4 until review.good`, with `previous(review)` told to the writer; or [`ensure judge by`](ch06-03-judges.md) |
 | Autonomous agent | a `task` with `tools`, under a [`policy`](ch09-02-approvals.md): what it may do, what waits for a person, how long it may go on |
 | Hedged call | `race isolated as lost { … } or { … } or { wait 60s … }` |
+| Saga, or compensation | [`undo { … }`](ch10-03-undo.md) next to each step that did something: played, the last first, when the workflow fails or is stopped |
+| Entity, or actor | [a run for each](ch11-06-long-lives.md), which waits for the signals that concern it and ends with `begin again(...)`. Without a run that stays: `on signal`, with a [shared note](ch12-03-notes.md#notes-several-workflows-keep) for what is known and a [lock](ch12-04-locks.md) for each |
+| Continue as new | `begin again(input: value)` |
+| A schedule for each person | `wait until`, then `begin again(day: day.add_days(1))` |
+| Person in the loop, who may say no and why | [`approve … refused skip`](ch09-02-approvals.md): the agent hears the reason and goes on |
+| Sliding window | `for x in xs parallel n { … }`, where `n` may be an input |
+| Early answer | [`return`](ch04-01-declaring.md) in a branch |
 
 ## What this does not show
 
