@@ -37,12 +37,9 @@ fn goes_on(line: &str, first: &str, under: &str) -> bool {
 /// stops on what asks for more.
 fn unended(line: &str) -> usize {
     let asks = |w: &&str| line.ends_with(*w);
-    if ["returns", "fails"].iter().any(|w| asks(&w)) {
+    if ["returns", "fails"].iter().any(&asks) {
         2
-    } else if ["=", "&&", "||", "??", " +", "->", "=>"]
-        .iter()
-        .any(|w| asks(&w))
-    {
+    } else if ["=", "&&", "||", "??", " +", "->", "=>"].iter().any(&asks) {
         1
     } else {
         0
