@@ -26,8 +26,8 @@ pub struct LiveHost {
     next_id: u64,
     /// What the last judge's turn took.
     judged: (u64, u64),
-    /// The program, for its lock.
-    file: File,
+    /// The program: shared with every fork, never copied.
+    file: std::sync::Arc<File>,
     /// The servers of the agents whose model runs on this machine.
     servers: std::sync::Arc<crate::serve_local::Servers>,
     /// For each model server, how far it goes in holding a reply to a
@@ -188,14 +188,14 @@ impl Shared {
 impl LiveHost {
     /// A host whose model servers are those of `shared`: they stay up until
     /// `shared.stop()` (or until the last holder is dropped).
-    pub fn sharing(file: &File, shared: &Shared) -> LiveHost {
+    pub fn sharing(file: &std::sync::Arc<File>, shared: &Shared) -> LiveHost {
         let mut host = LiveHost::new(file);
         host.servers = shared.servers.clone();
         host.shapes = shared.shapes.clone();
         host
     }
 
-    pub fn new(file: &File) -> LiveHost {
+    pub fn new(file: &std::sync::Arc<File>) -> LiveHost {
         // What the program names as keys is never written to a journal.
         crate::redact::register(
             file.tools
@@ -2216,14 +2216,15 @@ impl Host for LiveHost {
     fn preflight(&mut self) -> Result<(), String> {
         // The lock as it is on disk now: a person may have locked again
         // since this program was read.
-        if let Some(root) = self.file.pin_root() {
-            self.file.lock = crate::tools_lock::read(root)?;
-        }
-        if self.file.lock.is_none() {
+        let lock = match self.file.pin_root() {
+            Some(root) => crate::tools_lock::read(root)?,
+            None => self.file.lock.clone(),
+        };
+        let Some(lock) = lock else {
             return Ok(());
-        }
+        };
         let file = self.file.clone();
-        let drift = crate::tools_lock::drift(&file, self)?;
+        let drift = crate::tools_lock::drift(&file, &lock, self)?;
         if drift.is_empty() {
             return Ok(());
         }

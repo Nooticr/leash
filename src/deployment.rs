@@ -625,7 +625,7 @@ impl Plan {
                 units.push(unit_of(&m.name, rel, &m.program));
             }
             for m in ws.members {
-                files.push(m.program.file.clone());
+                files.push((*m.program.file).clone());
                 programs.push((m.name.clone(), m.dir.clone(), m.program));
             }
             if spec.name.is_empty() {
@@ -645,7 +645,7 @@ impl Plan {
                     .unwrap_or_default(),
             );
             units.push(unit_of(&n, ".".into(), &program));
-            files.push(program.file.clone());
+            files.push((*program.file).clone());
             if spec.name.is_empty() {
                 spec.name = n.clone();
             }

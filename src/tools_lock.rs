@@ -14,10 +14,13 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
 
+/// A lock as it is read: the fingerprint of each tool locked, by its name.
+pub type Lock = BTreeMap<String, String>;
+
 pub const FILE: &str = "tools.lock";
 
 /// The lock beside a program, if it has one.
-pub fn read(root: &Path) -> Result<Option<BTreeMap<String, String>>, String> {
+pub fn read(root: &Path) -> Result<Option<Lock>, String> {
     let path = root.join(FILE);
     // (Through what an editor holds: a rename is tried on the lock too.)
     let text = match crate::read_source(&path) {
@@ -121,6 +124,11 @@ pub struct Seen {
 /// keeps each listing: what it goes on to tell an agent of a tool is what
 /// was looked at here.
 pub fn look(file: &File, host: &mut LiveHost) -> Result<Vec<Seen>, String> {
+    look_by(file, file.lock.as_ref(), host)
+}
+
+/// The same, held to a lock other than the one the program was read with.
+fn look_by(file: &File, lock: Option<&Lock>, host: &mut LiveHost) -> Result<Vec<Seen>, String> {
     let mut seen = vec![];
     for e in file.tools.iter().filter(|e| {
         e.apis.is_empty() && e.header.is_none() && !e.builtin && !e.workflows && !e.cli && !e.hub
@@ -134,7 +142,7 @@ pub fn look(file: &File, host: &mut LiveHost) -> Result<Vec<Seen>, String> {
         host.keep(&e.name, &listed);
         for name in &e.names {
             let full = format!("{}.{name}", e.name);
-            let locked = file.lock.as_ref().and_then(|l| l.get(&full).cloned());
+            let locked = lock.and_then(|l| l.get(&full).cloned());
             let remote = e.remote_name(name);
             let Some(tool) = listed.iter().find(|t| t["name"] == remote) else {
                 seen.push(Seen {
@@ -200,8 +208,8 @@ pub fn lock(program: &Program) -> Result<Vec<Seen>, String> {
 /// The tools that are no longer what was locked, each with why. Once a
 /// program has a lock, a tool it lets in that the lock does not hold is one
 /// nobody read: it counts.
-pub fn drift(file: &File, host: &mut LiveHost) -> Result<Vec<String>, String> {
-    let seen = look(file, host)?;
+pub fn drift(file: &File, lock: &Lock, host: &mut LiveHost) -> Result<Vec<String>, String> {
+    let seen = look_by(file, Some(lock), host)?;
     Ok(seen
         .iter()
         .filter_map(|s| match (&s.problem, &s.locked) {

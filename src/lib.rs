@@ -39,6 +39,7 @@ pub mod failure;
 mod fault;
 pub mod files;
 pub mod flow;
+mod footprint;
 pub mod format;
 pub mod generic;
 pub mod hardening;
@@ -166,7 +167,9 @@ pub(crate) const FILE_SPAN: usize = 1_000_000;
 /// A parsed and checked program. Holding one means the compiler's rules
 /// passed: every task has its `ensure`, every failure reaches a human.
 pub struct Program {
-    pub file: ast::File,
+    /// Shared, not copied: every run, and every parallel branch of one, reads
+    /// this same tree, and a large program's is tens of megabytes.
+    pub file: std::sync::Arc<ast::File>,
     /// The fingerprint a run records and refuses to resume without.
     pub plan: String,
     /// The files it was read from, the entry first.
@@ -1822,7 +1825,7 @@ impl Program {
         migrate::seal(&mut file);
         file.made_base = base;
         Ok(Program {
-            file,
+            file: std::sync::Arc::new(file),
             plan: plan::plan_hash(src),
             files: vec![],
             root: PathBuf::new(),
@@ -1866,7 +1869,7 @@ impl Program {
         migrate::seal(&mut merged);
         merged.made_base = base;
         Ok(Program {
-            file: merged,
+            file: std::sync::Arc::new(merged),
             plan: plan::plan_hash_of(
                 &sources.iter().map(String::as_str).collect::<Vec<_>>(),
                 &text_sources.iter().map(String::as_str).collect::<Vec<_>>(),
