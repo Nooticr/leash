@@ -1208,7 +1208,10 @@ impl<'a> Checker<'a> {
         for w in &self.f.workflows {
             offered(&w.body.steps, &mut agents_have);
         }
-        let steps = || self.f.tests.iter().flat_map(|t| &t.steps);
+        let steps = || {
+            let runs = self.f.tests.iter().flat_map(|t| t.plays());
+            runs.flat_map(|t| &t.steps)
+        };
         let scripted: HashSet<&str> = steps()
             .flat_map(|s| match s {
                 TestStep::Task(_, attempts, _) => attempts
@@ -3686,6 +3689,15 @@ impl<'a> Checker<'a> {
             if !seen.insert(&t.name) {
                 self.err(t.line, format!("test \"{}\" is declared twice", t.name));
             }
+            if !t
+                .plays()
+                .flat_map(|t| &t.steps)
+                .any(|s| matches!(s, TestStep::Expect(..)))
+            {
+                self.err(t.line, format!("test \"{}\" expects nothing", t.name));
+            }
+        }
+        for t in self.f.tests.iter().flat_map(|t| t.plays()) {
             let mut took: Vec<&str> = vec![];
             for s in &t.steps {
                 let TestStep::Trial(name, agent, line) = s else {
@@ -3743,7 +3755,6 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
-            let mut expects = 0;
             for s in &t.steps {
                 match s {
                     TestStep::Task(n, _, _)
@@ -3888,7 +3899,7 @@ impl<'a> Checker<'a> {
                             self.role(r, *line);
                         }
                     }
-                    TestStep::Always(n, _, _, line)
+                    TestStep::Always(n, _, _, _, line)
                         if !tasks.contains(n.as_str()) && !asks.contains(n.as_str()) =>
                     {
                         self.err(
@@ -3947,7 +3958,6 @@ impl<'a> Checker<'a> {
                         )
                     }
                     TestStep::Expect(e, line) => {
-                        expects += 1;
                         let e = match e {
                             Expectation::Count(of, _) => &**of,
                             e => e,
@@ -4093,9 +4103,6 @@ impl<'a> Checker<'a> {
                     _ => {}
                 }
             }
-            if expects == 0 {
-                self.err(t.line, format!("test \"{}\" expects nothing", t.name));
-            }
         }
         // Two snapshots kept in one file would each overwrite the other.
         let mut seen: HashMap<String, (String, usize)> = HashMap::new();
@@ -4129,7 +4136,7 @@ impl<'a> Checker<'a> {
             .chain(f.agents.iter().map(|a| a.name.clone()))
             .collect();
         let made = crate::made::test_tasks(f);
-        for t in &f.tests {
+        for t in f.tests.iter().flat_map(|t| t.plays()) {
             let written = |x: &str| {
                 format!(
                     ": a text is written in quotes, `\"{x}\"`, and nothing of the run is read here"
@@ -5507,8 +5514,12 @@ impl<'a> Checker<'a> {
                                 Err(m) => self.err(k.line, format!("`propose rule {rule}`: {m}")),
                                 Ok(r) => {
                                     // Someone must be able to say yes to it.
-                                    let roles: Vec<&str> =
-                                        r.bounds.iter().map(|b| b.role.as_str()).collect();
+                                    let roles: Vec<&str> = r
+                                        .bounds
+                                        .iter()
+                                        .filter(|b| !b.one_run)
+                                        .map(|b| b.role.as_str())
+                                        .collect();
                                     let fits = roles.iter().any(|role| {
                                         crate::autonomy::may_set(
                                             self.f,
@@ -6242,6 +6253,9 @@ impl<'a> Checker<'a> {
         // task's own, for its goal, its checks and what it remembers.
         for r in &t.kept.reads {
             self.names(&r.key, scopes, &mut vec![], r.line);
+            if let Some(w) = &r.when {
+                self.names(w, scopes, &mut vec![], r.line);
+            }
         }
         for k in &t.kept.knows {
             if let Some((e, _)) = &k.about {

@@ -648,33 +648,48 @@ leash history run.jsonl
     8  1              workflow.done   main                         
     9  1              run.done        main                         
 
-`leash fork <program> run.jsonl --to NEW.jsonl --at N` goes back to the run as it stood after event N.
+`leash fork <program> run.jsonl --to NEW.jsonl --at N` goes back to the run as it stood after event N, and `--before STEP` to before that step.
 ```
 
 `leash fork` writes a new run from one of these points. The old run is not
-touched:
+touched. The easiest point to name is a step: `--before ok` goes back to when the question
+had not been asked yet. `--set` changes something on the way, here the amount the run was
+given:
 
 ```bash
-leash fork . run.jsonl --to again.jsonl --at 4 --as owner
-leash run . --journal again.jsonl
+leash fork . run.jsonl --to again.jsonl --before ok --set cents=2000 --as owner
+leash run . --journal again.jsonl --quiet yes
 ```
 
 ```text
-again.jsonl: a new run, 4 event(s) of run.jsonl kept, 5 to be played again
+again.jsonl: a new run, 3 event(s) of run.jsonl kept, 6 to be played again
+cents was 4500
 play it on with: leash run . --journal again.jsonl
 ```
 
 ```text
--- resuming: 5 event(s) already in the journal
 -- waiting for a human
    1.2  owner: Refund this order?  [approve | reject]
 ```
 
-The fork stands where the run stood after event 4: the question is open
-again. `--set STEP=JSON` forks from the end of a step with its result
-replaced, to see what the rest of the run does with another value. A step is
-a task or a `call`. What a person answered is not replaced: go back to before
-the question with `--at`, as here, and answer it again.
+The question is open again, for 2000 cents this time. What lies before the point is kept as
+it was: the run has said "4500 cents asked back" already, and does not say it twice.
+
+- **`--set NAME=JSON`** replaces an input, or what a step gave: a task or a `call`.
+  It may be written several times, and each value must be of the right type. Without
+  `--before` or `--at`, the run goes on from the last thing changed, and everything after it is
+  played again on the new value: "what would it have written, had the plan been this one?"
+- **`--at N`** goes back to an event by its number, from `leash history`.
+- **What a person answered cannot be set.** A no turned into a yes would let out a call that
+  nobody allowed. Go back to before the question, and somebody who may answer it answers it
+  again:
+
+```text
+ok is a question, and what a person answered is theirs alone to change: go back to where it was asked with `--before ok`, then answer it again with `leash answer`
+```
+
+Going back undoes nothing outside. A message sent after that point was sent, and is sent
+again if its step is played again.
 
 `leash trace run.jsonl` writes the run as OpenTelemetry spans (OTLP/JSON):
 printed, written with `--out`, or sent to a collector with `--to

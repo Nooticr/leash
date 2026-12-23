@@ -109,6 +109,13 @@ the task begins. The goal reads it (`{customer.visits}`), and so may the
 what the task reads. The read happens once, before the first attempt, and
 goes on the journal with the version it had.
 
+A task that needs the record only sometimes says when: `reads: [chat(ticket.id) when
+sort == "follow_up"]`. The condition is a `Bool` the program holds, worked out as the task
+begins. Where it is false nothing is read, and the task is given what it would find if
+nothing were kept: a blank record, an empty conversation, an empty list for `similar(q)
+top 3 when …`. The task is written once, and its agent is not shown, or charged for, a
+history it has no use for.
+
 ### Writing: `remembers`
 
 `remembers: customer(ticket.customer_id) { … }` says what the task proposes
@@ -534,6 +541,12 @@ compiler refuses a task that reads the leaving turns and writes no memory,
 since what it read would be lost, and one that also adds a turn to the
 conversation. The turns waiting are bounded: past 1000, or past what one
 conversation may weigh, the oldest go anyway.
+
+### Testing a conversation
+
+`given chat("t-1") = [...]` says what was said before. A test can also play the
+conversation itself, one `run` after the other, each finding what the one before it kept
+([Several runs in one test](ch14-01-tests.md#several-runs-in-one-test)).
 
 ### Testing what is remembered
 

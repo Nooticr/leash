@@ -29,9 +29,16 @@ api shop {
   url: "${standIn}/shop"
   tool look_up(order: Text) -> Text get "/orders/{order}" "Read an order."
   tool tell(order: Text, text: Text) -> Text once post "/tell/{order}" "Write to whoever ordered."
+  tool give(order: Text, cents: Int) -> Text once post "/tell/{order}" "Give money back."
 }
 
-policy { approve tool_call shop.tell by owner }
+policy {
+  approve tool_call shop.tell by owner
+  rule gifts for shop.give {
+    ask owner  otherwise
+    owner may change it up to auto in one run when cents <= 500
+  }
+}
 
 type Way = "send" | "hold" | "ask again"
 
@@ -64,6 +71,15 @@ workflow told(order: Text, text: Text) -> Text {
   access { run: [owner, clerk]  watch: [owner]  decide: [owner] }
   call tell(order: order, text: text) -> said: Text
   return said
+}
+
+workflow storm(cents: List<Int>) -> Int {
+  access { run: [owner, clerk]  watch: [owner]  decide: [owner] }
+  let given = for c in cents {
+    call give(order: "S-{c}", cents: c) -> said: Text
+    yield said
+  }
+  return given.len
 }
 
 workflow helped() -> Text {
@@ -189,6 +205,25 @@ async function main() {
     await step(page, "seen 1").getByText("done").waitFor();
     await step(page, "seen 2").getByText("shop.look_up failed").waitFor();
     await shot(page, "a-tool-that-failed");
+
+    // A yes for the rest of the run: the second call goes alone, and the
+    // third, past the bound, is asked about, with no such button.
+    await run("storm", { cents: [100, 200, 900] });
+    await page.getByRole("link", { name: "All runs" }).click();
+    await page.getByRole("button", { name: "Waiting" }).click();
+    await page.getByRole("link", { name: "storm" }).click();
+    const lasting = page.getByRole("button", { name: "for the rest of this run" });
+    await lasting.waitFor();
+    assert.equal(await page.getByRole("button", { name: "from now on" }).count(), 0);
+    await shot(page, "a-rule-asks");
+    await lasting.click();
+    await page.locator(".ask", { hasText: "900" }).waitFor();
+    assert.equal(await lasting.count(), 0);
+    assert.deepEqual(told.map((t) => t.cents), [100, 200]);
+    await page.getByRole("button", { name: "Approve", exact: true }).click();
+    await page.getByRole("heading", { name: "Result" }).waitFor();
+    assert.equal(await page.locator(".result").innerText(), "3");
+    told.length = 0;
 
     // One of a type's texts is a button each; a number is held to be one.
     await run("rounds", { orders: ["A-17", "B-02"] });

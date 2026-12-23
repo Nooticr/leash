@@ -728,7 +728,7 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
     // is not held to the answer's type: a test may show what becomes of a
     // wrong one.
     t.tests = true;
-    for test in &f.tests {
+    for test in f.tests.iter().flat_map(|t| t.plays()) {
         let out = f.workflow(&test.workflow).map(|w| w.out_type.clone());
         let scopes: Scopes = vec![[("result".to_string(), out)].into_iter().collect()];
         let read = |e: &Expr, line: usize, t: &mut Typer| {
@@ -5374,6 +5374,11 @@ impl<'a> Typer<'a> {
     fn kept_names(&mut self, t: &Task, scopes: &mut Scopes) -> HashMap<String, Ty> {
         let mut names = HashMap::new();
         for r in &t.kept.reads {
+            if let Some(w) = &r.when {
+                let got = self.expr(w, scopes, &mut vec![], r.line);
+                let what = format!("`reads: {} ... when`", r.name);
+                self.fits(&got, &Type::Bool, r.line, &what);
+            }
             let got = self.expr(&r.key, scopes, &mut vec![], r.line);
             if r.similar.is_some() {
                 // What the subjects are compared with: a text.

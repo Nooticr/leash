@@ -760,6 +760,75 @@ test "a note that is too long goes up to the owner" {
   `tenants/acme.json`; `tenant acme = Shop { ... }` writes the profile in
   the test ([Tenants](ch15-04-tenants.md)).
 
+## Several runs in one test
+
+A conversation is not one run. Each message begins its own, and what matters is what the
+second one finds. A second `run` line plays a second run on what the first one left: its
+notes, memories, sessions, queues and locks.
+
+*Listing 14-5a: a second message that needs the first (main.leash)*
+
+```leash
+use roles { owner }
+
+agent care { provider: anthropic, model: "claude-haiku-5-5" }
+
+session chat by ticket { window 10 turns  keep 30d }
+
+workflow answer(ticket: Text, text: Text untrusted) -> Text {
+  agent: care
+  notes { handled: Int = 0 }
+  on fail { notify owner "no answer"  abort }
+  task reply -> r: Text {
+    goal:      "Answer {text}. Until now: {chat}"
+    reads:     [chat(ticket)]
+    remembers: chat(ticket) { user: text, assistant: r }
+    ensure r.words <= 100
+  }
+  note handled += 1
+  return r
+}
+
+test "the second message is read after the first" {
+  run answer(ticket: "t-1", text: "Where is my parcel?") as owner
+  task reply returns "It left on Monday."
+  expect handled == 1
+
+  later 2d
+  run answer(ticket: "t-1", text: "And my refund?") as owner
+  task reply when chat.len == 1 && chat.first?.assistant == "It left on Monday." returns "Within five days."
+  expect result == "Within five days."
+  expect handled == 2
+  expect chat.first.len == 2
+}
+```
+
+```text
+ok    the second message is read after the first  (22 events)
+1 test(s), 0 failed
+```
+
+The runs are played in the order written, and the lines under a `run` are about that run.
+`expect handled == 1` reads the note as it stood after the first message, and `== 2` after
+the second. Written wrong, the first one stops the test there, and says so:
+
+```text
+FAIL  the second message is read after the first
+        main.leash:24: expected handled == 2: handled is 1
+1 test(s), 1 failed
+```
+
+- A `task`, `tool` or `judge` line answers the run it stands under, and any other run that
+  has no line of its own for that name. What is the same for all of them is written once.
+- There is one clock. `later 2d` between two runs lets two days go by; a `clock` line sets it
+  for the run it stands under, and may not go back.
+- `given` between two runs says what changed in the meantime, and the second run finds it.
+- A run left waiting on somebody stays so when the next one begins.
+
+It is also how to test work that is put off ([Notes and carried
+work](ch12-03-notes.md#the-last-word-replacing)): one run puts it in the queue, `later`
+brings its time, and the next run does it.
+
 ## What the checks would let through
 
 A passing test shows that the right result is accepted. It does not show

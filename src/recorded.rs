@@ -964,7 +964,14 @@ fn answer_line(
     }
     if data["value"]["always"] == true {
         let line = format!("answer {name} with {choice} always");
-        return Ok((line, TestStep::Always(name.into(), choice, None, 0)));
+        return Ok((line, TestStep::Always(name.into(), choice, false, None, 0)));
+    }
+    if data["value"]["always"] == "run" {
+        let when = data["value"]["entry"]["when"].as_str();
+        let said = when.map(|w| format!(" when {w}")).unwrap_or_default();
+        let line = format!("answer {name} with {choice} always this run{said}");
+        let when = when.map(String::from);
+        return Ok((line, TestStep::Always(name.into(), choice, true, when, 0)));
     }
     if choice == "provide" {
         let wants = ask["data"]["context"]["wants"].as_str();

@@ -4337,9 +4337,18 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                     return respond(&stream, code, &body);
                 }
             }
-            let done = if b["always"] == true && !b["edits"].is_null() {
+            let (always, this_run) = (&b["always"], b["always"] == "run");
+            if !always.is_null() && !always.is_boolean() && !this_run {
+                return respond(
+                    &stream,
+                    400,
+                    &json!({"error": "`always` is `true` (from now on, in every run) or `\"run\"` (for the rest of this one)"}),
+                );
+            }
+            let always = this_run || always == true;
+            let done = if always && !b["edits"].is_null() {
                 Err("`edits` changes this one call, and `always` speaks of calls like it: give one or the other".into())
-            } else if b["always"] == true {
+            } else if always {
                 let board =
                     crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
                 crate::autonomy::answer_always(
@@ -4350,6 +4359,7 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                     answer,
                     b["when"].as_str(),
                     role,
+                    this_run,
                 )
                 .map(|_| ())
             } else if !b["edits"].is_null() {
@@ -4414,6 +4424,26 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                     respond(&stream, 200, &s)
                 }
                 Err(m) => respond(&stream, refusal_code(&m), &json!({"error": m})),
+            }
+        }
+        // The points one can go back to, and a new run from one of them.
+        ("GET", ["runs", id, "history"]) => match readable(server, id, &req) {
+            Ok(path) => match crate::travel::history(&path) {
+                Ok(points) => {
+                    let points: Vec<Value> = points.iter().map(|p| p.json()).collect();
+                    respond(&stream, 200, &json!({"id": id, "points": points}))
+                }
+                Err(m) => respond(&stream, 404, &json!({"error": m})),
+            },
+            Err((code, m)) => respond(&stream, code, &json!({"error": m})),
+        },
+        ("POST", ["runs", id, "fork"]) => {
+            let Some(path) = journal_path(server, id) else {
+                return respond(&stream, 404, &json!({"error": "no such run"}));
+            };
+            match forked(server, id, &path, &req.body) {
+                Ok(v) => respond(&stream, 201, &v),
+                Err((code, m)) => respond(&stream, code, &json!({"error": m})),
             }
         }
         // Something said to the agents at work in it.
@@ -4790,10 +4820,20 @@ fn answered_before(journal: &str, ask: &str) -> Option<(String, Value, Value)> {
 /// What a refusal to stop a run is, as a status: not allowed, too late, or
 /// not understood.
 fn refusal_code(why: &str) -> u16 {
-    let may_not = ["may not stop", "may not pause", "may not speak"];
+    let may_not = [
+        "may not stop",
+        "may not pause",
+        "may not speak",
+        "may not go back",
+    ];
+    let not_now = [
+        "already ended",
+        "at work in this run",
+        "being played right now",
+    ];
     if may_not.iter().any(|m| why.contains(m)) {
         403
-    } else if why.contains("already ended") || why.contains("at work in this run") {
+    } else if not_now.iter().any(|m| why.contains(m)) {
         409
     } else {
         400
@@ -5134,13 +5174,6 @@ fn start(server: &Arc<Server>, stream: &Conn, req: &Request) -> std::io::Result<
         let code = if m.contains("may not run") { 403 } else { 400 };
         return respond(stream, code, &json!({"error": m}));
     }
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-    // One counter for the process, not one per tenant's server: the first
-    // runs of two tenants begun in the same millisecond had the same id.
-    static NEXT_RUN: AtomicU64 = AtomicU64::new(0);
     // `Idempotency-Key` (or `"key"` in the body): a start sent again, after
     // a response that was lost, finds the run the first one began, after a
     // restart and on any replica over the same folder. The id is made from
@@ -5232,19 +5265,7 @@ fn start(server: &Arc<Server>, stream: &Conn, req: &Request) -> std::io::Result<
             ),
         };
     }
-    // And a part that is this process's own: two replicas over one folder
-    // that begin a run in the same millisecond do not make the same id.
-    let mut id;
-    loop {
-        id = format!(
-            "r{now:x}{:03x}{}",
-            NEXT_RUN.fetch_add(1, Ordering::SeqCst) % 4096,
-            process_tag()
-        );
-        if !std::path::Path::new(&format!("{}/{id}.jsonl", server.runs)).exists() {
-            break;
-        }
-    }
+    let id = new_id(server);
     if let Some(done) = answer_living(stream, server, wf, &inputs, &id) {
         return done;
     }
@@ -5258,6 +5279,92 @@ fn start(server: &Arc<Server>, stream: &Conn, req: &Request) -> std::io::Result<
         stream,
         201,
         &json!({"id": id, "workflow": wf.name, "plan": server.program.plan, "new": true}),
+    )
+}
+
+/// An id no run of this server has.
+fn new_id(server: &Server) -> String {
+    // One counter for the process, not one per tenant's server: the first
+    // runs of two tenants begun in the same millisecond had the same id.
+    static NEXT_RUN: AtomicU64 = AtomicU64::new(0);
+    loop {
+        // And a part that is this process's own: two replicas over one folder
+        // that begin a run in the same millisecond do not make the same id.
+        let id = format!(
+            "r{:x}{:03x}{}",
+            crate::inbox::now_ms(),
+            NEXT_RUN.fetch_add(1, Ordering::SeqCst) % 4096,
+            process_tag()
+        );
+        if !std::path::Path::new(&format!("{}/{id}.jsonl", server.runs)).exists() {
+            return id;
+        }
+    }
+}
+
+/// Begins a run from a point of another one: `{before | at, set?, as}`. It is
+/// held to what the run it comes from is: the version of the program it was
+/// on, and who may go back in it. It counts as a start.
+fn forked(server: &Arc<Server>, from: &str, path: &str, b: &Value) -> Result<Value, (u16, String)> {
+    let wrong = |m: &str| Err((400, m.to_string()));
+    let back =
+        crate::travel::Back {
+            at: match &b["at"] {
+                Value::Null => None,
+                n => match n.as_u64() {
+                    Some(n) => Some(n as usize),
+                    None => return wrong(
+                        "`at` is the number of an event, as `GET /runs/{id}/history` lists them",
+                    ),
+                },
+            },
+            before: match &b["before"] {
+                Value::Null => None,
+                Value::String(s) => Some(s.clone()),
+                _ => return wrong("`before` is the name of a step, its path or its address"),
+            },
+            set: match &b["set"] {
+                Value::Null => vec![],
+                Value::Object(m) => m.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+                _ => return wrong("`set` is an object: {\"draft\": \"another text\"}"),
+            },
+        };
+    let role = b["as"].as_str().unwrap_or("");
+    let own = on_version(server, path).map_err(|m| (400, m))?;
+    let events = crate::journal::Journal::existing(path).map_err(|m| (400, m))?;
+    let first = events.events.first().cloned().unwrap_or(Value::Null);
+    let wf = (first["data"]["workflow"].as_str())
+        .and_then(|n| own.file.workflow(n))
+        .ok_or((404, "no such run".to_string()))?;
+    crate::runtime::may_fork(wf, role, !back.set.is_empty()).map_err(|m| (403, m))?;
+    let id = new_id(server);
+    let to = format!("{}/{id}.jsonl", server.runs);
+    // Asked last, when all else is right: a call that is refused is no start.
+    let mut code = None;
+    let mut may = |inputs: &Value| {
+        code = Some(400);
+        if let Some(run) = one_lives(server, &wf.name, inputs, &id)? {
+            code = Some(409);
+            return Err(crate::others::taken(wf, &run));
+        }
+        let (file, runs) = (&server.program.file, std::path::Path::new(&server.runs));
+        let now = crate::inbox::now_ms();
+        crate::tenant::admit_for(file, &server.tenant, runs, now, 0, true)
+            .inspect_err(|m| code = Some(begin_code(m)))?;
+        code = Some(500);
+        crate::versions::carry(path, &to)
+    };
+    let done = crate::travel::fork_if(&own.file, path, &to, &back, role, Some(&id), &mut may);
+    let done = done.map_err(|m| (code.unwrap_or_else(|| refusal_code(&m)), m))?;
+    crate::serve_ops::run_started();
+    go_ahead(server, &id);
+    spawn_run(server, id.clone(), None);
+    let changed: Vec<Value> = (done.changed.iter())
+        .map(|(step, was)| json!({"step": step, "was": was}))
+        .collect();
+    Ok(
+        json!({"id": id, "from": from, "workflow": wf.name, "kept": done.kept,
+        "dropped": done.dropped, "changed": changed}),
     )
 }
 
@@ -7304,14 +7411,20 @@ fn task_after(
         std::thread::sleep(Duration::from_millis(50));
     };
     let whole = given_whole(file, path, id, e, &view);
-    let task = a2a::task(
-        &view,
-        &whole,
-        &wf.name,
-        &context_of(path, id),
-        moved_at(path),
-    );
+    let task = task_seen(path, id, wf, &view, &whole);
     (view, task)
+}
+
+/// A run as a task, as `view` finds it. With no file in `whole`, the result
+/// says where each is fetched.
+fn task_seen(
+    path: &str,
+    id: &str,
+    wf: &Workflow,
+    view: &Value,
+    whole: &[crate::sent::Whole],
+) -> Value {
+    a2a::task(view, whole, &wf.name, &context_of(path, id), moved_at(path))
 }
 
 /// The files of a run that is done, for an answer that carries them.
@@ -7678,7 +7791,10 @@ fn agent(
         .map(String::as_str)
         .or_else(|| query_value(&req.query, "A2A-Version"));
     let call = match a2a::call(&req.body, said) {
-        Ok(c) => c,
+        Ok(c) => a2a::Call {
+            base: public_base(req),
+            ..c
+        },
         Err((id, f)) => return respond_with(stream, 200, &f.answer(&id), &headers),
     };
     match agent_answers(server, stream, req, wf, e, &call, &headers) {
@@ -7744,9 +7860,13 @@ fn agent_answers(
         Method::Get => {
             let (id, path) = mine(&p["id"])?;
             let (_, task) = task_after(&server.program.file, &path, &id, wf, e, Duration::ZERO);
+            let task = a2a::reached(task, &call.base);
             Ok(Some(a2a::task_sent(call.version, task)))
         }
-        Method::List => Ok(Some(tasks_listed(server, wf, e, p)?)),
+        Method::List => {
+            let all = tasks_listed(server, wf, e, p)?;
+            Ok(Some(a2a::reached(all, &call.base)))
+        }
         Method::Cancel => {
             let (id, path) = mine(&p["id"])?;
             let why = p["metadata"]["reason"].as_str().unwrap_or("");
@@ -7808,7 +7928,8 @@ fn agent_answers(
                 whole
             };
             let (_, task) = task_after(&server.program.file, &path, &id, wf, e, wait);
-            Ok(Some(a2a::sent(call.version, json!({"task": task}))))
+            let task = a2a::reached(json!({"task": task}), &call.base);
+            Ok(Some(a2a::sent(call.version, task)))
         }
     }
 }
@@ -7960,7 +8081,13 @@ fn tasks_listed(
                 continue;
             }
         }
-        let the_task = || task_after(&server.program.file, &path, &id, wf, e, Duration::ZERO).1;
+        // In a list, a file is where it is fetched: a hundred runs would
+        // hand over the files of a hundred.
+        let the_task = || {
+            let v = endpoint::view(&server.program.file, &path, &id, e)
+                .unwrap_or_else(|_| json!({"id": id, "state": "running", "asks": [], "said": []}));
+            task_seen(&path, &id, wf, &v, &[])
+        };
         if let Some(s) = p["status"]
             .as_str()
             .filter(|s| *s != "TASK_STATE_UNSPECIFIED")
@@ -8019,7 +8146,8 @@ fn task_events(
 ) -> std::io::Result<()> {
     let context = context_of(path, id);
     let send = |mut stream: &Conn, one: Value| -> std::io::Result<()> {
-        let one = json!({"jsonrpc": "2.0", "id": call.id, "result": a2a::sent(call.version, one)});
+        let one = a2a::sent(call.version, a2a::reached(one, &call.base));
+        let one = json!({"jsonrpc": "2.0", "id": call.id, "result": one});
         write!(stream, "data: {one}\n\n")?;
         stream.flush()
     };

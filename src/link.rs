@@ -433,31 +433,33 @@ pub fn link(file: &mut File) -> Vec<String> {
         bound_names(&w.body.steps, &mut run_names);
     }
     for t in &mut file.tests {
-        for (_, value) in &mut t.args {
-            bare(value, &agents, &nothing, &mut vec![]);
-        }
-        for s in &mut t.steps {
-            let each = |e: &mut Expr| bare(e, &agents, &run_names, &mut vec![]);
-            match s {
-                TestStep::Expect(Expectation::Expr(e, _), _)
-                | TestStep::Expect(Expectation::Snapshot { of: e, .. }, _)
-                | TestStep::Given(_, e)
-                | TestStep::Signal(_, e, _)
-                | TestStep::Answer(_, _, Some(e), _) => each(e),
-                TestStep::Expect(other, _) => {
-                    for (_, e) in other.seen_mut().iter_mut().flat_map(|c| &mut c.args) {
-                        each(e);
-                    }
-                }
-                TestStep::Task(_, attempts, _) => {
-                    for a in attempts {
-                        let said = a.returns.iter_mut().chain(&mut a.fails);
-                        said.chain(&mut a.so_far).for_each(&each);
-                    }
-                }
-                _ => {}
+        t.plays_mut(&mut |t| {
+            for (_, value) in &mut t.args {
+                bare(value, &agents, &nothing, &mut vec![]);
             }
-        }
+            for s in &mut t.steps {
+                let each = |e: &mut Expr| bare(e, &agents, &run_names, &mut vec![]);
+                match s {
+                    TestStep::Expect(Expectation::Expr(e, _), _)
+                    | TestStep::Expect(Expectation::Snapshot { of: e, .. }, _)
+                    | TestStep::Given(_, e)
+                    | TestStep::Signal(_, e, _)
+                    | TestStep::Answer(_, _, Some(e), _) => each(e),
+                    TestStep::Expect(other, _) => {
+                        for (_, e) in other.seen_mut().iter_mut().flat_map(|c| &mut c.args) {
+                            each(e);
+                        }
+                    }
+                    TestStep::Task(_, attempts, _) => {
+                        for a in attempts {
+                            let said = a.returns.iter_mut().chain(&mut a.fails);
+                            said.chain(&mut a.so_far).for_each(&each);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        });
     }
     for a in &mut file.agents {
         let own: HashSet<String> = a.params.iter().map(|p| p.name.clone()).collect();

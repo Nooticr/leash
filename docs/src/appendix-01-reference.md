@@ -892,8 +892,8 @@ A method with nothing to give may be written with or without `()`:
 | `.is_date`, `.is_email`, `.is_url`, `.is_upper`, `.is_lower`, `.is_iban` | `Bool` |
 | `.to_iban`, `.iban_country`, `.iban_printed` | IBANs |
 | `.add_days(n)`, `.days_until(other)`, `.weekday` | on a date `YYYY-MM-DD` |
-| `.add_months(n)`, `.add_years(n)`, `.add_workdays(n)`, `.workdays_until(other)`, `.is_weekend`, `.month_start`, `.month_end`, `.week_start`, `.year_of`, `.month_of`, `.day_of`, `.iso_week`, `.formatted(pattern)` | on a date `YYYY-MM-DD` ([Time](std/time.md)) |
-| `.is_moment`, `.add_minutes(n)`, `.add_hours(n)`, `.minutes_until(other)`, `.day_in(zone)`, `.time_in(zone)` | on a moment `2027-01-01T23:30:00Z`, as `started` is |
+| `.add_months(n)`, `.add_years(n)`, `.add_workdays(n)`, `.workdays_until(other)`, `.is_weekend`, `.month_start`, `.month_end`, `.week_start`, `.year_of`, `.month_of`, `.day_of`, `.iso_week`, `.moment_at("09:00", zone)`, `.formatted(pattern)` | on a date `YYYY-MM-DD` ([Time](std/time.md)) |
+| `.is_moment`, `.add_minutes(n)`, `.add_hours(n)`, `.minutes_until(other)`, `.day_in(zone)`, `.time_in(zone)`, `.next_at("02:00", zone)` | on a moment `2027-01-01T23:30:00Z`, as `started` is |
 | `.to_upper`, `.to_lower` | `Text` |
 | `.paragraphs`, `.headings`, `.section(title)`, `.pieces(n)` | see [Large texts](#large-texts) |
 | `.matches(p)` | `Bool`: a pattern (a regular expression) is found in it |
@@ -5493,7 +5493,7 @@ policy {
     [always] <level> for <tools> ...
     ...
     <level> otherwise ...
-    <role> may change it up to <level> [for <tools>] [when <condition>] [even untrusted]
+    <role> may change it up to <level> [in one run] [for <tools>] [when <condition>] [even untrusted]
     ...
   }
 }
@@ -5520,7 +5520,8 @@ alone. A condition reads the call's arguments by name, as a `require` does.
 
 The last arm is `otherwise`. A `may change` line says which role may loosen
 the rule while the program runs, how far, and for which calls; anything else
-can only be tightened, and what the code says `never` to stays `never`. The
+can only be tightened, and what the code says `never` to stays `never`. With
+`in one run`, the line is a bound on `approve --always run` alone. The
 setting is kept on the board beside the runs, versioned, with its history:
 `leash rules <program>` shows it, `leash rules <program> set <rule> <level>
 [when <condition>] --as ROLE [--reason TEXT]` and `… reset <rule> --as ROLE`
@@ -5558,7 +5559,8 @@ The strictest line wins: a rule, `approve`, a `gate` and a limit must each
 let a call through. Answering a rule's question with `leash answer RUN ID
 approve --always [--when COND]` lets this call through and sets the rule to
 `auto` for calls like it (the same arm, and the `when`), if the person's role
-may loosen it that far; `reject --always` sets `never`. A `propose rule`
+may loosen it that far; `reject --always` sets `never`. `--always run` does the
+same for the rest of this run only: it is on its journal, and sets nothing. A `propose rule`
 step asks the roles of the `may change` lines; only a yes sets the rule.
 
 The compiler refuses a rule with no `otherwise`, an arm after it, a role not
@@ -5568,7 +5570,7 @@ calls the code says `never` to; an arm or bound `for` a tool the rule does
 not speak of, `always auto`, a backup or timeout on an arm that does not ask,
 `even untrusted` on a ceiling of `ask`. In a test: `rule refunds set auto
 [for <scope>] [as owner] [when cents <= 10000]`, `rule refunds reset [for
-<scope>]`, `answer t with approve always`,
+<scope>]`, `answer t with approve always`, `answer t with approve always this run`,
 and `expect rule refunds notify` (the level of the last call the rule
 weighed).
 
@@ -6965,6 +6967,7 @@ never asked for.
 | `answer q with reject "<why>"` | a no, and its reason |
 | `answer q with provide <value>` | a person provides the value |
 | `answer q when <condition> with …` | answers each question `q` the condition holds for (the loop's item, `round` …); a line without a `when` leaves those to it |
+| `run ...` (a second one) | a second run, on what the first left (notes, memories, sessions, queues, locks); the lines under it are about it ([Several runs in one test](ch14-01-tests.md#several-runs-in-one-test)) |
 | `later <duration>` | time goes by: a timeout or a wait comes; after the run, the board looks at its handoffs again |
 | `signal s(<value>)` | a signal arrives while the run waits; several are sent one at a time, each once the run waits again |
 | `cancel as role ["<reason>"]` | the run is told to stop where it waits |
@@ -7865,7 +7868,7 @@ no program, `leash run` uses the current directory.
 | `leash status <RUN.jsonl> [program] [--watch yes] [--format text\|json]` | the state of a run; `json`: each step's `state`, `attempts`, model, tokens, `ensures`, `output` and `asks`, and with the program, `graph`: the plan with each step's state, `skipped` and `not played` included |
 | `leash answer <RUN.jsonl> <ask-id> <approve\|reject\|retry\|provide\|abort> --as ROLE [--who NAME] [--value JSON]` | answers a run's question; `--who` names the person (`run` takes it too: who started the run) |
 | `leash policy show <program>` | what each agent may do with each tool: the program's policy and each `policy for` |
-| `leash answer <RUN.jsonl> <ask-id> approve\|reject --always [--when COND] --as ROLE [--program DIR]` | answers a rule's question, and sets the rule for calls like it from now on |
+| `leash answer <RUN.jsonl> <ask-id> approve\|reject --always [run] [--when COND] --as ROLE [--program DIR]` | answers a rule's question, and sets the rule for calls like it from now on; `run`: for the rest of this run only |
 | `leash rules <program> [--runs DIR]` | the rules the owner can adjust: the code, what is set now, every scope it can be set for, the history |
 | `leash rules <program> set <rule> <level> [for <scope>] [when <cond>] --as ROLE [--reason TEXT]` | changes a rule while the program runs, for every call or one tool, set, agent or workflow, within the bounds in the code |
 | `leash rules <program> reset <rule> [for <scope>] --as ROLE` | gives a rule (or one scope of it) back to the code |
@@ -7885,7 +7888,7 @@ no program, `leash run` uses the current directory.
 | `leash steps <program> [--runs DIR] [--since 7d] [--workflow NAME] [--all-versions yes] [--json yes]` | per task across finished runs: attempts, first-try pass rate, refusing `ensure`s, judge refusals, escalations, tokens and money per agent, and whether the small model holds it (read-only; thresholds `--holds-first-try`, `--holds-escalation`, `--hand-over-escalation`, `--hand-over-first-try`, `--min-runs`) |
 | `leash adopt <program> <RUN.jsonl> [--workflow NAME] [--as NAME]` | keeps a workflow an agent wrote in that run as `workflows/NAME.leash`, for a person to read; never writes over a file |
 | `leash history <RUN.jsonl>` | the points of a run one can go back to |
-| `leash fork <program> <RUN.jsonl> --to NEW.jsonl (--at EVENT \| --set STEP=JSON)` | a new run from a point of an old one |
+| `leash fork <program> <RUN.jsonl> --to NEW.jsonl [--before STEP \| --at EVENT] [--set STEP=JSON ...] [--as ROLE]` | a new run from a point of an old one, with an input or a step's result changed |
 | `leash trace <RUN.jsonl> [--to URL] [--out FILE] [--service NAME]` | the run as OpenTelemetry spans |
 | `leash migrate <program> <RUN.jsonl> [--as ROLE] [--dry-run yes]` | carries a waiting run to the program as it is now |
 | `leash versions [prune] <program> [--runs DIR]` | the versions runs are on; prune those no run needs |

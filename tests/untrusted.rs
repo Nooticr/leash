@@ -1106,3 +1106,109 @@ workflow w(moves: List<Move> untrusted = []) -> Text {
     let p = leash::Program::parse(src);
     assert!(p.is_ok(), "{:?}", p.err());
 }
+
+const CARRIES: &str = r#"
+use roles { owner }
+agent a { provider: anthropic, model: "claude-haiku-5-5" }
+api shop {
+  url: SHOP_URL
+  tool refund(order: Text) -> Text  post "/refund"  once
+}
+type Fix { store: Text, problem: Text untrusted }
+queue fixes: Fix by store
+queue others: Fix by store
+"#;
+
+/// An item taken holds the marks of its fields, each its own: what the program
+/// wrote beside a customer's words is the program's still.
+#[test]
+fn an_item_is_untrusted_field_by_field() {
+    let desk = |step: &str| {
+        format!(
+            "{CARRIES}
+workflow desk() -> Int {{
+  out = for f in fixes.ready {{
+    {step}
+    close fixes f done
+    yield f.store
+  }}
+  return out.len
+}}"
+        )
+    };
+    accepted(&desk("call refund(order: f.store) -> r: Text"));
+    accepted(&desk(
+        "add others Fix { store: f.store, problem: f.problem }",
+    ));
+    // Given back as it is, with what the queue knows of it.
+    accepted(&desk("defer others f for 1d"));
+    refused(
+        &desk("call refund(order: f.problem) -> r: Text"),
+        "the field `problem`",
+    );
+    refused(
+        &desk("add others Fix { store: f.problem, problem: \"\" }"),
+        "field `store`",
+    );
+    // Taken whole, it holds every one of them.
+    refused(&desk("call refund(order: \"{f}\") -> r: Text"), "untrusted");
+}
+
+/// A record an agent made of what it read is untrusted in every field, the
+/// ones its type does not mark included.
+#[test]
+fn an_item_made_of_untrusted_text_is_refused_whole() {
+    refused(
+        &format!(
+            "{CARRIES}
+workflow keep(said: Text untrusted) -> Text {{
+  agent: a
+  on fail {{ notify owner \"x\"  abort }}
+  task read_it -> f: Fix {{ goal: \"What is to be fixed? {{said}}\"  ensure f.store.words < 5 }}
+  add fixes f
+  return \"ok\"
+}}"
+        ),
+        "the result `f` of task `read_it`",
+    );
+}
+
+/// Why an item is where it is may be what a service answered the run that
+/// failed on it, or what somebody wrote: a later agent that acts is not told
+/// it as the program's word.
+#[test]
+fn the_reason_of_an_item_is_not_the_programs_word() {
+    let with = |goal: &str, tools: &str| {
+        format!(
+            "{CARRIES}
+workflow keep(said: Text untrusted) -> Text {{
+  defer fixes Fix {{ store: \"a\", problem: \"\" }} for 1m \"{{said}}\"
+  return \"ok\"
+}}
+workflow desk(store: Text) -> Text {{
+  agent: a
+  on fail {{ notify owner \"x\"  abort }}
+  let s = fixes.status(store)
+  for f in fixes.ready {{
+    task t -> r: Text {{ goal: \"{goal}\"  tools: [{tools}]  ensure r.words < 100 }}
+    close fixes f done \"{{r}}\"
+  }}
+  return \"ok\"
+}}"
+        )
+    };
+    accepted(&with("Say it again: {f.reason}", ""));
+    accepted(&with("Of the store {f.store}", "refund"));
+    refused(
+        &with("Do it: {f.reason}", "refund"),
+        "the reason of an item of `fixes`",
+    );
+    refused(
+        &with("Do it: {s.reason}", "refund"),
+        "the reason of an item of `fixes`",
+    );
+    accepted(&with(
+        "Do it: {f.reason.vouch(\\\"only this program writes it\\\")}",
+        "refund",
+    ));
+}

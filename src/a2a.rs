@@ -168,6 +168,8 @@ pub struct Call {
     pub version: Version,
     pub method: Method,
     pub params: Value,
+    /// Where its caller reached this server.
+    pub base: String,
 }
 
 /// The version a caller says (`A2A-Version`), or, when it says none, the one
@@ -224,6 +226,7 @@ pub fn call(body: &Value, said: Option<&str>) -> Result<Call, (Value, Fault)> {
         version: *version,
         method: *method,
         params,
+        base: String::new(),
     })
 }
 
@@ -827,16 +830,47 @@ fn question(ask: &Value) -> Value {
     ])
 }
 
+/// The addresses of files, as whoever is told of them can ask for them: a
+/// part says where on this server a file is, and `base` where the server is.
+pub fn reached(mut said: Value, base: &str) -> Value {
+    fn each(v: &mut Value, base: &str) {
+        for a in v["artifacts"].as_array_mut().into_iter().flatten() {
+            parts(a, base);
+        }
+    }
+    fn parts(artifact: &mut Value, base: &str) {
+        for p in artifact["parts"].as_array_mut().into_iter().flatten() {
+            if let Some(at) = p["url"].as_str().filter(|u| u.starts_with('/')) {
+                p["url"] = json!(format!("{base}{at}"));
+            }
+        }
+    }
+    each(&mut said, base);
+    if said["task"].is_object() {
+        each(&mut said["task"], base);
+    }
+    if said["artifactUpdate"].is_object() {
+        parts(&mut said["artifactUpdate"]["artifact"], base);
+    }
+    for t in said["tasks"].as_array_mut().into_iter().flatten() {
+        each(t, base);
+    }
+    said
+}
+
 /// The result, as the one thing a task hands over: its files whole, each by
-/// the name the result says for it.
+/// the name the result says for it, or where it is fetched, for one that is
+/// not in `whole`.
 pub fn artifact(name: &str, view: &Value, whole: &[Whole]) -> Value {
     let mut result = view["result"].clone();
+    let mut apart = vec![];
     for f in view["files"].as_array().into_iter().flatten() {
         let (Some(at), Some(name)) = (f["href"].as_str(), f["name"].as_str()) else {
             continue;
         };
-        if whole.iter().any(|(n, ..)| n == name) {
-            result = crate::sent::renamed(&result, at, name);
+        result = crate::sent::renamed(&result, at, name);
+        if !whole.iter().any(|(n, ..)| n == name) {
+            apart.push((name, at));
         }
     }
     let mut parts = vec![match &result {
@@ -844,13 +878,16 @@ pub fn artifact(name: &str, view: &Value, whole: &[Whole]) -> Value {
         v => json!({"data": v, "mediaType": "application/json"}),
     }];
     // One file and nothing else is itself, not its name.
-    if whole.iter().any(|(n, ..)| result == n.as_str()) {
+    if whole.iter().any(|(n, ..)| result == n.as_str()) || apart.iter().any(|(n, _)| result == *n) {
         parts.clear();
     }
     for (name, mime, bytes) in whole {
         parts.push(
             json!({"raw": crate::endpoint::base64(bytes), "filename": name, "mediaType": mime}),
         );
+    }
+    for (name, at) in apart {
+        parts.push(json!({"url": at, "filename": name}));
     }
     json!({"artifactId": "result", "name": name, "parts": parts})
 }

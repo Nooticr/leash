@@ -101,12 +101,13 @@ const USAGE: &str = "leash: a workflow language for agents
                `main`; with no role, the first that may run it.
   leash answer <RUN.jsonl> <ask-id> <approve|reject|retry|provide|abort>
                 --as ROLE [--who NAME] [--value JSON] [--reason TEXT] [--edits JSON]
-                [--always] [--when COND] [--program DIR]
+                [--always [run]] [--when COND] [--program DIR]
                                          `--reason`: with `reject`, why: on record, and what an
                                          agent hears where the policy says `refused skip`
                                          `--edits`: a queued call approved with these inputs changed
                                          `approve --always`: yes, and from now on calls like it go
-                                         alone (`reject --always`: never), as far as the rule lets
+                                         alone (`reject --always`: never), as far as the rule lets;
+                                         `--always run`: for the rest of this run only
   leash cancel <program> <RUN.jsonl> --as ROLE [--reason TEXT] [--spawned yes]
                                          stop a run: nothing more is done in it, and each
                                          workflow under way plays its `on cancel`
@@ -270,7 +271,7 @@ const USAGE: &str = "leash: a workflow language for agents
                                          the run as OpenTelemetry spans (OTLP/JSON): printed, written,
                                          or sent to a collector. `leash run --trace URL` sends it
                                          when the run ends
-  leash fork   <program> <RUN.jsonl> --to NEW.jsonl (--at EVENT | --set STEP=JSON) [--as ROLE]
+  leash fork   <program> <RUN.jsonl> --to NEW.jsonl [--before STEP | --at EVENT] [--set STEP=JSON ...] [--as ROLE]
                                          a new run: this one as it stood after an event, or with a
                                          step's result changed; `leash run --journal NEW.jsonl` plays it on
   leash migrate <program> <RUN.jsonl> [--as ROLE] [--dry-run yes]
@@ -338,7 +339,7 @@ const USAGE: &str = "leash: a workflow language for agents
   leash notes  <program> [workflow] [set NAME JSON | clear [NAME]] [--runs DIR]
                                          what workflows keep between runs: show, edit, clear
   leash carried <program> [queue [state]] [--runs DIR] [--figures]
-                                         work carried to later runs; `queue add JSON [until DATE]`,
+                                         work carried to later runs; `queue add JSON [replacing] [until DATE]`,
                                          `queue release|ready|drop ID`, `queue close ID done|blocked [why]`;
                                          `--figures`: time to take and close, reopened, overdue, approvals
   leash locks  <program> [release NAME [KEY]] [--runs DIR] [--transport URL]
@@ -481,6 +482,8 @@ fn real_main() -> i32 {
             // `--filter a --filter b` is `--filter a,b`.
             match flags.get_mut(name) {
                 Some(was) if name == "filter" => *was = format!("{was},{value}"),
+                // Each `--set a=1` is one more of them.
+                Some(was) if name == "set" => *was = format!("{was}\u{1f}{value}"),
                 _ => {
                     flags.insert(name.to_string(), value);
                 }
@@ -1702,7 +1705,7 @@ fn cmd_history(journal: &str) -> Result<i32, String> {
             p.what.replace('\n', " ")
         );
     }
-    println!("\n`leash fork <program> {journal} --to NEW.jsonl --at N` goes back to the run as it stood after event N.");
+    println!("\n`leash fork <program> {journal} --to NEW.jsonl --at N` goes back to the run as it stood after event N, and `--before STEP` to before that step.");
     Ok(0)
 }
 
@@ -1717,29 +1720,25 @@ fn cmd_fork(path: &str, journal: &str, flags: &HashMap<String, String>) -> Resul
         })?),
         None => None,
     };
-    let set = match flags.get("set") {
-        Some(s) => {
-            let (addr, v) = s
-                .split_once('=')
-                .ok_or("--set takes STEP=JSON, like --set 1.4=\"a new note\"")?;
-            let v: Value = serde_json::from_str(v).unwrap_or(Value::String(v.to_string()));
-            Some((addr.trim().to_string(), v))
-        }
-        None => None,
+    let mut set = vec![];
+    for s in flags.get("set").into_iter().flat_map(|s| s.split('\u{1f}')) {
+        let (name, v) = s.split_once('=').ok_or(
+            "--set takes STEP=JSON, like --set draft='\"a new note\"', or an input of the run",
+        )?;
+        let v: Value = serde_json::from_str(v).unwrap_or(Value::String(v.to_string()));
+        set.push((name.trim().to_string(), v));
+    }
+    let back = leash::travel::Back {
+        at,
+        before: flags.get("before").cloned(),
+        set,
     };
     let by = flags.get("as").map(String::as_str).unwrap_or("owner");
     // A run forked is on the version it was on: it is read on it, and the
     // fork carries it along.
     let on = leash::versions::on(&program, journal)?;
     let there = on.as_ref().unwrap_or(&program);
-    let f = leash::travel::fork(
-        &there.file,
-        journal,
-        to,
-        at,
-        set.as_ref().map(|(a, v)| (a.as_str(), v.clone())),
-        by,
-    )?;
+    let f = leash::travel::fork(&there.file, journal, to, &back, by)?;
     if on.is_some() {
         leash::versions::carry(journal, to)?;
     }
@@ -1747,8 +1746,8 @@ fn cmd_fork(path: &str, journal: &str, flags: &HashMap<String, String>) -> Resul
         "{to}: a new run, {} event(s) of {journal} kept, {} to be played again",
         f.kept, f.dropped
     );
-    if let Some((addr, was)) = f.changed {
-        println!("step {addr} was {}", leash::expr::short(&was, 120));
+    for (name, was) in f.changed {
+        println!("{name} was {}", leash::expr::short(&was, 120));
     }
     println!("play it on with: leash run {path} --journal {to}");
     Ok(0)
@@ -5521,6 +5520,15 @@ fn cmd_answer(
             .filter(|d| !d.as_os_str().is_empty())
             .unwrap_or(std::path::Path::new("."));
         let board = leash::board::FileBoard(beside.join("board.json"));
+        let this_run = match flags["always"].as_str() {
+            "yes" => false,
+            "run" => true,
+            other => {
+                return Err(format!(
+                    "`--always` stands alone (from now on, in every run) or says `run` (for the rest of this one), not `{other}`"
+                ))
+            }
+        };
         let done = leash::autonomy::answer_always(
             &program.file,
             &board,
@@ -5529,7 +5537,15 @@ fn cmd_answer(
             answer,
             flags.get("when").map(String::as_str),
             role,
+            this_run,
         )?;
+        if this_run {
+            println!(
+                "recorded: {role} answered `{answer}` to {id}, and for the rest of this run: {}. Run again with the same journal to continue.",
+                done["to"].as_str().unwrap_or("")
+            );
+            return Ok(0);
+        }
         println!(
             "recorded: {role} answered `{answer}` to {id}, and from now on: {} (version {}). Run again with the same journal to continue.",
             done["to"].as_str().unwrap_or(""),

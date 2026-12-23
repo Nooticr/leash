@@ -197,7 +197,7 @@ punctuation."
     ;; actions and clauses
     "run" "call" "start" "spawn" "ask" "expose" "ensure" "forbid" "disclose"
     "persona" "check" "judge" "learns" "reuse" "teaches" "told" "must" "should" "by"
-    "emit" "post" "notify" "escalate" "backoff" "fails" "schedule" "cron"
+    "emit" "post" "notify" "escalate" "backoff" "replacing" "fails" "schedule" "cron"
     "every" "zone" "shift" "choices" "overlap" "on" "before" "after" "gate" "approve"
     "approves" "limit" "log" "expect" "cancel" "given" "returns" "takes" "calls"
     "called" "as" "allow" "deny" "quorum" "starter" "queued" "asked" "edits" "who" "clock" "mask"

@@ -35,6 +35,20 @@ pub struct TestReport {
     pub snapshots: Vec<crate::snapshot::Taken>,
 }
 
+impl TestReport {
+    /// What the next run of the test gave, after what this one did.
+    fn goes_on(&mut self, next: TestReport) {
+        self.failures.extend(next.failures);
+        self.events += next.events;
+        self.holes.extend(next.holes);
+        self.said.extend(next.said);
+        self.denied.extend(next.denied);
+        self.calls.extend(next.calls);
+        self.journal.extend(next.journal);
+        self.snapshots.extend(next.snapshots);
+    }
+}
+
 /// A call the engine refused, as the journal says it.
 #[derive(Debug, Clone)]
 pub struct Denied {
@@ -1469,12 +1483,100 @@ pub fn run_test_debugged<'f>(
     play(file, plan, test, debug, None)
 }
 
+/// What the runs of one test share: what each leaves is what the next finds.
+#[derive(Default)]
+struct World {
+    board: Arc<crate::board::MemoryBoard>,
+    runs: crate::runtime::others::Runs,
+    /// Which lines have answered, and how often each tool was asked the same.
+    played: Arc<Mutex<Vec<usize>>>,
+    asked: Arc<Mutex<HashMap<String, usize>>>,
+    /// Where the clock stands as the next run begins, once one has been.
+    clock: Option<u64>,
+    /// Which run this is, from 0, and whether it is the last.
+    nth: usize,
+    last: bool,
+    /// The file of each snapshot of the test, by its line.
+    snapshots: Vec<(String, usize)>,
+}
+
+/// A test, played: each of its runs in turn, on what the ones before it left.
 fn play<'f>(
     file: &'f File,
     plan: &str,
     test: &'f TestDecl,
     debug: Option<Arc<dyn crate::runtime::Debugger + 'f>>,
     tape: Option<Arc<Mutex<crate::recorded::Tape>>>,
+) -> TestReport {
+    let mut world = World {
+        last: test.then.is_empty(),
+        snapshots: crate::snapshot::of_test(test),
+        ..Default::default()
+    };
+    if world.last {
+        return play_run(file, plan, test, debug, tape, &mut world);
+    }
+    // One clock for all of them: it stands still between what the test says.
+    world.clock = Some(crate::inbox::now_ms());
+    let mut whole: Option<TestReport> = None;
+    for k in 0..=test.then.len() {
+        (world.nth, world.last) = (k, k == test.then.len());
+        let run = one_of(file, test, k);
+        // What an attempt, or a candidate, took of the script is a run's own.
+        let own = |key: &String| key.ends_with("\u{0}again") || key.ends_with("\u{0}candidate");
+        world.asked.lock().unwrap().retain(|key, _| !own(key));
+        let r = play_run(file, plan, &run, debug.clone(), tape.clone(), &mut world);
+        let failed = !r.failures.is_empty();
+        match &mut whole {
+            None => whole = Some(r),
+            Some(w) => w.goes_on(r),
+        }
+        // What comes after a run that went wrong says little.
+        if failed {
+            break;
+        }
+    }
+    whole.expect("a test has a run")
+}
+
+/// Run `k` of a test as a test of its own, each line where it stands in the
+/// whole: what another run is given, does or is expected to do is left out,
+/// and what a task or a tool answers is said by the lines under this run, or,
+/// for one that has none there, by those of the others.
+fn one_of(file: &File, test: &TestDecl, k: usize) -> TestDecl {
+    let own = test.plays().nth(k).expect("one of its runs");
+    let here: Vec<_> = own.steps.iter().filter_map(TestStep::stands_for).collect();
+    let mut steps = vec![];
+    for (j, run) in test.plays().enumerate() {
+        for s in &run.steps {
+            let kept = j == k
+                || match s {
+                    TestStep::Tenant(..) | TestStep::Trial(..) | TestStep::Trusted(..) => true,
+                    // What the application gives every run (`use context`).
+                    TestStep::Given(name, _) => j < k && file.context.contains(name),
+                    s => s.stands_for().is_some_and(|(what, name, _)| {
+                        !here
+                            .iter()
+                            .any(|(w, n, always)| *w == what && *n == name && *always)
+                    }),
+                };
+            steps.push(if kept { s.clone() } else { TestStep::Elsewhere });
+        }
+    }
+    TestDecl {
+        steps,
+        then: vec![],
+        ..own.clone()
+    }
+}
+
+fn play_run<'f>(
+    file: &'f File,
+    plan: &str,
+    test: &TestDecl,
+    debug: Option<Arc<dyn crate::runtime::Debugger + 'f>>,
+    tape: Option<Arc<Mutex<crate::recorded::Tape>>>,
+    world: &mut World,
 ) -> TestReport {
     let mut report = TestReport {
         name: test.name.clone(),
@@ -1506,7 +1608,7 @@ fn play<'f>(
     let holder = crate::others::holder(file, wf, &Value::Object(inputs.clone()))
         .unwrap_or_else(|_| wf.name.clone());
     // The team's board for this test: its own, begun from what the test gives.
-    let board = Arc::new(crate::board::MemoryBoard::default());
+    let board = world.board.clone();
     for s in &test.steps {
         if let TestStep::GivenKept(name, key, value) = s {
             if let Err(m) = given_kept(file, &*board, name, key, value) {
@@ -1658,6 +1760,16 @@ fn play<'f>(
             .map(|t| t.timestamp_millis() as u64),
         _ => None,
     });
+    if let (Some(at), Some(was), true) = (frozen, world.clock, world.nth > 0) {
+        if at < was {
+            fail(
+                &mut report,
+                "`clock` goes back to before the end of the run before it".into(),
+            );
+            return report;
+        }
+    }
+    let frozen = frozen.or(world.clock);
     // What each queue holds before the run, as earlier runs left it.
     let start = frozen.unwrap_or_else(crate::inbox::now_ms);
     for s in &test.steps {
@@ -1668,7 +1780,7 @@ fn play<'f>(
         }
     }
     // The runs of other workflows, as this one finds them.
-    let runs: crate::runtime::others::Runs = Arc::default();
+    let runs = world.runs.clone();
     for s in &test.steps {
         if let TestStep::GivenRun(g) = s {
             match given_run(file, g, start) {
@@ -1734,7 +1846,13 @@ fn play<'f>(
             };
             let at = frozen.unwrap_or_else(crate::inbox::now_ms);
             let signals: Vec<Value> = (1..=n)
-                .map(|i| json!({"id": format!("{}-test-{i}", l.signal), "at": at, "by": test.role}))
+                .map(|i| {
+                    let i = match world.nth {
+                        0 => i.to_string(),
+                        nth => format!("{}-{i}", nth + 1),
+                    };
+                    json!({"id": format!("{}-test-{i}", l.signal), "at": at, "by": test.role})
+                })
                 .collect();
             json!({"signal": l.signal, "from": "test", "signals": signals})
         }
@@ -1755,10 +1873,10 @@ fn play<'f>(
     let watched = Arc::new(crate::events::MemorySeen::new());
     let mut outcome;
     let said: Arc<Mutex<Vec<Exchange>>> = Arc::default();
-    let played: Arc<Mutex<Vec<usize>>> = Arc::default();
+    let played = world.played.clone();
     // What was answered in turn goes on where it was when the run had to
     // wait for someone.
-    let asked: Arc<Mutex<HashMap<String, usize>>> = Arc::default();
+    let asked = world.asked.clone();
     // The runs queued calls were handed to: each with its journal and where
     // it stands.
     let queued_asked: Arc<Mutex<Vec<crate::runtime::Spawn>>> = Arc::default();
@@ -2019,7 +2137,7 @@ fn play<'f>(
                         fail(&mut report, m);
                     }
                 }
-                TestStep::Always(name, choice, when, _) => {
+                TestStep::Always(name, choice, this_run, when, _) => {
                     let open = pending.iter().find(|ask| {
                         step_name(ask["path"].as_str().unwrap_or("")) == name
                             && ask["data"]["context"]["rule"].is_string()
@@ -2033,7 +2151,8 @@ fn play<'f>(
                     moved = true;
                     let role = d["roles"][0].as_str().unwrap_or("").to_string();
                     let ctx = &d["context"];
-                    let said = format!("answer {name} with {choice} always");
+                    let here = if *this_run { " this run" } else { "" };
+                    let said = format!("answer {name} with {choice} always{here}");
                     let change = crate::autonomy::always(
                         file,
                         ctx["rule"].as_str().unwrap_or(""),
@@ -2042,8 +2161,16 @@ fn play<'f>(
                         choice == "approve",
                         when.as_deref(),
                         &role,
+                        *this_run,
                     );
                     match change {
+                        Ok(c) if *this_run => {
+                            let at = crate::inbox::now_ms() + skew;
+                            let value = Some(c.here(at));
+                            if let Err(m) = journal.record_answer(&id, choice, value, &role) {
+                                fail(&mut report, format!("{said}: {m}"));
+                            }
+                        }
                         Ok(mut c) => {
                             c.reason = format!("{choice} always, answering {id}");
                             c.via = "test".into();
@@ -2190,6 +2317,9 @@ fn play<'f>(
         }
     }
     let clock_now = frozen.unwrap_or_else(crate::inbox::now_ms) + skew;
+    if world.clock.is_some() {
+        world.clock = Some(clock_now);
+    }
     report.events = journal.events.len();
     report.journal = journal.events.clone();
     report.calls = crate::offered::calls(&journal.events);
@@ -2251,6 +2381,8 @@ fn play<'f>(
             }
         };
         match s {
+            // Another run of the test may yet need it.
+            _ if !world.last => {}
             TestStep::Task(n, _, Some(_)) if !played.contains(&i) => {
                 let k = nth(&|x| matches!(x, TestStep::Task(m, ..) if m == n));
                 report.failures.push(format!(
@@ -2307,7 +2439,7 @@ fn play<'f>(
             _ => {}
         }
         drop(played);
-        if let (TestStep::Always(name, choice, _, _), false) = (s, used[i]) {
+        if let (TestStep::Always(name, choice, ..), false) = (s, used[i]) {
             report.failures.push(format!(
                 "`answer {name} with {choice} always` was never asked for by a rule"
             ));
@@ -2348,7 +2480,6 @@ fn play<'f>(
         }
         scope
     };
-    let mut snapshot_files = crate::snapshot::of_test(test).into_iter();
     for s in &test.steps {
         let TestStep::Expect(e, line) = s else {
             continue;
@@ -2369,7 +2500,8 @@ fn play<'f>(
         };
         let problem = match e {
             Expectation::Snapshot { of, src, .. } => {
-                let (file_name, _) = snapshot_files.next().unwrap_or_default();
+                let at = world.snapshots.iter().find(|(_, l)| l == line);
+                let file_name = at.map(|(f, _)| f.clone()).unwrap_or_default();
                 report.snapshots.push(crate::snapshot::Taken {
                     line: *line,
                     file: file_name,

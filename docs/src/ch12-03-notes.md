@@ -307,6 +307,7 @@ it is still open is not added twice, and keeps its history.
 | `defer fixes f for 1d` | carries it, ready this long after the step |
 | `defer fixes f until 2027-01-04` | carries it, ready on that date, where the program or the client is ([zone](std/time.md)), or at a moment |
 | `defer fixes f until connected(f.store)` | carries it, ready when a `rule` holds, asked each time a run looks |
+| `add fixes f replacing`, `defer fixes f replacing for 10m` | the same, and if the item is there already, what is said now takes the place of what was said |
 | `for f in fixes.ready limit 20 { … }` | takes what is ready, oldest first, at most 20, and loops over it |
 | `close fixes f done` | ends the item |
 | `close fixes f blocked "why"` | ends it, saying why it could not be done |
@@ -320,6 +321,174 @@ A `rule` named by `defer … until` may `check` a tool: it is how the
 application's own data decides when work is ready. [`examples/carried`](https://github.com/nooticr/leash/tree/main/examples/carried/)
 defers each fix `until connected(f.store)`, a rule that asks the shop's API
 whether the store is connected.
+
+### The last word: `replacing`
+
+A page is saved twenty times while somebody writes it, and is worth summing up once, when
+they have stopped. `add` and `defer` keep the item they find: the first draft would stay.
+With `replacing`, an open item found again takes the new value, the new reason and the new
+time:
+
+*Listing 12-14a: summed up once it has been quiet for ten minutes (main.leash)*
+
+```leash
+use roles { owner }
+
+agent writer { provider: anthropic, model: "claude-haiku-5-5" }
+
+type Edit { page: Text, text: Text untrusted }
+
+queue edits: Edit by page
+
+workflow saved(page: Text, text: Text untrusted) -> Text {
+  defer edits Edit { page: page, text: text } replacing for 10m "it is still being written"
+  return "kept"
+}
+
+workflow summaries() -> Int {
+  on ready edits as owner
+  agent: writer
+  on fail { notify owner "a page has no summary" }
+  done = for e in edits.ready limit 5 {
+    task sum_up -> line: Text {
+      goal: "One line about this page: {e.text}"
+      ensure line.words <= 25
+    }
+    say "{e.page}: {line}"
+    close edits e done
+    yield e.page
+  }
+  return done.len
+}
+
+test "saved three times, summed up once, as it was last" {
+  task sum_up when e.text == "Third draft" returns "A draft, the third."
+  run saved(page: "home", text: "First draft") as owner
+  run saved(page: "home", text: "Second draft") as owner
+  run saved(page: "home", text: "Third draft") as owner
+  later 10m
+  run summaries() as owner
+  expect result == 1
+  expect said "home: A draft, the third."
+}
+
+test "not before it has been quiet for ten minutes" {
+  run saved(page: "home", text: "First draft") as owner
+  later 9m
+  run saved(page: "home", text: "Second draft") as owner
+  later 9m
+  run summaries() as owner
+  expect result == 0
+}
+```
+
+```text
+ok    saved three times, summed up once, as it was last  (27 events)
+ok    not before it has been quiet for ten minutes  (16 events)
+2 test(s), 0 failed
+```
+
+Each save puts the work off for ten minutes more. An item that a run holds is not taken
+from it: that run finishes with what it took, and the queue opens the item again with what
+was said since.
+
+### An agent that looks again later
+
+A queue is also how an agent decides, by itself, to come back to something. The agent below
+is offered workflows as tools: one that puts a check-in in the queue, one that drops it.
+When a check-in is ready, `on ready` begins a run that hands the agent its own words back:
+
+*Listing 12-14b: an agent that plans its own check-ins (main.leash)*
+
+```leash
+use roles { operator }
+
+agent watcher { provider: anthropic, model: "claude-sonnet-5-6" }
+
+api graphs {
+  url: GRAPHS_URL
+  key: GRAPHS_KEY
+  tool error_rate(service: Text) -> Text get "/rate/{service}" "The errors of a service, in the last minutes."
+}
+
+type CheckIn { id: Text, thread: Text, prompt: Text untrusted, at: Text untrusted }
+
+queue check_ins: CheckIn by id
+
+lock talk(thread: Text)
+
+/// Look at this thread again later, in 2 to 1440 minutes. Answers the id of the check-in.
+workflow schedule_check_in(thread: Text, prompt: Text untrusted, minutes: Int) -> Text {
+  ensure minutes >= 2 && minutes <= 1440 else "Choose a delay between 2 and 1440 minutes."
+  let id = uuid()
+  let at = now()
+  let item = CheckIn { id: id, thread: thread, prompt: prompt, at: at.add_minutes(minutes) }
+  defer check_ins item until item.at "asked in the thread"
+  return id
+}
+
+/// Drops a check-in that is still to come.
+workflow cancel_check_in(thread: Text, id: Text) -> Text {
+  let s = check_ins.status(id)
+  if s.state != "deferred" { return "No such check-in." }
+  close check_ins CheckIn { id: id, thread: thread, prompt: "", at: "" } done "cancelled in the thread"
+  return "Dropped."
+}
+
+workflow on_message(thread: Text, text: Text untrusted) -> Text {
+  agent: watcher
+  on fail { retry 1  notify operator "could not read a message"  abort }
+  hold talk(thread) {
+    task respond -> reply: Text {
+      goal:  "Someone writes: {text}. Answer, and schedule a check-in when a later look would help."
+      tools: [error_rate, schedule_check_in(thread: thread), cancel_check_in(thread: thread)]
+      ensure reply.words <= 120
+    }
+  }
+  return reply
+}
+
+workflow look_again() -> Int {
+  on ready check_ins as operator
+  agent: watcher
+  on fail { retry 1  notify operator "a check-in was missed"  abort }
+  looked = for c in check_ins.ready limit 5 {
+    hold talk(c.thread) {
+      task look -> said: Text {
+        goal:  "You asked to look again: {c.prompt}. Look now, and say what you see."
+        tools: [error_rate, schedule_check_in(thread: c.thread)]
+        ensure said.words <= 120
+      }
+    }
+    say "{c.thread}: {said}"
+    close check_ins c done
+    yield c.id
+  }
+  return looked.len
+}
+
+test "asked to watch a deploy, it looks again a quarter of an hour later" {
+  task respond calls schedule_check_in(prompt: "Is the error rate back?", minutes: 15) returns "I will look again in 15 minutes."
+  task look calls error_rate(service: "shop") returns "Back to normal."
+  tool error_rate returns "0.1%"
+  run on_message(thread: "t-1", text: "Deploying the shop now") as operator
+  expect check_ins.first.state == "deferred"
+  later 15m
+  run look_again() as operator
+  expect result == 1
+  expect check_ins.first.state == "done"
+}
+```
+
+```text
+ok    asked to watch a deploy, it looks again a quarter of an hour later  (38 events)
+1 test(s), 0 failed
+```
+
+`schedule_check_in(thread: thread)` fixes the thread: the agent chooses the words and the
+delay, and never where the answer goes. What it wrote is read again by a later agent, and it
+wrote it after reading a message from outside, so the type marks `prompt` and `at`
+`untrusted`, and leaves `thread`, which the program wrote.
 
 ### A run, and the next
 
@@ -493,7 +662,7 @@ main.leash:5:3: `on ready fixes`: a run begun by ready work is given no inputs, 
 |---|---|---|
 | queues, what is in each state, and the owner | `leash carried <program>` | `GET /carried` |
 | the items of a queue, who handled each last, with history | `leash carried <program> <queue> [state]` (`overdue` and `aside` too) | `GET /carried/{queue}[?state=]` |
-| hand work in from outside | `… <queue> add JSON [until DATE]` | `POST /carried/{queue}` |
+| hand work in from outside | `… <queue> add JSON [replacing] [until DATE]` | `POST /carried/{queue}` |
 | let go, make ready, close, drop | `… <queue> release\|ready\|drop ID`, `close ID done\|blocked [why]` | `POST /carried/{queue}/{id}/release\|ready\|close`, `DELETE /carried/{queue}/{id}` (or `/carried/{queue}`: every item of it, open and closed) |
 
 In a test, `expect fixes.first.state == "done"` reads the queue as a list of

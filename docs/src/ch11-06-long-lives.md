@@ -144,6 +144,83 @@ ok    today at eight, then tomorrow  (8 events)
 
 `leash cancel` ends it, and beginning it with another hour makes another one.
 
+"Eight o'clock" there is eight in UTC. For an hour where the person lives, ask the clock
+of that place: `m.next_at("02:00", "Europe/Paris")` is the next moment, after `m`, at which
+a clock in Paris says two in the morning, in winter and in summer
+([Moments](std/time.md#moments)). Below, an agent goes over what it knows of each person
+once a night, at the hour that person chose, and `one per` keeps it to one run for each:
+
+*Listing 11-43a: every night, at an hour each person can change (main.leash)*
+
+```leash
+use roles { owner, app }
+
+agent keeper { provider: anthropic, model: "claude-haiku-5-5" }
+
+type Plan { user: Text, zone: Text, hour: Text }
+
+signal plan: Plan
+
+session chat by user { window 50 turns  keep 30d }
+
+type Portrait { user: Text, about: Text untrusted }
+
+memory portrait: Portrait by user { keep 365d  erase on request }
+
+workflow nightly(plan: Plan) -> Text {
+  on signal plan as app
+  one per plan.user
+  agent: keeper
+
+  let begun = now()
+  next = race {
+    wait until begun.next_at(plan.hour, plan.zone)
+    yield plan
+  } or {
+    wait for signal plan where p.user == plan.user timeout 2d -> p
+    yield p ?? plan
+  }
+  if next != plan { begin again(plan: next) }   // another hour, or another zone
+
+  task reflect -> known: Text? {
+    goal:      "Write again what we know of this person. Until now: {portrait.about}. Lately: {chat}"
+    reads:     [portrait(plan.user), chat(plan.user)]
+    remembers: portrait(plan.user) { about: known ?? portrait.about }
+    ensure (known ?? "").words <= 300
+    on fail { notify owner "The night of {plan.user} was missed"  skip }
+  }
+  begin again(plan: plan)
+}
+
+test "at two in the morning, where Ana is" {
+  given chat("ana") = [ChatTurn { user: "I moved to Lisbon", assistant: "Good luck there!" }]
+  task reflect returns "Lives in Lisbon."
+  run nightly(plan: Plan { user: "ana", zone: "Europe/Paris", hour: "02:00" }) as app
+  clock "2027-01-10T20:00:00Z"
+  later 5h                                       // 01:00 in UTC is 02:00 in Paris
+  expect portrait.first.about == "Lives in Lisbon."
+  expect begun nightly(plan: Plan { user: "ana", zone: "Europe/Paris", hour: "02:00" })
+}
+
+test "she chooses another hour, and nothing is written twice" {
+  run nightly(plan: Plan { user: "ana", zone: "Europe/Paris", hour: "02:00" }) as app
+  clock "2027-01-10T20:00:00Z"
+  signal plan(Plan { user: "ana", zone: "Europe/Lisbon", hour: "03:00" })
+  expect portrait.len == 0
+  expect begun nightly(plan: Plan { user: "ana", zone: "Europe/Lisbon", hour: "03:00" })
+}
+```
+
+```text
+ok    at two in the morning, where Ana is  (19 events)
+ok    she chooses another hour, and nothing is written twice  (12 events)
+2 test(s), 0 failed
+```
+
+The run sleeps until the hour or until Ana sends another plan, whichever comes first. A
+new plan begins the run again with it, so the change counts from tonight. A night that
+fails is skipped, the owner is told, and the next one is still on.
+
 ## What is refused
 
 *Listing 11-44: beginning again from inside a loop (main.leash)*

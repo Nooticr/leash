@@ -1867,10 +1867,11 @@ pub fn fmt_event(ev: &Value) -> String {
             s(&d["queue"]),
             s(&d["id"]),
             s(&d["state"]),
-            if d["created"] == true {
-                ""
-            } else {
-                " (found again)"
+            match d["created"] == true {
+                true => "",
+                false if d["replaced"] == true => " (found again, and replaced)",
+                false if d["newer"] == true => " (found again, and replaced once its run lets go)",
+                false => " (found again)",
             }
         ),
         "queue.taken" => format!(
@@ -2121,16 +2122,20 @@ pub fn fmt_event(ev: &Value) -> String {
         ),
         "tool.denied" => format!("{} is not in this task's tools", s(&d["tool"])),
         "rule.applied" => format!(
-            "{} {}: {} ({}{}, version {}){}{}",
+            "{} {}: {} ({}){}{}",
             s(&d["rule"]),
             s(&d["tool"]),
             s(&d["level"]),
-            s(&d["from"]),
-            match d["scope"].as_str() {
-                Some(sc) => format!(" for {sc}, set by {}", s(&d["set_by"])),
-                None => String::new(),
+            match (d["from"].as_str(), d["scope"].as_str()) {
+                (Some("run"), _) => format!("for this run, set by {}", s(&d["set_by"])),
+                (_, Some(sc)) => format!(
+                    "{} for {sc}, set by {}, version {}",
+                    s(&d["from"]),
+                    s(&d["set_by"]),
+                    d["version"]
+                ),
+                _ => format!("{}, version {}", s(&d["from"]), d["version"]),
             },
-            d["version"],
             if d["untrusted"] == true {
                 ": it may carry untrusted text"
             } else {

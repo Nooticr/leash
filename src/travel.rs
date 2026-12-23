@@ -4,7 +4,7 @@
 //! The journal is the run, and a run resumed from its journal plays what
 //! is not on record and reads back what is. So the run as it stood after
 //! any event is the journal cut there, and a fork is that cut written to a
-//! new file: playing it goes on from that point, asks again what had not
+//! new file, with the results and inputs that were changed: playing it goes on from that point, asks again what had not
 //! been answered there, and redoes what came after. The run it came from
 //! is not touched.
 
@@ -22,6 +22,15 @@ pub struct Point {
     pub kind: String,
     /// What happened there, in a few words.
     pub what: String,
+}
+
+impl Point {
+    /// As a server lists it: `step` is the name it can be gone back to by.
+    pub fn json(&self) -> Value {
+        let step = self.path.rsplit('/').next().unwrap_or("");
+        json!({"n": self.n, "step": step, "addr": self.addr, "path": self.path,
+            "kind": self.kind, "what": self.what})
+    }
 }
 
 /// The kinds of event a run is worth going back to.
@@ -91,6 +100,11 @@ pub fn history(journal: &str) -> Result<Vec<Point>, String> {
                         .unwrap_or_default(),
                     if d["value"].is_null() {
                         String::new()
+                    } else if !d["value"]["always"].is_null() {
+                        match d["value"]["always"].as_str() {
+                            Some("run") => ", and for the rest of the run".to_string(),
+                            _ => ", and from now on".to_string(),
+                        }
                     } else {
                         format!(": {}", short(&d["value"], 60))
                     }
@@ -128,6 +142,19 @@ pub fn history(journal: &str) -> Result<Vec<Point>, String> {
         .collect())
 }
 
+/// Where a fork goes back to, and what it changes there.
+#[derive(Debug, Clone, Default)]
+pub struct Back {
+    /// The run as it stood after the event of this number.
+    pub at: Option<usize>,
+    /// The run as it stood before this step began: its address (`1.2`), its
+    /// path (`main/draft`) or its name.
+    pub before: Option<String>,
+    /// Steps that had ended, with another result; and inputs of the run,
+    /// with another value.
+    pub set: Vec<(String, Value)>,
+}
+
 /// What a fork did.
 #[derive(Debug, Clone)]
 pub struct Forked {
@@ -135,22 +162,84 @@ pub struct Forked {
     pub kept: usize,
     /// Events of the run it came from left behind, to be played again.
     pub dropped: usize,
-    /// The step whose result was changed, and what it had been.
-    pub changed: Option<(String, Value)>,
+    /// The steps and the inputs that were changed, and what each had been.
+    pub changed: Vec<(String, Value)>,
 }
 
-/// Writes to `to` a new run: `from` as it stood after event `at`, or right
-/// after step `set.0` ended with its result replaced by `set.1`. Nothing
-/// is played; the new run is played (resumed) like any other.
-pub fn fork(
+/// Whether an event is of the step a person named: by its address, its path
+/// or its name (`seen` is any item's of a loop, `seen[1]` the second's).
+fn is_of(e: &Value, step: &str) -> bool {
+    let path = e["path"].as_str().unwrap_or("");
+    let last = path.rsplit('/').next().unwrap_or("");
+    e["addr"] == *step
+        || path == step
+        || last == step
+        || (!step.contains('[') && last.split('[').next() == Some(step))
+}
+
+fn ends(e: &Value) -> bool {
+    matches!(e["kind"].as_str(), Some("task.done" | "call.done"))
+}
+
+/// The steps of a run that `pick` takes, each once, as a message lists them.
+fn steps_of(evs: &[Value], pick: impl Fn(&Value) -> bool) -> String {
+    let mut out: Vec<String> = vec![];
+    for e in evs.iter().filter(|e| pick(e)) {
+        let (addr, path) = (&e["addr"], &e["path"]);
+        let said = format!(
+            "{} ({})",
+            addr.as_str().unwrap_or(""),
+            path.as_str().unwrap_or("")
+        );
+        if !out.contains(&said) {
+            out.push(said);
+        }
+    }
+    out.join(", ")
+}
+
+/// Where the events of a step begin: what was there before is kept.
+fn begins(evs: &[Value], step: &str, from: &str) -> Result<usize, String> {
+    // The last step of that name, from its first event.
+    let of = |e: &Value| e["addr"] != "1" && is_of(e, step);
+    let Some(last) = evs.iter().rposition(of) else {
+        let all = steps_of(evs, |e| {
+            matches!(
+                e["kind"].as_str(),
+                Some("task.started" | "call.started" | "ask.waiting" | "signal.waiting")
+            )
+        });
+        return Err(match all.is_empty() {
+            true => format!("no step {step} in {from}"),
+            false => format!("no step {step} in {from}. Its steps: {all}"),
+        });
+    };
+    let addr = evs[last]["addr"].clone();
+    Ok(evs.iter().position(|e| e["addr"] == addr).unwrap_or(last))
+}
+
+/// Writes to `to` a new run: `from` as it stood where `back` says, with what
+/// it changes. Nothing is played; the new run is played (resumed) like any
+/// other.
+pub fn fork(file: &File, from: &str, to: &str, back: &Back, by: &str) -> Result<Forked, String> {
+    fork_if(file, from, to, back, by, None, &mut |_| Ok(()))
+}
+
+/// As `fork`, for a server: under the `id` it gives the run, and once `may`,
+/// asked with the new run's inputs when all else is right, lets it begin.
+pub fn fork_if(
     file: &File,
     from: &str,
     to: &str,
-    at: Option<usize>,
-    set: Option<(&str, Value)>,
+    back: &Back,
     by: &str,
+    id: Option<&str>,
+    may: &mut dyn FnMut(&Value) -> Result<(), String>,
 ) -> Result<Forked, String> {
-    if std::path::Path::new(to).exists() {
+    if std::path::Path::new(to)
+        .metadata()
+        .is_ok_and(|m| m.len() > 0)
+    {
         return Err(format!(
             "{to} already exists: a fork is written to a new file"
         ));
@@ -171,72 +260,67 @@ pub fn fork(
         return Err(format!("{from}: not a run (no `run.started` first)"));
     }
     let total = evs.len();
-    let mut changed = None;
-    let cut = match (at, &set) {
+    let point = match (back.at, &back.before) {
         (Some(_), Some(_)) => {
-            return Err(
-                "give `--at` or `--set`, not both: a changed result is the point the fork goes on from".into(),
-            )
+            return Err("give `--at` or `--before`, not both: each is where the fork goes on from".into())
         }
-        (None, None) => {
-            return Err("say where to go back to: `--at <event>` (see `leash history`) or `--set <step>=<value>`".into())
+        (None, None) if back.set.is_empty() => {
+            return Err("say where to go back to: `--before <step>`, `--at <event>` (see `leash history`) or `--set <step>=<value>`".into())
         }
+        (None, None) => None,
         (Some(n), None) => {
             if n == 0 || n > total {
                 return Err(format!("{from} has events 1 to {total}: there is no event {n}"));
             }
-            n
+            Some(n)
         }
-        (None, Some((addr, value))) => {
-            let ends = |e: &Value| matches!(e["kind"].as_str(), Some("task.done" | "call.done"));
-            let Some(i) = evs.iter().rposition(|e| {
-                // The step is named by its address (`1.2`), its path
-                // (`main/draft`) or its name; the last one of that name.
-                let path = e["path"].as_str().unwrap_or("");
-                ends(e)
-                    && (e["addr"] == *addr
-                        || path == *addr
-                        || path.rsplit('/').next() == Some(*addr))
-            }) else {
-                let done: Vec<String> = evs
-                    .iter()
-                    .filter(|e| ends(e))
-                    .map(|e| {
-                        format!(
-                            "{} ({})",
-                            e["addr"].as_str().unwrap_or(""),
-                            e["path"].as_str().unwrap_or("")
-                        )
-                    })
-                    .collect();
-                if let Some(why) = heard(&evs, addr) {
-                    return Err(why);
-                }
-                return Err(match done.is_empty() {
-                    true => format!("no step {addr} ended in {from}, and none did: `leash history` lists its events, and `--at <event>` goes back to one of them"),
-                    false => format!(
-                        "no step {addr} ended in {from}. The steps that ended: {}",
-                        done.join(", ")
-                    ),
-                });
-            };
-            let path = evs[i]["path"].as_str().unwrap_or("").to_string();
-            if let Some(ty) = type_of(file, &path) {
-                crate::expr::conform(value, &ty, file).map_err(|why| {
-                    format!(
-                        "{path} hands in a {}: {why}",
-                        crate::expr::type_name(&ty)
-                    )
-                })?;
-            } else {
-                return Err(format!("{path}: no such step in this program, so its result cannot be checked"));
-            }
-            let was = evs[i]["data"]["output"].clone();
-            evs[i]["data"]["output"] = value.clone();
-            changed = Some((evs[i]["addr"].as_str().unwrap_or(addr).to_string(), was));
-            i + 1
-        }
+        (None, Some(step)) => Some(begins(&evs, step, from)?),
     };
+    let mut changed = vec![];
+    let mut now = vec![];
+    // With no point said, the run goes on from the last thing changed.
+    let mut cut = point.unwrap_or(1);
+    for (name, value) in &back.set {
+        let sits = evs[..point.unwrap_or(total)]
+            .iter()
+            .rposition(|e| ends(e) && is_of(e, name));
+        let Some(i) = sits else {
+            if let Some(was) = input(file, &mut evs[0], name, value)? {
+                now.push(json!({"input": name, "was": was, "now": value}));
+                changed.push((name.clone(), was));
+                continue;
+            }
+            if let Some(why) = heard(&evs, name) {
+                return Err(why);
+            }
+            if point.is_some() && evs.iter().any(|e| ends(e) && is_of(e, name)) {
+                return Err(format!(
+                    "step {name} had not ended there: the fork plays it, so it has no result to change yet"
+                ));
+            }
+            let done = steps_of(&evs, ends);
+            return Err(match done.is_empty() {
+                true => format!("no step {name} ended in {from}, and none did: `leash history` lists its events, and `--at <event>` goes back to one of them"),
+                false => format!("no step {name} ended in {from}, and the run has no such input. The steps that ended: {done}"),
+            });
+        };
+        let path = evs[i]["path"].as_str().unwrap_or("").to_string();
+        let Some(ty) = type_of(file, &path) else {
+            return Err(format!(
+                "{path}: no such step in this program, so its result cannot be checked"
+            ));
+        };
+        crate::expr::conform(value, &ty, file)
+            .map_err(|why| format!("{path} hands in a {}: {why}", crate::expr::type_name(&ty)))?;
+        let was = evs[i]["data"]["output"].take();
+        evs[i]["data"]["output"] = value.clone();
+        let addr = evs[i]["addr"].as_str().unwrap_or(name).to_string();
+        now.push(json!({"addr": addr, "was": was, "now": value}));
+        changed.push((addr, was));
+        if point.is_none() {
+            cut = cut.max(i + 1);
+        }
+    }
     let mut kept: Vec<Value> = evs.into_iter().take(cut).collect();
     // A run of its own: its id is new, so what it asks of a tool is asked
     // under keys of its own, and nothing it does is taken for a step of the
@@ -246,7 +330,9 @@ pub fn fork(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    kept[0]["data"]["id"] = json!(format!("{old_id}-fork-{stamp:x}"));
+    kept[0]["data"]["id"] = json!(id
+        .map(String::from)
+        .unwrap_or_else(|| format!("{old_id}-fork-{stamp:x}")));
     let plan = kept[0]["plan"].clone();
     let forks = kept.iter().filter(|e| e["kind"] == "run.forked").count();
     let mut data = json!({"from": from, "at": cut, "by": by, "of": total});
@@ -255,8 +341,8 @@ pub fn fork(
     if let Some(h) = kept.last().and_then(|e| e["h"].as_str()) {
         data["head"] = json!(h);
     }
-    if let (Some((addr, was)), Some((_, now))) = (&changed, &set) {
-        data["set"] = json!({"addr": addr, "was": was, "now": now});
+    if !now.is_empty() {
+        data["set"] = Value::Array(now);
     }
     kept.push(json!({
         "ts": stamp as u64, "plan": plan, "addr": "1", "path": kept[0]["path"],
@@ -289,6 +375,7 @@ pub fn fork(
         );
     }
     let (text, head) = crate::chain::reseal(&text, signer.as_ref());
+    may(&kept[0]["data"]["inputs"])?;
     let tmp = format!("{to}.writing");
     crate::private::write(&tmp, text).map_err(|e| format!("{to}: {e}"))?;
     std::fs::rename(&tmp, to).map_err(|e| format!("{to}: {e}"))?;
@@ -307,35 +394,44 @@ pub fn fork(
 /// would let a call through. The run goes back to before it was heard, and
 /// hears it anew. `None`: the step is neither.
 fn heard(evs: &[Value], addr: &str) -> Option<String> {
-    let of = |e: &Value| {
-        let path = e["path"].as_str().unwrap_or("");
-        e["addr"] == *addr || path == addr || path.rsplit('/').next() == Some(addr)
-    };
-    let i = evs.iter().rposition(|e| {
-        matches!(e["kind"].as_str(), Some("ask.answered" | "signal.received")) && of(e)
+    let e = evs.iter().rfind(|e| {
+        matches!(e["kind"].as_str(), Some("ask.answered" | "signal.received")) && is_of(e, addr)
     })?;
-    let asked = evs[i]["kind"] == "ask.answered";
-    // The question of this answer, or the wait for this signal.
-    let before = evs[..i]
-        .iter()
-        .rposition(|e| {
-            let kind = if asked {
-                "ask.waiting"
-            } else {
-                "signal.waiting"
-            };
-            e["kind"] == kind && of(e) && (!asked || e["data"]["id"] == evs[i]["data"]["id"])
-        })
-        .map_or(i, |w| w + 1);
-    Some(if asked {
+    Some(if e["kind"] == "ask.answered" {
         format!(
-            "{addr} is a question, and what a person answered is theirs alone to change: go back to where it was asked with `--at {before}`, then answer it again with `leash answer`"
+            "{addr} is a question, and what a person answered is theirs alone to change: go back to where it was asked with `--before {addr}`, then answer it again with `leash answer`"
         )
     } else {
         format!(
-            "{addr} is a wait for a signal, and what came is not a step's result to change: `--at {before}` goes back to where it waited, and the new run hears what its inbox holds, that signal among it if it is still there"
+            "{addr} is a wait for a signal, and what came is not a step's result to change: `--before {addr}` goes back to where it waited, and the new run hears what its inbox holds, that signal among it if it is still there"
         )
     })
+}
+
+/// Gives an input of the run another value, held to its type: what it was.
+/// `None`: the workflow has no input of that name.
+fn input(
+    file: &File,
+    first: &mut Value,
+    name: &str,
+    value: &Value,
+) -> Result<Option<Value>, String> {
+    let wf = first["data"]["workflow"].as_str().unwrap_or("");
+    let Some(p) = file
+        .workflow(wf)
+        .and_then(|w| w.params.iter().find(|p| p.name == name))
+    else {
+        return Ok(None);
+    };
+    crate::expr::conform(value, &p.ty, file).map_err(|why| {
+        format!(
+            "input {name} is of type {}: {why}",
+            crate::expr::type_name(&p.ty)
+        )
+    })?;
+    let was = first["data"]["inputs"][name].take();
+    first["data"]["inputs"][name] = value.clone();
+    Ok(Some(was))
 }
 
 /// The type a step hands in, found from its path in the run

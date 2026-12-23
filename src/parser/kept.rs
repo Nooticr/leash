@@ -254,12 +254,19 @@ impl<'s> Parser<'s> {
                 if leaving {
                     self.bump();
                 }
+                let when = self.reads_when()?;
+                if leaving && when.is_some() {
+                    return Err(format!(
+                        "line {line}: `leaving` takes no `when`: the turns a task summarizes are let go once it is done, so put the task itself in an `if`"
+                    ));
+                }
                 kept.reads.push(KeptRef {
                     name,
                     key,
                     src,
                     similar: None,
                     leaving,
+                    when,
                     line,
                 });
             } else if matches!(self.peek(), Tok::Ident(w) if w == "similar")
@@ -281,14 +288,20 @@ impl<'s> Parser<'s> {
                 } else {
                     3
                 };
+                let when = self.reads_when()?;
                 kept.reads.push(KeptRef {
                     name,
                     key,
                     src,
                     similar: Some(top),
                     leaving: false,
+                    when,
                     line,
                 });
+            } else if matches!(self.peek(), Tok::Ident(w) if w == "when") {
+                return Err(format!(
+                    "line {line}: `reads: [{name} when ...]`: `when` is for what the program keeps (`chat(thread) when forked`); a value of the run is read or not by the task you write: put it in an `if`, or read `let shown = if ... {{ {name} }} else {{ ... }}`"
+                ));
             } else {
                 names.push(name);
             }
@@ -296,6 +309,14 @@ impl<'s> Parser<'s> {
         }
         self.expect_sym("]")?;
         Ok(names)
+    }
+
+    /// `chat(t) when forked`: read only where it holds.
+    fn reads_when(&mut self) -> PResult<Option<Expr>> {
+        match self.eat_kw("when") {
+            true => Ok(Some(self.expr()?)),
+            false => Ok(None),
+        }
     }
 
     /// `remembers: customer(c.id) { language, last_issue: r.summary }`
@@ -357,6 +378,7 @@ impl<'s> Parser<'s> {
             src: format!("\"{task}\""),
             similar: None,
             leaving: false,
+            when: None,
             line,
         });
         kept.learns = Some(Learns { store, last, line });

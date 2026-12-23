@@ -57,6 +57,34 @@ the policy, the person asked and the journal see the whole call.
 refused skip "Offer a voucher"`: the agent hears the no, with the reason (`leash answer ...
 reject --reason "too soon"`), and goes on in the same attempt.
 
+**A test of several runs.** A second `run` line in a test plays a second run on what the first
+left: its notes, memories, sessions, queues and locks, on one clock that `later` moves. So a test
+can hold a conversation, or see that work put off for a day is done the day after. Until now a second
+`run` took the place of the first without a word.
+
+**Going back, by name and over HTTP.** `leash fork ... --before STEP` goes back to before a step, and
+`--set NAME=JSON` changes an input or what a step gave, several at once, each held to its type. A server
+has `GET /runs/{id}/history` and `POST /runs/{id}/fork`. **What a person answered can no longer be
+replaced with `--set`**: a no made a yes let a call through that nobody had allowed.
+
+**A yes for one run.** `leash answer ... approve --always run` lets calls like this one go alone until
+the run ends, and changes no rule. `owner may change it up to auto in one run` is a bound for that alone.
+
+**An hour where somebody lives.** `begun.next_at("02:00", "Europe/Paris")` is the next moment a clock
+there says so, and `day.moment_at("09:00", zone)` that hour of a day: `wait until` takes either.
+
+**The last word counts.** `defer edits e replacing for 10m`: an item found again while it is open takes
+the new value, the new reason and the new time. It is how work is done once things have gone quiet.
+
+**Read only when it is needed.** `reads: [chat(t) when sort == "follow_up"]`, and `similar(q) top 3 when
+...`: where the condition is false nothing is read, and the agent is shown nothing.
+
+**An item of a queue is untrusted field by field.** One field marked `untrusted` made all of an item
+untrusted once it was taken: the others are the program's own again, as in any record. **The `reason` of
+an item is untrusted now**, marked or not: it may be what a service answered the run that failed on it.
+A program that hands it to an agent whose tools act is refused, until it says why it is safe
+(`f.reason.vouch("...")`).
+
 **Written by readers of the book.** Thirty-four workflows that Temporal, LangGraph, Inngest,
 OpenAI, CrewAI, Pydantic and n8n publish were written by AI agents that had only the book and
 the compiler, and said what they could not write. None was out of reach; most missed something

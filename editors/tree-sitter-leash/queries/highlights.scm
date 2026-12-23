@@ -136,7 +136,7 @@
     "local" "lock" "mask" "match" "may" "members" "memory" "metric" "migrate" "moderation" "most" "must" "never" "not"
     "note" "notes" "notified" "notify" "of" "on" "once" "only" "outside" "output" "owned" "per" "persona" "pick" "picks" "pii"
     "policy" "post" "price" "private" "propose" "provide" "public" "quarantined" "queue" "queued" "quorum" "quota"
-    "reads" "redact" "reject" "remembers" "require" "retries" "returns" "reuse" "roles" "rubric" "rule" "rules" "run"
+    "reads" "redact" "reject" "remembers" "replacing" "require" "retries" "returns" "reuse" "roles" "rubric" "rule" "rules" "run"
     "runs" "sample" "say" "schedule" "score" "secret" "session" "set" "shared" "shift" "should" "show" "sign" "signal"
     "since" "skill" "skills" "skip" "snapshot" "spawn" "spotlight" "start" "starter" "steps" "system" "takes" "target"
     "task" "teaches" "team" "tenant" "test" "then" "timeout" "to" "tokens" "tool" "tool_call" "tools"

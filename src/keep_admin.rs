@@ -171,7 +171,7 @@ fn item_json(i: &Value, owner: &str) -> Value {
         "failed": i["failed"].as_u64().unwrap_or(0), "failure": i["failure"],
         "aside": i["aside"]["at"].as_u64().map(show),
         "created": i["created"].as_u64().map(show), "updated": i["updated"].as_u64().map(show),
-        "history": i["history"]})
+        "newer": i["newer"]["value"], "history": i["history"]})
 }
 
 /// The work figures of each queue, and of each owner over the queues it
@@ -480,6 +480,7 @@ pub fn add(
     item: &Value,
     until: Option<&str>,
     reason: &str,
+    replacing: bool,
 ) -> Result<Value, String> {
     let q = file
         .queue(queue)
@@ -506,6 +507,7 @@ pub fn add(
             run: "a person".into(),
             by: "a person".into(),
             work: json!({}),
+            replacing,
         },
         now(),
     )
@@ -518,7 +520,7 @@ fn failed(m: String) -> (u16, Value) {
 /// The server's routes: `GET /notes`, `GET /notes/{workflow}`, `PUT
 /// /notes/{workflow}/{name}` `{"value": ...}`, `DELETE /notes/{workflow}`
 /// (or `/{name}`); `GET /carried`, `GET /carried/{queue}[?state=]`, `POST
-/// /carried/{queue}` `{"item": ..., "until"?, "reason"?}`, `POST
+/// /carried/{queue}` `{"item": ..., "until"?, "reason"?, "replacing"?}`, `POST
 /// /carried/{queue}/{id}/release|ready|close` (`{"outcome": "done"|"blocked",
 /// "reason"}`), `DELETE /carried/{queue}/{id}` (or `/{queue}`, every item of
 /// it).
@@ -561,9 +563,10 @@ pub fn route(
                 item,
                 body["until"].as_str(),
                 body["reason"].as_str().unwrap_or(""),
+                body["replacing"] == true,
             )),
             None => failed(
-                "the body is {\"item\": {...}, \"until\"?: \"2027-01-04\", \"reason\"?: \"...\"}"
+                "the body is {\"item\": {...}, \"until\"?: \"2027-01-04\", \"reason\"?: \"...\", \"replacing\"?: true}"
                     .into(),
             ),
         },
@@ -829,7 +832,7 @@ pub fn notes_command(file: &File, board: &dyn Board, args: &[String]) -> Result<
     Ok(0)
 }
 
-/// `leash carried <program> [queue [state] | queue add JSON [until DATE] |
+/// `leash carried <program> [queue [state] | queue add JSON [replacing] [until DATE] |
 /// queue release|ready|drop ID | queue close ID done|blocked [reason]]`
 pub fn carried_command(
     file: &File,
@@ -915,6 +918,12 @@ pub fn carried_command(
                         }
                     );
                 }
+                if !i["newer"].is_null() {
+                    println!(
+                        "    found again since: {}",
+                        crate::expr::short(&i["newer"], 100)
+                    );
+                }
                 for (k, label) in [("stage", "stage"), ("next", "next")] {
                     if let Some(v) = i[k].as_str().filter(|v| !v.is_empty()) {
                         println!("    {label}: {v}");
@@ -963,12 +972,24 @@ pub fn carried_command(
         }
         [q, add, json, rest @ ..] if add == "add" => {
             let item: Value = serde_json::from_str(json).map_err(|e| format!("the item: {e}"))?;
+            let (rest, replacing) = match rest.split_first() {
+                Some((r, rest)) if r == "replacing" => (rest, true),
+                _ => (rest, false),
+            };
             let until = match rest {
                 [u, date] if u == "until" => Some(date.as_str()),
                 [] => None,
-                _ => return Err("usage: leash carried <program> <queue> add JSON [until DATE]".into()),
+                _ => return Err("usage: leash carried <program> <queue> add JSON [replacing] [until DATE]".into()),
             };
-            let r = add_item(file, board, q, &item, until)?;
+            let r = self::add(
+                file,
+                board,
+                q,
+                &item,
+                until,
+                "added by a person",
+                replacing,
+            )?;
             println!("{}", r);
         }
         [q, what, id] if matches!(what.as_str(), "release" | "ready" | "drop") => {
@@ -983,19 +1004,9 @@ pub fn carried_command(
             act(file, board, q, id, "close", how == "done", &reason)?;
             println!("`{id}` of `{q}` is {how}");
         }
-        _ => return Err("usage: leash carried <program> [--figures | queue [state|overdue|aside] | queue add JSON [until DATE] | queue release|ready|drop ID | queue close ID done|blocked [reason]]".into()),
+        _ => return Err("usage: leash carried <program> [--figures | queue [state|overdue|aside] | queue add JSON [replacing] [until DATE] | queue release|ready|drop ID | queue close ID done|blocked [reason]]".into()),
     }
     Ok(0)
-}
-
-fn add_item(
-    file: &File,
-    board: &dyn Board,
-    q: &str,
-    item: &Value,
-    until: Option<&str>,
-) -> Result<Value, String> {
-    add(file, board, q, item, until, "added by a person")
 }
 
 fn print_figures(f: &Value) {

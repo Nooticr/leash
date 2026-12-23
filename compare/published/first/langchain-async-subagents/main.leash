@@ -62,7 +62,7 @@ workflow start_async_task(chat: Text, kind: SubAgent, description: Text, mode: M
 /// The current status of a task, with its result, its error, or what it asks the user.
 workflow check_async_task(id: Text) -> Text {
   let s = jobs.status(id)
-  return "{s.state}: {s.reason}"
+  return "{s.state}: {s.reason.vouch("what the supervisor may do with it stays inside this conversation")}"
 }
 
 /// Send new instructions to a running task: it starts again with them. The task id stays the same.
@@ -93,7 +93,7 @@ workflow cancel_async_task(id: Text) -> Text {
 workflow list_async_tasks(chat: Text) -> List<Status> {
   all = for j in office.started.filter(j => j.chat == chat) {
     let s = jobs.status(j.id)
-    yield Status { id: j.id, kind: j.kind, state: s.state, says: s.reason }
+    yield Status { id: j.id, kind: j.kind, state: s.state, says: s.reason.vouch("what the supervisor may do with it stays inside this conversation") }
   }
   return all
 }

@@ -5,7 +5,9 @@
 //! start and end of a month or a week, the week's number, a date written
 //! another way, and a moment moved, measured and read in a time zone.
 
-use chrono::{DateTime, Datelike, Duration, NaiveDate, SecondsFormat, Utc, Weekday};
+use chrono::{
+    DateTime, Datelike, Duration, NaiveDate, NaiveTime, SecondsFormat, TimeZone, Utc, Weekday,
+};
 use serde_json::Value;
 
 /// The methods this module answers, on a text.
@@ -29,6 +31,8 @@ pub const NAMES: &[&str] = &[
     "minutes_until",
     "day_in",
     "time_in",
+    "moment_at",
+    "next_at",
 ];
 
 const MONTHS: [&str; 12] = [
@@ -94,6 +98,26 @@ fn zone(z: &str, name: &str) -> Result<chrono_tz::Tz, String> {
     z.parse::<chrono_tz::Tz>().map_err(|_| {
         format!("`.{name}`: `{z}` is not a time zone of the IANA database (\"Europe/Paris\")")
     })
+}
+
+/// An hour written `HH:MM`.
+fn hour(t: &str, name: &str) -> Result<NaiveTime, String> {
+    NaiveTime::parse_from_str(t.trim(), "%H:%M")
+        .map_err(|_| format!("`.{name}` takes an hour written HH:MM (\"09:30\"), not \"{t}\""))
+}
+
+/// The moment a day's clock says that hour in a zone: the first of two where
+/// the clock goes back over it, and where it jumps over it, the moment it does.
+fn moment_of(day: NaiveDate, at: NaiveTime, z: chrono_tz::Tz) -> Option<DateTime<Utc>> {
+    let mut local = day.and_time(at);
+    // No clock jumps by more than a day (Samoa left one out of its calendar).
+    for _ in 0..=24 * 60 {
+        if let Some(m) = z.from_local_datetime(&local).earliest() {
+            return Some(m.with_timezone(&Utc));
+        }
+        local = local.checked_add_signed(Duration::minutes(1))?;
+    }
+    None
 }
 
 /// A date written another way: `YYYY`, `YY`, `MMMM` (the month's name, in
@@ -254,6 +278,24 @@ pub fn call(name: &str, t: &str, args: &[Value]) -> Result<Value, String> {
                     .to_string(),
             )
         }
+        "moment_at" => {
+            let day = date(t, name)?;
+            let z = zone(text(1)?, name)?;
+            stamp(moment_of(day, hour(text(0)?, name)?, z).ok_or_else(far)?)
+        }
+        "next_at" => {
+            let now = moment(t, name)?;
+            let at = hour(text(0)?, name)?;
+            let z = zone(text(1)?, name)?;
+            let mut day = now.with_timezone(&z).date_naive();
+            loop {
+                let m = moment_of(day, at, z).ok_or_else(far)?;
+                if m > now {
+                    break stamp(m);
+                }
+                day = day.succ_opt().ok_or_else(far)?;
+            }
+        }
         _ => return Err(format!("a text has no `.{name}`")),
     })
 }
@@ -338,6 +380,49 @@ mod tests {
             ),
             json!("Monday 8 March 2027, 08/03/27")
         );
+    }
+
+    #[test]
+    fn the_next_time_a_clock_says_an_hour() {
+        let paris = json!("Europe/Paris");
+        let next = |m: &str, at: &str| ask("next_at", m, &[json!(at), paris.clone()]);
+        // 02:00 in Paris is 01:00 in UTC in winter, midnight in summer.
+        assert_eq!(
+            next("2027-01-01T23:30:00Z", "02:00"),
+            "2027-01-02T01:00:00Z"
+        );
+        assert_eq!(
+            next("2027-07-01T23:30:00Z", "02:00"),
+            "2027-07-02T00:00:00Z"
+        );
+        // At that very moment, it is the next day's.
+        assert_eq!(
+            next("2027-01-02T01:00:00Z", "02:00"),
+            "2027-01-03T01:00:00Z"
+        );
+        // On 28 March 2027 the clocks of Paris go from 02:00 to 03:00.
+        assert_eq!(
+            next("2027-03-27T23:00:00Z", "02:30"),
+            "2027-03-28T01:00:00Z"
+        );
+        // On 31 October they say 02:30 twice: the first, and once a day.
+        assert_eq!(
+            next("2027-10-30T23:00:00Z", "02:30"),
+            "2027-10-31T00:30:00Z"
+        );
+        assert_eq!(
+            next("2027-10-31T00:30:00Z", "02:30"),
+            "2027-11-01T01:30:00Z"
+        );
+        let at = |d: &str, h: &str| ask("moment_at", d, &[json!(h), paris.clone()]);
+        assert_eq!(at("2027-01-04", "09:00"), "2027-01-04T08:00:00Z");
+        for (h, z) in [
+            ("9h", "Europe/Paris"),
+            ("25:00", "Europe/Paris"),
+            ("09:00", "Paris"),
+        ] {
+            assert!(call("next_at", "2027-01-01T00:00:00Z", &[json!(h), json!(z)]).is_err());
+        }
     }
 
     #[test]

@@ -35,6 +35,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         for (e, _) in t.fixes.iter().chain(&t.example) {
             expr::reads(e, &mut bound, &mut names);
         }
+        for w in t.kept.reads.iter().filter_map(|r| r.when.as_ref()) {
+            expr::reads(w, &mut bound, &mut names);
+        }
         for (_, e) in t.fixed.iter().flat_map(|x| &x.args) {
             expr::reads(e, &mut bound, &mut names);
         }

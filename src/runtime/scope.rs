@@ -650,9 +650,18 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 message.push_str(" (not the person who started the run)");
             }
             match &need.rule {
-                Some(rule) => message.push_str(&format!(
-                    " (rule `{rule}`; answer `approve always` to let calls like it go alone from now on)"
-                )),
+                Some(rule) => {
+                    let far = crate::autonomy::how_far(self.file, rule, full, args, &need.roles);
+                    let more = match &far {
+                        Value::Null => "",
+                        Value::String(_) => "; answer `approve always` for this run to let calls like it go alone for the rest of it",
+                        _ => "; answer `approve always` to let calls like it go alone from now on",
+                    };
+                    message.push_str(&format!(" (rule `{rule}`{more})"));
+                    if !far.is_null() {
+                        ctx["always"] = far;
+                    }
+                }
                 None if !need.tag.is_empty() => {
                     message.push_str(&format!(" (the policy for {})", need.tag))
                 }

@@ -2035,6 +2035,9 @@ impl<'f> Taint<'f> {
         let mut shadowed: Vec<(String, Option<V>)> = vec![];
         let mark = self.ambient.len();
         for r in &t.kept.reads {
+            if let Some(w) = &r.when {
+                self.ev(w, &mut vec![]);
+            }
             // Whoever writes the key chooses the subject: a customer's
             // record is not read, nor written, for a name an outsider typed.
             let key = self.ev(&r.key, &mut vec![]);
@@ -2426,24 +2429,36 @@ impl<'f> Taint<'f> {
                 let v = self.ev(item, &mut vec![]);
                 let Some(q) = self.f.queue(queue) else { return };
                 let Type::Named(base) = &q.ty else { return };
-                let untrusted: Vec<String> = self
-                    .f
-                    .types
-                    .iter()
-                    .find(|t| &t.name == base)
-                    .map(|t| t.untrusted.clone())
-                    .unwrap_or_default();
-                let bad = match (
-                    &v.t.whole,
-                    v.t.fields
-                        .iter()
-                        .find(|(f, t)| !untrusted.contains(f) && !t.is_clean()),
-                ) {
-                    (Some(w), _) if untrusted.is_empty() => Some(w.to_string()),
-                    (_, Some((f, t))) => {
-                        Some(format!("field `{f}`: {}", t.origin().unwrap_or_default()))
+                let fields = self.f.type_decl(base).map(|d| &d.fields);
+                let own = |f: &str| fields.is_some_and(|all| all.iter().any(|(n, _)| n == f));
+                // An item given back is one of its type: what the queue knows
+                // of it is not carried again.
+                let given_back = v
+                    .ty
+                    .as_ref()
+                    .is_some_and(|t| matches!(t.solid(), Type::Named(n) if self.f.queues.iter().any(|q| &q.item_type() == n && q.ty == Type::Named(base.clone()))));
+                let v = match given_back {
+                    true => {
+                        let mut t = v.t;
+                        t.fields.retain(|f, _| own(f));
+                        V {
+                            t,
+                            ty: Some(q.ty.clone()),
+                        }
                     }
-                    _ => None,
+                    false => v,
+                };
+                let field = v.t.fields.iter().find_map(|(f, t)| {
+                    let alone = V {
+                        t: t.clone().under(f.clone()),
+                        ty: v.ty.clone(),
+                    };
+                    let o = self.beyond(&alone, &q.ty)?;
+                    Some(format!("field `{f}`: {o}"))
+                });
+                let bad = match v.t.whole.is_some() {
+                    true => self.beyond(&v, &q.ty),
+                    false => field.or_else(|| self.beyond(&v, &q.ty)),
                 };
                 if let Some(o) = bad {
                     self.err(
@@ -2456,22 +2471,15 @@ impl<'f> Taint<'f> {
                 }
             }
             KeepOp::Take { queue, bind, .. } => {
-                // An item taken is as untrusted as the fields its type marks.
-                let t = match self.f.queue(queue).map(|q| &q.ty) {
-                    Some(Type::Named(base)) => {
-                        let marked = self
-                            .f
-                            .types
-                            .iter()
-                            .find(|t| &t.name == base)
-                            .is_some_and(|t| !t.untrusted.is_empty());
-                        if marked {
-                            T::of(format!("an item of `{queue}`, which has untrusted fields"))
-                        } else {
-                            T::default()
-                        }
-                    }
-                    _ => T::default(),
+                // An item taken is as untrusted as the fields its type marks,
+                // and as its reason, unless that is a field of its own.
+                let own = self.f.queue(queue).and_then(|q| match &q.ty {
+                    Type::Named(base) => self.f.type_decl(base),
+                    _ => None,
+                });
+                let t = match own.is_some_and(|d| d.fields.iter().any(|(f, _)| f == "reason")) {
+                    true => T::default(),
+                    false => Self::reason_of(queue),
                 };
                 let ty = Type::List(Box::new(Type::Named(
                     self.f
@@ -2482,12 +2490,13 @@ impl<'f> Taint<'f> {
                 self.bind(bind, V { t, ty: Some(ty) });
             }
             // What a proposal says is read by the person who decides it.
-            // The state of an item is the program's own words.
-            KeepOp::Look { bind, .. } => {
+            // The state of an item is the program's own words, but for why it
+            // is there.
+            KeepOp::Look { queue, bind, .. } => {
                 self.bind(
                     bind,
                     V {
-                        t: T::default(),
+                        t: Self::reason_of(queue),
                         ty: Some(Type::Named(crate::ast::ITEM_STATUS.into())),
                     },
                 );
@@ -2578,6 +2587,15 @@ impl<'f> Taint<'f> {
             KeepOp::Close { .. } | KeepOp::Mark { .. } => self.work_texts(k),
             KeepOp::Refuse { .. } | KeepOp::Propose { .. } => {}
         }
+    }
+
+    /// Why an item is where it is: what whoever put it there said, or what the
+    /// run that failed on it was answered.
+    fn reason_of(queue: &str) -> T {
+        T::of(format!(
+            "the reason of an item of `{queue}`, which may be what a failed run was answered"
+        ))
+        .under("reason")
     }
 
     /// What an item is as work (its stage, next action, assignee, evidence,

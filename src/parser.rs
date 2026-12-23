@@ -1470,7 +1470,7 @@ impl<'s> Parser<'s> {
             let bound = matches!(self.peek(), Tok::Ident(_))
                 && matches!(self.peek_n(1), Tok::Ident(w) if w == "may");
             if bound {
-                // `owner may change it up to auto [for ...] [when ...] [even untrusted]`
+                // `owner may change it up to auto [in one run] [for ...] [when ...] [even untrusted]`
                 let role = self.ident()?;
                 self.expect_kw("may")?;
                 self.expect_kw("change")?;
@@ -1478,6 +1478,13 @@ impl<'s> Parser<'s> {
                 self.expect_kw("up")?;
                 self.expect_kw("to")?;
                 let up_to = self.level()?;
+                let one_run = self.eat_kw("in");
+                if one_run && !(self.eat_kw("one") && self.eat_kw("run")) {
+                    return Err(format!(
+                        "line {l}: `in` is followed by `one run`: `{role} may change it up to {} in one run`",
+                        up_to.word()
+                    ));
+                }
                 let tools = if self.eat_kw("for") {
                     self.tool_list()?
                 } else {
@@ -1504,6 +1511,7 @@ impl<'s> Parser<'s> {
                     when,
                     tools,
                     untrusted,
+                    one_run,
                     line: l,
                 });
             } else {
@@ -4586,10 +4594,42 @@ impl<'s> Parser<'s> {
             who: None,
             steps: vec![],
             line,
+            then: vec![],
         };
+        // The runs already read, when the test has several; and where in the
+        // steps of the one being read its `run` line stands.
+        let mut before: Vec<TestDecl> = vec![];
+        let mut ran_at = 0;
         while !self.is_sym("}") {
             let l = self.line();
             if self.eat_kw("run") {
+                if !t.workflow.is_empty() {
+                    // What is `given` since the last `run` is what this one
+                    // finds, and so is a rule set once nothing more
+                    // happens in the last.
+                    let said = t.steps.split_off(ran_at);
+                    let last = said.iter().rposition(TestStep::is_moment);
+                    let mut given = vec![];
+                    for (i, s) in said.into_iter().enumerate() {
+                        let set = matches!(s, TestStep::RuleSet { .. }) && Some(i) > last;
+                        match s.is_given() || set {
+                            true => given.push(s),
+                            false => t.steps.push(s),
+                        }
+                    }
+                    let next = TestDecl {
+                        name: t.name.clone(),
+                        workflow: String::new(),
+                        args: vec![],
+                        role: String::new(),
+                        who: None,
+                        steps: given,
+                        line: l,
+                        then: vec![],
+                    };
+                    before.push(std::mem::replace(&mut t, next));
+                }
+                ran_at = t.steps.len();
                 t.workflow = self.ident()?;
                 t.args = self.named_args()?;
                 if self.eat_kw("as") {
@@ -4831,12 +4871,19 @@ impl<'s> Parser<'s> {
                             "line {l}: `always` goes with `approve` or `reject`"
                         ));
                     }
+                    // `always this run`: for the rest of it, and no other.
+                    let this_run = self.eat_kw("this");
+                    if this_run && !self.eat_kw("run") {
+                        return Err(format!(
+                            "line {l}: `answer {n} with {choice} always this run`: `this` is followed by `run`"
+                        ));
+                    }
                     let when = if self.eat_kw("when") {
                         Some(self.expr_src()?.1)
                     } else {
                         None
                     };
-                    t.steps.push(TestStep::Always(n, choice, when, l));
+                    t.steps.push(TestStep::Always(n, choice, this_run, when, l));
                     continue;
                 }
                 if self.is_kw("as") || self.is_kw("who") {
@@ -5063,6 +5110,9 @@ impl<'s> Parser<'s> {
                 "line {line}: this test has no `run workflow(...) as role`"
             ));
         }
+        before.push(t);
+        let mut t = before.remove(0);
+        t.then = before;
         Ok(t)
     }
 
@@ -9923,26 +9973,31 @@ impl<'s> Parser<'s> {
         };
         let queue = self.ident()?;
         let item = self.expr()?;
+        let mut replacing = verb != "close" && self.eat_kw("replacing");
         let op = match verb.as_str() {
             "add" => {
                 let (reason, work) = self.work(line, true)?;
+                replacing |= self.eat_kw("replacing");
                 KeepOp::Put {
                     queue,
                     item,
                     until: None,
                     reason,
                     work,
+                    replacing,
                 }
             }
             "defer" => {
                 let until = self.until(line)?;
                 let (reason, work) = self.work(line, true)?;
+                replacing |= self.eat_kw("replacing");
                 KeepOp::Put {
                     queue,
                     item,
                     until: Some(until),
                     reason,
                     work,
+                    replacing,
                 }
             }
             _ => {

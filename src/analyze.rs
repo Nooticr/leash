@@ -1595,6 +1595,7 @@ fn lints(f: &ast::File, report: &mut Report) {
         let mut played: Vec<String> = f
             .tests
             .iter()
+            .flat_map(ast::TestDecl::plays)
             .map(|t| last(&t.workflow).to_string())
             .collect();
         let mut i = 0;

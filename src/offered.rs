@@ -193,19 +193,21 @@ pub fn link(file: &mut File) -> Vec<String> {
         }
     };
     for t in &mut file.tests {
-        for s in &mut t.steps {
-            match s {
-                TestStep::Task(_, attempts, _) => {
-                    for a in attempts {
-                        for (name, _) in &mut a.calls {
-                            rename(name);
+        t.plays_mut(&mut |t| {
+            for s in &mut t.steps {
+                match s {
+                    TestStep::Task(_, attempts, _) => {
+                        for a in attempts {
+                            for (name, _) in &mut a.calls {
+                                rename(name);
+                            }
                         }
                     }
+                    TestStep::Tool(name, _, _) => rename(name),
+                    _ => {}
                 }
-                TestStep::Tool(name, _, _) => rename(name),
-                _ => {}
             }
-        }
+        });
     }
     file.tools.retain(|e| !e.workflows);
     if map.is_empty() {

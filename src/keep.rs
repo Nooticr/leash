@@ -362,6 +362,9 @@ pub enum Op {
         /// What the item is as work, where the step says it: `{priority,
         /// due (ms), assignee, stage, next, evidence, comment}`.
         work: Value,
+        /// `replacing`: found again while it is open, the item is what is
+        /// said now, not what it was.
+        replacing: bool,
     },
     /// What a run takes: these items, if they are still as the run saw
     /// them (`(id, until)`), the first `limit` of them.
@@ -788,6 +791,52 @@ pub fn figures(items: &[Value], now: u64) -> Value {
 }
 
 fn run(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
+    let done = act(m, op, now)?;
+    settle(m, now);
+    Ok(done)
+}
+
+/// An item found again with `replacing` while a run held it takes what was
+/// said then, once that run lets go of it: closed, it is opened again with
+/// it; put back or let go, it is what is said last.
+fn settle(m: &mut Map<String, Value>, now: u64) {
+    let queues = m.get_mut("queues").and_then(|q| q.as_object_mut());
+    let items = queues.into_iter().flat_map(|q| q.values_mut());
+    let waiting = items
+        .filter_map(|q| q.get_mut("items").and_then(|i| i.as_object_mut()))
+        .flat_map(|i| i.values_mut())
+        .filter(|i| i["newer"].is_object() && i["state"] != "taken");
+    for it in waiting {
+        let new = it.as_object_mut().unwrap().remove("newer").unwrap();
+        let run = new["run"].as_str().unwrap_or("").to_string();
+        let reason = new["reason"].as_str().unwrap_or("");
+        it["value"] = new["value"].clone();
+        let what = if closed(it) {
+            it["state"] = json!(match new["until"].is_null() {
+                true => "ready",
+                false => "deferred",
+            });
+            it["until"] = new["until"].clone();
+            it["by"] = new["by"].clone();
+            reopened(it);
+            "reopened"
+        } else {
+            "replaced"
+        };
+        log(it, now, &run, what, reason);
+        set_work(it, &new["work"], now, &run);
+    }
+}
+
+/// A closed item is a new piece of work: its attempts start from none, and
+/// what the last handoff said of it is over.
+fn reopened(it: &mut Value) {
+    it["attempts"] = json!(0);
+    it["reopened"] = json!(it["reopened"].as_u64().unwrap_or(0) + 1);
+    it.as_object_mut().unwrap().remove("handoff");
+}
+
+fn act(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
     match op {
         Op::Holders { workflow } => {
             let of = format!("{workflow}(");
@@ -864,7 +913,10 @@ fn run(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
             run,
             by,
             work,
-        } => put(m, queue, id, value, until, reason, run, by, work, now),
+            replacing,
+        } => put(
+            m, queue, id, value, until, reason, run, by, work, *replacing, now,
+        ),
         Op::Hand {
             from,
             queue,
@@ -892,7 +944,19 @@ fn run(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
             } else {
                 reason.clone()
             };
-            let mut out = put(m, queue, id, value, &Value::Null, &why, run, by, work, now)?;
+            let mut out = put(
+                m,
+                queue,
+                id,
+                value,
+                &Value::Null,
+                &why,
+                run,
+                by,
+                work,
+                false,
+                now,
+            )?;
             let handed = out["changed"] == true;
             if handed {
                 let it = items(m, queue).get_mut(id).unwrap();
@@ -1333,6 +1397,7 @@ fn put(
     run: &str,
     by: &str,
     work: &Value,
+    replacing: bool,
     now: u64,
 ) -> Result<Value, String> {
     {
@@ -1346,8 +1411,29 @@ fn put(
                     let mine = it["taken_by"] == run;
                     let reopens = st == "done" || st == "blocked";
                     if st == "taken" && !mine {
+                        if replacing {
+                            // Its run goes on with what it took.
+                            items(m, queue)[id]["newer"] = json!({"value": value, "until": until,
+                                "reason": reason, "run": run, "by": by, "work": work});
+                        }
                         return Ok(
-                            json!({"id": id, "state": st, "created": false, "changed": false}),
+                            json!({"id": id, "state": st, "created": false, "changed": false, "newer": replacing}),
+                        );
+                    }
+                    if !(mine || reopens) && replacing {
+                        let it = items(m, queue).get_mut(id).unwrap();
+                        it["value"] = value.clone();
+                        // One that waits because runs failed on it goes on
+                        // waiting: found again is no reason to try at once.
+                        if it["failed"].as_u64().unwrap_or(0) == 0 {
+                            it["state"] = json!(state);
+                            it["until"] = until.clone();
+                        }
+                        it["by"] = json!(by);
+                        log(it, now, run, "replaced", reason);
+                        set_work(it, work, now, run);
+                        return Ok(
+                            json!({"id": id, "state": it["state"], "created": false, "changed": true, "replaced": true}),
                         );
                     }
                     if !(mine || reopens) {
@@ -1362,12 +1448,11 @@ fn put(
                     it["taken_by"] = Value::Null;
                     it["by"] = json!(by);
                     forgiven(&mut it);
+                    if replacing {
+                        it.as_object_mut().unwrap().remove("newer");
+                    }
                     let what = if reopens {
-                        it["attempts"] = json!(0);
-                        it["reopened"] = json!(it["reopened"].as_u64().unwrap_or(0) + 1);
-                        // A new piece of work: what the last handoff said
-                        // of it is over.
-                        it.as_object_mut().unwrap().remove("handoff");
+                        reopened(&mut it);
                         "reopened"
                     } else {
                         event

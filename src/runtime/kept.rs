@@ -26,7 +26,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
     pub(super) fn kept_begin(&mut self, t: &'a Task, a: &str, p: &str, saved: &mut Saved) -> R<()> {
         self.know.clear();
         for (i, r) in t.kept.reads.iter().enumerate() {
-            let v = self.kept_read(t, r, i as u32, a, p)?;
+            let shown = match &r.when {
+                Some(w) => self.ev(w)? == true,
+                None => true,
+            };
+            // What the task adds to is read all the same: it is written
+            // whole, held to the version read.
+            let adds = t.kept.remembers.iter().any(|m| m.name == r.name);
+            let read = match shown || adds {
+                true => Some(self.kept_read(t, r, i as u32, a, p)?),
+                false => None,
+            };
+            let v = match read.filter(|_| shown) {
+                Some(v) => v,
+                None => self.nothing_kept(r)?,
+            };
             saved.push((r.name.clone(), self.globals.insert(r.name.clone(), v)));
         }
         for (j, k) in t.kept.knows.iter().enumerate() {
@@ -44,6 +58,24 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 None => self.globals.remove(&name),
             };
         }
+    }
+
+    /// What `r` reads when nothing is kept: no turns, no subjects, the blank
+    /// of a memory's type.
+    fn nothing_kept(&mut self, r: &KeptRef) -> R<Value> {
+        let Some(m) = self.file.memory(&r.name).filter(|_| r.similar.is_none()) else {
+            return Ok(json!([]));
+        };
+        let key_v = self.ev(&r.key)?;
+        let key = crate::memory::key_of(&key_v);
+        key.ok()
+            .and_then(|k| crate::memory::start(m, self.file, &k))
+            .ok_or_else(|| {
+                Stop::Failed(format!(
+                    "`reads: {}({})`: the type has no blank value",
+                    r.name, r.src
+                ))
+            })
     }
 
     fn kept_read(&mut self, t: &Task, r: &KeptRef, i: u32, a: &str, p: &str) -> R<Value> {

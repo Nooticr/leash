@@ -89,7 +89,7 @@ pub fn of_test(t: &TestDecl) -> Vec<(String, usize)> {
     let base = slug(&t.name);
     let mut unnamed = 0;
     let mut out = vec![];
-    for s in &t.steps {
+    for s in t.plays().flat_map(|t| &t.steps) {
         if let TestStep::Expect(Expectation::Snapshot { name, .. }, line) = s {
             let file = match name {
                 Some(n) => format!("{base}-{}.snap", slug(n)),

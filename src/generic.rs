@@ -503,54 +503,56 @@ pub fn each_expr(file: &mut File, f: &mut dyn FnMut(&mut Expr)) {
         }
     }
     for t in &mut file.tests {
-        for (_, value) in &mut t.args {
-            go(value, f);
-        }
-        for s in &mut t.steps {
-            match s {
-                TestStep::Given(_, e) | TestStep::Answer(_, _, Some(e), _) => go(e, f),
-                TestStep::Tool(_, says, _) => {
-                    for s in says {
-                        go(s.expr_mut(), f);
+        t.plays_mut(&mut |t| {
+            for (_, value) in &mut t.args {
+                go(value, f);
+            }
+            for s in &mut t.steps {
+                match s {
+                    TestStep::Given(_, e) | TestStep::Answer(_, _, Some(e), _) => go(e, f),
+                    TestStep::Tool(_, says, _) => {
+                        for s in says {
+                            go(s.expr_mut(), f);
+                        }
                     }
-                }
-                TestStep::GivenKept(_, k, e) => {
-                    go(k, f);
-                    go(e, f);
-                }
-                TestStep::GivenRun(g) => {
-                    go(&mut g.which, f);
-                    for e in g.shows.iter_mut().chain(&mut g.returns).chain(&mut g.why) {
+                    TestStep::GivenKept(_, k, e) => {
+                        go(k, f);
                         go(e, f);
                     }
-                }
-                TestStep::Task(_, attempts, _) => {
-                    for a in attempts {
-                        for (_, args) in &mut a.calls {
-                            for (_, e) in args {
-                                go(e, f);
-                            }
-                        }
-                        for e in a
-                            .returns
-                            .iter_mut()
-                            .chain(&mut a.fails)
-                            .chain(&mut a.so_far)
-                        {
+                    TestStep::GivenRun(g) => {
+                        go(&mut g.which, f);
+                        for e in g.shows.iter_mut().chain(&mut g.returns).chain(&mut g.why) {
                             go(e, f);
                         }
                     }
-                }
-                TestStep::Expect(Expectation::Expr(e, _), _)
-                | TestStep::Expect(Expectation::Snapshot { of: e, .. }, _) => go(e, f),
-                TestStep::Expect(other, _) => {
-                    for (_, e) in other.seen_mut().iter_mut().flat_map(|c| &mut c.args) {
-                        go(e, f);
+                    TestStep::Task(_, attempts, _) => {
+                        for a in attempts {
+                            for (_, args) in &mut a.calls {
+                                for (_, e) in args {
+                                    go(e, f);
+                                }
+                            }
+                            for e in a
+                                .returns
+                                .iter_mut()
+                                .chain(&mut a.fails)
+                                .chain(&mut a.so_far)
+                            {
+                                go(e, f);
+                            }
+                        }
                     }
+                    TestStep::Expect(Expectation::Expr(e, _), _)
+                    | TestStep::Expect(Expectation::Snapshot { of: e, .. }, _) => go(e, f),
+                    TestStep::Expect(other, _) => {
+                        for (_, e) in other.seen_mut().iter_mut().flat_map(|c| &mut c.args) {
+                            go(e, f);
+                        }
+                    }
+                    _ => {}
                 }
-                _ => {}
             }
-        }
+        });
     }
     for a in &mut file.agents {
         for d in a.params.iter_mut().filter_map(|p| p.default.as_mut()) {

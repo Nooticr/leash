@@ -50,7 +50,7 @@ syn match   leashStatement   "\%(\<refused\s\+\)\@<=skip\>"
 syn keyword leashModifier    verified only shared held once idempotent retries untrusted acts reads require total local within most per metric target
 
 " Actions and clauses.
-syn keyword leashKeyword     run call start spawn ask expose ensure forbid disclose persona check judge learns reuse teaches told must should by emit post notify escalate backoff jitter fails schedule cron every webhook zone shift choices overlap on before after gate approve approves limit log expect cancel given returns takes calls called as allow deny quorum starter queued asked edits who clock mask egress spotlight quarantined pii secret datamark delimit cascade trial sample best picks trusted snapshot unsure with quota goal
+syn keyword leashKeyword     run call start spawn ask expose ensure forbid disclose persona check judge learns reuse teaches told must should by emit post notify escalate backoff replacing jitter fails schedule cron every webhook zone shift choices overlap on before after gate approve approves limit log expect cancel given returns takes calls called as allow deny quorum starter queued asked edits who clock mask egress spotlight quarantined pii secret datamark delimit cascade trial sample best picks trusted snapshot unsure with quota goal
 " `one per user`, `shows State`, `show value`, `tell account(user) "..."`.
 syn match   leashKeyword     "\<one\>\ze\s\+per\>"
 syn match   leashKeyword     "^\s*\zs\%(shows\?\|tell\)\>\ze\s\+[^=[:space:]]"

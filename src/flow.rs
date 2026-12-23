@@ -495,7 +495,7 @@ pub fn analyze(f: &File) -> Flow {
             },
         );
     }
-    for t in &f.tests {
+    for t in f.tests.iter().flat_map(|t| t.plays()) {
         for (name, value) in &t.args {
             let from = w.from(value, &t.workflow, t.line);
             w.give((t.workflow.clone(), name.clone()), from);

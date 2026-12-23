@@ -557,7 +557,8 @@ fn approve_always_on_one_action_sets_that_action_alone() {
         .as_str()
         .unwrap()
         .to_string();
-    leash::autonomy::answer_always(&p.file, &board, &j, &ask, "approve", None, "owner").unwrap();
+    leash::autonomy::answer_always(&p.file, &board, &j, &ask, "approve", None, "owner", false)
+        .unwrap();
     let stored = leash::autonomy::stored(&board);
     assert_eq!(
         stored["actions"]["entries"][0]["scope"]["tool"],

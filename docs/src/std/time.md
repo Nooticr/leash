@@ -215,6 +215,8 @@ know; the methods below know the calendar and the time zones:
 | `m.add_minutes(n)`, `m.add_hours(n)` | the moment `n` minutes (hours) later, in UTC |
 | `a.minutes_until(b)` | the whole minutes from `a` to `b`, below zero when `b` comes first |
 | `m.day_in(zone)`, `m.time_in(zone)` | the date, and the hour as `HH:MM`, at that moment in an IANA time zone (`"Europe/Paris"`) |
+| `m.next_at("02:00", zone)` | the next moment, after `m`, at which a clock there says so |
+| `day.moment_at("09:00", zone)` | from a date: the moment that day at which a clock there says so |
 
 ```leash
 fn answer_by(received: Text) -> Text {
@@ -230,6 +232,26 @@ test "two working days from a Friday night in Paris" {
   expect answer_by("2027-03-05T22:30:00Z") == "2027-03-09"
   expect "2027-01-01T23:30:00Z".time_in("Europe/Paris") == "00:30"
 }
+```
+
+`next_at` and `moment_at` are how a run waits for an hour somebody chose, where that
+person lives ([Long lives](../ch11-06-long-lives.md)). An hour is written `HH:MM`, from
+`00:00` to `23:59`. Where the clocks go forward over the hour, the moment is the one they
+come out at; where they go back over it, it is the first of the two:
+
+```leash
+main {
+  let night = "2027-01-10T20:00:00Z"
+  say night.next_at("02:00", "Europe/Paris")
+  say "2027-07-01".moment_at("09:00", "Europe/Paris")
+  say "2027-03-28".moment_at("02:30", "Europe/Paris")    // no clock there says 02:30 that night
+}
+```
+
+```text
+2027-01-11T01:00:00Z
+2027-07-01T07:00:00Z
+2027-03-28T01:00:00Z
 ```
 
 ## Durations

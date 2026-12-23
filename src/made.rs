@@ -968,7 +968,7 @@ pub fn test_tasks(file: &File) -> HashSet<String> {
         return out;
     }
     out.insert(SUBTASK.to_string());
-    for t in &file.tests {
+    for t in file.tests.iter().flat_map(|t| t.plays()) {
         for s in &t.steps {
             let TestStep::Task(_, attempts, _) = s else {
                 continue;

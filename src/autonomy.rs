@@ -26,6 +26,11 @@
 //! the loosest level the role that set it may reach for that very call.
 //! Every change counts one more version.
 //!
+//! A person who answers a question may speak for the rest of that run alone
+//! (`always this run`). That is on the run's own journal, beside the answer:
+//! no other run reads it, and it is over with the run. It lets go what would
+//! be asked, never what is set to `never`, nor what was tightened since.
+//!
 //! A run reads the store before each call a rule speaks of and writes what
 //! it used on its journal (`rule.applied`): a run played again reads that
 //! line, never the store.
@@ -263,7 +268,7 @@ pub fn code_level(
     (Level::Never, "otherwise".into(), None, None)
 }
 
-/// The loosest level `role` may set for this call: the code's own, or what
+/// The loosest level `role` may set for this call, for good: the code's own, or what
 /// a `may change` line of that role whose condition holds lets it reach. A
 /// call the code says `never` to stays `never`, and so does what an `always`
 /// arm decides.
@@ -274,6 +279,20 @@ pub fn ceiling(
     args: &Value,
     role: &str,
     code: &Level,
+) -> Level {
+    ceiling_for(file, rule, full, args, role, code, false)
+}
+
+/// As `ceiling`; for one run, the lines that say `in one run` count too.
+#[allow(clippy::too_many_arguments)]
+pub fn ceiling_for(
+    file: &File,
+    rule: &AutoRule,
+    full: &str,
+    args: &Value,
+    role: &str,
+    code: &Level,
+    this_run: bool,
 ) -> Level {
     if *code == Level::Never {
         return Level::Never;
@@ -286,7 +305,7 @@ pub fn ceiling(
     for b in rule
         .bounds
         .iter()
-        .filter(|b| b.role == role && b.applies(full))
+        .filter(|b| b.role == role && b.applies(full) && (this_run || !b.one_run))
     {
         let ok = match &b.when {
             None => true,
@@ -312,7 +331,8 @@ pub struct Decided {
     pub arm_at: Option<usize>,
     /// The version of the setting that was read.
     pub version: u64,
-    /// `code`, or `override`.
+    /// `code`, `override` (what is set of the rule), or `run` (what was
+    /// answered for the rest of this run).
     pub from: &'static str,
     /// The setting used, when one was: its scope, who set it and when.
     pub scope: Option<Scope>,
@@ -364,37 +384,41 @@ pub fn decide(
         );
         return d;
     }
-    let entries = stored["entries"].as_array().cloned().unwrap_or_default();
     // The most specific entry that speaks of the call; the last written of
     // as specific ones.
-    let mut best: Option<(&Value, Scope, Level)> = None;
-    for entry in &entries {
-        if entry["like"].as_str().is_some_and(|l| l != d.arm) {
-            continue;
-        }
-        let scope = Scope::of(&entry["scope"]);
-        if !scope.takes(file, full, at) {
-            continue;
-        }
-        if let Some(w) = entry["when"].as_str() {
-            let held = crate::parser::parse_condition(w).and_then(|e| holds(file, &e, args));
-            if held != Ok(true) {
+    let arm = d.arm.clone();
+    let best = |entries: &Value| {
+        let mut best: Option<(Value, Scope, Level)> = None;
+        for entry in entries.as_array().into_iter().flatten() {
+            if entry["like"].as_str().is_some_and(|l| l != arm) {
                 continue;
             }
+            let scope = Scope::of(&entry["scope"]);
+            if !scope.takes(file, full, at) {
+                continue;
+            }
+            if let Some(w) = entry["when"].as_str() {
+                let held = crate::parser::parse_condition(w).and_then(|e| holds(file, &e, args));
+                if held != Ok(true) {
+                    continue;
+                }
+            }
+            let Some(level) = entry["level"].as_str().and_then(Level::parse) else {
+                continue;
+            };
+            if best
+                .as_ref()
+                .is_none_or(|(_, s, _)| scope.rank() >= s.rank())
+            {
+                best = Some((entry.clone(), scope, level));
+            }
         }
-        let Some(level) = entry["level"].as_str().and_then(Level::parse) else {
-            continue;
-        };
-        if best
-            .as_ref()
-            .is_none_or(|(_, s, _)| scope.rank() >= s.rank())
-        {
-            best = Some((entry, scope, level));
-        }
-    }
-    if let Some((entry, scope, level)) = best {
+        best
+    };
+    let mut use_of = |(entry, scope, level): (Value, Scope, Level), from: &'static str| {
         let by = entry["by"].as_str().unwrap_or("");
-        let top = ceiling(file, rule, full, args, by, &d.code);
+        let top = ceiling_for(file, rule, full, args, by, &d.code, from == "run");
+        d.note = String::new();
         let used = level.clone().stricter(top.clone());
         if used != level {
             d.note = format!(
@@ -404,10 +428,25 @@ pub fn decide(
             );
         }
         d.level = used;
-        d.from = "override";
+        d.from = from;
         d.scope = Some(scope);
         d.by = Some(by.to_string());
         d.at = entry["at"].as_u64();
+    };
+    let set = best(&stored["entries"]);
+    if let Some(set) = set.clone() {
+        use_of(set, "override");
+    }
+    if let Some(here) = best(&stored["run"]) {
+        // It answers for a question: a `never` is none, and what was
+        // tightened after it was said is the later word.
+        let over = set.is_none_or(|(entry, _, level)| {
+            here.2.rank() >= level.rank()
+                || (level != Level::Never && entry["at"].as_u64() <= here.0["at"].as_u64())
+        });
+        if over {
+            use_of(here, "run");
+        }
     }
     d
 }
@@ -466,6 +505,27 @@ pub fn stored(board: &dyn Board) -> Value {
         .unwrap_or(json!({}))
 }
 
+/// Beside what the board keeps, what was answered for the rest of this run
+/// (`always this run`), read from its journal.
+pub fn said_here(journal: &crate::journal::Journal, stored: &mut Value) {
+    for e in journal.of_kind("ask.answered") {
+        let said = &e["data"]["value"];
+        let Some(rule) = said["rule"].as_str().filter(|_| said["always"] == "run") else {
+            continue;
+        };
+        if !stored.is_object() {
+            *stored = json!({});
+        }
+        let kept = &mut stored[rule]["run"];
+        if !kept.is_array() {
+            *kept = json!([]);
+        }
+        if let Some(kept) = kept.as_array_mut() {
+            kept.push(said["entry"].clone());
+        }
+    }
+}
+
 /// One change to a rule's setting.
 #[derive(Debug, Clone, Default)]
 pub struct Change {
@@ -483,6 +543,24 @@ pub struct Change {
     pub via: String,
     /// Names the change: the same key twice changes the rule once.
     pub key: String,
+}
+
+impl Change {
+    /// What it sets, as it is kept.
+    fn entry(&self, now: u64) -> Value {
+        let level = self.level.as_ref().map(Level::word);
+        let mut entry = json!({"level": level, "when": self.when, "like": self.like,
+            "by": self.by, "at": now, "reason": self.reason});
+        if !self.scope.is_empty() {
+            entry["scope"] = self.scope.json();
+        }
+        entry
+    }
+
+    /// What goes beside an answer that speaks for the rest of its run.
+    pub fn here(&self, now: u64) -> Value {
+        json!({"always": "run", "rule": self.rule, "entry": self.entry(now)})
+    }
 }
 
 fn summary(entries: &[Value]) -> String {
@@ -543,7 +621,7 @@ pub fn record(board: &dyn Board, c: &Change, now: u64) -> Result<Value, String> 
             // Back to the code: everything, or what was said of this scope.
             None if c.scope.is_empty() => entries.clear(),
             None => entries.retain(|e| !same_scope(e)),
-            Some(level) => {
+            Some(_) => {
                 if c.when.is_none() && c.like.is_none() {
                     // Said of every call of the scope: what was said of
                     // some of them is over.
@@ -555,12 +633,7 @@ pub fn record(board: &dyn Board, c: &Change, now: u64) -> Result<Value, String> 
                             || e["like"].as_str() != c.like.as_deref()
                     });
                 }
-                let mut entry = json!({"level": level.word(), "when": c.when, "like": c.like,
-                    "by": c.by, "at": now, "reason": c.reason});
-                if !c.scope.is_empty() {
-                    entry["scope"] = c.scope.json();
-                }
-                entries.push(entry);
+                entries.push(c.entry(now));
             }
         }
         let after = summary(&entries);
@@ -609,7 +682,8 @@ fn bounds_said(rule: &AutoRule, role: Option<&str>) -> String {
 /// The roles that may tighten a rule: those of its `may change` lines, and
 /// those it asks.
 fn tighteners(rule: &AutoRule) -> Vec<String> {
-    let mut out: Vec<String> = rule.bounds.iter().map(|b| b.role.clone()).collect();
+    let lasting = rule.bounds.iter().filter(|b| !b.one_run);
+    let mut out: Vec<String> = lasting.map(|b| b.role.clone()).collect();
     for a in &rule.arms {
         if let Level::Ask(r) = &a.level {
             out.push(r.clone());
@@ -971,7 +1045,7 @@ pub fn may_set_for(
     let reach = rule
         .bounds
         .iter()
-        .filter(|b| b.role == role && speaks(&|t| b.applies(t)))
+        .filter(|b| b.role == role && !b.one_run && speaks(&|t| b.applies(t)))
         .map(|b| b.up_to.rank())
         .min();
     match reach {
@@ -1115,7 +1189,9 @@ pub fn reset_for(
 /// `always` sets the rule for calls like this one, the same arm of the code
 /// (and the `when` they give), and, where the rule speaks of several tools,
 /// for this tool: `auto` on a yes, `never` on a no. A yes is held to the
-/// `may change` lines of their role, on this very call.
+/// `may change` lines of their role, on this very call; `this_run`: it is for
+/// the run that asks alone, and the lines that say `in one run` count too.
+#[allow(clippy::too_many_arguments)]
 pub fn always(
     file: &File,
     name: &str,
@@ -1124,6 +1200,7 @@ pub fn always(
     approve: bool,
     when: Option<&str>,
     role: &str,
+    this_run: bool,
 ) -> Result<Change, String> {
     let r = rule(file, name)?;
     let (code, arm, _, _) = code_level(file, r, tool, args);
@@ -1155,17 +1232,26 @@ pub fn always(
         }
     }
     let level = if approve {
-        let top = ceiling(file, r, tool, args, role, &code);
+        let top = ceiling_for(file, r, tool, args, role, &code, this_run);
         if top != Level::Auto {
+            // What the role may not say for good, it may for this run.
+            let here =
+                !this_run && ceiling_for(file, r, tool, args, role, &code, true) == Level::Auto;
             return Err(format!(
-                "not recorded: rule `{name}` lets {role} loosen this call up to `{}` at most ({}). Answer without `always` to let this one call through",
+                "not recorded: rule `{name}` lets {role} loosen this call up to `{}` at most ({}). Answer {} to let this one call through",
                 top.word(),
-                bounds_said(r, Some(role))
+                bounds_said(r, Some(role)),
+                if here {
+                    "`always` for this run alone (`--always run`, or `\"always\": \"run\"`), or without it"
+                } else {
+                    "without `always`"
+                }
             ));
         }
         Level::Auto
     } else {
-        if !tighteners(r).iter().any(|x| x == role) {
+        let here = this_run && r.bounds.iter().any(|b| b.role == role);
+        if !here && !tighteners(r).iter().any(|x| x == role) {
             return Err(format!("`{role}` may not change rule `{name}`"));
         }
         Level::Never
@@ -1183,8 +1269,25 @@ pub fn always(
     })
 }
 
+/// How far a yes to this call may go by one of these roles: `true` for every
+/// run (`approve always`), `"run"` for the rest of the one that asks, `null`
+/// for this call alone.
+pub fn how_far(file: &File, name: &str, tool: &str, args: &Value, roles: &[String]) -> Value {
+    let may = |this_run: bool| {
+        roles
+            .iter()
+            .any(|role| always(file, name, tool, args, true, None, role, this_run).is_ok())
+    };
+    match may(false) {
+        true => json!(true),
+        false if may(true) => json!("run"),
+        false => Value::Null,
+    }
+}
+
 /// `leash answer RUN ask-id approve --always [--when COND]`: the answer, and
 /// the setting it makes, or neither.
+#[allow(clippy::too_many_arguments)]
 pub fn answer_always(
     file: &File,
     board: &dyn Board,
@@ -1193,6 +1296,7 @@ pub fn answer_always(
     answer: &str,
     when: Option<&str>,
     role: &str,
+    this_run: bool,
 ) -> Result<Value, String> {
     let approve = match answer {
         "approve" => true,
@@ -1226,7 +1330,13 @@ pub fn answer_always(
         approve,
         when,
         role,
+        this_run,
     )?;
+    if this_run {
+        let done = json!({"to": summary(&[change.entry(now())])});
+        j.record_answer(id, answer, Some(change.here(now())), role)?;
+        return Ok(done);
+    }
     change.reason = format!("{answer} always, answering {id}");
     change.key = format!("answer:{journal}:{id}");
     let done = record(board, &change, now())?;
@@ -1275,6 +1385,9 @@ fn bound_json(b: &crate::ast::RuleBound) -> Value {
     }
     if b.untrusted {
         v["even_untrusted"] = json!(true);
+    }
+    if b.one_run {
+        v["in_one_run"] = json!(true);
     }
     v
 }
@@ -1472,9 +1585,10 @@ pub fn command(
                 }
                 for b in r["may_change"].as_array().into_iter().flatten() {
                     println!(
-                        "  {} may change it up to {}{}{}{}",
+                        "  {} may change it up to {}{}{}{}{}",
                         b["role"].as_str().unwrap_or(""),
                         b["up_to"].as_str().unwrap_or(""),
+                        if b["in_one_run"] == true { " in one run" } else { "" },
                         b["for"]
                             .as_array()
                             .map(|t| format!(

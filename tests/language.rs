@@ -13385,20 +13385,28 @@ main() -> Text {
     assert!(matches!(play(&journal), Outcome::Waiting));
     leash::answer(&journal, "1.1", "reject", None, "owner").unwrap();
     assert!(matches!(play(&journal), Outcome::Failed(_)));
-    let fork = |to: &str, at, set| leash::travel::fork(&p.file, &journal, to, at, set, "owner");
+    let fork = |to: &str, before: Option<&str>, set: Vec<(String, Value)>| {
+        let before = before.map(String::from);
+        let back = leash::travel::Back {
+            at: None,
+            before,
+            set,
+        };
+        leash::travel::fork(&p.file, &journal, to, &back, "owner")
+    };
     let to = scratch("fork-answer-2.jsonl");
     for step in ["ok", "1.1", "main/ok"] {
-        let e = fork(&to, None, Some((step, json!("approve")))).unwrap_err();
+        let e = fork(&to, None, vec![(step.into(), json!("approve"))]).unwrap_err();
         assert!(
             e.contains("is a question") && e.contains("`leash answer`"),
             "{e}"
         );
         assert!(!std::path::Path::new(&to).exists());
         // The point it names is the one where the question was open.
-        let at = e.split("--at ").nth(1).unwrap().split('`').next().unwrap();
+        assert!(e.contains(&format!("`--before {step}`")), "{e}");
         let _ = std::fs::remove_file(&to);
-        fork(&to, Some(at.parse().unwrap()), None).unwrap();
-        assert!(matches!(play(&to), Outcome::Waiting), "{at}");
+        fork(&to, Some(step), vec![]).unwrap();
+        assert!(matches!(play(&to), Outcome::Waiting));
         leash::answer(&to, "1.1", "approve", None, "owner").unwrap();
         assert!(matches!(&play(&to), Outcome::Done(v) if v == "paid"));
         std::fs::remove_file(&to).unwrap();
@@ -13453,28 +13461,21 @@ workflow main() -> Text {{
 
     // A result of the wrong type is refused, and nothing is written.
     let forked = scratch("travel-fork.jsonl");
-    let bad = leash::travel::fork(
-        &p.file,
-        &journal,
-        &forked,
-        None,
-        Some((first.addr.as_str(), json!(3))),
-        "owner",
-    );
+    let set = |v: Value| leash::travel::Back {
+        set: vec![(first.addr.clone(), v)],
+        ..Default::default()
+    };
+    let at = |n| leash::travel::Back {
+        at: Some(n),
+        ..Default::default()
+    };
+    let bad = leash::travel::fork(&p.file, &journal, &forked, &set(json!(3)), "owner");
     assert!(bad.unwrap_err().contains("hands in a Text"));
     assert!(!std::path::Path::new(&forked).exists());
 
     // With `first` changed, the fork plays `second` again, and only it.
-    let f = leash::travel::fork(
-        &p.file,
-        &journal,
-        &forked,
-        None,
-        Some((first.addr.as_str(), json!("ALPHA"))),
-        "owner",
-    )
-    .unwrap();
-    assert_eq!(f.changed.as_ref().unwrap().1, json!("alpha"));
+    let f = leash::travel::fork(&p.file, &journal, &forked, &set(json!("ALPHA")), "owner").unwrap();
+    assert_eq!(f.changed[0].1, json!("alpha"));
     let r = Engine::live(&p)
         .journal(&forked)
         .run(None, &json!({}), &json!({}), "owner")
@@ -13491,7 +13492,7 @@ workflow main() -> Text {{
 
     // Gone back to the point after `first` ended, as it was: `second` is asked again.
     let again = scratch("travel-at.jsonl");
-    leash::travel::fork(&p.file, &journal, &again, Some(first.n), None, "owner").unwrap();
+    leash::travel::fork(&p.file, &journal, &again, &at(first.n), "owner").unwrap();
     let r = Engine::live(&p)
         .journal(&again)
         .run(None, &json!({}), &json!({}), "owner")
@@ -13505,7 +13506,7 @@ workflow main() -> Text {{
     // The run it came from is as it was, and a fork is never written over.
     assert_eq!(std::fs::read_to_string(&journal).unwrap(), before);
     assert!(
-        leash::travel::fork(&p.file, &journal, &again, Some(1), None, "owner")
+        leash::travel::fork(&p.file, &journal, &again, &at(1), "owner")
             .unwrap_err()
             .contains("already exists")
     );

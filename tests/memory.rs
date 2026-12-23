@@ -798,6 +798,57 @@ fn a_session_gives_a_task_the_turns_so_far_and_keeps_a_bounded_window() {
     assert_eq!(d.held("support_chat", "t-2")["version"], 0);
 }
 
+/// `reads: [chat(t) when fork]`: a helper that is told of the conversation
+/// so far, or begins with none.
+#[test]
+fn a_task_reads_what_is_kept_only_where_its_condition_holds() {
+    let src = CHAT
+        .replace("say(m: Message)", "say(m: Message, fork: Bool = true)")
+        .replace(
+            "[support_chat(m.ticket)]",
+            "[support_chat(m.ticket) when fork && m.text != \"\"]",
+        );
+    let d = Desk::with("session-when", &src);
+    let care = answering("Hello there");
+    let say = |text: &str, fork: bool| {
+        let j = d.journal();
+        let m = json!({"m": {"ticket": "t-1", "text": text}, "fork": fork});
+        let out = Engine::new(&d.program, care.clone())
+            .journal(&j)
+            .board(d.board())
+            .run(Some("say"), &m, &json!({}), "owner");
+        assert!(matches!(out.unwrap().outcome, Outcome::Done(_)));
+        care.prompts.lock().unwrap().last().unwrap().clone()
+    };
+    say("one", true);
+    assert!(say("two", true).contains("\"user\": \"one\""));
+    let alone = say("three", false);
+    assert!(
+        alone.contains("Continue: []") && !alone.contains("Hello there"),
+        "{alone}"
+    );
+    // What it adds is added to all that is kept, not to what it was shown.
+    let held = d.held("support_chat", "t-1");
+    assert_eq!(held["value"]["turns"].as_array().unwrap().len(), 3);
+    assert!(say("four", true).contains("\"user\": \"three\""));
+
+    refused(
+        &src.replace("when fork && m.text != \"\"", "when m.text"),
+        "Bool",
+    );
+    refused(
+        &src.replace("when fork && m.text != \"\"", "when nope"),
+        "nope",
+    );
+    refused(
+        &src.replace(
+            "[support_chat(m.ticket) when fork && m.text != \"\"]",
+            "[m when fork]",
+        ),
+        "is for what the program keeps",
+    );
+}
+
 const SUMMARIZED: &str = r#"
 agent care { provider: http url: "http://agent.invalid" }
 use roles { owner }

@@ -1559,6 +1559,9 @@ pub enum KeepOp {
         until: Option<Until>,
         reason: Option<Expr>,
         work: Work,
+        /// `add fixes fix replacing`: found again while it is open, the item
+        /// is this one, not what it was.
+        replacing: bool,
     },
     /// `close fixes f done`, `close fixes f blocked "why"`, `close fixes f
     /// done evidence receipt`.
@@ -2087,6 +2090,9 @@ pub struct RuleBound {
     pub when: Option<(Expr, String)>,
     pub tools: Vec<String>,
     pub untrusted: bool,
+    /// `in one run`: what that role loosens holds for the run whose question
+    /// it answers, and is never the program's setting.
+    pub one_run: bool,
     pub line: usize,
 }
 
@@ -2097,6 +2103,9 @@ impl RuleBound {
     /// As written, after the role: `up to auto for shop.refund when cents <= 100`.
     pub fn said(&self) -> String {
         let mut s = format!("up to {}", self.up_to.word());
+        if self.one_run {
+            s.push_str(" in one run");
+        }
         match self.tools.as_slice() {
             [] => {}
             [one] => s.push_str(&format!(" for {one}")),
@@ -2539,7 +2548,10 @@ impl TaskKept {
     /// Every expression written in it: the keys, the values, the queries.
     pub fn exprs_mut(&mut self) -> Vec<&mut Expr> {
         let mut out = vec![];
-        out.extend(self.reads.iter_mut().map(|r| &mut r.key));
+        for r in &mut self.reads {
+            out.push(&mut r.key);
+            out.extend(r.when.iter_mut());
+        }
         for r in &mut self.remembers {
             out.push(&mut r.key);
             out.extend(r.fields.iter_mut().map(|(_, e, _)| e));
@@ -2568,6 +2580,9 @@ pub struct KeptRef {
     /// `chat(t) leaving`: the turns that left a `summarized` session's
     /// window and wait for this task to summarize them.
     pub leaving: bool,
+    /// `chat(t) when forked`: where it does not hold, the task is given
+    /// what it would be if nothing were kept.
+    pub when: Option<Expr>,
     pub line: usize,
 }
 
@@ -4298,6 +4313,9 @@ pub struct GivenRun {
 
 #[derive(Debug, Clone)]
 pub enum TestStep {
+    /// A line that says nothing of the run being played: one of another run
+    /// of the same test.
+    Elsewhere,
     Given(String, Expr),
     /// `given customer("42") = Profile { ... }`: what a memory (or, as a
     /// list of turns, a session) held of one subject before the run.
@@ -4376,8 +4394,9 @@ pub enum TestStep {
         line: usize,
     },
     /// `answer t with approve always [when cents <= 5000]`: yes to this
-    /// call, and from now on to calls like it (`reject always`: never).
-    Always(String, String, Option<String>, usize),
+    /// call, and from now on to calls like it (`reject always`: never). The
+    /// yes or no after the choice: `always this run`, for that run alone.
+    Always(String, String, bool, Option<String>, usize),
     /// `answer t with approve as finance who dana`: the answer of a named
     /// person of a role: step, choice, role (the first that may, without
     /// one), who; and the `when`, as of `Answer`.
@@ -4419,6 +4438,63 @@ pub struct TestDecl {
     pub who: Option<String>,
     pub steps: Vec<TestStep>,
     pub line: usize,
+    /// The runs that come after this one, each a `run` line with what is said
+    /// of it: they find what the ones before them left.
+    pub then: Vec<TestDecl>,
+}
+
+impl TestStep {
+    /// Whether it says how things stand before a run.
+    pub fn is_given(&self) -> bool {
+        matches!(
+            self,
+            TestStep::Given(..)
+                | TestStep::GivenKept(..)
+                | TestStep::GivenQueue(..)
+                | TestStep::GivenHeld(..)
+                | TestStep::GivenRun(..)
+        )
+    }
+
+    /// Whether it is something that happens as the test goes on, in the order
+    /// written.
+    pub fn is_moment(&self) -> bool {
+        matches!(
+            self,
+            TestStep::Answer(..)
+                | TestStep::AnswerBy(..)
+                | TestStep::AnswerQueued(..)
+                | TestStep::Always(..)
+                | TestStep::Later(..)
+                | TestStep::Signal(..)
+                | TestStep::Cancel(..)
+        )
+    }
+
+    /// The task, tool or judge it answers for, and whether it always does.
+    pub fn stands_for(&self) -> Option<(&'static str, &str, bool)> {
+        match self {
+            TestStep::Task(n, _, when) => Some(("task", n, when.is_none())),
+            TestStep::Tool(n, _, when) => Some(("tool", n, when.is_none())),
+            TestStep::Judge(n, ..) => Some(("judge", n, true)),
+            TestStep::Pick(n, ..) => Some(("pick", n, true)),
+            _ => None,
+        }
+    }
+}
+
+impl TestDecl {
+    /// The runs of the test, in order: this one, and those after it.
+    pub fn plays(&self) -> impl Iterator<Item = &TestDecl> {
+        std::iter::once(self).chain(&self.then)
+    }
+
+    pub fn plays_mut(&mut self, each: &mut dyn FnMut(&mut TestDecl)) {
+        each(self);
+        for t in &mut self.then {
+            t.plays_mut(each);
+        }
+    }
 }
 
 /// `eval "name" { ... }`: a workflow played on the real models, once or more

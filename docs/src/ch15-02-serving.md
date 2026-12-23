@@ -288,7 +288,8 @@ answer to a question already answered is a 409. The body also takes `value` for 
 `provide`, `reason` for a `reject`, `edits` for a queued call approved with some of its inputs
 changed ([Approvals and gates](ch09-02-approvals.md)), and `always` and
 `when` for an approval that should stand for
-calls like it ([Autonomy rules](ch09-03-autonomy.md)).
+calls like it: `true` from now on, `"run"` for the rest of this run ([Autonomy
+rules](ch09-03-autonomy.md)).
 
 ## Looking at runs in a browser
 
@@ -486,6 +487,28 @@ work in a run, which read it before their next turn
 ([Telling an agent something](ch15-01-runs.md#telling-an-agent-something-leash-tell)).
 It is `409` when none is at work.
 
+## Going back
+
+`GET /runs/{id}/history?as=role` lists the points of a run worth going back to, and `POST
+/runs/{id}/fork` begins a new run from one of them, as [`leash
+fork`](ch15-01-runs.md#going-back-history-fork-and-trace) does:
+
+```bash
+curl -H "Authorization: Bearer s3cret" -X POST localhost:7700/runs/r1a2a2fde049000390d/fork \
+  -d '{"before": "ok", "set": {"cents": 2000}, "as": "owner"}'
+```
+
+```text
+{"id":"r1a2a2fde839001390d","from":"r1a2a2fde049000390d","workflow":"main","kept":3,"dropped":6,"changed":[{"step":"cents","was":4500}]}
+```
+
+The new run is played at once, and the old one stays as it was. Whoever may run the workflow
+may go back in a run of it. Changing something on the way takes a role that decides in it:
+
+```text
+{"error":"role `support` may not go back in a run of `main` with something changed: that is for owner"}
+```
+
 ## Who holds what: `/locks`
 
 A program whose runs [take turns](ch12-04-locks.md) has one more thing to
@@ -600,6 +623,8 @@ curl localhost:7700/ready
 | `POST /pause`, `POST /resume` | `{as, reason, workflow}`: every run of a workflow, or of the program |
 | `GET /pause` | what is paused: by whom, why, since when |
 | `POST /runs/{id}/tell` | `{as, text, step, who}`: says something to the agents at work in it |
+| `GET /runs/{id}/history?as=role` | the points of the run worth going back to |
+| `POST /runs/{id}/fork` | `{before or at, set, as}`: a new run from that point |
 | `POST /runs/{id}/migrate` | `{as, dry_run}`: carries a parked run to the newest version |
 | `GET /locks` | the locks held and waited for: by which run, since when |
 | `POST /locks/{name}/release` | `{key}`: lets go of one whose run is gone |
@@ -1014,7 +1039,9 @@ curl -s localhost:7702/quote/a2a -H "A2A-Version: 1.0" -d '{
   message that names the task (`"taskId"`) answers it with one of the words
   offered. "Sounds good" is not `approve`, and is refused: a yes is said, not
   guessed.
-- **What it hands over.** `COMPLETED`, the task has one artifact, the result.
+- **What it hands over.** `COMPLETED`, the task has one artifact, the result, and its files
+  beside it. A list of tasks (`ListTasks`, for the holder of a key) gives the address of each
+  file, and not the file.
 - **What holds.** The key, the limit and the wait of the endpoint, and what a
   caller may see, are the same as above. The card itself is for anyone to
   read, even where there is a key, for it says that one is needed.
@@ -1022,7 +1049,7 @@ curl -s localhost:7702/quote/a2a -H "A2A-Version: 1.0" -d '{
   address the card gives.
 
 Versions 1.0 and 0.3 of the protocol are spoken, over JSON-RPC, with streaming
-(`SendStreamingMessage`); files and calls back (push notifications) are not.
+(`SendStreamingMessage`) and files both ways; calls back (push notifications) are not.
 The other way round, a task of yours handed to such an agent, is
 [`provider: remote`](ch05-02-providers.md#an-agent-built-with-something-else).
 

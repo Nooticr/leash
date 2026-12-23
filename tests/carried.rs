@@ -85,6 +85,26 @@ workflow add_only() -> Text {
 }
 "#;
 
+/// The same store, heard of again: what is said last is what is worked on.
+const NEWEST: &str = r#"
+use roles { ops }
+type Fix { store: Text, problem: Text }
+queue fixes: Fix by store
+
+workflow hears(f: Fix, later: Bool = false) -> Text {
+  if later {
+    defer fixes f replacing for 10m "heard"
+  } else {
+    add fixes f "heard" priority high replacing
+  }
+  return "heard"
+}
+workflow first(f: Fix) -> Text {
+  add fixes f
+  return "heard"
+}
+"#;
+
 #[derive(Clone, Default)]
 struct Shop {
     connected: Arc<Mutex<Vec<String>>>,
@@ -578,6 +598,7 @@ fn two_runs_never_take_the_same_item() {
                 run: "x".into(),
                 by: "desk".into(),
                 work: serde_json::json!({}),
+                replacing: false,
             },
             0,
         )
@@ -719,6 +740,7 @@ fn a_person_reads_edits_and_clears_notes_and_items() {
         &fix("moon"),
         Some("2099-01-01"),
         "from the app",
+        false,
     )
     .unwrap();
     assert_eq!(d.item("moon")["state"], "deferred");
@@ -726,7 +748,7 @@ fn a_person_reads_edits_and_clears_notes_and_items() {
     assert_eq!(d.item("moon")["state"], "ready");
     leash::keep_admin::act(f, &b, "fixes", "moon", "close", false, "nobody home").unwrap();
     assert_eq!(d.item("moon")["state"], "blocked");
-    assert!(leash::keep_admin::add(f, &b, "fixes", &json!({"store": 1}), None, "").is_err());
+    assert!(leash::keep_admin::add(f, &b, "fixes", &json!({"store": 1}), None, "", false).is_err());
     // The same through the server's routes.
     let (s, body) = leash::keep_admin::route(
         f,
@@ -751,8 +773,8 @@ fn a_person_reads_edits_and_clears_notes_and_items() {
     assert_eq!(s, 200);
     assert!(d.items().iter().all(|i| i["id"] != "moon"));
     // A key a path cannot hold, and a closed item: both go with the queue.
-    leash::keep_admin::add(f, &b, "fixes", &fix("a b/c"), Some("2099-01-01"), "").unwrap();
-    leash::keep_admin::add(f, &b, "fixes", &fix("sun"), None, "").unwrap();
+    leash::keep_admin::add(f, &b, "fixes", &fix("a b/c"), Some("2099-01-01"), "", false).unwrap();
+    leash::keep_admin::add(f, &b, "fixes", &fix("sun"), None, "", false).unwrap();
     leash::keep_admin::act(f, &b, "fixes", "sun", "close", true, "").unwrap();
     let there = d.items().len();
     assert!(there >= 2);
@@ -860,6 +882,7 @@ fn ready_work_names_the_workflows_it_begins() {
         &fix("a"),
         Some("2099-01-01"),
         "",
+        false,
     )
     .unwrap();
     assert!(leash::keep::ready_listeners(&d.program.file, &b, now).is_empty());
@@ -868,7 +891,7 @@ fn ready_work_names_the_workflows_it_begins() {
         leash::keep::ready_listeners(&d.program.file, &b, far),
         vec![("desk".to_string(), "ops".to_string(), "fixes".to_string())]
     );
-    leash::keep_admin::add(&d.program.file, &b, "fixes", &fix("b"), None, "").unwrap();
+    leash::keep_admin::add(&d.program.file, &b, "fixes", &fix("b"), None, "", false).unwrap();
     assert_eq!(
         leash::keep::ready_listeners(&d.program.file, &b, now).len(),
         1
@@ -948,4 +971,129 @@ fn untrusted_text_does_not_become_the_programs_by_waiting_a_day() {
     );
     Program::parse(&tail("", "add q Fix { store: \"s\", body: mail }"))
         .unwrap_or_else(|e| panic!("{}", e.join("\n")));
+}
+
+/// `add ... replacing`: work found again while it is open is what is said
+/// now. Held by a run, it is that once the run lets go of it.
+#[test]
+fn work_found_again_with_replacing_is_what_is_said_last() {
+    let mut d = Desk::new("newest");
+    d.program = Program::parse(NEWEST).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let shop = Shop::default();
+    let said = |problem: &str| json!({"store": "a", "problem": problem});
+    let hears = |problem: &str, later: bool| {
+        let j = d.journal();
+        d.go(
+            &shop,
+            &j,
+            "hears",
+            json!({"f": said(problem), "later": later}),
+            0,
+        );
+        std::fs::read_to_string(&j)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .find(|e| e["kind"] == "queue.put")
+            .unwrap()["data"]
+            .clone()
+    };
+    let op = |op: Op| leash::board::kept(&d.board(), "", &op, 1).unwrap();
+    let take = |run: &str| {
+        op(Op::Take {
+            queue: "fixes".into(),
+            ids: vec![("a".into(), Value::Null)],
+            limit: None,
+            wip: None,
+            run: run.into(),
+            by: "fixer".into(),
+            owner: String::new(),
+            own: vec![],
+        })
+    };
+    let close = |run: &str| {
+        op(Op::Close {
+            queue: "fixes".into(),
+            id: "a".into(),
+            done: true,
+            reason: "repaired".into(),
+            run: run.into(),
+            by: "fixer".into(),
+            work: json!({}),
+        })
+    };
+
+    // Without the word, found again is the same item, as it was.
+    d.go(&shop, &d.journal(), "first", json!({"f": said("one")}), 0);
+    d.go(&shop, &d.journal(), "first", json!({"f": said("two")}), 0);
+    assert_eq!(d.item("a")["value"]["problem"], "one");
+    // With it, what is said now, how pressing it is included.
+    assert_eq!(hears("three", false)["replaced"], true);
+    let it = d.item("a");
+    assert_eq!(
+        (&it["value"]["problem"], &it["priority"], &it["state"]),
+        (&json!("three"), &json!("high"), &json!("ready"))
+    );
+    assert_eq!(d.items().len(), 1);
+    // `defer` moves its time with it: only the last of a burst is worked on.
+    hears("four", true);
+    let once = d.item("a");
+    assert_eq!(
+        (&once["state"], &once["value"]["problem"]),
+        (&json!("deferred"), &json!("four"))
+    );
+    hears("five", true);
+    assert!(d.item("a")["until"]["at"].as_u64() >= once["until"]["at"].as_u64());
+
+    // Held by a run, the run goes on with what it took; closed, the item is
+    // open again with what was said meanwhile, the last of it.
+    hears("six", false);
+    take("r1");
+    assert_eq!(hears("seven", false)["newer"], true);
+    hears("eight", false);
+    let it = d.item("a");
+    assert_eq!(
+        (&it["state"], &it["value"]["problem"]),
+        (&json!("taken"), &json!("six"))
+    );
+    close("r1");
+    let it = d.item("a");
+    assert_eq!(
+        (&it["state"], &it["value"]["problem"]),
+        (&json!("ready"), &json!("eight"))
+    );
+    assert_eq!((&it["reopened"], &it["attempts"]), (&json!(1), &json!(0)));
+    assert!(it["newer"].is_null());
+    // Nothing said meanwhile: closed is closed.
+    take("r2");
+    close("r2");
+    assert_eq!(d.item("a")["state"], "done");
+    // Said again after it was closed, it is opened again, as ever.
+    hears("nine", false);
+    assert_eq!(d.item("a")["reopened"], 2);
+
+    // A run that failed on it: it waits its turn, with the newest content,
+    // and is not tried at once for having been found again.
+    take("r3");
+    hears("ten", false);
+    op(Op::Failed {
+        run: "r3".into(),
+        items: None,
+        why: "no".into(),
+        wait: 300_000,
+        tries: vec![],
+    });
+    let it = d.item("a");
+    assert_eq!(
+        (&it["state"], &it["value"]["problem"]),
+        (&json!("deferred"), &json!("ten"))
+    );
+    let until = it["until"].clone();
+    hears("eleven", false);
+    let it = d.item("a");
+    assert_eq!(
+        (&it["until"], &it["value"]["problem"]),
+        (&until, &json!("eleven"))
+    );
+    assert_eq!(it["failed"], 1);
 }

@@ -596,6 +596,34 @@ pub fn may_tell(wf: &Workflow, role: &str) -> Result<(), String> {
     ))
 }
 
+/// Whether `role` may go back in a run of `wf`: begin another one from a point
+/// of it, as whoever runs the workflow or decides in it may. With a result or
+/// an input changed (`changes`), that is for who decides (who runs it, where
+/// nobody is said to): what they write stands where an agent's checked work did.
+pub fn may_fork(wf: &Workflow, role: &str, changes: bool) -> Result<(), String> {
+    let Some(acc) = &wf.body.access else {
+        return Ok(());
+    };
+    let who: Vec<&String> = match changes && !acc.decide.is_empty() {
+        true => acc.decide.iter().collect(),
+        false => acc.run.iter().chain(&acc.decide).collect(),
+    };
+    if acc.run.is_empty() && acc.decide.is_empty() || who.iter().any(|r| *r == role) {
+        return Ok(());
+    }
+    let who: Vec<&str> = who.iter().map(|r| r.as_str()).collect();
+    Err(format!(
+        "role `{role}` may not go back in a run of `{}`{}: that is for {}",
+        wf.name,
+        if changes {
+            " with something changed"
+        } else {
+            ""
+        },
+        who.join(", ")
+    ))
+}
+
 /// Who is told when a run fails and nothing on the way told anyone: those
 /// who decide, else those the workflow's `on fail` names, else those the
 /// `on fail` of its agents name.
@@ -2755,6 +2783,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 until,
                 reason,
                 work,
+                replacing,
             } => {
                 let q = self.file.queue(queue).expect("checked at compile time");
                 let (id, value) = self.item(q, item).map_err(&fail)?;
@@ -2795,10 +2824,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     run: self.run_id.clone(),
                     by: self.kept_wf.clone(),
                     work: work_v.clone(),
+                    replacing: *replacing,
                 };
                 let res = crate::board::kept(&*board, &key, &op, self.clock()).map_err(&fail)?;
                 let mut data = json!({"queue": queue, "id": id, "state": res["state"], "created": res["created"],
                     "changed": res["changed"], "until": until_v, "reason": why, "value": value, "def": k.def});
+                // What it took the place of, or will once its run lets go.
+                for how in ["replaced", "newer"] {
+                    if res[how] == true {
+                        data[how] = json!(true);
+                    }
+                }
                 if !work.is_empty() {
                     data["work"] = work_v;
                 }
@@ -2952,7 +2988,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 ..
             } => {
                 let r = crate::autonomy::rule(self.file, rule).map_err(&fail)?;
-                let mut roles: Vec<String> = r.bounds.iter().map(|b| b.role.clone()).collect();
+                let lasting = r.bounds.iter().filter(|b| !b.one_run);
+                let mut roles: Vec<String> = lasting.map(|b| b.role.clone()).collect();
                 roles.dedup();
                 let why = expr::text(&self.ev(because)?);
                 let what = match when {
@@ -11077,10 +11114,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if let Some(ev) = self.journal.recorded(a, "rule.applied", n) {
             return Some(ev["data"].clone());
         }
-        let stored = match &self.board {
+        let mut stored = match &self.board {
             Some(b) => crate::autonomy::stored(&**b),
             None => json!({}),
         };
+        // What was answered for the rest of this run is on its journal.
+        self.journal
+            .with(|j| crate::autonomy::said_here(j, &mut stored));
         let workflow = self.flows.last().cloned();
         let at = crate::autonomy::At {
             agent,

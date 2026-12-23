@@ -529,3 +529,152 @@ test "t" {{
         said[0].1
     );
 }
+
+const CARE: &str = r#"
+use roles { owner }
+agent care { provider: anthropic, model: "claude-haiku-5-5" }
+api shop {
+  url: SHOP_URL
+  tool stock(of: Text) -> Text  get "/stock/{of}"
+}
+type Job { name: Text }
+queue jobs: Job by name
+session chat by ticket { window 10 turns  keep 30d }
+
+workflow answer(ticket: Text, text: Text untrusted) -> Text {
+  agent: care
+  notes { handled: Int = 0 }
+  on fail { notify owner "no answer"  abort }
+  task reply -> r: Text {
+    goal:      "Answer {text}. Until now: {chat}"
+    reads:     [chat(ticket)]
+    remembers: chat(ticket) { user: text, assistant: r }
+    ensure r.words <= 100
+  }
+  note handled += 1
+  return r
+}
+workflow look(of: Text) -> Text {
+  call stock(of: of) -> s: Text
+  return s
+}
+workflow later_on(name: Text) -> Text {
+  defer jobs Job { name: name } for 10m
+  return "kept"
+}
+workflow desk() -> Int {
+  done = for j in jobs.ready { close jobs j done  yield j.name }
+  return done.len
+}
+workflow asks() -> Text {
+  ask owner -> said: Text { label: "What of it?" }
+  return said
+}
+"#;
+
+/// A test may have several runs: each finds what the ones before it left,
+/// and what stands under a `run` line is said of that run.
+#[test]
+fn a_test_of_several_runs() {
+    plays(&format!(
+        r#"{CARE}
+test "the second message is read after the first" {{
+  run answer(ticket: "t-1", text: "Where is it?") as owner
+  task reply returns "It left on Monday."
+  expect handled == 1
+  expect result == "It left on Monday."
+
+  later 2d
+  run answer(ticket: "t-1", text: "And my refund?") as owner
+  task reply when chat.len == 1 && chat.first?.assistant == "It left on Monday." returns "Within five days."
+  expect handled == 2
+  expect result == "Within five days."
+  expect chat.first.len == 2
+}}
+
+test "what a task answers is said once for all of them" {{
+  task reply returns "Yes."
+  run answer(ticket: "t-1", text: "One?") as owner
+  run answer(ticket: "t-2", text: "Two?") as owner
+  expect handled == 2
+  expect chat.len == 2
+}}
+
+test "a tool gives one answer after the other" {{
+  tool stock returns "3" then returns "2"
+  run look(of: "socks") as owner
+  expect result == "3"
+  run look(of: "socks") as owner
+  expect result == "2"
+}}
+
+test "work waits for its time" {{
+  run later_on(name: "a") as owner
+  clock "2027-01-10T10:00:00Z"
+  later 9m
+  run desk() as owner
+  expect result == 0
+  expect started == "2027-01-10T10:09:00Z"
+  later 1m
+  run desk() as owner
+  expect result == 1
+}}
+
+test "what is given between two runs is there for the second" {{
+  run desk() as owner
+  expect result == 0
+  given queue jobs has [{{ name: "x" }}, {{ name: "y" }}]
+  run desk() as owner
+  expect result == 2
+}}
+
+test "a run left waiting does not keep the next from beginning" {{
+  run asks() as owner
+  expect waiting
+  run asks() as owner
+  answer said with provide "nothing"
+  expect result == "nothing"
+}}
+"#
+    ));
+}
+
+#[test]
+fn what_is_wrong_in_a_test_of_several_runs() {
+    let one = |body: &str| {
+        told(&format!("{CARE}\ntest \"it\" {{\n{body}\n}}"))[0]
+            .1
+            .clone()
+    };
+    let wrong = |body: &str, why: &str| {
+        let said = one(body);
+        assert!(said.contains(why), "{why:?} is not in: {said}");
+    };
+    // The first run that goes wrong is the one that is told of.
+    wrong(
+        "run look(of: \"a\") as owner\n tool stock returns \"1\"\n expect result == \"2\"\n run look(of: \"b\") as owner\n expect result == \"1\"",
+        "expected result == \"2\": result is \"1\"",
+    );
+    wrong(
+        "run desk() as owner\n clock \"2027-01-10T10:00:00Z\"\n later 1d\n run desk() as owner\n clock \"2027-01-10T12:00:00Z\"\n expect result == 0",
+        "goes back to before the end of the run before it",
+    );
+    wrong(
+        "run look(of: \"a\") as owner\n tool stock returns \"1\"\n run look(of: \"b\") as owner\n tool stock when of == \"c\" returns \"2\"\n expect result == \"1\"",
+        "the 2nd `tool stock` line never answered",
+    );
+    // Each run is held to its own workflow.
+    let of = |body: &str| format!("{CARE}\ntest \"it\" {{\n{body}\n}}");
+    refused(
+        &of("run desk() as owner\n run nothing() as owner\n expect done"),
+        "no workflow `nothing`",
+    );
+    refused(
+        &of("run desk() as owner\n run look(off: \"a\") as owner\n expect done"),
+        "`look` has no input `off`",
+    );
+    refused(
+        &of("run desk() as owner\n run look(of: \"a\") as owner"),
+        "expects nothing",
+    );
+}

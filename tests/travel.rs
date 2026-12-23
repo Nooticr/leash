@@ -1,0 +1,363 @@
+//! Going back in a run, on the command line and over HTTP: to before a step,
+//! with a step's result or an input changed; what came before is kept, what
+//! comes after is played again. The programs are those of LangGraph's page on
+//! time travel.
+
+mod support_port;
+
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
+
+const JOKES: &str = r#"
+use roles { owner, clerk, guest }
+
+api pub {
+  url: PUB_URL
+  tool topic() -> Text          get "/topic"        "Something small."
+  tool joke(about: Text) -> Text get "/joke"         "A joke."
+}
+
+workflow jokes() -> Text {
+  access { run: [clerk, owner]  decide: [owner]  watch: [owner, clerk] }
+  on fail { notify owner "no joke"  abort }
+  call topic() -> topic: Text
+  call joke(about: topic) -> joke: Text
+  return joke
+}
+
+workflow profile(start: Text = "original") -> List<Text> {
+  access { run: [owner]  decide: [owner] }
+  ask owner -> name: Text { label: "What is your name?" }
+  ask owner -> age: Int { label: "How old are you?" }
+  return [start, "name:{name}", "age:{age}", "Done"]
+}
+
+workflow desk(user: Text) -> Text {
+  one per user
+  access { run: [owner]  decide: [owner] }
+  ask owner -> said: Text { label: "What of them?"  show: user }
+  return said
+}
+"#;
+
+struct Served {
+    child: Child,
+    port: u16,
+}
+
+impl Drop for Served {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn folder(name: &str, src: &str) -> PathBuf {
+    let dir = std::env::temp_dir()
+        .join(format!("leash-travel-{}", std::process::id()))
+        .join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("app")).unwrap();
+    std::fs::write(dir.join("app/main.leash"), src).unwrap();
+    dir.join("app")
+}
+
+fn serve_with(name: &str, src: &str, env: &[(&str, &str)]) -> Served {
+    let dir = folder(name, src);
+    let port = support_port::free_port();
+    let child = Command::new(env!("CARGO_BIN_EXE_leash"))
+        .arg("serve")
+        .arg(&dir)
+        .args(["--port", &port.to_string(), "--runs"])
+        .arg(dir.join("runs"))
+        .env_remove("LEASH_TOKEN")
+        .env_remove("LEASH_PUBLIC_URL")
+        .env("MODEL_KEY", "k")
+        .envs(env.iter().copied())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let s = Served { child, port };
+    for _ in 0..400 {
+        if ureq::get(&s.at("/health")).call().is_ok() {
+            return s;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    panic!("the server never listened");
+}
+
+impl Served {
+    fn at(&self, path: &str) -> String {
+        format!("http://127.0.0.1:{}{path}", self.port)
+    }
+    fn post(&self, path: &str, body: Value) -> (u16, Value) {
+        self.post_with(path, body, &[])
+    }
+    fn post_with(&self, path: &str, body: Value, headers: &[(&str, &str)]) -> (u16, Value) {
+        let mut r = ureq::post(&self.at(path)).set("content-type", "application/json");
+        for (k, v) in headers {
+            r = r.set(k, v);
+        }
+        match r.send_string(&body.to_string()) {
+            Ok(r) => (r.status(), read(r)),
+            Err(ureq::Error::Status(code, r)) => (code, read(r)),
+            Err(e) => panic!("{path}: {e}"),
+        }
+    }
+    fn get(&self, path: &str) -> (u16, String, Vec<u8>) {
+        let r = match ureq::get(&self.at(path)).call() {
+            Ok(r) | Err(ureq::Error::Status(_, r)) => r,
+            Err(e) => panic!("{path}: {e}"),
+        };
+        let (code, kind) = (r.status(), r.content_type().to_string());
+        let mut bytes = vec![];
+        r.into_reader().read_to_end(&mut bytes).unwrap();
+        (code, kind, bytes)
+    }
+    /// The run once it rests: waiting for a person, or ended.
+    fn rest(&self, id: &str) -> Value {
+        for _ in 0..400 {
+            let (_, _, body) = self.get(&format!("/runs/{id}?as=owner"));
+            let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+            if ["done", "failed", "waiting"]
+                .iter()
+                .any(|s| v["state"] == *s)
+            {
+                return v;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        panic!("run {id} never came to rest");
+    }
+    fn begin(&self, workflow: &str, inputs: Value) -> String {
+        let body = json!({"workflow": workflow, "inputs": inputs, "as": "owner"});
+        let (code, v) = self.post("/runs", body);
+        assert_eq!(code, 201, "{v}");
+        v["id"].as_str().unwrap().to_string()
+    }
+    fn answer(&self, id: &str, asks: &str, value: Value) {
+        let asked = self.rest(id);
+        let ask = &asked["pending"][0];
+        assert_eq!(ask["message"], json!(asks), "{asked}");
+        let body = json!({"ask": ask["id"], "answer": "provide", "value": value, "as": "owner"});
+        let (code, v) = self.post(&format!("/runs/{id}/answers"), body);
+        assert_eq!(code, 200, "{v}");
+    }
+    fn fork(&self, id: &str, body: Value) -> (u16, Value) {
+        self.post(&format!("/runs/{id}/fork"), body)
+    }
+    fn forked(&self, id: &str, body: Value) -> String {
+        let (code, v) = self.fork(id, body);
+        assert_eq!(code, 201, "{v}");
+        v["id"].as_str().unwrap().to_string()
+    }
+}
+
+fn read(r: ureq::Response) -> Value {
+    serde_json::from_str(&r.into_string().unwrap()).unwrap_or(Value::Null)
+}
+
+/// A pub: a topic, and jokes that are numbered as they are told.
+fn house() -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let mut told = 0;
+        for mut stream in listener.incoming().flatten() {
+            let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+            let first = lines.next().unwrap().unwrap();
+            for line in lines.map_while(Result::ok) {
+                if line.is_empty() {
+                    break;
+                }
+            }
+            let path = first.split(' ').nth(1).unwrap_or("");
+            let said = match path.split_once("about=") {
+                None => "socks".to_string(),
+                Some((_, about)) => {
+                    told += 1;
+                    format!("joke {told} about {about}")
+                }
+            };
+            let body = json!(said).to_string();
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    url
+}
+
+#[test]
+fn a_run_goes_back_over_http() {
+    let url = house();
+    let s = serve_with("http", JOKES, &[("PUB_URL", &url)]);
+    let first = s.begin("jokes", json!({}));
+    assert_eq!(s.rest(&first)["output"], "joke 1 about socks");
+    // Its history names the steps one can go back to.
+    let (code, _, body) = s.get(&format!("/runs/{first}/history?as=owner"));
+    let points: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(code, 200, "{points}");
+    let steps: Vec<&str> = points["points"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["kind"] == "call.done")
+        .map(|p| p["step"].as_str().unwrap())
+        .collect();
+    assert_eq!(steps, ["topic", "joke"]);
+    assert_eq!(s.get(&format!("/runs/{first}/history?as=guest")).0, 403);
+
+    // Replayed from before the joke: the topic is kept, the joke told again.
+    let again = s.forked(&first, json!({"before": "joke", "as": "clerk"}));
+    let run = s.rest(&again);
+    assert_eq!(run["output"], "joke 2 about socks", "{run}");
+    assert_eq!(run["id"], json!(again));
+    // Forked with another topic.
+    let other = s.forked(&first, json!({"set": {"topic": "chickens"}, "as": "owner"}));
+    assert_eq!(s.rest(&other)["output"], "joke 3 about chickens");
+    // The run it came from is as it was.
+    assert_eq!(s.rest(&first)["output"], "joke 1 about socks");
+
+    // Who may: whoever runs it, and with a change, whoever decides in it.
+    for (body, code, why) in [
+        (
+            json!({"before": "joke", "as": "guest"}),
+            403,
+            "may not go back",
+        ),
+        (
+            json!({"set": {"topic": "x"}, "as": "clerk"}),
+            403,
+            "with something changed",
+        ),
+        (json!({"as": "owner"}), 400, "where to go back to"),
+        (
+            json!({"before": "nope", "as": "owner"}),
+            400,
+            "no step nope",
+        ),
+        (
+            json!({"before": "joke", "at": 2, "as": "owner"}),
+            400,
+            "not both",
+        ),
+        (
+            json!({"at": "two", "as": "owner"}),
+            400,
+            "the number of an event",
+        ),
+        (
+            json!({"set": {"topic": 3}, "as": "owner"}),
+            400,
+            "hands in a Text",
+        ),
+        (
+            json!({"set": {"nope": 3}, "as": "owner"}),
+            400,
+            "has no such input",
+        ),
+        (
+            json!({"before": "topic", "set": {"topic": "x"}, "as": "owner"}),
+            400,
+            "had not ended there",
+        ),
+    ] {
+        let (got, v) = s.fork(&first, body.clone());
+        assert_eq!(got, code, "{body}: {v}");
+        assert!(v["error"].as_str().unwrap().contains(why), "{body}: {v}");
+    }
+    assert_eq!(
+        s.fork("nope", json!({"before": "joke", "as": "owner"})).0,
+        404
+    );
+}
+
+#[test]
+fn questions_are_asked_again_from_where_it_goes_back() {
+    let s = serve_with("asks", JOKES, &[("PUB_URL", "http://127.0.0.1:9")]);
+    let first = s.begin("profile", json!({}));
+    s.answer(&first, "What is your name?", json!("Alice"));
+    s.answer(&first, "How old are you?", json!(30));
+    assert_eq!(
+        s.rest(&first)["output"],
+        json!(["original", "name:Alice", "age:30", "Done"])
+    );
+    // From between the two: the name is kept, the age asked again; and the
+    // input is another from here on.
+    let body = json!({"before": "age", "set": {"start": "modified"}, "as": "owner"});
+    let between = s.forked(&first, body);
+    s.answer(&between, "How old are you?", json!(31));
+    assert_eq!(
+        s.rest(&between)["output"],
+        json!(["modified", "name:Alice", "age:31", "Done"])
+    );
+    // With only an input changed, all is played anew.
+    let anew = s.forked(&first, json!({"set": {"start": "forked"}, "as": "owner"}));
+    s.answer(&anew, "What is your name?", json!("Bob"));
+    s.answer(&anew, "How old are you?", json!(5));
+    assert_eq!(
+        s.rest(&anew)["output"],
+        json!(["forked", "name:Bob", "age:5", "Done"])
+    );
+    // What a person said is not rewritten.
+    let (code, v) = s.fork(&first, json!({"set": {"name": "Eve"}, "as": "owner"}));
+    assert_eq!(code, 400);
+    assert!(
+        v["error"].as_str().unwrap().contains("--before name"),
+        "{v}"
+    );
+}
+
+#[test]
+fn what_is_one_per_something_stays_one() {
+    let s = serve_with("one", JOKES, &[("PUB_URL", "http://127.0.0.1:9")]);
+    let ana = s.begin("desk", json!({"user": "ana"}));
+    s.rest(&ana);
+    let (code, v) = s.fork(&ana, json!({"before": "said", "as": "owner"}));
+    assert_eq!(code, 409, "{v}");
+    s.answer(&ana, "What of them?", json!("fine"));
+    assert_eq!(s.rest(&ana)["output"], "fine");
+    let again = s.forked(&ana, json!({"before": "said", "as": "owner"}));
+    s.answer(&again, "What of them?", json!("better"));
+    assert_eq!(s.rest(&again)["output"], "better");
+}
+
+#[test]
+fn the_command_line_goes_back_too() {
+    let dir = folder("cli", JOKES);
+    let leash = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_leash"))
+            .args(args)
+            .current_dir(&dir)
+            .env("PUB_URL", house())
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr)
+    };
+    leash(&["run", ".", "jokes", "--as", "owner", "--journal", "a.jsonl"]);
+    let said = leash(&[
+        "fork",
+        ".",
+        "a.jsonl",
+        "--to",
+        "b.jsonl",
+        "--set",
+        "topic=ducks",
+    ]);
+    assert!(said.contains("was socks"), "{said}");
+    let said = leash(&["run", ".", "jokes", "--as", "owner", "--journal", "b.jsonl"]);
+    assert!(said.contains("about ducks"), "{said}");
+    let said = leash(&[
+        "fork", ".", "a.jsonl", "--to", "c.jsonl", "--before", "joke",
+    ]);
+    assert!(said.contains("c.jsonl: a new run"), "{said}");
+}

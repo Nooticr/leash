@@ -667,3 +667,45 @@ main(doc: File, more: List<Image> = []) -> Kept {{
         assert!(!said.contains(far.dir.to_str().unwrap()), "{said}");
     }
 }
+
+/// A list of tasks says where each file is; the task itself hands it over.
+#[test]
+fn a_list_of_tasks_does_not_carry_their_files() {
+    let src = r#"
+use roles { owner, client }
+workflow keep(doc: File) -> File {
+  expose "/keep" as client { key: KEEP_KEY  a2a: yes }
+  access { run: [owner, client] }
+  return doc
+}
+"#;
+    let s = serve_with("listed", src, &[("KEEP_KEY", "sesame")]);
+    let ask = |method: &str, params: Value| {
+        let call = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+        let headers = [("a2a-version", "1.0"), ("authorization", "Bearer sesame")];
+        s.post_with("/keep/a2a", call, &headers).1["result"].clone()
+    };
+    let raw = leash::endpoint::base64(b"mine");
+    let sent = ask(
+        "SendMessage",
+        json!({"message": {"messageId": "m1", "role": "ROLE_USER",
+            "parts": [{"raw": raw, "filename": "a.txt", "mediaType": "text/plain"}]}}),
+    );
+    assert_eq!(
+        sent["task"]["artifacts"][0]["parts"][0]["raw"], raw,
+        "{sent}"
+    );
+    let all = ask("ListTasks", json!({}));
+    assert!(all["tasks"][0]["artifacts"].is_null(), "{all}");
+    let all = ask("ListTasks", json!({"includeArtifacts": true}));
+    let part = &all["tasks"][0]["artifacts"][0]["parts"][0];
+    assert!(!all.to_string().contains(&raw), "{all}");
+    let own = &sent["task"]["artifacts"][0]["parts"][0]["filename"];
+    assert_eq!(part["filename"], *own, "{all}");
+    let at = part["url"].as_str().unwrap_or_else(|| panic!("{all}"));
+    let got = ureq::get(at)
+        .set("authorization", "Bearer sesame")
+        .call()
+        .unwrap();
+    assert_eq!(got.into_string().unwrap(), "mine");
+}

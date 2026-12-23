@@ -4509,8 +4509,8 @@ program's method takes none of these names (§5, *Methods*).
 | On | Asks | Turns into |
 |---|---|---|
 | text | `.is_empty`, `.is_blank`, `.is_digits`, `.is_decimal(places)` (`"18.50".is_decimal(2)`), `.is_int`, `.is_number` (any written number, `"1 060,00 €"`), `.is_date` (`YYYY-MM-DD`, a real day), `.is_email`, `.is_url`, `.is_upper`, `.is_lower` | `.to_int` (`Int?`), `.to_number` (`Number?`, written with a point: `"0.87"`, `"1e-4"`), `.to_cents` (`Int?`, as `scaled(t, 2)`), `.to_scaled(places)` (`Int?`), `.to_date` (`Text?`, as `date_in`), `.to_upper`, `.to_lower`, `.to_words`, `.to_chars`, `.digits` (the digits alone), `.without(chars)` (`"1'060,00".without("',")`), `.trim_start`, `.trim_end`, `.strip_prefix(p)` / `.strip_suffix(s)` (`Text?`), `.find(t)` (`Int?`, from 1), `.count_of(t)`, `.repeat(n)`, `.labelled(label)` (`Text?`), `.currencies` (`List<Text>`: the currencies it mentions, by code: `"£1,340.00 (EUR 1,567.80)"` gives `["GBP", "EUR"]`) |
-| date (a text `YYYY-MM-DD`) | `.is_weekend` | `.add_days(n)`, `.days_until(other)` (`Int`), `.weekday`, `.add_months(n)` (the day kept, or the month's last), `.add_years(n)`, `.add_workdays(n)` (Monday to Friday), `.workdays_until(other)` (`Int`), `.month_start`, `.month_end`, `.week_start` (its Monday), `.year_of`, `.month_of`, `.day_of`, `.iso_week` (`Int`), `.formatted(pattern)` (`YYYY`, `YY`, `MMMM`, `MMM`, `MM`, `M`, `DD`, `D`, `dddd`, `ddd`; names in English) |
-| moment (a text in RFC 3339, as `started`) | `.is_moment` | `.add_minutes(n)`, `.add_hours(n)` (in UTC), `.minutes_until(other)` (`Int`), `.day_in(zone)`, `.time_in(zone)` (`HH:MM`; an IANA zone) |
+| date (a text `YYYY-MM-DD`) | `.is_weekend` | `.add_days(n)`, `.days_until(other)` (`Int`), `.weekday`, `.add_months(n)` (the day kept, or the month's last), `.add_years(n)`, `.add_workdays(n)` (Monday to Friday), `.workdays_until(other)` (`Int`), `.month_start`, `.month_end`, `.week_start` (its Monday), `.year_of`, `.month_of`, `.day_of`, `.iso_week` (`Int`), `.moment_at("09:00", zone)` (that hour of that day there, as a moment), `.formatted(pattern)` (`YYYY`, `YY`, `MMMM`, `MMM`, `MM`, `M`, `DD`, `D`, `dddd`, `ddd`; names in English) |
+| moment (a text in RFC 3339, as `started`) | `.is_moment` | `.add_minutes(n)`, `.add_hours(n)` (in UTC), `.minutes_until(other)` (`Int`), `.day_in(zone)`, `.time_in(zone)` (`HH:MM`; an IANA zone), `.next_at("02:00", zone)` (the next moment, after this one, at which a clock there says so) |
 | IBAN (a text) | `.is_iban` (its country's length and its check digits, mod 97) | `.to_iban` (`Text?`: the first IBAN a text writes, checked, compact: `"Pay to: de89 3704 0044 0532 0130 00"` is `"DE89370400440532013000"`), `.iban_country`, `.iban_printed` (in groups of four) |
 | `Int` | `.is_zero`, `.is_positive`, `.is_negative`, `.is_even`, `.is_odd` | `.abs`, `.signum`, `.pow(e)`, `.div_round(b)`, `.min(b)`, `.max(b)`, `.clamp(lo, hi)`, `.to_decimal(places)`, `.to_grouped(places)`, `.to_money` (cents written `"4,920.09"`), `.padded(width)`, `.to_number` |
 | `Number` | `.is_zero`, `.is_positive`, `.is_negative` | `.rounded(places)`, `.round`, `.floor`, `.ceil` (`Int`), `.fixed(places)` (`"1060.50"`), `.grouped(places)` (`"1,060.50"`), `.percent(places)` (`0.875.percent(1)` is `"87.5%"`), `.abs`, `.min(b)`, `.max(b)`, `.clamp(lo, hi)`, `.pow(e)`, `.sqrt` (`Number?`) |
@@ -6955,7 +6955,8 @@ policy {
   says which role may loosen the rule, the loosest level it may set, and,
   with `when`, for which calls. A rule may have several such lines. What no
   line covers can only be tightened, and a call the code says `never` to stays
-  `never` whatever is set. Tightening is always allowed, to the roles of the
+  `never` whatever is set. `in one run`, after the level, is a bound on what a
+  person may let go for the rest of one run, not from now on (below). Tightening is always allowed, to the roles of the
   rule's `may change` lines and the roles it asks. The compiler refuses a
   `may change` that names a role not in `use roles`, a ceiling of `never`
   (it lets nothing more), a ceiling no looser than the arms already are, and
@@ -7001,6 +7002,17 @@ policy {
   stays open, and the person may still approve this call alone. `reject
   always` does the opposite: this call is refused, and calls like it are set
   to `never`.
+- *"Yes, for this run".* `leash answer RUN ask-id approve --always run`, or
+  `"always": "run"` on the route, does the same for the rest of that run and
+  nothing else: calls like it, by whichever of its agents, go alone until it
+  ends. No setting is made: it is on the run's journal, with the answer, and
+  a run played again, forked or gone back in reads it there. It is held to
+  the bound of the role that says it, as a setting is. A line `owner may
+  change it up to auto in one run when cents <= 50000` is a bound for this
+  alone: there the owner may let calls go for a run, and may not from now on.
+  A bound that does not say `in one run` covers both. `reject --always run`
+  refuses calls like it for the rest of the run. In a test, `answer settle
+  with approve always this run [when ...]`.
 - *In a test.* `rule refunds set auto [as owner] [when cents <= 10000]` and
   `rule refunds reset` change a rule as a person would, held to the same
   bounds (a change out of bounds fails the test): before the run if written
@@ -8212,6 +8224,14 @@ Any of the first four takes a reason after it, a text: `defer fixes f for 1d
   held by a run) is the same item: nothing is added, and what it has been
   through is not lost. Found again after it was closed, it is opened again:
   its attempts start from none, its history stays.
+- *The last word counts.* `add fixes f replacing`, or `defer fixes f replacing
+  for 10m "why"`: an open item found again takes what is said now, its value,
+  its reason, and when it is ready. So `defer drafts d replacing for 10m` puts
+  the work off each time it is found again, and one run does it once it has
+  been quiet for ten minutes. An item that waits because runs failed on it
+  keeps its wait and its count. One a run holds is not taken from it: that run
+  goes on with what it took, and the item takes what was said since as the run
+  lets it go (closed, it is opened again with it). Its history says `replaced`.
 - *What an item is, in a loop.* `f` has the fields of its type, and what the
   queue knows of it: `f.attempts` (how many times a run has taken it,
   counting this one) and `f.reason` (the last reason given by whoever carried,
@@ -8263,7 +8283,10 @@ Any of the first four takes a reason after it, a text: `defer fixes f for 1d
   the items its journal says it took, without asking the queue.
 - *Untrusted text* is held as for notes: untrusted text carried into a field
   of an item that is not declared `untrusted` is refused by the compiler, and
-  a field that is, is untrusted when taken.
+  a field that is, is untrusted when taken; the other fields are the program's
+  own. So is what the queue knows of the item, but for its `reason` (and that of
+  `q.status(key)`): it is what a person wrote beside it, or what the run that
+  failed on it was answered.
 - *Whose work it is.* `queue reviews: Review by id owned by reputation`
   gives the queue an owner: an agent, the employee whose workflows do that
   work. A workflow that takes its items (`for r in reviews.ready`), closes
@@ -8434,7 +8457,7 @@ board is `--runs DIR`'s `board.json`.
 | queues, what is in each state, overdue and escalated, the owner and helpers | `leash carried <program>` | `GET /carried` |
 | the items of a queue (priority, due, responsible, stage, next, evidence, handoff), who handled each last, with history | `leash carried <program> <queue> [state\|overdue\|aside]` | `GET /carried/{queue}[?state=]` |
 | work figures of each queue and owner, and approval delays | `leash carried <program> --figures` | `GET /carried/figures` |
-| hand work in from outside | `… <queue> add JSON [until DATE]` | `POST /carried/{queue}` `{"item": …, "until"?, "reason"?}` |
+| hand work in from outside | `… <queue> add JSON [replacing] [until DATE]` | `POST /carried/{queue}` `{"item": …, "until"?, "reason"?, "replacing"?: true}` |
 | let go, make ready, close, drop | `… <queue> release\|ready\|drop ID`, `close ID done\|blocked [why]` | `POST /carried/{queue}/{id}/release\|ready\|close`, `DELETE /carried/{queue}/{id}` (or `/carried/{queue}`: every item of it, open and closed) |
 
 **What is kept, for how long.** The `policy` says it, as for journals:
@@ -8731,6 +8754,12 @@ written). Within a run, a subject that the run has already read or written is
 not asked of the store again: the run reads back what it saw or wrote, so a
 second task of the run sees what the first stored. A run played again, or
 resumed, reads the journal and does not reach the store at all.
+
+`reads: [chat(t) when sort == "follow_up"]` (and `similar(q) top 3 when …`)
+reads it only where the condition holds. Where it does not, the task is given
+what it would be if nothing were kept: the blank record, or an empty list. The
+condition is a `Bool` of the program, worked out as the task begins. `chat(t)
+leaving` and a plain value take none.
 
 **Proposed by the task, written by the engine.** `remembers: customer(key) {
 field, field: expression }` says what the task proposes to keep. Each field
@@ -9367,6 +9396,44 @@ skill, or read that file of it.
   and a role that may not stop the workflow is refused at compile time;
 - a snapshot no file keeps yet fails until it is accepted, and two snapshots
   that would be kept in one file are refused at compile time (below).
+
+### Several runs in one test
+
+A second `run` line begins a second run, on what the first one left: its notes,
+its memories, its sessions, its queues and its locks. It is how a test says what
+the second message of a conversation is answered, or that work put off for a day
+is done the day after.
+
+```
+test "the second message is read after the first" {
+  run answer(ticket: "t-1", text: "Where is it?") as owner
+  task reply returns "It left on Monday."
+  expect handled == 1
+
+  later 2d
+  run answer(ticket: "t-1", text: "And my refund?") as owner
+  task reply when chat.first?.assistant == "It left on Monday." returns "Within five days."
+  expect handled == 2
+}
+```
+
+The runs are played one after the other, in the order written, and the lines under
+a `run` are about that run:
+
+- `expect` reads what stood when that run stopped, and `answer`, `signal` and
+  `cancel` speak to it;
+- a `task`, `tool` or `judge` line answers the run it stands under, and every
+  other run that has no line of its own for that name. Its answers go on in turn
+  from one run to the next (`tool stock returns "3" then returns "2"`);
+- `given`, above a `run` line, says how things stand as that run begins; so does
+  one between two runs, for the second. `tenant`, `trial`, `trusted` and a `given`
+  of the application's `context` hold for every run after them.
+
+There is one clock. `later` moves it, inside a run and between two; a `clock` line
+sets it for the run it stands under, and may not go back to before the end of the
+run above. A run left waiting stays so once the next begins. The test stops at
+the first run that goes wrong, and what is said is that run's. A test expects
+something at least once, in whichever of its runs.
 
 ### Which tests, and what of the plan they played
 
@@ -11201,8 +11268,9 @@ other systems than the journal does. The prompts are in the journal and in
 
 ```
 leash history runs/r1.jsonl
+leash fork my-program/ runs/r1.jsonl --to runs/r2.jsonl --before joke
+leash fork my-program/ runs/r1.jsonl --to runs/r2.jsonl --set topic='"chickens"'
 leash fork my-program/ runs/r1.jsonl --to runs/r2.jsonl --at 57
-leash fork my-program/ runs/r1.jsonl --to runs/r2.jsonl --set 1.11.1[0]='"A memo written by hand"'
 leash run my-program/ --journal runs/r2.jsonl
 ```
 
@@ -11213,23 +11281,38 @@ question and its answer, each signal waited for and what came, each branch
 taken and round played, how the run ended), numbered by their place in the
 journal. `leash fork` writes a new run, from one of these:
 
-- **`--at N`**: the run as it stood after event N. Played on, it does again
-  everything after that point: what a model wrote then is asked again, a
-  question answered after it is open again (`leash answer` answers it
-  anew), a branch is decided again.
-- **`--set STEP=JSON`**: the run as it stood when that step ended, with its
-  result replaced by this one. The value is held to the step's type first,
-  and refused if it is not one. Everything after the step is played again,
-  on the new value. A step is a task or a `call`: what a person answered is
-  not replaced this way (a no made a yes would let a call through that
-  nobody allowed). `--at` goes back to before the question, and somebody who
-  may answer it answers it again.
+- **`--before STEP`**: the run as it stood when that step had not begun. A step
+  is named as in the program, or by its address where several have that name
+  (the last one, then); a question by the value it gives.
+- **`--at N`**: the run as it stood after event N.
+- **`--set STEP=JSON`**: the run with that step's result replaced by this one,
+  or with an input of the workflow replaced (`--set start='"x"'`). It may be
+  said several times. The value is held to the step's or the input's type
+  first, and refused if it is not one. With no `--before` or `--at`, the run
+  goes on from the last thing changed: everything after it is played again, on
+  the new value. With one, what lies before that point is kept as it was, but
+  for what is changed.
+
+Played on, it does again everything after that point: what a model wrote then
+is asked again, a question answered after it is open again, a branch is
+decided again. What a person answered, or a signal said, is not replaced by
+`--set` (a no made a yes would let a call through that nobody allowed): `--before`
+goes back to before the question, and somebody who may answer it answers it
+again. What the outside did is not undone by going back: an email that was
+sent after that point was sent, and is sent again if its step is played again.
 
 The fork is a run of its own: a new file (one that exists is never written
 over), a new id (what it asks of a tool goes under keys of its own), the
 same inputs, role and plan, and an event `run.forked` that says where it
-came from, at which event, by whom, and what a step was and is now. The run
+came from, at which event, by whom, and what each step was and is now. The run
 it came from is not touched, and is not forked while a process plays it.
+
+Over HTTP, `GET /runs/{id}/history` lists the points, and `POST /runs/{id}/fork`
+`{"before": "joke", "set": {"topic": "chickens"}, "as": "owner"}` writes the
+fork beside the run and plays it. Who may run the workflow may go back in a run
+of it; changing what a step gave is for who `decide`s in it. A fork is a start:
+the tenant's quota counts it, and a workflow that is `one per` something keeps
+to one (409 while a run lives for it).
 
 ## 12. The server
 
@@ -11257,13 +11340,18 @@ GET  /runs/{id}?as=role         the state, every step, the open questions, the c
 GET  /runs/{id}/events?as=role  the live feed (server-sent events); `Last-Event-ID: N` (or `?after=N`)
                                 goes on after the Nth event
 POST /runs/{id}/answers         {ask, answer, value, reason, as, always, when, n}   (`reason`: why a no;
-                                `always`: §8, Rules the owner can adjust);
+                                `always`: true, or "run" for the rest of this one: §8, Rules the
+                                owner can adjust);
                                 the same answer sent again is 200 `again: true`, another one 409; `n`: the
                                 asking it answers, as `pending` lists it (one not waiting is 409)
 GET  /rules                     the policy's rules: the code, what is set now, the history
 POST /rules/{name}              {level, when, as, reason} or {reset: true, as}
 POST /runs/{id}/migrate         {as, dry_run}   carry a parked run to the newest version (§11)
 GET  /versions                  the versions kept, the runs on each, which can be pruned
+GET  /runs/{id}/history?as=role the points of the run worth going back to (§11, *Going back*): `{id, points}`,
+                                each `{n, step, addr, path, kind, what}`; for who may watch it
+POST /runs/{id}/fork            {before | at, set: {step or input: value}, as}   a new run that goes on from there:
+                                201 `{id, from, workflow, kept, dropped, changed}`, and it is played
 POST /runs/{id}/cancel          {as, reason, spawned}   stops it (§11): 200 stopped, 202 being stopped
 DELETE /runs/{id}?as=role&reason=…&spawned=true         the same
 POST /runs/{id}/pause           {as, reason}            it does nothing new until it is resumed (§11, *Pausing*)
@@ -11829,7 +11917,8 @@ POST /sdr/a2a                           JSON-RPC: SendMessage, SendStreamingMess
 - *Who may call* is what the endpoint says: `key`, `limit`, `wait` and
   `origins` hold here too. The card is for anyone to read, inputs' names
   included, since it says how to be let in. `ListTasks` is for the holder of a
-  key; an `open` endpoint lists nobody's tasks.
+  key; an `open` endpoint lists nobody's tasks. With `includeArtifacts`, a file
+  in the list is the address it is fetched at (`url`); `GetTask` hands it over.
 - *Its address* in the card is the one its reader used, over HTTPS when it
   came so or a proxy on this machine says it did (`X-Forwarded-Proto`), or
   `LEASH_PUBLIC_URL` where that is set.
