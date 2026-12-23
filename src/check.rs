@@ -5352,9 +5352,11 @@ impl<'a> Checker<'a> {
                     if let Some(e) = c.within.as_ref().and_then(|w| w.how.value()) {
                         self.names(e, scopes, &mut vec![], c.line);
                     }
+                    scopes.push(HashSet::from([crate::types::ATTEMPT.to_string()]));
                     for (_, x) in &c.args {
                         self.names(x, scopes, &mut vec![], c.line);
                     }
+                    scopes.pop();
                     // An api's tool says what it takes: all of it, and
                     // nothing else. (An MCP server's tools say so themselves,
                     // when they are called.)
@@ -6312,6 +6314,8 @@ impl<'a> Checker<'a> {
                 said.insert(name.to_string());
             }
         }
+        // And how often it was tried: 1 the first time.
+        said.insert(crate::types::ATTEMPT.to_string());
         scopes.push(said);
         self.parts(&t.goal, scopes, t.line);
         scopes.pop();

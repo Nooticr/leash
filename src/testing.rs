@@ -94,11 +94,25 @@ struct TestHost<'a> {
     /// How many times each judge was asked about each task, and each `tool`
     /// line with the same arguments, over the whole test.
     asked: Arc<Mutex<HashMap<String, usize>>>,
+    /// Where each task stands in what its line says, by its place in the run.
+    stands: Arc<Mutex<HashMap<String, Stand>>>,
     /// Of each question, by its id, the `answer` lines whose `when` holds
     /// where it is asked; or why one could not be read there.
     open: Open,
     /// The answers of a recorded run, in the place of the test's lines.
     tape: Option<Arc<Mutex<crate::recorded::Tape>>>,
+}
+
+/// Where a task stands in `task t calls a() then calls b() then returns v`:
+/// the part that answers now, and whether its calls were made.
+#[derive(Default, Clone)]
+struct Stand {
+    attempt: u32,
+    /// The part its attempt began with: where one that is gone through again,
+    /// once a person has answered, begins too.
+    first: usize,
+    part: usize,
+    called: bool,
 }
 
 type Open = Arc<Mutex<HashMap<String, Result<Vec<usize>, String>>>>;
@@ -419,13 +433,17 @@ impl TestHost<'_> {
         Ok(rest)
     }
 
-    /// Which of a task's answers this turn is for, from 0.
+    fn makes_candidates(&self, task: &str) -> bool {
+        let tasks = crate::memory::tasks(self.file);
+        tasks.iter().any(|t| t.name == task && t.best.is_some())
+    }
+
+    /// Which of a task's answers this turn is for, from 0: of a recorded run,
+    /// and of a task that makes candidates.
     fn which(&self, req: &TurnRequest) -> usize {
         // A task that makes candidates takes the lines of its script one
         // for each candidate it makes, over all of its attempts.
-        let makes_candidates = crate::memory::tasks(self.file)
-            .iter()
-            .any(|t| t.name == req.task && t.best.is_some());
+        let makes_candidates = self.makes_candidates(req.task);
         let mut asked = self.asked.lock().unwrap();
         if makes_candidates {
             let n = asked
@@ -447,8 +465,13 @@ impl TestHost<'_> {
         req.attempt as usize - 1 + *n
     }
 
-    /// What the test says of this attempt of a task.
-    fn said_of(&mut self, task: &str, attempt: u32, scope: &Value) -> Option<&ScriptAttempt> {
+    /// What the test says of how this attempt of a task ends.
+    fn said_of(
+        &mut self,
+        (path, task): (&str, &str),
+        attempt: u32,
+        scope: &Value,
+    ) -> Option<&ScriptAttempt> {
         let line = |s: &TestStep| matches!(s, TestStep::Task(n, ..) if n == task);
         let lines = self.test.steps.iter().enumerate();
         let lines = lines.filter(|(_, s)| line(s)).filter_map(|(i, s)| match s {
@@ -456,10 +479,57 @@ impl TestHost<'_> {
             _ => None,
         });
         let at = self.pick(lines.collect(), scope, &format!("task {task}"));
-        let TestStep::Task(_, tries, _) = &self.test.steps[at.ok()??] else {
+        let first = self.begins(path, attempt.max(1));
+        let TestStep::Task(_, parts, _) = &self.test.steps[at.ok()??] else {
             return None;
         };
-        tries.get((attempt.max(1) as usize - 1).min(tries.len().saturating_sub(1)))
+        let last = parts.len().checked_sub(1)?;
+        let from = parts.get(first.min(last)..)?;
+        from.iter().find(|p| !p.goes_on()).or(from.last())
+    }
+
+    /// The part of its line an attempt begins with: the one after the last
+    /// that the attempts before it got to.
+    fn begins(&self, path: &str, attempt: u32) -> usize {
+        match self.stands.lock().unwrap().get(path) {
+            Some(s) if s.attempt == attempt => s.first,
+            Some(s) if s.attempt < attempt => s.part + (attempt - s.attempt) as usize,
+            _ => attempt as usize - 1,
+        }
+    }
+
+    /// Which part of its line answers this turn, and whether by calling the
+    /// tools it says. `task t calls a() then calls b() then returns v` goes on
+    /// from one part to the next for as long as the attempt does; one that
+    /// failed leaves the next part to the attempt after it.
+    fn part(&self, req: &TurnRequest, parts: &[ScriptAttempt]) -> (usize, bool) {
+        let last = parts.len() - 1;
+        if self.makes_candidates(req.task) {
+            let part = self.which(req).min(last);
+            return (part, req.turn == 0 && !parts[part].calls.is_empty());
+        }
+        let first = self.begins(req.path, req.attempt);
+        let mut all = self.stands.lock().unwrap();
+        let s = all.entry(req.path.to_string()).or_default();
+        if s.attempt != req.attempt || req.turn == 0 {
+            *s = Stand {
+                attempt: req.attempt,
+                first,
+                part: first,
+                called: false,
+            };
+        } else if crate::runtime::asked_again(req.messages)
+            || s.called && s.part < last && parts[s.part].goes_on()
+        {
+            // Asked once more for what a `should` says: the next part
+            // answers, as it does for an attempt that was refused.
+            s.part += 1;
+            s.called = false;
+        }
+        let part = s.part.min(last);
+        let calls = !s.called && !parts[part].calls.is_empty();
+        s.called |= calls;
+        (part, calls)
     }
 
     /// What the test says this agent does on this turn.
@@ -491,10 +561,10 @@ impl TestHost<'_> {
                 ));
                 format!("this test does not say what task `{}` does", req.task)
             })?;
-        let nth = self.which(req);
-        let script = &attempts[nth.min(attempts.len() - 1)];
-        // First the scripted tool calls, then the result on the next turn.
-        if req.turn == 0 && !script.calls.is_empty() {
+        let (nth, calls) = self.part(req, attempts);
+        let script = &attempts[nth];
+        // First the scripted tool calls, turn by turn, then the result.
+        if calls {
             let mut calls = vec![];
             for (i, (tool, args)) in script.calls.iter().enumerate() {
                 let mut obj = Map::new();
@@ -503,7 +573,7 @@ impl TestHost<'_> {
                 }
                 // Called by the name the model is shown, as a model would.
                 calls.push(ToolCall {
-                    id: format!("call_{i}"),
+                    id: call_id(req.turn, i),
                     name: crate::offered::to_model(self.file, tool),
                     args: Value::Object(obj),
                 });
@@ -545,6 +615,14 @@ impl TestHost<'_> {
     }
 }
 
+/// The id of the `i`th call of a scripted turn.
+pub(crate) fn call_id(turn: u32, i: usize) -> String {
+    match turn {
+        0 => format!("call_{i}"),
+        n => format!("call_{n}_{i}"),
+    }
+}
+
 /// Whether a race of this run was over while task `name` stood in one of its
 /// ways: it may well have been stopped before it was asked anything.
 fn lost_race(file: &File, journal: &Journal, name: &str) -> bool {
@@ -578,6 +656,7 @@ impl Host for TestHost<'_> {
             said: self.said.clone(),
             played: self.played.clone(),
             asked: self.asked.clone(),
+            stands: self.stands.clone(),
             open: self.open.clone(),
             tape: self.tape.clone(),
         }))
@@ -675,20 +754,20 @@ impl Host for TestHost<'_> {
         self.open.lock().unwrap().insert(id.to_string(), holds);
     }
 
-    fn takes(&mut self, task: &str, attempt: u32, scope: &Value) -> u64 {
+    fn takes(&mut self, at: (&str, &str), attempt: u32, scope: &Value) -> u64 {
         if let Some(tape) = &self.tape {
-            return tape.lock().unwrap().takes(task);
+            return tape.lock().unwrap().takes(at.1);
         }
-        let said = self.said_of(task, attempt, scope);
+        let said = self.said_of(at, attempt, scope);
         let takes = said.and_then(|a| a.takes.as_deref());
         takes.and_then(crate::expr::duration_ms).unwrap_or(0).max(0) as u64
     }
 
-    fn so_far(&mut self, task: &str, attempt: u32, scope: &Value) -> Option<String> {
+    fn so_far(&mut self, at: (&str, &str), attempt: u32, scope: &Value) -> Option<String> {
         if let Some(tape) = &self.tape {
-            return tape.lock().unwrap().so_far(task);
+            return tape.lock().unwrap().so_far(at.1);
         }
-        let e = self.said_of(task, attempt, scope)?.so_far.clone()?;
+        let e = self.said_of(at, attempt, scope)?.so_far.clone()?;
         text_in(self.file, &e, scope).ok()
     }
 
@@ -1489,6 +1568,7 @@ struct World {
     /// Which lines have answered, and how often each tool was asked the same.
     played: Arc<Mutex<Vec<usize>>>,
     asked: Arc<Mutex<HashMap<String, usize>>>,
+    stands: Arc<Mutex<HashMap<String, Stand>>>,
     /// Where the clock stands as the next run begins, once one has been.
     clock: Option<u64>,
     /// Which run this is, from 0, and whether it is the last.
@@ -1523,6 +1603,7 @@ fn play<'f>(
         // What an attempt, or a candidate, took of the script is a run's own.
         let own = |key: &String| key.ends_with("\u{0}again") || key.ends_with("\u{0}candidate");
         world.asked.lock().unwrap().retain(|key, _| !own(key));
+        world.stands.lock().unwrap().clear();
         let r = play_run(file, plan, &run, debug.clone(), tape.clone(), &mut world);
         let failed = !r.failures.is_empty();
         match &mut whole {
@@ -1874,6 +1955,7 @@ fn play_run<'f>(
     // What was answered in turn goes on where it was when the run had to
     // wait for someone.
     let asked = world.asked.clone();
+    let stands = world.stands.clone();
     // The runs queued calls were handed to: each with its journal and where
     // it stands.
     let queued_asked: Arc<Mutex<Vec<crate::runtime::Spawn>>> = Arc::default();
@@ -1891,6 +1973,7 @@ fn play_run<'f>(
             said: said.clone(),
             played: played.clone(),
             asked: asked.clone(),
+            stands: stands.clone(),
             open: open.clone(),
             tape: tape.clone(),
         };
@@ -1958,6 +2041,7 @@ fn play_run<'f>(
                 said: said.clone(),
                 played: played.clone(),
                 asked: asked.clone(),
+                stands: stands.clone(),
                 open: Arc::default(),
                 tape: tape.clone(),
             };

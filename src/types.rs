@@ -84,6 +84,9 @@ struct Typer<'a> {
     learned: HashMap<usize, HashMap<String, Type>>,
 }
 
+/// The name under which a step is told how often it was tried.
+pub const ATTEMPT: &str = "attempt";
+
 /// What a loop's round or item reads of the one before (`previous(name)`):
 /// each name its steps give a value to, as a value that may be none.
 fn carried(steps: &[Step]) -> HashMap<String, Option<Type>> {
@@ -3154,7 +3157,7 @@ impl<'a> Typer<'a> {
                     }
                     _ => self.err(
                         line,
-                        "`work` takes the name of one task: `work(triage)`".into(),
+                        "`work` takes the name of one task, or of what a `call` gives: `work(triage)`".into(),
                     ),
                 }
                 Some(crate::work::ty())
@@ -5619,6 +5622,7 @@ impl<'a> Typer<'a> {
                         said.insert(name.to_string(), Some(Type::Text));
                     }
                 }
+                said.extend(attempt_in(scopes));
                 scopes.push(said);
                 self.parts(&t.goal, scopes, t.line);
                 scopes.pop();
@@ -6029,6 +6033,7 @@ impl<'a> Typer<'a> {
                             );
                     }
                 }
+                scopes.push(attempt_in(scopes));
                 for (name, x) in &c.args {
                     let got = self.expr(x, scopes, &mut vec![], c.line);
                     if let Some((_, want)) =
@@ -6043,6 +6048,7 @@ impl<'a> Typer<'a> {
                         );
                     }
                 }
+                scopes.pop();
                 // A call whose every value is written out here is held to
                 // the tool's `require`s before anything runs.
                 if let Some(t) = declared.filter(|t| !t.guards.is_empty()) {
@@ -6429,6 +6435,14 @@ fn as_text(t: &Type) -> Option<Type> {
 /// Binds a name in the innermost scope. `mixed` is why it holds two kinds of
 /// choice, kept beside it (under a key no program can spell) so the refusal
 /// that comes later can still name the two kinds.
+/// `attempt`, what the goal of a task and the inputs of a call read of how
+/// often they were tried: 1 the first time. A name of the program's own wins.
+fn attempt_in(scopes: &Scopes) -> HashMap<String, Ty> {
+    let own = scopes.iter().any(|sc| sc.contains_key(ATTEMPT));
+    let said = (!own).then(|| (ATTEMPT.to_string(), Some(Type::Int)));
+    said.into_iter().collect()
+}
+
 /// Whether a type is known all through: `[]` alone is a list of nobody
 /// knows what.
 fn settled(t: &Ty) -> bool {

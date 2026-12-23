@@ -13,7 +13,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if agent.provider == "remote" {
             return None;
         }
-        let goal = self.text_of(&t.goal, "the goal").ok()?;
+        let mut told = HashMap::new();
+        self.tell_attempt(&mut told, 1);
+        self.scopes.push(told);
+        let goal = self.text_of(&t.goal, "the goal");
+        self.scopes.pop();
+        let goal = goal.ok()?;
         let mut system: Vec<String> = agent.system.iter().cloned().collect();
         for told in &self.system {
             system.push(told.clone().ok()?);

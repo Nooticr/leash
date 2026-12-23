@@ -340,6 +340,11 @@ for an approval of one of its calls, is one attempt before and after the
 answer: no `then` is spent on the wait (see
 [Approvals](ch09-02-approvals.md#a-person-says-yes-to-each-call-approve)).
 
+An attempt may have several turns: the agent calls a tool, reads the answer, and calls
+another. They are written with `then` as well: `task look calls search(q: "wool")
+then calls open(id: "7") then returns "Wool is in stock."` is one attempt of three turns. A part
+that says what is called, and not how the attempt ends, goes on to the next part.
+
 The desk's `answer` task has two checks, and `leash test` told us above that
 they let a bad reply through: the order number alone, `"A-17"`, names the
 order and is under sixty words. Listing 14-3 adds the check that closes that

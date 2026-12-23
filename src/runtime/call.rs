@@ -140,9 +140,18 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .full_tool(&c.tool)
             .unwrap_or_else(|| c.tool.clone());
         let mut args = serde_json::Map::new();
-        for (name, x) in &c.args {
-            args.insert(name.clone(), self.ev(x)?);
-        }
+        // What it is given may differ from one try to the next: another
+        // address, a longer time.
+        let mut told = HashMap::new();
+        self.tell_attempt(&mut told, n + 1);
+        self.scopes.push(told);
+        let given = c
+            .args
+            .iter()
+            .map(|(name, x)| Ok((name.clone(), self.ev(x)?)));
+        let given: R<Vec<_>> = given.collect();
+        self.scopes.pop();
+        args.extend(given?);
         let args = Value::Object(args);
         // Held to the tool's contract like an agent's call: a
         // value worked out at run time may not be what the tool

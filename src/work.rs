@@ -1,7 +1,8 @@
 //! `work(triage)`: what the agent of a task did, for the steps that follow
 //! it. Its result is what the task handed in; this is the rest: the calls
 //! it made and what they answered, and how far its answer had got when the
-//! task was stopped (another way of its `race` came in).
+//! task was stopped (another way of its `race` came in). Of a `call` that
+//! may be gone on without (`on fail { skip }`), it says why it failed.
 //!
 //! It is read from the journal, at the place of the task, once the step the
 //! task is in has ended: a run played again reads the same.
@@ -22,13 +23,14 @@ pub fn ty() -> Type {
     Type::Named(WORK.to_string())
 }
 
-/// The tasks that have ended once this step has, each with what its place
+/// The tasks and the calls that have ended once this step has, each with what its place
 /// adds to that of the step: `[1]` in the second way of a `race`. Those of a
 /// loop are many, and those of a workflow inside this one are its own.
 pub fn tasks_of(step: &Step) -> Vec<(&str, usize, String)> {
     fn walk<'s>(s: &'s Step, at: &str, out: &mut Vec<(&'s str, usize, String)>) {
         match s {
             Step::Task(t) => out.push((&t.name, t.num, at.to_string())),
+            Step::Call(c) => out.push((&c.out_name, c.num, at.to_string())),
             Step::Race(r) => {
                 for (k, way) in r.ways.iter().enumerate() {
                     let at = format!("{at}[{k}]");
@@ -72,28 +74,31 @@ pub fn refused(file: &File, workflow: &str, name: &str) -> String {
     fn find(steps: &[Step], name: &str, looped: bool) -> Option<bool> {
         steps.iter().find_map(|s| match s {
             Step::Task(t) => (t.name == name).then_some(looped),
+            Step::Call(c) => (c.out_name == name).then_some(looped),
             _ => {
                 let looped = looped || matches!(s, Step::For(_) | Step::Repeat(_));
                 s.blocks().iter().find_map(|b| find(b, name, looped))
             }
         })
     }
-    let said = format!("`work({name})` is what the agent of task `{name}` did");
+    let said = format!("`work({name})` is what was done for `{name}`, a task or a call");
     let here = called(file, workflow);
     match here.and_then(|w| find(&w.body.steps, name, false)) {
         Some(true) => format!(
-            "{said}: the task is in a loop, and has been done several times. Read it in the loop, after the task, and `yield` what is wanted of it"
+            "{said}: it is in a loop, and has been done several times. Read it in the loop, after that step, and `yield` what is wanted of it"
         ),
         Some(false) => format!(
-            "{said}: it is read in the steps after that task, and not before, beside or inside it"
+            "{said}: it is read in the steps after that one, and not before, beside or inside it"
         ),
         None => {
             let mut names = vec![];
             if let Some(w) = here {
                 fn gather<'s>(steps: &'s [Step], out: &mut Vec<&'s str>) {
                     for s in steps {
-                        if let Step::Task(t) = s {
-                            out.push(&t.name);
+                        match s {
+                            Step::Task(t) => out.push(&t.name),
+                            Step::Call(c) => out.push(&c.out_name),
+                            _ => {}
                         }
                         s.blocks().into_iter().for_each(|b| gather(b, out));
                     }
@@ -101,7 +106,7 @@ pub fn refused(file: &File, workflow: &str, name: &str) -> String {
                 gather(&w.body.steps, &mut names);
             }
             format!(
-                "`work({name})`: this workflow has no task `{name}`{}",
+                "`work({name})`: this workflow has no task `{name}`, nor a call that gives `{name}`{}",
                 crate::check::near(name, names.into_iter())
             )
         }
@@ -123,6 +128,8 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
                 field("so_far", Type::Text),
                 field("calls", Type::List(Box::new(Type::Named(CALL.into())))),
                 field("log", Type::Text),
+                field("failed", Type::Optional(Box::new(Type::Text))),
+                field("attempts", Type::Int),
             ],
             vec![
                 doc(
@@ -134,6 +141,11 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
                     "log",
                     "what it said, what it called and what was answered, in order, as a text",
                 ),
+                doc(
+                    "failed",
+                    "why it gave nothing, in the words of its last failure; none when it gave its result",
+                ),
+                doc("attempts", "how many times it was tried"),
             ],
         ),
         (
@@ -199,6 +211,9 @@ pub fn read<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
     let mut log: Vec<String> = vec![];
     let mut so_far = String::new();
     let mut attempt = 1;
+    // How often it was tried, and what the last try fell on.
+    let mut tried = 0;
+    let mut failed = Value::Null;
     let words = |v: &Value| match v {
         Value::String(s) => s.clone(),
         Value::Null => String::new(),
@@ -210,6 +225,7 @@ pub fn read<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
             // An attempt taken up again goes on where it was.
             "task.started" => {
                 let n = d["attempt"].as_u64().unwrap_or(1);
+                tried = tried.max(n);
                 if n > attempt {
                     log.push(format!("(attempt {n})"));
                     so_far.clear();
@@ -268,13 +284,30 @@ pub fn read<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
                     so_far = cut.to_string();
                 }
             }
-            "task.done" | "task.reused" if !d["output"].is_null() => {
-                so_far = words(&d["output"]);
+            "task.attempt_failed" | "task.failed" | "call.failed" => {
+                failed = json!(words(&d["reason"]));
+                if e["kind"] == "call.failed" {
+                    tried = tried.max(d["attempt"].as_u64().unwrap_or(1));
+                }
+            }
+            // Gone on without: it ended, and gave nothing.
+            "task.done" | "call.done" if d["skipped"].is_string() => {
+                failed = d["skipped"].clone();
+            }
+            "task.done" | "task.reused" | "call.done" => {
+                failed = Value::Null;
+                if e["kind"] == "call.done" {
+                    tried += 1;
+                }
+                if !d["output"].is_null() {
+                    so_far = words(&d["output"]);
+                }
             }
             _ => {}
         }
     }
-    json!({"so_far": so_far, "calls": calls, "log": log.join("\n")})
+    json!({"so_far": so_far, "calls": calls, "log": log.join("\n"),
+        "failed": failed, "attempts": tried})
 }
 
 /// What a task hands in, as a text: the one value it is given under its own

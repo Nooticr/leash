@@ -1386,3 +1386,78 @@ fn played(src: &str) {
         );
     }
 }
+
+/// After a `skip` the program knows why, and each try knows which it is.
+#[test]
+fn what_was_gone_on_without_says_why_and_a_try_knows_its_number() {
+    let tested = |src: &str| {
+        let p = Program::parse(src).unwrap_or_else(|e| panic!("refused:\n{}\n{src}", e.join("\n")));
+        for r in p.test() {
+            assert!(r.failures.is_empty(), "{}: {:?}", r.name, r.failures);
+        }
+    };
+    let head = r#"use roles { owner }
+agent teller { provider: openai  model: "m"  url: "http://127.0.0.1:1/v1"  on fail { notify owner "x"  abort } }
+api bank {
+  url: "https://bank.example"
+  tool charge(amount: Int, route: Text) -> Text once post "/charge" "Charges."
+}
+"#;
+    tested(&format!(
+        "{head}{}",
+        r#"main(amount: Int = 5) -> Text {
+  agent: teller
+  call charge(amount: amount, route: if attempt > 1 { "spare" } else { "main" }) -> receipt: Text? { on fail { retry 1  skip } }
+  let why = work(receipt).failed
+  if receipt == none {
+    task tell -> note: Text? { goal: "Try {attempt}. The charge failed: {why ?? "-"}"  ensure note.exists  on fail { retry 1  skip } }
+    return "{note ?? "no note"} | {why ?? "-"} | {work(receipt).attempts} | {work(tell).attempts} {work(tell).failed ?? "fine"}"
+  }
+  return "{receipt} after {work(receipt).attempts}, {why ?? "fine"}"
+}
+test "goes through on the spare route" {
+  run main() as owner
+  tool charge when route == "main" fails "HTTP 503 busy"
+  tool charge when route == "spare" returns "ok"
+  expect result == "ok after 2, fine"
+}
+test "fails for good" {
+  run main() as owner
+  tool charge fails "card declined"
+  task tell fails "odd" then returns "Sorry."
+  expect told tell "Try 2. The charge failed: card declined"
+  expect result == "Sorry. | card declined | 2 | 2 fine"
+}
+test "and so does the note" {
+  run main() as owner
+  tool charge fails "card declined"
+  task tell fails "odd"
+  expect result == "no note | card declined | 2 | 2 agent `teller`: odd"
+}
+"#
+    ));
+    // A program that calls a value of its own `attempt` reads that one.
+    tested(&format!(
+        "{head}{}",
+        r#"main(attempt: Text = "mine") -> Text {
+  call charge(amount: 1, route: attempt) -> receipt: Text
+  return receipt
+}
+test "its own" { run main() as owner  tool charge when route == "mine" returns "ok"  expect result == "ok" }
+"#
+    ));
+    // What a tool from outside said when it failed is text from outside.
+    let src = format!(
+        "{}{}",
+        head.replace("once post \"/charge\"", "untrusted once post \"/charge\""),
+        r#"api mail { url: "https://mail.example"  tool send(text: Text) -> Text acts post "/send" "Sends." }
+main() -> Text {
+  call charge(amount: 1, route: "a") -> receipt: Text? { on fail { skip } }
+  call send(text: work(receipt).failed ?? "-") -> sent: Text
+  return sent
+}
+"#
+    );
+    let why = Program::parse(&src).err().expect("refused").join("\n");
+    assert!(why.contains("text"), "{why}");
+}

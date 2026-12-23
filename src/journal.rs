@@ -1047,8 +1047,7 @@ impl Journal {
         // Picked up to see whether what it waits for is there, and it was
         // not: it waits as it did.
         let looked = mine()
-            .filter(|(i, _)| *i < began)
-            .next_back()
+            .rfind(|(i, _)| *i < began)
             .is_some_and(|(_, e)| e["kind"] == "task.attempt_resumed");
         // In a test, an answer that `takes` its time (`answer_takes`).
         let later = format!("{addr}#answer");

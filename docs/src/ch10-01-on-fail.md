@@ -523,7 +523,12 @@ the owner hears of it when nothing helps.
 The parts are the ones a task has, plain or for a [kind of
 failure](ch10-02-kinds.md): `retry`, `backoff` and `wait`, `notify`, then `abort` or
 `skip`. There is no `escalate to` and no `ask`, since no agent makes the call: after
-a `skip`, an `if left == none { ask owner … }` asks.
+a `skip`, an `if left == none { ask owner … }` asks. `work(left).failed` says there why
+it failed (`none` when it did not), and `work(left).attempts` how often it was tried.
+
+The inputs of a call, and the goal of a task, may read `attempt`: 1 the first time, 2
+the second. `call ask(at: if attempt > 1 { "spare" } else { "main" }) -> …` goes
+elsewhere when the first place fails.
 
 All the tries of a call carry one key, so a service that reads `Idempotency-Key`
 does the thing once, and a limit of the policy counts one call. What is made again is

@@ -3301,6 +3301,32 @@ impl<'a, 'h> Runtime<'a, 'h> {
         Ok(out)
     }
 
+    /// `attempt`, where the program has given nothing that name.
+    fn tell_attempt(&self, told: &mut HashMap<String, Value>, n: u32) {
+        let name = crate::types::ATTEMPT;
+        let own = self.globals.contains_key(name);
+        if !own && !self.scopes.iter().any(|s| s.contains_key(name)) {
+            told.insert(name.to_string(), json!(n));
+        }
+    }
+
+    /// The goal in the program's own words: what the engine would put in it
+    /// is left out.
+    fn goal_words(&mut self, t: &'a Task) -> String {
+        let (checks, rounds) = self.says(t);
+        let mut written = HashMap::new();
+        for (name, there) in [("checks", checks), ("rounds", rounds)] {
+            if there {
+                written.insert(name.to_string(), Value::from(""));
+            }
+        }
+        self.tell_attempt(&mut written, 1);
+        self.scopes.push(written);
+        let said = self.render(&t.goal);
+        self.scopes.pop();
+        said
+    }
+
     /// Whether the task's goal says itself where its checks are told
     /// (`{checks}`) and where the rounds of its loop are (`{rounds}`). A
     /// value of the program's that has one of these names is that value.
@@ -7097,11 +7123,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
         attempt: u32,
         scope: &Value,
     ) -> Result<(), Fault> {
-        let ms = self.host.takes(&t.name, attempt, scope);
+        let ms = self.host.takes((a, &t.name), attempt, scope);
         let at = format!("{a}#answer{attempt}");
         // What it has written by then, for a program that reads it.
         let so_far = match ms > 0 && self.file.asked.contains(&t.name) {
-            true => self.host.so_far(&t.name, attempt, scope),
+            true => self.host.so_far((a, &t.name), attempt, scope),
             false => None,
         };
         let there = self.answer_after(&at, p, ms, so_far.as_deref());
@@ -7455,6 +7481,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 places.insert(name.to_string(), Value::from(place));
                 written.insert(name.to_string(), Value::from(format!("{{{name}}}")));
             }
+        }
+        for said in [&mut places, &mut written] {
+            self.tell_attempt(said, attempt);
         }
         self.scopes.push(written);
         let as_written = self.text_of(&t.goal, &format!("the goal of task `{}`", t.name));
@@ -12258,17 +12287,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .to_lowercase()
         };
         let goal = if worded {
-            let (checks, rounds) = self.says(t);
-            let mut written = HashMap::new();
-            for (name, there) in [("checks", checks), ("rounds", rounds)] {
-                if there {
-                    written.insert(name.to_string(), Value::from(""));
-                }
-            }
-            self.scopes.push(written);
-            let said = self.render(&t.goal);
-            self.scopes.pop();
-            said
+            self.goal_words(t)
         } else {
             String::new()
         };

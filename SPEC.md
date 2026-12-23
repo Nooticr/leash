@@ -5702,6 +5702,8 @@ It is a `TaskWork`, a type the compiler makes as it makes a session's turn:
 |---|---|
 | `so_far: Text` | the answer: whole, or as far as it had been written when the task was stopped or its model failed; empty when nothing had come |
 | `calls: List<TaskCall>` | the calls the agent made, in every attempt, in order: `tool` (`"books.find_invoice"`), `input` (what it was given, as JSON), `answer` (what the agent was told), `ok` |
+| `failed: Text?` | why it gave nothing: the reason of its last failure, where the program went on without it (`skip`); none when it gave its result |
+| `attempts: Int` | how often it was tried |
 | `log: Text` | what the agent said, what it called and what was answered, in order, as a text for the next agent; an answer longer than 4,000 characters is cut there, and is whole in `calls` |
 
 - **Stopped is not lost.** When another way of a `race` comes in first, a limit on time or
@@ -5710,6 +5712,8 @@ It is a `TaskWork`, a type the compiler makes as it makes a session's turn:
   engine asks the model of a task whose work is read for its answer in pieces.
   A provider that sends no pieces (`http`, `remote`) leaves nothing of a turn
   it did not end.
+- **Of a `call` too**, by the name it gives: after `call charge(…) -> receipt: Text? { on fail
+  { retry 2  skip } }`, `work(receipt).failed` is why there is no receipt.
 - **Where it is read.** Once the step the task is in has ended: after a `race`, a
   `parallel`, an `if` or a `hold`, for the tasks inside it. A task that never began did
   nothing: empty texts and an empty list. Not before the task, beside it or inside it, and a
@@ -6461,7 +6465,8 @@ if paid == none { … }
   plain one too the retries may be held back: no agent reads the failure and does
   better at once. `escalate to` and `ask` belong to a task: after a `skip`, an `if`
   asks.
-- **`skip`** goes on without it: the step gives `none`, so its type ends in `?`.
+- **`skip`** goes on without it: the step gives `none`, so its type ends in `?`. The steps
+  after read why in `work(<its name>).failed` (§6).
 - Each try is on the journal under its number (`call.failed`, with the kind and the
   attempt), and a run killed between two goes on with the next. All of them carry
   one idempotency key, and a limit of the policy counts one call.
@@ -9335,6 +9340,13 @@ charge fails "503" then returns "ok"` fails once. They are counted for each
 set of arguments by itself, so the items of a loop that asks about its own job
 each begin at the first.
 
+An agent that calls, reads the answer and calls again is written turn by turn:
+`task look calls search(q: "wool") then calls open(id: "7") then returns "…"`. Calls with
+no `then` between them are made in one turn. Each part after a `then` is the next turn of the same attempt for as long as the
+attempt goes on, and the next attempt's once it has failed or handed something in. So a test
+holds a limit on turns too: with `max_turns: 3`, three parts that call and none that returns
+in time end in `no result after 3 turns`.
+
 A task or a tool may have several lines, each with a `when`: the first whose
 condition holds answers, and the line without one answers the rest. A
 task's `when` reads what stands where the task runs (the loop's item,
@@ -10417,6 +10429,9 @@ model turn at a time.
    ```
    goal: "Write this in Python, as a class named Stack: {job}\n{rounds}\nIt is accepted only if:\n{checks}"
    ```
+
+   `{attempt}` is how often the task is tried, an `Int`: 1 the first time.
+   The inputs of a `call` read it too, worked out anew for each try (§7).
 
    A value of the program by one of these names is the program's, and
    read as such. `leash analyze` gives `hint[unsaid-rounds]` on a task in

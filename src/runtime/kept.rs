@@ -360,7 +360,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         } else {
             let query = match &k.about {
                 Some((e, _)) => expr::text(&self.ev(e)?),
-                None => self.render(&t.goal),
+                None => self.goal_words(t),
             };
             let query: String = query.chars().take(2000).collect();
             let mut data = json!({"source": k.source, "index": decl.index, "query": query, "top": k.top,

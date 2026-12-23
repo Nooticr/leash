@@ -716,3 +716,73 @@ test "a no from a named person, with its reason" {{
         "role `nobody`",
     );
 }
+
+/// An agent that looks, reads what it is told, and looks again: turn by turn,
+/// within one attempt; what is left is for the attempt after one that failed.
+#[test]
+fn the_turns_of_an_attempt() {
+    let head = r#"use roles { owner }
+agent a { provider: openai  url: "http://127.0.0.1:1/v1"  model: "x"  max_turns: 3 }
+api desk {
+  url: "http://127.0.0.1:1"
+  tool search(query: Text) -> Text get "/search" "Searches."
+}
+main(asks: Text = "x") -> Text {
+  agent: a
+  task look -> said: Text? {
+    goal: "{asks}"
+    tools: [search]
+    ensure said.exists
+    on fail { RETRY skip }
+  }
+  return "{said ?? work(look).failed ?? "-"}, {work(look).calls.len} calls, {work(look).attempts} tries"
+}
+"#;
+    let one = head.replace("RETRY", "");
+    let two = head.replace("RETRY", "retry 1");
+    plays(&format!(
+        "{one}{}",
+        r#"
+test "it goes on" {
+  run main() as owner
+  tool search when query == "first" returns "ask about wool"
+  tool search returns "found"
+  task look calls search(query: "first") then calls search(query: "wool") calls search(query: "yarn") then returns "wool"
+  expect result == "wool, 3 calls, 1 tries"
+  expect called search(query: "first") then search(query: "wool")
+}
+test "it runs out of turns" {
+  run main() as owner
+  tool search returns "nothing"
+  task look calls search(query: "1") then calls search(query: "2") then calls search(query: "3") returns "never said"
+  expect result == "no result after 3 turns, 3 calls, 1 tries"
+}
+test "what is said of how it ends holds for the whole attempt" {
+  run main() as owner
+  tool search returns "found"
+  task look calls search(query: "1") then calls search(query: "2") takes 5m returns "slow"
+  later 5m
+  expect result == "slow, 2 calls, 1 tries"
+}
+test "and is waited for until then" {
+  run main() as owner
+  tool search returns "found"
+  task look calls search(query: "1") then calls search(query: "2") takes 5m returns "slow"
+  later 4m
+  expect waiting
+}
+"#
+    ));
+    plays(&format!(
+        "{two}{}",
+        r#"
+test "one that failed leaves the rest to the next" {
+  run main() as owner
+  tool search when query == "2" fails "HTTP 503 busy" then returns "found"
+  tool search returns "found"
+  task look calls search(query: "1") then calls search(query: "2") returns "" then calls search(query: "2") then returns "second"
+  expect result == "second, 3 calls, 2 tries"
+}
+"#
+    ));
+}

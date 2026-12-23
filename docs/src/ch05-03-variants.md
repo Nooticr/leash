@@ -189,7 +189,7 @@ ok    refunds sees what billing found  (16 events)
 1 test(s), 0 failed
 ```
 
-It has three fields, for the steps after the task:
+Its fields, for the steps after the task:
 
 - **`log`** is all of it as a text, for the next agent to read: what the first one said, each
   call it made and what was answered (`called books.find_invoice with
@@ -198,6 +198,8 @@ It has three fields, for the steps after the task:
   `answer` and `ok`. `work(look).calls.len > 0` asks whether it looked at all.
 - **`so_far`** is the answer, or as much of it as was written when [the task was
   stopped](ch11-05-side-by-side.md#what-the-one-that-was-stopped-had-written).
+- **`failed`** is why it gave nothing, where the task may be gone on without (`on fail { skip }`),
+  and `none` when it gave its result. **`attempts`** is how often it was tried.
 
 What an agent did is as untrusted as what it read. If `find_invoice` answers words somebody
 outside wrote (`untrusted`), a call that acts cannot be given `work(look).log`, as it could

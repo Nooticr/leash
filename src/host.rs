@@ -374,13 +374,14 @@ pub trait Host: Send {
     fn asks(&mut self, _name: &str, _id: &str, _scope: &Value) {}
 
     /// In a test: how long this attempt of a task takes to be answered, in
-    /// milliseconds (`task draft takes 20m returns ...`).
-    fn takes(&mut self, _task: &str, _attempt: u32, _scope: &Value) -> u64 {
+    /// milliseconds (`task draft takes 20m returns ...`). `at` is the place in
+    /// the run, and the task's name.
+    fn takes(&mut self, _at: (&str, &str), _attempt: u32, _scope: &Value) -> u64 {
         0
     }
     /// In a test: what the model has written when that time has not gone by
     /// (`takes 20m so_far "Once upon a" returns ...`).
-    fn so_far(&mut self, _task: &str, _attempt: u32, _scope: &Value) -> Option<String> {
+    fn so_far(&mut self, _at: (&str, &str), _attempt: u32, _scope: &Value) -> Option<String> {
         None
     }
     /// In a test: how long the next call of a tool made with these arguments

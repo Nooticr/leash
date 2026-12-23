@@ -3422,7 +3422,8 @@ main(name: Text = "Ana") {
 **Meaning.** The agent reads only what the task mentions: the names in its
 goal, its system text and its `ensure`s, plus `reads:`. In a goal, `{checks}`
 places the list of checks and, inside a `repeat`, `{rounds}` places what the
-earlier rounds handed in. Refused: a `requires` tool not in `tools`; an
+earlier rounds handed in. `{attempt}` is 1 the first time the task is tried, 2 the
+second; the inputs of a `call` may read it too. Refused: a `requires` tool not in `tools`; an
 `example` of another type; a `fix` that calls a tool or changes the type; an
 `answer` task with a `check` or `judge` or with no `ensure`.
 
@@ -4313,13 +4314,16 @@ main(text: Text = "Leash runs agents.", steps: List<Text> = ["Translate to Frenc
 work(<task>).log
 work(<task>).calls
 work(<task>).so_far
+work(<task or call>).failed
+work(<task or call>).attempts
 ```
 
 **Meaning.** What the agent of a task did, read in the steps after the one the task is
 in. `log` is a text of all of it for the next agent: what it said, what it called, what was
 answered. `calls` is a `List<TaskCall>`, each with `tool`, `input`, `answer` and `ok`.
 `so_far` is the answer, or as much of it as was written when the task was stopped or its model
-failed.
+failed. `failed` (a `Text?`) is why it gave nothing, none when it gave its result, and
+`attempts` how often it was tried: of a task, or of a `call`, by the name it gives.
 
 - A task that never began did nothing. A task of a loop is read in the loop.
 - It is as untrusted, and as private, as what the agent read.
@@ -6953,7 +6957,8 @@ never asked for.
 | `given queue q has [<item>, ...]` | items in a queue before the run: the type's fields, and `state`, `priority`, `due`, `assignee`, `stage`, `next`, `evidence`, `reopened`, `handoff` |
 | `task t returns v` | what the agent hands in for task `t` |
 | `task t returns v then returns w` | by attempt: the first, the next, the last for every attempt after |
-| `task t calls tool(a: v) returns v` | the agent calls a tool, then hands in |
+| `task t calls tool(a: v) returns v` | the agent calls a tool, then hands in; `calls a(…) calls b(…)` are two calls of one turn |
+| `task t calls a(…) then calls b(…) then returns v` | turn by turn: it calls `a`, reads the answer, calls `b`, hands in. Where a call fails the attempt, what is left is for the next attempt |
 | `task t fails "<words>" then returns v` | its model does not answer, with these words (`529 overloaded`): the kind of the failure is read from them; then it does |
 | `task t takes <duration> returns v` | the answer comes after so long, when a `later` brings it on; without it, at once |
 | `task t when <condition> returns v` | answers only when the condition holds (the loop's item, `round` …) |

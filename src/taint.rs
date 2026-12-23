@@ -2713,6 +2713,14 @@ impl<'f> Taint<'f> {
         } else {
             self.answer(&info)
         };
+        if self.f.asked.contains(&c.out_name) {
+            // What it answered, and what it said when it failed.
+            let did = V {
+                t: t.clone(),
+                ty: Some(crate::work::ty()),
+            };
+            self.bind(&crate::expr::work_key(&c.out_name), did);
+        }
         self.bind(
             &c.out_name,
             V {

@@ -112,7 +112,12 @@ program's own, beside the kind, and waits that do not bring a thousand runs back
 
 **What an agent did can be read.** `work(look).log` is what the agent of the task `look` said and
 called, for the next agent to read; `.calls` is the same for the program; `.so_far` is its answer,
-or as much of it as was written when somebody pressed stop.
+or as much of it as was written when somebody pressed stop. `.failed` is why it gave nothing, where
+the program went on without it (`skip`), and `.attempts` how often it was tried: of a `call` too, by
+the name it gives. A task's goal and the inputs of a `call` may read `attempt`, 1 the first time.
+
+**An agent that looks and looks again, in a test.** `task look calls search(q: "wool") then calls
+open(id: "7") then returns "..."` plays one attempt turn by turn, so a test can hold a limit on turns.
 
 **Also in the language**
 
@@ -122,6 +127,8 @@ or as much of it as was written when somebody pressed stop.
 - `api callbacks { tool tell(to: Url, job: Text) -> Text once post "{to}" "..." }`: an address
   that comes with the request, for a caller who says where to be told. It gets no key, goes
   to `https://` only, and never to this machine or its network unless the policy names the host.
+- `headers { "X-Org": "acme"  "X-Api-Key": SHOP_KEY }` in an `api` or a tool server: what a service wants
+  in every request, beside its `key`. A key is named, never written out.
 - `tries: 1` in an `api` sends a call once. The engine asks a busy service again up to six
   times by itself, which came on top of every `retry` and could not be turned off.
 - A `race` no longer waits for the answer of a call that only reads, once another way has won.
@@ -195,6 +202,8 @@ at their moment, where they could be half a minute late. A run that only waits c
   `total` made by a later `let`, `run` or `for` was found when the program ran, and is refused by `leash check`.
 - A test whose program calls a tool that no `tool` line answers fails, and says which line to add.
   Before, an agent that went on after the failed call could hide it.
+- `task t calls a(...) then calls b(...)` in a test goes on to `b` in the same attempt. The attempt used
+  to end with nothing handed in, and `b` was called by the next. After a call that fails the attempt, it still is.
 - A test sends its `signal` lines one at a time, each once the run waits again, and
   `uuid()` gives the same ids each time a test is played.
 - `fails "503 busy"` in a test is a service that answered 503, by its number.

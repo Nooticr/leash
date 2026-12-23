@@ -35,11 +35,26 @@ pub struct Written {
 struct Try {
     /// Its calls, by the name the model is shown, in order.
     calls: Vec<(String, Value)>,
+    /// Where in `calls` those of each turn after the first begin.
+    turns: Vec<usize>,
     /// Its answer never came: another way of a race did first.
     lost: bool,
     /// What it had written when it was stopped, or stopped by itself.
     so_far: Option<String>,
     says: Says,
+}
+
+impl Try {
+    /// What it calls on that turn, the first being 0. None once it has called
+    /// all it does.
+    fn turn(&self, n: usize) -> Option<&[(String, Value)]> {
+        let from = match n {
+            0 => 0,
+            n => *self.turns.get(n - 1)?,
+        };
+        let to = self.turns.get(n).copied().unwrap_or(self.calls.len());
+        self.calls.get(from..to).filter(|c| !c.is_empty())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -212,6 +227,7 @@ impl Tape {
                     let Some(now) = tries.last_mut() else {
                         continue;
                     };
+                    let had = now.calls.len();
                     for c in d["reply"]["calls"].as_array().into_iter().flatten() {
                         let called = text(&c["name"]);
                         if called == "submit" {
@@ -233,6 +249,9 @@ impl Tape {
                                 None => now.calls.push(call),
                             }
                         }
+                    }
+                    if had > 0 && now.calls.len() > had {
+                        now.turns.push(had);
                     }
                 }
                 // Cut short, with something written.
@@ -594,16 +613,12 @@ impl Tape {
             return Err(m);
         };
         let this = &tries[nth.min(tries.len() - 1)];
-        if req.turn == 0 && !this.calls.is_empty() {
-            let calls = this
-                .calls
-                .iter()
-                .enumerate()
-                .map(|(i, (name, args))| ToolCall {
-                    id: format!("call_{i}"),
-                    name: name.clone(),
-                    args: args.clone(),
-                });
+        if let Some(of) = this.turn(req.turn as usize) {
+            let calls = of.iter().enumerate().map(|(i, (name, args))| ToolCall {
+                id: crate::testing::call_id(req.turn, i),
+                name: name.clone(),
+                args: args.clone(),
+            });
             return Ok(Turn {
                 calls: calls.collect(),
                 ..Default::default()
@@ -1398,7 +1413,7 @@ impl Writer<'_> {
 
     fn attempt(&mut self, t: &Try, name: &str, ty: Option<&Type>, first: bool) -> String {
         let mut parts = vec![];
-        for (tool, args) in &t.calls {
+        for (i, (tool, args)) in t.calls.iter().enumerate() {
             // By its name in the program, whatever the model is shown.
             let known = self
                 .file
@@ -1428,7 +1443,12 @@ impl Writer<'_> {
                     Err(m) => self.notes.push(format!("task `{name}`, `{known}`: {m}")),
                 }
             }
-            parts.push(format!("calls {known}({})", given.join(", ")));
+            let then = if t.turns.contains(&i) && !parts.is_empty() {
+                "then "
+            } else {
+                ""
+            };
+            parts.push(format!("{then}calls {known}({})", given.join(", ")));
         }
         if t.lost {
             parts.push("takes 1h".into());

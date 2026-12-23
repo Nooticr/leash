@@ -4181,6 +4181,14 @@ pub struct ScriptAttempt {
     pub fails: Option<Expr>,
 }
 
+impl ScriptAttempt {
+    /// Whether it says what the agent calls, and not how the attempt ends:
+    /// what comes after its `then` is the next turn, where there is one.
+    pub fn goes_on(&self) -> bool {
+        !self.calls.is_empty() && self.returns.is_none() && self.fails.is_none()
+    }
+}
+
 /// What a tool a test stands in for does on one call.
 #[derive(Debug, Clone)]
 pub enum ToolSays {
