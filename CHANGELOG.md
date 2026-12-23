@@ -37,6 +37,13 @@ that takes a file, nor one whose agents are shown a caller's text and can see pi
   `refused skip` is told so, with the reason, and goes on; its attempt failed before.
 - When one turn asks for several calls (`refused skip`), each goes out once it has its yes, not when the last is decided.
 
+**A workflow may run itself.** `depth: 6` among its settings says how many of it may stand inside one another: a long text cut in
+pieces and each cut again, a question that raises others. An agent may be offered the workflow it works in, and hand
+parts of its work to others like it; the deepest is not offered it. All forty-three published patterns of control flow
+are written now (recursion was the one that was not).
+
+**A list written with another in it.** `[first, ...others]`, as in a record `{ ...before, state: "paid" }`.
+
 **A run goes on without a workflow that failed.** `run opinions(product) -> said { on fail { skip } }`: `said` is none, and
 `work(said).failed` says why. What the workflow did is undone alone, and its own `on fail` is played. A `call` had this;
 a workflow needed a loop over one item, `isolated`.

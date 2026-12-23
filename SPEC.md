@@ -5615,10 +5615,40 @@ parallel {
 There is no `while`: a loop has no variable to change, so the only thing a
 `while` could read is what never changes. `repeat until` over a value carried
 with `previous` is a `while` that can end, and an `fn` that calls itself is a
-loop in pure code. A workflow does not run itself, directly or through
-another: its plan, with an address for every step, is made when the program
-is compiled, and a run is the walk along it. What a recursive workflow would
-do, a `repeat until` or an `fn` does, in the plan as it is.
+loop in pure code.
+
+### A workflow that runs itself: `depth`
+
+A run is the walk along a plan made when the program is compiled, with an
+address for every step. A workflow that runs itself has such a plan once it
+says how deep it may go:
+
+```
+workflow summed_up(text: Text) -> Text {
+  depth: 6
+  if text.words <= 2000 { task read -> short: Text { … }  return short }
+  notes = for piece in text.pieces(1000) parallel 4 { run summed_up(piece) -> note  yield note }
+  run summed_up(notes.join("\n\n")) -> whole
+  return whole
+}
+```
+
+- `depth: n`, from 2 to 32, among the settings of a workflow of the file: at most `n` of it stand
+  inside one another, the first counted. The `run` that would be one more is not played: it fails with
+  that reason, as a workflow that failed does (`run … { on fail { skip } }` goes on without).
+- Without it, a workflow that runs itself is refused, directly or through others; in a ring of
+  several, one must say it, and it is that one that is counted. A `depth` on a workflow in no ring is
+  refused. A ring that goes through a `spawn` or a signal is refused with it too: those begin runs, which
+  do not stand inside one another. What goes on for ever ends with `begin again` (below).
+- An agent may be offered the workflow it works in, as a tool (§3): it hands parts of its work to
+  others like it. The deepest is not offered it. The bound of eight workflows started as tools inside one another holds
+  for those that say no `depth`.
+- Each time it goes down has the address of the `run` it is, below the one before (`1.1.2[0].2[1]`),
+  so the journal, the audit, a run taken up again and one carried to another version read it as any
+  step. `leash plan` and the tree draw it once, with `again` where it goes back; the tree of a run
+  unfolds it as it is played.
+- What holds over a workflow holds over all of them: budgets, limits, `access`, a policy, what is
+  untrusted. A lock it holds while it runs itself is refused, as any lock taken twice (§6).
 
 ### Leaving a loop early: `break` and `continue`
 
@@ -10471,7 +10501,8 @@ read.
   input, `fn` or item of a loop (a workflow or an agent may be called `ask`:
   it is named where no step begins);
 - an autonomy looser than the parent's, an access wider than the parent's;
-- a workflow that starts itself; a workflow that does not produce its output;
+- a workflow that runs itself and says no `depth`, one that says it and does not, one that begins itself
+  by a `spawn` or a signal (§6); a workflow that does not produce its output;
 - a step written after `return` or `begin again`, or after an `if` whose every branch
   ends with one (it would never be played); a `return` or a `begin again` in a loop,
   in what is played beside something else, or in an `undo` (§6);

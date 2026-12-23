@@ -2128,7 +2128,7 @@ impl<'a> Typer<'a> {
                     None => None,
                 }
             }
-            Expr::Binary(l, "+", r) => self
+            Expr::Binary(l, "+" | "++", r) => self
                 .mixed_in(l, scopes, locals)
                 .or_else(|| self.mixed_in(r, scopes, locals)),
             Expr::List(items) => items.iter().find_map(|i| self.mixed_in(i, scopes, locals)),
@@ -2177,7 +2177,7 @@ impl<'a> Typer<'a> {
                     self.written_in(item, inner, scopes, locals, line);
                 }
             }
-            Expr::Binary(l, "+", r) => {
+            Expr::Binary(l, "+" | "++", r) => {
                 self.written_in(l, want, scopes, locals, line);
                 self.written_in(r, want, scopes, locals, line);
             }
@@ -3761,7 +3761,26 @@ impl<'a> Typer<'a> {
                     || scopes.iter().any(|sc| sc.contains_key("none"));
                 let none_written =
                     |x: &Expr| none_written(x) && !(named && matches!(x, Expr::Var(_)));
-                match *op {
+                // `[first, ...others]`: the one put in is a list too.
+                if let ("++", Some(t)) = (*op, &b) {
+                    if !matches!(plain(t), Type::List(_)) && !t.is_hole() {
+                        let hint = match t {
+                            Type::Optional(i) if matches!(plain(i), Type::List(_)) => {
+                                ": say what stands for none, `...(xs ?? [])`"
+                            }
+                            _ => "",
+                        };
+                        self.err(
+                            line,
+                            format!(
+                                "`...` puts the items of a list among those written, and this is {}{hint}",
+                                article(t)
+                            ),
+                        );
+                        return a;
+                    }
+                }
+                match if *op == "++" { "+" } else { *op } {
                     "??" => match &a {
                         Some(t) if t.is_nothing() => b,
                         Some(Type::Optional(inner)) => {

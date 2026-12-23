@@ -471,8 +471,9 @@ pub fn check(f: &File) -> Vec<String> {
     }
     // After the workflows: a script reads what stands where its task does.
     c.test_names();
-    c.cycles();
-    c.errs.extend(crate::offered::cycles(f));
+    for (line, why) in crate::deep::rings(f) {
+        c.err(line, why);
+    }
     c.errs
 }
 
@@ -7702,83 +7703,6 @@ impl<'a> Checker<'a> {
                         "`{}` is played inside a run of `{}`, which is what shows: `shows` goes in the settings of `{}`",
                         n.name, w.name, w.name));
                 }
-            }
-        }
-    }
-
-    /// A workflow that runs itself, directly or not, has no finite plan.
-    fn cycles(&mut self) {
-        fn targets<'a>(steps: &'a [Step], out: &mut Vec<&'a str>) {
-            for s in steps {
-                match s {
-                    // `begin again` ends the run it stands in: it says
-                    // outright that another goes on in its place.
-                    Step::Run(r) if r.again => {}
-                    Step::Run(r) => out.push(&r.target),
-                    Step::Workflow(w) => targets(&w.body.steps, out),
-                    Step::For(_)
-                    | Step::If(_)
-                    | Step::Repeat(_)
-                    | Step::Follow(_)
-                    | Step::Watch(_)
-                    | Step::Parallel(..)
-                    | Step::Race(_)
-                    | Step::Hold(_)
-                    | Step::Undo(_)
-                    | Step::Seq(_) => {
-                        for b in s.blocks() {
-                            targets(b, out);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        // A signal leads to every workflow that listens to it: a ring of
-        // signals would begin runs without end.
-        fn emitted<'s>(steps: &'s [Step], out: &mut Vec<&'s str>) {
-            for s in steps {
-                match s {
-                    Step::Emit(e) => out.push(&e.signal),
-                    Step::Watch(w) => out.push(&w.signal),
-                    Step::Workflow(w) => emitted(&w.body.steps, out),
-                    _ => {
-                        for b in s.blocks() {
-                            emitted(b, out);
-                        }
-                    }
-                }
-            }
-        }
-        let mut graph: HashMap<&str, Vec<&str>> = HashMap::new();
-        for w in &self.f.workflows {
-            let mut t = vec![];
-            targets(&w.body.steps, &mut t);
-            let mut signals = vec![];
-            emitted(&w.body.steps, &mut signals);
-            for sig in signals {
-                t.extend(self.f.listeners(sig).iter().map(|(l, _)| l.name.as_str()));
-            }
-            graph.insert(&w.name, t);
-        }
-        fn reaches(
-            graph: &HashMap<&str, Vec<&str>>,
-            from: &str,
-            goal: &str,
-            seen: &mut HashSet<String>,
-        ) -> bool {
-            graph.get(from).is_some_and(|next| {
-                next.iter().any(|n| {
-                    *n == goal || (seen.insert(n.to_string()) && reaches(graph, n, goal, seen))
-                })
-            })
-        }
-        for w in &self.f.workflows {
-            if reaches(&graph, &w.name, &w.name, &mut HashSet::new()) {
-                self.errs.push(format!(
-                    "line {}: workflow `{}` runs itself, directly or through a spawn or a signal: it would never end. A run that goes on for ever ends with `begin again(input: value)`, and a fresh one goes on in its place",
-                    w.line, w.name
-                ));
             }
         }
     }

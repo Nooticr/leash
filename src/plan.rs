@@ -360,6 +360,19 @@ fn steps(
                 )
                 .with("workflow", json!(r.target)),
             ),
+            // What it is made of is drawn above it, where it stands.
+            Step::Run(r) if r.deeper => {
+                let most = f.workflow(&r.target).and_then(|w| w.body.depth);
+                let what = match most {
+                    Some((n, _)) => format!("the same again, {n} deep at most"),
+                    None => "the same again".into(),
+                };
+                out.push(
+                    Node::new(at(r.num), &r.target, "run", "again   ", what, depth, r.line)
+                        .with("workflow", json!(r.target))
+                        .with("deeper", json!(true)),
+                )
+            }
             Step::Run(r) => {
                 if let Some(target) = f.workflow(&r.target) {
                     let mut n =

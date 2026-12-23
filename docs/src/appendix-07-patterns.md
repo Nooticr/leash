@@ -19,11 +19,10 @@ leash test examples/patterns
 
 Of the forty-three:
 
-- **29** are written as they are described (*yes* in the tables below);
+- **30** are written as they are described (*yes* in the tables below);
 - **13** are written *another way*: the work comes out the same, but the
   program is not a drawing of the pattern. Leash has blocks and no arrows, so
-  patterns that lead from anywhere to anywhere become a loop or a run each;
-- **1**, recursion, is for functions and not for workflows.
+  patterns that lead from anywhere to anywhere become a loop or a run each.
 
 ## Splitting, choosing and coming together
 
@@ -99,15 +98,15 @@ with its own journal, its own failure and its own record.
 | 19 | Cancel Task | yes | a `race` of the task and a signal |
 | 20 | Cancel Case | yes | `leash cancel`, and the workflow's `on cancel` |
 | 21 | Structured Loop | yes | `repeat … until`, `for`, `break` |
-| 22 | Recursion | no | an `fn` calls itself; a workflow does not |
+| 22 | Recursion | yes | a workflow that says `depth: 5` runs itself; an `fn` calls itself |
 | 25 | Cancel Region | yes | a `race` of a `run` and a signal: its locks are let go of and its `on cancel` played |
 | 43 | Explicit Termination | yes | a `race` around the whole: the way that comes in ends it, and it ends well |
 
-**Why a workflow does not call itself.** Its [plan](ch04-02-the-plan.md) is
+**Why a workflow that runs itself says how deep.** Its [plan](ch04-02-the-plan.md) is
 known before it runs: how many steps there are, which of them a person approves,
-which act outside. A workflow that ran itself would have a plan with no end. Work
-as deep as its data is put in a queue and worked off (pattern 15), and a value as
-deep as its data is worked out by a function.
+which act outside. With [`depth`](ch04-03-calling.md#a-workflow-that-runs-itself-depth) it
+has an end. Work of no known depth is put in a queue and worked off (pattern 15), and a value
+as deep as its data is worked out by a function.
 
 ## Agents
 

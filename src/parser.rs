@@ -8074,6 +8074,28 @@ impl<'s> Parser<'s> {
                     ));
                 }
                 b.one_per = Some(OnePer { on, src, line });
+            } else if self.is_kw("depth")
+                && matches!(self.peek_n(1), Tok::Sym(":"))
+                && matches!(self.peek_n(2), Tok::Int(_))
+            {
+                let line = self.line();
+                self.bump();
+                self.bump();
+                let Tok::Int(n) = self.bump() else {
+                    unreachable!("looked at above")
+                };
+                if b.depth.is_some() {
+                    return Err(format!(
+                        "line {line}: a workflow says once how deep it goes"
+                    ));
+                }
+                let most = crate::deep::MOST;
+                if n < 2 || n > most as i64 {
+                    return Err(format!(
+                        "line {line}: `depth` is from 2 to {most}: how many of the workflow may stand inside one another, itself counted"
+                    ));
+                }
+                b.depth = Some((n as usize, line));
             } else if self.is_kw("shows") && matches!(self.peek_n(1), Tok::Ident(_)) {
                 let line = self.line();
                 self.bump();
@@ -9472,6 +9494,7 @@ impl<'s> Parser<'s> {
             num: next_num(n),
             background,
             again: false,
+            deeper: false,
         };
         match self.is_sym("{") && !background {
             true => self.run_or_none(run),
@@ -10671,6 +10694,7 @@ impl<'s> Parser<'s> {
             num,
             background: false,
             again: false,
+            deeper: false,
         });
         Ok(Step::Parallel(vec![run, Step::Seq(between)], line))
     }
@@ -10729,6 +10753,7 @@ impl<'s> Parser<'s> {
             num,
             background: true,
             again: true,
+            deeper: false,
         }))
     }
 
@@ -12654,15 +12679,35 @@ impl<'s> Parser<'s> {
         Ok(Expr::Tuple(items))
     }
 
+    /// `[a, b]`, and `[first, ...others]`: a list written with another in
+    /// it is the lists around it joined to it, `[first] + others`.
     fn list_written(&mut self) -> PResult<Expr> {
         self.bump();
         let mut items = vec![];
+        let mut before: Option<Expr> = None;
+        let join = |before: Option<Expr>, more: Expr| match before {
+            None => more,
+            Some(b) => Expr::Binary(Box::new(b), "++", Box::new(more)),
+        };
         while !self.is_sym("]") {
-            items.push(self.expr()?);
+            if self.eat_sym("...") {
+                // With nothing before it, it is still held to be a list.
+                if before.is_none() || !items.is_empty() {
+                    before = Some(join(before, Expr::List(std::mem::take(&mut items))));
+                }
+                let more = self.expr()?;
+                before = Some(join(before, more));
+            } else {
+                items.push(self.expr()?);
+            }
             self.eat_sym(",");
         }
         self.expect_sym("]")?;
-        Ok(Expr::List(items))
+        Ok(match before {
+            Some(b) if items.is_empty() => b,
+            Some(b) => join(Some(b), Expr::List(items)),
+            None => Expr::List(items),
+        })
     }
 
     /// What stands before a block: `if move == Closing { return n }` asks which

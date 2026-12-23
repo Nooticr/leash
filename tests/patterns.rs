@@ -63,10 +63,10 @@ fn the_book_names_every_pattern() {
         assert_eq!(cells.len(), 6, "{row}");
         *fits.entry(cells[3].to_string()).or_insert(0) += 1;
     }
+    assert_eq!(fits.len(), 2, "each is written: {fits:?}");
     for (how, said) in [
         ("yes", "**{}** are written as they are described"),
         ("another way", "**{}** are written *another way*"),
-        ("no", "**{}**, recursion, is for functions"),
     ] {
         let said = said.replace("{}", &fits[how].to_string());
         assert!(page.contains(&said), "the page does not say: {said}");

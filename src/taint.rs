@@ -1209,7 +1209,7 @@ impl<'f> Taint<'f> {
                     }
                     // Two lists made one: their items are as they were, and
                     // what is read of one is read by its field.
-                    "+" if Self::lists(l, &a) && Self::lists(r, &b) => self.or(a, b),
+                    "+" | "++" if Self::lists(l, &a) && Self::lists(r, &b) => self.or(a, b),
                     _ => V {
                         t: self.whole(&a).joined(&self.whole(&b)),
                         ty: Self::either(a.ty, b.ty),

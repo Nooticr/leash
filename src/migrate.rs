@@ -511,7 +511,9 @@ fn places(file: &File, steps: &[Step], addr: &str, idx: &str, out: &mut Places) 
                         (format!("the settings of `{}`", target.name), target.frame),
                     );
                     out.insert(a.clone(), (target.name.clone(), target.def));
-                    places(file, &target.body.steps, &a, "", out);
+                    if !r.deeper {
+                        places(file, &target.body.steps, &a, "", out);
+                    }
                 }
             }
             Step::For(f) => {
@@ -643,7 +645,7 @@ fn points(file: &File, steps: &[Step], addr: &str, idx: &str, out: &mut HashMap<
                 "",
                 out,
             ),
-            Step::Run(r) if r.background => {}
+            Step::Run(r) if r.background || r.deeper => {}
             Step::Run(r) => {
                 if let Some(target) = file.workflow(&r.target) {
                     points(
@@ -677,9 +679,13 @@ fn points(file: &File, steps: &[Step], addr: &str, idx: &str, out: &mut HashMap<
     }
 }
 
-fn points_of(program: &Program, wf: &Workflow) -> HashMap<String, Point> {
+fn points_of(program: &Program, wf: &Workflow, events: &[Value]) -> HashMap<String, Point> {
     let mut out = HashMap::new();
     points(&program.file, &wf.body.steps, "1", "", &mut out);
+    for (w, at) in crate::deep::went(&program.file, events) {
+        let at = open_loops(&at);
+        points(&program.file, &w.body.steps, &at, "", &mut out);
+    }
     out
 }
 
@@ -905,6 +911,12 @@ pub fn prove(
         ),
     );
     places(&program.file, &wf.body.steps, "1", "", &mut now);
+    for (w, at) in crate::deep::went(&program.file, &j.events) {
+        let at = open_loops(&at);
+        if now.contains_key(&at) {
+            places(&program.file, &w.body.steps, &at, "", &mut now);
+        }
+    }
 
     let mut problems: Vec<String> = vec![];
     // The version the run is on, when it is kept: the types of what waits are
@@ -921,10 +933,10 @@ pub fn prove(
             return Err(vec![m.replacen("may not stop", "may not carry over", 1)]);
         }
     }
-    let ahead = points_of(program, wf);
+    let ahead = points_of(program, wf, &j.events);
     let behind = on
         .as_ref()
-        .and_then(|p| p.file.workflow(&name).map(|w| points_of(p, w)));
+        .and_then(|p| p.file.workflow(&name).map(|w| points_of(p, w, &j.events)));
     check_waiting(j, program, &ahead, behind.as_ref(), &mut problems);
     problems.dedup();
     let mut proof = Proof {

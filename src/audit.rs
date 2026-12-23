@@ -324,6 +324,10 @@ impl Walker<'_> {
                     let Some(target) = self.file.workflow(&r.target) else {
                         continue;
                     };
+                    // One that goes back to itself goes as deep as it went.
+                    if r.deeper && !self.at.keys().any(|(at, _)| at.starts_with(&a)) {
+                        continue;
+                    }
                     let inner = self.steps(&target.body.steps, &a, "", after);
                     self.left = None;
                     after = self

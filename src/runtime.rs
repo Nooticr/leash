@@ -4644,6 +4644,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         .file
                         .workflow(&r.target)
                         .expect("checked at compile time");
+                    crate::deep::may(target, path).map_err(Stop::Failed)?;
                     let mut scope = HashMap::new();
                     for (i, p) in target.params.iter().enumerate() {
                         let named = r.agents.get(i).and_then(|x| x.as_ref());
@@ -7792,6 +7793,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if self.journal.tool_broken(&full).is_some() {
                 continue;
             }
+            // Nor a workflow that stands inside itself as often as it may:
+            // the agent there does the work.
+            let own = self.file.offered_workflow(&full);
+            if own.is_some_and(|w| crate::deep::may(w, p).is_err()) {
+                continue;
+            }
             // A tool held to a contract is described by the program. What
             // its server says of it never reaches the agent: a description
             // is text a model reads, and a server can change it any day.
@@ -10630,7 +10637,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let name = crate::offered::short(&wf.name);
         // How deep workflows started as tools stand inside one another.
         let depth = a.matches(".tool").count();
-        if depth >= crate::offered::DEPTH {
+        crate::deep::may(wf, p).map_err(Stop::Failed)?;
+        if depth >= crate::offered::DEPTH && wf.body.depth.is_none() {
             return Err(Stop::Failed(format!(
                 "`{full}` is not started: {depth} workflows started as tools are open inside one another already, and {} is the most",
                 crate::offered::DEPTH

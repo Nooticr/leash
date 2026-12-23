@@ -60,13 +60,21 @@ workflow p21_structured_loop(order: Text) -> Int {
   return tries
 }
 
-// 22. Recursion: a function calls itself, as deep as its value goes. A
-// workflow does not: its plan is known before it runs, and is as long as it
-// is. What is as deep as the data goes into a queue (`p15`), or is a value.
+// 22. Recursion: a workflow runs itself on each part of what it is given. It
+// says how deep it may go, so that its plan has an end. A function calls
+// itself as deep as its value goes (`pieces`).
 type Piece { name: Text, parts: List<Piece> }
 fn pieces(p: Piece) -> Int { 1 + p.parts.map(x => pieces(x)).sum }
 
-workflow p22_recursion(whole: Piece) -> Int { return pieces(whole) }
+workflow p22_recursion(whole: Piece) -> Text {
+  depth: 5
+  packed = for part in whole.parts parallel 2 {
+    run p22_recursion(part) -> inside
+    yield inside
+  }
+  call pack(order: whole.name) -> parcel: Text
+  return "{[parcel, ...packed].join(", ")}"
+}
 
 // 25. Cancel region: several steps, and all that is under way in them, are
 // withdrawn together. What was held is let go of, and what was done is put
@@ -149,7 +157,11 @@ test "21. Structured loop" {
 
 test "22. Recursion" {
   run p22_recursion(whole: Piece { name: "car", parts: [Piece { name: "wheel", parts: [] }, Piece { name: "door", parts: [Piece { name: "handle", parts: [] }] }] })
-  expect result == 4
+  tool pack when order == "car" returns "the car"
+  tool pack when order == "wheel" returns "a wheel"
+  tool pack when order == "door" returns "a door"
+  tool pack when order == "handle" returns "its handle"
+  expect result == "the car, a wheel, a door, its handle"
 }
 
 test "25. Cancel region: the desk is let go of, and somebody is told" {

@@ -55,6 +55,8 @@ struct Node {
     looped: Option<Loop>,
     /// A loop that is one step among others: its steps as children.
     is_loop: Option<Loop>,
+    /// A workflow run by itself again: unfolded once it is under way.
+    deeper: bool,
     children: Vec<Node>,
 }
 
@@ -69,6 +71,7 @@ impl Node {
             ensures: 0,
             looped: None,
             is_loop: None,
+            deeper: false,
             children: vec![],
         }
     }
@@ -77,10 +80,7 @@ impl Node {
 fn workflow_node(f: &File, w: &Workflow, addr: String, depth: usize) -> Node {
     let mut n = Node::new(addr.clone(), &w.name, Kind::Workflow);
     n.label = w.body.label.clone();
-    // A workflow run by `run` from itself is not unfolded twice.
-    if depth < 12 {
-        n.children = steps(f, &w.body.steps, &addr, "", depth + 1);
-    }
+    n.children = steps(f, &w.body.steps, &addr, "", depth + 1);
     // `prepare { for lead in leads parallel 5 { ... } }`: the loop is the
     // workflow's whole work, so its progress goes on the workflow's line.
     if n.children.len() == 1 && n.children[0].is_loop.is_some() {
@@ -134,6 +134,13 @@ fn steps(f: &File, list: &[Step], addr: &str, idx: &str, depth: usize) -> Vec<No
             Step::Run(r) if r.background => {
                 let mut n = Node::new(format!("{addr}.{}{idx}", r.num), &r.target, Kind::Workflow);
                 n.note = "spawned: a run of its own".into();
+                out.push(n);
+            }
+            // One that goes back to itself is unfolded as it is played.
+            Step::Run(r) if r.deeper => {
+                let addr = format!("{addr}.{}{idx}", r.num);
+                let mut n = Node::new(addr, &r.target, Kind::Workflow);
+                n.deeper = true;
                 out.push(n);
             }
             Step::Run(r) => {
@@ -330,6 +337,8 @@ pub struct View {
     leaving: Option<u64>,
     /// The plan of each workflow offered to agents as a tool, by its path.
     offered: HashMap<String, Node>,
+    /// The plan of each workflow that a run of itself goes back to (`depth`).
+    deeper: HashMap<String, Node>,
     /// What a workflow an agent made is compiled with, to draw it: the
     /// program as read, and where it works.
     made: File,
@@ -376,6 +385,9 @@ impl View {
             offered: crate::offered::offered(file)
                 .iter()
                 .filter_map(|(_, full)| file.workflow(full))
+                .map(|w| (w.name.clone(), workflow_node(file, w, NOWHERE.into(), 1)))
+                .collect(),
+            deeper: crate::deep::again(file)
                 .map(|w| (w.name.clone(), workflow_node(file, w, NOWHERE.into(), 1)))
                 .collect(),
             called: HashMap::new(),
@@ -1165,6 +1177,15 @@ impl<'v> Draw<'v> {
         if folded {
             return;
         }
+        // One that is itself again is unfolded once it is under way.
+        let again = (n.deeper && st.status != Status::Pending)
+            .then(|| v.deeper.get(&n.name))
+            .flatten()
+            .map(|plan| readdress(plan, NOWHERE, &addr));
+        let (n, subst, looped) = match &again {
+            Some(whole) => (whole, &[][..], whole.looped.as_ref()),
+            None => (n, subst, looped),
+        };
         if let Some(l) = looped {
             self.items_of(n, &addr, l, &inner, subst);
         } else {

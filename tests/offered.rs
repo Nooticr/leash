@@ -667,7 +667,7 @@ fn a_workflow_cannot_offer_itself() {
     );
     refused(
         &src,
-        "workflow `make_banner` is offered as a tool to a task it starts itself",
+        "workflow `make_banner` runs itself: it would never end (make_banner -> make_banner)",
     );
 }
 
@@ -677,7 +677,7 @@ fn a_workflow_cannot_offer_itself_through_another() {
         "  task draw -> out: Text {\n    goal: \"A banner: {theme}, {size}.\"",
         "  run main(theme) -> again\n  task draw -> out: Text {\n    goal: \"A banner: {theme}, {again}.\"",
     );
-    refused(&src, "is offered as a tool to a task it starts itself");
+    refused(&src, "runs itself: it would never end");
 }
 
 #[test]

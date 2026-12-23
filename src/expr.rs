@@ -777,6 +777,11 @@ pub(crate) fn binary(
         }
         "==" => Val::Bool(crate::shared::same(&a, &b, around.env.file)),
         "!=" => Val::Bool(!crate::shared::same(&a, &b, around.env.file)),
+        // `[first, ...others]`.
+        "++" => match (&a, &b) {
+            (Val::List(x), Val::List(y)) => Val::List(x.and(y)),
+            _ => return Err(format!("`...` takes a list, not {b}")),
+        },
         "+" => match (&a, &b) {
             (Val::Num(_), Val::Num(_)) => counted(op, &a, &b)?,
             // Two lists put end to end.

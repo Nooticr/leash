@@ -14,7 +14,28 @@ pub(super) struct Lent {
 }
 
 impl<'a, 'h> Runtime<'a, 'h> {
+    /// One that runs itself has room for it: every other time it goes down
+    /// it goes on with a stack of its own, whatever that of the thread that
+    /// began it.
     pub(super) fn workflow(&mut self, wf: &'a Workflow, addr: &str, path: &str) -> R<Value> {
+        if !crate::deep::wants_room(wf, path) {
+            return self.workflow_lent(wf, addr, path);
+        }
+        std::thread::scope(|sc| {
+            std::thread::Builder::new()
+                .stack_size(crate::deep::ROOM)
+                .spawn_scoped(sc, || self.workflow_lent(wf, addr, path))
+                .map(|played| match played.join() {
+                    Ok(v) => v,
+                    Err(p) => std::panic::resume_unwind(p),
+                })
+                .unwrap_or_else(|e| {
+                    Err(Stop::Failed(format!("`{}` cannot go deeper: {e}", wf.name)))
+                })
+        })
+    }
+
+    fn workflow_lent(&mut self, wf: &'a Workflow, addr: &str, path: &str) -> R<Value> {
         // The run itself read them as it began.
         if addr == "1" || wf.body.shared.is_empty() {
             return self.workflow_played(wf, addr, path);

@@ -20,9 +20,9 @@ use std::collections::{HashMap, HashSet};
 /// The name of the set: `approve tool_call workflow.make_banner by owner`.
 pub const SET: &str = "workflow";
 
-/// How many workflows started as tools may be open inside one another. A
-/// workflow cannot offer itself, directly or not (the compiler refuses it):
-/// this holds a program whose ring the compiler could not see.
+/// How many workflows started as tools may be open inside one another. One
+/// that offers itself says its own (`depth`, `deep.rs`); this holds the others,
+/// and a program whose ring the compiler could not see.
 pub const DEPTH: usize = 8;
 
 /// A workflow's path as the program writes it: the one workflow of a file
@@ -358,78 +358,6 @@ fn steps_act(
         }
     }
     None
-}
-
-/// Rings of workflows that start one another as tools: a workflow offered
-/// to a task it starts itself, directly or through what it runs, would
-/// never end.
-pub fn cycles(file: &File) -> Vec<String> {
-    let map = offered(file);
-    if map.is_empty() {
-        return vec![];
-    }
-    fn next<'a>(map: &'a [(String, String)], steps: &'a [Step], out: &mut Vec<String>) {
-        for s in steps {
-            match s {
-                Step::Run(r) => out.push(r.target.clone()),
-                Step::Workflow(w) => next(map, &w.body.steps, out),
-                Step::Task(t) => {
-                    for n in &t.tools {
-                        if let Some((_, full)) = map.iter().find(|(x, _)| x == n) {
-                            out.push(full.clone());
-                        }
-                    }
-                }
-                _ => {
-                    for b in s.blocks() {
-                        next(map, b, out);
-                    }
-                }
-            }
-        }
-    }
-    let mut graph: HashMap<String, Vec<String>> = HashMap::new();
-    for w in &file.workflows {
-        let mut out = vec![];
-        next(&map, &w.body.steps, &mut out);
-        let out = out
-            .into_iter()
-            .filter_map(|n| file.workflow(&n).map(|w| w.name.clone()))
-            .collect();
-        graph.insert(w.name.clone(), out);
-    }
-    let mut errs = vec![];
-    for (_, full) in &map {
-        let Some(wf) = file.workflow(full) else {
-            continue;
-        };
-        let mut stack = vec![(wf.name.clone(), vec![wf.name.clone()])];
-        let mut seen = HashSet::new();
-        while let Some((at, path)) = stack.pop() {
-            for n in graph.get(&at).into_iter().flatten() {
-                if *n == wf.name {
-                    let mut ring = path.clone();
-                    ring.push(n.clone());
-                    errs.push(format!(
-                        "line {}: workflow `{}` is offered as a tool to a task it starts itself ({}): it would never end",
-                        wf.line,
-                        wf.name,
-                        ring.join(" -> ")
-                    ));
-                    stack.clear();
-                    break;
-                }
-                if seen.insert(n.clone()) {
-                    let mut p = path.clone();
-                    p.push(n.clone());
-                    stack.push((n.clone(), p));
-                }
-            }
-        }
-    }
-    errs.sort();
-    errs.dedup();
-    errs
 }
 
 /// Which agent can start which workflow, by workflow of the program: for

@@ -401,6 +401,7 @@ pub fn link(file: &mut File) -> Vec<String> {
     if !offered.is_empty() {
         return offered;
     }
+    crate::deep::mark(file);
     let with_policy: Vec<String> = file
         .agents
         .iter()

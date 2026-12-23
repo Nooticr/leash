@@ -1,0 +1,243 @@
+//! `depth: 4`, in a workflow that runs itself: how many of it may stand
+//! inside one another. Work that is cut in parts, each part cut again the
+//! same way, is written once: the workflow runs itself on the parts, or
+//! offers itself to its own agent as a tool. What it is made of is known
+//! before it is played, except how often it goes down, and this bounds it.
+//!
+//! Runs that begin others (`spawn`, a signal) are not inside one another, and
+//! a ring of them has no end that could be counted: it stays refused.
+
+use crate::ast::*;
+use std::collections::{HashMap, HashSet};
+
+/// The deepest a workflow may say it goes.
+pub const MOST: usize = 32;
+
+/// What one workflow leads to.
+#[derive(Default)]
+struct Leads {
+    /// Played inside it: a `run`, a tool of one of its agents.
+    inside: Vec<String>,
+    /// Begun by it, as a run of its own: a `spawn`, a signal it says.
+    beside: Vec<String>,
+}
+
+fn leads(file: &File) -> HashMap<String, Leads> {
+    let offered = crate::offered::offered(file);
+    fn steps(file: &File, offered: &[(String, String)], list: &[Step], out: &mut Leads) {
+        let heard = |signal: &str, out: &mut Leads| {
+            let all = file.listeners(signal);
+            out.beside.extend(all.iter().map(|(l, _)| l.name.clone()));
+        };
+        for s in list {
+            match s {
+                // `begin again` ends the run it stands in: it says outright
+                // that another goes on in its place.
+                Step::Run(r) if r.again => {}
+                Step::Run(r) => match r.background {
+                    true => out.beside.push(r.target.clone()),
+                    false => out.inside.push(r.target.clone()),
+                },
+                Step::Task(t) => {
+                    let mine = t.tools.iter();
+                    let full = mine.filter_map(|n| offered.iter().find(|(x, _)| x == n));
+                    out.inside.extend(full.map(|(_, f)| f.clone()));
+                }
+                Step::Emit(e) => heard(&e.signal, out),
+                Step::Workflow(w) => steps(file, offered, &w.body.steps, out),
+                other => {
+                    if let Step::Watch(w) = other {
+                        heard(&w.signal, out);
+                    }
+                    for b in other.blocks() {
+                        steps(file, offered, b, out);
+                    }
+                }
+            }
+        }
+    }
+    let known = |list: Vec<String>| -> Vec<String> {
+        let all = list.iter().filter_map(|n| file.workflow(n));
+        all.map(|w| w.name.clone()).collect()
+    };
+    let one = |w: &Workflow| {
+        let mut out = Leads::default();
+        steps(file, &offered, &w.body.steps, &mut out);
+        let (inside, beside) = (known(out.inside), known(out.beside));
+        (w.name.clone(), Leads { inside, beside })
+    };
+    file.workflows.iter().map(one).collect()
+}
+
+/// The way from one workflow to another, both ends written, along what
+/// `next` says each leads to.
+fn way<'g>(next: &dyn Fn(&str) -> Vec<&'g String>, from: &str, to: &str) -> Option<Vec<String>> {
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut stack = vec![vec![from.to_string()]];
+    while let Some(path) = stack.pop() {
+        for n in next(path.last().map(String::as_str).unwrap_or_default()) {
+            if n == to {
+                let mut whole = path.clone();
+                whole.push(n.clone());
+                return Some(whole);
+            }
+            if seen.insert(n) {
+                let mut longer = path.clone();
+                longer.push(n.clone());
+                stack.push(longer);
+            }
+        }
+    }
+    None
+}
+
+/// Marks each `run` that goes back to a workflow it may stand in: what is
+/// drawn of the program stops there, and goes on as the run does.
+pub fn mark(file: &mut File) {
+    if file.workflows.iter().all(|w| w.body.depth.is_none()) {
+        return;
+    }
+    let graph = leads(file);
+    let next =
+        |n: &str| -> Vec<&String> { graph.get(n).map_or(vec![], |l| l.inside.iter().collect()) };
+    let bounded = file.workflows.iter().filter(|w| w.body.depth.is_some());
+    let bounded: HashSet<String> = bounded.map(|w| w.name.clone()).collect();
+    fn steps(list: &mut [Step], back: &dyn Fn(&str) -> bool) {
+        for s in list {
+            match s {
+                Step::Run(r) if !r.background => r.deeper = back(&r.target),
+                Step::Workflow(w) => steps(&mut w.body.steps, back),
+                other => {
+                    for b in other.blocks_mut() {
+                        steps(b, back);
+                    }
+                }
+            }
+        }
+    }
+    for w in &mut file.workflows {
+        let name = w.name.clone();
+        let back = |target: &str| {
+            bounded.contains(target) && (*target == *name || way(&next, target, &name).is_some())
+        };
+        steps(&mut w.body.steps, &back);
+    }
+}
+
+/// The workflows a `run` goes back to.
+pub fn again(file: &File) -> impl Iterator<Item = &Workflow> {
+    fn steps(list: &[Step], out: &mut HashSet<String>) {
+        for s in list {
+            match s {
+                Step::Run(r) if r.deeper => {
+                    out.insert(r.target.clone());
+                }
+                Step::Workflow(w) => steps(&w.body.steps, out),
+                other => other.blocks().iter().for_each(|b| steps(b, out)),
+            }
+        }
+    }
+    let mut met = HashSet::new();
+    for w in &file.workflows {
+        steps(&w.body.steps, &mut met);
+    }
+    file.workflows.iter().filter(move |w| met.contains(&w.name))
+}
+
+/// The rings that nothing ends, and a `depth` that nothing uses.
+pub fn rings(file: &File) -> Vec<(usize, String)> {
+    let graph = leads(file);
+    let bounded = |n: &str| file.workflow(n).is_some_and(|w| w.body.depth.is_some());
+    let all = |n: &str| -> Vec<&String> {
+        graph
+            .get(n)
+            .map_or(vec![], |l| l.inside.iter().chain(&l.beside).collect())
+    };
+    let inside =
+        |n: &str| -> Vec<&String> { graph.get(n).map_or(vec![], |l| l.inside.iter().collect()) };
+    // A ring through one that says how deep it goes has an end.
+    let unbounded = |n: &str| -> Vec<&String> {
+        match bounded(n) {
+            true => vec![],
+            false => inside(n),
+        }
+    };
+    let mut out = vec![];
+    for w in &file.workflows {
+        let begun = graph.get(&w.name).map_or(&[][..], |l| &l.beside);
+        let ring = begun.iter().find_map(|n| match *n == w.name {
+            true => Some(vec![w.name.clone(), n.clone()]),
+            false => way(&all, n, &w.name).map(|rest| {
+                let mut whole = vec![w.name.clone()];
+                whole.extend(rest);
+                whole
+            }),
+        });
+        if let Some(ring) = ring {
+            out.push((w.line, format!(
+                "workflow `{}` runs itself, directly or through a spawn or a signal: it would never end ({}). A run that goes on for ever ends with `begin again(input: value)`, and a fresh one goes on in its place",
+                w.name, ring.join(" -> ")
+            )));
+        } else if let Some(ring) = way(&unbounded, &w.name, &w.name) {
+            out.push((w.line, format!(
+                "workflow `{}` runs itself: it would never end ({}). Say among its settings how many of it may stand inside one another, `depth: 4`, and with an `if` that a part small enough is done without. A run that goes on for ever ends with `begin again(input: value)`",
+                w.name, ring.join(" -> ")
+            )));
+        }
+        if let Some((_, line)) = w.body.depth {
+            if way(&inside, &w.name, &w.name).is_none() {
+                out.push((line, format!(
+                    "`depth` is how many of a workflow may stand inside one another, and `{}` never runs itself (`run {}(...)`, or among the `tools` of its own agent)",
+                    w.name, w.name
+                )));
+            }
+        }
+    }
+    out
+}
+
+/// How many of a workflow a path stands in (`main/solve[1]/solve[2]`).
+fn standing(path: &str, name: &str) -> usize {
+    let short = crate::offered::short(name);
+    path.split('/')
+        .map(|part| part.split('[').next().unwrap_or(part))
+        .filter(|part| *part == name || *part == short)
+        .count()
+}
+
+/// The workflow a path ends in, and how the journal spells its place, for
+/// each one that went back to itself in a run: what a run is compared with
+/// is unfolded as deep as it went.
+pub fn went<'f>(file: &'f File, events: &[serde_json::Value]) -> Vec<(&'f Workflow, String)> {
+    let known: Vec<&Workflow> = again(file).collect();
+    let begun = events.iter().filter(|e| e["kind"] == "workflow.started");
+    let one = |e: &serde_json::Value| {
+        let last = e["path"].as_str()?.rsplit('/').next()?.split('[').next()?;
+        let wf = known.iter().find(|w| w.name == last)?;
+        Some((*wf, e["addr"].as_str()?.to_string()))
+    };
+    match known.is_empty() {
+        true => vec![],
+        false => begun.filter_map(one).collect(),
+    }
+}
+
+/// The stack given to a workflow that goes down in itself: reserved, and
+/// taken only as it is used.
+pub const ROOM: usize = 16 << 20;
+
+/// Whether the workflow a path ends in goes on with a stack of its own.
+pub fn wants_room(wf: &Workflow, path: &str) -> bool {
+    wf.body.depth.is_some() && standing(path, &wf.name).is_multiple_of(2)
+}
+
+/// Whether one more of this workflow may be played at a path, and why not.
+pub fn may(wf: &Workflow, path: &str) -> Result<(), String> {
+    match wf.body.depth {
+        Some((most, _)) if standing(path, &wf.name) >= most => Err(format!(
+            "`{}` is not played once more: {most} of it stand inside one another already, the most it may (`depth: {most}`)",
+            wf.name
+        )),
+        _ => Ok(()),
+    }
+}

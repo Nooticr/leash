@@ -38,9 +38,11 @@ test "lists are written in brackets" {
   expect ["Ana", "Louis"] + ["Mia"] == ["Ana", "Louis", "Mia"]
   expect [1, 2] != [2, 1]
   expect range(1, 3) == [1, 2, 3]
+  expect ["Ana", ...["Louis", "Mia"], "Zoe"] == ["Ana", "Louis", "Mia", "Zoe"]
 }
 ```
 
+`+` joins two lists, and `...` puts the items of one among those written: `[first, ...others]`.
 Two lists are equal when they hold equal items in the same order. A list of
 numbers from one to another is made by [`range`](functions.md#rangefrom-int-to-int---listint).
 A list is never changed in place: every method gives a new one. Inside an

@@ -635,7 +635,7 @@ main(notes: List<Text> = ["sales up", "one outage"]) {
 | `a && b` | and |
 | `==  !=  <  <=  >  >=` | compare (one per expression: `a < b < c` is refused) |
 | `a ?? b` | `a`, or `b` when `a` is none |
-| `+  -` | add, subtract; `+` also joins two texts or two lists |
+| `+  -` | add, subtract; `+` also joins two texts or two lists (`[first, ...others]` is `[first] + others`) |
 | `*  /  %` | multiply, whole division, remainder |
 | `!x`  `-x` | not, minus |
 | `x.f`  `x?.f`  `x.m(...)`  `x.0` | field, field if there, method, tuple part |
@@ -3959,6 +3959,42 @@ test "today at eight, then tomorrow" {
 
 [SPEC §6, A run that lives for years](https://github.com/nooticr/leash/blob/main/SPEC.md#a-run-that-lives-for-years-begin-again),
 [A run that lives for years](ch11-06-long-lives.md)
+
+### depth
+
+```leash,fragment
+depth: <2 to 32>                // a setting of a workflow
+```
+
+**Meaning.** The workflow runs itself (`run`), or is among the `tools` of its own agent, directly or
+through others, and at most so many of it stand inside one another, itself counted. One `run`
+more fails, with that reason; an agent that deep is not offered it. Without `depth`, a workflow
+that runs itself is refused; so is a `depth` on one that does not. Where several workflows run one
+another, one of them says it. It bounds no `spawn` and no signal: a ring of those is refused.
+
+**Example.**
+
+```leash
+type Folder { name: Text, inside: List<Folder> }
+
+workflow listed(f: Folder) -> List<Text> {
+  depth: 8
+  below = for sub in f.inside {
+    run listed(sub) -> names
+    yield names
+  }
+  return [f.name, ...below.flatten().map(n => "{f.name}/{n}")]
+}
+
+main {
+  run listed(Folder { name: "a", inside: [Folder { name: "b", inside: [] }] }) -> all
+  return all.join(" ")
+}
+
+test "each with its path" { run main()  expect result == "a a/b" }
+```
+
+[SPEC §6](https://github.com/nooticr/leash/blob/main/SPEC.md#a-workflow-that-runs-itself-depth)
 
 ### one per, shows, show
 

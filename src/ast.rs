@@ -1020,6 +1020,9 @@ pub struct Body {
     pub ready_listens: Vec<ReadyListen>,
     /// `one per user`: one run at a time lives for each value of it.
     pub one_per: Option<OnePer>,
+    /// `depth: 4`: it runs itself, and so many of it may stand inside one
+    /// another. With the line.
+    pub depth: Option<(usize, usize)>,
     /// `calls { ... }`: what its calls do that do not say so themselves.
     /// They have it already; this is where it was said.
     pub calls: Option<Calls>,
@@ -2896,6 +2899,9 @@ pub struct Run {
     /// workflow goes on in its place. `background` is true as well: what
     /// begins is a run of its own. It gives no name.
     pub again: bool,
+    /// It goes back to a workflow it may stand in (`depth`): what is drawn
+    /// of the program stops there. Filled once the program is whole.
+    pub deeper: bool,
 }
 
 #[derive(Debug, Clone)]

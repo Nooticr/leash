@@ -293,15 +293,15 @@ does not need: archiving, a follow-up, a report to someone else. Stopping a
 run does not stop what it spawned unless asked (`leash cancel ... --spawned
 yes`). What this run was given from outside (`use context`) is given to the child too.
 
-A workflow cannot spawn itself, or run itself, directly or through others.
-The compiler refuses it, since the plan would never end:
+A workflow cannot spawn itself, directly or through others: nothing would say when the
+runs stop coming, and the compiler refuses it.
 
-*Listing 4-18: a workflow that runs itself*
+*Listing 4-18: a workflow that spawns itself*
 
 ```leash,fails
 workflow again(n: Int) -> Text {
-  run again(n) -> r
-  return r
+  spawn again(n) -> id
+  return id
 }
 
 main {
@@ -311,12 +311,67 @@ main {
 ```
 
 ```text
-main.leash:1:10: workflow `again` runs itself, directly or through a spawn or a signal: it would never end
+main.leash:1:10: workflow `again` runs itself, directly or through a spawn or a signal: it would never end (again -> again)
 ```
 
 A loop is the way to repeat work; see [Control flow](ch03-05-control-flow.md). For work
 that never ends, such as the account of a customer, a run ends with `begin again(...)`, and a
 fresh one goes on in its place: [A run that lives for years](ch11-06-long-lives.md).
+
+## A workflow that runs itself: `depth`
+
+Some work is cut in parts, and each part cut again the same way: a report too long to
+read at once, a question that raises others, a folder of folders. Such a workflow runs
+itself on the parts, and says how many of it may stand inside one another:
+
+*Listing 4-18b: a summary of a text of any length (main.leash)*
+
+```leash
+use roles { owner }
+
+agent reader { provider: anthropic  model: "claude-haiku-5-5" }
+
+workflow summed_up(text: Text) -> Text {
+  agent: reader
+  depth: 6
+  if text.words <= 2000 {
+    task read -> short: Text {
+      goal: "Sum this up in three sentences:\n\n{text}"
+      ensure short.words <= 90
+    }
+    return short
+  }
+  notes = for piece in text.pieces(1000) parallel 4 {
+    run summed_up(piece) -> note
+    yield note
+  }
+  run summed_up(notes.join("\n\n")) -> whole
+  return whole
+}
+
+main(report: Text) -> Text {
+  run summed_up(report) -> short
+  return short
+}
+
+test "four pieces, then their four notes" {
+  run main(report: "word ".repeat(4000)) as owner
+  task read when text.starts_with("word") returns "A piece."
+  task read when text.starts_with("A piece.") returns "The whole."
+  expect result == "The whole."
+}
+```
+
+- The `if` is where it ends: a text short enough is read by the agent, and nothing is
+  run again.
+- `depth: 6` is the bound, itself counted, from 2 to 32. One more is not played: that `run`
+  fails, and `summed_up` with it, unless it says what then
+  ([`{ on fail { skip } }`](ch10-01-on-fail.md#a-workflow-that-may-fail)).
+- Each time it goes down is a step like any other, with its address (`1.1.2[0].1`), so a run that
+  stops goes on where it was, however deep.
+- Where two workflows run each other, one of them says `depth`: it is that one that is counted.
+
+A workflow that runs itself says the type it gives (`-> Text`).
 
 ## A workflow an agent starts itself
 
@@ -424,8 +479,53 @@ run                  when             workflow                       task       
 `--json yes` gives them to a script; a server answers the same at
 `GET /runs?called=make_banner`.
 
-A workflow cannot be offered to a task it starts itself, directly or through
-what it runs:
+A workflow may be offered to its own agent, which then hands parts of its work to others like
+it, each with a context of its own. It says how deep, as one that runs itself does:
+
+*Listing 4-20b: an agent that hands questions to its like (main.leash)*
+
+```leash
+use roles { owner }
+
+use tools { web_search }
+
+web_search { url: SEARCH_URL  protocol: searxng }
+
+agent researcher { provider: anthropic  model: "claude-haiku-5-5" }
+
+/// Answers one question. Give it a question that can be answered on its own.
+workflow research(question: Text) -> Text {
+  agent: researcher
+  depth: 3
+  task look -> answer: Text {
+    goal: """
+      {question}
+
+      Where it holds several questions, hand each to `research` and put the answers together.
+      """
+    tools: [web_search, research]
+    ensure answer.words <= 300
+  }
+  return answer
+}
+
+main(question: Text) -> Text {
+  run research(question) -> answer
+  return answer
+}
+
+test "two questions, each answered apart" {
+  run main(question: "Compare the rents of Lyon and Nice") as owner
+  task look when question.starts_with("Compare")
+    calls research(question: "What is the rent in Lyon?") calls research(question: "What is the rent in Nice?")
+    returns "Nice is dearer."
+  task look returns "About 15 euros."
+  expect result == "Nice is dearer."
+}
+```
+
+The deepest of them is not offered `research`: it answers itself. A budget, a limit of money
+and a policy hold over them all, however many there are. Without `depth`, the compiler refuses it:
 
 ```leash,fails
 use roles { owner }
@@ -447,7 +547,7 @@ main { run make_banner("autumn") -> b  return b }
 ```
 
 ```text
-main.leash:6:10: workflow `make_banner` is offered as a tool to a task it starts itself (make_banner -> make_banner): it would never end
+main.leash:6:10: workflow `make_banner` runs itself: it would never end (make_banner -> make_banner)
 ```
 
 ## Tasks and workflows an agent makes
@@ -598,7 +698,7 @@ A workflow is the part of a program you decide: typed inputs, a typed result,
 and steps in the order written. The compiler makes it a plan before anything
 runs, and the run writes a journal as it walks that plan, so that a run can
 wait, resume, be audited and finish on its own version. Workflows call each
-other with `run`, nest where a part is used once, go side by side with `start
+other with `run`, or themselves where they say how deep, nest where a part is used once, go side by side with `start
 … await`, begin separate runs with `spawn`, and are offered to agents as
 tools when the agent should choose, or written by an agent and compiled
 first; a task declared at the top of

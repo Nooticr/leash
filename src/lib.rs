@@ -26,6 +26,7 @@ pub mod dap;
 pub mod data_policy;
 pub mod dates;
 pub mod db;
+pub mod deep;
 pub mod deploy;
 pub mod deployment;
 pub mod doc;

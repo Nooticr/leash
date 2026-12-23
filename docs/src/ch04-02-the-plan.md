@@ -354,9 +354,10 @@ by design:
 
 - **A model cannot choose the next step.** A task's result can feed an `if`,
   a `match` or a loop, but only along branches the program wrote.
-- **A workflow cannot start itself**, directly or through another workflow:
-  its plan would never end. The compiler refuses it with ``workflow `again`
-  runs itself, directly or through a spawn or a signal: it would never end``.
+- **A workflow cannot run itself without end.** One that does says how deep it may go,
+  [`depth: 4`](ch04-03-calling.md#a-workflow-that-runs-itself-depth); without it the compiler refuses it
+  with ``workflow `again` runs itself: it would never end``. `leash plan` draws it once,
+  and writes `again` where it goes back to itself.
 - **A loop is a step with items.** Its items are numbered as the run reaches
   them, but what each item does is the same plan.
 
