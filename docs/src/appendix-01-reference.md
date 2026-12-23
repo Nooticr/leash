@@ -4191,8 +4191,8 @@ main(names: List<Text> = ["Ana", "Louis", "Mia"]) {
 ### repeat
 
 ```leash,fragment
-[<name> =] repeat up to <N> until <condition> { <steps>  yield <value> }
-[<name> =] repeat until <condition> { <steps>  yield <value> }
+[<name> =] repeat up to <N> until <condition> [untold] { <steps>  yield <value> }
+[<name> =] repeat until <condition> [untold] { <steps>  yield <value> }
 ```
 
 **Meaning.** A loop that ends on a condition, read at the end of each round.
@@ -4204,6 +4204,7 @@ Its value is what the last round yielded.
 - `repeat until …`: no ceiling of its own. The policy's `limit rounds` holds
   it (1 000 rounds if it calls a model, a tool or a person; 1 000 000 if it
   only computes).
+- `untold`: its tasks are told nothing of the loop.
 
 There is no `while` in Leash: a `repeat until` over a value carried with
 `previous` is the loop that can end, and an `fn` that calls itself is a loop

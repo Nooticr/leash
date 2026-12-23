@@ -2388,6 +2388,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if self.winding {
             return false;
         }
+        // The server it is played by stops: the next one goes on from here.
+        if crate::serve_ops::no_new_step() {
+            return true;
+        }
         let mut met = self.paused.lock().unwrap_or_else(|e| e.into_inner());
         if met.is_none() {
             *met = self.brake.as_ref().and_then(|b| b.on());
@@ -4836,7 +4840,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // Nor is who reads what a person said in the round: the
                     // next round is the next thing they say.
                     let mut untold = measures.clone();
-                    untold.extend(crate::unsaid::heard_afresh(&r.steps));
+                    untold.extend(crate::unsaid::not_told(r));
                     // What the round before left, read with `previous(name)`.
                     let mut left = HashMap::new();
                     // The rounds it may take: what `up to` says, or, for a

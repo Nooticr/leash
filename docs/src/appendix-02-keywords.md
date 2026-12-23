@@ -94,7 +94,7 @@ every word below as taken.
 | `for`, `in` | a loop over a list | [Control flow](ch03-05-control-flow.md) |
 | `parallel` | steps side by side, or branches with `and`; `for … parallel N` | [Side by side](ch11-05-side-by-side.md), [Control flow](ch03-05-control-flow.md) |
 | `race` | ways side by side, joined by `or`: the first to end counts, and the others are stopped | [Side by side](ch11-05-side-by-side.md) |
-| `repeat`, `until` | a loop that ends on a condition | [Control flow](ch03-05-control-flow.md) |
+| `repeat`, `until`, `untold` | a loop that ends on a condition; its tasks are told nothing of it | [Control flow](ch03-05-control-flow.md) |
 
 ### Failures and hooks
 

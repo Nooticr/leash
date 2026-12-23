@@ -567,6 +567,44 @@ fn a_loop_judged_by_a_task_does_not_ask_its_judge_to_say_yes() {
     assert!(again.contains("getMin is missing."), "{again}");
 }
 
+/// `untold`: what the loop goes on until is no business of its tasks, but
+/// for one whose goal asks for it.
+#[test]
+fn a_loop_that_is_untold_says_nothing_to_its_tasks() {
+    let src = |untold: &str, goal: &str| {
+        format!(
+            r#"
+agent small {{ provider: anthropic  model: "claude-haiku-5-5" }}
+workflow w() -> Int {{
+  agent: small
+  done = repeat up to 3 until round == 2 {untold} {{
+    task write -> line: Text {{ goal: "{goal}" ensure line.exists }}
+    yield line.len
+  }}
+  return done
+}}
+test "t" {{
+  run w()
+  task write returns "a" then returns "b"
+  expect result == 1
+}}"#
+        )
+    };
+    let told = |untold: &str, goal: &str| -> String {
+        let p = Program::parse(&src(untold, goal)).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+        let r = p.test().remove(0);
+        assert!(r.failures.is_empty(), "{:?}", r.failures);
+        let all = r.said.iter().flat_map(|x| x.messages.iter());
+        all.map(|m| m.1.clone()).collect::<Vec<_>>().join("\n")
+    };
+    assert!(told("", "Write a line.").contains("This is round 2 of 3"));
+    let said = told("untold", "Write a line.");
+    for part in ["round", "repeated until", "produced"] {
+        assert!(!said.contains(part), "{said}");
+    }
+    assert!(told("untold", "Write a line. {rounds}").contains("This is round 2 of 3"));
+}
+
 #[test]
 fn the_two_examples_pass_and_say_what_they_leave_open() {
     let holes = |name: &str| -> Vec<String> {

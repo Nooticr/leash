@@ -238,6 +238,15 @@ pub fn draining() -> bool {
     DRAINING.load(Ordering::SeqCst)
 }
 
+/// When a server that stops begins no new step: the last third of the time
+/// it was given is for what is under way, so that a call is not sent only to
+/// be cut.
+static NO_NEW_STEP: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+
+pub(crate) fn no_new_step() -> bool {
+    NO_NEW_STEP.get().is_some_and(|at| Instant::now() >= *at)
+}
+
 /// A walk of a run, counted from the moment it has a place until it ends.
 pub(crate) struct Walk;
 
@@ -307,6 +316,7 @@ pub(crate) fn accept(listener: TcpListener, serve: Arc<dyn Fn(Conn) + Send + Syn
             DRAINING.store(true, Ordering::SeqCst);
             let drain = settings().drain;
             until = Some(Instant::now() + drain);
+            let _ = NO_NEW_STEP.set(Instant::now() + drain * 2 / 3);
             eprintln!(
                 "leash: stopping: no new work is taken; {} request(s) and {} run(s) under way have {}s to end",
                 IN_FLIGHT.load(Ordering::SeqCst).max(0),

@@ -10617,6 +10617,7 @@ impl<'s> Parser<'s> {
             return self.no_end();
         }
         let (until, src) = self.expr_src()?;
+        let untold = self.eat_kw("untold");
         let steps = self.block(n)?;
         // The whole of it: once a round has been played, its body is history.
         let def = self.fingerprint(start);
@@ -10626,6 +10627,7 @@ impl<'s> Parser<'s> {
             unbounded,
             until,
             src,
+            untold,
             steps,
             line,
             seq,

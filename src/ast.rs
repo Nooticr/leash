@@ -3014,6 +3014,9 @@ pub struct Repeat {
     pub unbounded: bool,
     pub until: Expr,
     pub src: String,
+    /// `repeat until done untold { ... }`: its tasks are told nothing of the
+    /// loop, neither what it goes on until nor what its rounds gave.
+    pub untold: bool,
     pub steps: Vec<Step>,
     pub line: usize,
     pub seq: usize,

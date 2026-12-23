@@ -624,8 +624,10 @@ that did not hold. Each round is an event of the journal.
 This is the loop to use around work done by a model: "shorten this draft,
 up to three times, until it is under a hundred words". When the body holds a
 task, the engine tells the model the condition, the round it is in, and what
-the earlier rounds handed in, so each attempt can do better than the last.
-Those loops are shown with tasks in
+the earlier rounds handed in, so each attempt can do better than the last. Where the
+condition is no business of the model, an hour, a count, an empty queue, write `untold`
+before the brace: `repeat until left == 0 untold { … }`, and its tasks are told nothing of
+the loop. Those loops are shown with tasks in
 [Best of N, lessons and learning](ch06-04-learning.md) and in the
 [Reference](appendix-01-reference.md#repeat).
 

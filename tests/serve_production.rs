@@ -29,6 +29,15 @@ workflow slow(secs: Text = "3") -> Text {
   return out
 }
 
+workflow long() -> Int {
+  access { run: [owner]  decide: [owner] }
+  all = for i in range(1, 12) {
+    call run_shell(script: "sleep 0.5; echo {i}") -> out: Text
+    yield out
+  }
+  return all.len
+}
+
 workflow twice() -> Text {
   access { run: [owner]  decide: [owner] }
   xs = for i in ["a", "b"] {
@@ -945,6 +954,33 @@ fn a_second_signal_stops_at_once() {
     s.signal(libc::SIGINT);
     let st = s.ended_within(5).expect("a second signal stops it");
     assert_eq!(st.code(), Some(130));
+}
+
+/// In the last third of the time it is given, a server that stops begins no
+/// new step: what is under way ends, and nothing is cut.
+#[test]
+fn no_step_is_begun_that_the_drain_would_cut() {
+    let dir = project("last-step");
+    let runs = dir.join("runs");
+    let mut s = serve(&dir, &runs, &["--drain-timeout", "3"], &[]);
+    let id = start(&s, "long", json!({}));
+    let journal = runs.join(format!("{id}.jsonl"));
+    std::thread::sleep(Duration::from_millis(400));
+    s.signal(libc::SIGTERM);
+    assert!(s.ended_within(10).expect("stopped").success());
+    assert!(!s.log().contains("left in their journals"), "{}", s.log());
+    let of = |kind: &str| kinds(&journal).iter().filter(|k| *k == kind).count();
+    let (sent, back) = (of("tool.called"), of("tool.returned"));
+    assert_eq!(sent, back);
+    assert!((2..12).contains(&sent), "{sent}");
+    // The next one goes on from there, and sends nothing again.
+    let _next = serve(&dir, &runs, &[], &[]);
+    let until = Instant::now() + Duration::from_secs(20);
+    while of("run.done") == 0 {
+        assert!(Instant::now() < until, "{:?}", kinds(&journal));
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(of("tool.called"), 12);
 }
 
 #[test]

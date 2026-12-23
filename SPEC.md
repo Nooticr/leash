@@ -5507,7 +5507,10 @@ parallel {
   is then measured, and on the next round they are given the measure whole
   (the verdict with its reasons, not only the word the condition read). A task
   that reads what a person said in the round, or what a signal brought, is told
-  nothing of the loop either: it is not for it to make the person say yes.
+  nothing of the loop either: it is not for it to make the person say yes. Nor is one
+  that is given a `history`. **`repeat until done untold { … }`** (or `repeat up to 5 until done
+  untold`) says it for every task of the loop: one that goes on until an hour, a count or
+  an empty queue, which is no business of its agents. A goal that names `{rounds}` is told all the same.
 
   ```
   code = repeat up to 4 until verdict.evaluation == "PASS" {
@@ -11646,7 +11649,9 @@ leash serve app/ --host 0.0.0.0 --runs /runs \
   more. The requests and the walks of runs under way are given
   `--drain-timeout` seconds (25 by default, below Kubernetes' 30) to end;
   the process then exits 0. A run that reaches a question or a `wait` is
-  parked in its journal, as always. One still walking when the time is up
+  parked in its journal, as always. In the last third of that time no run begins
+  another step, model turn or call: what is under way ends, and the next start goes on
+  from there. One still walking when the time is up
   (a model or a tool that takes longer) is left as a crash would leave it,
   and the next start resumes it where its journal ends: a call that was sent
   and not answered is in doubt, and is sent again under the same

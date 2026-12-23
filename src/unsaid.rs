@@ -187,7 +187,7 @@ fn steps<'a>(
                 let mut made = vec![];
                 tasks_of(&r.steps, &mut made);
                 // A task whose goal names `{rounds}` says it itself.
-                let afresh = heard_afresh(&r.steps);
+                let afresh = not_told(r);
                 let told: Vec<String> = made
                     .iter()
                     .filter(|t| !measures.contains(&&t.out_name) && !names(t, "rounds"))
@@ -199,7 +199,7 @@ fn steps<'a>(
                     .filter(|t| !measures.contains(&&t.out_name) && afresh.contains(&t.out_name))
                     .map(|t| format!("`{}`", t.name))
                     .collect();
-                if !turns.is_empty() {
+                if !turns.is_empty() && !r.untold {
                     out.push(format!(
                         "{pad}    {} {} what somebody said in the same round: told nothing of the loop",
                         turns.join(", "),
@@ -295,12 +295,25 @@ pub fn names(t: &Task, name: &str) -> bool {
     read.iter().any(|n| n == name)
 }
 
+/// The tasks of a round that are told nothing of the loop: all of them, where
+/// it says `untold`, or those that read what somebody just said. One whose
+/// goal names `{rounds}` is always told.
+pub fn not_told(r: &crate::ast::Repeat) -> Vec<String> {
+    if !r.untold {
+        return heard_afresh(&r.steps);
+    }
+    let mut all = vec![];
+    tasks_of(&r.steps, &mut all);
+    let quiet = all.into_iter().filter(|t| !names(t, "rounds"));
+    quiet.map(|t| t.out_name.clone()).collect()
+}
+
 /// The tasks of a round that read what somebody said in that very round: an
 /// answer to an `ask`, a signal, or what was made of one. A round like that is
 /// a turn of a conversation, and not another try at the last one. Told to hand
 /// in what makes the condition hold, the task that reads a person's words
 /// would make some up. A task whose goal names `{rounds}` wants to be told.
-pub fn heard_afresh(steps: &[Step]) -> Vec<String> {
+fn heard_afresh(steps: &[Step]) -> Vec<String> {
     fn reads_any(e: &crate::ast::Expr, given: &[String]) -> bool {
         let mut read = vec![];
         expr::reads(e, &mut vec![], &mut read);
@@ -370,7 +383,7 @@ pub fn told_unsaid(r: &crate::ast::Repeat) -> Vec<&Task> {
     yields_read(&r.steps, &mut yielded);
     let mut made = vec![];
     tasks_of(&r.steps, &mut made);
-    let afresh = heard_afresh(&r.steps);
+    let afresh = not_told(r);
     made.into_iter()
         .filter(|t| !afresh.contains(&t.out_name))
         .filter(|t| {

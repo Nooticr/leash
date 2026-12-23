@@ -689,7 +689,8 @@ LEASH_TOKEN=s3cret leash serve . --host 0.0.0.0 --runs /runs \
   begin or change something is answered 503 with `Retry-After: 5`, reads
   are still answered, and the runs being walked are given
   `--drain-timeout` seconds (25 by default) to reach a question, a `wait` or
-  their end. Then the process exits 0. A run still walking then, or one
+  their end. In the last third of it none begins another step, so that a call is not
+  sent only to be cut. Then the process exits 0. A run that has more to do, or one
   accepted and still waiting for a place, is picked up from its journal at
   the next start. A second signal stops it at once.
 - **Crashes.** After a `kill -9` the next start resumes every run that was

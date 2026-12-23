@@ -82,7 +82,7 @@
   (#any-of? @keyword.conditional "else" "when" "otherwise" "unless"))
 (clause
   (identifier) @keyword.repeat
-  (#any-of? @keyword.repeat "for" "in" "repeat" "until" "parallel" "race" "or" "times" "every" "break" "continue"))
+  (#any-of? @keyword.repeat "for" "in" "repeat" "until" "untold" "parallel" "race" "or" "times" "every" "break" "continue"))
 ; `x = race { ... } or { ... }`, `x = repeat up to 3 until ... { ... }`: the
 ; word that begins the block stands alone after the `=`.
 (assignment

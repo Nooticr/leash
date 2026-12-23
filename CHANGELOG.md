@@ -35,6 +35,12 @@ with it, and none is taken twice. It is the way to write an account, a subscript
 reminder at an hour each customer chose. `let read = events()` says how much there is on the run's
 record, for a run that begins again when that is much.
 
+**A loop that keeps its condition to itself.** `repeat until left == 0 untold { … }`: its tasks are told
+neither what the loop goes on until nor what its rounds gave.
+
+**A server that stops cuts less.** In the last third of `--drain-timeout`, `leash serve` begins no
+new step, model turn or call: what is under way ends, and the next start goes on from there.
+
 **One run for each, and what others ask of it.** `one per user` keeps one run at a time for each
 account, with notes of its own: a signal that comes meanwhile is heard by it, or played after it, in
 order. `show State { ... }` is what others see of a run, and `let a = account.status(user)` reads it at
