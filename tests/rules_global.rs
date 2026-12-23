@@ -755,3 +755,64 @@ workflow main(cents: Int) -> Text {
         .iter()
         .all(|s| s["kind"] != "tool" && s["kind"] != "set"));
 }
+
+/// What the engine works out of the program (where text from outside may
+/// reach a tool that acts) is worked out once and shared by every run. What
+/// a client chose is not of the program: it stays the client's.
+#[test]
+fn what_is_shared_between_clients_says_nothing_of_a_clients_settings() {
+    for loose_first in [true, false] {
+        let p = accepted(&program(POLICY, ""));
+        let (loose, strict) = (place("client-loose"), place("client-strict"));
+        set(&p, &loose.board(), "auto", "").unwrap();
+        let (d_loose, d_strict) = (Desk::default(), Desk::default());
+        let mut turns = [(&loose, &d_loose, true), (&strict, &d_strict, false)];
+        if !loose_first {
+            turns.reverse();
+        }
+        for _ in 0..2 {
+            for (at, desk, goes) in turns {
+                let j = at.journal();
+                let before = desk.sent.lock().unwrap().len();
+                let out = at.play(&p, desk, &j, "reply", json!({}));
+                let a = &applied(&j)[0];
+                // Marked for both: it is the program that says where the text goes.
+                assert_eq!(a["untrusted"], true, "{a}");
+                let sent = desk.sent.lock().unwrap().len() - before;
+                if goes {
+                    assert!(matches!(out, Outcome::Done(_)));
+                    assert_eq!((a["level"].as_str(), sent), (Some("auto"), 1));
+                } else {
+                    // The mail does not leave on another client's word.
+                    assert!(matches!(out, Outcome::Waiting));
+                    assert_eq!((a["level"].as_str(), sent), (Some("ask owner"), 0));
+                }
+                // And a call that carries none is marked for neither.
+                let j = at.journal();
+                at.play(&p, desk, &j, "refund", json!({"cents": 100}));
+                assert!(applied(&j)[0]["untrusted"].is_null());
+            }
+        }
+    }
+}
+
+/// Two versions of a program played side by side in one process, as a server
+/// does after an update: each is judged by its own text. A copy of a program
+/// that is then changed starts with nothing worked out.
+#[test]
+fn what_is_worked_out_of_a_version_is_that_versions() {
+    let marked = accepted(&program(POLICY, ""));
+    let trusted = accepted(&program(POLICY, "").replace("body: Text untrusted", "body: Text"));
+    let at = place("versions");
+    set(&marked, &at.board(), "auto", "").unwrap();
+    let desk = Desk::default();
+    for _ in 0..2 {
+        for (p, untrusted) in [(&marked, true), (&trusted, false)] {
+            let j = at.journal();
+            at.play(p, &desk, &j, "reply", json!({}));
+            assert_eq!(applied(&j)[0]["untrusted"] == true, untrusted);
+        }
+    }
+    assert!(marked.file.worked.relied.get().is_some());
+    assert!((*marked.file).clone().worked.relied.get().is_none());
+}
