@@ -1167,14 +1167,6 @@ pub struct Runtime<'a, 'h> {
     /// This step is one of several played side by side: another may be at
     /// work for long after this one waits.
     beside: bool,
-    /// What each task of the program reads that came in from outside, for
-    /// the engine to spotlight: worked out once, when a program asks.
-    spots: Arc<std::sync::OnceLock<crate::hardening::Sources>>,
-    /// The lines of the `isolated` loops whose losses nothing reads.
-    unread: Arc<std::sync::OnceLock<std::collections::HashSet<usize>>>,
-    /// Where the compiler let untrusted text reach a tool that acts on the
-    /// word of a rule: the task or step, and the tool.
-    relied: Arc<std::sync::OnceLock<std::collections::HashSet<(usize, String)>>>,
     /// The debugger told of each step, if one is attached, and the levels
     /// the run is inside, as it shows them (kept only for it).
     debug: Option<Arc<dyn Debugger + 'a>>,
@@ -1292,9 +1284,6 @@ impl<'a, 'h> Runtime<'a, 'h> {
             winding: false,
             racing: false,
             beside: false,
-            spots: Default::default(),
-            unread: Default::default(),
-            relied: Default::default(),
             debug: None,
             frames: vec![],
         }
@@ -1585,9 +1574,6 @@ impl<'a, 'h> Runtime<'a, 'h> {
             winding: self.winding,
             racing: self.racing,
             beside: self.beside,
-            spots: self.spots.clone(),
-            unread: self.unread.clone(),
-            relied: self.relied.clone(),
             debug: self.debug.clone(),
             frames: self.frames.clone(),
         }
@@ -1798,7 +1784,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             })
             .unwrap_or_else(|| self.origin["queued"].clone());
         let queued = Some(queued).filter(|q| q.is_object());
-        if queued.is_none() {
+        // One that is only written down as failed (`refused`) is held to
+        // nothing more: its reason is the one it is given.
+        let queued_or_refused = queued.is_some() || self.refused.is_some();
+        if !queued_or_refused {
             if let Err(m) = preflight(self.file, wf, inputs, context, role) {
                 return Outcome::Failed(m);
             }
@@ -1808,7 +1797,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         let mut scope = HashMap::new();
         for p in &wf.params {
-            if queued.is_some() {
+            if queued_or_refused {
                 break;
             }
             let v = match (inputs.get(&p.name), &p.default) {
@@ -3478,7 +3467,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// What a task reads that came in from outside, where it is in what the
     /// agent is handed, and how it is to be marked.
     fn spot_sources(&self, t: &Task) -> Vec<crate::hardening::Source> {
-        self.spots
+        self.file
+            .worked
+            .spots
             .get_or_init(|| crate::taint::sources(self.file))
             .get(&t.line)
             .cloned()
@@ -5387,7 +5378,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             );
         }
         let silent = || {
-            let unread = self.unread.get_or_init(|| {
+            let unread = self.file.worked.unread.get_or_init(|| {
                 let all = crate::losses::unread(self.file);
                 all.into_iter().map(|(line, _)| line).collect()
             });
@@ -10305,6 +10296,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let mut agents = vec![agent.to_string()];
         agents.extend(t.delegates.iter().filter(|d| d.as_str() != agent).cloned());
         let untrusted = self
+            .file
+            .worked
             .spots
             .get_or_init(|| crate::taint::sources(self.file))
             .get(&t.line)
@@ -10418,11 +10411,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             self.emit(a, p, &format!("{what}.made"), attempt, said.clone());
         }
         // Played with the program it was compiled into: the program and
-        // one more workflow. What the engine worked out of the program for
-        // its tasks is worked out of that one while it plays.
+        // one more workflow. What the engine works out of a program for its
+        // tasks goes with the program (`File::worked`).
         let saved = std::mem::replace(&mut self.file, made_file);
-        let spots = std::mem::take(&mut self.spots);
-        let relied = std::mem::take(&mut self.relied);
         let res = self.workflow_at(
             wf,
             full,
@@ -10433,8 +10424,6 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Some(&json!({"made": what, "source": source, "untrusted": untrusted})),
         );
         self.file = saved;
-        self.spots = spots;
-        self.relied = relied;
         res
     }
 
@@ -10896,6 +10885,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             data["workflow"] = json!(w);
         }
         let untrusted = self
+            .file
+            .worked
             .relied
             .get_or_init(|| crate::taint::relied(self.file))
             .contains(&(line, full.to_string()));

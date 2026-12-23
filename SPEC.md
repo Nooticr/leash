@@ -8295,7 +8295,11 @@ have taken three times without closing it or putting it back no longer begins
 runs, and waits for the next scheduled or hand-made run. An item waiting on a rule does not begin one by itself, since a rule is
 asked by a run; the application, which knows when a store is connected, says
 so with `POST /carried/fixes/ID/ready`. The run's first line says what began
-it (`work ready in fixes`, in `leash team`).
+it (`work ready in fixes`, in `leash team`). With `ahead` after the role
+(`on ready questions as owner ahead`), somebody waits for what is in the
+queue: its runs are not refused by a window of the tenant's quota shorter than
+a day, and go before the tenant's other runs that wait for a place (*Quotas
+and fairness*, below).
 
 A run begun that way that fails before it takes the item (a tool refused, the
 role paused by its application) leaves the item ready, and nothing counts it
@@ -8945,7 +8949,36 @@ workflow main(order: Text, cents: Int) -> Text {
   `concurrent` is accepted by the server and waits its turn: it is played once
   one of the tenant's own runs ends, the other tenants' runs going by it
   meanwhile. The starts are counted in the
-  tenant's own `quota.starts`. `leash serve --max-runs N` plays at most N runs at
+  tenant's own `quota.starts`, each once, however long the run waits for its
+  place.
+- *What somebody waits for.* A run is *asked for* when it is begun by
+  `POST /runs` (for a tenant, `POST /tenants/{id}/runs`): whoever holds a token
+  that may begin the tenant's runs is taken at their word, and an application
+  that begins background work this way asks for it too. So is a run of a
+  workflow with `on ready q as role ahead`, and a run begun by a `spawn` step
+  of a run somebody waits for. A window of the quota shorter than a day
+  counts such a start and does not refuse it: the runs that events and
+  schedules begin cannot use up the hour of a person who asks. A window of a
+  day or longer holds for it as for any other. In line for a place, it goes
+  before the tenant's own other runs, first come first served among
+  themselves, and so does a run that was just answered, until it ends or
+  waits again; which tenant's turn it is does not change, so nobody asks their
+  way past another tenant. A run begun by a signal, a schedule, an endpoint
+  (`expose`), a listener without `ahead`, or `leash run` is not asked for in
+  this sense.
+- *A schedule and a full quota.* A scheduled moment the quota refuses stays due
+  until the full window turns, if that is at most an hour past the grace a
+  late moment has (`LEASH_SCHEDULE_GRACE_SECS`): an hourly window loses no
+  scheduled run. One that would wait longer (the day is full), or that a later
+  moment of the same schedule overtakes, is missed, and the server says so.
+- *A run accepted before it can begin.* A tenant's key may come after its first
+  run was asked for. The run is accepted, its state is `starting`, and it is
+  tried again when a key is given (`PUT /tenants/{id}`), at every sweep
+  (`LEASH_SWEEP_SECS`, 30) and when the server starts, with what it was begun
+  with and without being counted again. After a quarter of an hour
+  (`LEASH_BEGIN_WITHIN_SECS`) it is given up: it ends as failed, with why on its
+  record.
+- *Places.* `leash serve --max-runs N` plays at most N runs at
   once, over all tenants, in a fair queue: when places are fewer than runs that
   are ready, the next place goes to the tenant that has had the fewest for its
   weight, the oldest run first within it, so a tenant with a hundred runs
@@ -11276,6 +11309,14 @@ leash serve app/ --host 0.0.0.0 --runs /runs \
   their turn. A stream (`/events`, a socket) holds its connection and its
   thread until the run ends or the reader leaves: count them in
   `--max-connections`.
+- **Memory.** The program is held once, and shared by every run, branch and
+  tenant; an earlier version some run is still on is held once for every
+  tenant whose copy of it is the same. A run that waits or has ended holds
+  nothing: its journal is on disk. A run being walked holds its journal and
+  its conversation, so `--max-runs` bounds the memory too; without it every
+  run is walked at once. What ended runs freed goes back to the machine at
+  the sweeper's next look (30 seconds). With glibc the server keeps two
+  allocator arenas; `MALLOC_ARENA_MAX`, when set, decides instead.
 - **Connections kept open.** An HTTP/1.1 connection answers request after
   request: each answer says `connection: keep-alive` and `keep-alive:
   timeout=N`, and the connection waits at most `--keep-alive` seconds (5)

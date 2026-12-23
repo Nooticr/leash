@@ -276,6 +276,20 @@ impl Window {
         })
     }
 
+    /// How long the window is, in milliseconds (a month: 28 days at least).
+    pub fn length(&self) -> u64 {
+        match self {
+            Window::Month => 28 * 86_400_000,
+            _ => {
+                let (from, to) = self.bounds(0);
+                match self.sliding() {
+                    Some(len) => len,
+                    None => to.saturating_sub(from),
+                }
+            }
+        }
+    }
+
     /// The window `now` (milliseconds since 1970, UTC) falls in: where it
     /// begins and where it ends. An hour begins on the hour, a day at 00:00
     /// UTC (as `limit money ... per day` always did), a week on Monday, a

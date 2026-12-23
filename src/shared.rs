@@ -918,6 +918,8 @@ mod tests {
         crate::Program::parse(src)
             .unwrap_or_else(|e| panic!("{}", e.join("\n")))
             .file
+            .as_ref()
+            .clone()
     }
 
     fn ints(l: &List) -> Vec<i64> {

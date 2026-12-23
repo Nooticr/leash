@@ -292,8 +292,9 @@ fn a_run_played_again_does_not_search_again() {
         text.lines().take(cut + 1).collect::<Vec<_>>().join("\n") + "\n",
     )
     .unwrap();
-    p.file.knowledge[0].files[0].text = "# Returns\n\nNothing at all about money.\n".into();
-    p.file.knowledge[0].files[1].text =
+    std::sync::Arc::make_mut(&mut p.file).knowledge[0].files[0].text =
+        "# Returns\n\nNothing at all about money.\n".into();
+    std::sync::Arc::make_mut(&mut p.file).knowledge[0].files[1].text =
         "# Shipping\n\nrefund refund refund refund card days.\n".into();
     let care2 = Care::says(vec![reply(
         "Within five business days.",

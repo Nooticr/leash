@@ -270,7 +270,7 @@ pub fn listing(dir: &Path, set: &str, command: &str, args: &[String]) -> Result<
         }],
         ..Default::default()
     };
-    let mut host = crate::live::LiveHost::new(&file);
+    let mut host = crate::live::LiveHost::new(&std::sync::Arc::new(file));
     let given = host.given(set);
     // One that only gives what it holds may not know what a tool is.
     let listed = match host.listed(set) {

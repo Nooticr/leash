@@ -7682,6 +7682,7 @@ impl<'s> Parser<'s> {
                     b.ready_listens.push(ReadyListen {
                         queue,
                         role: self.ident()?,
+                        ahead: self.eat_kw("ahead"),
                         line,
                     });
                 } else if self.eat_kw("signal") {

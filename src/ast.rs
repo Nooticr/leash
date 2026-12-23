@@ -1476,6 +1476,10 @@ pub const RECEIVED: &str = "Received";
 pub struct ReadyListen {
     pub queue: String,
     pub role: String,
+    /// `ahead`: somebody waits for what is in the queue. Its runs are not
+    /// refused by a window of the quota shorter than a day, and go before
+    /// the tenant's others.
+    pub ahead: bool,
     pub line: usize,
 }
 
@@ -4531,6 +4535,30 @@ pub struct File {
     /// a task may make workflows (`new_task`, `new_workflow`): what an
     /// agent writes is compiled with it, as one more workflow of it.
     pub made_base: Option<std::sync::Arc<File>>,
+    /// What the engine works out of the whole program to play it.
+    pub worked: Worked,
+}
+
+/// What the engine works out of the whole program, the first time a run asks,
+/// for every run of it: following text through a large program takes seconds
+/// and tens of megabytes, too much for each run to do again. A copy of a
+/// program starts with none of it: it may be about to be changed.
+#[derive(Debug, Default)]
+pub struct Worked {
+    /// What each task of the program reads that came in from outside, for
+    /// the engine to spotlight.
+    pub spots: std::sync::OnceLock<crate::hardening::Sources>,
+    /// The lines of the `isolated` loops whose losses nothing reads.
+    pub unread: std::sync::OnceLock<std::collections::HashSet<usize>>,
+    /// Where the compiler let untrusted text reach a tool that acts on the
+    /// word of a rule: the task or step, and the tool.
+    pub relied: std::sync::OnceLock<std::collections::HashSet<(usize, String)>>,
+}
+
+impl Clone for Worked {
+    fn clone(&self) -> Worked {
+        Worked::default()
+    }
 }
 
 impl File {

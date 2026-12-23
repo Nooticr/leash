@@ -352,6 +352,21 @@ being played, and does not count. With `runs 2 per hour`, the third run of the h
 tenant `acme`: 2 run(s) begun this hour, and the quota is 2 (the window ends 2026-12-14 20:00 UTC)
 ```
 
+A run somebody asked for is not made to wait behind the ones that began by
+themselves. A run begun with `POST /runs`, a run just answered, and one begun by
+a queue marked `ahead` (`on ready questions as owner ahead`) go before the
+tenant's other waiting runs, and a full hour does not refuse them: they are
+counted, and only a window of a day or longer refuses them. They never go before
+another tenant's turn.
+
+A scheduled run refused by a full hour is not lost: its moment stays due and
+begins once the hour turns. When the day is full it is missed, and the server's
+log says so.
+
+A run accepted before the tenant has its key is `starting` until the key comes
+(`PUT /tenants/{id}`), then it begins. If it still cannot after a quarter of an
+hour (`LEASH_BEGIN_WITHIN_SECS`), it ends as failed and says why.
+
 `leash serve --max-runs N` plays at most N runs at once, over all tenants.
 When there are fewer places than runs ready to play, the next place goes to
 the tenant that has had the fewest for its weight, and within a tenant to

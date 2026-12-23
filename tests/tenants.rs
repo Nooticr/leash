@@ -954,6 +954,67 @@ workflow on_nudge(n: Text) -> Text {
 }
 
 #[test]
+fn a_run_that_waits_for_its_place_is_counted_against_the_quota_once() {
+    // The clock begins a batch of gathered signals at every tick until the
+    // run has written its first line. While the run waited for a place, each
+    // tick counted another start: live, 62 runs used up a quota of 150 an
+    // hour, and everything else of that tenant was refused until the next.
+    let p = Program::parse(
+        r#"
+use roles { owner }
+quota { runs 50 per hour  concurrent 1 }
+signal hold: Text
+signal nudge: Text
+workflow on_hold(n: Text) -> Text {
+  on signal hold as owner
+  wait 18s
+  return n
+}
+workflow on_nudges(batch: List<Text>) -> Int {
+  on signal nudge as owner gather 1s
+  return batch.len
+}
+"#,
+    )
+    .unwrap();
+    let runs = dir("counted-once-runs");
+    let base = serve(p, &runs);
+    for (signal, value) in [("hold", "h"), ("nudge", "n")] {
+        let (code, v) = post(
+            &format!("{base}/signals"),
+            json!({"signal": signal, "value": value, "as": "owner"}),
+        );
+        assert!((200..300).contains(&code), "{v}");
+    }
+    let gathered = || {
+        std::fs::read_dir(&runs)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| {
+                let n = p.file_name().unwrap().to_string_lossy();
+                n.starts_with("gather-") && n.ends_with(".jsonl")
+            })
+    };
+    let end = std::time::Instant::now() + Duration::from_secs(60);
+    let mut waited = false;
+    loop {
+        if let Some(j) = gathered() {
+            if std::fs::metadata(&j).is_ok_and(|m| m.len() == 0) {
+                waited = true;
+            } else if state_of(&s(&j)) == "done" {
+                break;
+            }
+        }
+        assert!(std::time::Instant::now() < end, "the batch never ran");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(waited, "the batch's run waited for its place");
+    let starts = std::fs::read_to_string(runs.join("quota.starts")).unwrap();
+    assert_eq!(starts.lines().count(), 2, "two runs, two starts: {starts}");
+}
+
+#[test]
 fn a_going_run_is_read_by_the_id_it_names_itself_by_in_its_calls() {
     // A run a signal begins is listed by its journal (`sig-…`) and names
     // itself by the id on its first line in the calls it makes

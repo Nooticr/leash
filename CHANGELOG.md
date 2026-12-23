@@ -468,6 +468,37 @@ before: no check, value or instruction is left out.
 - `compare/fair` plays the third and fourth races again with the same
   settings for every side, and says what each run cost.
 
+- **What somebody waits for goes first.** The runs that events and schedules began could use up a
+  tenant's hour, and "Run now" was then refused until the next one; and a run asked for stood behind
+  every background run that waited for a place. A run begun with `POST /runs`, a run just answered,
+  and one begun by a queue marked `ahead` (new: `on ready questions as owner ahead`) now go before the
+  tenant's other waiting runs, and a quota window shorter than a day counts them without refusing
+  them. A window of a day or longer holds for them too, and the fair share between tenants is
+  unchanged. A program with `on ready … ahead` needs this version.
+- **A scheduled run the quota refused is not lost.** Its moment was gone, with a line in the log: a
+  daily run refused at nine was not made that day. It now stays due until the full window turns, when
+  that is at most an hour past the schedule's grace, and a moment that is missed after all is said.
+- **A run accepted before its tenant's key came begins when it comes.** A client's first run, asked for
+  seconds before `PUT /tenants/{id}` gave the key, was accepted and dropped: only its `.launch` file
+  stayed, which a restart did not pick up either. Such a run (asked for, or begun by a signal or a
+  schedule) is now kept as `starting`, and tried again when a key comes, at every sweep and at a
+  restart, without being counted again. After a quarter of an hour (`LEASH_BEGIN_WITHIN_SECS`) it ends
+  as failed, with why.
+- **A run that waits for its place is counted against the tenant's quota once.** The clock begins
+  a batch of gathered signals at every tick until its run has written its first line, and each of
+  these counted another start (`quota { runs … per hour }`) while the run waited for a place
+  (`concurrent`, `--max-runs`). Live, 62 runs used up a quota of 150 an hour in seven minutes, and
+  everything else of that tenant was refused with 429 until the hour ended. A start is now counted
+  when its journal is made, and never again.
+- **`leash serve` holds one program in memory, whatever the runs and the tenants.** Every run, and
+  every branch of a `parallel`, copied the whole program; the first run of each tenant on a version
+  read it again; an earlier version was held once per tenant; what the engine works out of the whole
+  program was worked out by each run; and the allocator kept what ended runs had freed. With a
+  program of 980 workflows, 20 tenants at work took 7.6 GB; they now take under 300 MB, and the
+  same runs end sooner. A server that starts on a new version no longer reads the earlier one again
+  for each run that waits on it, minutes for twenty tenants: it reads it once. A server on glibc uses two allocator arenas unless `MALLOC_ARENA_MAX` says
+  otherwise. In the Rust API `Program::file` is an `Arc<File>`: reading it is unchanged, and a caller
+  that changes it goes through `Arc::make_mut`.
 - **A length passed by little is not asked for again.** `should report.words <= 2000` met with 2,025
   words had the whole report written a second time to lose 25. An upper bound on the words or the
   characters of a text, in a `should`, passed by a tenth or less, is now kept at once and journaled

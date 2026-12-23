@@ -32,6 +32,8 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// The folder, beside the journals, where versions are kept.
 pub const DIR: &str = ".versions";
@@ -207,7 +209,14 @@ pub fn keep(program: &Program, journal: &str) -> Result<Kept, String> {
     result
 }
 
+/// The files of the versions this process has read back, by plan: see `build`.
+static READ_BACK: Mutex<BTreeMap<String, BTreeMap<String, String>>> = Mutex::new(BTreeMap::new());
+
 fn build(program: &Program, root: &Path, tmp: &Path) -> Result<(), String> {
+    // One at a time in a process: reading a large program takes hundreds of
+    // megabytes, and after a new version the runs of many tenants begin at
+    // once, each keeping it.
+    let mut read_back = READ_BACK.lock().unwrap_or_else(|e| e.into_inner());
     let tree = tmp.join(TREE);
     crate::private::create_dir_all(&tree).map_err(|e| format!("{}: {e}", tree.display()))?;
     let mut sums: BTreeMap<String, String> = BTreeMap::new();
@@ -260,18 +269,25 @@ fn build(program: &Program, root: &Path, tmp: &Path) -> Result<(), String> {
         )?;
     }
     // The program changed under the copy: what was read is not what was
-    // kept. Read back, the copy must be the plan it is kept under.
-    let back = Program::load(&tree.join(&first).to_string_lossy()).map_err(|e| {
-        format!(
-            "the copy of the program does not read as it did: {}",
-            e.join("; ")
-        )
-    })?;
-    if back.plan != program.plan {
-        return Err(
-            "the program changed while its version was being kept: begin the run again".into(),
-        );
+    // kept. Read back, the copy must be the plan it is kept under. Once in a
+    // process for the same files: a copy that holds, byte for byte, what one
+    // already read back held reads the same, and a server keeps the version
+    // beside the runs of each of its tenants.
+    if read_back.get(&program.plan) != Some(&sums) {
+        let back = Program::load(&tree.join(&first).to_string_lossy()).map_err(|e| {
+            format!(
+                "the copy of the program does not read as it did: {}",
+                e.join("; ")
+            )
+        })?;
+        if back.plan != program.plan {
+            return Err(
+                "the program changed while its version was being kept: begin the run again".into(),
+            );
+        }
+        read_back.insert(program.plan.clone(), sums.clone());
     }
+    drop(read_back);
     let kept_at = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
@@ -324,10 +340,8 @@ pub fn is_kept(journal: &str, plan: &str) -> bool {
     store_of(journal).join(plan).join(MANIFEST).is_file()
 }
 
-/// A kept version, read back as a program. `now` is the program as it stands:
-/// the old one works in the same folder (its files, its data), and keeps its
-/// own locks.
-pub fn load(store: &Path, plan: &str, now: &Program) -> Result<Program, String> {
+/// The manifest of a kept version whose every file is as it was kept.
+fn unchanged(store: &Path, plan: &str) -> Result<Value, String> {
     if !plan.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(format!("`{plan}` is not a plan"));
     }
@@ -347,6 +361,32 @@ pub fn load(store: &Path, plan: &str, now: &Program) -> Result<Program, String> 
             ));
         }
     }
+    Ok(manifest)
+}
+
+/// What a kept version holds, in one word: two copies that say the same
+/// (its locks included) read as the same program.
+fn holds(manifest: &Value) -> String {
+    sha(format!("{} {}", manifest["entry"], {
+        let mut files: Vec<(String, String)> = manifest["files"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(f, s)| (f.clone(), s.to_string()))
+            .collect();
+        files.sort();
+        json!(files)
+    })
+    .as_bytes())
+}
+
+/// A kept version, read back as a program. `now` is the program as it stands:
+/// the old one works in the same folder (its files, its data), and keeps its
+/// own locks.
+pub fn load(store: &Path, plan: &str, now: &Program) -> Result<Program, String> {
+    let dir = store.join(plan);
+    let manifest = unchanged(store, plan)?;
+    let tree = dir.join(TREE);
     let entry = manifest["entry"].as_str().unwrap_or("main.leash");
     let mut old = Program::load(&tree.join(entry).to_string_lossy()).map_err(|e| {
         format!(
@@ -363,8 +403,9 @@ pub fn load(store: &Path, plan: &str, now: &Program) -> Result<Program, String> 
         ));
     }
     // It works where the program works, with its own locks.
-    old.file.pins = Some(tree.clone());
-    old.file.root = now.file.root.clone();
+    let file = std::sync::Arc::make_mut(&mut old.file);
+    file.pins = Some(tree);
+    file.root = now.file.root.clone();
     old.root = now.root.clone();
     // On the model the program is on (`--model`): a run that resumes on its
     // own version after a restart asks the model this machine was given, not
@@ -421,6 +462,74 @@ pub fn on(now: &Program, journal: &str) -> Result<Option<Program>, String> {
         return Ok(None);
     }
     load(&store_of(journal), &plan, now).map(Some)
+}
+
+/// An earlier version held in memory, and what it was read from.
+struct Held {
+    program: Arc<Program>,
+    /// What its copy holds (`holds`), and that copy's store: its locks are
+    /// read from there while it plays.
+    holds: String,
+    store: PathBuf,
+    /// The model the program was put on when it was read.
+    on_model: Option<String>,
+    used: Instant,
+}
+
+/// The earlier versions this process holds: see `on_shared`.
+static HELD: Mutex<Vec<Held>> = Mutex::new(vec![]);
+
+/// The same as `on`, the program shared by everything that asks for it: a
+/// server that starts on a new version has, for each of its tenants, runs
+/// that wait on the one before, and asks for it at each look at each of
+/// them. It is read once for every copy that holds the same files and the
+/// same locks; each copy is still held to its checksums each time.
+pub fn on_shared(now: &Program, journal: &str) -> Result<Option<Arc<Program>>, String> {
+    let Ok(text) = std::fs::read_to_string(journal) else {
+        return Ok(None);
+    };
+    let Some(plan) = plan_of(&text) else {
+        return Ok(None);
+    };
+    drop(text);
+    if plan == now.plan || !is_kept(journal, &plan) {
+        return Ok(None);
+    }
+    let store = store_of(journal);
+    let holds = holds(&unchanged(&store, &plan)?);
+    let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+    // From this very copy, or from one still there and still the same.
+    let found = held.iter_mut().find(|h| {
+        h.program.plan == plan
+            && h.holds == holds
+            && h.program.root == now.root
+            && h.on_model == now.on_model
+            && (h.store == store
+                || unchanged(&h.store, &plan).is_ok_and(|m| self::holds(&m) == holds))
+    });
+    if let Some(h) = found {
+        h.used = Instant::now();
+        return Ok(Some(h.program.clone()));
+    }
+    let mut program = load(&store, &plan, now)?;
+    crate::footprint::slim(&mut program);
+    let program = Arc::new(program);
+    held.push(Held {
+        program: program.clone(),
+        holds,
+        store,
+        on_model: now.on_model.clone(),
+        used: Instant::now(),
+    });
+    Ok(Some(program))
+}
+
+/// Lets go of the earlier versions nothing has asked for since `idle`, but
+/// for those a run is being played on.
+pub fn let_go(idle: Duration) {
+    HELD.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|h| Arc::strong_count(&h.program) > 1 || h.used.elapsed() < idle);
 }
 
 /// A kept version, and the runs beside it that are on it.

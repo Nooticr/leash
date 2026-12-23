@@ -805,6 +805,7 @@ workflow another(now: Text, kept: List<Text>, about: Text) -> Wording {
 /// model and its settings, held to what the policy keeps from it.
 fn writer(program: &Program, agent: &AgentDecl) -> Result<Program, String> {
     let mut w = Program::parse(WRITER).map_err(|e| e.join("; "))?;
+    let own_file = std::sync::Arc::make_mut(&mut w.file);
     let kinds = |ks: Vec<String>, verb| DataLine {
         verb,
         kinds: ks,
@@ -818,20 +819,20 @@ fn writer(program: &Program, agent: &AgentDecl) -> Result<Program, String> {
     let masked: Vec<String> = masked.iter().map(|k| k.word().to_string()).collect();
     let denied: Vec<String> = denied.iter().map(|k| k.word().to_string()).collect();
     if !masked.is_empty() {
-        w.file.data_lines.push(kinds(masked, DataVerb::Mask));
+        own_file.data_lines.push(kinds(masked, DataVerb::Mask));
     }
     if !denied.is_empty() {
-        w.file.data_lines.push(kinds(denied, DataVerb::Deny));
+        own_file.data_lines.push(kinds(denied, DataVerb::Deny));
     }
     for e in &file.egress {
         if e.agent.is_none() || crate::policy_scope::covers(file, &e.agent, &agent.name) {
-            w.file.egress.push(crate::ast::EgressLine {
+            own_file.egress.push(crate::ast::EgressLine {
                 agent: None,
                 ..e.clone()
             });
         }
     }
-    let own = &mut w.file.agents[0];
+    let own = &mut own_file.agents[0];
     *own = AgentDecl {
         name: own.name.clone(),
         on_fail: None,

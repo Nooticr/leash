@@ -672,6 +672,11 @@ LEASH_TOKEN=s3cret leash serve . --host 0.0.0.0 --runs /runs \
   the same idempotency key.
 - **Limits.** `--max-connections` (1024) connections at once; one more is
   answered 503 with `Retry-After: 1`. `--max-runs` runs walked at once.
+- **Memory.** The program is held once, whatever the runs and the tenants; a
+  run that waits or has ended holds nothing. What grows is the runs walked
+  at one time: give `--max-runs` in production, since without it every run
+  is walked at once. Leave room beside it for reading the program again, at
+  the start and once for each earlier version runs are still on.
 - **Connections kept open.** A connection answers request after request
   (HTTP/1.1 keep-alive), and waits at most `--keep-alive` seconds (5) for
   the next; it is closed after `--keep-alive-requests` (1000), when the

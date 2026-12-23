@@ -41,6 +41,7 @@ pub mod failure;
 mod fault;
 pub mod files;
 pub mod flow;
+mod footprint;
 pub mod format;
 pub mod generic;
 pub mod hardening;
@@ -190,7 +191,9 @@ pub(crate) const FILE_SPAN: usize = 1_000_000;
 /// A parsed and checked program. Holding one means the compiler's rules
 /// passed: every task has its `ensure`, every failure reaches a human.
 pub struct Program {
-    pub file: ast::File,
+    /// Shared, not copied: every run, and every parallel branch of one, reads
+    /// this same tree, and a large program's is tens of megabytes.
+    pub file: std::sync::Arc<ast::File>,
     /// The fingerprint a run records and refuses to resume without.
     pub plan: String,
     /// The files it was read from, the entry first.
@@ -1891,7 +1894,7 @@ impl Program {
         migrate::seal(&mut file);
         file.made_base = base;
         Ok(Program {
-            file,
+            file: std::sync::Arc::new(file),
             plan: plan::plan_hash(src),
             files: vec![],
             root: PathBuf::new(),
@@ -1935,7 +1938,7 @@ impl Program {
         migrate::seal(&mut merged);
         merged.made_base = base;
         Ok(Program {
-            file: merged,
+            file: std::sync::Arc::new(merged),
             plan: plan::plan_hash_of(
                 &sources.iter().map(String::as_str).collect::<Vec<_>>(),
                 &text_sources.iter().map(String::as_str).collect::<Vec<_>>(),
@@ -2038,8 +2041,8 @@ impl Program {
     /// left, and anything that should not be there.
     pub fn audit(&self, journal: &str) -> Result<audit::Audit, String> {
         // A run is read against the version it is on.
-        let on = versions::on(self, journal)?;
-        let me = on.as_ref().unwrap_or(self);
+        let on = versions::on_shared(self, journal)?;
+        let me = on.as_deref().unwrap_or(self);
         let j = Journal::existing(journal)?;
         let name = j
             .events
@@ -2102,8 +2105,8 @@ impl Program {
 
     /// Every call the run made to a tool that acts, with who said yes to it.
     pub fn actions(&self, journal: &str) -> Result<Vec<audit::Action>, String> {
-        let on = versions::on(self, journal)?;
-        let me = on.as_ref().unwrap_or(self);
+        let on = versions::on_shared(self, journal)?;
+        let me = on.as_deref().unwrap_or(self);
         let j = Journal::existing(journal)?;
         Ok(audit::actions(&me.file, &j.events))
     }
@@ -2200,6 +2203,7 @@ pub struct Engine<'a> {
     /// read it (the server does, before it accepts a run).
     tenant: Option<String>,
     profile: Option<Value>,
+    given_up: Option<String>,
     debug: Option<std::sync::Arc<dyn runtime::Debugger + 'a>>,
 }
 
@@ -2231,6 +2235,7 @@ impl<'a> Engine<'a> {
             frozen: None,
             tenant: None,
             profile: None,
+            given_up: None,
             debug: None,
         }
     }
@@ -2255,6 +2260,13 @@ impl<'a> Engine<'a> {
     /// the engine then reads none.
     pub fn tenant_profile(mut self, profile: Value) -> Self {
         self.profile = Some(profile);
+        self
+    }
+
+    /// The run could not be begun, and is not tried again: it is written down
+    /// as begun and failed, with this reason, and nothing of it is played.
+    pub fn give_up(mut self, why: Option<String>) -> Self {
+        self.given_up = why;
         self
     }
 
@@ -2475,7 +2487,9 @@ impl<'a> Engine<'a> {
             .journal
             .as_deref()
             .is_some_and(|p| stop_word(p).is_some());
-        let refused = if told {
+        let refused = if self.given_up.is_some() {
+            self.given_up.clone()
+        } else if told {
             None
         } else {
             self.host.preflight().err()
@@ -2571,6 +2585,7 @@ impl<'a> Engine<'a> {
                     let profile = match (self.program.file.tenant.is_some(), self.profile.take()) {
                         (false, _) => Value::Null,
                         (true, Some(p)) => p,
+                        (true, None) if self.given_up.is_some() => Value::Null,
                         (true, None) => {
                             match tenant::fetch(&self.program.file, &id, &mut *self.host) {
                                 Ok(p) => p,
@@ -2793,8 +2808,8 @@ pub fn answer_edited(
     role: &str,
     who: Option<&str>,
 ) -> Result<(), String> {
-    let on = versions::on(program, journal)?;
-    let file = &on.as_ref().unwrap_or(program).file;
+    let on = versions::on_shared(program, journal)?;
+    let file = &on.as_deref().unwrap_or(program).file;
     // The settings the rules were given, kept beside the runs.
     let beside = std::path::Path::new(journal)
         .parent()
@@ -2839,8 +2854,8 @@ fn stop_word(journal: &str) -> Option<host::Stopped> {
 /// set while the word has not been heard yet.
 pub fn cancel(program: &Program, journal: &str, role: &str, reason: &str) -> Result<Value, String> {
     // The run's own version says who may stop it.
-    let on = versions::on(program, journal)?;
-    let program = on.as_ref().unwrap_or(program);
+    let on = versions::on_shared(program, journal)?;
+    let program = on.as_deref().unwrap_or(program);
     // One at a time with whoever answers a question of this run.
     let _turn = journal::take_turn(journal)?;
     let j = Journal::existing(journal)?;
@@ -3057,8 +3072,8 @@ pub fn cancelling(journal: &str) -> bool {
 /// played.
 pub fn wind_up(program: &Program, journal: &str) -> Result<Value, String> {
     // Wound up by the version it began on, so that its hooks play.
-    let on = versions::on(program, journal)?;
-    let program = on.as_ref().unwrap_or(program);
+    let on = versions::on_shared(program, journal)?;
+    let program = on.as_deref().unwrap_or(program);
     let now = status(journal)?;
     if now["cancelling"] != true {
         return Ok(now);

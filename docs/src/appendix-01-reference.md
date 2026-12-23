@@ -6701,13 +6701,16 @@ test "acme" {
 ### on ready
 
 ```leash,fragment
-on ready <queue> as <role>
+on ready <queue> as <role> [ahead]
 ```
 
 **Meaning.** In a workflow whose inputs all have defaults: a run of it begins,
 as the role, when the queue has an item ready (added, deferred to a moment
 that came, or made ready from outside). `leash serve` looks every ten
-seconds and begins one unless a run it began that way is still going.
+seconds and begins one unless a run it began that way is still going. `ahead`
+says that somebody waits for what is in the queue: the runs go before the
+tenant's other waiting runs, and a window of its quota shorter than a day does
+not refuse them.
 
 **Example.**
 
