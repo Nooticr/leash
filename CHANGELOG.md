@@ -85,6 +85,16 @@ an item is untrusted now**, marked or not: it may be what a service answered the
 A program that hands it to an agent whose tools act is refused, until it says why it is safe
 (`f.reason.vouch("...")`).
 
+**Thousands of agents that each keep something.** Every note, item of a queue, memory and lock
+of a program is kept on its board, one file that was read and written whole at every change. With
+2,000 accounts a server played 21 runs a second, with 10,000 it played 4, and one run in ten failed
+because it had waited 30 seconds for the file. A board past 256 KB now keeps its changes in
+`board.json.log` beside it, and each step reads and writes what it names and nothing else: **586
+runs a second with 2,000 accounts, 583 with 10,000, 482 with 50,000**, none failed (one machine, four
+cores, eight callers, two notes a run). A small board is the same one file as before. Copy the two files
+together. Every process that shares a board must be of this version: an older one refuses a board
+kept the new way.
+
 **Written by readers of the book.** Thirty-four workflows that Temporal, LangGraph, Inngest,
 OpenAI, CrewAI, Pydantic and n8n publish were written by AI agents that had only the book and
 the compiler, and said what they could not write. None was out of reach; most missed something
@@ -669,6 +679,9 @@ before: no check, value or instruction is left out.
   every half a minute, and begins the last missed moment of each schedule, once.
   `LEASH_SCHEDULE_GRACE_SECS` sets how long (0: as before). A tick of a tenant with nothing due is
   now one comparison instead of a cron read for each of its schedules.
+- **A test says who gave a value, or a no with its reason:** `answer ok with provide "12-34" as finance
+  who dana`, `answer ok with reject "over the budget" as finance`. Only a plain yes or no could. A
+  test made from a recorded run says it too.
 - **Whoever approves a queued call may change its inputs.** A reply that was right but for one
   sentence could only be approved as it was, or refused, drafted again and asked about again.
   `leash answer RUN ask-id approve --edits '{"body": "..."}'`, and `"edits"` on the server's

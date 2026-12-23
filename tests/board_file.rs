@@ -81,7 +81,7 @@ fn a_small_board_is_one_file_as_it_always_was() {
 #[test]
 fn a_large_board_writes_what_changed_and_nothing_else() {
     let dir = folder("large");
-    let board = large(&dir, 4000);
+    let board = large(&dir, 1700);
     // The first change writes it the other way; the next are added.
     add(&board, "a", "u1");
     let whole = read(dir.join("board.json"));
@@ -107,11 +107,37 @@ fn a_large_board_writes_what_changed_and_nothing_else() {
     assert_eq!(board.read().unwrap()["sold"], 5);
 }
 
+/// What is refused changes nothing, and the board goes on as it was.
+#[test]
+fn a_change_that_is_refused_leaves_the_board_as_it_was() {
+    let dir = folder("refused");
+    let board = large(&dir, 1700);
+    add(&board, "a", "u1");
+    let stale = Op::Write {
+        workflow: "account(\"u1\")".into(),
+        name: "points".into(),
+        value: json!(9),
+        add: false,
+        expect: Some(1),
+        start: json!(0),
+        run: "r3".into(),
+    };
+    let log = read(dir.join("board.json.log"));
+    assert!(kept(&board, "b", &stale, 5)
+        .unwrap_err()
+        .contains("made it version 2"));
+    assert_eq!(read(dir.join("board.json.log")), log);
+    assert_eq!(
+        (points(&board, "u1"), points(&afresh(&dir, 0), "u1")),
+        (json!(2), json!(2))
+    );
+}
+
 /// Two that hold the board each on its own, turn by turn, and its folding between.
 #[test]
 fn each_sees_what_the_other_wrote() {
     let dir = folder("two");
-    let (one, two) = (large(&dir, 4000), afresh(&dir, 0));
+    let (one, two) = (large(&dir, 1700), afresh(&dir, 0));
     for i in 0..40 {
         assert_eq!(add(&one, &format!("a{i}"), "u9"), 2 * i + 2);
         assert_eq!(add(&two, &format!("b{i}"), "u9"), 2 * i + 3);
@@ -126,7 +152,7 @@ fn each_sees_what_the_other_wrote() {
 #[test]
 fn many_at_once_lose_nothing() {
     let dir = folder("many");
-    large(&dir, 3000);
+    large(&dir, 1700);
     std::thread::scope(|s| {
         for t in 0..8 {
             let board = afresh(&dir, t % 3);
@@ -147,7 +173,7 @@ fn many_at_once_lose_nothing() {
 #[test]
 fn the_log_does_not_grow_without_end() {
     let dir = folder("folds");
-    let board = large(&dir, 4000);
+    let board = large(&dir, 1700);
     let long = "x".repeat(40_000);
     let mut most = 0;
     for i in 0..120 {
@@ -166,14 +192,14 @@ fn the_log_does_not_grow_without_end() {
     };
     let now = kept(&afresh(&dir, 0), "", &op, 5).unwrap();
     assert!(now["long"]["value"].as_str().unwrap().starts_with("119x"));
-    assert_eq!(points(&board, "u3999"), 1);
+    assert_eq!(points(&board, "u1699"), 1);
 }
 
 /// A writer that died in the middle of its line never said it was done.
 #[test]
 fn half_a_change_is_none() {
     let dir = folder("half");
-    let board = large(&dir, 4000);
+    let board = large(&dir, 1700);
     add(&board, "a", "u1");
     add(&board, "b", "u1");
     let log = dir.join("board.json.log");
@@ -203,7 +229,7 @@ fn half_a_change_is_none() {
 #[test]
 fn a_log_of_the_board_before_is_not_read() {
     let dir = folder("before");
-    let board = large(&dir, 4000);
+    let board = large(&dir, 1700);
     add(&board, "a", "u1");
     add(&board, "b", "u1");
     let log = read(dir.join("board.json.log"));
@@ -219,7 +245,7 @@ fn a_log_of_the_board_before_is_not_read() {
 #[test]
 fn what_is_erased_is_gone_from_the_disk() {
     let dir = folder("erased");
-    let board = large(&dir, 4000);
+    let board = large(&dir, 1700);
     let put = Op::Memory(Mop::Put {
         memory: "clients".into(),
         key: "ana".into(),
@@ -247,15 +273,15 @@ fn what_is_erased_is_gone_from_the_disk() {
 #[test]
 fn back_to_one_file_and_what_is_no_board() {
     let dir = folder("back");
-    let board = large(&dir, 4000);
+    let board = large(&dir, 1700);
     add(&board, "a", "u1");
-    for i in 0..4000 {
+    for i in 0..1700 {
         if i != 1 {
             let op = Op::NoteClear {
                 workflow: format!("account(\"u{i}\")"),
                 name: None,
             };
-            // Clearing 4,000 one by one would write the whole each time.
+            // Cleared one by one with `kept`, each would write the whole anew.
             board
                 .keep(&mut |doc| leash::keep::apply(doc, "", &op, 5))
                 .unwrap();

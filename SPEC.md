@@ -8089,7 +8089,23 @@ and a write that returned is on the disk after a crash or a power cut
 (a folder that cannot be flushed once the rename is done is said, not
 failed: the write is done, and tried again it would be done twice). A
 temporary file left by a writer that died is removed by the next process
-that writes the board. Processes that share a board must all be of this
+that writes the board.
+
+That is a small board. One that holds more than 256 KB (thousands of
+accounts, each with its notes) would cost more at each write with every
+subject it holds, so what changes is written beside it, one line for each
+change, in `board.json.log`, flushed before the write returns; once that is
+as long as the board (and 1 MB at least) the two are written as one again. A
+write then costs what it changes, however many others there are: a server
+with 50,000 accounts plays as many runs a second as one with 2,000. The two
+files go together: a copy of `board.json` alone is the board as it was last
+written whole. What is erased (a memory a person forgets, a note cleared,
+what `keep` and `redact` say) is written as one at once, and is in neither
+file afterwards. A last line that a dead writer left half written is a change
+that never returned, and is not read; damage before it is said, and nothing
+runs on it.
+
+Processes that share a board must all be of this
 version or later, upgraded together and not one at a time: an older one
 takes `board.lock` in another way, and the two would not wait for each
 other.

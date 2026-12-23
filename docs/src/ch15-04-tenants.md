@@ -234,7 +234,7 @@ quota.starts
 ```
 
 **Isolation is the folder.** A tenant's state is `<runs>/tenants/<id>/`:
-its journals, its `board.json` (notes, figures, memory, sessions, lessons,
+its journals, its `board.json` (and `board.json.log`; notes, figures, memory, sessions, lessons,
 locks, rule settings, the windows of its limits), its signals, its versions, its
 quota counts. The engine finds all of it beside the journals, so the folder
 is chosen once, from the id, where a run, a server or a command begins, and

@@ -186,6 +186,8 @@ struct Held {
     read: u64,
     /// When it was last asked for.
     used: Instant,
+    /// Whether it is what the disk holds: not while a change is being made.
+    sure: bool,
 }
 
 /// A board as this process last held it.
@@ -298,8 +300,6 @@ impl FileBoard {
             .clone();
         let began = Instant::now();
         let mut place = unpoisoned(&place);
-        // Taken out while it is worked on: a change that fails half way
-        // leaves nothing behind that is not on the disk.
         let last = place.take();
         let mut kept = None;
         let out = self.locked(LOCK_WAIT.saturating_sub(began.elapsed()), || {
@@ -308,8 +308,9 @@ impl FileBoard {
             kept = Some(held);
             done
         });
-        // A small board costs nothing to read again, and may be edited.
-        *place = kept.filter(|h| h.log > 0 && out.is_ok());
+        // A small board costs nothing to read again, and may be edited. One
+        // whose change failed half way is read again from the disk.
+        *place = kept.filter(|h| h.sure && (h.log > 0 || h.file.1 > whole_most()));
         let size = place.as_ref().map_or(0, |h| h.file.1 + h.read);
         drop(place);
         if size > 0 {
@@ -361,6 +362,7 @@ impl FileBoard {
             file,
             read: 0,
             used: Instant::now(),
+            sure: true,
         })
     }
 
@@ -407,8 +409,15 @@ impl FileBoard {
         Ok(true)
     }
 
-    /// Makes one change: on the disk first, then in the board as it is held.
+    /// Makes one change, on the disk and in the board as it is held.
     fn change(&self, held: &mut Held, change: &Value) -> Result<(), String> {
+        held.sure = false;
+        let made = self.make(held, change);
+        held.sure = made.is_ok();
+        made
+    }
+
+    fn make(&self, held: &mut Held, change: &Value) -> Result<(), String> {
         if held.log == 0 {
             parts::carry_out(&mut held.doc, change);
             return self.store(held, 0);
