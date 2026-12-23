@@ -29,7 +29,8 @@
   read it again; an earlier version was held once per tenant; what the engine works out of the whole
   program was worked out by each run; and the allocator kept what ended runs had freed. With a
   program of 980 workflows, 20 tenants at work took 7.6 GB; they now take under 300 MB, and the
-  same runs end sooner. A server on glibc uses two allocator arenas unless `MALLOC_ARENA_MAX` says
+  same runs end sooner. A server that starts on a new version no longer reads the earlier one again
+  for each run that waits on it, minutes for twenty tenants: it reads it once. A server on glibc uses two allocator arenas unless `MALLOC_ARENA_MAX` says
   otherwise. In the Rust API `Program::file` is an `Arc<File>`: reading it is unchanged, and a caller
   that changes it goes through `Arc::make_mut`.
 - **A length passed by little is not asked for again.** `should report.words <= 2000` met with 2,025
