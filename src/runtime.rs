@@ -1185,6 +1185,9 @@ pub struct Runtime<'a, 'h> {
     /// played: those of the workflows that go on without the item. None
     /// outside such a loop.
     apart: Option<usize>,
+    /// Why the item being played was set aside, when an earlier play of the
+    /// run did so: what it did is read back, and nothing new is done in it.
+    aside_for: Option<String>,
     /// What the `on fail` of a workflow had to say of steps that failed.
     words: Vec<Word>,
     /// What the run did with the items it took from queues: said of each
@@ -1320,6 +1323,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             judged: 0,
             told: Arc::new(AtomicBool::new(false)),
             apart: None,
+            aside_for: None,
             words: vec![],
             hands: Arc::default(),
             halt: Default::default(),
@@ -1615,6 +1619,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             judged: 0,
             told: self.told.clone(),
             apart: self.apart,
+            aside_for: self.aside_for.clone(),
             words: vec![],
             hands: self.hands.clone(),
             halt: self.halt.clone(),
@@ -2363,6 +2368,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// on record is read back as ever, so the walk still gets to every
     /// workflow that was under way, and each plays its `on cancel`.
     fn stop_here(&self) -> R<()> {
+        if let Some(why) = &self.aside_for {
+            return Err(Stop::Failed(why.clone()));
+        }
         match self.halted() {
             Some(_) => Err(Stop::Cancelled),
             // Paused: it waits here, as it would for a person.
@@ -5401,6 +5409,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let passed = self.journal.recorded(&a, "ensure.passed", *seq as u32);
                     if passed.is_some_and(|ev| ev["data"]["def"] == *def) {
                         continue;
+                    }
+                    // And failed is failed: what the item or the way was set
+                    // aside for does not come right when the run is woken.
+                    let failed = self.journal.recorded(&a, "ensure.failed", *seq as u32);
+                    if failed.is_some_and(|ev| ev["data"]["def"] == *def) {
+                        let m = format!("ensure failed: {}{}", en.src(), self.said(en));
+                        return Err(Stop::Failed(m));
                     }
                     self.stop_here()?;
                     let (ok, why) = self.verdict(en, None, "", &Value::Null);

@@ -6462,9 +6462,14 @@ if paid == none { … }
 - Each try is on the journal under its number (`call.failed`, with the kind and the
   attempt), and a run killed between two goes on with the next. All of them carry
   one idempotency key, and a limit of the policy counts one call.
-- What is made again is a tool that failed. A call the policy blocks, one a person
-  refused, an answer that is not of the type: these would end the same way, and
-  end the workflow.
+- **What failed, failed.** Once a call has ended so (with an `on fail` or with none), a
+  run that is woken later, by an answer, a signal, a restart, reads that back and sends
+  nothing again; the same goes for an `ensure` that did not hold and an item an
+  `isolated` loop set aside. What could be tried again is what `retry` says.
+- What is made again is a tool that failed, or one whose answer is not of the type (kind
+  `output`; not a tool that does its thing `once`: it did it, and would answer the same).
+  A call the policy blocks, one a person refused: these would end the same way, and end
+  the workflow.
 - A part that could never be played is warned of by `leash check`: an `on fail` on a
   workflow in which no task and no `call` reads it.
 
@@ -6507,7 +6512,7 @@ on fail { retry 2  notify owner "…"  abort }          // every other failure, 
 | `validation` | the call was malformed: the same call fails the same way | 400, 409, 413, 415, 422; "invalid argument", "missing required", "bad request" |
 | `capability` | the tool cannot do this | 404, 405, 410, 501; "not supported", "not implemented", "unknown tool" |
 | `unavailable` | the tool is not connected, or its server is not there | "not connected", "disconnected", a connection refused, a host name not found |
-| `output` | the model's own result was refused: not of its type, an `ensure` that does not hold, no result in its turns | the engine, not the words of a service |
+| `output` | the model's own result was refused: not of its type, an `ensure` that does not hold, no result in its turns; or a `call` was answered with something that is not of its type | the engine, not the words of a service |
 | `other` | none of these (a gate that is shut, a person's no, a limit of the policy) | |
 
 The status is read first, then the words (a 502 that says "not connected" is
@@ -6561,7 +6566,7 @@ holds.
   with the kind, the retry and `ms`), so a run killed while it holds waits
   only what is left. A hold of more than five minutes does not keep a
   process asleep: the run is **parked**, as for a long `wait` (§6), and
-  goes on when the moment comes. `wait` and `backoff` are refused for
+  goes on when the moment comes. `wait` and `backoff` are refused for a task's
   `output`: a model's result is not held back.
 - The retries of a section are those of its kind: `on fail transient { retry
   3 }` is three more tries after transient failures, however many other

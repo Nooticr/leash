@@ -70,10 +70,35 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .then(|| Stop::Failed(e["data"]["why"].as_str().unwrap_or("").to_string()))
     }
 
+    /// Why an item (at `<loop>[n]`) was set aside, if the loop came to its
+    /// end in an earlier play of the run.
+    fn was_set_aside(&self, f: &For, addr: &str, idx: &str) -> Option<String> {
+        let (at, item) = idx.strip_suffix(']')?.rsplit_once('[')?;
+        let n = key_of(&[&f.seq.to_string(), item]);
+        let e = self
+            .journal
+            .recorded(&format!("{addr}{at}"), "item.failed", n)?;
+        Some(e["data"]["reason"].as_str().unwrap_or("").to_string())
+    }
+
     /// The steps of an item of a loop: one that fails in an `isolated` loop is
     /// undone alone, before it is set aside.
     pub(super) fn item_steps(&mut self, f: &'a For, addr: &str, path: &str, idx: &str) -> R<Flow> {
-        if f.isolated.is_none() || !any(&f.steps) {
+        if f.isolated.is_none() {
+            return self.steps(&f.steps, addr, path, idx);
+        }
+        // The loop ended without it: what it did is read back, for the notes
+        // it left, and it ends as it did.
+        if let Some(why) = self.was_set_aside(f, addr, idx) {
+            let around = self.aside_for.replace(why.clone());
+            let r = self.steps(&f.steps, addr, path, idx);
+            self.aside_for = around;
+            return match r {
+                Err(Stop::Cancelled) => r,
+                _ => Err(Stop::Failed(why)),
+            };
+        }
+        if !any(&f.steps) {
             return self.steps(&f.steps, addr, path, idx);
         }
         let r = match self.undone(&format!("{addr}{idx}")) {

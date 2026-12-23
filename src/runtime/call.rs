@@ -2,14 +2,15 @@
 //!
 //! With `{ on fail ... }` of its own, a call whose tool fails is made again
 //! as that says. Each try writes its events under its number, and
-//! `call.failed` when it fell; the tries share one key, so a service that
+//! `call.failed` when it fell, which holds: a run played again for another
+//! reason does not send again what was refused. The tries share one key, so a service that
 //! knows the key does the thing once, and a limit counts one call. When its
 //! tries are spent, who it names is told, and the step ends the workflow, or
 //! gives `none` where it says `skip`.
 //!
-//! What is made again is a tool that failed. A call the policy blocks, one a
-//! person refused, an answer that is not of the type written: these would end
-//! the same way the next time, and end the workflow.
+//! What is made again is a tool that failed, or whose answer is not of the
+//! type written. A call the policy blocks, one a person refused: these would
+//! end the same way the next time, and end the workflow.
 
 use super::*;
 
@@ -28,12 +29,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             self.bind(&c.out_name, ev["data"]["output"].clone());
             return Ok(());
         }
-        let Some(policy) = c.on_fail.as_deref() else {
-            let got = self.call_once(c, &a, &p, 0)?;
-            let v = got.map_err(|f| Stop::Failed(format!("`call {}`: {}", c.tool, f.reason)))?;
-            self.bind(&c.out_name, v);
-            return Ok(());
-        };
+        // One that says nothing of its failures plays the plain policy: the
+        // first ends it.
+        let policy = c.on_fail.as_deref().unwrap_or(&[]);
         // How many times it fell under each part of its policy: a kind that
         // has a section of its own is counted apart.
         let mut fell: HashMap<String, u32> = HashMap::new();
@@ -46,20 +44,35 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // It fell before this process began: what follows is read
                 // back, or played from here.
                 Some(ev) => ev["data"].clone(),
-                None => match self.call_once(c, &a, &p, n)? {
-                    Ok(v) => {
-                        self.bind(&c.out_name, v);
-                        return Ok(());
-                    }
-                    Err(f) => {
-                        let mut d = f.data();
-                        d["attempt"] = json!(n + 1);
-                        d["reason"] = json!(f.reason);
-                        self.emit(&a, &p, "call.failed", n, d.clone());
-                        d
-                    }
-                },
+                None => {
+                    let mut d = match self.call_once(c, &a, &p, n) {
+                        Ok(Ok(v)) => {
+                            self.bind(&c.out_name, v);
+                            return Ok(());
+                        }
+                        Ok(Err(f)) => {
+                            let mut d = f.data();
+                            d["reason"] = json!(f.reason);
+                            if f.kind == FailKind::Output && self.file.is_once(&f.tool) {
+                                d["once"] = json!(true);
+                            }
+                            d
+                        }
+                        // Nothing would mend it: written down all the same.
+                        // A run woken for another reason must not find that
+                        // what was refused then is let through now.
+                        Err(Stop::Failed(why)) => json!({"reason": why, "ends": true}),
+                        Err(stop) => return Err(stop),
+                    };
+                    d["attempt"] = json!(n + 1);
+                    self.emit(&a, &p, "call.failed", n, d.clone());
+                    d
+                }
             };
+            if f["ends"] == true {
+                let why = f["reason"].as_str().unwrap_or("").to_string();
+                return Err(Stop::Failed(why));
+            }
             let kind = f["kind"].as_str().and_then(FailKind::parse);
             let kind = kind.unwrap_or(FailKind::Other);
             let (sect, of) = match self.in_charge(&levels, &f)? {
@@ -69,7 +82,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let nth = fell.entry(of).or_default();
             *nth += 1;
             let nth = *nth;
-            let r = failure::retries(sect);
+            let mut r = failure::retries(sect);
+            // What does its thing once has done it: asked again, it would
+            // give the same answer.
+            if kind == FailKind::Output && f["once"] == true {
+                r.count = 0;
+            }
             // Past its retries, a section that says nothing more leaves the
             // end to the plain policy.
             let sect = match nth > r.count && failure::hands_on(sect) {
@@ -183,13 +201,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if let Some(answer) = found {
             let answer = serde_json::from_str::<Value>(answer.trim())
                 .unwrap_or_else(|_| Value::from(answer));
-            let value = self.answer_as(&full, &answer, &c.out_type).map_err(|m| {
-                Stop::Failed(format!(
-                    "`call {}`: what it answered when it was done is not a {}: {m}",
-                    c.tool,
-                    expr::type_name(&c.out_type)
-                ))
-            })?;
+            let value = match self.answer_as(&full, &answer, &c.out_type) {
+                Ok(v) => v,
+                Err(m) => {
+                    let of = expr::type_name(&c.out_type);
+                    let m = format!("what it answered when it was done is not a {of}: {m}");
+                    return Ok(Err(misshapen(&full, m)));
+                }
+            };
             self.emit(
                 a,
                 p,
@@ -327,9 +346,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 } => {
                     let answer = serde_json::from_str::<Value>(answer.trim())
                         .unwrap_or_else(|_| Value::from(answer));
-                    let value = self
-                        .answer_as(&full, &answer, &c.out_type)
-                        .map_err(|m| Stop::Failed(format!("`call {}`: {m}", c.tool)))?;
+                    let value = match self.answer_as(&full, &answer, &c.out_type) {
+                        Ok(v) => v,
+                        Err(m) => return Ok(Err(misshapen(&full, m))),
+                    };
                     self.emit(
                         a,
                         p,
@@ -444,16 +464,24 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         // A tool answers in text. Held to another type, the
         // text is read as the value it spells.
-        let value = self.answer_as(&full, &answer, &c.out_type).map_err(|m| {
-            Stop::Failed(format!(
-                "`call {}`: what it answered is not a {}: {m}",
-                c.tool,
-                expr::type_name(&c.out_type)
-            ))
-        })?;
+        let value = match self.answer_as(&full, &answer, &c.out_type) {
+            Ok(v) => v,
+            Err(m) => {
+                let of = expr::type_name(&c.out_type);
+                let m = format!("what it answered is not a {of}: {m}");
+                return Ok(Err(misshapen(&full, m)));
+            }
+        };
         self.emit(a, p, "call.done", 0, json!({"output": value, "def": c.def}));
         Ok(Ok(value))
     }
+}
+
+/// A tool that answered, and not what the program can read.
+fn misshapen(full: &str, why: String) -> Failure {
+    let mut f = Failure::of_tool(full, &why, &[]);
+    (f.kind, f.status, f.wait_ms) = (FailKind::Output, None, None);
+    f
 }
 
 /// What a `call` step says when it was not let through: that nobody answered,

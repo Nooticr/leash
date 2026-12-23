@@ -1255,3 +1255,134 @@ fn leash_explain_says_the_sections() {
         "{said}"
     );
 }
+
+/// What failed before a run waited has failed when it is woken: nothing is
+/// sent again, and no item set aside comes back. (A reader of the book found
+/// a charge the bank had refused sent once more by each signal.)
+#[test]
+fn what_failed_before_a_wait_has_failed_after_it() {
+    let src = r#"use roles { app }
+agent helper { provider: anthropic  model: "m"  on fail { notify app "helper" abort } }
+signal go: Text
+api svc { url: "http://127.0.0.1:1"
+  tool charge(who: Text) -> Text once post "/charge/{who}" "Charges."
+  tool look(who: Text) -> Text get "/look/{who}" "Looks." }
+
+workflow by_task(who: Text) -> Text {
+  agent: helper
+  paid = for w in [who] isolated as refused {
+    task t -> r: Text { goal: "Write about {w}." ensure r.words <= 3 }
+    yield r
+  }
+  wait for signal go timeout 1d -> a
+  return "paid={paid.len} refused={refused.len}"
+}
+workflow by_check(who: Text) -> Text {
+  paid = for w in [who, "b"] parallel 2 isolated as refused {
+    ensure check look(who: w) == "fine"
+    ask app -> ok: Approval { label: "Send it?" show: w }
+    call charge(who: w) -> x: Text
+    yield x
+  }
+  wait for signal go timeout 1d -> a
+  return "paid={paid.len} refused={refused.len}"
+}
+workflow beside(who: Text) -> Text {
+  paid = for w in [who, "b"] parallel 2 isolated as refused {
+    if w == "b" { ask app -> ok: Approval { label: "Send it?" show: w } }
+    call charge(who: w) -> x: Text
+    yield x
+  }
+  return "paid={paid.len} refused={refused.len}"
+}
+workflow turned(who: Text) -> Text {
+  paid = for w in [who] isolated as no {
+    ask app -> ok: Approval { label: "Send it?" show: w }
+    call charge(who: w) -> x: Text
+    yield x
+  }
+  wait for signal go timeout 1d -> a
+  return "paid={paid.len} refused={no.len}"
+}
+test "task" { run by_task(who: "a") as app
+  task t returns "one two three four"
+  signal go("1")  expect result == "paid=0 refused=1" }
+test "check" { run by_check(who: "a") as app
+  tool look when who == "a" returns "no" then returns "fine"
+  tool look when who == "b" returns "fine"
+  tool charge returns "charged"
+  answer ok with approve  signal go("1")  expect result == "paid=1 refused=1" }
+test "beside" { run beside(who: "a") as app
+  tool charge when who == "a" fails "HTTP 422: no" then returns "charged"
+  tool charge when who == "b" returns "charged"
+  answer ok with approve  expect result == "paid=1 refused=1" }
+test "refused" { run turned(who: "a") as app
+  tool charge returns "charged"
+  answer ok with reject  signal go("1")  expect result == "paid=0 refused=1" }
+
+workflow charged_first(who: Text) -> Text {
+  paid = for w in [who] isolated as refused { call charge(who: w) -> r: Text  yield r }
+  say "before: {refused.len}"
+  wait for signal go timeout 1d -> a
+  return "paid={paid.len} refused={refused.len}"
+}
+workflow through(who: Text) -> Text {
+  paid = for w in [who] isolated as refused { run pay(w) -> r  yield r }
+  wait for signal go timeout 1d -> a
+  return "paid={paid.len} refused={refused.len}"
+}
+workflow pay(who: Text) -> Text { call charge(who: who) -> r: Text  return r }
+test "first" { run charged_first(who: "a") as app
+  tool charge fails "HTTP 422: no" then returns "charged"
+  signal go("1")  expect result == "paid=0 refused=1" }
+test "through" { run through(who: "a") as app
+  tool charge fails "HTTP 422: no" then returns "charged"
+  signal go("1")  expect result == "paid=0 refused=1" }
+"#;
+    played(src);
+}
+
+/// An answer the program cannot read is a failure of the call like another.
+#[test]
+fn an_answer_of_another_shape_is_a_failure_of_the_call() {
+    let src = r#"
+type R { id: Text }
+api s { url: "http://127.0.0.1:1"
+  tool t(a: Text) -> R post "/t" "t"
+  tool o(a: Text) -> R once post "/o" "o" }
+workflow w() -> Text {
+  call t(a: "x") -> r: R? { on fail { retry 1  skip } }
+  return r?.id ?? "skipped"
+}
+workflow once_only() -> Text {
+  call o(a: "x") -> r: R? { on fail output { retry 3 }  on fail { skip } }
+  return r?.id ?? "skipped"
+}
+workflow held() -> R {
+  call t(a: "x") -> r: R { on fail output { retry 2 backoff 1s } }
+  return r
+}
+test "a server that is down" { run w()  tool t fails "500 x"  expect result == "skipped" }
+test "an answer of another shape" { run w()  tool t returns { wrong: 1 }  expect result == "skipped" }
+test "the second is right" { run w()  tool t returns { wrong: 1 } then returns R { id: "7" }  expect result == "7" }
+test "what is done once is not asked again" { run once_only()
+  tool o returns { wrong: 1 } then returns R { id: "7" }  expect result == "skipped" }
+test "held back" { run held()  tool t returns { wrong: 1 } then returns R { id: "7" }  expect result == R { id: "7" } }
+test "and with nothing said" { run held()  tool t returns { wrong: 1 }  expect failed "what it answered is not a R" }
+"#;
+    played(src);
+}
+
+fn played(src: &str) {
+    let program = Program::parse(src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let results = program.test();
+    assert!(!results.is_empty());
+    for r in results {
+        assert!(
+            r.failures.is_empty(),
+            "{}: {}",
+            r.name,
+            r.failures.join("\n")
+        );
+    }
+}

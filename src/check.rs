@@ -4352,7 +4352,7 @@ impl<'a> Checker<'a> {
         }
         self.plain_policy(acts, line, !sections.is_empty());
         for s in sections {
-            self.kind_policy(Some(&s), s.acts, s.line);
+            self.task_kind_policy(&s);
         }
     }
 
@@ -4435,11 +4435,20 @@ impl<'a> Checker<'a> {
                 format!("{what}: `wait` and `backoff` hold the work before a `retry`, and there is none"),
             );
         }
-        let output = crate::failure::FailKind::Output;
-        if of.is_some_and(|s| s.kinds.contains(&output)) && (backoffs > 0 || waits > 0) {
+    }
+
+    /// What a task does when it fails for a reason of this kind.
+    fn task_kind_policy(&mut self, s: &crate::failure::Section) {
+        self.kind_policy(Some(s), s.acts, s.line);
+        let held = |a: &Action| matches!(a, Action::Wait(_) | Action::Backoff(..));
+        let output = s.kinds.contains(&crate::failure::FailKind::Output);
+        if output && s.acts.iter().any(held) {
+            let head = s.head();
             self.err(
-                line,
-                format!("{what}: the model's own result is not held back: no `wait`, no `backoff`"),
+                s.line,
+                format!(
+                    "`{head}`: the model's own result is not held back: no `wait`, no `backoff`"
+                ),
             );
         }
     }
