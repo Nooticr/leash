@@ -1113,6 +1113,9 @@ pub struct Runtime<'a, 'h> {
     /// Whether the program has any policy of an agent's own: then each
     /// call and turn says which agent made it.
     scoped: bool,
+    /// The agent at work keeps its words out of the journal (`record:
+    /// result`).
+    unrecorded: bool,
     spawner: Option<Spawner<'a>>,
     reacher: Option<crate::others::Reacher<'a>>,
     /// The runs of other workflows a test speaks of, and those a run kept in
@@ -1301,6 +1304,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             kept_results: true,
             call_at: None,
             scoped: crate::policy_scope::scoped(file),
+            unrecorded: false,
             spawner: None,
             reacher: None,
             others: Arc::default(),
@@ -1589,6 +1593,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             kept_results: self.kept_results,
             call_at: None,
             scoped: self.scoped,
+            unrecorded: self.unrecorded,
             spawner: self.spawner.clone(),
             reacher: self.reacher.clone(),
             others: self.others.clone(),
@@ -3692,6 +3697,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// Returns whether the event is new to this run. A resumed run walks past
     /// events it already holds: observers, hooks and handlers see each once.
     fn emit_new(&mut self, addr: &str, path: &str, kind: &str, n: u32, data: Value) -> bool {
+        let data = match self.unrecorded {
+            true => crate::unrecorded::stripped(kind, data),
+            false => data,
+        };
         // Written and shown under the same lock: observers receive events in
         // the order of the journal, even with several writers.
         let observers = self.observers.clone();
@@ -7503,7 +7512,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         attempt: u32,
     ) -> Result<(Value, i64), Fault> {
         self.picking.kept = None;
+        let was = std::mem::replace(&mut self.unrecorded, agent.unrecorded);
         let done = self.attempt_played(t, agent, given, a, p, attempt);
+        self.unrecorded = was;
         match (done, self.picking.kept.take()) {
             (
                 Err(Fault::Attempt(..) | Fault::Kinded(..) | Fault::Budget(_) | Fault::Policy(_)),

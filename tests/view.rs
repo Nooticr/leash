@@ -275,6 +275,7 @@ fn what_a_model_writes_is_shown_under_its_step() {
     v.apply(&begun);
     let mut write = |text: &str| {
         v.piece(&leash::host::Piece {
+            unrecorded: false,
             path: "main/find".into(),
             task: "find".into(),
             attempt: 1,
@@ -300,6 +301,7 @@ fn what_a_model_writes_is_shown_under_its_step() {
     turn["path"] = json!("main/find");
     v.apply(&turn);
     v.piece(&leash::host::Piece {
+        unrecorded: false,
         path: "main/find".into(),
         task: "find".into(),
         attempt: 1,

@@ -1042,6 +1042,8 @@ pub struct Body {
     pub listens: Vec<Listen>,
     /// Where it is reached from outside: `expose "/sdr" as visitor { ... }`.
     pub exposes: Vec<Expose>,
+    /// `route get "/orders/{id}" as visitor { ... }`.
+    pub routes: Vec<Route>,
     /// `notes { last_run: Text = "" }`: what the workflow keeps from one run
     /// to the next.
     pub notes: Vec<NoteDecl>,
@@ -1137,6 +1139,45 @@ impl Expose {
     /// `sales_sdr` for `/sales/sdr`.
     pub fn name(&self) -> String {
         self.path.trim_matches('/').replace(['/', '-'], "_")
+    }
+}
+
+/// How a route answers: with the result as JSON, as a page, or as plain text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Reply {
+    #[default]
+    Json,
+    Html,
+    Text,
+}
+
+/// `route post "/orders/{id}" as visitor { open: yes  body: order }`, in a
+/// workflow: a plain address of the web. A request begins a run, and what the
+/// run returns is the answer itself.
+#[derive(Debug, Clone, Default)]
+pub struct Route {
+    /// Who may ask, how often, from which pages, and for how long it is
+    /// waited: as an endpoint says it. Its `path` is the method and the path,
+    /// `POST /orders/{id}`: two methods at one path are two doors.
+    pub door: Expose,
+    /// `get`, `post`, `put`, `patch` or `delete`.
+    pub method: String,
+    /// `/orders/{id}`: a part in braces is an input of the workflow.
+    pub path: String,
+    pub reply: Reply,
+    /// `body: order`: the input that is the whole body of the request.
+    pub body: Option<String>,
+}
+
+impl Route {
+    /// The parts of its path, and whether each is an input.
+    pub fn parts(&self) -> impl Iterator<Item = (&str, bool)> {
+        self.path.split('/').filter(|s| !s.is_empty()).map(|s| {
+            match s.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
+                Some(name) => (name, true),
+                None => (s, false),
+            }
+        })
     }
 }
 
@@ -1902,6 +1943,9 @@ pub enum Policy {
     /// `keep journals 90d`: a finished run's journal is deleted this long
     /// after the run last wrote to it (`leash prune`, and the server).
     KeepJournals(String, usize),
+    /// `keep journals last 100`: of each workflow, so many finished runs at
+    /// most; an older one is deleted.
+    KeepLast(usize, usize),
     /// `keep notes 180d`, `keep carried 30d`: how long what workflows keep
     /// between runs is kept (`notes`: since last written; `carried`: closed
     /// items, since they were closed).
@@ -4032,6 +4076,10 @@ pub struct AgentDecl {
     /// it but answer in the program's own words (SPEC §3, *A quarantined
     /// agent*). The compiler holds it to that.
     pub quarantined: bool,
+    /// `record: result`: of its work, what it was asked, what it said and
+    /// what its tools answered are not written in the journal; what it hands
+    /// in is.
+    pub unrecorded: bool,
     /// `spotlight: datamark`: how untrusted text is marked in what this
     /// agent reads, where the text itself says nothing.
     pub spotlight: Option<Spot>,
@@ -5509,6 +5557,9 @@ impl AgentDecl {
         }
         // Quarantine is not lifted by starting from a quarantined agent.
         self.quarantined |= base.quarantined;
+        if !writes(self, "record") {
+            self.unrecorded = base.unrecorded;
+        }
         if !writes(self, "spotlight") {
             self.spotlight = base.spotlight;
         }

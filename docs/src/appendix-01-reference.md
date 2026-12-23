@@ -178,6 +178,7 @@ What to notice:
 | `pii` | after a type: it holds personal data (`pii(email)`); the compiler follows it | [pii, secret and spotlight](#pii-secret-and-spotlight) |
 | `policy` | what holds for every run; `policy for <agent>` for one agent | [policy](#policy), [Policy for one agent](#policy-for-one-agent) |
 | `quarantined` | an agent that reads untrusted text and can only answer in the program's words | [quarantined](#quarantined) |
+| `record` | an agent's setting: `record: result` keeps its words out of the journal | [record](#record) |
 | `quorum` | in an `approve`: this many different people must say yes | [Separation of duties](#separation-of-duties) |
 | `priority`, `due`, `assign`, `stage`, `next`, `comment` | on `add`, `defer`, `close` or `mark`: what a work item says | [Work items](#work-items-mark-hand-refuse) |
 | `post` | set or add to a team metric | [post](#post) |
@@ -202,6 +203,7 @@ What to notice:
 | `rubric` | named criteria, each judged on its own: `ensure judge by expert rubric brand_voice` | [rubric](#rubric) |
 | `rule` | a named condition; in a policy, how far an agent acts alone on a tool | [rule](#rule), [Rules the owner can adjust](#rules-the-owner-can-adjust) |
 | `rules` | a named set of house rules; `rules: [a, b]` on an agent attaches them | [House rules](#house-rules) |
+| `route` | put a workflow at a plain address of the web: a page, a form, a JSON call | [route](#route) |
 | `run` | play another workflow and wait for it; a test's run | [run](#run), [test](#test) |
 | `secret` | after a type: it holds a secret; the compiler follows it | [pii, secret and spotlight](#pii-secret-and-spotlight) |
 | `say` | a line for whoever follows the run | [say](#say) |
@@ -906,6 +908,7 @@ A method with nothing to give may be written with or without `()`:
 | `.line_count` | `Int` |
 | `.sha256`, `.to_base64`, `.url_encoded` | `Text` |
 | `.from_base64`, `.url_decoded` | `Text?` |
+| `.escape_html`, `.to_html` | `Text`: to put in a page, as it is or from the Markdown it is in ([Written as HTML](std/text.md#written-as-html)) |
 
 **Example.**
 
@@ -2126,6 +2129,44 @@ test "the reader answers in the program's words" {
 
 [SPEC §3, Marking what came from outside](https://github.com/nooticr/leash/blob/main/SPEC.md#marking-what-came-from-outside-spotlight-and-quarantined)
 
+### record
+
+```leash,fragment
+agent <name> { ... record: <all | result> }
+```
+
+**Meaning.** `record: result` keeps what the agent was asked, what it said, and
+the inputs and answers of its tools out of the run's journal. The journal has the
+turns with their cost, the names of the tools, the result and its checks. After a stop, the
+task's attempt begins again from its first turn. So the compiler refuses such
+an agent a tool that acts, `delegate` and `make`. The words are not on the server's feed either. An agent made from it
+keeps to it, unless it says `record: all`.
+
+**Example.**
+
+```leash
+type Mood = "calm" | "worried" | "in danger"
+
+agent listener { provider: http  url: "http://agent.invalid"  record: result }
+
+main(said: Text) -> Mood {
+  agent: listener
+  mood: Mood = task hear {
+    goal: "How is this person? {said}"
+    ensure mood.exists
+  }
+  return mood
+}
+
+test "only the word is kept" {
+  run main(said: "I cannot sleep")
+  task hear returns "worried"
+  expect result == "worried"
+}
+```
+
+[SPEC §3, record: result](https://github.com/nooticr/leash/blob/main/SPEC.md#an-agent-whose-words-are-not-written-down-record-result)
+
 ### Models that hear, speak and draw
 
 ```leash,fragment
@@ -3100,6 +3141,7 @@ budget { credits: <number>  time: <duration> }
 access { run: [<role>, ...]  watch: [<role>, ...]  decide: [<role>, ...] }
 schedule ...
 expose ...
+route ...
 notes { ... }
 on signal ... / on ready ...
 ```
@@ -3115,7 +3157,7 @@ usually come first.
 | `autonomy:` | see [autonomy](#autonomy) |
 | `budget { credits: N  time: D }` | model turns (credits) and time spent in turns and calls, for this workflow |
 | `access { … }` | see [access](#access) |
-| `schedule`, `expose`, `notes`, `on signal`, `on ready` | see their own entries |
+| `schedule`, `expose`, `route`, `notes`, `on signal`, `on ready` | see their own entries |
 
 A task's system prompt is its agent's, then each workflow's around it
 (outermost first), then its own.
@@ -5495,6 +5537,7 @@ policy {
   tools verified only
   retries idempotent only
   keep journals <duration>
+  keep journals last <N>
   migrate waiting runs <auto | ask | never> [for <workflow>, ...]
   keep notes <duration>
   keep carried <duration>
@@ -5525,6 +5568,7 @@ they say. A program has one policy; imported files add their lines to it.
 | `tools verified only` | every tool needs a contract with `describe` and `output`, a test that calls it, and a lock entry for MCP tools |
 | `retries idempotent only` | a task that can be tried again (an `on fail`, the engine's own retries, a crash) is offered no tool that acts unless it is `once` (see [once](#once)) |
 | `keep journals 90d` | a finished run's journal is deleted this long after its last line |
+| `keep journals last 1000` | the newest so many finished runs of each workflow are kept, in each tenant's folder, and the older deleted (looked at once an hour, and by `leash prune`) |
 | `keep notes 180d`, `keep carried 30d` | the same for notes and closed queue items |
 | `migrate waiting runs auto` | when a new version is deployed, every waiting run the compiler proves can go on in it is moved (`ask`: proposed to the owner, who approves with `leash versions migrate --approve yes`; `never`: left as it is, the default). `for a, b` limits the line to those workflows. Each move is a `run.migrated` line with its proof; the engine says the signal `version_deployed` (type `VersionDeployed`: `member`, `plan`, `previous`, `policy`, `moved`, `stayed`, `proposed`, `reasons`) once per deployment, to workflows that `on signal version_deployed` |
 | `redact emails, cards after 7d` | these kinds of data are scrubbed from finished runs once this old |
@@ -6990,6 +7034,59 @@ workflow main(goal: Text, seller: Text = "Atelier Nord") -> Text {
 ```
 
 [SPEC §12, expose](https://github.com/nooticr/leash/blob/main/SPEC.md#a-workflow-reached-from-outside-expose)
+
+### route
+
+```leash,fragment
+route <get | post | put | patch | delete> "<path, with {inputs}>" as <role> {
+  key: <VARIABLE> | open: yes
+  [limit: <N> per <second | minute | hour | day>]
+  [origins: ["<scheme://host>", ...] | any]
+  [wait: <duration, 0s to 10m>]
+  [reply: <json | html | text>]
+  [body: <input>]
+  [describe: "<what it does>"]
+}
+```
+
+**Meaning.** In a top-level workflow: puts it at a plain address of `leash
+serve`. A request begins a run, and what the workflow returns is the answer: JSON,
+or the `Text` of a page. A workflow that returns `HttpReply { status: Int, body: Text, location: Text? }`, a
+type the program has once it has a route, says the status itself. The
+inputs come from the path, then the query, then a form or a JSON body; one not of its type is a 400,
+and begins nothing. `body: order` gives the whole body to one input. A run
+that failed is a 500 with the words of the check's `else`; one not done after
+`wait` is a 202. No script runs in a page. The body is at most 1 MB, with
+no files. A workflow may have several routes.
+
+**Example.**
+
+```leash
+use roles { owner, visitor }
+
+type Order { what: Text, count: Int }
+
+workflow show(id: Text, lang: Text = "en") -> HttpReply {
+  route get "/orders/{id}" as visitor { open: yes  reply: html  limit: 60 per minute }
+  access { run: [visitor, owner]  decide: [owner] }
+  if id == "0" {
+    return HttpReply { status: 404  body: "<p>No such order</p>" }
+  }
+  return HttpReply { status: 200  body: "<p lang={lang.escape_html}>{id.escape_html}</p>" }
+}
+
+workflow place(shop: Text, order: Order) -> Order {
+  route post "/shops/{shop}/orders" as owner { key: SHOP_KEY  body: order }
+  return order
+}
+
+test "one nobody placed" {
+  run show(id: "0") as visitor
+  expect result.status == 404
+}
+```
+
+[SPEC §12, route](https://github.com/nooticr/leash/blob/main/SPEC.md#a-workflow-at-a-plain-address-route)
 
 ### webhook
 

@@ -44,7 +44,7 @@ fn member_json(m: &Member) -> Value {
                 "asks": m.facts.asks.iter().filter(|a| a.workflow == w.name).map(|a| json!({
                     "role": a.role, "label": a.label,
                 })).collect::<Vec<_>>(),
-                "exposes": w.body.exposes.iter().map(|e| json!({"path": e.path, "as": e.role})).collect::<Vec<_>>(),
+                "exposes": w.body.exposes.iter().chain(w.body.routes.iter().map(|r| &r.door)).map(|e| json!({"path": e.path, "as": e.role})).collect::<Vec<_>>(),
                 "shares": w.body.shared,
                 "urgent": w.body.listens.iter().filter_map(|l| l.urgent.as_ref().map(|(_, _, src)| json!({"signal": l.signal, "when": src}))).collect::<Vec<_>>(),
                 "runs": m.facts.runs.get(&w.name).cloned().unwrap_or_default(),

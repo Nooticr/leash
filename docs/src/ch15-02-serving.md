@@ -964,6 +964,138 @@ A program that calls the same address is given the card, as before: a browser sa
 It is made for one person who begins something and sees it through. When you want your own words, colours or
 steps, write a page of your own over the same endpoint.
 
+## Pages and calls of your own: `route`
+
+`expose` gives every workflow the same contract, and `page` draws the page for you. Sometimes the
+address and the answer are not yours to choose: a form on your own site, a service that posts JSON
+where you tell it to, a link in a letter. A `route` puts a workflow at a plain address of the web. The
+request begins a run, and what the workflow returns is the answer:
+
+*Listing 15-5b: a ticket desk of three addresses (tickets/main.leash)*
+
+```leash
+use roles { owner, visitor }
+
+notes desk { tickets: Map<Text, Text> = {} }          // what each ticket is about, by its id
+lock desk_book
+
+// A page with a title. The title may be anybody's; what goes inside is HTML the program made.
+fn page(title: Text, inside: Text) -> Text =
+  "<!doctype html><title>{title.escape_html}</title><h1>{title.escape_html}</h1>{inside}"
+
+workflow new_ticket() -> Text {
+  route get "/tickets/new" as visitor { open: yes  reply: html }
+  access { run: [visitor, owner]  decide: [owner] }
+  return page("A new ticket",
+    "<form method=post action=/tickets><textarea name=about></textarea><button>Send</button></form>")
+}
+
+workflow open_ticket(about: Text) -> HttpReply {
+  route post "/tickets" as visitor { open: yes  reply: html  limit: 20 per hour }
+  access { run: [visitor, owner]  decide: [owner] }
+  ensure about != "" else "Say what it is about"
+  let id = uuid()
+  hold desk_book {
+    note desk.tickets = desk.tickets.with(id, about)
+  }
+  return HttpReply { status: 303  body: ""  location: "/tickets/{id}" }
+}
+
+workflow show_ticket(id: Text) -> HttpReply {
+  route get "/tickets/{id}" as visitor { open: yes  reply: html }
+  access { run: [visitor, owner]  decide: [owner] }
+  let about = desk.tickets.get(id)
+  if !about.exists {
+    return HttpReply { status: 404  body: page("No such ticket", "") }
+  }
+  return HttpReply { status: 200  body: page("Your ticket", about.to_html) }
+}
+
+test "a ticket nobody opened is not found" {
+  run show_ticket(id: "x") as visitor
+  expect result.status == 404
+}
+```
+
+```bash
+leash serve tickets --port 7703 --runs runs
+curl -i localhost:7703/tickets -d 'about=The **lamp** came broken'
+```
+
+```text
+HTTP/1.1 303 See Other
+location: /tickets/01a2a50e-60c8-7291-9642-8d98ff63da69
+```
+
+```bash
+curl localhost:7703/tickets/01a2a50e-60c8-7291-9642-8d98ff63da69
+```
+
+```text
+<!doctype html><title>Your ticket</title><h1>Your ticket</h1><p>The <strong>lamp</strong> came broken</p>
+```
+
+**Where it is.** `route get "/tickets/{id}" as visitor`: the method (`get`, `post`, `put`, `patch` or
+`delete`), the path, and the role its callers act as. `{id}` is the workflow's input of that name, one
+whole part of the path. Where two routes fit, the one with a word there goes first: `/tickets/new` is
+never the ticket `new`. As with `expose`, a route says who may call it, `open: yes` or `key: VARIABLE`,
+and may say `limit:`, `origins:` and `wait:`.
+
+**What it is given.** The inputs that are not in the path are taken from the address
+(`?lang=fr`) or from the body: a form as a browser sends it, or a JSON object. Each is read as
+the type of its input, so `count=four` for an `Int` is a 400 that says so, and no run is begun. A field
+the workflow has no input for is passed over: links come with `utm_source`, forms with the name of
+their button. Where the whole body is one value, say which input takes it: `body: payment`. An
+input of type `Json` takes any JSON, a `Text` takes the body as it was sent, and a record takes the fields it has.
+
+**What it answers.** `reply: json` (when nothing is said), `html` or `text` says how the result is
+sent. That is a 200. To say more, return a `HttpReply`, a type every program with a route has:
+
+```leash,fragment
+HttpReply { status: 303  body: ""  location: "/tickets/{id}" }
+```
+
+A `location` is a path of this server, or an `https` address whose host is in the policy's `egress
+allow`: a stranger who chooses part of an address cannot send your visitors elsewhere.
+
+| The answer | When |
+|---|---|
+| 200, or the `HttpReply`'s own status | the run is done |
+| 400 | an input is missing, or not of its type: no run was begun |
+| 401, 403 | the key is missing or wrong; the page that asks is of another site |
+| 404, 405 | nothing is there; it is asked with another method |
+| 429 | over the `limit` |
+| 500 | the run failed. It says the words after the `else` of the check that failed, and nothing else |
+| 202 | the run is not done after `wait` (20 seconds, unless it says otherwise): `{"state": "accepted"}`, and it goes on |
+
+What a visitor may get wrong is worth an answer of its own: return a 400 with your words, and keep
+`ensure` for what should not happen.
+
+### Writing HTML safely
+
+What goes into a page may be anybody's text, a model's included. Two methods write it so that it cannot become part of the page:
+
+- **`text.escape_html`** shows the text as it is: `<b>` is four characters on the page.
+- **`text.to_html`** reads it as Markdown, which is what models write, and gives headings, lists,
+  tables, quotes, code and links. HTML written in it is shown, not used. A link goes to the web, to a mail
+  address or to a place of the same site; a picture becomes a link to it, since a picture that loads tells whoever
+  holds it that the page was opened.
+
+As a second guard, every page is sent with a rule browsers keep (`content-security-policy`): no script runs in it,
+whatever it holds. A page that needs scripts is an application of its own, that calls the
+workflows by `expose`.
+
+### What to know of routes
+
+- Every request is a run, with its journal: also a `get`. `policy { keep journals last 1000 }` keeps the
+  newest thousand finished runs of each workflow, and deletes the others within the hour.
+- A `get` may be asked again by a browser, a proxy or a search engine. Let it read, and do in a `post`
+  what changes something.
+- A call with an `Idempotency-Key` header, sent twice, is one run with one answer.
+- The body is at most 1 MB, and files are not taken through a route: a caller sends files to an
+  [`expose`](#a-door-for-others-expose).
+- A test plays the workflow (`run show_ticket(id: "x")`), not the address.
+
 ## Files, sent and given
 
 A path is no use to a caller: it names a file on your server. So where an input is an `Image`, a

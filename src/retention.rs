@@ -22,6 +22,8 @@ use std::time::{Duration, SystemTime};
 pub struct Rules {
     /// Finished runs are deleted when this old.
     pub keep: Option<Duration>,
+    /// Of each workflow, so many finished runs at most: the older ones go.
+    pub last: Option<usize>,
     /// Finished runs lose these kinds of data when this old.
     pub redact: Vec<(Vec<Kind>, Duration)>,
     /// A note nobody has written for this long is cleared (`keep notes`).
@@ -48,6 +50,9 @@ impl Rules {
                     let d = span(d);
                     rules.keep = Some(rules.keep.map_or(d, |k| k.min(d)));
                 }
+                Policy::KeepLast(n, _) => {
+                    rules.last = Some(rules.last.map_or(*n, |k| k.min(*n)));
+                }
                 Policy::KeepState(what, d, _) => {
                     let d = span(d);
                     let slot = if what == "notes" {
@@ -69,6 +74,7 @@ impl Rules {
 
     pub fn is_empty(&self) -> bool {
         self.keep.is_none()
+            && self.last.is_none()
             && self.redact.is_empty()
             && self.keep_notes.is_none()
             && self.keep_carried.is_none()
@@ -206,6 +212,60 @@ fn scrub_beside(journal: &Path, kinds: &[Kind], dry: bool) -> Result<bool, Strin
     Ok(touched)
 }
 
+/// The first line of a journal, and its last: read without what is between.
+fn ends(path: &Path) -> Option<(String, String)> {
+    use std::io::{BufRead, Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(path).ok()?;
+    let mut first = String::new();
+    std::io::BufReader::new(&f).read_line(&mut first).ok()?;
+    let size = f.metadata().ok()?.len();
+    let mut back = 8 * 1024;
+    loop {
+        let from = size.saturating_sub(back);
+        f.seek(SeekFrom::Start(from)).ok()?;
+        let mut tail = vec![];
+        f.read_to_end(&mut tail).ok()?;
+        let tail = String::from_utf8_lossy(&tail).trim_end().to_string();
+        if let Some((_, last)) = tail.rsplit_once('\n') {
+            return Some((first, last.to_string()));
+        }
+        if from == 0 {
+            return Some((first, tail));
+        }
+        back *= 8;
+    }
+}
+
+/// The journals of finished runs beyond the last `n` of their workflow, in
+/// the folder they are in: one of a tenant never makes room for another's.
+fn older(all: &[PathBuf], n: usize) -> std::collections::HashSet<PathBuf> {
+    let mut by: std::collections::HashMap<(PathBuf, String), Vec<(SystemTime, &PathBuf)>> =
+        Default::default();
+    for p in all {
+        let Some((first, last)) = ends(p) else {
+            continue;
+        };
+        if !ended(&last) {
+            continue;
+        }
+        let first: Value = serde_json::from_str(&first).unwrap_or(Value::Null);
+        let Some(workflow) = first["data"]["workflow"].as_str() else {
+            continue;
+        };
+        let at = std::fs::metadata(p).and_then(|m| m.modified());
+        let folder = p.parent().unwrap_or(Path::new("")).to_path_buf();
+        by.entry((folder, workflow.to_string()))
+            .or_default()
+            .push((at.unwrap_or(SystemTime::UNIX_EPOCH), p));
+    }
+    let mut out = std::collections::HashSet::new();
+    for runs in by.values_mut() {
+        runs.sort_by(|a, b| b.cmp(a));
+        out.extend(runs.iter().skip(n).map(|(_, p)| (*p).clone()));
+    }
+    out
+}
+
 /// The journals under `dir` (and the folders in it, to a depth of three),
 /// kept, scrubbed or deleted as the rules say. With `dry`, nothing is done.
 pub fn sweep(dir: &Path, rules: &Rules, dry: bool) -> Report {
@@ -220,13 +280,14 @@ pub fn sweep_at(dir: &Path, rules: &Rules, dry: bool, now: SystemTime) -> Report
     let mut all = vec![];
     journals(dir, 3, &mut all);
     all.sort();
+    let too_many = rules.last.map(|n| older(&all, n)).unwrap_or_default();
     for path in all {
         let age = std::fs::metadata(&path)
             .and_then(|m| m.modified())
             .ok()
             .and_then(|t| now.duration_since(t).ok())
             .unwrap_or_default();
-        let wants_keep = rules.keep.is_some_and(|k| age >= k);
+        let wants_keep = rules.keep.is_some_and(|k| age >= k) || too_many.contains(&path);
         let kinds: Vec<Kind> = rules
             .redact
             .iter()

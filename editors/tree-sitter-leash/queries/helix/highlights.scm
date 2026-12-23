@@ -132,6 +132,13 @@
   (identifier) @keyword
   (#any-of? @keyword "show" "shows" "tell"))
 (clause
+  .
+  (identifier) @keyword
+  .
+  (identifier) @_method
+  (#eq? @keyword "route")
+  (#any-of? @_method "get" "post" "put" "patch" "delete"))
+(clause
   (identifier) @keyword
   (#any-of? @keyword
     "access" "acts" "add" "after" "against" "agent" "ahead" "allow" "always" "and" "anyway" "api" "approve"

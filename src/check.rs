@@ -316,6 +316,7 @@ pub fn check(f: &File) -> Vec<String> {
     c.tests();
     c.schedules();
     c.exposes();
+    c.routes();
     c.webhooks();
     c.program_policy();
     c.of_its_runs();
@@ -747,6 +748,7 @@ impl<'a> Checker<'a> {
                 Policy::VerifiedOnly(_)
                 | Policy::IdempotentRetries(_)
                 | Policy::KeepJournals(..)
+                | Policy::KeepLast(..)
                 | Policy::KeepState(..)
                 | Policy::SignJournals(..) => {}
                 Policy::Migrate(_, only, line) => {
@@ -2307,11 +2309,258 @@ impl<'a> Checker<'a> {
 
     /// An endpoint is a door to the outside: it says who may come through,
     /// as whom, and it opens on a workflow that a stranger can start.
+    /// What an endpoint and a route both say: as whom its callers act, who
+    /// may call, how often and from which pages.
+    fn door(&mut self, w: &Workflow, e: &Expose, what: &str) {
+        if !self.f.roles.contains(&e.role) {
+            let hint = near(&e.role, self.f.roles.iter().map(|r| r.as_str()));
+            self.err(
+                e.line,
+                format!("{what}: role `{}` is not declared{hint}", e.role),
+            );
+        } else if w
+            .body
+            .access
+            .as_ref()
+            .is_some_and(|a| !a.run.is_empty() && !a.run.contains(&e.role))
+        {
+            self.err(
+                e.line,
+                format!(
+                    "{what}: `{}` may not run `{}` (see its `access`)",
+                    e.role, w.name
+                ),
+            );
+        }
+        if let Some(why) = w.not_startable() {
+            self.err(e.line, format!("{what}: {why}"));
+        }
+        match (&e.key, e.open) {
+            (None, false) => self.err(
+                e.line,
+                format!("{what}: say who may call it: `key: NAME_OF_A_VARIABLE` (callers present the token that variable holds), or `open: yes` for anyone who can reach the server"),
+            ),
+            (Some(_), true) => self.err(
+                e.line,
+                format!("{what}: it has a `key` and is `open`: one or the other"),
+            ),
+            (Some(k), false) if !k.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') => self.err(
+                e.line,
+                format!("{what}: `key` is the NAME of a variable on the server, in capitals (`SDR_KEY`), never the token itself"),
+            ),
+            _ => {}
+        }
+        if let Some((n, per)) = &e.limit {
+            if *n < 1 {
+                self.err(e.line, format!("{what}: `limit` is at least 1 request"));
+            }
+            if !["second", "minute", "hour", "day"].contains(&per.as_str()) {
+                self.err(
+                    e.line,
+                    format!("{what}: `limit` is per `second`, `minute`, `hour` or `day`, not per `{per}`"),
+                );
+            }
+        }
+        for o in e.origins.iter().filter(|o| *o != "*") {
+            let rest = o.strip_prefix("https://").or(o.strip_prefix("http://"));
+            if rest
+                .is_none_or(|r| r.is_empty() || r.contains('/') || r.contains(char::is_whitespace))
+            {
+                self.err(
+                    e.line,
+                    format!("{what}: an origin is where a page comes from, `https://app.example.com`, with no path: \"{o}\" is not one (`origins: any` allows every page)"),
+                );
+            }
+        }
+        // A stranger gives values, not the program's own workers.
+        for p in &w.params {
+            if crate::expr::holds_agent(&p.ty, self.f) && p.default.is_none() {
+                self.err(
+                    e.line,
+                    format!(
+                        "{what}: `{}` takes `{}`, which holds an agent: a caller from outside does not choose who works, so the input has a default (`{}: {} = ...`)",
+                        w.name,
+                        p.name,
+                        p.name,
+                        crate::expr::type_name(&p.ty)
+                    ),
+                );
+            }
+        }
+        if !self.f.context.is_empty() {
+            self.err(
+                e.line,
+                format!(
+                    "{what}: a run begun from outside is given no context, and this program uses `{}`",
+                    self.f.context.join(", ")
+                ),
+            );
+        }
+    }
+
+    /// `route`: a plain address of the web. Its path and its body give the
+    /// workflow its inputs, and what the workflow returns is the answer.
+    fn routes(&mut self) {
+        let all: Vec<(&Workflow, &Route)> = crate::endpoint::routes(self.f);
+        for (n, (w, r)) in all.iter().enumerate() {
+            let line = r.door.line;
+            let what = format!("route {} \"{}\"", r.method, r.path);
+            let input = |name: &str| w.params.iter().find(|p| p.name == name);
+            let takes = || match w.params.is_empty() {
+                true => "it takes nothing".to_string(),
+                false => format!(
+                    "it takes `{}`",
+                    w.params
+                        .iter()
+                        .map(|p| p.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join("`, `")
+                ),
+            };
+            if let Err(m) = crate::endpoint::route_path_ok(r) {
+                self.err(line, format!("{what}: {m}"));
+                continue;
+            }
+            self.door(w, &r.door, &what);
+            let mut said: Vec<&str> = vec![];
+            for (name, _) in r.parts().filter(|(_, is)| *is) {
+                match input(name) {
+                    None => self.err(
+                        line,
+                        format!("{what}: `{{{name}}}` is no input of `{}` ({})", w.name, takes()),
+                    ),
+                    Some(_) if said.contains(&name) => {
+                        self.err(line, format!("{what}: `{{{name}}}` is there twice"))
+                    }
+                    Some(p) if matches!(p.ty, Type::Optional(_))
+                        || !crate::endpoint::in_an_address(&p.ty, self.f) => self.err(
+                        line,
+                        format!(
+                            "{what}: `{name}` is {}, and a part of a path is one word: a text, a number, a yes or no, or one of a few words",
+                            crate::expr::type_name(&p.ty)
+                        ),
+                    ),
+                    Some(_) => {}
+                }
+                said.push(name);
+            }
+            let bodied = !matches!(r.method.as_str(), "get" | "delete");
+            if let Some(b) = &r.body {
+                match input(b) {
+                    _ if !bodied => self.err(
+                        line,
+                        format!("{what}: a `{}` has no body: its inputs are in the path and in the query (`?{b}=...`)", r.method),
+                    ),
+                    None => self.err(
+                        line,
+                        format!("{what}: `body: {b}` names no input of `{}` ({})", w.name, takes()),
+                    ),
+                    Some(_) if said.contains(&b.as_str()) => {
+                        self.err(line, format!("{what}: `{b}` is in the path already"))
+                    }
+                    Some(_) => {}
+                }
+            }
+            for p in &w.params {
+                if crate::sent::holds_a_file(&p.ty, self.f) && p.default.is_none() {
+                    self.err(
+                        line,
+                        format!("{what}: `{}` holds a file, and a route takes none: a caller sends files to an `expose`", p.name),
+                    );
+                }
+                // In a query, a value is a text.
+                let held = said.contains(&p.name.as_str()) || p.default.is_some();
+                let ty = match p.ty.solid() {
+                    Type::List(inner) => inner.solid(),
+                    t => t,
+                };
+                if !bodied
+                    && !held
+                    && !crate::endpoint::in_an_address(ty, self.f)
+                    && *ty != Type::Json
+                {
+                    self.err(
+                        line,
+                        format!(
+                            "{what}: `{}` is {}, which an address does not hold: make it a `route post`, which has a body",
+                            p.name,
+                            crate::expr::type_name(&p.ty)
+                        ),
+                    );
+                }
+            }
+            let out = w.out_type.solid();
+            let page = matches!(out, Type::Text)
+                || matches!(out, Type::Named(n) if n == crate::endpoint::REPLY);
+            if r.reply != Reply::Json && !page {
+                self.err(
+                    line,
+                    format!(
+                        "{what}: it answers with {}, so `{}` returns a `Text`, or a `{}`: it returns {}",
+                        if r.reply == Reply::Html { "a page (`reply: html`)" } else { "a text (`reply: text`)" },
+                        w.name,
+                        crate::endpoint::REPLY,
+                        crate::expr::type_name(&w.out_type)
+                    ),
+                );
+            }
+            if let Some(d) = &r.door.wait {
+                if crate::expr::duration_ms(d).is_none_or(|ms| ms > 600_000) {
+                    self.err(
+                        line,
+                        format!("{what}: `wait` is at most 10m: whoever asks holds a connection open (`wait: 0s` answers at once, and the run goes on)"),
+                    );
+                }
+            }
+            // Two at one address, whatever their inputs are called.
+            let shape = |r: &Route| {
+                let parts: Vec<String> = r
+                    .parts()
+                    .map(|(p, is)| if is { "{}".to_string() } else { p.to_string() })
+                    .collect();
+                (r.method.clone(), parts)
+            };
+            if let Some((o, _)) = all[..n].iter().find(|(_, o)| shape(o) == shape(r)) {
+                self.err(
+                    line,
+                    format!("{what}: `{}` has a route there already: one method and one path, one workflow", o.name),
+                );
+            }
+            let first = r.parts().next().map_or("", |(p, _)| p).to_string();
+            let words: String = r
+                .parts()
+                .take_while(|(_, is)| !is)
+                .map(|(p, _)| format!("/{p}"))
+                .collect();
+            for (o, e) in crate::endpoint::all(self.f) {
+                if words == e.path || words.starts_with(&format!("{}/", e.path)) {
+                    self.err(
+                        line,
+                        format!("{what}: `{}` is exposed at \"{}\", and what comes after its path is its own: give the route another path", o.name, e.path),
+                    );
+                }
+            }
+            if self.f.webhooks.iter().any(|h| h.path == r.path) {
+                self.err(
+                    line,
+                    format!("{what}: a webhook is there: give the route another path"),
+                );
+            }
+            if ["mcp", "view", "members", "tenants"].contains(&first.as_str()) {
+                self.err(
+                    line,
+                    format!("{what}: `/{first}` is the server's own: give the route another path"),
+                );
+            }
+        }
+    }
+
     fn exposes(&mut self) {
         fn nested<'b>(steps: &'b [Step], out: &mut Vec<&'b Expose>) {
             for s in steps {
                 if let Step::Workflow(w) = s {
                     out.extend(&w.body.exposes);
+                    out.extend(w.body.routes.iter().map(|r| &r.door));
                     nested(&w.body.steps, out);
                 }
                 for b in s.blocks() {
@@ -2332,7 +2581,7 @@ impl<'a> Checker<'a> {
             for e in inner {
                 self.err(
                     e.line,
-                    "an endpoint begins a run: `expose` goes in a workflow of the file, not in one nested in another".into(),
+                    "an endpoint begins a run: `expose` and `route` go in a workflow of the file, not in one nested in another".into(),
                 );
             }
             for e in &w.body.exposes {
@@ -2379,66 +2628,7 @@ impl<'a> Checker<'a> {
                     }
                 }
                 seen.push((&e.path, &w.name));
-                if !self.f.roles.contains(&e.role) {
-                    let hint = near(&e.role, self.f.roles.iter().map(|r| r.as_str()));
-                    self.err(
-                        e.line,
-                        format!("{what}: role `{}` is not declared{hint}", e.role),
-                    );
-                } else if w
-                    .body
-                    .access
-                    .as_ref()
-                    .is_some_and(|a| !a.run.is_empty() && !a.run.contains(&e.role))
-                {
-                    self.err(
-                        e.line,
-                        format!(
-                            "{what}: `{}` may not run `{}` (see its `access`)",
-                            e.role, w.name
-                        ),
-                    );
-                }
-                if let Some(why) = w.not_startable() {
-                    self.err(e.line, format!("{what}: {why}"));
-                }
-                match (&e.key, e.open) {
-                    (None, false) => self.err(
-                        e.line,
-                        format!("{what}: say who may call it: `key: NAME_OF_A_VARIABLE` (callers present the token that variable holds), or `open: yes` for anyone who can reach the server"),
-                    ),
-                    (Some(_), true) => self.err(
-                        e.line,
-                        format!("{what}: it has a `key` and is `open`: one or the other"),
-                    ),
-                    (Some(k), false) if !k.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') => self.err(
-                        e.line,
-                        format!("{what}: `key` is the NAME of a variable on the server, in capitals (`SDR_KEY`), never the token itself"),
-                    ),
-                    _ => {}
-                }
-                if let Some((n, per)) = &e.limit {
-                    if *n < 1 {
-                        self.err(e.line, format!("{what}: `limit` is at least 1 request"));
-                    }
-                    if !["second", "minute", "hour", "day"].contains(&per.as_str()) {
-                        self.err(
-                            e.line,
-                            format!("{what}: `limit` is per `second`, `minute`, `hour` or `day`, not per `{per}`"),
-                        );
-                    }
-                }
-                for o in e.origins.iter().filter(|o| *o != "*") {
-                    let rest = o.strip_prefix("https://").or(o.strip_prefix("http://"));
-                    if rest.is_none_or(|r| {
-                        r.is_empty() || r.contains('/') || r.contains(char::is_whitespace)
-                    }) {
-                        self.err(
-                            e.line,
-                            format!("{what}: an origin is where a page comes from, `https://app.example.com`, with no path: \"{o}\" is not one (`origins: any` allows every page)"),
-                        );
-                    }
-                }
+                self.door(w, e, &what);
                 for d in &e.files {
                     let parts = std::path::Path::new(d).components();
                     if !parts
@@ -2459,30 +2649,6 @@ impl<'a> Checker<'a> {
                             format!("{what}: `wait` is between 1s and 10m: a caller that waits holds a connection open"),
                         ),
                     }
-                }
-                // A stranger gives values, not the program's own workers.
-                for p in &w.params {
-                    if crate::expr::holds_agent(&p.ty, self.f) && p.default.is_none() {
-                        self.err(
-                            e.line,
-                            format!(
-                                "{what}: `{}` takes `{}`, which holds an agent: a caller from outside does not choose who works, so the input has a default (`{}: {} = ...`)",
-                                w.name,
-                                p.name,
-                                p.name,
-                                crate::expr::type_name(&p.ty)
-                            ),
-                        );
-                    }
-                }
-                if !self.f.context.is_empty() {
-                    self.err(
-                        e.line,
-                        format!(
-                            "{what}: a run begun from outside is given no context, and this program uses `{}`",
-                            self.f.context.join(", ")
-                        ),
-                    );
                 }
             }
         }

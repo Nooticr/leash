@@ -69,6 +69,7 @@ pub mod lsp;
 pub mod machine;
 pub mod made;
 pub mod maps;
+pub mod markup;
 pub mod math;
 pub mod mcp;
 pub mod mcp_stdio;
@@ -143,6 +144,7 @@ pub mod tune;
 pub mod types;
 pub mod ucp;
 pub mod unchecked;
+pub mod unrecorded;
 pub mod unsaid;
 pub mod uuid;
 pub mod versions;
@@ -165,6 +167,10 @@ pub fn stream_file(journal: &str) -> host::Sink {
     let file = std::sync::Mutex::new(crate::private::append(&path).ok());
     std::sync::Arc::new(move |p: &host::Piece| {
         use std::io::Write;
+        // Shown to who watches it come, and kept nowhere.
+        if p.unrecorded {
+            return;
+        }
         if let Some(f) = file.lock().unwrap().as_mut() {
             let line = serde_json::json!({
                 "path": p.path, "task": p.task, "attempt": p.attempt,
@@ -273,6 +279,7 @@ fn verify_as_written(file: &mut ast::File) -> Vec<String> {
     // The type of a turn of each session, before anything reads a type.
     let mut errs = memory::derive_types(file);
     errs.extend(work::derive_types(file));
+    errs.extend(endpoint::derive_types(file));
     errs.extend(others::derive_types(file));
     // Types that take types, and the methods of each type, are in place
     // before anything reads them.
@@ -1541,10 +1548,11 @@ fn package_file(
         let begins = !w.body.schedules.is_empty()
             || !w.body.listens.is_empty()
             || !w.body.ready_listens.is_empty()
-            || !w.body.exposes.is_empty();
+            || !w.body.exposes.is_empty()
+            || !w.body.routes.is_empty();
         if begins {
             return Err(vec![format!(
-                "{}: the workflow `{}` of the package `{name}` begins on its own (a schedule, a signal, an `expose`): a package's workflow begins only when the program runs it",
+                "{}: the workflow `{}` of the package `{name}` begins on its own (a schedule, a signal, an `expose`, a `route`): a package's workflow begins only when the program runs it",
                 at(w.line),
                 w.name
             )]);
@@ -4003,7 +4011,11 @@ impl Program {
         }
         // What an endpoint's callers present: the server reads it as it
         // begins, and nothing else needs it.
-        for (_, e) in endpoint::all(&self.file) {
+        let exposed = endpoint::all(&self.file).into_iter().map(|(_, e)| e);
+        let routed = endpoint::routes(&self.file)
+            .into_iter()
+            .map(|(_, r)| &r.door);
+        for e in exposed.chain(routed) {
             if let Some(var) = &e.key {
                 out.push(Need {
                     what: format!("endpoint {}", e.path),

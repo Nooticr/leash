@@ -37,6 +37,16 @@ that takes a file, nor one whose agents are shown a caller's text and can see pi
   `refused skip` is told so, with the reason, and goes on; its attempt failed before.
 - When one turn asks for several calls (`refused skip`), each goes out once it has its yes, not when the last is decided.
 
+**A workflow at a plain address: `route get "/tickets/{id}" as visitor { open: yes  reply: html }`.** The request begins a run, and
+what the workflow returns is the answer: JSON, a page, or a `HttpReply` that says its status and where it leads. Inputs come from
+the path, the query, a form or a JSON body (`body: order` for a whole one), each read as its type. For your own pages, a service that posts JSON
+where you tell it, a link in a letter. No script runs in a page, and a `location` leads to this server or to a host `egress` allows.
+- `text.to_html` writes Markdown as HTML with nothing of the text used as a tag; `text.escape_html` shows it as it is.
+- `keep journals last 1000`, in a policy, keeps the newest so many finished runs of each workflow.
+
+**`record: result`, on an agent, keeps its words out of the run's journal**: what it was asked, what it said, and what its tools were given and
+answered. What it hands in, its turns and their cost are there. A task cut short begins again, so such an agent has no tool that acts.
+
 **A workflow may run itself.** `depth: 6` among its settings says how many of it may stand inside one another: a long text cut in
 pieces and each cut again, a question that raises others. An agent may be offered the workflow it works in, and hand
 parts of its work to others like it; the deepest is not offered it. All forty-three published patterns of control flow

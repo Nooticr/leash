@@ -1310,6 +1310,34 @@ Dates and moments are texts too: `add_months`, `formatted`, `next_at` and the ot
 
 ---
 
+## Written as HTML
+
+For a text that goes into a page ([routes](../ch15-02-serving.md#pages-and-calls-of-your-own-route)), or into a mail
+that is HTML. Whoever wrote the text, no tag of it is used by the page: it is shown.
+
+| Method | What it gives |
+|---|---|
+| `escape_html(self) -> Text` | the text as it is, `& < > " '` written so that they are shown |
+| `to_html(self) -> Text` | read as Markdown: headings, lists, quotes, tables, code, bold, italic, links |
+
+```leash
+main(answer: Text = "# Hello") {
+  say "<main>{answer.to_html}</main>"
+}
+
+test "written as HTML" {
+  run main()
+  expect "a < b & c".escape_html == "a &lt; b &amp; c"
+  expect "**Three** nights".to_html == "<p><strong>Three</strong> nights</p>"
+  expect "<b>x</b>".to_html == "<p>&lt;b&gt;x&lt;/b&gt;</p>"
+}
+```
+
+In `to_html` a link goes to an `http`, `https` or `mailto` address or to a place of the same site; any other is
+written without its address. A picture is written as a link to it, so that opening the page tells nobody.
+
+---
+
 ## Large texts
 
 A long text to read is read in pieces; a long text to write is held by its

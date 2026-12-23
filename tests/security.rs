@@ -667,6 +667,75 @@ workflow main(to: Text) -> Text {
 }
 
 #[test]
+fn the_policy_says_how_many_journals_of_a_workflow_are_kept() {
+    let _alone = alone();
+    let dir = scratch("prune-last");
+    std::fs::write(
+        dir.join("main.leash"),
+        r#"
+use roles { owner }
+policy { keep journals last 2 }
+workflow main(to: Text) -> Text { return "to {to}" }
+workflow other(to: Text) -> Text {
+  ask owner -> ok: Bool { label: "Go on?" show: to }
+  return "asked {to}"
+}"#,
+    )
+    .unwrap();
+    let p = Program::load(dir.to_str().unwrap()).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let runs = dir.join("runs");
+    std::fs::create_dir_all(runs.join("acme")).unwrap();
+    let play = |name: &str, workflow: &str, old: u64| {
+        let at = runs.join(name);
+        Engine::live(&p)
+            .journal(at.to_str().unwrap())
+            .run(Some(workflow), &json!({"to": "ada"}), &json!({}), "owner")
+            .unwrap();
+        let t = std::time::SystemTime::now() - Duration::from_secs(old * 60);
+        let f = std::fs::File::options().write(true).open(&at).unwrap();
+        f.set_modified(t).unwrap();
+    };
+    for (name, old) in [("a", 9), ("b", 1), ("c", 5), ("d", 7)] {
+        play(&format!("{name}.jsonl"), "main", old);
+    }
+    // Another workflow, still going; and another customer's folder.
+    for name in ["w1", "w2", "w3"] {
+        play(&format!("{name}.jsonl"), "other", 60);
+    }
+    play("acme/z.jsonl", "main", 90);
+    let there = || {
+        let mut all: Vec<String> = std::fs::read_dir(&runs)
+            .unwrap()
+            .map(|f| f.unwrap().file_name().to_string_lossy().to_string())
+            .filter(|n| n.ends_with(".jsonl"))
+            .collect();
+        all.sort();
+        all.join(" ")
+    };
+    let rules = leash::retention::Rules::of(&p.file);
+    let r = leash::retention::sweep_at(&runs, &rules, true, std::time::SystemTime::now());
+    assert_eq!(r.deleted.len(), 2, "{r:?}");
+    assert_eq!(
+        there(),
+        "a.jsonl b.jsonl c.jsonl d.jsonl w1.jsonl w2.jsonl w3.jsonl"
+    );
+    let o = std::process::Command::new(env!("CARGO_BIN_EXE_leash"))
+        .args(["prune", dir.to_str().unwrap()])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{o:?}");
+    assert_eq!(there(), "b.jsonl c.jsonl w1.jsonl w2.jsonl w3.jsonl");
+    assert!(runs.join("acme/z.jsonl").exists());
+    let e = match Program::parse("policy { keep journals last 0 }\nmain() -> Text { return \"x\" }")
+    {
+        Ok(_) => panic!("none is not a number of journals"),
+        Err(e) => e.join("\n"),
+    };
+    assert!(e.contains("`keep journals last 100`"), "{e}");
+}
+
+#[test]
 fn a_policy_that_names_what_the_engine_cannot_find_is_refused() {
     let _alone = alone();
     let refused = |policy: &str, why: &str| {

@@ -17,7 +17,7 @@
 //! at that path, by anyone the endpoint lets in: see `endpoint.rs`.
 
 use crate::a2a;
-use crate::ast::{Expose, Workflow};
+use crate::ast::{Expose, Reply, Workflow};
 use crate::endpoint::{self, Incoming};
 use crate::mcp;
 use crate::serve_ops::lock;
@@ -233,6 +233,8 @@ enum Door {
     Endpoint,
     /// Where another service says that something happened.
     Webhook,
+    /// A `route`: a form or a body of any kind, read as it came.
+    Route,
 }
 
 fn door_of(file: &crate::ast::File, path: &str) -> Door {
@@ -240,6 +242,8 @@ fn door_of(file: &crate::ast::File, path: &str) -> Door {
         Door::Endpoint
     } else if webhook::find(file, path).is_some() {
         Door::Webhook
+    } else if !endpoint::routed(file, path).is_empty() {
+        Door::Route
     } else {
         Door::Own
     }
@@ -1233,7 +1237,9 @@ fn build_for(
     // An endpoint's key is read once, here: a server that cannot check its
     // callers does not open the door.
     let mut keys = std::collections::HashMap::new();
-    for (w, e) in endpoint::all(&program.file) {
+    let routes = endpoint::routes(&program.file);
+    let routes = routes.into_iter().map(|(w, r)| (w, &r.door));
+    for (w, e) in endpoint::all(&program.file).into_iter().chain(routes) {
         if let Some(name) = &e.key {
             let Some(name) = &endpoint_key_var(name, tenant, runs) else {
                 // Two tenants, one variable: neither has a door by it.
@@ -1383,6 +1389,29 @@ fn start_member(server: &Arc<Server>, addr: &str) {
                 (true, false) => "  (open to anyone who can reach it)",
                 (false, true) => "  (a page in a browser, which asks for the key)",
                 (false, false) => "",
+            }
+        );
+    }
+    for (w, r) in endpoint::routes(&server.program.file)
+        .into_iter()
+        .filter(|_| heard)
+    {
+        let scheme = crate::serve_tls::scheme();
+        println!(
+            "leash: {tag}`{}` answers {} {scheme}://{addr}{}{} as {}{}",
+            w.name,
+            r.method.to_uppercase(),
+            if server.me.is_empty() || server.peers.get().is_none() {
+                String::new()
+            } else {
+                format!("/members/{}", server.me)
+            },
+            r.path,
+            r.door.role,
+            if r.door.open {
+                "  (open to anyone who can reach it)"
+            } else {
+                ""
             }
         );
     }
@@ -3389,7 +3418,7 @@ fn read_request(
     // What a stranger sends is smaller than what the application does, or
     // another service, which says all it knows of what happened.
     let door = door(path);
-    let most = if door == Door::Endpoint && !crate::sent::are_taken() {
+    let most = if door == Door::Route || door == Door::Endpoint && !crate::sent::are_taken() {
         1024 * 1024
     } else {
         16 * 1024 * 1024
@@ -3476,8 +3505,9 @@ fn read_request(
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
     let body = serde_json::from_slice(&raw).unwrap_or(Value::Null);
     let garbled = body.is_null() && raw.iter().any(|b| !b.is_ascii_whitespace());
-    // The bytes themselves are what the caller of a webhook signed.
-    if door != Door::Webhook {
+    // The bytes themselves are what the caller of a webhook signed, and what a
+    // route reads.
+    if !matches!(door, Door::Webhook | Door::Route) {
         raw = vec![];
     }
     Ok(Request {
@@ -3507,6 +3537,41 @@ fn refuse_unread(stream: &Conn, why: Unread) -> std::io::Result<()> {
     }
 }
 
+/// The words that go with a status, on the first line of an answer.
+fn reason(status: u16) -> &'static str {
+    match status {
+        200 => "OK",
+        201 => "Created",
+        202 => "Accepted",
+        204 => "No Content",
+        301 => "Moved Permanently",
+        302 => "Found",
+        303 => "See Other",
+        307 => "Temporary Redirect",
+        308 => "Permanent Redirect",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        402 => "Payment Required",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        408 => "Request Timeout",
+        409 => "Conflict",
+        410 => "Gone",
+        413 => "Content Too Large",
+        421 => "Misdirected Request",
+        422 => "Unprocessable Content",
+        429 => "Too Many Requests",
+        431 => "Request Header Fields Too Large",
+        500 => "Internal Server Error",
+        503 => "Service Unavailable",
+        502 => "Bad Gateway",
+        504 => "Gateway Timeout",
+        _ if status < 300 => "OK",
+        _ => "Error",
+    }
+}
+
 fn respond(stream: &Conn, status: u16, body: &Value) -> std::io::Result<()> {
     respond_with(stream, status, body, &[])
 }
@@ -3522,28 +3587,7 @@ fn respond_with(
     } else {
         body.to_string()
     };
-    let reason = match status {
-        200 => "OK",
-        201 => "Created",
-        202 => "Accepted",
-        204 => "No Content",
-        400 => "Bad Request",
-        401 => "Unauthorized",
-        403 => "Forbidden",
-        404 => "Not Found",
-        405 => "Method Not Allowed",
-        408 => "Request Timeout",
-        409 => "Conflict",
-        410 => "Gone",
-        413 => "Content Too Large",
-        421 => "Misdirected Request",
-        422 => "Unprocessable Content",
-        429 => "Too Many Requests",
-        431 => "Request Header Fields Too Large",
-        500 => "Internal Server Error",
-        503 => "Service Unavailable",
-        _ => "Error",
-    };
+    let reason = reason(status);
     let mut head = format!(
         "HTTP/1.1 {status} {reason}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n{}",
         text.len(),
@@ -3703,7 +3747,8 @@ fn respond_text(
     headers: &[(&str, &str)],
 ) -> std::io::Result<()> {
     let mut head = format!(
-        "HTTP/1.1 {status} OK\r\ncontent-type: {kind}\r\ncontent-length: {}\r\n{}",
+        "HTTP/1.1 {status} {}\r\ncontent-type: {kind}\r\ncontent-length: {}\r\n{}",
+        reason(status),
         text.len(),
         crate::serve_ops::connection_headers()
     );
@@ -3875,7 +3920,8 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
         match tenant_of_request(&req) {
             Err(m) => return respond(&stream, 400, &json!({"error": m})),
             Ok(Some((id, rest))) => {
-                let is_door = door_of(file, &rest) != Door::Own;
+                let door = door_of(file, &rest);
+                let is_door = door != Door::Own;
                 if !is_door && !own_ok(server, &req) {
                     // A tenant's own token opens its own routes, and not
                     // the ones by which the operator gives tokens out.
@@ -3908,8 +3954,9 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                 // Only a call that begins something makes a tenant: a run,
                 // a signal, or a call at one of its doors. An answer, a
                 // cancel or a look at a tenant that is not there is a 404.
-                let create = req.method == "POST"
-                    && (is_door || matches!(rest.trim_matches('/'), "runs" | "signals"));
+                let create = door == Door::Route && req.method != "HEAD"
+                    || req.method == "POST"
+                        && (is_door || matches!(rest.trim_matches('/'), "runs" | "signals"));
                 let made = tenant_server(server, &id, create);
                 return match made {
                     Ok(ts) => {
@@ -3973,6 +4020,10 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
     }
     if let Some(hook) = webhook::find(file, &req.path) {
         return called(server, &stream, &req, hook);
+    }
+    let routes = endpoint::routed(file, &req.path);
+    if !routes.is_empty() {
+        return routed(server, &stream, &req, &routes);
     }
     // A tenant's server is reached through the router above only, which
     // grants the tenant's own token to its own tenant.
@@ -7189,6 +7240,234 @@ fn asked_wait(e: &Expose, req: &Request) -> Duration {
         .and_then(|v| v.trim().parse::<u64>().ok())
         .unwrap_or(0);
     Duration::from_millis(secs.saturating_mul(1000).min(endpoint::wait_ms(e)))
+}
+
+/// What a browser may do with a page a route answers: show it, and send its
+/// form back here. It runs nothing: its text may be anybody's.
+const PAGE: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' https: data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+
+/// An answer of a route, as its `reply` says it: a page, a text, or JSON.
+fn reply(
+    stream: &Conn,
+    status: u16,
+    how: Reply,
+    text: &str,
+    headers: &[(&'static str, String)],
+) -> std::io::Result<()> {
+    let kind = match how {
+        Reply::Html => "text/html; charset=utf-8",
+        Reply::Text => "text/plain; charset=utf-8",
+        Reply::Json => "application/json",
+    };
+    let mut all: Vec<(&str, &str)> = vec![
+        ("x-content-type-options", "nosniff"),
+        ("cache-control", "no-store"),
+    ];
+    if how == Reply::Html {
+        all.push(("content-security-policy", PAGE));
+        // `no-referrer` would have its form come from nowhere.
+        all.push(("referrer-policy", "same-origin"));
+    }
+    all.extend(headers.iter().map(|(k, v)| (*k, v.as_str())));
+    respond_text(stream, status, kind, text, &all)
+}
+
+/// What went wrong, in the form the route answers in.
+fn reply_no(
+    stream: &Conn,
+    status: u16,
+    how: Reply,
+    why: &str,
+    headers: &[(&'static str, String)],
+) -> std::io::Result<()> {
+    let text = match how {
+        Reply::Json => json!({ "error": why }).to_string(),
+        Reply::Text => why.to_string(),
+        Reply::Html => format!(
+            "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>{status}</title><p>{}</p>",
+            crate::markup::escaped(why)
+        ),
+    };
+    reply(stream, status, how, &text, headers)
+}
+
+/// Where an answer may send a browser: on this server, or to a host the
+/// program names in an `egress allow`. An address that came from a stranger
+/// would send whoever trusts this one to theirs.
+fn may_go_to(file: &crate::ast::File, to: &str) -> bool {
+    let plain = !to.chars().any(|c| c.is_control() || c == '\\');
+    if to.starts_with('/') {
+        return plain && !to.starts_with("//");
+    }
+    let host = to
+        .strip_prefix("https://")
+        .and_then(|r| r.split(['/', '?', '#', ':']).next())
+        .unwrap_or("");
+    plain
+        && !host.is_empty()
+        && !host.contains('@')
+        && crate::egress::rules(file, None).names_host(host, false)
+}
+
+/// A request to a `route`: it begins a run, and is answered by what the run
+/// returns.
+fn routed(
+    server: &Arc<Server>,
+    stream: &Conn,
+    req: &Request,
+    routes: &[crate::endpoint::Routed],
+) -> std::io::Result<()> {
+    let file = &server.program.file;
+    let asked = match req.method.as_str() {
+        // What a link checker asks is what a `get` would say, without it.
+        "HEAD" => "GET",
+        m => m,
+    };
+    // A browser asks first whether it may ask, naming the method it means.
+    let meant = match (asked, req.headers.get("access-control-request-method")) {
+        ("OPTIONS", Some(m)) => m.as_str(),
+        _ => asked,
+    };
+    let Some((wf, r, given)) = routes
+        .iter()
+        .find(|(_, r, _)| r.method.eq_ignore_ascii_case(meant))
+    else {
+        let mut all: Vec<String> = routes
+            .iter()
+            .map(|(_, r, _)| r.method.to_uppercase())
+            .collect();
+        all.dedup();
+        let how = routes[0].1.reply;
+        let why = format!("`{}` is asked with {}", req.path, all.join(" or "));
+        return reply_no(stream, 405, how, &why, &[("allow", all.join(", "))]);
+    };
+    let e = &r.door.found_under(&req.under);
+    let how = r.reply;
+    let mut headers = cors(e, req);
+    if asked == "OPTIONS" {
+        if headers.is_empty() {
+            return reply_no(stream, 403, how, "this origin may not call this", &[]);
+        }
+        headers.push(("access-control-allow-methods", r.method.to_uppercase()));
+        headers.push((
+            "access-control-allow-headers",
+            "authorization, content-type, idempotency-key".into(),
+        ));
+        return respond_with(stream, 204, &Value::Null, &headers);
+    }
+    // A form of another site is sent unasked: one that changes something is
+    // held to `origins`, and to this server's own pages.
+    if let (Some(origin), true) = (req.headers.get("origin"), headers.is_empty()) {
+        let own = req
+            .headers
+            .get("sec-fetch-site")
+            .is_some_and(|v| v == "same-origin");
+        let why = match own {
+            true => format!("this server does not know that it is at {origin}: say so where it is started, `LEASH_PUBLIC_URL={origin}`"),
+            false => "this origin may not call this".to_string(),
+        };
+        return reply_no(stream, 403, how, &why, &[]);
+    }
+    if !allowed(server, e, req.token.as_deref()) {
+        headers.push(("www-authenticate", "Bearer".into()));
+        return reply_no(
+            stream,
+            401,
+            how,
+            "this takes a bearer token: `Authorization: Bearer ...`",
+            &headers,
+        );
+    }
+    if req.method == "HEAD" {
+        return respond_with(stream, 204, &Value::Null, &headers);
+    }
+    let kind = req.headers.get("content-type").map_or("", String::as_str);
+    let inputs = match endpoint::route_inputs(file, wf, r, given, &req.query, kind, &req.raw) {
+        Ok(v) => v,
+        Err(m) => return reply_no(stream, 400, how, &m, &headers),
+    };
+    let key = req.headers.get("idempotency-key").map(String::as_str);
+    let who = caller(req);
+    let begun = start_exposed(
+        server,
+        wf,
+        e,
+        &inputs,
+        key,
+        &who,
+        req.token.as_deref(),
+        Value::Null,
+    );
+    let (id, _) = match begun {
+        Ok(it) => it,
+        Err((code, m, retry)) => {
+            if let Some(secs) = retry {
+                headers.push(("retry-after", secs.to_string()));
+            }
+            return reply_no(stream, code, how, &m, &headers);
+        }
+    };
+    let path = format!("{}/{id}.jsonl", server.runs);
+    let v = view_after(
+        file,
+        &path,
+        &id,
+        e,
+        Duration::from_millis(endpoint::wait_ms(e)),
+    );
+    let said = |v: &Value| match v {
+        Value::Null => String::new(),
+        Value::String(s) if how != Reply::Json => s.clone(),
+        v => v.to_string(),
+    };
+    match v["state"].as_str().unwrap_or("") {
+        "done" => {
+            let own =
+                matches!(wf.out_type.solid(), crate::ast::Type::Named(n) if n == endpoint::REPLY);
+            let result = &v["result"];
+            if !own || result.is_null() {
+                if result.is_null() {
+                    return respond_with(stream, 204, &Value::Null, &headers);
+                }
+                return reply(stream, 200, how, &said(result), &headers);
+            }
+            let status = result["status"].as_i64().unwrap_or(0);
+            if !(200..=599).contains(&status) {
+                eprintln!(
+                    "leash: `{}`: a run answered with the status {status}: it is from 200 to 599",
+                    e.path
+                );
+                return reply_no(stream, 500, how, "something went wrong here", &headers);
+            }
+            if let Some(to) = result["location"].as_str() {
+                if !may_go_to(file, to) {
+                    eprintln!("leash: `{}`: a run sent its caller to {to:?}: a `location` is a path of this server (`/orders/7`), or an https address of a host an `egress allow` names", e.path);
+                    return reply_no(stream, 500, how, "something went wrong here", &headers);
+                }
+                headers.push(("location", to.to_string()));
+            }
+            reply(stream, status as u16, how, &said(&result["body"]), &headers)
+        }
+        "failed" => {
+            // In the program's own words, where it has some; the rest is for
+            // whoever follows the run.
+            let why = v["why"].as_str().unwrap_or("something went wrong here");
+            reply_no(stream, 500, how, why, &headers)
+        }
+        "cancelled" => reply_no(stream, 503, how, "this was stopped", &headers),
+        // The run goes on, or waits for somebody: its caller is told it was
+        // taken, and no more.
+        _ => match how {
+            Reply::Json => reply(
+                stream,
+                202,
+                how,
+                &json!({"state": "accepted"}).to_string(),
+                &headers,
+            ),
+            _ => reply_no(stream, 202, how, "It is under way.", &headers),
+        },
+    }
 }
 
 fn exposed(

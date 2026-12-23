@@ -128,6 +128,8 @@ const MEMBERS: &[M] = &[
     M { name: "capitalized", on: On::Text, params: &[], gives: G::Text, says: "its first letter a capital" },
     M { name: "line_count", on: On::Text, params: &[], gives: G::Int, says: "how many lines it has (0 for no text)" },
     // Text: encodings.
+    M { name: "to_html", on: On::Text, params: &[], gives: G::Text, says: "written as HTML, from the Markdown it is in: headings, lists, tables, code, bold, links; HTML written in it is shown and never played, and a picture is a link to it" },
+    M { name: "escape_html", on: On::Text, params: &[], gives: G::Text, says: "with `&`, `<`, `>` and quotes written so that a page shows them: for what goes into HTML the program writes" },
     M { name: "sha256", on: On::Text, params: &[], gives: G::Text, says: "its SHA-256, in hexadecimal (of its UTF-8 bytes)" },
     M { name: "to_base64", on: On::Text, params: &[], gives: G::Text, says: "its UTF-8 bytes in base64 (the standard alphabet, padded)" },
     M { name: "from_base64", on: On::Text, params: &[], gives: G::MaybeText, says: "the text base64 holds, or none when it is not base64 of UTF-8 text" },
@@ -986,6 +988,8 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
                         .collect(),
                 )
             }
+            "to_html" => Value::String(crate::markup::from_markdown(t)),
+            "escape_html" => Value::String(crate::markup::escaped(t)),
             "first_chars" => Value::String(t.chars().take(int_arg(0)?.max(0) as usize).collect()),
             "last_chars" => {
                 let n = int_arg(0)?.max(0) as usize;

@@ -87,6 +87,358 @@ pub fn path_ok(path: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// `/orders/{id}/lines`: a path of plain words and of inputs, the first a
+/// word: what begins with anything would take the server's own places.
+pub fn route_path_ok(r: &Route) -> Result<(), String> {
+    let Some(rest) = r.path.strip_prefix('/') else {
+        return Err("a path begins with `/`: \"/orders/{id}\"".into());
+    };
+    if rest.starts_with('{') {
+        return Err("a path begins with a word, not with an input: \"/orders/{id}\"".into());
+    }
+    let mut words = String::new();
+    for seg in rest.split('/') {
+        if let Some(name) = seg.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
+            let named =
+                !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+            if !named {
+                return Err(format!(
+                    "`{seg}` is not the name of an input: a part of a path is a word, or one whole input, `{{id}}`"
+                ));
+            }
+        } else if seg.contains(['{', '}']) {
+            return Err(format!(
+                "a part of a path is a word, or one whole input, `{{id}}`: `{seg}` is both"
+            ));
+        } else {
+            words.push('/');
+            words.push_str(seg);
+        }
+    }
+    match path_ok(&words) {
+        // What an endpoint answers under its own path is free here.
+        Err(m) if m.contains("does not end with `") && !m.contains("`/`") => Ok(()),
+        other => other,
+    }
+}
+
+/// Every route of a program, with the workflow it begins.
+pub fn routes(file: &File) -> Vec<(&Workflow, &Route)> {
+    file.workflows
+        .iter()
+        .flat_map(|w| w.body.routes.iter().map(move |r| (w, r)))
+        .collect()
+}
+
+/// A route a path is one of, the workflow it begins, and what the path gives
+/// its inputs.
+pub type Routed<'f> = (&'f Workflow, &'f Route, Vec<(&'f str, String)>);
+
+/// The routes a path is one of, the most precise first, each with what the
+/// path gives its inputs.
+pub fn routed<'f>(file: &'f File, path: &str) -> Vec<Routed<'f>> {
+    let asked: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    let mut found: Vec<_> = routes(file)
+        .into_iter()
+        .filter_map(|(w, r)| {
+            let parts: Vec<(&str, bool)> = r.parts().collect();
+            if parts.len() != asked.len() {
+                return None;
+            }
+            let mut given = vec![];
+            for ((part, input), seg) in parts.iter().zip(&asked) {
+                if *input {
+                    given.push((*part, unwritten(seg, false)));
+                } else if part != seg {
+                    return None;
+                }
+            }
+            Some((w, r, given))
+        })
+        .collect();
+    // `/orders/new` before `/orders/{id}`: a word before an input, from the
+    // left.
+    found.sort_by_key(|(_, r, _)| r.parts().map(|(_, input)| input).collect::<Vec<_>>());
+    found
+}
+
+/// A piece of an address as it was meant: `%20` is a space, and so is `+` in
+/// a query or a form.
+pub fn unwritten(text: &str, plus: bool) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = |b: u8| (b as char).to_digit(16);
+        match bytes[i] {
+            b'+' if plus => out.push(b' '),
+            b'%' if i + 2 < bytes.len() => match (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                (Some(a), Some(b)) => {
+                    out.push((a * 16 + b) as u8);
+                    i += 2;
+                }
+                _ => out.push(b'%'),
+            },
+            b => out.push(b),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+/// The fields of a query, or of a form a browser sends.
+pub fn fields(text: &str) -> Vec<(String, String)> {
+    text.split('&')
+        .filter(|kv| !kv.is_empty())
+        .map(|kv| {
+            let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
+            (unwritten(k, true), unwritten(v, true))
+        })
+        .collect()
+}
+
+/// Whether a value of this type can be written in an address: one word or
+/// number, not a record nor a list.
+pub fn in_an_address(ty: &Type, file: &File) -> bool {
+    match ty.solid() {
+        Type::Text | Type::Int | Type::Number | Type::Bool | Type::Url | Type::Money => true,
+        Type::Named(n) => file
+            .type_decl(n)
+            .is_some_and(|t| !t.choices.is_empty() && t.fields.is_empty()),
+        _ => false,
+    }
+}
+
+/// A value from the text of an address or of a form.
+pub fn from_text(text: &str, ty: &Type, file: &File) -> Result<Value, String> {
+    if let Type::Optional(inner) = ty {
+        return match text.is_empty() {
+            true => Ok(Value::Null),
+            false => from_text(text, inner, file),
+        };
+    }
+    let number = || {
+        serde_json::from_str::<Value>(text)
+            .ok()
+            .filter(Value::is_number)
+    };
+    Ok(match ty.solid() {
+        Type::Text | Type::Url | Type::Money => json!(text),
+        Type::Int => text
+            .trim()
+            .parse::<i64>()
+            .map(|n| json!(n))
+            .map_err(|_| format!("`{text}` is not a whole number"))?,
+        Type::Number => number().ok_or_else(|| format!("`{text}` is not a number"))?,
+        // What a box that is ticked sends is `on`.
+        Type::Bool => match text.trim().to_ascii_lowercase().as_str() {
+            "true" | "yes" | "on" | "1" => json!(true),
+            "false" | "no" | "off" | "0" | "" => json!(false),
+            _ => return Err(format!("`{text}` is neither yes nor no")),
+        },
+        Type::Named(n)
+            if file
+                .type_decl(n)
+                .is_some_and(|t| t.fields.is_empty() && !t.choices.is_empty()) =>
+        {
+            json!(text)
+        }
+        _ => serde_json::from_str(text)
+            .map_err(|_| format!("`{text}` is not {}", crate::expr::type_name(ty)))?,
+    })
+}
+
+/// The field of a query or of a form, as its type: a list is every field of
+/// that name (several boxes ticked). None when it is not there.
+fn field_of(
+    all: &[(String, String)],
+    name: &str,
+    ty: &Type,
+    file: &File,
+) -> Result<Option<Value>, String> {
+    let mut its = all.iter().filter(|(n, _)| n == name).map(|(_, t)| t);
+    let v = match ty.solid() {
+        Type::List(inner) => its
+            .map(|t| from_text(t, inner, file))
+            .collect::<Result<Vec<_>, _>>()
+            .map(|v| (!v.is_empty()).then(|| Value::Array(v))),
+        _ => its.next().map(|t| from_text(t, ty, file)).transpose(),
+    };
+    v.map_err(|m| format!("`{name}`: {m}"))
+}
+
+/// The inputs a request to a route gives: those in its path, then those of
+/// its query, then those of its body (a JSON object, or a form), or its whole
+/// body as one input.
+pub fn route_inputs(
+    file: &File,
+    wf: &Workflow,
+    r: &Route,
+    path: &[(&str, String)],
+    query: &str,
+    kind: &str,
+    raw: &[u8],
+) -> Result<Value, String> {
+    let mut given = said_of(file, wf, r, path, query, kind, raw)?;
+    // What a request says nothing of is none, where the input may be.
+    for p in caller_inputs(file, wf) {
+        if matches!(p.ty, Type::Optional(_)) && p.default.is_none() && given.get(&p.name).is_none()
+        {
+            given[p.name.as_str()] = Value::Null;
+        }
+    }
+    Ok(given)
+}
+
+fn said_of(
+    file: &File,
+    wf: &Workflow,
+    r: &Route,
+    path: &[(&str, String)],
+    query: &str,
+    kind: &str,
+    raw: &[u8],
+) -> Result<Value, String> {
+    let mine = caller_inputs(file, wf);
+    let input = |name: &str| mine.iter().find(|p| p.name == name);
+    let mut out = Map::new();
+    for (name, text) in path {
+        if let Some(p) = input(name) {
+            let v = from_text(text, &p.ty, file).map_err(|m| format!("`{name}`: {m}"))?;
+            out.insert(p.name.clone(), v);
+        }
+    }
+    // Those of a query and of a form. A link gets names added to it on its
+    // way, and a form has buttons: one that is no input is passed over.
+    let take = |all: Vec<(String, String)>, out: &mut Map<String, Value>| -> Result<(), String> {
+        let mut had: Vec<&str> = vec![];
+        for (name, text) in &all {
+            let Some(p) = input(name).filter(|p| r.body.as_deref() != Some(p.name.as_str())) else {
+                continue;
+            };
+            if had.contains(&name.as_str()) || out.contains_key(name) {
+                continue;
+            }
+            had.push(name);
+            // A field left empty of an input that has a value of its own.
+            if text.is_empty() && p.default.is_some() && !matches!(p.ty.solid(), Type::Text) {
+                continue;
+            }
+            if let Some(v) = field_of(&all, name, &p.ty, file)? {
+                out.insert(name.clone(), v);
+            }
+        }
+        Ok(())
+    };
+    take(fields(query), &mut out)?;
+    if matches!(r.method.as_str(), "get" | "delete") {
+        return Ok(Value::Object(out));
+    }
+    let form = kind.split(';').next().is_some_and(|k| {
+        k.trim()
+            .eq_ignore_ascii_case("application/x-www-form-urlencoded")
+    });
+    let text = || std::str::from_utf8(raw).map_err(|_| "the body is not text in UTF-8".to_string());
+    if let Some(p) = r.body.as_deref().and_then(input) {
+        let v = match p.ty.solid() {
+            Type::Text => json!(text()?),
+            // A form as one value: each field of a record as its type, or
+            // every one as a text, of a `Json`.
+            solid if form => {
+                let all = fields(text()?);
+                let decl = match solid {
+                    Type::Named(n) => file.type_decl(n),
+                    _ => None,
+                };
+                let mut m = Map::new();
+                match decl {
+                    Some(d) => {
+                        for (name, ty) in &d.fields {
+                            if let Some(v) = field_of(&all, name, ty, file)? {
+                                m.insert(name.clone(), v);
+                            }
+                        }
+                    }
+                    None => m.extend(all.into_iter().map(|(k, v)| (k, json!(v)))),
+                }
+                Value::Object(m)
+            }
+            _ => {
+                let v: Value =
+                    serde_json::from_slice(raw).map_err(|_| "the body is not JSON".to_string())?;
+                // What a service sends holds more than what is read of it.
+                crate::expr::conform_answer(&v, &p.ty, file)
+                    .map_err(|m| format!("the body: {m}"))?
+            }
+        };
+        out.insert(p.name.clone(), v);
+        return Ok(Value::Object(out));
+    }
+    if raw.iter().all(u8::is_ascii_whitespace) {
+        return Ok(Value::Object(out));
+    }
+    if form {
+        take(fields(text()?), &mut out)?;
+        return Ok(Value::Object(out));
+    }
+    let Ok(Value::Object(body)) = serde_json::from_slice(raw) else {
+        return Err("the body is a JSON object, one entry per input, or a form".to_string());
+    };
+    for (k, v) in body {
+        if path.iter().any(|(n, _)| *n == k) {
+            return Err(format!("`{k}` is said in the address, not in the body"));
+        }
+        out.insert(k, v);
+    }
+    Ok(Value::Object(out))
+}
+
+/// The type of an answer whose status the program says: `HttpReply`.
+pub const REPLY: &str = "HttpReply";
+
+/// The type a route's workflow may return, put in a program that has a route.
+pub fn derive_types(file: &mut File) -> Vec<String> {
+    if routes(file).is_empty() {
+        return vec![];
+    }
+    match file.types.iter().find(|t| t.name == REPLY) {
+        Some(t) if t.line == 0 => return vec![],
+        Some(t) => {
+            return vec![format!(
+                "line {}: `{REPLY}` is the type of what a `route` answers with a status of its own, and this program has a type of that name: choose another",
+                t.line
+            )]
+        }
+        None => {}
+    }
+    let field = |n: &str, t: Type| (n.to_string(), t);
+    let doc = |n: &str, d: &str| (n.to_string(), d.to_string());
+    file.types.push(TypeDecl {
+        name: REPLY.to_string(),
+        params: vec![],
+        labels: vec![],
+        origin: None,
+        fields: vec![
+            field("status", Type::Int),
+            field("body", Type::Text),
+            field("location", Type::Optional(Box::new(Type::Text))),
+        ],
+        docs: vec![
+            doc("status", "the status of the answer: 200, 303, 404..."),
+            doc("body", "what is sent, as the route's `reply` says"),
+            doc(
+                "location",
+                "where a browser goes next, with a status of 301 to 308",
+            ),
+        ],
+        choices: vec![],
+        untrusted: vec![],
+        variants: vec![],
+        line: 0,
+    });
+    vec![]
+}
+
 /// Every endpoint of a program, with the workflow it opens on.
 pub fn all(file: &File) -> Vec<(&Workflow, &Expose)> {
     file.workflows
@@ -98,7 +450,11 @@ pub fn all(file: &File) -> Vec<(&Workflow, &Expose)> {
 /// Whether a program can be reached by others than its operator: a workflow
 /// is exposed, or another service calls it.
 pub fn has_door(file: &File) -> bool {
-    !file.webhooks.is_empty() || file.workflows.iter().any(|w| !w.body.exposes.is_empty())
+    !file.webhooks.is_empty()
+        || file
+            .workflows
+            .iter()
+            .any(|w| !w.body.exposes.is_empty() || !w.body.routes.is_empty())
 }
 
 /// The endpoint a request's path is for, and what follows its own path.

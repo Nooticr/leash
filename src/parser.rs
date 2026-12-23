@@ -2378,17 +2378,29 @@ impl<'s> Parser<'s> {
             } else if self.is_kw("keep")
                 && matches!(self.peek_n(1), Tok::Ident(w) if w == "journals")
             {
-                // `keep journals 90d`, `keep journals for 90d`
+                // `keep journals 90d`, `keep journals for 90d`, `keep
+                // journals last 100`
                 self.bump();
                 self.bump();
-                self.eat_kw("for");
+                let last = self.eat_kw("last");
+                if !last {
+                    self.eat_kw("for");
+                }
                 match self.bump() {
+                    Tok::Int(n) if last && n >= 1 => {
+                        f.policy.push(Policy::KeepLast(n as usize, line));
+                    }
+                    _ if last => {
+                        return Err(format!(
+                            "line {line}: `keep journals last` takes how many finished runs of each workflow are kept: `keep journals last 100`"
+                        ))
+                    }
                     Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 3_600_000) => {
                         f.policy.push(Policy::KeepJournals(d, line));
                     }
                     _ => {
                         return Err(format!(
-                            "line {line}: `keep journals` takes a duration of an hour or more: `keep journals 90d`"
+                            "line {line}: `keep journals` takes a duration of an hour or more, `keep journals 90d`, or how many finished runs of each workflow, `keep journals last 100`"
                         ))
                     }
                 }
@@ -2944,6 +2956,16 @@ impl<'s> Parser<'s> {
                         ))
                     }
                 },
+                "record" => match self.ident()?.as_str() {
+                    "result" => a.unrecorded = true,
+                    "all" => a.unrecorded = false,
+                    _ => {
+                        return Err(format!(
+                            "line {line}: agent `{}`: `record` is `all`, what every agent has, or `result`: what it was asked, what it said and what its tools answered are then not written in the run's journal",
+                            a.name
+                        ))
+                    }
+                },
                 "spotlight" => {
                     let w = self.ident()?;
                     match Spot::of(&w) {
@@ -3042,14 +3064,14 @@ impl<'s> Parser<'s> {
                 "quiet" => a.quiet = Some(self.silence()?),
                 _ => {
                     return Err(format!(
-                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `headers`, `system`, `thinking`, `tool_calls`, `tools`, `skills`, `context`, `max_tokens`, `max_turns`, `temperature`, `top_p`, `stop`, `seed`, `timeout`, `quiet`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `{key}`{}",
+                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `headers`, `system`, `thinking`, `tool_calls`, `tools`, `skills`, `context`, `max_tokens`, `max_turns`, `temperature`, `top_p`, `stop`, `seed`, `timeout`, `quiet`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `record`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `{key}`{}",
                         self.line(),
                         crate::check::near(
                             &key,
                             [
                                 "provider", "model", "does", "serve", "url", "key", "headers", "system",
                                 "thinking", "tool_calls", "tools", "skills", "context", "max_tokens", "max_turns", "timeout", "quiet",
-                                "price", "choices", "voice", "size", "language", "takes", "hears", "max_file", "max_turn_files", "temperature", "top_p", "stop", "seed", "rules", "quarantined", "spotlight"
+                                "price", "choices", "voice", "size", "language", "takes", "hears", "max_file", "max_turn_files", "temperature", "top_p", "stop", "seed", "rules", "quarantined", "spotlight", "record"
                             ]
                             .into_iter()
                         )
@@ -7816,12 +7838,62 @@ impl<'s> Parser<'s> {
     fn expose(&mut self) -> PResult<Expose> {
         let line = self.line();
         self.bump();
+        let path = self.string()?;
+        self.door("expose", path, line, None)
+    }
+
+    /// `route post "/orders/{id}" as visitor { open: yes  body: order }`, in a
+    /// workflow: a plain address of the web, answered by what the run returns.
+    fn route(&mut self) -> PResult<Route> {
+        const METHODS: [&str; 5] = ["get", "post", "put", "patch", "delete"];
+        let line = self.line();
+        self.bump();
+        let method = match self.peek() {
+            Tok::Ident(m) => m.to_string(),
+            _ => String::new(),
+        };
+        if !METHODS.contains(&method.as_str()) {
+            return Err(format!(
+                "line {line}: a route says how it is asked, `get`, `post`, `put`, `patch` or `delete`, then its path: `route get \"/orders/{{id}}\" as visitor {{ open: yes }}`"
+            ));
+        }
+        self.bump();
+        let path = self.string()?;
+        let mut r = Route {
+            path: path.clone(),
+            ..Default::default()
+        };
+        let named = format!("{} {path}", method.to_uppercase());
+        r.method = method;
+        let mut own = (Reply::Json, None);
+        r.door = self.door("route", named, line, Some(&mut own))?;
+        (r.reply, r.body) = own;
+        // Its own page may post a form back to it.
+        r.door.page = r.reply == Reply::Html;
+        Ok(r)
+    }
+
+    /// What follows the path of an endpoint, or of a route: who its callers
+    /// act as, and its settings.
+    fn door(
+        &mut self,
+        word: &str,
+        path: String,
+        line: usize,
+        mut route: Option<&mut (Reply, Option<String>)>,
+    ) -> PResult<Expose> {
         let mut e = Expose {
-            path: self.string()?,
+            path,
             line,
             ..Default::default()
         };
         if !self.eat_kw("as") {
+            if let Some((m, p)) = e.path.split_once(' ').filter(|_| route.is_some()) {
+                return Err(format!(
+                    "line {line}: a route says who its callers act as: `{word} {} \"{p}\" as visitor {{ ... }}`",
+                    m.to_lowercase()
+                ));
+            }
             return Err(format!(
                 "line {line}: an endpoint says who its callers act as: `expose \"{}\" as visitor {{ ... }}`",
                 e.path
@@ -7829,6 +7901,12 @@ impl<'s> Parser<'s> {
         }
         e.role = self.ident()?;
         if !self.is_sym("{") {
+            if let Some((m, p)) = e.path.split_once(' ').filter(|_| route.is_some()) {
+                return Err(format!(
+                    "line {line}: a route says who may call it: `{word} {} \"{p}\" as {} {{ key: NAME_OF_A_VARIABLE }}`, or `{{ open: yes }}` for anyone",
+                    m.to_lowercase(), e.role
+                ));
+            }
             return Err(format!(
                 "line {line}: an endpoint says who may call it: `expose \"{}\" as {} {{ key: NAME_OF_A_VARIABLE }}`, or `{{ open: yes }}` for anyone",
                 e.path, e.role
@@ -7880,6 +7958,26 @@ impl<'s> Parser<'s> {
                         ))
                     }
                 },
+                "reply" if route.is_some() => {
+                    let how = match self.ident().unwrap_or_default().as_str() {
+                        "json" => Reply::Json,
+                        "html" => Reply::Html,
+                        "text" => Reply::Text,
+                        _ => return Err(format!(
+                            "line {l}: `reply` is `json`, `html` or `text`: how what the run returns is sent"
+                        )),
+                    };
+                    route.iter_mut().for_each(|r| r.0 = how);
+                }
+                "body" if route.is_some() => {
+                    let name = self.ident()?;
+                    route.iter_mut().for_each(|r| r.1 = Some(name.clone()));
+                }
+                other if route.is_some() => {
+                    return Err(format!(
+                        "line {l}: a route takes `describe`, `key`, `open`, `limit`, `origins`, `wait`, `reply` and `body`, not `{other}`"
+                    ))
+                }
                 "a2a" => e.a2a = self.yes_or_no("a2a", l)?,
                 "mcp" => e.mcp = self.yes_or_no("mcp", l)?,
                 "page" => e.page = self.yes_or_no("page", l)?,
@@ -8140,6 +8238,12 @@ impl<'s> Parser<'s> {
                 b.shows = Some((ty, line));
             } else if self.is_kw("expose") && matches!(self.peek_n(1), Tok::Str(_)) {
                 b.exposes.push(self.expose()?);
+            } else if self.is_kw("route")
+                && (matches!(self.peek_n(1), Tok::Str(_))
+                    || matches!(self.peek_n(2), Tok::Str(_))
+                        && matches!(self.peek_n(1), Tok::Ident(_)))
+            {
+                b.routes.push(self.route()?);
             } else if self.is_kw("access") && matches!(self.peek_n(1), Tok::Sym("{")) {
                 b.access = Some(self.access()?);
             } else if self.is_kw("calls") && matches!(self.peek_n(1), Tok::Sym("{")) {

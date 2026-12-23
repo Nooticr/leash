@@ -651,6 +651,7 @@ fn read(path: &str) -> Report {
     // The type of a turn of each session, before anything reads a type.
     let mut linked = crate::memory::derive_types(&mut file);
     linked.extend(crate::work::derive_types(&mut file));
+    linked.extend(crate::endpoint::derive_types(&mut file));
     linked.extend(crate::others::derive_types(&mut file));
     linked.extend(crate::generic::prepare(&mut file));
     if linked.is_empty() {
@@ -1547,6 +1548,21 @@ fn lints(f: &ast::File, report: &mut Report) {
                 format!(
                     "`{}` does not say what it does: a caller reads `describe` on its card",
                     e.path
+                ),
+            ));
+        }
+    }
+    for (w, r) in crate::endpoint::routes(f) {
+        if r.door.open && r.door.limit.is_none() {
+            out.push((
+                r.door.line,
+                None,
+                Severity::Warning,
+                "open-door",
+                format!(
+                    "`{}` is open to anyone and has no `limit`: nothing bounds what a caller may have workflow `{}` begin",
+                    r.door.path,
+                    last(&w.name)
                 ),
             ));
         }

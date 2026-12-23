@@ -267,7 +267,7 @@ main() {
   ensure x.exists
   return x
 }"#,
-        "`expose` goes in a workflow of the file",
+        "`expose` and `route` go in a workflow of the file",
     );
     // A stranger gives values, not the program's workers.
     let staffed = |param: &str| {

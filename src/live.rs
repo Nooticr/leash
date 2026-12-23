@@ -942,6 +942,7 @@ impl LiveHost {
                 attempt: req.attempt,
                 kind,
                 text: text.to_string(),
+                unrecorded: req.agent.unrecorded,
             });
         }
     }

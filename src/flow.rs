@@ -67,6 +67,8 @@ struct Site {
     tools: Vec<String>,
     performers: Vec<Who>,
     ups: Vec<Who>,
+    /// It hands work on to other agents, or makes steps.
+    hands_on: bool,
 }
 
 struct Walk<'f> {
@@ -218,7 +220,7 @@ impl<'f> Walk<'f> {
     /// A task, the tools it is offered and who may perform it.
     fn site(&mut self, t: &'f Task, top: &str, performer: Option<Who>, ups: &[Who]) {
         let Some(who) = performer else { return };
-        let quarantine = self.f.agents.iter().any(|a| a.quarantined);
+        let quarantine = self.f.agents.iter().any(|a| a.quarantined || a.unrecorded);
         if self.f.agent_policies.is_empty() && !crate::egress::said(self.f) && !quarantine {
             return;
         }
@@ -239,6 +241,7 @@ impl<'f> Walk<'f> {
             tools,
             performers: vec![who],
             ups: ups.to_vec(),
+            hands_on: !t.delegates.is_empty() || t.makes.is_some(),
         });
     }
 
@@ -612,6 +615,32 @@ pub fn analyze(f: &File) -> Flow {
                 for m in said {
                     let e = format!(
                         "line {}: task `{}` of `{}` may be performed by `{agent}`, which is `quarantined`, and {m}. A quarantined agent reads untrusted text and answers in the program's words: give the task another agent, or take what the agent cannot have out of it",
+                        site.line, site.task, site.top
+                    );
+                    if !flow.errs.contains(&e) {
+                        flow.errs.push(e);
+                    }
+                }
+            }
+            // Begun again after a stop, one whose calls are not on record
+            // would not know what it did.
+            if f.agent(agent).is_some_and(|a| a.unrecorded) {
+                if site.hands_on {
+                    let e = format!(
+                        "line {}: task `{}` of `{}` may be performed by `{agent}`, whose calls are not on record (`record: result`), and hands work on or makes steps of its own: begun again after a stop, it would not know what it had handed on. Give the task another agent",
+                        site.line, site.task, site.top
+                    );
+                    if !flow.errs.contains(&e) {
+                        flow.errs.push(e);
+                    }
+                }
+                for short in &site.tools {
+                    let full = f.full_tool(short).unwrap_or_else(|| short.clone());
+                    if !crate::unrecorded::acts(f, &full) {
+                        continue;
+                    }
+                    let e = format!(
+                        "line {}: task `{}` of `{}` is offered `{full}`, which acts, and may be performed by `{agent}`, whose calls are not on record (`record: result`): begun again after a stop, it would not know what it had done. Do it in a `call` of the program's, after the task, or give the task another agent",
                         site.line, site.task, site.top
                     );
                     if !flow.errs.contains(&e) {

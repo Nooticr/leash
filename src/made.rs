@@ -305,10 +305,10 @@ impl Walk<'_> {
         if !b.listens.is_empty() || !b.ready_listens.is_empty() {
             self.err(line, "a workflow written by an agent is played inside this run: no signal or queue begins it".into());
         }
-        if !b.exposes.is_empty() {
+        if !b.exposes.is_empty() || !b.routes.is_empty() {
             self.err(
                 line,
-                "a workflow written by an agent is not reached from outside: no `expose`".into(),
+                "a workflow written by an agent is not reached from outside: no `expose`, no `route`".into(),
             );
         }
         if !b.notes.is_empty() {

@@ -352,6 +352,8 @@ pub struct Piece {
     /// `text`, `thinking`, or `tool` (the name of a tool the model began to call).
     pub kind: &'static str,
     pub text: String,
+    /// Of an agent whose words are not kept (`record: result`).
+    pub unrecorded: bool,
 }
 
 /// Where the pieces go.

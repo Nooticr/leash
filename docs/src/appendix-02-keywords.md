@@ -63,6 +63,7 @@ every word below as taken.
 | `import` | brings in a file | [Files and modules](ch13-01-files.md) |
 | `public`, `private` | who may reach a declaration of a module | [Files and modules](ch13-01-files.md) |
 | `expose` | puts a workflow at a path of the server | [Serving](ch15-02-serving.md) |
+| `route`, `reply`, `body` | puts a workflow at a plain address: a page, a form, a JSON call | [Serving](ch15-02-serving.md#pages-and-calls-of-your-own-route) |
 | `access` | who may start, watch and answer a workflow | [Roles and `ask`](ch09-01-ask.md) |
 
 ### Steps
@@ -158,6 +159,7 @@ anywhere else: a value may be called `note` or `limit`.
 | `rules`, `forbid`, `disclose` | house rules attached to an agent: what must not hold, words added to every text | [Declaring an agent](ch05-01-declaring.md) |
 | `skill`, `skills` | a folder with a SKILL.md, and the skills an agent may load | [Declaring an agent](ch05-01-declaring.md) |
 | `quarantined` | an agent that reads untrusted text and answers only in the program's words | [Untrusted text and acting tools](ch08-02-untrusted.md) |
+| `record` | an agent's setting: `record: result` keeps its words out of the run's journal | [Declaring an agent](ch05-01-declaring.md#record-result) |
 | `reads` | what a task is given to read; a tool that only reads; in a `tools` set, the tools that only read | [Tasks](ch06-01-tasks.md), [Untrusted text and acting tools](ch08-02-untrusted.md) |
 | `answer` | a task setting (`answer: [calc]`); in a test, a person's answer | [Tasks](ch06-01-tasks.md), [Tests](ch14-01-tests.md) |
 | `best` | `best of N`: candidates, and another agent picks one | [Best of N, lessons and learning](ch06-04-learning.md) |

@@ -198,7 +198,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:5:3: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `headers`, `system`, `thinking`, `tool_calls`, `tools`, `skills`, `context`, `max_tokens`, `max_turns`, `temperature`, `top_p`, `stop`, `seed`, `timeout`, `quiet`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `effort`
+main.leash:5:3: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `headers`, `system`, `thinking`, `tool_calls`, `tools`, `skills`, `context`, `max_tokens`, `max_turns`, `temperature`, `top_p`, `stop`, `seed`, `timeout`, `quiet`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `record`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `effort`
 ```
 
 The compiler also knows which provider takes which setting. Anthropic's API
@@ -543,6 +543,46 @@ and it compiles: the program may then act on `wish == "refund"`, because that
 word is the program's own. `spotlight: datamark` or `spotlight: delimit` on
 an agent marks the text from outside in what its model reads. Both are part
 of [Untrusted text and acting tools](ch08-02-untrusted.md).
+
+## `record: result`
+
+A run's journal holds what every agent was asked and what it said. That is how a run goes on after a
+crash, and how you find out later what happened. Some talk should not be written down: a patient's, a client's.
+An agent that says `record: result` leaves only what it hands in:
+
+*Listing 5-12b: an agent whose words are not kept (main.leash)*
+
+```leash
+type Mood = "calm" | "worried" | "in danger"
+
+agent listener { provider: local  model: hub::text::qwen_0_5b  record: result }
+
+main(said: Text pii) -> Mood {
+  agent: listener
+  mood: Mood = task hear {
+    goal: "How is this person? {said}"
+    ensure mood.exists
+  }
+  return mood
+}
+
+test "only the word is kept" {
+  run main(said: "I cannot sleep")
+  task hear returns "worried"
+  expect result == "worried"
+}
+```
+
+The journal says that `hear` began, how many turns it took and what they cost, which tools were called, and
+`"worried"`. The goal, the answers and what the tools were given and gave are not there.
+
+It costs two things. A task that was stopped in the middle begins again from its first turn, since there is nothing to
+take it up from. And for that reason such an agent has no tool that acts: the compiler refuses one,
+which would be called twice. Do that in a `call` after the task.
+
+The inputs of the run are the program's, and are kept: here, what the person said, on the first line. Mark them `pii` and
+give the policy `redact` and `keep journals` lines ([Protecting data](ch08-03-data.md)), or have the agent fetch the
+words itself, with a tool that reads.
 
 ## A policy for one agent
 
