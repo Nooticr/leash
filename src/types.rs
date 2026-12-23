@@ -77,6 +77,11 @@ struct Typer<'a> {
     /// The `fn` being read, as it was written (not as written out for a
     /// type).
     current: Option<String>,
+    /// Each `previous(name)` read while nothing says what `name` is: where
+    /// its loop's scope is, and the name (`rounds`).
+    unknown: Vec<(usize, String)>,
+    /// What was learned of those names, for each loop (its place).
+    learned: HashMap<usize, HashMap<String, Type>>,
 }
 
 /// What a loop's round or item reads of the one before (`previous(name)`):
@@ -424,6 +429,8 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         site: 0,
         origin: None,
         current: None,
+        unknown: vec![],
+        learned: Default::default(),
     };
     let mut gates: Vec<(&Hook, usize)> = f
         .policy_gates
@@ -3124,12 +3131,15 @@ impl<'a> Typer<'a> {
             }
             // What the name was a round or an item before: none the first time.
             Expr::Rule(name, args) if name == crate::expr::PREVIOUS => match args.as_slice() {
-                [Expr::Var(n)] => scopes
-                    .iter()
-                    .rev()
-                    .find_map(|sc| sc.get(&crate::expr::previous_key(n)))
-                    .cloned()
-                    .flatten(),
+                [Expr::Var(n)] => {
+                    let key = crate::expr::previous_key(n);
+                    let at = scopes.iter().rposition(|sc| sc.contains_key(&key))?;
+                    let ty = scopes[at][&key].clone();
+                    if ty.is_none() {
+                        self.unknown.push((at, n.clone()));
+                    }
+                    ty
+                }
                 _ => None,
             },
             // What the agent of a task did: known once the task has ended.
@@ -5527,6 +5537,62 @@ impl<'a> Typer<'a> {
         }
     }
 
+    /// The steps of a loop, read in a scope of their own that begins with
+    /// `before`: what a round yields, and the mark it carries.
+    ///
+    /// `previous(name)` may read a name that is made further down, by a step
+    /// that does not say its type (`run`, `x = for`, `let`): it is known once
+    /// they have all been read, and they are then read again, knowing it.
+    fn rounds(
+        &mut self,
+        steps: &[Step],
+        before: HashMap<String, Ty>,
+        scopes: &mut Scopes,
+        read: &mut dyn FnMut(&mut Self, &mut Scopes),
+    ) -> (Ty, Option<String>) {
+        let place = steps.as_ptr() as usize;
+        let at = scopes.len();
+        let (errs, told) = (self.errs.len(), told());
+        loop {
+            let mut scope = before.clone();
+            for (n, t) in self.learned.get(&place).into_iter().flatten() {
+                scope.insert(crate::expr::previous_key(n), Some(t.clone()));
+            }
+            scopes.push(scope);
+            self.yields.push(vec![]);
+            self.yield_mix.push(None);
+            let asked = self.unknown.len();
+            read(self, scopes);
+            let made = Self::yielded(self.yields.pop().unwrap_or_default());
+            let mix = self.yield_mix.pop().flatten();
+            let known = scopes.pop().unwrap_or_default();
+            let mut new = false;
+            let mut wanted = self.unknown.split_off(asked);
+            wanted.retain(|(of, n)| {
+                if *of != at {
+                    return true;
+                }
+                if let Some(Some(t)) = known.get(n).filter(|t| settled(t)) {
+                    let t = match t {
+                        Type::Optional(_) => t.clone(),
+                        t => Type::Optional(Box::new(t.clone())),
+                    };
+                    let here = self.learned.entry(place).or_default();
+                    new |= here.insert(n.clone(), t).is_none();
+                }
+                false
+            });
+            if !new {
+                self.unknown.extend(wanted);
+                return (made, mix);
+            }
+            // What was said of the first reading is said again by the next.
+            self.errs.truncate(errs);
+            forget(told);
+            (self.lit, self.one_mix) = (None, None);
+        }
+    }
+
     fn step(&mut self, s: &Step, scopes: &mut Scopes, out: &Type, wf: &str) {
         match s {
             Step::Task(t) => {
@@ -5709,19 +5775,16 @@ impl<'a> Typer<'a> {
                     );
                 }
                 let over_mix = self.mixed_in(&f.iter, scopes, &[]);
-                scopes.push(if f.parallel.is_none() {
-                    carried(&f.steps)
-                } else {
-                    HashMap::new()
-                });
-                bind(scopes, &f.var, item, over_mix);
-                self.yields.push(vec![]);
-                self.yield_mix.push(None);
-                self.steps(&f.steps, scopes, out, wf);
-                scopes.pop();
-                let made = Self::yielded(self.yields.pop().unwrap_or_default())
-                    .map(|t| Type::List(Box::new(t)));
-                let yielded_mix = self.yield_mix.pop().flatten();
+                let before = match f.parallel {
+                    None => carried(&f.steps),
+                    Some(_) => HashMap::new(),
+                };
+                let (made, yielded_mix) =
+                    self.rounds(&f.steps, before, scopes, &mut |own, scopes| {
+                        bind(scopes, &f.var, item.clone(), over_mix.clone());
+                        own.steps(&f.steps, scopes, out, wf);
+                    });
+                let made = made.map(|t| Type::List(Box::new(t)));
                 if let Some(b) = &f.bind {
                     bind(scopes, b, made, yielded_mix);
                 }
@@ -5790,15 +5853,12 @@ impl<'a> Typer<'a> {
             Step::Repeat(r) => {
                 let mut round = carried(&r.steps);
                 round.insert("round".to_string(), Some(Type::Int));
-                scopes.push(round);
-                self.yields.push(vec![]);
-                self.yield_mix.push(None);
-                self.steps(&r.steps, scopes, out, wf);
-                let cond = self.expr(&r.until, scopes, &mut vec![], r.line);
-                self.boolean(&cond, r.line, &format!("`until {}`", r.src));
-                scopes.pop();
-                let made = Self::yielded(self.yields.pop().unwrap_or_default());
-                let yielded_mix = self.yield_mix.pop().flatten();
+                let (made, yielded_mix) =
+                    self.rounds(&r.steps, round, scopes, &mut |own, scopes| {
+                        own.steps(&r.steps, scopes, out, wf);
+                        let cond = own.expr(&r.until, scopes, &mut vec![], r.line);
+                        own.boolean(&cond, r.line, &format!("`until {}`", r.src));
+                    });
                 if let Some(b) = &r.bind {
                     bind(scopes, b, made, yielded_mix);
                 }
@@ -6369,6 +6429,34 @@ fn as_text(t: &Type) -> Option<Type> {
 /// Binds a name in the innermost scope. `mixed` is why it holds two kinds of
 /// choice, kept beside it (under a key no program can spell) so the refusal
 /// that comes later can still name the two kinds.
+/// Whether a type is known all through: `[]` alone is a list of nobody
+/// knows what.
+fn settled(t: &Ty) -> bool {
+    fn whole(t: &Type) -> bool {
+        !t.is_hole()
+            && match t {
+                Type::Optional(t) | Type::List(t) | Type::Map(t) => whole(t),
+                Type::Tuple(all) => all.iter().all(whole),
+                _ => true,
+            }
+    }
+    t.as_ref().is_some_and(|t| whole(t) && !t.is_nothing())
+}
+
+/// How much an editor has been told so far (`READS`).
+fn told() -> usize {
+    READS.with(|r| r.borrow().as_ref().map_or(0, Vec::len))
+}
+
+/// Takes back what an editor was told since.
+fn forget(told: usize) {
+    READS.with(|r| {
+        if let Some(kept) = r.borrow_mut().as_mut() {
+            kept.truncate(told);
+        }
+    });
+}
+
 fn bind(scopes: &mut Scopes, name: &str, ty: Ty, mixed: Option<String>) {
     let item = ITEM.with(|i| i.get());
     if item > 0 {

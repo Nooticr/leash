@@ -366,6 +366,27 @@ fn status_says_the_kind_of_each_failure_and_what_a_batch_gathered() {
         "{said}"
     );
     assert!(!said.contains("from run  at step"), "{said}");
+    // One that was asked for at an endpoint says which, and how.
+    for (more, line) in [
+        (json!({}), "begun by: a call of the endpoint /desk\n"),
+        (
+            json!({"mcp": {"client": "desktop"}}),
+            "begun by: a call of the endpoint /desk, over MCP (desktop)\n",
+        ),
+        (
+            json!({"a2a": {"message": "m1"}}),
+            "begun by: a call of the endpoint /desk, by another agent (A2A)\n",
+        ),
+    ] {
+        let mut first: Value = serde_json::from_str(&lines[0]).unwrap();
+        let mut origin = json!({"endpoint": "/desk"});
+        let more = more.as_object().unwrap().clone();
+        origin.as_object_mut().unwrap().extend(more);
+        first["data"]["origin"] = origin;
+        std::fs::write(d.join("e.jsonl"), format!("{first}\n")).unwrap();
+        let (_, said) = leash_in(&d, &["status", "e.jsonl", "--view", "lines"]);
+        assert!(said.contains(line), "{said}");
+    }
     assert!(
         said.contains("3 attempt(s) refused (2 auth, 1 output)"),
         "{said}"

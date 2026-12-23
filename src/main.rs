@@ -2003,6 +2003,18 @@ fn origin_line(o: &serde_json::Map<String, Value>) -> String {
     if o.contains_key("ready") {
         return format!("work ready in {}", text("ready"));
     }
+    if o.contains_key("endpoint") {
+        // How it was asked for there, where it was not a plain request.
+        let by = match (o.get("mcp"), o.get("a2a")) {
+            (Some(m), _) => match m["client"].as_str() {
+                Some(client) => format!(", over MCP ({client})"),
+                None => ", over MCP".to_string(),
+            },
+            (_, Some(_)) => ", by another agent (A2A)".to_string(),
+            _ => String::new(),
+        };
+        return format!("a call of the endpoint {}{by}", text("endpoint"));
+    }
     if let Some(nth) = o.get("again").and_then(|v| v.as_u64()) {
         let first = match text("first") == text("run") {
             true => String::new(),

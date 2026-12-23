@@ -5459,7 +5459,8 @@ parallel {
   `repeat`, it is what `name` was at the end of the round before; in a
   `for` whose items come one after the other, what it was at the end of the
   item before. The first time it is none, so it is a value that may be
-  none (`previous(review)?.note ?? "nothing yet"`). It reads the nearest
+  none (`previous(review)?.note ?? "nothing yet"`), of the type `name` has,
+  wherever in the loop it is made. It reads the nearest
   loop around whose own steps give `name` a value (a value given inside an
   `if` or a loop of its own is gone when the round ends); it is refused
   outside a loop and in a `for ... parallel`, whose items come in no order.

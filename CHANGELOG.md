@@ -191,6 +191,8 @@ at their moment, where they could be half a minute late. A run that only waits c
 
 **What behaves differently**
 
+- `previous(name)` has the type of `name` wherever in the loop it is made: `previous(total).upper` of a
+  `total` made by a later `let`, `run` or `for` was found when the program ran, and is refused by `leash check`.
 - A test whose program calls a tool that no `tool` line answers fails, and says which line to add.
   Before, an agent that went on after the failed call could hide it.
 - A test sends its `signal` lines one at a time, each once the run waits again, and
@@ -207,13 +209,21 @@ at their moment, where they could be half a minute late. A run that only waits c
 
 **Fixed.** All of these are in 2.8.0.
 
+- **What had failed was tried again when its run woke up.** A payment that was refused, and set
+  aside by an `isolated` loop, was sent once more each time the run was played again: after an
+  answer, a signal, a restart. A `call` or a check that failed is on the record, and stays failed.
+- **A model's turns were counted again** when a step was played again after an answer: in
+  `leash status`, in the costs, and against a `budget` of credits.
+- **`leash fork --set` passed a task's checks by.** The value set is held to its `ensure`s.
+- **`--stream yes` showed nothing of an answer** until it was whole, for the models that hand it in
+  with a tool. The words of a result that is a text now come as they are written.
 - **A run could charge twice.** A workflow offered to an agent as a tool, which failed, was begun again
   each time the run was taken up.
 - **Text from outside lost its mark** through some methods (`.to_json`, `.flatten`, a lambda that rebuilds a
   record, and others), and could then reach a tool that acts without the compiler saying so. The ways found, 43
   of them, are closed. `leash check` also lists every `.vouch` now: it left some out.
 - **Signals were lost.** One sent just after a run was asked for, before its first line was written;
-  and one taken by a way of a `race` that then lost.
+  and one that a step heard and then lost, when another ended the wait for it.
 - **Runs that never went on.** One begun by `spawn`, or by an approval that is `queued`, in a program with `use
   context`, was never given its values and stayed at `starting`. One whose agent worked beside an open
   question or wait was not taken up after a restart.

@@ -13963,6 +13963,36 @@ test "loops inside loops, rounds that read the round before, a chain" {
         &one("  let round = 2\n  r = repeat up to 2 until out.exists {\n    task t -> out: Text { goal: \"g\" ensure out.exists }\n    yield out\n  }\n  return r"),
         "`round` is already a name here",
     );
+    // A name made further down, by a step that does not say its type, has
+    // one all the same: that of what the step makes.
+    let before = |made: &str, read: &str| {
+        format!(
+            "type L {{ goal: Text }}\nfn show(l: L) -> Text = l.goal\nworkflow one(n: Int) -> List<L> {{ return [L {{ goal: \"g{{n}}\" }}] }}\nmain() -> Text {{\n  rounds = for n in range(1, 2) {{\n    let was = {read}\n    {made}\n    yield \"{{was}}\"\n  }}\n  return rounds.join(\";\")\n}}\n"
+        )
+    };
+    let sum = "let sum = n * 10";
+    refused(&before(sum, "previous(sum).upper"), "is read of an Int?");
+    refused(
+        &before(sum, "(previous(sum) ?? 0).upper"),
+        "an Int has no `.upper`",
+    );
+    accepted(&before(sum, "(previous(sum) ?? 0) + 1"));
+    let found = "found = for q in [\"a\"] {\n      run one(n) -> l\n      yield l\n    }";
+    refused(
+        &before(found, "(previous(found) ?? []).map(l => show(l))"),
+        "a List<L>, where a L is expected",
+    );
+    accepted(&before(
+        found,
+        "(previous(found) ?? []).flatten.map(l => show(l))",
+    ));
+    // Through a loop in a loop, and through a name that reads its own.
+    let deep = "found = for q in [\"a\"] {\n      let more = (previous(more) ?? 0) + n\n      yield more\n    }";
+    refused(
+        &before(deep, "(previous(found) ?? []).map(l => show(l))"),
+        "an Int, where a L is expected",
+    );
+    accepted(&before(deep, "(previous(found) ?? []).map(l => l + 1)"));
 }
 
 /// An eval hands the workflow an agent by its name: the same cases, played
