@@ -94,9 +94,6 @@ struct Server {
     stream: bool,
     /// The server listens on this machine's own address only.
     loopback: bool,
-    /// The earlier versions of the program that runs are still on, read back
-    /// from the versions kept beside the journals, by plan.
-    old: Mutex<std::collections::HashMap<String, Arc<Program>>>,
     /// In a workspace: the name of this member, and all the members (this one
     /// among them), set once every one of them is built. A signal this
     /// member's runs emit is handed to the others. Empty for a program served
@@ -162,9 +159,6 @@ struct Tenants {
     map: Mutex<std::collections::HashMap<String, Arc<Server>>>,
     gate: crate::tenant::Gate,
     addr: Mutex<String>,
-    /// The earlier versions some tenant's runs are still on, each read once
-    /// for all the tenants whose copy holds the same.
-    old: Mutex<Vec<Arc<Program>>>,
     /// The runs folder `leash serve` was given, whose `.access` holds the
     /// tenants' tokens: one for every member of a workspace.
     access: std::path::PathBuf,
@@ -208,59 +202,12 @@ impl std::ops::Deref for On<'_> {
 /// on the version it began on; only a run that is on none the server can read
 /// is given the newest (the engine then says why it cannot be played).
 fn on_version<'a>(server: &'a Server, journal: &str) -> Result<On<'a>, String> {
-    let Some(plan) = std::fs::read_to_string(journal)
-        .ok()
-        .and_then(|t| crate::versions::plan_of(&t))
-    else {
-        return Ok(On::Newest(&server.program));
-    };
-    if plan == server.program.plan || !crate::versions::is_kept(journal, &plan) {
-        return Ok(On::Newest(&server.program));
-    }
-    let kept = crate::versions::store_of(journal).join(&plan);
-    let mut old = lock(&server.old);
-    if let Some(p) = old.get(&plan) {
-        if reads_as(p, &kept) {
-            return Ok(On::Earlier(p.clone()));
-        }
-    }
-    // Read once for every tenant whose copy holds the same: after a program
-    // changed, each of a thousand tenants may have a run on the one before.
-    // A tenant whose copy differs (its locks) has its own.
-    crate::versions::unchanged(&crate::versions::store_of(journal), &plan)?;
-    let mut all = lock(&server.tenants.old);
-    let held = all
-        .iter()
-        .find(|p| p.plan == plan && reads_as(p, &kept))
-        .cloned();
-    let p = match held {
-        Some(p) => p,
-        None => {
-            let mut p =
-                crate::versions::load(&crate::versions::store_of(journal), &plan, &server.program)?;
-            crate::footprint::slim(&mut p);
-            let p = Arc::new(p);
-            // Held here alone: no tenant plays on it any more.
-            all.retain(|p| Arc::strong_count(p) > 1);
-            all.push(p.clone());
-            crate::footprint::walked();
-            p
-        }
-    };
-    drop(all);
-    old.insert(plan, p.clone());
-    Ok(On::Earlier(p))
-}
-
-/// Whether an earlier version, read from the copy of one tenant, is what the
-/// copy in `kept` reads as: from that very copy, or from one still there that
-/// holds the same files and the same locks.
-fn reads_as(p: &Program, kept: &std::path::Path) -> bool {
-    let Some(from) = p.file.pins.as_deref().and_then(|t| t.parent()) else {
-        return false;
-    };
-    from == kept
-        || crate::versions::holds(from).is_some_and(|h| crate::versions::holds(kept) == Some(h))
+    Ok(
+        match crate::versions::on_shared(&server.program, journal)? {
+            Some(p) => On::Earlier(p),
+            None => On::Newest(&server.program),
+        },
+    )
 }
 
 struct Request {
@@ -921,7 +868,6 @@ fn build(
             n => Some(n as usize),
         }),
         addr: Mutex::new(String::new()),
-        old: Mutex::new(vec![]),
         access: std::path::PathBuf::from(access),
     });
     let server = build_for(
@@ -1028,7 +974,6 @@ fn build_for(
         secret,
         stream,
         loopback,
-        old: Mutex::new(Default::default()),
         me,
         peers,
         hears,

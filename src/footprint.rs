@@ -41,8 +41,11 @@ pub fn walked() {
     WALKED.store(true, Ordering::Relaxed);
 }
 
-/// Gives back what runs have freed since the last time, if any has walked.
+/// Lets go of what nothing has asked for in ten minutes, and gives back what
+/// runs have freed since the last time, if any has walked.
 pub fn give_back() {
+    // An earlier version a run still waits on is read again when it goes on.
+    crate::versions::let_go(std::time::Duration::from_secs(600));
     if WALKED.swap(false, Ordering::Relaxed) {
         give_back_now();
     }

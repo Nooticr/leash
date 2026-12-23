@@ -10000,6 +10000,14 @@ leash serve app/ --host 0.0.0.0 --runs /runs \
   their turn. A stream (`/events`, a socket) holds its connection and its
   thread until the run ends or the reader leaves: count them in
   `--max-connections`.
+- **Memory.** The program is held once, and shared by every run, branch and
+  tenant; an earlier version some run is still on is held once for every
+  tenant whose copy of it is the same. A run that waits or has ended holds
+  nothing: its journal is on disk. A run being walked holds its journal and
+  its conversation, so `--max-runs` bounds the memory too; without it every
+  run is walked at once. What ended runs freed goes back to the machine at
+  the sweeper's next look (30 seconds). With glibc the server keeps two
+  allocator arenas; `MALLOC_ARENA_MAX`, when set, decides instead.
 - **Connections kept open.** An HTTP/1.1 connection answers request after
   request: each answer says `connection: keep-alive` and `keep-alive:
   timeout=N`, and the connection waits at most `--keep-alive` seconds (5)

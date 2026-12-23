@@ -1972,8 +1972,8 @@ impl Program {
     /// left, and anything that should not be there.
     pub fn audit(&self, journal: &str) -> Result<audit::Audit, String> {
         // A run is read against the version it is on.
-        let on = versions::on(self, journal)?;
-        let me = on.as_ref().unwrap_or(self);
+        let on = versions::on_shared(self, journal)?;
+        let me = on.as_deref().unwrap_or(self);
         let j = Journal::existing(journal)?;
         let name = j
             .events
@@ -2027,8 +2027,8 @@ impl Program {
 
     /// Every call the run made to a tool that acts, with who said yes to it.
     pub fn actions(&self, journal: &str) -> Result<Vec<audit::Action>, String> {
-        let on = versions::on(self, journal)?;
-        let me = on.as_ref().unwrap_or(self);
+        let on = versions::on_shared(self, journal)?;
+        let me = on.as_deref().unwrap_or(self);
         let j = Journal::existing(journal)?;
         Ok(audit::actions(&me.file, &j.events))
     }
@@ -2682,8 +2682,8 @@ pub fn answer_edited(
     role: &str,
     who: Option<&str>,
 ) -> Result<(), String> {
-    let on = versions::on(program, journal)?;
-    let file = &on.as_ref().unwrap_or(program).file;
+    let on = versions::on_shared(program, journal)?;
+    let file = &on.as_deref().unwrap_or(program).file;
     // The settings the rules were given, kept beside the runs.
     let beside = std::path::Path::new(journal)
         .parent()
@@ -2728,8 +2728,8 @@ fn stop_word(journal: &str) -> Option<host::Stopped> {
 /// set while the word has not been heard yet.
 pub fn cancel(program: &Program, journal: &str, role: &str, reason: &str) -> Result<Value, String> {
     // The run's own version says who may stop it.
-    let on = versions::on(program, journal)?;
-    let program = on.as_ref().unwrap_or(program);
+    let on = versions::on_shared(program, journal)?;
+    let program = on.as_deref().unwrap_or(program);
     // One at a time with whoever answers a question of this run.
     let _turn = journal::take_turn(journal)?;
     let j = Journal::existing(journal)?;
@@ -2792,8 +2792,8 @@ pub fn cancelling(journal: &str) -> bool {
 /// played.
 pub fn wind_up(program: &Program, journal: &str) -> Result<Value, String> {
     // Wound up by the version it began on, so that its hooks play.
-    let on = versions::on(program, journal)?;
-    let program = on.as_ref().unwrap_or(program);
+    let on = versions::on_shared(program, journal)?;
+    let program = on.as_deref().unwrap_or(program);
     let now = status(journal)?;
     if now["cancelling"] != true {
         return Ok(now);

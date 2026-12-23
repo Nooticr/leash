@@ -24,6 +24,14 @@
   (`concurrent`, `--max-runs`). Live, 62 runs used up a quota of 150 an hour in seven minutes, and
   everything else of that tenant was refused with 429 until the hour ended. A start is now counted
   when its journal is made, and never again.
+- **`leash serve` holds one program in memory, whatever the runs and the tenants.** Every run, and
+  every branch of a `parallel`, copied the whole program; the first run of each tenant on a version
+  read it again; an earlier version was held once per tenant; what the engine works out of the whole
+  program was worked out by each run; and the allocator kept what ended runs had freed. With a
+  program of 980 workflows, 20 tenants at work took 7.6 GB; they now take under 300 MB, and the
+  same runs end sooner. A server on glibc uses two allocator arenas unless `MALLOC_ARENA_MAX` says
+  otherwise. In the Rust API `Program::file` is an `Arc<File>`: reading it is unchanged, and a caller
+  that changes it goes through `Arc::make_mut`.
 - **A length passed by little is not asked for again.** `should report.words <= 2000` met with 2,025
   words had the whole report written a second time to lose 25. An upper bound on the words or the
   characters of a text, in a `should`, passed by a tenth or less, is now kept at once and journaled
