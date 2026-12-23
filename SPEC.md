@@ -9040,7 +9040,7 @@ workflow main(order: Text, cents: Int) -> Text {
 - *Isolation is the folder.* A tenant's state is `<runs>/tenants/<id>/`: its
   journals, `board.json` (figures, notes, carried work, memory, sessions,
   lessons, rule settings, sampling state, the windows of its limits),
-  `signals/`, `watch/`, versions kept, `quota.starts`, `transport/`. The engine
+  `signals/`, `watch/`, versions kept, `quota.starts`, `.schedules.json`, `transport/`. The engine
   finds all of it *beside the journals*, so a path is never made from a tenant
   in a feature: the folder is chosen once, from the id, where the run, the
   server or the command begins, and the engine refuses a journal outside the
@@ -9104,8 +9104,15 @@ workflow main(order: Text, cents: Int) -> Text {
 - *A schedule and a full quota.* A scheduled moment the quota refuses stays due
   until the full window turns, if that is at most an hour past the grace a
   late moment has (`LEASH_SCHEDULE_GRACE_SECS`): an hourly window loses no
-  scheduled run. One that would wait longer (the day is full), or that a later
-  moment of the same schedule overtakes, is missed, and the server says so.
+  scheduled run. What waits is kept in the tenant's folder (`.schedules.json`),
+  so a server that stops meanwhile loses none: the next one begins it, once.
+  One that would wait longer (the day is full), or that no server could begin
+  in time, is missed, and told: the server's log says so, and its run is on the
+  tenant's list, `failed`, with the reason `missed: ...` and `missed: true` in
+  its `origin`. Nothing of that run is played or counted. Of a schedule that
+  comes often, the first moment missed is told so, and those that follow until
+  the window turns are only logged. A moment that a later one of the same
+  schedule overtakes while it waits is only logged too: the later one is made.
 - *A run accepted before it can begin.* A tenant's key may come after its first
   run was asked for. The run is accepted, its state is `starting`, and it is
   tried again when a key is given (`PUT /tenants/{id}`), at every sweep
