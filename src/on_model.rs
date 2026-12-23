@@ -47,7 +47,7 @@ pub fn put_on(program: &mut Program, spec: &str) -> Result<Vec<String>, String> 
     };
     let mut moved = 0;
     let mut unpriced = vec![];
-    for a in &mut program.file.agents {
+    for a in &mut std::sync::Arc::make_mut(&mut program.file).agents {
         if !matches!(a.provider.as_str(), "anthropic" | "openai") || a.does.is_some() {
             continue;
         }

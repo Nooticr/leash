@@ -155,6 +155,9 @@ struct Tenants {
     map: Mutex<std::collections::HashMap<String, Arc<Server>>>,
     gate: crate::tenant::Gate,
     addr: Mutex<String>,
+    /// The earlier versions some tenant's runs are still on, each read once
+    /// for all the tenants whose copy holds the same.
+    old: Mutex<Vec<Arc<Program>>>,
     /// The runs folder `leash serve` was given, whose `.access` holds the
     /// tenants' tokens: one for every member of a workspace.
     access: std::path::PathBuf,
@@ -207,17 +210,50 @@ fn on_version<'a>(server: &'a Server, journal: &str) -> Result<On<'a>, String> {
     if plan == server.program.plan || !crate::versions::is_kept(journal, &plan) {
         return Ok(On::Newest(&server.program));
     }
+    let kept = crate::versions::store_of(journal).join(&plan);
     let mut old = lock(&server.old);
     if let Some(p) = old.get(&plan) {
-        return Ok(On::Earlier(p.clone()));
+        if reads_as(p, &kept) {
+            return Ok(On::Earlier(p.clone()));
+        }
     }
-    let p = Arc::new(crate::versions::load(
-        &crate::versions::store_of(journal),
-        &plan,
-        &server.program,
-    )?);
+    // Read once for every tenant whose copy holds the same: after a program
+    // changed, each of a thousand tenants may have a run on the one before.
+    // A tenant whose copy differs (its locks) has its own.
+    crate::versions::unchanged(&crate::versions::store_of(journal), &plan)?;
+    let mut all = lock(&server.tenants.old);
+    let held = all
+        .iter()
+        .find(|p| p.plan == plan && reads_as(p, &kept))
+        .cloned();
+    let p = match held {
+        Some(p) => p,
+        None => {
+            let mut p =
+                crate::versions::load(&crate::versions::store_of(journal), &plan, &server.program)?;
+            crate::footprint::slim(&mut p);
+            let p = Arc::new(p);
+            // Held here alone: no tenant plays on it any more.
+            all.retain(|p| Arc::strong_count(p) > 1);
+            all.push(p.clone());
+            crate::footprint::walked();
+            p
+        }
+    };
+    drop(all);
     old.insert(plan, p.clone());
     Ok(On::Earlier(p))
+}
+
+/// Whether an earlier version, read from the copy of one tenant, is what the
+/// copy in `kept` reads as: from that very copy, or from one still there that
+/// holds the same files and the same locks.
+fn reads_as(p: &Program, kept: &std::path::Path) -> bool {
+    let Some(from) = p.file.pins.as_deref().and_then(|t| t.parent()) else {
+        return false;
+    };
+    from == kept
+        || crate::versions::holds(from).is_some_and(|h| crate::versions::holds(kept) == Some(h))
 }
 
 struct Request {
@@ -253,6 +289,9 @@ pub fn serve_streaming(
     stream: bool,
 ) -> Result<(), String> {
     let (token, loopback) = guard(addr, &[&program])?;
+    crate::footprint::few_regions();
+    let mut program = program;
+    crate::footprint::slim(&mut program);
     let listener = TcpListener::bind(addr).map_err(|e| format!("{addr}: {e}"))?;
     let server = build(
         Arc::new(program),
@@ -299,6 +338,9 @@ pub fn serve_member(
     remote: Remote,
 ) -> Result<(), String> {
     let (token, loopback) = guard(addr, &[&program])?;
+    crate::footprint::few_regions();
+    let mut program = program;
+    crate::footprint::slim(&mut program);
     let listener = TcpListener::bind(addr).map_err(|e| format!("{addr}: {e}"))?;
     let server = build(
         Arc::new(program),
@@ -363,6 +405,7 @@ pub fn serve_workspace_over(
         let programs: Vec<&Program> = ws.members.iter().map(|m| &m.program).collect();
         guard(addr, &programs)?
     };
+    crate::footprint::few_regions();
     let org = crate::org::json(&ws);
     let name = ws.name().to_string();
     let listener = TcpListener::bind(addr).map_err(|e| format!("{addr}: {e}"))?;
@@ -373,8 +416,10 @@ pub fn serve_workspace_over(
         if m.program.file.workflows.is_empty() {
             continue;
         }
+        let mut program = m.program;
+        crate::footprint::slim(&mut program);
         let server = build(
-            Arc::new(m.program),
+            Arc::new(program),
             &format!("{runs}/{}", m.name),
             stream,
             token.clone(),
@@ -869,6 +914,7 @@ fn build(
             n => Some(n as usize),
         }),
         addr: Mutex::new(String::new()),
+        old: Mutex::new(vec![]),
         access: std::path::PathBuf::from(access),
     });
     let server = build_for(
@@ -1974,6 +2020,7 @@ fn start_loops(root: &Arc<Server>, tag: &str) {
         let mut states: std::collections::HashMap<String, SweepState> = Default::default();
         loop {
             std::thread::sleep(every);
+            crate::footprint::give_back();
             // A server that stops begins nothing more: the next one looks.
             if crate::serve_ops::draining() {
                 continue;
@@ -4424,6 +4471,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                 }
                 active.remove(&id);
                 drop(active);
+                crate::footprint::walked();
                 if !server.program.file.locks.is_empty() {
                     if let Ok(s) = crate::status(&path) {
                         parked_on_locks(&server, &id, &s);
@@ -4433,6 +4481,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
             }
         }
         lock(&server.active).remove(&id);
+        crate::footprint::walked();
     });
 }
 

@@ -210,7 +210,7 @@ pub fn listing(
         }],
         ..Default::default()
     };
-    let mut host = crate::live::LiveHost::new(&file);
+    let mut host = crate::live::LiveHost::new(&std::sync::Arc::new(file));
     let listed = host.listed(set)?;
     Ok(listed
         .iter()
