@@ -1,6 +1,8 @@
 //! A `public lock` of one member of a workspace, held by the runs of several:
 //! over a transport, and in a file beside their folders.
 
+mod support_port;
+
 use leash::board::{Board, FileBoard};
 use leash::host::{Call, Host, ToolSpec, Turn, TurnRequest};
 use leash::meet::Meet;
@@ -368,11 +370,7 @@ fn a_run_parked_in_one_member_goes_on_when_the_other_lets_go() {
 #[test]
 fn a_workspace_in_one_process_shares_them_too() {
     let d = shop("one-process");
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = support_port::free_port();
     let ws = leash::workspace::load(&s(&d)).unwrap();
     let runs = s(&d.join("runs"));
     std::env::remove_var("LEASH_TOKEN");

@@ -2,6 +2,8 @@
 //! killed, restarted, crowded, fed what is not HTTP, watched by `/metrics`.
 #![cfg(unix)]
 
+mod support_port;
+
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -99,11 +101,7 @@ fn project(name: &str) -> PathBuf {
 }
 
 fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+    support_port::free_port()
 }
 
 struct Served {

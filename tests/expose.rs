@@ -2,6 +2,8 @@
 //! contract over HTTP and a socket, on a real server, and the `remote`
 //! agent that speaks it from the other side.
 
+mod support_port;
+
 use leash::host::{Host, Msg, ToolSpec, TurnRequest};
 use leash::{Engine, LiveHost, Outcome, Program};
 use serde_json::{json, Value};
@@ -95,11 +97,7 @@ fn server() -> String {
     static URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     URL.get_or_init(|| {
         std::env::set_var("EXPOSE_TEST_KEY", "s3cret");
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
+        let port = support_port::free_port();
         let runs = scratch("runs");
         let program = accepted(DESK);
         std::thread::spawn(move || {

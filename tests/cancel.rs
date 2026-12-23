@@ -2,6 +2,8 @@
 //! who may tell it, what is wound up, and what a caller of an endpoint and
 //! a task handed to a remote agent each see of it.
 
+mod support_port;
+
 use leash::host::{open_spec, Call, Host, Stopper, ToolCall, ToolSpec, Turn, TurnRequest};
 use leash::{Engine, Outcome, Program, Value};
 use serde_json::json;
@@ -675,11 +677,7 @@ fn far() -> String {
     static URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     URL.get_or_init(|| {
         std::env::remove_var("LEASH_TOKEN");
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
+        let port = support_port::free_port();
         let runs = far_runs();
         let program = accepted(FAR);
         std::thread::spawn(move || {

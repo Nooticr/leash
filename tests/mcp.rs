@@ -4,6 +4,8 @@
 //! nothing between two requests (2026-07-28), played here by stand-ins that
 //! say what they were sent.
 
+mod support_port;
+
 use leash::{Engine, Outcome, Program};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -84,11 +86,7 @@ workflow private(word: Text) -> Text {
 /// A server of Leash, on a port of its own, for as long as the tests run.
 fn serve(src: &str, runs: &str) -> String {
     std::env::set_var("MCP_TEST_KEY", "s3cret");
-    let port = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = support_port::free_port();
     let (program, runs) = (accepted(src), scratch(runs));
     std::thread::spawn(move || {
         leash::serve::serve(program, &runs, &format!("127.0.0.1:{port}")).unwrap();

@@ -4,6 +4,8 @@
 //! members), `leash org`, and one process that serves them all. No model is
 //! asked anywhere: the members compute, say and listen.
 
+mod support_port;
+
 use leash::host::{open_spec, Call, Host, ToolSpec, Turn, TurnRequest};
 use leash::{Engine, Outcome, Program};
 use serde_json::{json, Value};
@@ -2050,11 +2052,7 @@ fn until<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
 
 fn serve(d: &Path, runs: &Path) -> String {
     std::env::remove_var("LEASH_TOKEN");
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = support_port::free_port();
     let ws = leash::workspace::load(&s(d)).unwrap_or_else(|e| panic!("{}", e.join("\n")));
     let runs = s(runs);
     std::thread::spawn(move || {

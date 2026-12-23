@@ -5,6 +5,8 @@
 //! What the page does once open is played in a real browser by
 //! `tests/view_page.js` (`the_page_in_a_browser`, below).
 
+mod support_port;
+
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
@@ -74,11 +76,7 @@ fn leash(program: &PathBuf, port: u16, more: &[&str], token: Option<&str>) -> Co
 }
 
 fn serve(program: &PathBuf, more: &[&str], token: Option<&str>) -> Served {
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = support_port::free_port();
     let child = leash(program, port, more, token).spawn().unwrap();
     let served = Served { child, port };
     for _ in 0..500 {

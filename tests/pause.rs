@@ -1,6 +1,8 @@
 //! Pausing: what a run does and does not do once told, who may tell it, what
 //! goes on when it is let go, for one run, a workflow and a whole program.
 
+mod support_port;
+
 use leash::host::{open_spec, Host, ToolCall, ToolSpec, Turn, TurnRequest};
 use leash::{Engine, Outcome, Program, Value};
 use serde_json::json;
@@ -440,11 +442,7 @@ impl Drop for Served {
 }
 
 fn serve(program: &Path, runs: &Path) -> Served {
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = support_port::free_port();
     let child = std::process::Command::new(env!("CARGO_BIN_EXE_leash"))
         .arg("serve")
         .arg(program)

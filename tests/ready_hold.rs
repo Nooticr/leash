@@ -9,6 +9,8 @@
 //! says where each listener stands. In a binary of its own: it runs
 //! `leash serve`.
 
+mod support_port;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
@@ -37,11 +39,7 @@ fn dir(name: &str) -> PathBuf {
 }
 
 fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+    support_port::free_port()
 }
 
 /// `work` begins for each job ready, and fails at once: the service it calls

@@ -6,6 +6,8 @@
 //! added there is tried here the day it lands: each one, as another tenant,
 //! with that tenant's token, must be refused before it is looked up.
 
+mod support_port;
+
 use serde_json::{json, Value};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
@@ -62,11 +64,7 @@ fn wait_for(port: u16) {
 }
 
 fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+    support_port::free_port()
 }
 
 /// Every test of this file sets the same operator token: the variable is the

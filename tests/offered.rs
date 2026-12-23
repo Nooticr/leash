@@ -3,6 +3,8 @@
 //! policy, untrusted text, rings and depth, a person asked inside it, and
 //! tests that script it.
 
+mod support_port;
+
 use leash::board::FileBoard;
 use leash::host::{open_spec, Call, Host, Msg, ToolCall, ToolSpec, Turn, TurnRequest};
 use leash::{Engine, Outcome, Program};
@@ -1358,11 +1360,7 @@ fn the_server_lists_the_runs_that_called_a_workflow() {
     let runs = d.join("served-runs");
     std::fs::create_dir_all(&runs).unwrap();
     std::fs::copy(&done, runs.join("r1.jsonl")).unwrap();
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = support_port::free_port();
     let program = accepted(STUDIO);
     let r = runs.to_string_lossy().to_string();
     std::thread::spawn(move || {

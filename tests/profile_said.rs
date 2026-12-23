@@ -6,6 +6,8 @@
 //! per schedule. In a binary of its own: it runs `leash serve` and reads what it
 //! says.
 
+mod support_port;
+
 use std::io::Read;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -71,11 +73,7 @@ fn a_profile_that_cannot_be_read_is_said_once_for_the_tenant_not_for_each_schedu
     let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let dead = closed.local_addr().unwrap().port();
     drop(closed);
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = support_port::free_port();
     let mut child = Command::new(env!("CARGO_BIN_EXE_leash"))
         .args([
             "serve",

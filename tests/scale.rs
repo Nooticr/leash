@@ -4,6 +4,8 @@
 //! share of its own, so a hundred thousand tenants do not all begin at the
 //! same second; and one clock looks after all the tenants of a server.
 
+mod support_port;
+
 use leash::ast::Schedule;
 use leash::board::{Board, FileBoard};
 use leash::keep::Op;
@@ -213,11 +215,7 @@ fn a_when_holds_from_the_tenants_profile_and_the_notes() {
 // One clock, many tenants
 
 fn serve(program: Program, runs: &Path) -> String {
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = support_port::free_port();
     let runs = s(runs);
     std::thread::spawn(move || {
         leash::serve::serve(program, &runs, &format!("127.0.0.1:{port}")).unwrap();

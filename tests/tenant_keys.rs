@@ -5,6 +5,8 @@
 //! folder by `PUT /tenants/{id}`, and a tenant with none gets an error. In a
 //! binary of its own, since it sets the process's variables.
 
+mod support_port;
+
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
@@ -203,11 +205,7 @@ fn each_tenant_calls_with_its_own_key_and_never_with_the_shared_one() {
     std::fs::write(d.join("main.leash"), PROGRAM).unwrap();
     let program = leash::Program::load(&d.join("main.leash").to_string_lossy()).unwrap();
     let runs = dir("runs");
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = support_port::free_port();
     let r = runs.to_string_lossy().to_string();
     std::thread::spawn(move || {
         leash::serve::serve(program, &r, &format!("127.0.0.1:{port}")).unwrap();

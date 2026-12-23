@@ -2,6 +2,8 @@
 //! as each service calls it, signed by the hand of this test and not by the
 //! engine's; and what the compiler refuses of one.
 
+mod support_port;
+
 use leash::Program;
 use ring::hmac;
 use serde_json::{json, Value};
@@ -55,11 +57,7 @@ impl Drop for Served {
 }
 
 fn serve(dir: &Path, vars: &[(&str, &str)]) -> Served {
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = support_port::free_port();
     let child = Command::new(BIN)
         .args(["serve", ".", "--runs", "runs", "--port", &port.to_string()])
         .current_dir(dir)

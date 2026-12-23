@@ -13262,6 +13262,50 @@ workflow main() -> Text {{
     assert_eq!(*tools.lock().unwrap(), vec!["submit".to_string()]);
 }
 
+/// What a person answered is not rewritten by a fork: a no made a yes would
+/// let a call through. The run goes back to the question, and is answered.
+#[test]
+fn a_fork_changes_no_answer_and_goes_back_to_the_question() {
+    let p = accepted(
+        r#"
+use roles { owner }
+main() -> Text {
+  access { run: [owner]  decide: [owner] }
+  ask owner -> ok: Approval { label: "Pay?" }
+  return "paid"
+}"#,
+    );
+    let journal = scratch("fork-answer.jsonl");
+    let play = |j: &str| {
+        Engine::live(&p)
+            .journal(j)
+            .run(None, &json!({}), &json!({}), "owner")
+            .unwrap()
+            .outcome
+    };
+    assert!(matches!(play(&journal), Outcome::Waiting));
+    leash::answer(&journal, "1.1", "reject", None, "owner").unwrap();
+    assert!(matches!(play(&journal), Outcome::Failed(_)));
+    let fork = |to: &str, at, set| leash::travel::fork(&p.file, &journal, to, at, set, "owner");
+    let to = scratch("fork-answer-2.jsonl");
+    for step in ["ok", "1.1", "main/ok"] {
+        let e = fork(&to, None, Some((step, json!("approve")))).unwrap_err();
+        assert!(
+            e.contains("is a question") && e.contains("`leash answer`"),
+            "{e}"
+        );
+        assert!(!std::path::Path::new(&to).exists());
+        // The point it names is the one where the question was open.
+        let at = e.split("--at ").nth(1).unwrap().split('`').next().unwrap();
+        let _ = std::fs::remove_file(&to);
+        fork(&to, Some(at.parse().unwrap()), None).unwrap();
+        assert!(matches!(play(&to), Outcome::Waiting), "{at}");
+        leash::answer(&to, "1.1", "approve", None, "owner").unwrap();
+        assert!(matches!(&play(&to), Outcome::Done(v) if v == "paid"));
+        std::fs::remove_file(&to).unwrap();
+    }
+}
+
 #[test]
 fn a_run_is_forked_from_a_past_point_with_a_result_changed_and_plays_on_from_there() {
     let submit = |v: &str| {

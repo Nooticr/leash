@@ -161,6 +161,12 @@ fn a_run_goes_on_in_the_place_of_another() {
     );
     let e = leash::cancel(&r.p, &r.at("first"), "owner", "enough").unwrap_err();
     assert!(e.contains(&format!("run `{}` goes on", two.id)), "{e}");
+    let (list, _) = leash::runs::list(&r.dir, &leash::runs::Wanted::default());
+    assert_eq!(list.len(), 1, "{list:?}");
+    assert_eq!(
+        (&list[0]["goes_on"], &list[0]["why"]),
+        (&json!(two.id), &json!(format!("goes on as {}", two.id)))
+    );
 
     // The second takes the signals nobody took, and those alone.
     let done = r.play(&two.id, "account", &two.inputs, Some(two.origin.clone()));
@@ -372,4 +378,23 @@ workflow mother() -> Text {
 
 fn wf_of(s: &Spawn) -> &str {
     &s.workflow
+}
+
+/// `leash cancel` takes the program, then the run: the other way round, it
+/// says so, and does not read the journal as a program.
+#[test]
+fn a_journal_given_for_the_program_is_said_so() {
+    let r = Runs::new("order", ACCOUNT);
+    r.play("first", "account", &json!({"user": "ana"}), None);
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_leash"))
+        .args(["cancel", &r.at("first"), ".", "--as", "owner"])
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    let wanted = format!("`leash cancel . {}`", r.at("first"));
+    assert!(
+        said.contains("is the journal of a run") && said.contains(&wanted),
+        "{said}"
+    );
 }

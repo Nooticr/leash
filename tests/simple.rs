@@ -3,6 +3,8 @@
 //! another with one agent changed is one line too (`eval "..." = desk(b)`);
 //! and what the compiler refuses says what to write instead.
 
+mod support_port;
+
 use leash::ast::{AgentDecl, EvalDecl};
 use leash::Program;
 
@@ -565,11 +567,7 @@ fn a_command_line_no_command_takes_says_what_to_type_instead() {
 fn a_model_server_that_is_not_listening_is_said_so_at_once() {
     let dir = scratch("down");
     // A port nothing listens on: one that was bound, and let go.
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = support_port::free_port();
     std::fs::write(
         dir.join("main.leash"),
         format!(

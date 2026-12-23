@@ -4,6 +4,8 @@
 //! a person may carry a parked run to the newest when what it waits for is in
 //! it; a version nobody needs is pruned.
 
+mod support_port;
+
 use leash::host::{open_spec, Call, Host, ToolSpec, Turn, TurnRequest};
 use leash::{Engine, Outcome, Program, Value};
 use serde_json::json;
@@ -544,11 +546,7 @@ fn serve(src: &str, runs: &std::path::Path, prog: &std::path::Path) -> String {
     std::fs::write(prog.join("main.leash"), src).unwrap();
     let program =
         Program::load(&prog.to_string_lossy()).unwrap_or_else(|e| panic!("{}", e.join("\n")));
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = support_port::free_port();
     let runs = runs.to_string_lossy().to_string();
     std::thread::spawn(move || {
         let _ = leash::serve::serve(program, &runs, &format!("127.0.0.1:{port}"));

@@ -158,6 +158,11 @@ at their moment, where they could be half a minute late. A run that only waits c
 - **Clearer words** for a workflow or a tool called as a function is
   (`let a = greet("Ana")`): the compiler answers with the step to write,
   `run greet(name: ...) -> result` or `call look_up(order: ...) -> result: Text`.
+- `leash history` lists the signals a run waited for and what came. `leash fork --set` of a
+  question says how to go back to it with `--at`: what a person answered is not rewritten, since a
+  no made a yes would let a call through that nobody allowed.
+- `call shop.refund(...)` is answered with the form to write, `call refund(...)`: the set's name is
+  how a policy speaks of a tool.
 
 **Other words, measured.** `leash tune . route --by coach --limit "2.00 USD"` tries
 other texts for a task's `goal` or an agent's `system` against an `eval`: right

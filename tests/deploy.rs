@@ -2,6 +2,8 @@
 //! it safe and the policy says so (`migrate waiting runs auto`); the others
 //! stay, with the reason; a deployment says `version_deployed` once.
 
+mod support_port;
+
 use leash::deploy::{self, Mode, Options, State};
 use leash::host::{open_spec, Call, Host, ToolSpec, Turn, TurnRequest};
 use leash::{Engine, Outcome, Program, Value};
@@ -537,11 +539,7 @@ fn serve(src: &str, at: &Place) -> String {
     std::fs::write(at.prog.join("main.leash"), src).unwrap();
     let program =
         Program::load(&at.prog.to_string_lossy()).unwrap_or_else(|e| panic!("{}", e.join("\n")));
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = support_port::free_port();
     let runs = at.runs.to_string_lossy().to_string();
     std::thread::spawn(move || {
         let _ = leash::serve::serve(program, &runs, &format!("127.0.0.1:{port}"));

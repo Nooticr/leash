@@ -30,6 +30,9 @@ const POINTS: &[&str] = &[
     "call.done",
     "ask.waiting",
     "ask.answered",
+    "signal.waiting",
+    "signal.received",
+    "signal.timeout",
     "branch.taken",
     "repeat.round",
     "loop.expanded",
@@ -92,6 +95,16 @@ pub fn history(journal: &str) -> Result<Vec<Point>, String> {
                         format!(": {}", short(&d["value"], 60))
                     }
                 ),
+                "signal.waiting" => {
+                    format!("waits for {}", d["signal"].as_str().unwrap_or(""))
+                }
+                "signal.received" => format!(
+                    "{} from {}: {}",
+                    d["signal"].as_str().unwrap_or(""),
+                    d["by"].as_str().unwrap_or("nobody named"),
+                    short(&d["value"], 60)
+                ),
+                "signal.timeout" => "nothing came in time".to_string(),
                 "branch.taken" => short(d, 60),
                 "repeat.round" => short(d, 60),
                 "loop.broke" => crate::journal::left_early(d, "broke"),
@@ -196,10 +209,16 @@ pub fn fork(
                         )
                     })
                     .collect();
-                return Err(format!(
-                    "no step {addr} ended in {from}. The steps that ended: {}",
-                    done.join(", ")
-                ));
+                if let Some(why) = heard(&evs, addr) {
+                    return Err(why);
+                }
+                return Err(match done.is_empty() {
+                    true => format!("no step {addr} ended in {from}, and none did: `leash history` lists its events, and `--at <event>` goes back to one of them"),
+                    false => format!(
+                        "no step {addr} ended in {from}. The steps that ended: {}",
+                        done.join(", ")
+                    ),
+                });
             };
             let path = evs[i]["path"].as_str().unwrap_or("").to_string();
             if let Some(ty) = type_of(file, &path) {
@@ -280,6 +299,42 @@ pub fn fork(
         kept: cut,
         dropped: total - cut,
         changed,
+    })
+}
+
+/// What a person answered, or what a signal brought, is never rewritten: the
+/// record would say of somebody what they did not say, and a no made a yes
+/// would let a call through. The run goes back to before it was heard, and
+/// hears it anew. `None`: the step is neither.
+fn heard(evs: &[Value], addr: &str) -> Option<String> {
+    let of = |e: &Value| {
+        let path = e["path"].as_str().unwrap_or("");
+        e["addr"] == *addr || path == addr || path.rsplit('/').next() == Some(addr)
+    };
+    let i = evs.iter().rposition(|e| {
+        matches!(e["kind"].as_str(), Some("ask.answered" | "signal.received")) && of(e)
+    })?;
+    let asked = evs[i]["kind"] == "ask.answered";
+    // The question of this answer, or the wait for this signal.
+    let before = evs[..i]
+        .iter()
+        .rposition(|e| {
+            let kind = if asked {
+                "ask.waiting"
+            } else {
+                "signal.waiting"
+            };
+            e["kind"] == kind && of(e) && (!asked || e["data"]["id"] == evs[i]["data"]["id"])
+        })
+        .map_or(i, |w| w + 1);
+    Some(if asked {
+        format!(
+            "{addr} is a question, and what a person answered is theirs alone to change: go back to where it was asked with `--at {before}`, then answer it again with `leash answer`"
+        )
+    } else {
+        format!(
+            "{addr} is a wait for a signal, and what came is not a step's result to change: `--at {before}` goes back to where it waited, and the new run hears what its inbox holds, that signal among it if it is still there"
+        )
     })
 }
 

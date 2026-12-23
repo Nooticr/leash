@@ -1,6 +1,8 @@
 //! A word to an agent at work: when it is read, by whom, what stays as it was,
 //! and that a run played again says the same thing at the same place.
 
+mod support_port;
+
 use leash::host::{open_spec, Host, Msg, ToolCall, ToolSpec, Turn, TurnRequest};
 use leash::{Engine, Outcome, Program, Value};
 use serde_json::json;
@@ -423,11 +425,7 @@ fn no_key_of_the_machine_is_kept_beside_the_journal() {
 #[test]
 fn over_http() {
     let (_, _, j, p) = at_work("http");
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = support_port::free_port();
     let mut server = std::process::Command::new(env!("CARGO_BIN_EXE_leash"))
         .args(["serve", &p, "--host", "127.0.0.1", "--port"])
         .args([&port.to_string(), "--runs"])

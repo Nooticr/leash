@@ -10908,9 +10908,9 @@ leash run my-program/ --journal runs/r2.jsonl
 The run as it stood after any event is its journal cut there: resumed, it
 plays what is not on record and reads back what is. `leash history` lists
 the points worth going back to (each step that ended and what it gave, each
-question and its answer, each branch taken and round played, how the run
-ended), numbered by their place in the journal. `leash fork` writes a new
-run, from one of these:
+question and its answer, each signal waited for and what came, each branch
+taken and round played, how the run ended), numbered by their place in the
+journal. `leash fork` writes a new run, from one of these:
 
 - **`--at N`**: the run as it stood after event N. Played on, it does again
   everything after that point: what a model wrote then is asked again, a
@@ -10919,7 +10919,10 @@ run, from one of these:
 - **`--set STEP=JSON`**: the run as it stood when that step ended, with its
   result replaced by this one. The value is held to the step's type first,
   and refused if it is not one. Everything after the step is played again,
-  on the new value.
+  on the new value. A step is a task or a `call`: what a person answered is
+  not replaced this way (a no made a yes would let a call through that
+  nobody allowed). `--at` goes back to before the question, and somebody who
+  may answer it answers it again.
 
 The fork is a run of its own: a new file (one that exists is never written
 over), a new id (what it asks of a tool goes under keys of its own), the

@@ -940,6 +940,16 @@ fn a_workflow_or_a_tool_called_as_a_function_is_answered_with_its_step() {
         ("tool-named", "let a = §look_up§(order: \"A-17\")", call),
         ("tool-given", "let a = §look_up§(\"A-17\")", call),
         (
+            "call-of-a-set",
+            "§call§ shop.look_up(order: \"A-17\") -> a: Text",
+            "a step calls a tool by its own name: `call look_up(...)`. `shop.look_up` is how a policy speaks of it",
+        ),
+        (
+            "call-in-a-set",
+            "§call shop::look_up§(order: \"A-17\") -> a: Text",
+            "a step calls a tool by its own name, `call look_up(...)`",
+        ),
+        (
             "typed-run",
             "run greet(name: \"Ana\") -> a§:§ Text",
             "`greet` says what type it gives: here its result has a name and no type, `-> a`",

@@ -2,6 +2,8 @@
 //! sends, and who may reach it. Stand-ins for the hub and for services are
 //! a few lines of sockets; no model, no key, no network beyond this machine.
 
+mod support_port;
+
 use leash::{Engine, Outcome, Program};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -487,11 +489,7 @@ workflow main() -> Text {
   ensure hello.exists
   return hello
 }"#;
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = support_port::free_port();
     let runs = scratch("serve-runs");
     let program = Program::parse(src).unwrap();
     {

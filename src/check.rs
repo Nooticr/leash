@@ -5206,11 +5206,19 @@ impl<'a> Checker<'a> {
                         }
                     }
                     if !self.tools.contains(c.tool.as_str()) {
-                        let hint = near(&c.tool, self.tools.iter().copied());
-                        self.err(
-                            c.line,
-                            format!("`call {}`: tool is not imported{hint}", c.tool),
-                        );
+                        // `bank::charge`, or `bank.charge`: the name of the
+                        // set is the policy's word for the tool.
+                        let own = c.tool.rsplit("::").next().unwrap_or(&c.tool);
+                        let said = if own != c.tool && self.tools.contains(own) {
+                            format!(
+                                "`call {}`: a step calls a tool by its own name, `call {own}(...)`",
+                                c.tool
+                            )
+                        } else {
+                            let hint = near(&c.tool, self.tools.iter().copied());
+                            format!("`call {}`: tool is not imported{hint}", c.tool)
+                        };
+                        self.err(c.line, said);
                     }
                     for (_, x) in &c.args {
                         self.names(x, scopes, &mut vec![], c.line);

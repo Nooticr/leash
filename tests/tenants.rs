@@ -6,6 +6,8 @@
 //! at once, with signals interleaved, and a noisy tenant at its quota beside
 //! a quiet one.
 
+mod support_port;
+
 use leash::host::{open_spec, Call, Host, ToolSpec, Turn, TurnRequest};
 use leash::{Engine, Outcome, Program};
 use serde_json::{json, Value};
@@ -87,11 +89,7 @@ impl Host for Nothing {
 }
 
 fn serve(program: Program, runs: &Path) -> String {
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = support_port::free_port();
     let runs = s(runs);
     std::thread::spawn(move || {
         leash::serve::serve(program, &runs, &format!("127.0.0.1:{port}")).unwrap();

@@ -672,7 +672,9 @@ play it on with: leash run . --journal again.jsonl
 
 The fork stands where the run stood after event 4: the question is open
 again. `--set STEP=JSON` forks from the end of a step with its result
-replaced, to see what the rest of the run does with another value.
+replaced, to see what the rest of the run does with another value. A step is
+a task or a `call`. What a person answered is not replaced: go back to before
+the question with `--at`, as here, and answer it again.
 
 `leash trace run.jsonl` writes the run as OpenTelemetry spans (OTLP/JSON):
 printed, written with `--out`, or sent to a collector with `--to

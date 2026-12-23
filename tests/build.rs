@@ -5,6 +5,8 @@
 
 #![cfg(unix)]
 
+mod support_port;
+
 use leash::{Engine, Outcome, Program};
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -140,11 +142,7 @@ impl Drop for Served {
     }
 }
 fn serve(dir: &Path) -> Served {
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = support_port::free_port();
     let child = Command::new("python3")
         .args(["-m", "http.server", "--bind", "127.0.0.1"])
         .arg(port.to_string())

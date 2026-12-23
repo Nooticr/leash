@@ -4,6 +4,8 @@
 //! (`provider: remote`), played here by a stand-in that says what it was
 //! sent.
 
+mod support_port;
+
 use leash::{Engine, Outcome, Program};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -88,11 +90,7 @@ workflow private(word: Text) -> Text {
 /// A server of Leash, on a port of its own, for as long as the tests run.
 fn serve(src: &str, runs: &str) -> String {
     std::env::set_var("A2A_TEST_KEY", "s3cret");
-    let port = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = support_port::free_port();
     let (program, runs) = (accepted(src), scratch(runs));
     std::thread::spawn(move || {
         leash::serve::serve(program, &runs, &format!("127.0.0.1:{port}")).unwrap();
@@ -623,11 +621,7 @@ fn the_version_before_is_spoken_too() {
 /// What a server of the program at `path` answers at each address, begun as
 /// the command line begins it.
 fn served(path: &str, public: Option<&str>, asked: &[&str]) -> Vec<(u16, Value)> {
-    let port = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = support_port::free_port();
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_leash"));
     command
         .args(["serve", path, "--port", &port.to_string()])

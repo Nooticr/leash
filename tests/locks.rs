@@ -2,6 +2,8 @@
 //! at a time. Played on a real board file, with real journals, by several
 //! runs at once, as the command line and the server do.
 
+mod support_port;
+
 use leash::board::{Board, FileBoard};
 use leash::host::{open_spec, Call, Host, Stopper, ToolSpec, Turn, TurnRequest};
 use leash::{Engine, Outcome, Program};
@@ -1112,11 +1114,7 @@ workflow asks(id: Text = "A") -> Text {
 
     /// The project served, once it answers, and its address.
     fn serve(dir: &PathBuf, args: &[&str]) -> (Killed, String) {
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
+        let port = support_port::free_port();
         let server = Killed(
             leash(dir)
                 .args(["serve", ".", "--runs", "runs", "--port", &port.to_string()])

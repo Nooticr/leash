@@ -424,7 +424,13 @@ impl Parser<'_> {
             ),
             "uuid" => format!("`uuid()` gives a value: {AN_ID}"),
             // A step begun as it should be, and written another way.
-            "call" => "`call` is written `call tool(input: value) -> name: Type`".into(),
+            // `call bank.charge(...)`: the policy speaks of a tool that way.
+            "call" => match (next, self.peek_n(2), self.peek_n(3)) {
+                (Tok::Ident(set), Tok::Sym("."), Tok::Ident(tool)) => format!(
+                    "a step calls a tool by its own name: `call {tool}(...)`. `{set}.{tool}` is how a policy speaks of it"
+                ),
+                _ => "`call` is written `call tool(input: value) -> name: Type`".into(),
+            },
             "fail" => "`fail` says why, in quotes: `fail \"nothing to send\"`, or `fail \"{why}\"` for a value".into(),
             "wait" => "`wait` is given a time, `wait 5m` or `wait n * 30s`, a moment, `wait until day`, or a signal, `wait for signal answered timeout 3d -> answer`".into(),
             "emit" => "`emit` is written `emit signal(value)`".into(),
