@@ -26,13 +26,16 @@ const GLANCE: Duration = Duration::from_millis(50);
 pub(crate) struct Watch {
     race: Option<Halt>,
     quiet: Option<Duration>,
+    /// The silence the step under way allows, which stands before what its
+    /// agent and its tools say.
+    step: Option<Duration>,
     /// When the time is over, and how long it was.
     due: Option<(Instant, Duration)>,
 }
 
 thread_local! {
     static WATCH: std::cell::RefCell<Watch> = const {
-        std::cell::RefCell::new(Watch { race: None, quiet: None, due: None })
+        std::cell::RefCell::new(Watch { race: None, quiet: None, step: None, due: None })
     };
 }
 
@@ -63,34 +66,63 @@ impl Quiet {
         let quiet = said
             .and_then(crate::expr::duration_ms)
             .map(|ms| Duration::from_millis(ms.max(0) as u64));
-        WATCH.with(|w| w.borrow_mut().quiet = quiet);
+        WATCH.with(|w| {
+            let mut w = w.borrow_mut();
+            w.quiet = w.step.or(quiet);
+        });
         Quiet
     }
 }
 
 impl Drop for Quiet {
     fn drop(&mut self) {
-        WATCH.with(|w| w.borrow_mut().quiet = None);
+        WATCH.with(|w| {
+            let mut w = w.borrow_mut();
+            w.quiet = w.step;
+        });
     }
 }
 
+/// What a step says of the time it has, in milliseconds.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Limits {
+    pub within: Option<u64>,
+    pub quiet: Option<u64>,
+}
+
 /// While it stands, no wait of this thread goes on past the time its step
-/// has. A step within a step has its own, and not that of the one around it.
-pub(crate) struct Due(Option<(Instant, Duration)>);
+/// has, nor past the silence it allows. A step within a step has its own, and
+/// not those of the one around it.
+pub(crate) struct Due(Option<(Instant, Duration)>, Option<Duration>);
 
 impl Due {
-    pub(crate) fn of(ms: Option<u64>) -> Due {
-        let due = ms.map(|ms| {
+    pub(crate) fn of(limits: Limits) -> Due {
+        let due = limits.within.map(|ms| {
             let long = Duration::from_millis(ms);
             (Instant::now() + long, long)
         });
-        Due(WATCH.with(|w| std::mem::replace(&mut w.borrow_mut().due, due)))
+        Due::set(due, limits.quiet.map(Duration::from_millis))
+    }
+
+    /// What stood before is given back.
+    fn set(due: Option<(Instant, Duration)>, step: Option<Duration>) -> Due {
+        WATCH.with(|w| {
+            let mut w = w.borrow_mut();
+            w.quiet = step;
+            Due(
+                std::mem::replace(&mut w.due, due),
+                std::mem::replace(&mut w.step, step),
+            )
+        })
     }
 }
 
 impl Drop for Due {
     fn drop(&mut self) {
-        WATCH.with(|w| w.borrow_mut().due = self.0);
+        WATCH.with(|w| {
+            let mut w = w.borrow_mut();
+            (w.due, w.step, w.quiet) = (self.0, self.1, self.1);
+        });
     }
 }
 

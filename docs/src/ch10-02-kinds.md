@@ -596,7 +596,7 @@ same to a program that only waits. Three limits tell them apart:
 
 | | Written on | How long |
 |---|---|---|
-| `quiet` | an `agent`, a `tools`, an `api` | nothing at all may come |
+| `quiet` | an `agent`, a `tools`, an `api`, a `task`, between the braces of a `call` | nothing at all may come |
 | `timeout` | a `tools`, an `api` | one call may take |
 | `within` | a `task`, between the braces of a `call` | one attempt of the task, or one try of the call, may take |
 
@@ -664,7 +664,9 @@ ok    the long one has more time than the short one  (23 events)
 - **`quiet: 30s`** counts from the last sign of life: a piece of a model's
   answer or of its thinking, a piece of a service's answer, a message or a
   report of progress of a tool server. A model that writes for ten minutes is
-  let write. One that says nothing for thirty seconds is given up.
+  let write. One that says nothing for thirty seconds is given up. A step can have
+  a silence of its own, which stands before its agent's or its service's: `quiet: 2m` in a
+  `task` that thinks long, `quiet: s.pages * 10s` in the `call` of one item of a loop.
 - **`within: s.seconds * 20s`** is worked out for each film as its call begins:
   a scene of three seconds has a minute, one of thirty has ten. On a task,
   `within: 2m` is for one attempt, its turns and its tools together.

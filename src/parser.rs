@@ -7527,6 +7527,7 @@ impl<'s> Parser<'s> {
             out_type: Type::List(Box::new(item_ty)),
             on_fail: None,
             within: None,
+            quiet: None,
             shared: None,
             line,
             num: next_num(&mut n),
@@ -8029,7 +8030,7 @@ impl<'s> Parser<'s> {
                 if b.calls.is_some() {
                     return Err(format!("line {line}: a workflow has `calls` once"));
                 }
-                let (on_fail, within) = self.call_policy("calls", "", line)?;
+                let (on_fail, within, quiet) = self.call_policy("calls", "", line)?;
                 if on_fail.as_deref().is_some_and(crate::failure::skips) {
                     return Err(format!(
                         "line {line}: `calls`: `skip` goes on without the answer, and each `call` says for itself whether it can (its type is `Text?` then): write it between that call's own braces"
@@ -8038,6 +8039,7 @@ impl<'s> Parser<'s> {
                 b.calls = Some(Calls {
                     on_fail,
                     within,
+                    quiet,
                     line,
                 });
             } else if self.is_kw("before") || self.is_kw("after") {
@@ -9004,17 +9006,22 @@ impl<'s> Parser<'s> {
         what: &str,
         rest: &str,
         line: usize,
-    ) -> PResult<(Option<Vec<Action>>, Option<Within>)> {
-        let (mut held, mut within) = (None, None);
+    ) -> PResult<(Option<Vec<Action>>, Option<Within>, Option<Within>)> {
+        let (mut held, mut within, mut quiet) = (None, None, None);
         while !self.eat_sym("}") {
             if self.eat_sym(",") {
                 continue;
             }
-            if self.setting("within")? {
-                if within.is_some() {
-                    return self.err(&format!("`{what}` says `within:` once"));
+            let silence = self.setting("quiet")?;
+            if silence || self.setting("within")? {
+                let (word, limit) = match silence {
+                    true => ("quiet", &mut quiet),
+                    false => ("within", &mut within),
+                };
+                if limit.is_some() {
+                    return self.err(&format!("`{what}` says `{word}:` once"));
                 }
-                within = Some(self.within()?);
+                *limit = Some(self.within(word)?);
                 continue;
             }
             if !(self.is_kw("on") && self.is_kw_at(1, "fail")) {
@@ -9026,12 +9033,12 @@ impl<'s> Parser<'s> {
             self.bump();
             self.fail_into(&mut held, &format!("`{what}`"), line)?;
         }
-        if held.is_none() && within.is_none() {
+        if held.is_none() && within.is_none() && quiet.is_none() {
             return Err(format!(
                 "line {line}: `{what}`: nothing stands between its braces: leave them out, or say how long a call may take (`within: 20s`) and what it does when the tool fails (`on fail transient {{ retry 3 backoff 2s }}`)"
             ));
         }
-        Ok((held, within))
+        Ok((held, within, quiet))
     }
 
     fn actions_block(&mut self) -> PResult<Vec<Action>> {
@@ -9422,9 +9429,9 @@ impl<'s> Parser<'s> {
         // What is done when it fails is no part of what it is: a run
         // under way keeps a call it made under another policy.
         let (num, def) = (next_num(n), self.fingerprint(start));
-        let (on_fail, within) = match self.eat_sym("{") {
+        let (on_fail, within, quiet) = match self.eat_sym("{") {
             true => self.call_policy(&format!("call {tool}"), "(...) -> x: Text", line)?,
-            false => (None, None),
+            false => (None, None, None),
         };
         Ok(Step::Call(CallStep {
             tool,
@@ -9433,6 +9440,7 @@ impl<'s> Parser<'s> {
             out_type,
             on_fail,
             within,
+            quiet,
             shared: None,
             line,
             num,
@@ -9641,6 +9649,7 @@ impl<'s> Parser<'s> {
                 out_type: ty.clone().unwrap_or(Type::Text),
                 on_fail: None,
                 within: None,
+                quiet: None,
                 shared: None,
                 line,
                 num: next_num(n),
@@ -9670,6 +9679,7 @@ impl<'s> Parser<'s> {
                 out_type: ty.clone().unwrap_or(Type::Text),
                 on_fail: None,
                 within: None,
+                quiet: None,
                 shared: None,
                 line,
                 num: next_num(n),
@@ -9903,6 +9913,7 @@ impl<'s> Parser<'s> {
             out_type,
             on_fail: None,
             within: None,
+            quiet: None,
             shared: None,
             line,
             num: next_num(n),
@@ -11219,15 +11230,15 @@ impl<'s> Parser<'s> {
         }))
     }
 
-    /// `within: 2m` of a task or a call, its word read.
-    fn within(&mut self) -> PResult<Within> {
+    /// `within: 2m` or `quiet: 20s` of a task or a call, its word read.
+    fn within(&mut self, word: &str) -> PResult<Within> {
         let line = self.line();
         let from = self.toks[self.pos].start;
         let how = self.lasts(
-            "within:",
+            &format!("{word}:"),
             line,
             1_000..=86_400_000,
-            "1 second to 1 day (`within: 2m`, `within: n * 1s`)",
+            &format!("1 second to 1 day (`{word}: 2m`, `{word}: n * 1s`)"),
         )?;
         let end = self.toks[self.pos - 1].end;
         Ok(Within {
@@ -11507,6 +11518,7 @@ impl<'s> Parser<'s> {
             best: None,
             on_fail: t.on_fail.clone(),
             within: None,
+            quiet: None,
             house: true,
             kept: Default::default(),
             line,
@@ -11612,6 +11624,7 @@ impl<'s> Parser<'s> {
             autonomy: None,
             fixes: vec![],
             within: None,
+            quiet: None,
             example: None,
             allow_empty: false,
             unchecked_ok: false,
@@ -11664,7 +11677,12 @@ impl<'s> Parser<'s> {
                 if t.within.is_some() {
                     return self.err("a task says `within:` once");
                 }
-                t.within = Some(self.within()?);
+                t.within = Some(self.within("within")?);
+            } else if self.setting("quiet")? {
+                if t.quiet.is_some() {
+                    return self.err("a task says `quiet:` once");
+                }
+                t.quiet = Some(self.within("quiet")?);
             } else if self.setting("by")? {
                 t.by = Some(self.agent_ref()?);
             } else if self.setting("system")? {
@@ -11805,6 +11823,7 @@ impl<'s> Parser<'s> {
                             "unchecked",
                             "reuse",
                             "within",
+                            "quiet",
                             "best",
                             "ensure",
                             "should",

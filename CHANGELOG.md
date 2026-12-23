@@ -138,7 +138,8 @@ the first time. What came of it is above and below, and the programs, with each 
 
 **What has stopped is told from what takes long.** `quiet: 30s` on an agent, an `api` or a tool
 server gives up on what has not said a word for so long: an answer that takes an hour and
-never rests is waited for. `within: 2m` on a task or a `call` is how long one attempt may take, and
+never rests is waited for. A task or a `call` may have a silence of its own, and so each item of a
+loop: `quiet: item.pages * 10s`. `within: 2m` on a task or a `call` is how long one attempt may take, and
 may be worked out: `within: scene.seconds * 20s`.
 
 **A chat is sent as a chat.** `history: turns.take_last(20)` in a task sends what was said before as the

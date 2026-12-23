@@ -166,7 +166,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         // In a test, an answer that takes a while is there once so much time
         // has gone by.
-        let limit = self.limit_of(c.within.as_ref())?;
+        let limit = self.limits_of(c.within.as_ref(), c.quiet.as_ref())?;
         let ms = self.host.tool_takes(&full, &args);
         let due = crate::quiet::Due::of(limit);
         match self.answer_after(&format!("{a}#call{n}"), p, ms, None) {

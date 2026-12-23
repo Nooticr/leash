@@ -230,6 +230,11 @@ fn it_is_said_where_it_means_something() {
         "a `remote` agent's run is waited for as long as its `timeout` says",
     );
     refused(
+        &agent("provider: remote  url: \"https://x.example/a\"  key: K")
+            .replace("goal:", "quiet: 10s  goal:"),
+        "a `remote` agent's run is waited for as long as its `timeout` says",
+    );
+    refused(
         &agent("provider: anthropic  model: \"claude-sonnet-5-6\"  quiet: 200"),
         "`quiet` is how long nothing at all may come",
     );
@@ -264,6 +269,44 @@ fn a_step_that_takes_too_long_is_given_up_within_the_time_it_has() {
     assert!(why.contains("it was not done within 1s"), "{why}");
     assert_eq!(journal.matches("\"call.failed\"").count(), 2);
     assert!(took < Duration::from_secs(5), "{took:?}");
+}
+
+/// `quiet` of a step: an item of a loop, a task, each call of a workflow. It
+/// stands before what the agent and the service say.
+#[test]
+fn a_step_says_how_long_it_may_be_silent() {
+    let port = service();
+    let api = format!(
+        "use roles {{ owner }}\napi rows {{ url: \"http://127.0.0.1:{port}\"  quiet: 20s  tool look(at: Text) -> Text reads get \"/{{at}}\" \"Looks.\" }}\n"
+    );
+    // The first says nothing and is let go of; the second speaks for three
+    // seconds, and is heard to the end.
+    let (out, took, _) = play(&format!(
+        "{api}main() -> Text {{\n  let all = for x in [\"silent\", \"slow\"] parallel 2 {{\n    call look(at: x) -> r: Text? {{ quiet: (8 - x.len) * 1s  on fail {{ notify owner \"{{failure}}: {{failure_reason}}\" skip }} }}\n    yield r ?? \"silent\"\n  }}\n  return all.join(\",\")\n}}\n"
+    ));
+    let Outcome::Done(all) = out else {
+        panic!("{out:?}")
+    };
+    assert_eq!(all, "silent,xxxxxx");
+    assert!(took < Duration::from_secs(8), "{took:?}");
+    let (out, _, _) = play(&format!(
+        "{api}main() -> Text {{ calls {{ quiet: 1s }}  call look(at: \"silent\") -> r: Text  return r }}\n"
+    ));
+    let Outcome::Failed(why) = out else {
+        panic!("{out:?}")
+    };
+    assert!(why.contains("nothing came for 1s"), "{why}");
+    // A model: its first turn stops in the middle, and the second is taken.
+    let port = service();
+    let (out, took, journal) = play(&format!(
+        "use roles {{ owner }}\nagent a {{ provider: openai url: \"http://127.0.0.1:{port}/v1\" model: \"m\" quiet: 25s tool_calls: json }}\nworkflow main() -> Text {{ agent: a\n  task speak -> said: Text {{ goal: \"Say it.\"  quiet: 1s  ensure said.words >= 1  on fail transient {{ retry 1 }} }}\n  return said }}\n"
+    ));
+    let Outcome::Done(said) = out else {
+        panic!("{out:?}")
+    };
+    assert_eq!(said, "here it is");
+    assert!(journal.contains("nothing came for 1s"), "{journal}");
+    assert!(took < Duration::from_secs(10), "{took:?}");
 }
 
 #[test]
@@ -336,4 +379,14 @@ fn a_time_written_wrongly_is_refused() {
     );
     refused(&with("", "{ within: none.of * 1s }"), "none");
     refused(&with("within: 1m within: 2m", ""), "`within:` once");
+    refused(&with("quiet: 1m quiet: 2m", ""), "`quiet:` once");
+    refused(&with("", "{ quiet: 1m quiet: 2m }"), "`quiet:` once");
+    refused(
+        &with("quiet: 200ms", ""),
+        "`quiet:` takes 1 second to 1 day",
+    );
+    refused(
+        &with("", "{ quiet: r * 1s }"),
+        "`r` is read before anything produces it",
+    );
 }

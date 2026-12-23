@@ -3308,15 +3308,7 @@ impl<'a> Checker<'a> {
                 }
             }
             if a.quiet.is_some() {
-                let why = match (a.provider.as_str(), a.does) {
-                    ("remote", _) => Some(
-                        "a `remote` agent's run is waited for as long as its `timeout` says"
-                            .to_string(),
-                    ),
-                    (_, Some(kind)) => Some(format!("it {}, and answers whole", kind.says())),
-                    _ => None,
-                };
-                if let Some(why) = why {
+                if let Some(why) = a.answers_whole() {
                     self.err(
                         a.line,
                         format!("agent `{}`: `quiet` is how long a model may say nothing while it answers: {why}", a.name),
@@ -5406,7 +5398,12 @@ impl<'a> Checker<'a> {
                         };
                         self.err(c.line, said);
                     }
-                    if let Some(e) = c.within.as_ref().and_then(|w| w.how.value()) {
+                    for e in c
+                        .within
+                        .iter()
+                        .chain(&c.quiet)
+                        .filter_map(|w| w.how.value())
+                    {
                         self.names(e, scopes, &mut vec![], c.line);
                     }
                     scopes.push(HashSet::from([crate::types::ATTEMPT.to_string()]));
@@ -6467,7 +6464,12 @@ impl<'a> Checker<'a> {
             crate::types::WORKED_OUT.to_string(),
             t.out_name.clone(),
         ]));
-        if let Some(e) = t.within.as_ref().and_then(|w| w.how.value()) {
+        for e in t
+            .within
+            .iter()
+            .chain(&t.quiet)
+            .filter_map(|w| w.how.value())
+        {
             self.names(e, scopes, &mut vec![], t.line);
         }
         for (fix, src) in &t.fixes {

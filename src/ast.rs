@@ -663,7 +663,8 @@ impl Step {
                 parts_mut(&mut t.goal, &mut out);
                 out.extend(t.history.iter_mut().map(|(e, _)| e));
                 out.extend(t.fixes.iter_mut().map(|(e, _)| e));
-                out.extend(t.within.iter_mut().filter_map(|w| w.how.value_mut()));
+                let limits = t.within.iter_mut().chain(&mut t.quiet);
+                out.extend(limits.filter_map(|w| w.how.value_mut()));
                 out.extend(t.example.iter_mut().map(|(e, _)| e));
                 out.extend(t.kept.exprs_mut());
                 for f in &mut t.fixed {
@@ -703,7 +704,8 @@ impl Step {
             Step::Return(e, _) | Step::Yield(e, _) | Step::Let(_, e, _, _) => out.push(e),
             Step::Call(c) => {
                 out.extend(c.args.iter_mut().map(|(_, e)| e));
-                out.extend(c.within.iter_mut().filter_map(|w| w.how.value_mut()));
+                let limits = c.within.iter_mut().chain(&mut c.quiet);
+                out.extend(limits.filter_map(|w| w.how.value_mut()));
                 if let Some(acts) = &mut c.on_fail {
                     actions_mut(acts, &mut out);
                 }
@@ -1208,6 +1210,7 @@ pub struct CallStep {
     /// workflow's `on fail` is for its tasks.
     pub on_fail: Option<Vec<Action>>,
     pub within: Option<Within>,
+    pub quiet: Option<Within>,
     /// The line of the `calls { ... }` whose `on fail` it has, when it says
     /// none of its own.
     pub shared: Option<usize>,
@@ -1222,6 +1225,7 @@ pub struct CallStep {
 pub struct Calls {
     pub on_fail: Option<Vec<Action>>,
     pub within: Option<Within>,
+    pub quiet: Option<Within>,
     pub line: usize,
 }
 
@@ -1239,6 +1243,9 @@ impl Calls {
                     }
                     if c.within.is_none() {
                         c.within = self.within.clone();
+                    }
+                    if c.quiet.is_none() {
+                        c.quiet = self.quiet.clone();
                     }
                 }
                 Step::Workflow(w) => any |= self.give(&mut w.body.steps),
@@ -1315,7 +1322,8 @@ impl Lasts {
 }
 
 /// `within: 2m`, `within: item.seconds * 1s`: how long one attempt of a task,
-/// or one try of a call, may take.
+/// or one try of a call, may take; `quiet: 20s`: how long nothing at all may
+/// come of it.
 #[derive(Debug, Clone)]
 pub struct Within {
     /// As written.
@@ -2569,6 +2577,8 @@ pub struct Task {
     pub fixes: Vec<(Expr, String)>,
     /// `within: 2m`: how long one attempt may take.
     pub within: Option<Within>,
+    /// `quiet: 20s`: how long its model, or a tool of it, may say nothing.
+    pub quiet: Option<Within>,
     /// `example: "Tools that last!"`: one result of the right form, shown
     /// to the agent. A small model follows one example better than a
     /// paragraph of rules.
@@ -5211,6 +5221,18 @@ impl Workflow {
 }
 
 impl AgentDecl {
+    /// Why no silence of it can be told from work, if none can: its answer
+    /// does not come in pieces.
+    pub fn answers_whole(&self) -> Option<String> {
+        if self.provider == "remote" {
+            return Some(
+                "a `remote` agent's run is waited for as long as its `timeout` says".into(),
+            );
+        }
+        let kind = self.does?;
+        Some(format!("it {}, and answers whole", kind.says()))
+    }
+
     /// The tokens its model holds, when that is known: what the agent says
     /// (`context:`), else, for a model the engine serves, what the server is
     /// started with.

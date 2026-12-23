@@ -311,8 +311,8 @@ fn a_line_begins_with_the_words_of_its_place() {
     assert_eq!(
         test,
         [
-            "run", "given", "tool", "task", "judge", "trusted", "answer", "later", "cancel",
-            "expect", "tenant", "trial"
+            "run", "fork", "given", "tool", "task", "judge", "trusted", "answer", "later",
+            "cancel", "expect", "tenant", "trial"
         ]
     );
     // An agent.
@@ -329,7 +329,7 @@ fn a_line_begins_with_the_words_of_its_place() {
     // What a `call` does when its tool fails, and what is said of a failure.
     let call = "  call look(q: segment) -> seen: Text? {\n    §\n  }\n  let line = best.label()";
     let call = offered(&dir, "  let line = best.label()", call);
-    assert_eq!(call, ["within", "on"]);
+    assert_eq!(call, ["within", "quiet", "on"]);
     let fails = "  on fail transient {\n    §\n  }\n  let line = best.label()";
     let fails = offered(&dir, "  let line = best.label()", fails);
     has(&fails, &["retry", "backoff", "wait", "notify", "skip"]);

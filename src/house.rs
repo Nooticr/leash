@@ -443,6 +443,7 @@ fn probe(file: &File) -> Vec<String> {
         best: None,
         on_fail: None,
         within: None,
+        quiet: None,
         house: true,
         kept: Default::default(),
         line,

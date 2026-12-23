@@ -5483,6 +5483,15 @@ impl<'a> Typer<'a> {
         let Some(agent) = performer.and_then(|n| self.f.agent(&n)) else {
             return;
         };
+        if let (Some(_), Some(why)) = (&t.quiet, agent.answers_whole()) {
+            self.err(
+                t.line,
+                format!(
+                    "task `{}`: `quiet` is how long a model may say nothing while it answers, and it is given to `{}`: {why}",
+                    t.name, agent.name
+                ),
+            );
+        }
         let Some(kind) = agent.does else { return };
         let who = format!(
             "task `{}` is given to `{}`, which {}",
@@ -5929,6 +5938,9 @@ impl<'a> Typer<'a> {
                 if let Some(w) = &t.within {
                     self.lasts(&w.how, scopes, t.line, "an attempt may take");
                 }
+                if let Some(w) = &t.quiet {
+                    self.lasts(&w.how, scopes, t.line, "an attempt may say nothing");
+                }
                 for (fix, src) in &t.fixes {
                     let got = self.expr(fix, scopes, &mut vec![], t.line);
                     // A fix on one of a few texts works on it as a text
@@ -6288,6 +6300,9 @@ impl<'a> Typer<'a> {
                 }
                 if let Some(w) = &c.within {
                     self.lasts(&w.how, scopes, c.line, "the call may take");
+                }
+                if let Some(w) = &c.quiet {
+                    self.lasts(&w.how, scopes, c.line, "the call may say nothing");
                 }
                 // An api's tool says what it takes: held to it here,
                 // not on the wire.

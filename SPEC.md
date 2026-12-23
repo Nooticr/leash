@@ -3235,12 +3235,12 @@ Three limits, for three questions.
 agent writer { provider: anthropic  model: "claude-sonnet-5-6"  quiet: 30s }   // silent for so long: given up
 api   render { url: "https://render.example"  timeout: 10m  quiet: 20s  … }    // one call, whatever it says
 task film { goal: "…"  within: 5m  on fail transient { retry 2 } }             // one attempt, turns and tools together
-call render(scene: s.id) -> file: Url { within: s.seconds * 20s  on fail transient { retry 2 } }
+call render(scene: s.id) -> file: Url { within: s.seconds * 20s  quiet: 15s  on fail transient { retry 2 } }
 ```
 
 | | Written on | Bounds |
 |---|---|---|
-| `quiet` | an `agent`, a `tools`, an `api` | how long nothing at all may come |
+| `quiet` | an `agent`, a `tools`, an `api`; a `task`, a `call` | how long nothing at all may come |
 | `timeout` | a `tools`, an `api`, a `remote` agent | one call, from its start to its end |
 | `within` | a `task`, a `call` | one attempt of the task, or one try of the call |
 
@@ -3252,6 +3252,9 @@ call render(scene: s.id) -> file: Url { within: s.seconds * 20s  on fail transie
   the limit, a model is always asked for its answer in pieces, whoever watches. A program that
   went quiet is stopped with everything it started. Not on a `remote` agent, whose runs are asked
   after, nor on an agent that answers with a sound or a picture (`does`).
+- **On a step**, `quiet` stands in the place of what its agent and its tools say: a task that thinks
+  long may have more, one item of a loop its own (`quiet: item.pages * 10s`), and every `call` of a
+  workflow the same (`calls { quiet: 20s }`).
 - **`within: 2m`** (1 second to 1 day), or a number of the run's times a duration (`within: n *
   1s`), worked out as each attempt begins: an item of a loop has the time that is its own. The
   time a person takes to approve a call is not counted, and the attempt has its time again after

@@ -3416,6 +3416,7 @@ main(name: Text = "Ana") {
 | `empty: ok` | an empty text is a result |
 | `unchecked: ok` | the result is free: taken as handed in, and not reported as unchecked |
 | `within: 2m` | how long one attempt may take, its turns and its tools together (1s to 1 day; `within: n * 1s` is worked out); past it, a `transient` failure |
+| `quiet: 20s` | how long its model, or a tool it calls, may say nothing at all (1s to 1 day; `quiet: n * 1s` is worked out), in the place of what they say themselves; past it, a `transient` failure |
 | `reuse: 30d` | its result is given again, to any run, for as long, when the task, its agent and all it reads are the same; the agent is not asked (`task.reused` on the journal). Refused with a tool that acts. `leash reuse <program>` lists and clears what is kept |
 | `autonomy: <auto \| notify \| ask>` | for this task only |
 | `explore: N` and `pick: "…"` | see [explore and pick](#explore-and-pick) |
@@ -3773,9 +3774,10 @@ main(n: Int = 3) {
 call <tool>(<input>: <value>, ...) -> <name>: <type>
 call <tool>(...) -> <name>: <type> {
   within: <duration>
+  quiet: <duration>
   on fail [<kind>] [when <condition>] { [retry <N>] [backoff <duration> [up to <duration>]] [wait <duration>] [notify <role> "<message>"] [abort | skip] }
 }
-calls { within: <duration>  on fail … { … } }    // a setting of a workflow
+calls { within: <duration>  quiet: <duration>  on fail … { … } }    // a setting of a workflow
 ```
 
 **Meaning.** The engine calls a tool itself, with no model in between. The
@@ -3788,7 +3790,8 @@ ends the workflow. With one, the tool is asked again under the same key, and
 `skip` goes on without it: the step gives `none`, so its type is optional
 ([A `call` that fails](ch10-01-on-fail.md#a-call-that-fails)). `within:` is how
 long one try may take ([a step that takes too
-long](ch10-02-kinds.md#a-step-that-takes-too-long-and-one-that-has-stopped)).
+long](ch10-02-kinds.md#a-step-that-takes-too-long-and-one-that-has-stopped)), and
+`quiet:` how long nothing at all may come of it.
 `calls { … }` is the same for every `call` of the workflow that does not say it
 itself, without `skip` ([The same for every
 call](ch10-01-on-fail.md#the-same-for-every-call)).

@@ -7019,7 +7019,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let given = json!(up.values);
             // The time this attempt has, from here: what a person takes to
             // answer is not of it.
-            let _due = crate::quiet::Due::of(self.limit_of(t.within.as_ref())?);
+            let _due = crate::quiet::Due::of(self.limits_of(t.within.as_ref(), t.quiet.as_ref())?);
             let done = if t.best.is_some() {
                 self.attempt_best(t, agent, &given, &a, &p, attempt)
             } else {
@@ -10491,7 +10491,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     ) -> R<Value> {
         // Its steps have their own times: the limit of the attempt that calls
         // it is looked at when it is back.
-        let _own = crate::quiet::Due::of(None);
+        let _own = crate::quiet::Due::of(Default::default());
         self.workflow_at(wf, full, args, (a, p, task, agent), key, told, None)
     }
 

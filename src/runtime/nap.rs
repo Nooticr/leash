@@ -5,6 +5,7 @@
 use super::*;
 use crate::ast::{Lasts, Wait, Within};
 use crate::number::Num;
+use crate::quiet::Limits;
 
 /// The longest a run waits: 90 days.
 const MOST_MS: u64 = 90 * 86_400_000;
@@ -21,15 +22,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
         )
     }
 
-    /// `within: 2m`: how long an attempt or a try may take, worked out as it
-    /// begins.
-    pub(super) fn limit_of(&mut self, w: Option<&Within>) -> R<Option<u64>> {
+    /// `within: 2m`, `quiet: 20s`: how long an attempt or a try may take, and
+    /// may say nothing, worked out as it begins.
+    pub(super) fn limits_of(&mut self, w: Option<&Within>, q: Option<&Within>) -> R<Limits> {
+        Ok(Limits {
+            within: self.limit_of("within:", w)?,
+            quiet: self.limit_of("quiet:", q)?,
+        })
+    }
+
+    fn limit_of(&mut self, word: &str, w: Option<&Within>) -> R<Option<u64>> {
         let Some(w) = w else { return Ok(None) };
         let takes = "a limit is of 1 second to 1 day";
-        let (ms, said) = self.lasts(&w.how, &w.time, "within:", 86_400_000, takes)?;
+        let (ms, said) = self.lasts(&w.how, &w.time, word, 86_400_000, takes)?;
         if ms < 1000 {
             return Err(Stop::Failed(format!(
-                "`within: {}` comes to {said}, and {takes}",
+                "`{word} {}` comes to {said}, and {takes}",
                 w.time
             )));
         }
