@@ -1002,12 +1002,17 @@ pub(crate) fn post(trace: &Value, to: &str) -> Result<(), (bool, String)> {
     if let Ok(headers) = std::env::var("OTEL_EXPORTER_OTLP_HEADERS") {
         for h in headers.split(',') {
             if let Some((k, v)) = h.split_once('=') {
-                req = req.set(k.trim(), v.trim());
+                // Written as in an address: `Bearer%20...`.
+                req = req.set(k.trim(), &crate::db::percent_decoded(v.trim()));
             }
         }
     }
     match req.send_string(&trace.to_string()) {
-        Ok(_) => Ok(()),
+        Ok(said) => {
+            // Read to its end, so that the connection is let go as it should.
+            let _ = said.into_string();
+            Ok(())
+        }
         Err(ureq::Error::Status(code, _)) => Err((
             // What it cannot read it never will.
             !matches!(code, 400 | 413 | 422),

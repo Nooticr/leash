@@ -27,6 +27,7 @@ struct Collector {
     at: String,
     down: Arc<Mutex<usize>>,
     spans: Arc<Mutex<Vec<Value>>>,
+    asked: Arc<Mutex<usize>>,
 }
 
 impl Collector {
@@ -34,7 +35,8 @@ impl Collector {
         let at = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", at.local_addr().unwrap());
         let (down, spans) = (Arc::new(Mutex::new(down)), Arc::new(Mutex::new(vec![])));
-        let (left, kept) = (down.clone(), spans.clone());
+        let asked = Arc::new(Mutex::new(0));
+        let (left, kept, count) = (down.clone(), spans.clone(), asked.clone());
         std::thread::spawn(move || {
             for s in at.incoming().flatten() {
                 let mut r = BufReader::new(&s);
@@ -53,14 +55,17 @@ impl Collector {
                 let mut body = vec![0u8; length];
                 r.read_exact(&mut body).unwrap();
                 assert!(first.starts_with("POST /v1/traces "), "{first}");
+                *count.lock().unwrap() += 1;
                 let mut left = left.lock().unwrap();
                 let code = match *left {
                     0 => {
                         let v: Value = serde_json::from_slice(&body).unwrap();
-                        let all = &v["resourceSpans"][0]["scopeSpans"][0]["spans"];
-                        kept.lock()
-                            .unwrap()
-                            .extend(all.as_array().unwrap().iter().cloned());
+                        // Several runs come in one request.
+                        for run in v["resourceSpans"].as_array().unwrap() {
+                            let all = &run["scopeSpans"][0]["spans"];
+                            let all = all.as_array().unwrap().iter().cloned();
+                            kept.lock().unwrap().extend(all);
+                        }
                         200
                     }
                     _ => {
@@ -79,6 +84,7 @@ impl Collector {
             at: url,
             down,
             spans,
+            asked,
         }
     }
 
@@ -190,6 +196,32 @@ fn each_span_is_sent_once_as_it_ends() {
     let run = all.iter().find(|s| s["name"] == "run order").unwrap();
     assert_eq!(run["parentSpanId"], "00f067aa0ba902b7");
     assert!(!json!(all).to_string().contains("leash.inputs"));
+}
+
+/// Many runs are told in few requests, and none of them is left out.
+#[test]
+fn runs_are_sent_together() {
+    let dir = std::env::temp_dir().join(format!("leash-trace-many-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let quick = "use roles { owner }\nworkflow quick(n: Int) -> Int {\n  access { run: [owner]  decide: [owner] }\n  return n + 1\n}\n";
+    std::fs::write(dir.join("main.leash"), quick).unwrap();
+    let to = Collector::new(1);
+    let server = served(&dir, &to.at);
+    for n in 0..40 {
+        ureq::post(&format!("{}/runs?wait=20", server.1))
+            .send_json(json!({"workflow": "quick", "inputs": {"n": n}, "as": "owner"}))
+            .unwrap();
+    }
+    let all: Vec<&str> = [vec!["run quick"; 40], vec!["workflow quick"; 40]].concat();
+    to.until(&all);
+    let spans = to.spans.lock().unwrap();
+    let ids: std::collections::HashSet<String> = spans
+        .iter()
+        .map(|s| format!("{}{}", s["traceId"], s["spanId"]))
+        .collect();
+    assert_eq!(ids.len(), 80);
+    assert!(*to.asked.lock().unwrap() < 40);
 }
 
 #[test]

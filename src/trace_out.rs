@@ -27,8 +27,10 @@ pub struct To {
 /// How often the runs under way are looked at.
 const EVERY: Duration = Duration::from_secs(2);
 
-/// Spans in one request: a collector takes a few megabytes at once.
+/// Spans in one request, and the bytes they take: a collector takes a few
+/// megabytes at once.
 const AT_ONCE: usize = 500;
+const BYTES: usize = 1 << 20;
 
 #[derive(Default)]
 struct Followed {
@@ -152,6 +154,26 @@ fn ended(events: &[Value], to: &To) -> Result<(Value, Vec<Value>), String> {
     Ok((trace, spans))
 }
 
+/// What one request takes, of several runs.
+#[derive(Default)]
+struct Load {
+    /// A `resourceSpans` for each part of a run.
+    parts: Vec<Value>,
+    spans: usize,
+    bytes: usize,
+    /// The runs of which all is in it, or went before it.
+    whole: Vec<Read>,
+}
+
+/// How far a run was read.
+struct Read {
+    path: String,
+    lines: usize,
+    len: u64,
+    over: bool,
+    took: Duration,
+}
+
 impl Out {
     /// Sends what ended since the last look, of each run that moved.
     fn look(&self, all: bool) {
@@ -166,88 +188,153 @@ impl Out {
             .filter(|(_, r)| all || r.not_before.is_none_or(|t| now >= t))
             .map(|(p, r)| (p.clone(), r.sent, r.len))
             .collect();
+        let mut load = Load::default();
         for (path, sent, len) in due {
-            let began = Instant::now();
-            match self.one(&path, sent, len) {
-                Ok(read) => {
+            let went = match self.read(&path, sent, len) {
+                Some((read, trace, spans)) => self.put(&mut load, read, trace, spans),
+                None => {
+                    // It stands, and all it did is sent: whoever plays it
+                    // again counts from what its journal holds then.
                     let mut runs = lock(&self.runs);
-                    let Some(run) = runs.get_mut(&path) else {
-                        continue;
-                    };
-                    if let Some((lines, len, over)) = read {
-                        (run.sent, run.len) = (lines, len);
-                        run.not_before = Some(Instant::now() + began.elapsed() * 10);
-                        // What it writes as it stops is read at the next look.
-                        if !run.walking && over {
-                            runs.remove(&path);
-                        }
-                    } else if !run.walking {
-                        run.due = false;
+                    if runs.get(&path).is_some_and(|r| !r.walking) {
+                        runs.remove(&path);
                     }
-                    *trouble = Trouble::default();
+                    Ok(())
                 }
-                Err(why) => {
-                    let since = *trouble.since.get_or_insert(now);
-                    let each = Duration::from_secs(60);
-                    if trouble.said.is_none_or(|t| now.duration_since(t) >= each) {
-                        trouble.said = Some(now);
-                        eprintln!("leash: a trace could not be sent, and is tried again: {why}");
-                    }
-                    // Longer each time, a minute at most.
-                    let wait = now.duration_since(since).clamp(EVERY, each);
-                    trouble.until = Some(now + wait);
-                    return;
-                }
+            };
+            if let Err(why) = went {
+                return trouble.met(now, why);
             }
+        }
+        match self.go(&mut load) {
+            Ok(()) => *trouble = Trouble::default(),
+            Err(why) => trouble.met(now, why),
         }
     }
 
-    /// Sends what ended of a run past its first `sent` lines: how many lines
-    /// were read, how long the journal was, and whether the run is over. None
-    /// where it has not moved.
-    #[allow(clippy::type_complexity)]
-    fn one(&self, path: &str, sent: usize, len: u64) -> Result<Option<(usize, u64, bool)>, String> {
+    /// The spans that ended in a run past its first `sent` lines. None where
+    /// it has not moved.
+    fn read(&self, path: &str, sent: usize, len: u64) -> Option<(Read, Value, Vec<Value>)> {
+        let began = Instant::now();
+        let mut read = Read {
+            path: path.to_string(),
+            lines: sent,
+            len,
+            over: true,
+            took: Duration::ZERO,
+        };
         let Ok(is) = std::fs::metadata(path).map(|m| m.len()) else {
             // Taken away since: nothing more to say of it.
-            return Ok(Some((sent, len, true)));
+            return Some((read, Value::Null, vec![]));
         };
         if is == len || is == 0 {
-            return Ok(None);
+            return None;
         }
-        let events = match crate::trace::read(path) {
-            Ok(events) => events,
+        read.len = is;
+        let told = crate::trace::read(path).and_then(|events| {
+            let over = events.last().is_some_and(|e| {
+                let kind = e["kind"].as_str().unwrap_or("");
+                matches!(kind, "run.done" | "run.failed" | "run.cancelled")
+            });
+            let before: HashSet<String> = match sent.min(events.len()) {
+                0 => HashSet::new(),
+                n => ended(&events[..n], &self.to)?
+                    .1
+                    .iter()
+                    .filter_map(|s| s["spanId"].as_str().map(String::from))
+                    .collect(),
+            };
+            let (trace, mut spans) = ended(&events, &self.to)?;
+            spans.retain(|s| s["spanId"].as_str().is_none_or(|id| !before.contains(id)));
+            Ok((events.len().max(sent), over, trace, spans))
+        });
+        let (trace, spans) = match told {
+            Ok((lines, over, trace, spans)) => {
+                (read.lines, read.over) = (lines, over);
+                (trace, spans)
+            }
             Err(why) => {
                 eprintln!("leash: no trace of this run is sent: {why}");
-                return Ok(Some((sent, is, true)));
+                (Value::Null, vec![])
             }
         };
-        let over = events.last().is_some_and(|e| {
-            let kind = e["kind"].as_str().unwrap_or("");
-            matches!(kind, "run.done" | "run.failed" | "run.cancelled")
-        });
-        if events.len() <= sent {
-            return Ok(Some((sent, is, over)));
+        read.took = began.elapsed();
+        Some((read, trace, spans))
+    }
+
+    /// Adds a run to what is sent next, and sends what is full.
+    fn put(
+        &self,
+        load: &mut Load,
+        read: Read,
+        mut trace: Value,
+        spans: Vec<Value>,
+    ) -> Result<(), String> {
+        let mut of = trace["resourceSpans"][0].take();
+        let mut part = vec![];
+        for span in spans {
+            let bytes = span.to_string().len();
+            if load.spans > 0 && (load.spans >= AT_ONCE || load.bytes + bytes > BYTES) {
+                if !part.is_empty() {
+                    of["scopeSpans"][0]["spans"] = std::mem::take(&mut part).into();
+                    load.parts.push(of.clone());
+                }
+                self.go(load)?;
+            }
+            load.spans += 1;
+            load.bytes += bytes;
+            part.push(span);
         }
-        let before: HashSet<String> = match sent {
-            0 => HashSet::new(),
-            n => ended(&events[..n], &self.to)?
-                .1
-                .iter()
-                .filter_map(|s| s["spanId"].as_str().map(String::from))
-                .collect(),
-        };
-        let (mut trace, mut spans) = ended(&events, &self.to)?;
-        spans.retain(|s| s["spanId"].as_str().is_none_or(|id| !before.contains(id)));
-        for part in spans.chunks(AT_ONCE) {
-            trace["resourceSpans"][0]["scopeSpans"][0]["spans"] = part.into();
+        if !part.is_empty() {
+            of["scopeSpans"][0]["spans"] = part.into();
+            load.parts.push(of);
+        }
+        load.whole.push(read);
+        Ok(())
+    }
+
+    /// Sends it, and notes how far each run that is in it to its end was read.
+    fn go(&self, load: &mut Load) -> Result<(), String> {
+        let load = std::mem::take(load);
+        if !load.parts.is_empty() {
+            let trace = serde_json::json!({ "resourceSpans": load.parts });
             if let Err((again, why)) = crate::trace::post(&trace, &self.to.url) {
                 if again {
                     return Err(why);
                 }
                 // It will not take these, however often it is asked.
-                eprintln!("leash: spans of {path} were refused, and are left out: {why}");
+                eprintln!(
+                    "leash: {} spans were refused, and are left out: {why}",
+                    load.spans
+                );
             }
         }
-        Ok(Some((events.len(), is, over)))
+        let mut runs = lock(&self.runs);
+        for read in load.whole {
+            let Some(run) = runs.get_mut(&read.path) else {
+                continue;
+            };
+            (run.sent, run.len) = (read.lines, read.len);
+            run.not_before = Some(Instant::now() + read.took * 10);
+            // What it writes as it stops is read at the next look.
+            if !run.walking && read.over {
+                runs.remove(&read.path);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Trouble {
+    /// The collector did not take them: it is asked again, later each time, a
+    /// minute at most.
+    fn met(&mut self, now: Instant, why: String) {
+        let each = Duration::from_secs(60);
+        let since = *self.since.get_or_insert(now);
+        if self.said.is_none_or(|t| now.duration_since(t) >= each) {
+            self.said = Some(now);
+            eprintln!("leash: a trace could not be sent, and is tried again: {why}");
+        }
+        self.until = Some(now + now.duration_since(since).clamp(EVERY, each));
     }
 }
