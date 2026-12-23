@@ -9230,7 +9230,7 @@ test "a note that is too long goes up to the owner" {
   answer ok with approve
   answer settle with reject "too early"             // a no, and why
   answer ok when lead.name == "Bo" with reject      // of the times it is asked, those this holds for
-  answer ok with approve as finance who dana        // a named person of a role (§8, *Separation of duties*)
+  answer ok with approve as finance who dana        // a named person of a role (§8, *Separation of duties*); after a value or a reason too
   answer queued mail.send with approve              // a queued call's question (§8, *A question that does not hold the run*)
   answer queued mail.send with approve edits (body: "Hi")   // ... let through with an input changed
   clock "2026-03-02T10:00:00Z"                      // the run's clock stands here when it begins

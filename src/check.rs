@@ -3928,7 +3928,7 @@ impl<'a> Checker<'a> {
                             )
                         }
                     }
-                    TestStep::Answer(n, ..) | TestStep::AnswerBy(n, ..)
+                    TestStep::Answer(n, ..)
                         if !tasks.contains(n.as_str()) && !asks.contains(n.as_str()) =>
                     {
                         // The question about a call is known by the task
@@ -4153,9 +4153,7 @@ impl<'a> Checker<'a> {
                 }
             }
             for s in &t.steps {
-                if let TestStep::Answer(n, _, _, Some(when))
-                | TestStep::AnswerBy(n, _, _, _, Some(when)) = s
-                {
+                if let TestStep::Answer(n, _, _, Some(when), _) = s {
                     if let Some(mut stands) = self.stands.get(n.as_str()).cloned() {
                         for (scopes, _) in &mut stands {
                             scopes.push(plain.clone());
@@ -4167,8 +4165,13 @@ impl<'a> Checker<'a> {
                         });
                     }
                 }
+                if let TestStep::Answer(.., Some(by)) = s {
+                    if let Some(role) = &by.role {
+                        self.role(role, t.line);
+                    }
+                }
                 match s {
-                    TestStep::Given(_, e) | TestStep::Answer(_, _, Some(e), _) => {
+                    TestStep::Given(_, e) | TestStep::Answer(_, _, Some(e), ..) => {
                         values.push((e, t.line))
                     }
                     TestStep::GivenKept(_, k, e) => values.extend([(k, t.line), (e, t.line)]),

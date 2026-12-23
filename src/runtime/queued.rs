@@ -21,6 +21,7 @@
 //!   them, held again to everything a call is held to, the change on record.
 
 use super::*;
+use crate::parts::part;
 
 /// What the board keeps the calls still waiting under.
 const SECTION: &str = "queued_calls";
@@ -391,7 +392,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // not asked again. A model told "no" proposes the same thing the
         // next morning; a person who said no should not be asked it twice.
         if let Some(board) = self.board.clone() {
-            let refused = board.keep(&mut |doc| {
+            let of = |_: &Value| Some(vec![part(&[REFUSED, &call])]);
+            let refused = board.keep_at(&of, &mut |doc| {
                 let r = &doc[REFUSED][&call];
                 if r["until"].as_u64().is_some_and(|u| u > now) {
                     return Ok(r.clone());
@@ -435,7 +437,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if let Some(board) = self.board.clone() {
             let me = child.clone();
             let run = self.run_id.clone();
-            let held = board.keep(&mut |doc| {
+            let of = |_: &Value| Some(vec![part(&[SECTION, &bkey])]);
+            let held = board.keep_at(&of, &mut |doc| {
                 if !doc.is_object() {
                     *doc = json!({});
                 }
@@ -493,7 +496,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         if let Err(m) = begun {
             if let Some(board) = self.board.clone() {
-                let _ = board.keep(&mut |doc| {
+                let of = |_: &Value| Some(vec![part(&[SECTION, &bkey])]);
+                let _ = board.keep_at(&of, &mut |doc| {
                     if doc[SECTION][&bkey]["child"] == child.as_str() {
                         if let Some(m) = doc[SECTION].as_object_mut() {
                             m.remove(&bkey);
@@ -732,7 +736,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let call = digest(&[full, &canonical(&spec["args"])]);
                 let now = self.clock();
                 let child = spec["child"].clone();
-                let _ = board.keep(&mut |doc| {
+                let of = |_: &Value| Some(vec![part(&[REFUSED])]);
+                let _ = board.keep_at(&of, &mut |doc| {
                     if !doc.is_object() {
                         *doc = json!({});
                     }
@@ -752,7 +757,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let me = spec["child"]
                 .as_str()
                 .map_or_else(|| self.run_id.clone(), str::to_string);
-            let _ = board.keep(&mut |doc| {
+            let of = |_: &Value| Some(vec![part(&[SECTION, bkey])]);
+            let _ = board.keep_at(&of, &mut |doc| {
                 if doc[SECTION][bkey]["child"] == me.as_str() {
                     if let Some(m) = doc[SECTION].as_object_mut() {
                         m.remove(bkey);

@@ -678,3 +678,41 @@ fn what_is_wrong_in_a_test_of_several_runs() {
         "expects nothing",
     );
 }
+
+const SIGNED: &str = r#"
+use roles { owner, finance }
+workflow pay(cents: Int) -> Text {
+  access { run: [owner, finance]  decide: [owner, finance] }
+  ask finance -> account: Text { label: "Which account?" }
+  ask finance -> ok: Approval { label: "Pay?" }
+  return account
+}
+"#;
+
+/// Whoever answers may be said, whatever the answer is.
+#[test]
+fn an_answer_says_who_gave_it() {
+    plays(&format!(
+        r#"{SIGNED}
+test "a value from a named person" {{
+  run pay(cents: 100) as owner
+  answer account with provide "12-34" as finance who dana
+  answer ok with approve as finance who "Bo Lind"
+  expect result == "12-34"
+  expect event ask.answered in account
+}}
+test "a no from a named person, with its reason" {{
+  run pay(cents: 100) as owner
+  answer account with provide "12-34"
+  answer ok with reject "over the budget" as finance who dana
+  expect failed "over the budget"
+}}
+"#
+    ));
+    refused(
+        &format!(
+            "{SIGNED}\ntest \"x\" {{\n  run pay(cents: 1) as owner\n  answer account with provide \"1\" as nobody\n  expect waiting\n}}"
+        ),
+        "role `nobody`",
+    );
+}

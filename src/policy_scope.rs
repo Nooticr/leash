@@ -10,6 +10,7 @@
 use crate::ast::*;
 use crate::board::Board;
 use crate::money::Money;
+use crate::parts::part;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -588,7 +589,8 @@ pub fn take_all(
     call: &str,
     hard: bool,
 ) -> Result<Vec<Taken>, String> {
-    let out = board.keep(&mut |doc| {
+    let of = |_: &Value| Some(items.iter().map(|it| part(&["windows", &it.id])).collect());
+    let out = board.keep_at(&of, &mut |doc| {
         if !doc.is_object() {
             *doc = json!({});
         }
@@ -735,7 +737,7 @@ pub fn used(board: &dyn Board, id: &str, w: &Window, at: u64, subject: &str) -> 
     let start = w.bounds(at).0;
     let sliding = w.sliding().is_some();
     board
-        .keep(&mut |doc| {
+        .keep_at(&|_| Some(vec![part(&["windows", id])]), &mut |doc| {
             let w = &doc["windows"][id];
             if sliding {
                 let sum: i64 = w["subjects"][subject]["calls"]

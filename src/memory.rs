@@ -18,6 +18,7 @@
 //! that holds nothing.
 
 use crate::ast::{File, MemoryDecl, SessionDecl, Step, Task, Type};
+use crate::parts::{part, Part};
 use crate::redact::{self, Kind};
 use serde_json::{json, Map, Value};
 
@@ -55,6 +56,19 @@ pub enum Mop {
 impl Mop {
     pub fn changes(&self) -> bool {
         matches!(self, Mop::Put { .. } | Mop::PutAll(_) | Mop::Erase { .. })
+    }
+
+    /// The subjects it speaks of (`Op::parts`).
+    pub fn parts(&self) -> Vec<Part> {
+        match self {
+            Mop::Get { memory, key }
+            | Mop::Put { memory, key, .. }
+            | Mop::Erase { memory, key, .. } => {
+                vec![part(&["memory", memory, key])]
+            }
+            Mop::List { memory } => vec![part(&["memory", memory])],
+            Mop::PutAll(all) => all.iter().flat_map(Mop::parts).collect(),
+        }
     }
 }
 

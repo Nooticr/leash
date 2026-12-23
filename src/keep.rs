@@ -21,6 +21,7 @@
 //! `done` or `blocked`.
 
 use crate::ast::{File, QueueDecl, TypeDecl};
+use crate::parts::{part, Part};
 use crate::redact::{self, Kind};
 use serde_json::{json, Map, Value};
 
@@ -513,6 +514,111 @@ impl Op {
     }
 }
 
+impl Op {
+    /// What the operation reads and changes of the section as it stands, so
+    /// that one subject among many thousands costs what one subject does
+    /// (`Board::keep_at`); none for an operation on all of it.
+    pub fn parts(&self, key: &str, doc: &Value) -> Option<Vec<Part>> {
+        let item = |q: &str, id: &str| {
+            // With the queue's count: a queue begun is one that has it.
+            vec![
+                part(&["queues", q, "next"]),
+                part(&["queues", q, "items", id]),
+            ]
+        };
+        // The items of every queue of which this holds.
+        let such = |hold: &dyn Fn(&str, &Value) -> bool| -> Vec<Part> {
+            let mut out = vec![];
+            for (q, all) in doc["queues"].as_object().into_iter().flatten() {
+                for (id, it) in all["items"].as_object().into_iter().flatten() {
+                    if hold(q, it) {
+                        out.extend(item(q, id));
+                    }
+                }
+            }
+            out
+        };
+        let held = |run: &str| such(&|_, it| it["state"] == "taken" && it["taken_by"] == run);
+        let mut parts = match self {
+            Op::Notes { workflow }
+            | Op::Write { workflow, .. }
+            | Op::NoteSet { workflow, .. }
+            | Op::NoteClear { workflow, .. } => vec![part(&["notes", workflow])],
+            Op::Holders { workflow } => {
+                let of = format!("{workflow}(");
+                let all = doc["notes"].as_object().into_iter().flatten();
+                all.filter(|(h, _)| h.starts_with(&of))
+                    .map(|(h, _)| part(&["notes", h]))
+                    .collect()
+            }
+            Op::Items { queue } | Op::Figures { queue } => vec![part(&["queues", queue])],
+            Op::Put { queue, id, .. }
+            | Op::Close { queue, id, .. }
+            | Op::Mark { queue, id, .. }
+            | Op::Status { queue, id }
+            | Op::ItemRelease { queue, id }
+            | Op::ItemReady { queue, id }
+            | Op::ItemClose { queue, id, .. }
+            | Op::ItemDrop { queue, id } => item(queue, id),
+            Op::Load { queue, item: it } => item(queue, it["id"].as_str().unwrap_or("")),
+            Op::Hand {
+                from, queue, id, ..
+            } => {
+                let mut both = item(queue, id);
+                both.extend(from.iter().flat_map(|q| item(q, id)));
+                both
+            }
+            Op::Refuse { queue, id, .. } => {
+                let mut both = item(queue, id);
+                let it = &doc["queues"][queue]["items"][id];
+                // Back where it came from.
+                both.extend(
+                    it["handoff"]["from"]
+                        .as_str()
+                        .iter()
+                        .flat_map(|q| item(q, id)),
+                );
+                both
+            }
+            Op::Take {
+                queue, ids, wip, ..
+            } => {
+                let mut all: Vec<Part> = ids.iter().flat_map(|(id, _)| item(queue, id)).collect();
+                all.push(part(&["queues", queue, "next"]));
+                if wip.is_some() {
+                    all.extend(such(&|q, it| q == queue && it["state"] == "taken"));
+                }
+                all
+            }
+            Op::Escalate => such(&|_, it| it["handoff"].is_object()),
+            Op::Failed { run, .. } => held(run),
+            Op::Release { run, .. } => {
+                let mut all = held(run);
+                all.push(part(&["locks"]));
+                all
+            }
+            Op::Memory(m) => m.parts(),
+            Op::Lock(_) => vec![part(&["locks"])],
+            Op::Sweep { .. } => return None,
+        };
+        if self.changes() && !key.is_empty() {
+            parts.push(part(&["results", key]));
+        }
+        Some(parts)
+    }
+
+    /// Whether something was taken away for good, given what the operation
+    /// answered: it is not to stay in what a board keeps of its changes.
+    pub fn erases(&self, out: &Value) -> bool {
+        match self {
+            Op::NoteClear { .. } | Op::ItemDrop { .. } => true,
+            Op::Memory(m) => matches!(m, crate::memory::Mop::Erase { .. }),
+            Op::Sweep { .. } => out["dropped"] != 0 || out["scrubbed"] != 0,
+            _ => false,
+        }
+    }
+}
+
 fn section(doc: &mut Value) -> &mut Map<String, Value> {
     if !doc.is_object() {
         *doc = json!({});
@@ -560,7 +666,9 @@ fn items<'a>(m: &'a mut Map<String, Value>, queue: &str) -> &'a mut Map<String, 
         .unwrap()
         .entry(queue)
         .or_insert_with(|| json!({"next": 1, "items": {}}));
-    q["items"].as_object_mut().unwrap()
+    let q = q.as_object_mut().unwrap();
+    let its = q.entry("items").or_insert_with(|| json!({}));
+    its.as_object_mut().unwrap()
 }
 
 fn next_seq(m: &mut Map<String, Value>, queue: &str) -> u64 {

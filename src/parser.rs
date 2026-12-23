@@ -4886,8 +4886,16 @@ impl<'s> Parser<'s> {
                     t.steps.push(TestStep::Always(n, choice, this_run, when, l));
                     continue;
                 }
-                if self.is_kw("as") || self.is_kw("who") {
-                    // `answer settle with approve as finance who dana`
+                // `with reject "too early"`: a no, and why.
+                let value = if choice == "provide"
+                    || (choice == "reject" && matches!(self.peek(), Tok::Str(_)))
+                {
+                    Some(self.expr()?)
+                } else {
+                    None
+                };
+                // `answer settle with approve as finance who dana`
+                let by = if self.is_kw("as") || self.is_kw("who") {
                     let role = if self.eat_kw("as") {
                         Some(self.ident()?)
                     } else {
@@ -4898,18 +4906,11 @@ impl<'s> Parser<'s> {
                     } else {
                         role.clone().unwrap_or_default()
                     };
-                    t.steps.push(TestStep::AnswerBy(n, choice, role, who, when));
-                    continue;
-                }
-                // `with reject "too early"`: a no, and why.
-                let value = if choice == "provide"
-                    || (choice == "reject" && matches!(self.peek(), Tok::Str(_)))
-                {
-                    Some(self.expr()?)
+                    Some(By { role, who })
                 } else {
                     None
                 };
-                t.steps.push(TestStep::Answer(n, choice, value, when));
+                t.steps.push(TestStep::Answer(n, choice, value, when, by));
             } else if self.is_kw("rule")
                 && matches!(self.peek_n(1), Tok::Ident(_))
                 && matches!(self.peek_n(2), Tok::Ident(w) if w == "set" || w == "reset")

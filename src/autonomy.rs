@@ -37,6 +37,7 @@
 
 use crate::ast::{tool_matches, AutoRule, Expr, File, Level};
 use crate::board::Board;
+use crate::parts::part;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -501,7 +502,9 @@ pub fn decide_all_at(
 /// setting: the code alone speaks.
 pub fn stored(board: &dyn Board) -> Value {
     board
-        .keep(&mut |doc| Ok(doc.get("rules").cloned().unwrap_or(json!({}))))
+        .keep_at(&|_| Some(vec![part(&["rules"])]), &mut |doc| {
+            Ok(doc.get("rules").cloned().unwrap_or(json!({})))
+        })
         .unwrap_or(json!({}))
 }
 
@@ -589,7 +592,7 @@ fn summary(entries: &[Value]) -> String {
 
 /// Records a change, one transaction on the board: `{version, from, to}`.
 pub fn record(board: &dyn Board, c: &Change, now: u64) -> Result<Value, String> {
-    board.keep(&mut |doc| {
+    board.keep_at(&|_| Some(vec![part(&["rules", &c.rule])]), &mut |doc| {
         if !doc.is_object() {
             *doc = json!({});
         }

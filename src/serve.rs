@@ -2777,7 +2777,7 @@ fn skip(server: &Arc<Server>, body: &Value) -> (u16, Value) {
 struct ReadyState {
     /// When the team's board was last seen changed, and when it was last
     /// looked at.
-    board_changed: Option<std::time::SystemTime>,
+    board_changed: Option<crate::board::Moved>,
     looked: Option<std::time::Instant>,
     /// The run each `on ready` workflow last began, by workflow.
     previous: std::collections::HashMap<String, String>,
@@ -2807,9 +2807,7 @@ fn ready_tick(server: &Arc<Server>, st: &mut ReadyState, every: Duration) {
     if !crate::tenant::from_file_ok(&server.program.file, &server.tenant) {
         return;
     }
-    let changed = std::fs::metadata(std::path::Path::new(&server.runs).join("board.json"))
-        .and_then(|m| m.modified())
-        .ok();
+    let changed = crate::board::moved_at(&std::path::Path::new(&server.runs).join("board.json"));
     let runs = std::path::Path::new(&server.runs);
     let ended = st
         .previous

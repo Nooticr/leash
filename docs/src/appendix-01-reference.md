@@ -6966,6 +6966,7 @@ never asked for.
 | `answer q with approve \| reject \| retry \| abort` | what a person answers to `q`; lines go in order to the open questions named `q`, in the order of the plan (item 1 of a `parallel` loop first) |
 | `answer q with reject "<why>"` | a no, and its reason |
 | `answer q with provide <value>` | a person provides the value |
+| `answer q with ... as <role> [who <name>]` | the same, given by a person of that role (`"Bo Lind"`, or a plain word) |
 | `answer q when <condition> with …` | answers each question `q` the condition holds for (the loop's item, `round` …); a line without a `when` leaves those to it |
 | `run ...` (a second one) | a second run, on what the first left (notes, memories, sessions, queues, locks); the lines under it are about it ([Several runs in one test](ch14-01-tests.md#several-runs-in-one-test)) |
 | `later <duration>` | time goes by: a timeout or a wait comes; after the run, the board looks at its handoffs again |

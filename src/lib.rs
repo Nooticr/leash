@@ -90,6 +90,7 @@ pub mod others;
 pub mod packages;
 mod page;
 pub mod parser;
+pub mod parts;
 pub mod pause;
 pub mod plan;
 pub mod policy_scope;

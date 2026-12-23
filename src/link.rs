@@ -444,7 +444,7 @@ pub fn link(file: &mut File) -> Vec<String> {
                     | TestStep::Expect(Expectation::Snapshot { of: e, .. }, _)
                     | TestStep::Given(_, e)
                     | TestStep::Signal(_, e, _)
-                    | TestStep::Answer(_, _, Some(e), _) => each(e),
+                    | TestStep::Answer(_, _, Some(e), ..) => each(e),
                     TestStep::Expect(other, _) => {
                         for (_, e) in other.seen_mut().iter_mut().flat_map(|c| &mut c.args) {
                             each(e);

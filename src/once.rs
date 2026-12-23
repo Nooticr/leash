@@ -24,6 +24,7 @@
 
 use crate::ast::{Action, Choice, File, Hook, Policy, Step, Task, Workflow};
 use crate::board::Board;
+use crate::parts::{part, Part};
 use serde_json::{json, Map, Value};
 
 fn now() -> u64 {
@@ -63,10 +64,15 @@ fn section(doc: &mut Value) -> &mut Map<String, Value> {
     m["once"].as_object_mut().expect("an object")
 }
 
+/// The part of the board one thing is kept in.
+fn this(tool: &str, value: &str) -> Option<Vec<Part>> {
+    Some(vec![part(&["once", tool, value])])
+}
+
 /// What is kept of one thing, without changing anything.
 pub fn peek(board: &dyn Board, tool: &str, value: &str) -> Result<Option<Value>, String> {
     board
-        .keep(&mut |doc| {
+        .keep_at(&|_| this(tool, value), &mut |doc| {
             let mut copy = doc.clone();
             Ok(section(&mut copy)
                 .get(tool)
@@ -90,7 +96,7 @@ pub fn take(
     args: &Value,
 ) -> Result<Taken, String> {
     let at = now();
-    let out = board.keep(&mut |doc| {
+    let out = board.keep_at(&|_| this(tool, value), &mut |doc| {
         let m = section(doc);
         let t = m
             .entry(tool)
@@ -145,7 +151,7 @@ pub fn settle(
     answer: Result<(&str, bool), &str>,
 ) -> Result<u64, String> {
     let at = now();
-    let v = board.keep(&mut |doc| {
+    let v = board.keep_at(&|_| this(tool, value), &mut |doc| {
         let m = section(doc);
         let Some(r) = m.get_mut(tool).and_then(|t| t.get_mut(value)) else {
             return Ok(json!(0));
@@ -183,7 +189,7 @@ pub fn record(
     by: &str,
 ) -> Result<u64, String> {
     let at = now();
-    let v = board.keep(&mut |doc| {
+    let v = board.keep_at(&|_| this(tool, value), &mut |doc| {
         let m = section(doc);
         let t = m
             .entry(tool)
@@ -207,7 +213,7 @@ pub fn record(
 
 /// What is kept, for one tool or for all: `[{tool, value, state, ...}]`.
 pub fn list(board: &dyn Board, tool: Option<&str>) -> Result<Vec<Value>, String> {
-    let all = board.keep(&mut |doc| {
+    let all = board.keep_at(&|_| Some(vec![part(&["once"])]), &mut |doc| {
         let mut copy = doc.clone();
         Ok(Value::Object(section(&mut copy).clone()))
     })?;
@@ -229,7 +235,7 @@ pub fn list(board: &dyn Board, tool: Option<&str>) -> Result<Vec<Value>, String>
 /// Forgets what is kept of one thing, or of every thing of a tool: the next
 /// run that asks does it again. How many were forgotten.
 pub fn clear(board: &dyn Board, tool: &str, value: Option<&str>) -> Result<usize, String> {
-    let n = board.keep(&mut |doc| {
+    let n = board.keep_at(&|_| Some(vec![part(&["once", tool])]), &mut |doc| {
         let m = section(doc);
         let Some(t) = m.get_mut(tool).and_then(Value::as_object_mut) else {
             return Ok(json!(0));
@@ -247,6 +253,7 @@ pub fn clear(board: &dyn Board, tool: &str, value: Option<&str>) -> Result<usize
         }
         Ok(json!(n))
     })?;
+    board.settle()?;
     Ok(n.as_u64().unwrap_or(0) as usize)
 }
 

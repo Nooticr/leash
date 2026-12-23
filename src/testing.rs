@@ -655,9 +655,7 @@ impl Host for TestHost<'_> {
     fn asks(&mut self, name: &str, id: &str, scope: &Value) {
         let mut holds = Ok(vec![]);
         for (i, s) in self.test.steps.iter().enumerate() {
-            let (TestStep::Answer(n, _, _, Some(when))
-            | TestStep::AnswerBy(n, _, _, _, Some(when))) = s
-            else {
+            let TestStep::Answer(n, _, _, Some(when), _) = s else {
                 continue;
             };
             if n != name {
@@ -1451,7 +1449,7 @@ fn reads_result(e: &Expr) -> bool {
 /// What is said of an `answer` no question took.
 fn never(name: &str, choice: &str, s: &TestStep) -> String {
     match s {
-        TestStep::Answer(_, _, _, Some(_)) | TestStep::AnswerBy(_, _, _, _, Some(_)) => {
+        TestStep::Answer(_, _, _, Some(_), _) => {
             format!("`answer {name} when ... with {choice}` was for no question: its `when` held for none")
         }
         _ => format!("`answer {name} with {choice}` was never asked for"),
@@ -1697,7 +1695,6 @@ fn play_run<'f>(
             }
             TestStep::Answer(..)
             | TestStep::AnswerQueued(..)
-            | TestStep::AnswerBy(..)
             | TestStep::Always(..)
             | TestStep::Later(_)
             | TestStep::Signal(..)
@@ -2018,12 +2015,7 @@ fn play_run<'f>(
         let mut given: Vec<String> = vec![];
         let mut moved = false;
         // A line with a `when` answers each question it holds for, once.
-        let picks = |s: &TestStep| {
-            matches!(
-                s,
-                TestStep::Answer(_, _, _, Some(_)) | TestStep::AnswerBy(_, _, _, _, Some(_))
-            )
-        };
+        let picks = |s: &TestStep| matches!(s, TestStep::Answer(_, _, _, Some(_), _));
         // From a recorded run, what came next is said as it is reached.
         let next_on_tape: Vec<TestStep> = match &tape {
             Some(t) => {
@@ -2194,26 +2186,6 @@ fn play_run<'f>(
                     }
                     given.push(id);
                 }
-                // A named person of a role answers: yes from `dana` of
-                // `finance`, and no other.
-                TestStep::AnswerBy(name, choice, role, who, _) => {
-                    let Some(ask) = next(name, &given, &gave) else {
-                        continue;
-                    };
-                    gave.push((i, asked_as(&ask)));
-                    let d = &ask["data"];
-                    let id = d["id"].as_str().unwrap_or("").to_string();
-                    used[i] = true;
-                    moved = true;
-                    let role = role
-                        .clone()
-                        .unwrap_or_else(|| d["roles"][0].as_str().unwrap_or("").to_string());
-                    let who = Some(who.as_str()).filter(|w| !w.is_empty());
-                    if let Err(m) = journal.record_answer_as(&id, choice, None, &role, who) {
-                        fail(&mut report, format!("answer `{name}`: {m}"));
-                    }
-                    given.push(id);
-                }
                 TestStep::AnswerQueued(tool, choice, edits, _) => {
                     let mut hit = None;
                     for (n, child) in children.iter().enumerate() {
@@ -2252,7 +2224,9 @@ fn play_run<'f>(
                     }
                     given.push(id);
                 }
-                TestStep::Answer(name, choice, value, _) => {
+                // With no name, the first role that may answer does; `as finance
+                // who dana`: that person, and no other.
+                TestStep::Answer(name, choice, value, _, by) => {
                     let Some(ask) = next(name, &given, &gave) else {
                         continue;
                     };
@@ -2269,8 +2243,13 @@ fn play_run<'f>(
                         }
                         None => None,
                     };
-                    let role = d["roles"][0].as_str().unwrap_or("").to_string();
-                    if let Err(m) = journal.record_answer(&id, choice, value, &role) {
+                    let first = d["roles"][0].as_str().unwrap_or("");
+                    let role = by.as_ref().and_then(|b| b.role.as_deref()).unwrap_or(first);
+                    let who = by
+                        .as_ref()
+                        .map(|b| b.who.as_str())
+                        .filter(|w| !w.is_empty());
+                    if let Err(m) = journal.record_answer_as(&id, choice, value, role, who) {
                         fail(&mut report, format!("answer `{name}`: {m}"));
                     }
                     given.push(id);
@@ -2448,9 +2427,6 @@ fn play_run<'f>(
             report.failures.push(format!(
                 "`rule {rule} ...` was never reached: a test changes a rule before the run, or while it waits, and this one was {state} first"
             ));
-        }
-        if let (TestStep::AnswerBy(name, choice, ..), false) = (s, used[i]) {
-            report.failures.push(never(name, choice, s));
         }
         if let (TestStep::Answer(name, choice, ..), false) = (s, used[i]) {
             report.failures.push(never(name, choice, s));

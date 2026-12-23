@@ -741,7 +741,7 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
             match s {
                 TestStep::Given(_, e)
                 | TestStep::Signal(_, e, _)
-                | TestStep::Answer(_, _, Some(e), _) => read(e, test.line, &mut t),
+                | TestStep::Answer(_, _, Some(e), ..) => read(e, test.line, &mut t),
                 TestStep::Tool(_, says, _) => {
                     for s in says {
                         read(s.expr(), test.line, &mut t);

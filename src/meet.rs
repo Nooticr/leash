@@ -24,6 +24,7 @@
 
 use crate::board::{Board, FileBoard};
 use crate::lock::{Lop, Want};
+use crate::parts::part;
 use crate::transport::Transport;
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
@@ -147,7 +148,8 @@ impl Meet {
                     crate::private::create_dir_all(dir)
                         .map_err(|e| said(format!("{}: {e}", dir.display())))?;
                 }
-                FileBoard(p.clone()).keep(&mut one).map_err(said)
+                let of = |_: &Value| Some(vec![part(&["locks"])]);
+                FileBoard(p.clone()).keep_at(&of, &mut one).map_err(said)
             }
             At::Wire {
                 transport,

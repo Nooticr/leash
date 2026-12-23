@@ -4311,6 +4311,14 @@ pub struct GivenRun {
     pub line: usize,
 }
 
+/// Who gives an answer in a test: a role, and the name of a person of it (the
+/// role's own, unsaid).
+#[derive(Debug, Clone)]
+pub struct By {
+    pub role: Option<String>,
+    pub who: String,
+}
+
 #[derive(Debug, Clone)]
 pub enum TestStep {
     /// A line that says nothing of the run being played: one of another run
@@ -4345,8 +4353,10 @@ pub enum TestStep {
     Task(String, Vec<ScriptAttempt>, Option<Expr>),
     /// `answer ok when name == "bo" with approve`: step name, choice, value
     /// for `provide`, and which of its questions, read where they are asked:
-    /// with a `when`, each it holds for; without one, the next in turn.
-    Answer(String, String, Option<Expr>, Option<Expr>),
+    /// with a `when`, each it holds for; without one, the next in turn. The
+    /// last says who answers (`as finance who dana`): the first role that
+    /// may, unsaid.
+    Answer(String, String, Option<Expr>, Option<Expr>, Option<By>),
     /// `answer queued mail.send with approve`: the question of the run a
     /// queued call to that tool (its full or short name) was handed to.
     /// `with approve edits (body: "...")`: let through with these inputs
@@ -4397,10 +4407,6 @@ pub enum TestStep {
     /// call, and from now on to calls like it (`reject always`: never). The
     /// yes or no after the choice: `always this run`, for that run alone.
     Always(String, String, bool, Option<String>, usize),
-    /// `answer t with approve as finance who dana`: the answer of a named
-    /// person of a role: step, choice, role (the first that may, without
-    /// one), who; and the `when`, as of `Answer`.
-    AnswerBy(String, String, Option<String>, String, Option<Expr>),
     /// `trial shorter_letters takes shorter`: the agent this trial gives the
     /// run (the program's own, unsaid).
     Trial(String, String, usize),
@@ -4462,7 +4468,6 @@ impl TestStep {
         matches!(
             self,
             TestStep::Answer(..)
-                | TestStep::AnswerBy(..)
                 | TestStep::AnswerQueued(..)
                 | TestStep::Always(..)
                 | TestStep::Later(..)

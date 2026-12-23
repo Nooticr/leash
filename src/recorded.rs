@@ -973,7 +973,20 @@ fn answer_line(
         let when = when.map(String::from);
         return Ok((line, TestStep::Always(name.into(), choice, true, when, 0)));
     }
-    if choice == "provide" {
+    // Who answered, where it is not the first role that may, with no name.
+    let by = (!who.is_empty() || !(role == first || role.is_empty())).then(|| crate::ast::By {
+        role: Some(role.to_string()),
+        who: match who {
+            "" => role.to_string(),
+            w => w.to_string(),
+        },
+    });
+    let named = match (&by, who) {
+        (None, _) => String::new(),
+        (_, "") => format!(" as {role}"),
+        (_, w) => format!(" as {role} who {}", person(w)),
+    };
+    let (said, value) = if choice == "provide" {
         let wants = ask["data"]["context"]["wants"].as_str();
         let ty = wants
             .and_then(|w| crate::parser::parse_type(w).ok())
@@ -984,34 +997,22 @@ fn answer_line(
             });
         let v = lit(&data["value"], ty.as_ref(), file, 2)
             .map_err(|m| format!("the answer to `{name}`: {m}"))?;
-        let value = Some(crate::ast::Expr::Lit(data["value"].clone()));
-        return Ok((
-            format!("answer {name} with provide {v}"),
-            TestStep::Answer(name.into(), choice, value, None),
-        ));
-    }
-    // A no with its reason, which an agent may have heard.
-    if let Some(why) = crate::journal::why_not(data) {
-        let line = format!("answer {name} with {choice} {}", quoted(why));
-        let value = Some(crate::ast::Expr::Lit(json!(why)));
-        return Ok((line, TestStep::Answer(name.into(), choice, value, None)));
-    }
-    if who.is_empty() && (role == first || role.is_empty()) {
-        let line = format!("answer {name} with {choice}");
-        return Ok((line, TestStep::Answer(name.into(), choice, None, None)));
-    }
-    let named = match who {
-        "" => role.to_string(),
-        w => w.to_string(),
+        (format!(" {v}"), Some(data["value"].clone()))
+    } else if let Some(why) = crate::journal::why_not(data) {
+        // A no with its reason, which an agent may have heard.
+        (format!(" {}", quoted(why)), Some(json!(why)))
+    } else {
+        (String::new(), None)
     };
-    let line = match who {
-        "" => format!("answer {name} with {choice} as {role}"),
-        w => format!("answer {name} with {choice} as {role} who {}", person(w)),
-    };
-    let role = Some(role.to_string());
     Ok((
-        line,
-        TestStep::AnswerBy(name.into(), choice, role, named, None),
+        format!("answer {name} with {choice}{said}{named}"),
+        TestStep::Answer(
+            name.into(),
+            choice,
+            value.map(crate::ast::Expr::Lit),
+            None,
+            by,
+        ),
     ))
 }
 

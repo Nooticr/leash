@@ -15,6 +15,7 @@
 
 use crate::ast::{AgentDecl, File, Task, Type};
 use crate::board::Board;
+use crate::parts::part;
 use serde_json::{json, Map, Value};
 
 /// The results kept of one task: past this, the oldest go.
@@ -40,7 +41,8 @@ pub fn find(
     ms: u64,
     now: u64,
 ) -> Result<Option<Value>, String> {
-    let held = board.keep(&mut |doc| Ok(doc["reused"][task][key].clone()))?;
+    let of = |_: &Value| Some(vec![part(&["reused", task, key])]);
+    let held = board.keep_at(&of, &mut |doc| Ok(doc["reused"][task][key].clone()))?;
     let at = held["at"].as_u64().unwrap_or(0);
     // A clock set back makes nothing young again: what is from later than
     // now is taken as kept now.
@@ -62,7 +64,7 @@ pub fn keep(
     if value.to_string().len() > LARGEST {
         return Ok(false);
     }
-    board.keep(&mut |doc| {
+    board.keep_at(&|_| Some(vec![part(&["reused", task])]), &mut |doc| {
         let all = section(doc);
         let t = all
             .entry(task)
@@ -94,7 +96,8 @@ pub fn keep(
 /// What is kept, for one task or for all: `[{task, key, value, ...}]`,
 /// the newest first.
 pub fn list(board: &dyn Board, task: Option<&str>) -> Result<Vec<Value>, String> {
-    let all = board.keep(&mut |doc| Ok(doc["reused"].clone()))?;
+    let of = |_: &Value| Some(vec![part(&["reused"])]);
+    let all = board.keep_at(&of, &mut |doc| Ok(doc["reused"].clone()))?;
     let mut out = vec![];
     for (t, kept) in all.as_object().into_iter().flatten() {
         if task.is_some_and(|w| w != t) {
@@ -113,7 +116,7 @@ pub fn list(board: &dyn Board, task: Option<&str>) -> Result<Vec<Value>, String>
 
 /// Forgets what is kept of a task, or of every task. How many results.
 pub fn clear(board: &dyn Board, task: Option<&str>) -> Result<usize, String> {
-    let n = board.keep(&mut |doc| {
+    let n = board.keep_at(&|_| Some(vec![part(&["reused"])]), &mut |doc| {
         if !doc["reused"].is_object() {
             return Ok(json!(0));
         }
@@ -130,6 +133,7 @@ pub fn clear(board: &dyn Board, task: Option<&str>) -> Result<usize, String> {
             .sum();
         Ok(json!(n))
     })?;
+    board.settle()?;
     Ok(n.as_u64().unwrap_or(0) as usize)
 }
 

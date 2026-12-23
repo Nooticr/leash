@@ -137,7 +137,7 @@ fn a_run_with_failures_and_a_person_is_written_as_it_went() {
   task sum
     returns "Three orders, and here is a very long story about every one of them that nobody will read to its end today"
     then returns "Two refunds, one question left."
-  answer sort with provide "broken"
+  answer sort with provide "broken" as owner who omar
   answer ok with approve
   expect done
   expect result == "Two refunds, one question left. (refunded)"
