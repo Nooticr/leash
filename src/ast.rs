@@ -1755,6 +1755,9 @@ pub struct Duty {
     /// not made and the agent goes on without it, told why; without `skip`
     /// a timeout is a no.
     pub skip: Option<String>,
+    /// `refused skip`, with words for the agent or none: a no does not fail
+    /// the task. The call is not made, and the agent hears why and goes on.
+    pub refused: Option<String>,
     /// `queued`: the call is not awaited. It is handed to a run of its own
     /// that asks the person and makes the call on a yes; this run goes on.
     pub queued: bool,
@@ -1918,6 +1921,8 @@ pub struct RuleArm {
     pub timeout: Option<String>,
     /// `timeout 24h skip "why"`: past the timeout the call is let go.
     pub skip: Option<String>,
+    /// `refused skip`: a no is told to the agent, which goes on without it.
+    pub refused: Option<String>,
     /// `queued`: the question is not awaited; a run of its own asks it and
     /// makes the call on a yes.
     pub queued: bool,
@@ -3968,17 +3973,29 @@ pub enum ToolSays {
     /// The call fails, with these words, read as a live tool's are: "503 ..."
     /// passes, "401 ..." is a credential.
     Fails(Expr),
+    /// `takes 5s returns ...`: the answer is there once so much time has gone
+    /// by.
+    Takes(String, Box<ToolSays>),
 }
 
 impl ToolSays {
     pub fn expr(&self) -> &Expr {
         match self {
             ToolSays::Returns(e) | ToolSays::Fails(e) => e,
+            ToolSays::Takes(_, said) => said.expr(),
         }
     }
     pub fn expr_mut(&mut self) -> &mut Expr {
         match self {
             ToolSays::Returns(e) | ToolSays::Fails(e) => e,
+            ToolSays::Takes(_, said) => said.expr_mut(),
+        }
+    }
+    /// How long the answer takes, as it is written.
+    pub fn takes(&self) -> Option<&str> {
+        match self {
+            ToolSays::Takes(d, _) => Some(d),
+            _ => None,
         }
     }
 }
@@ -3987,6 +4004,10 @@ impl ToolSays {
 pub enum Expectation {
     /// `done`, `failed`, `waiting`, `cancelled` or `refused`.
     Outcome(String),
+    /// `expect failed "no bank answers"`: it failed, and why holds this text.
+    FailedFor(String),
+    /// `expect said "sent to Ana"`: a `say` of the run holds this text.
+    Said(String),
     Expr(Expr, String),
     /// `expect called archive_run`: a function of the application was. And a
     /// tool: `expect called cancel_hotel(id: "h1")`, `expect called cancel_flight

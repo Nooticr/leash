@@ -3704,6 +3704,24 @@ impl<'a> Checker<'a> {
                     TestStep::Tool(n, _, _) if !self.tools.contains(n.as_str()) => {
                         self.err(t.line, format!("test \"{}\": no tool `{n}`", t.name))
                     }
+                    // An agent's calls are part of its answer, whose time is
+                    // said as a whole.
+                    TestStep::Tool(n, says, _) if says.iter().any(|s| s.takes().is_some()) => {
+                        let by = t.steps.iter().find_map(|s| match s {
+                            TestStep::Task(task, attempts, _)
+                                if attempts.iter().any(|a| a.calls.iter().any(|(c, _)| c == n)) =>
+                            {
+                                Some(task)
+                            }
+                            _ => None,
+                        });
+                        if let Some(task) = by {
+                            self.err(
+                                t.line,
+                                format!("test \"{}\": `tool {n} takes ...` speaks of a `call` of the program: what the agent of `{task}` calls is part of its answer, `task {task} takes 5s calls {n}(...) returns ...`", t.name),
+                            );
+                        }
+                    }
                     TestStep::GivenKept(n, _, _)
                         if self.f.memory(n).is_none()
                             && self.f.session(n).is_none()
@@ -3818,9 +3836,30 @@ impl<'a> Checker<'a> {
                     TestStep::Answer(n, ..) | TestStep::AnswerBy(n, ..)
                         if !tasks.contains(n.as_str()) && !asks.contains(n.as_str()) =>
                     {
+                        // The question about a call is known by the task
+                        // whose agent makes it.
+                        let full = self.f.full_tool(n);
+                        let by: Vec<String> = crate::memory::tasks(self.f)
+                            .iter()
+                            .filter(|_| full.is_some())
+                            .filter(|k| {
+                                k.tools.iter().any(|t| self.f.full_tool(t) == full)
+                            })
+                            .map(|k| format!("`answer {} with approve`", k.name))
+                            .collect();
+                        let hint = match (by.is_empty(), full.is_some()) {
+                            (false, _) => format!(
+                                ": a question about a call to `{n}` is answered by the name of the task whose agent makes it, {}",
+                                by.join(" or ")
+                            ),
+                            (true, true) => format!(
+                                ": `{n}` is a tool, and a question about a call is answered by the name of the task or the `call` step that makes it"
+                            ),
+                            _ => String::new(),
+                        };
                         self.err(
                             t.line,
-                            format!("test \"{}\": no task or ask `{n}` to answer", t.name),
+                            format!("test \"{}\": no task or ask `{n}` to answer{hint}", t.name),
                         )
                     }
                     TestStep::Expect(e, line) => {
@@ -3929,6 +3968,8 @@ impl<'a> Checker<'a> {
                                 }
                             }
                             Expectation::Outcome(_)
+                            | Expectation::FailedFor(_)
+                            | Expectation::Said(_)
                             | Expectation::Loaded(_)
                             | Expectation::ReadSkill(..) => {}
                         }
@@ -6815,6 +6856,19 @@ impl<'a> Checker<'a> {
                         && !args.iter().any(|a| matches!(a, Arg::Lambda(..))) =>
                     {
                         if let Some(Arg::Expr(Expr::Str(parts))) = args.first() {
+                            // `matches("^[0-9]{4}")`: in an ordinary text the
+                            // braces hold a value, and the pattern would be
+                            // looked for as `^[0-9]4`.
+                            let count = parts.iter().find_map(|p| match p {
+                                crate::ast::Part::Expr(Expr::Lit(v)) if v.is_number() => Some(v),
+                                _ => None,
+                            });
+                            if let Some(n) = count {
+                                self.err(
+                                    line,
+                                    format!("`.{m}`: `{{{n}}}` in an ordinary text is the value {n}, not a count of a pattern: write the pattern as a raw text, `r\"...{{{n}}}\"`"),
+                                );
+                            }
                             if let [crate::ast::Part::Lit(p)] = parts.as_slice() {
                                 let p: String = p
                                     .chars()
@@ -6894,6 +6948,15 @@ impl<'a> Checker<'a> {
                         self.err(
                             line,
                             format!("`{agent}` is an agent, and is not asked for `.{method}(...)`: what a model does is a task, `task reply -> answer: Text {{ by: {agent}  goal: \"...\" }}`"),
+                        )
+                    }
+                    // `analyses.status("x")`: what a queue holds is read in a
+                    // test as a list of its items.
+                    _ if matches!(&**o, Expr::Var(q) if self.f.queues.iter().any(|d| &d.name == q)) => {
+                        let Expr::Var(q) = &**o else { return };
+                        self.err(
+                            line,
+                            format!("a queue has no `.{method}(...)`: a test reads `{q}` as a list of its items, each with its own fields and `.state`, `.reason`, `.attempts`: `{q}.filter(x => ...).first.state`, `{q}.len`"),
                         )
                     }
                     _ if !crate::members::hint(None, method).is_empty() => self.err(

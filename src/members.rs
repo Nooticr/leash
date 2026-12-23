@@ -555,6 +555,9 @@ pub fn hint(t: Option<&Type>, name: &str) -> String {
         have.extend(crate::each::METHODS);
     }
     let lower = name.to_lowercase();
+    if let (Some(Type::Named(record)), "with") = (t, name) {
+        return format!(" (a record like another, with one field changed, is written `{record} {{ ...it, field: value }}`)");
+    }
     let key = bare(name);
     // `groupBy` is `group_by` with another habit of writing.
     if let Some(real) = have.iter().find(|n| **n != name && bare(n) == key) {

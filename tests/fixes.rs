@@ -148,7 +148,7 @@ fn first_last_and_int_may_be_none_and_sum_is_a_number() {
     // A sum is never none: `??` after it has nothing to stand in for.
     refused(
         "main {\n  let ns: List<Int> = [1]\n  say \"{ns.sum ?? 0}\"\n}",
-        "the left of `??` is an Int, which is never none",
+        "the left of `ns.sum ??` is an Int, which is never none",
     );
 }
 

@@ -854,6 +854,12 @@ fn answer_line(
             TestStep::Answer(name.into(), choice, value, None),
         ));
     }
+    // A no with its reason, which an agent may have heard.
+    if let Some(why) = crate::journal::why_not(data) {
+        let line = format!("answer {name} with {choice} {}", quoted(why));
+        let value = Some(crate::ast::Expr::Lit(json!(why)));
+        return Ok((line, TestStep::Answer(name.into(), choice, value, None)));
+    }
     if who.is_empty() && (role == first || role.is_empty()) {
         let line = format!("answer {name} with {choice}");
         return Ok((line, TestStep::Answer(name.into(), choice, None, None)));

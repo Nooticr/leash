@@ -1529,6 +1529,7 @@ impl<'s> Parser<'s> {
                     backup: None,
                     timeout: None,
                     skip: None,
+                    refused: None,
                     queued: false,
                     as_asked: false,
                     line: l,
@@ -1574,6 +1575,8 @@ impl<'s> Parser<'s> {
                         } else {
                             let _ = self.eat_kw("fail");
                         }
+                    } else if self.is_kw("refused") && arm.refused.is_none() {
+                        arm.refused = self.refused_skip(l)?;
                     } else if self.is_kw("queued") && !arm.queued {
                         // `queued`: the question is not awaited; a run of
                         // its own asks it and makes the call on a yes.
@@ -1585,11 +1588,15 @@ impl<'s> Parser<'s> {
                         break;
                     }
                 }
-                if (arm.backup.is_some() || arm.timeout.is_some() || arm.queued)
+                Self::queued_or_refused(l, arm.queued, &arm.refused)?;
+                if (arm.backup.is_some()
+                    || arm.timeout.is_some()
+                    || arm.queued
+                    || arm.refused.is_some())
                     && !matches!(arm.level, Level::Ask(_))
                 {
                     return Err(format!(
-                        "line {l}: rule `{}`: `else ... after`, `timeout` and `queued` are for the question an `ask` arm puts, and this arm is `{}`",
+                        "line {l}: rule `{}`: `else ... after`, `timeout`, `refused skip` and `queued` are for the question an `ask` arm puts, and this arm is `{}`",
                         r.name,
                         arm.level.word()
                     ));
@@ -4296,6 +4303,12 @@ impl<'s> Parser<'s> {
         self.expect_sym("(")?;
         let mut args = vec![];
         while !self.is_sym(")") {
+            // `run back(1)`: a value with no name in front of it.
+            if !(matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_n(1), Tok::Sym(":"))) {
+                return self.stop(
+                    "each value is given by the name of its input: `run reply(id: \"7\")`, not `run reply(\"7\")`",
+                );
+            }
             let name = self.ident()?;
             self.expect_sym(":")?;
             args.push((name, self.expr()?));
@@ -4426,12 +4439,29 @@ impl<'s> Parser<'s> {
                 };
                 let mut says = vec![];
                 loop {
-                    says.push(if self.eat_kw("fails") {
+                    let takes = match (self.is_kw("takes"), self.peek_n(1).clone()) {
+                        (true, Tok::Dur(d)) => {
+                            self.bump();
+                            self.bump();
+                            Some(d)
+                        }
+                        (true, _) => {
+                            self.bump();
+                            return self
+                                .err("a tool takes a time: `tool fetch takes 5s returns ...`");
+                        }
+                        _ => None,
+                    };
+                    let said = if self.eat_kw("fails") {
                         ToolSays::Fails(self.expr()?)
                     } else if self.eat_kw("returns") {
                         ToolSays::Returns(self.expr()?)
                     } else {
                         return self.err("expected `returns` or `fails`");
+                    };
+                    says.push(match takes {
+                        Some(d) => ToolSays::Takes(d, Box::new(said)),
+                        None => said,
                     });
                     if !self.eat_kw("then") {
                         break;
@@ -4607,7 +4637,10 @@ impl<'s> Parser<'s> {
                     t.steps.push(TestStep::AnswerBy(n, choice, role, who, when));
                     continue;
                 }
-                let value = if choice == "provide" {
+                // `with reject "too early"`: a no, and why.
+                let value = if choice == "provide"
+                    || (choice == "reject" && matches!(self.peek(), Tok::Str(_)))
+                {
                     Some(self.expr()?)
                 } else {
                     None
@@ -4721,7 +4754,11 @@ impl<'s> Parser<'s> {
                     || self.is_kw("cancelled")
                     || self.is_kw("refused")
                 {
-                    Expectation::Outcome(self.ident()?)
+                    let state = self.ident()?;
+                    match self.peek() {
+                        Tok::Str(_) if state == "failed" => Expectation::FailedFor(self.string()?),
+                        _ => Expectation::Outcome(state),
+                    }
                 } else if self.eat_kw("called") {
                     let one = self.seen()?;
                     if let (Tok::Int(n), true) = (
@@ -4749,6 +4786,9 @@ impl<'s> Parser<'s> {
                     self.bump();
                     self.bump();
                     Expectation::NotCalled(self.seen()?)
+                } else if self.is_kw("said") && matches!(self.peek_n(1), Tok::Str(_)) {
+                    self.bump();
+                    Expectation::Said(self.string()?)
                 } else if self.is_kw("begun") && matches!(self.peek_n(1), Tok::Ident(_)) {
                     self.bump();
                     Expectation::Begun(self.ident()?)
@@ -5201,6 +5241,24 @@ impl<'s> Parser<'s> {
                 return Err(format!(
                     "line {line}: `{name}` is one of a few texts: it takes no type"
                 ));
+            }
+            match self.peek() {
+                Tok::Sym("{") => {
+                    return self.stop(&format!(
+                        "a record is written with no `=`: `type {name} {{ ... }}`"
+                    ))
+                }
+                Tok::Ident(other) if matches!(self.peek_n(1), Tok::Sym("|" | "(")) => {
+                    return self.stop(&format!(
+                        "one of several shapes is an `enum`: `enum {name} {{ {other}(...)  ... }}`, and one of a few texts has them in quotes, `type {name} = \"a\" | \"b\"`"
+                    ))
+                }
+                Tok::Ident(other) => {
+                    return self.stop(&format!(
+                        "a type has no second name: write `{other}` where `{name}` is meant. After `=` stand the texts it may be, `type {name} = \"a\" | \"b\"`"
+                    ))
+                }
+                _ => {}
             }
             let mut choices = vec![self.string()?];
             while self.eat_sym("|") {
@@ -6382,6 +6440,35 @@ impl<'s> Parser<'s> {
     }
 
     fn ty_solid(&mut self) -> PResult<Type> {
+        // `status: "open" | "closed"`: the choice, written where its name
+        // goes.
+        if let Tok::Str(first) = self.peek() {
+            let mut texts = vec![format!("{first:?}")];
+            let mut k = 1;
+            while let (Tok::Sym("|"), Tok::Str(s)) = (self.peek_n(k), self.peek_n(k + 1)) {
+                texts.push(format!("{s:?}"));
+                k += 2;
+            }
+            let of = |back: usize| self.pos.checked_sub(back).map(|i| &self.toks[i].tok);
+            let (field, name) = match (of(1), of(2)) {
+                (Some(Tok::Sym(":")), Some(Tok::Ident(f))) => {
+                    let big: String = f
+                        .split('_')
+                        .map(|w| {
+                            let mut c = w.chars();
+                            c.next()
+                                .map_or(String::new(), |a| a.to_uppercase().chain(c).collect())
+                        })
+                        .collect();
+                    (format!("{f}: "), big)
+                }
+                _ => (String::new(), "Kind".to_string()),
+            };
+            return self.stop(&format!(
+                "a choice has a name of its own: `type {name} = {}` on a line of its own, then `{field}{name}` here",
+                texts.join(" | ")
+            ));
+        }
         // `(Int, Text)`: a few values side by side.
         if self.is_sym("(") {
             let line = self.line();
@@ -7842,6 +7929,7 @@ impl<'s> Parser<'s> {
         }
         let (mut not_starter, mut quorum, mut limit) = (false, None, None);
         let (mut backup, mut skip, mut queued, mut as_asked) = (None, None, false, false);
+        let mut refused = None;
         loop {
             let comma = self.eat_sym(",");
             if self.is_kw("else") && backup.is_none() {
@@ -7906,9 +7994,11 @@ impl<'s> Parser<'s> {
                     // `timeout 24h fail`: what it is without a word, said.
                     let _ = self.eat_kw("fail");
                 }
+            } else if self.is_kw("refused") && refused.is_none() {
+                refused = self.refused_skip(line)?;
             } else if self.is_kw("skip") {
                 return Err(format!(
-                    "line {line}: `skip` is what happens once the `timeout` has passed: `timeout 24h skip \"...\"`"
+                    "line {line}: `skip` says of what: `timeout 24h skip \"...\"` once the time has passed, `refused skip` on a person's no"
                 ));
             } else if self.is_kw("queued") && !queued {
                 // `queued`: the call is handed to a run of its own that asks
@@ -7936,19 +8026,56 @@ impl<'s> Parser<'s> {
                 "line {line}: `skip` is what happens once the `timeout` has passed: `timeout 24h skip \"...\"`"
             ));
         }
-        if not_starter || quorum.is_some() || backup.is_some() || skip.is_some() || queued {
+        Self::queued_or_refused(line, queued, &refused)?;
+        if not_starter
+            || quorum.is_some()
+            || backup.is_some()
+            || skip.is_some()
+            || refused.is_some()
+            || queued
+        {
             out.push(Policy::Duty(Box::new(Duty {
                 pattern,
                 not_starter,
                 quorum,
                 backup,
                 skip,
+                refused,
                 queued,
                 as_asked,
                 line,
             })));
         }
         Ok(out)
+    }
+
+    /// `refused skip`, `refused skip "write to them another way"`, `refused
+    /// fail`: what a person's no does to the task of the agent that asked.
+    fn refused_skip(&mut self, line: usize) -> PResult<Option<String>> {
+        self.expect_kw("refused")?;
+        // What it is without a word, said.
+        if self.eat_kw("fail") {
+            return Ok(None);
+        }
+        if !self.eat_kw("skip") {
+            return Err(format!(
+                "line {line}: `refused` says what a no does: `refused skip` (the call is not made; the agent hears the no, with its reason, and goes on), or `refused fail` (the task fails there, as it does when nothing is said)"
+            ));
+        }
+        Ok(Some(match self.peek() {
+            Tok::Str(_) => plain(&self.raw_string()?),
+            _ => String::new(),
+        }))
+    }
+
+    /// A queued call holds nobody up: a no to it is told to nobody's task.
+    fn queued_or_refused(line: usize, queued: bool, refused: &Option<String>) -> PResult<()> {
+        if queued && refused.is_some() {
+            return Err(format!(
+                "line {line}: `queued` and `refused skip` are two ways to go on: with `queued` the agent does not wait for the answer at all, with `refused skip` it waits, and hears a no. Write one"
+            ));
+        }
+        Ok(())
     }
 
     /// `as asked`, right after `queued`: the call is approved with the inputs
@@ -8397,7 +8524,13 @@ impl<'s> Parser<'s> {
             } else if self.eat_kw("skip") {
                 v.push(Action::Skip);
             } else if self.eat_kw("call") {
-                v.push(Action::Call(self.ident()?));
+                let tool = self.ident()?;
+                if self.is_sym("(") {
+                    return self.stop(&format!(
+                        "a hook calls a tool that takes nothing, `call {tool}`: what puts back something this run did is written after the step that did it, `undo {{ call {tool}(...) -> done: Text }}`"
+                    ));
+                }
+                v.push(Action::Call(tool));
             } else {
                 return self.err(
                     "expected `log`, `notify`, `call`, `retry`, `backoff`, `wait`, `escalate to`, `ask`, `skip` or `abort`",
@@ -10720,6 +10853,13 @@ impl<'s> Parser<'s> {
                     ),
                     _ => String::new(),
                 };
+                let of = |back: usize| self.pos.checked_sub(back).map(|i| &self.toks[i].tok);
+                if self.is_sym("(")
+                    && matches!(of(2), Some(Tok::Sym(":")))
+                    && matches!(of(3), Some(Tok::Ident(k)) if k == "system")
+                {
+                    return self.stop("the `system` of a task is a text in quotes: `system: \"{expert()}\"` for one worked out");
+                }
                 return self.err(&format!(
                     "a task takes `label`, `by`, `system`, `goal`, `tools`, `requires`, `delegates`, `makes`, `reads`, `remembers`, `knows`, `learns`, `autonomy`, `fix`, `example`, `empty: ok`, `unchecked: ok`, `reuse`, `best of`, `ensure`, `should` and `on fail`{}",
                     hint
@@ -11221,6 +11361,17 @@ impl<'s> Parser<'s> {
                         if matches!(&self.toks[self.pos - 1].tok, Tok::Ident(w) if w == "lambda") {
                             self.pos -= 1;
                             return self.no_lambda("lambda");
+                        }
+                        // `order.with(qty: 5)`: a record made of another.
+                        if name == "with" {
+                            let field = match self.peek() {
+                                Tok::Ident(n) => n.clone(),
+                                _ => "field".to_string(),
+                            };
+                            return Err(format!(
+                                "line {}: `.with(...)` is of a map, `m.with(key, value)`: a record like another, with one field changed, is written `Order {{ ...order, {field}: ... }}`, with the name of its type",
+                                self.line()
+                            ));
                         }
                         return Err(format!(
                             "line {}: `.{name}(...)` is given its values in order, without their names: `.{name}(3)`",

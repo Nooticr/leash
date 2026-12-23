@@ -688,7 +688,7 @@ fn the_compiler_holds_backups_and_skips_to_their_rules() {
     );
     refused(
         &APPROVALS.replace("timeout 24h skip", "skip"),
-        "once the `timeout` has passed",
+        "once the time has passed",
     );
     // An engine's own call cannot be let go: what follows needs its answer.
     let call = APPROVALS.replace(

@@ -366,6 +366,11 @@ pub trait Host: Send {
     fn takes(&mut self, _task: &str, _attempt: u32, _scope: &Value) -> u64 {
         0
     }
+    /// In a test: how long the next call of a tool made with these arguments
+    /// takes to be answered (`tool fetch takes 5s returns ...`).
+    fn tool_takes(&mut self, _full: &str, _args: &Value) -> u64 {
+        0
+    }
     /// What an agent that `does: embedding` makes of each text, in order: the
     /// vectors `index: meaning` and `recall` compare.
     fn embed(&mut self, agent: &AgentDecl, _texts: &[String]) -> Result<Vec<Vec<f32>>, String> {

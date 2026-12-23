@@ -117,24 +117,39 @@ fn spelled(e: &Expr) -> Option<String> {
     }
 }
 
+/// `none`, as it is written. (A program may give that name to a value of its
+/// own: whoever asks says whether it did.)
+fn none_written(x: &Expr) -> bool {
+    matches!(x, Expr::Lit(serde_json::Value::Null)) || matches!(x, Expr::Var(n) if n == "none")
+}
+
 fn written(e: &Expr) -> Option<Vec<String>> {
+    // A branch that gives `none` gives no text: the value is one of the
+    // others', or none.
+    fn branch(e: &Expr) -> Option<Vec<String>> {
+        if none_written(e) {
+            return Some(vec![]);
+        }
+        written(e)
+    }
     match e {
         Expr::List(items) if !items.is_empty() => items.iter().map(spelled).collect(),
         // Every branch a text written out: the value is one of them.
         Expr::If(_, a, b) => {
-            let mut all = written(&a.value)?;
-            all.extend(written(&b.value)?);
+            let mut all = branch(&a.value)?;
+            all.extend(branch(&b.value)?);
             Some(all)
         }
         Expr::Match(_, arms, None) => {
             let mut all = vec![];
             for arm in arms {
-                all.extend(written(&arm.body.value)?);
+                all.extend(branch(&arm.body.value)?);
             }
             Some(all)
         }
         other => spelled(other).map(|s| vec![s]),
     }
+    .filter(|all| !all.is_empty())
 }
 
 thread_local! {
@@ -702,6 +717,16 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
                         read(s.expr(), test.line, &mut t);
                     }
                 }
+                TestStep::GivenQueue(q, e, line) => {
+                    if let Some(q) = f.queue(q) {
+                        let own = crate::testing::own_fields(f, q);
+                        let (items, beside) = crate::testing::apart(e, &own);
+                        read(&items, *line, &mut t);
+                        for (_, e) in beside.iter().flatten() {
+                            read(e, *line, &mut t);
+                        }
+                    }
+                }
                 TestStep::GivenKept(_, k, e) => {
                     read(k, test.line, &mut t);
                     read(e, test.line, &mut t);
@@ -887,6 +912,29 @@ fn article(t: &Type) -> String {
         format!("an {n}")
     } else {
         format!("a {n}")
+    }
+}
+
+/// A name and the fields read from it, as the program writes them:
+/// `d.meeting?.title`. Anything else has no short way to be shown.
+fn as_written(e: &Expr) -> Option<String> {
+    match e {
+        Expr::Var(n) if n == crate::parser::MAYBE => Some(String::new()),
+        Expr::Var(n) => Some(n.clone()),
+        Expr::Field(of, name) => match as_written(of)? {
+            of if of.is_empty() => Some(name.clone()),
+            of => Some(format!("{of}.{name}")),
+        },
+        Expr::Match(of, arms, _) => match arms.as_slice() {
+            [_, Arm { pats, body, .. }]
+                if matches!(pats.as_slice(), [Pattern::Bind(n)] if n == crate::parser::MAYBE)
+                    && body.lets.is_empty() =>
+            {
+                Some(format!("{}?.{}", as_written(of)?, as_written(&body.value)?))
+            }
+            _ => None,
+        },
+        _ => None,
     }
 }
 
@@ -2128,7 +2176,8 @@ impl<'a> Typer<'a> {
         name: &Option<String>,
         mix: Option<String>,
     ) -> Option<String> {
-        let known: Vec<&Type> = types.iter().flatten().collect();
+        // A side that yields `none` says that there may be nothing.
+        let known: Vec<&Type> = types.iter().flatten().filter(|t| !t.is_nothing()).collect();
         let first = known.first()?;
         if let Some(other) = known.iter().find(|t| two_kinds_deep(t, first)) {
             let name = name.as_deref().unwrap_or("this `if`");
@@ -2492,8 +2541,8 @@ impl<'a> Typer<'a> {
         if let Some(decl) = self.shapes(t) {
             return match name {
                 "exists" => Some(Type::Bool),
-                // Which shape it is, by name.
-                "is" => Some(Type::Text),
+                // Which shape it is, by name; and the whole of it, written.
+                "is" | "to_json" | "to_text" => Some(Type::Text),
                 _ => {
                     let shapes: Vec<&str> = decl.variants.iter().map(|v| v.tag()).collect();
                     self.err(
@@ -2670,6 +2719,12 @@ impl<'a> Typer<'a> {
         // Said last, so that it speaks of this expression and not of one
         // inside it.
         self.lit = written(e);
+        if self.lit.is_some()
+            && !matches!(e, Expr::Str(_) | Expr::Lit(_))
+            && scopes.iter().any(|sc| sc.contains_key("none"))
+        {
+            self.lit = None;
+        }
         t
     }
 
@@ -3212,15 +3267,10 @@ impl<'a> Typer<'a> {
                 let b = self.expr(r, scopes, locals, line);
                 locals.truncate(before);
                 // `none` itself, where the program gave that name to nothing.
-                let none_written = |x: &Expr| match x {
-                    Expr::Lit(serde_json::Value::Null) => true,
-                    Expr::Var(n) => {
-                        n == "none"
-                            && !locals.iter().any(|(l, _)| l == n)
-                            && !scopes.iter().any(|sc| sc.contains_key(n))
-                    }
-                    _ => false,
-                };
+                let named = locals.iter().any(|(l, _)| l == "none")
+                    || scopes.iter().any(|sc| sc.contains_key("none"));
+                let none_written =
+                    |x: &Expr| none_written(x) && !(named && matches!(x, Expr::Var(_)));
                 match *op {
                     "??" => match &a {
                         Some(t) if t.is_nothing() => b,
@@ -3242,7 +3292,8 @@ impl<'a> Typer<'a> {
                             self.never_none(
                                     line,
                                     format!(
-                                        "the left of `??` is {}, which is never none: `??` has nothing to stand in for",
+                                        "the left of `{}??` is {}, which is never none: `??` has nothing to stand in for",
+                                        as_written(l).map(|w| w + " ").unwrap_or_default(),
                                         article(t)
                                     ),
                                 );
@@ -3486,9 +3537,16 @@ impl<'a> Typer<'a> {
                             self.err(
                                 line,
                                 format!(
-                                    "`+` cannot add {} and {}: `+` joins two texts; write the other value into the text, `\"{{a}}{{b}}\"`",
+                                    "`+` cannot add {} and {}: {}",
                                     article(x),
-                                    article(y)
+                                    article(y),
+                                    match (x, y) {
+                                        (Type::List(_), Type::Text) =>
+                                            "one more item is joined as a list, `items + [item]`",
+                                        (Type::Text, Type::List(_)) =>
+                                            "an item put first is joined as a list, `[item] + items`",
+                                        _ => "`+` joins two texts; write the other value into the text, `\"{a}{b}\"`",
+                                    }
                                 ),
                             );
                             None
@@ -3496,7 +3554,16 @@ impl<'a> Typer<'a> {
                         (Some(x), Some(y)) => {
                             self.err(
                                 line,
-                                format!("`+` cannot add {} and {}", article(x), article(y)),
+                                format!(
+                                    "`+` cannot add {} and {}{}",
+                                    article(x),
+                                    article(y),
+                                    match (x, y) {
+                                        (Type::List(of), y) if **of == *y =>
+                                            ": one more item is joined as a list, `items + [item]`",
+                                        _ => "",
+                                    }
+                                ),
                             );
                             None
                         }
@@ -4401,8 +4468,13 @@ impl<'a> Typer<'a> {
                 self.never_none(
                     line,
                     format!(
-                        "`?.` is asked of {}, which is never none: a plain `.` reads it",
-                        article(t)
+                        "`{}?.` is asked of {}, which is never none{}: a plain `.` reads it",
+                        as_written(of).unwrap_or_default(),
+                        article(t),
+                        match of {
+                            Expr::Var(_) | Expr::Field(..) => " here",
+                            _ => "",
+                        },
                     ),
                 );
                 locals.push((crate::parser::MAYBE.into(), whole.clone()));
@@ -5147,6 +5219,15 @@ impl<'a> Typer<'a> {
 
     /// The one type a block's `yield`s agree on, if they do.
     fn yielded(types: Vec<Ty>) -> Ty {
+        // `none` in one and a value in the others: what may be none.
+        let nothing = |t: &Ty| t.as_ref().is_some_and(|t| t.is_nothing());
+        if types.iter().any(nothing) && !types.iter().all(nothing) {
+            let some = types.into_iter().filter(|t| !nothing(t)).collect();
+            return Self::yielded(some).map(|t| match t {
+                Type::Optional(_) => t,
+                t => Type::Optional(Box::new(t)),
+            });
+        }
         let first = types.first().cloned().flatten()?;
         let agree = types
             .iter()

@@ -6647,7 +6647,7 @@ test "a spike begins the campaign, from where the team stands" {
         ),
         (
             "expect signups == 180",
-            "expected signups == 180, it is false",
+            "expected signups == 180: signups is 430",
         ),
     ] {
         test_fails(

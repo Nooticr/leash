@@ -1253,6 +1253,9 @@ fn arm_json(a: &crate::ast::RuleArm) -> Value {
     if let Some(t) = &a.timeout {
         v["timeout"] = json!(t);
     }
+    if let Some(words) = &a.refused {
+        v["refused"] = json!({"skip": words});
+    }
     if let Some(s) = &a.skip {
         v["skip"] = json!(s);
     }
@@ -1451,6 +1454,12 @@ pub fn command(
                         line.push_str(&format!(", timeout {t}"));
                         if let Some(s) = a["skip"].as_str() {
                             line.push_str(&format!(" skip \"{s}\""));
+                        }
+                    }
+                    if a["refused"].is_object() {
+                        line.push_str(", refused skip");
+                        if let Some(s) = a["refused"]["skip"].as_str().filter(|s| !s.is_empty()) {
+                            line.push_str(&format!(" \"{s}\""));
                         }
                     }
                     if a["queued"] == true {

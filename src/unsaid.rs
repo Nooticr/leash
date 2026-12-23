@@ -187,11 +187,26 @@ fn steps<'a>(
                 let mut made = vec![];
                 tasks_of(&r.steps, &mut made);
                 // A task whose goal names `{rounds}` says it itself.
+                let afresh = heard_afresh(&r.steps);
                 let told: Vec<String> = made
                     .iter()
                     .filter(|t| !measures.contains(&&t.out_name) && !names(t, "rounds"))
+                    .filter(|t| !afresh.contains(&t.out_name))
                     .map(|t| format!("`{}`", t.name))
                     .collect();
+                let turns: Vec<String> = made
+                    .iter()
+                    .filter(|t| !measures.contains(&&t.out_name) && afresh.contains(&t.out_name))
+                    .map(|t| format!("`{}`", t.name))
+                    .collect();
+                if !turns.is_empty() {
+                    out.push(format!(
+                        "{pad}    {} {} what somebody said in the same round: told nothing of the loop",
+                        turns.join(", "),
+                        if turns.len() == 1 { "reads" } else { "read" }
+                    ));
+                    out.push(format!("{pad}    (a goal that names `{{rounds}}` is told)"));
+                }
                 let silent: Vec<String> = made
                     .iter()
                     .filter(|t| measures.contains(&&t.out_name))
@@ -280,6 +295,68 @@ pub fn names(t: &Task, name: &str) -> bool {
     read.iter().any(|n| n == name)
 }
 
+/// The tasks of a round that read what somebody said in that very round: an
+/// answer to an `ask`, a signal, or what was made of one. A round like that is
+/// a turn of a conversation, and not another try at the last one. Told to hand
+/// in what makes the condition hold, the task that reads a person's words
+/// would make some up. A task whose goal names `{rounds}` wants to be told.
+pub fn heard_afresh(steps: &[Step]) -> Vec<String> {
+    fn reads_any(e: &crate::ast::Expr, given: &[String]) -> bool {
+        let mut read = vec![];
+        expr::reads(e, &mut vec![], &mut read);
+        read.iter().any(|n| given.contains(n))
+    }
+    /// Whether the block hears somebody; what it hears is added to `given`.
+    fn walk(steps: &[Step], given: &mut Vec<String>, tasks: &mut Vec<String>) -> bool {
+        let mut hears = false;
+        for s in steps {
+            let mut here = false;
+            match s {
+                Step::Ask(a) => {
+                    given.push(a.out_name.clone());
+                    here = true;
+                }
+                Step::WaitSignal(w) => {
+                    given.push(w.out_name.clone());
+                    here = true;
+                }
+                Step::Let(name, e, ..) if reads_any(e, given) => given.push(name.clone()),
+                Step::Task(t) => {
+                    let mut read: Vec<String> = t.reads.clone();
+                    expr::parts_read(&t.goal, &mut vec![], &mut read);
+                    if read.iter().any(|n| given.contains(n)) {
+                        given.push(t.out_name.clone());
+                        if !names(t, "rounds") {
+                            tasks.push(t.out_name.clone());
+                        }
+                    }
+                }
+                other => {
+                    for b in other.blocks() {
+                        here |= walk(b, given, tasks);
+                    }
+                    let bind = match other {
+                        Step::For(x) => &x.bind,
+                        Step::If(x) => &x.bind,
+                        Step::Repeat(x) => &x.bind,
+                        Step::Race(x) => &x.bind,
+                        Step::Hold(x) => &x.bind,
+                        _ => &None,
+                    };
+                    if let (true, Some(name)) = (here, bind) {
+                        given.push(name.clone());
+                    }
+                }
+            }
+            hears |= here;
+        }
+        hears
+    }
+    let (mut given, mut tasks) = (vec![], vec![]);
+    walk(steps, &mut given, &mut tasks);
+    tasks
+}
+
 /// The tasks of a `repeat` that the engine tells of its rounds (what the
 /// loop aims for, what the rounds before handed in) though no line of
 /// them says so: not the ones that measure the round's work, which are
@@ -291,11 +368,57 @@ pub fn told_unsaid(r: &crate::ast::Repeat) -> Vec<&Task> {
     yields_read(&r.steps, &mut yielded);
     let mut made = vec![];
     tasks_of(&r.steps, &mut made);
+    let afresh = heard_afresh(&r.steps);
     made.into_iter()
+        .filter(|t| !afresh.contains(&t.out_name))
         .filter(|t| {
             yielded.is_empty() || !aims.contains(&t.out_name) || yielded.contains(&t.out_name)
         })
         .filter(|t| !names(t, "rounds"))
+        .collect()
+}
+
+/// The workflows whose `on fail` no failure can reach: it speaks for tasks,
+/// and none stands in the workflow nor in those it runs. What fails there is
+/// a call, and nobody named would be told.
+pub fn deaf(file: &File) -> Vec<(usize, String)> {
+    fn has(file: &File, w: &Workflow, met: &mut Vec<String>) -> bool {
+        if met.contains(&w.name) {
+            return false;
+        }
+        met.push(w.name.clone());
+        steps(file, &w.body.steps, met)
+    }
+    fn steps(file: &File, list: &[Step], met: &mut Vec<String>) -> bool {
+        list.iter().any(|s| match s {
+            Step::Task(_) => true,
+            Step::Workflow(w) => has(file, w, met),
+            Step::Run(r) => file.workflow(&r.target).is_none_or(|w| has(file, w, met)),
+            other => other.blocks().iter().any(|b| steps(file, b, met)),
+        })
+    }
+    fn call(list: &[Step]) -> Option<&str> {
+        list.iter().find_map(|s| match s {
+            Step::Call(c) if c.on_fail.is_none() => Some(c.tool.as_str()),
+            other => other.blocks().iter().find_map(|b| call(b)),
+        })
+    }
+    file.workflows
+        .iter()
+        .filter(|w| {
+            let speaks = |h: &Hook| matches!(h, Hook::OnFail(..));
+            w.body.hooks.iter().any(speaks) && !has(file, w, &mut vec![])
+        })
+        .filter_map(|w| {
+            let tool = call(&w.body.steps)?;
+            Some((
+                w.line,
+                format!(
+                    "the `on fail` of `{}` speaks for its tasks, and it has none: a `call` that fails has its own, `call {tool}(...) -> x: Text {{ on fail {{ retry 2 }} }}`, and `on error {{ notify owner \"...\" }}` tells somebody that the workflow failed",
+                    w.name
+                ),
+            ))
+        })
         .collect()
 }
 

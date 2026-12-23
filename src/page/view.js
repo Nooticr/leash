@@ -453,7 +453,7 @@ function one(id) {
     const c = q.context || {}, bad = el("p", { class: "wrong", role: "alert", hidden: true });
     // What only says how to ask is left out; what this page does not know of
     // is shown as it is, never dropped: a person says yes to what they see.
-    const drawn = ["show", "tool", "args", "task", "step", "untrusted", "last_error", "options", "text", "wants", "declines", "edits", "timeout_ms", "backup", "call", "rule", "arm", "queued", "duty", "kind"];
+    const drawn = ["show", "tool", "args", "task", "step", "untrusted", "last_error", "options", "text", "wants", "declines", "edits", "timeout_ms", "backup", "call", "rule", "arm", "queued", "duty", "kind", "refused"];
     const others = Object.entries(c).filter(([k, v]) => !drawn.includes(k) && v !== null);
     const shown = (v) => (typeof v === "object" && !Array.isArray(v) ? facts(v) : el("pre", null, words(v)));
     const wants = `This takes a value of the type ${c.wants}`;
@@ -467,10 +467,13 @@ function one(id) {
       bad.hidden = false;
     };
     const buttons = [];
+    // Why the answer is no: kept with it, and what an agent hears that goes
+    // on after one.
+    const whyNot = el("input", { "aria-label": "If no, why", placeholder: c.refused ? "if no, why (the agent reads it, and goes on)" : "if no, why (kept with the answer)" });
     const send = async (answer, value, always) => {
       buttons.forEach((b) => { b.disabled = true; });
       try {
-        await ask(`${path}/answers`, { ask: q.id, n: q.n, answer, value, always, as: at.role, who: $("name").value.trim() || undefined });
+        await ask(`${path}/answers`, { ask: q.id, n: q.n, answer, value, always, reason: (answer === "reject" && !always && whyNot.value.trim()) || undefined, as: at.role, who: $("name").value.trim() || undefined });
         tell(`Answered: ${value === undefined ? answer : words(value)}`);
         look();
       } catch (e) {
@@ -502,6 +505,7 @@ function one(id) {
         }
       }
       if (c.declines && !asked.includes("reject")) asked.push("reject");
+      if (asked.includes("reject")) how.push(el("p", null, whyNot));
       how.push(el("div", { class: "row" }, row, asked.map((x) => button(x === "reject" && c.declines ? "Decline to answer" : x[0].toUpperCase() + x.slice(1), () => send(x), x === "approve")),
         c.rule && asked.includes("approve") && button("Approve, and let calls like it go from now on", () => send("approve", undefined, true))));
     }

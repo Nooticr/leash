@@ -118,6 +118,9 @@ pub struct Need {
     pub backup: Option<(String, String)>,
     /// `timeout 24h skip "..."`: past the timeout, the call is let go.
     pub skip: Option<String>,
+    /// `refused skip`: a no is told to the agent, which goes on without the
+    /// call; the words the policy has for it, or none.
+    pub refused: Option<String>,
     /// `queued`: the question is put to a run of its own, not awaited.
     pub queued: bool,
     /// `queued as asked`: whoever says yes may not change the call's inputs.
@@ -154,6 +157,7 @@ fn need_of(lines: &[Policy], full: &str, tag: &str) -> Vec<Need> {
             timeout: timeout.clone(),
             backup: duty.and_then(|d| d.backup.clone()),
             skip: duty.and_then(|d| d.skip.clone()),
+            refused: duty.and_then(|d| d.refused.clone()),
             queued: duty.is_some_and(|d| d.queued),
             as_asked: duty.is_some_and(|d| d.as_asked),
             rule: None,
@@ -1042,6 +1046,9 @@ pub fn show(file: &File) -> Vec<String> {
                     }
                     if let Some(why) = &d.skip {
                         said.push_str(&format!(" (unanswered: skipped, {why:?})"));
+                    }
+                    if d.refused.is_some() {
+                        said.push_str(" (a no: the agent is told, and goes on)");
                     }
                     if d.queued {
                         said.push_str(" queued (the run goes on; a run of its own asks)");

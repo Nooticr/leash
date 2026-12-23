@@ -127,6 +127,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 )));
             }
         }
+        // In a test, an answer that takes a while is there once so much time
+        // has gone by.
+        let ms = self.host.tool_takes(&full, &args);
+        self.answer_after(&format!("{a}#call{n}"), p, ms)
+            .map_err(|_| Stop::Waiting)?;
         // Done once: by an input, whichever run did it; without
         // one, sent and answered before this process died.
         // What it answered is the step's, and nothing is sent.
@@ -262,16 +267,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     )))
                 }
                 Err(Held::Shut(m)) => return Err(Stop::Failed(m)),
-                Err(Held::Refused(m)) => {
-                    return Err(Stop::Failed(format!(
-                        "`call {}`: {}",
-                        c.tool,
-                        if m.contains("nobody answered") {
-                            "nobody answered in time"
-                        } else {
-                            "a person refused it"
-                        }
-                    )))
+                // The program's own step is answered by no agent: a no is
+                // its failure, which its `on fail` may speak of.
+                Err(Held::Refused(m)) | Err(Held::Told(m, _)) => {
+                    return Err(Stop::Failed(refused_step(&c.tool, &m)))
                 }
                 Err(Held::Stop(stop)) => return Err(stop),
             }
@@ -297,11 +296,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 )))
             }
             Err(Held::Shut(m)) => return Err(Stop::Failed(m)),
-            Err(Held::Refused(_)) => {
-                return Err(Stop::Failed(format!(
-                    "`call {}`: a person refused it",
-                    c.tool
-                )))
+            Err(Held::Refused(m)) | Err(Held::Told(m, _)) => {
+                return Err(Stop::Failed(refused_step(&c.tool, &m)))
             }
             Err(Held::Stop(stop)) => return Err(stop),
         }
@@ -435,4 +431,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
         self.emit(a, p, "call.done", 0, json!({"output": value, "def": c.def}));
         Ok(Ok(value))
     }
+}
+
+/// What a `call` step says when it was not let through: that nobody answered,
+/// or that a person refused it, and why.
+fn refused_step(tool: &str, m: &str) -> String {
+    if m.starts_with("nobody answered") {
+        return format!("`call {tool}`: nobody answered in time");
+    }
+    let why = m.split_once(": ").map(|(_, w)| w);
+    format!(
+        "`call {tool}`: a person refused it{}",
+        super::scope::said(why)
+    )
 }

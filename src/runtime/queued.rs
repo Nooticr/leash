@@ -81,6 +81,7 @@ fn need_of(v: &Value) -> crate::policy_scope::Need {
             .zip(v["backup"][1].as_str())
             .map(|(t, a)| (t.to_string(), a.to_string())),
         skip: s("skip"),
+        refused: None,
         // Asked here, by the run the call was handed to: not queued again.
         queued: false,
         as_asked: v["as_asked"] == true,
@@ -556,6 +557,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         .zip(d["backup"]["after"].as_str())
                         .map(|(t, a)| (t.to_string(), a.to_string())),
                     skip: d["skip"].as_str().map(String::from),
+                    refused: None,
                     queued: false,
                     as_asked: d["as_asked"] == true,
                     rule: Some(rule),
@@ -582,10 +584,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             match self.need_yes(a, &p, &key, &full, &args, &ctx, "", need) {
                 Ok(None) => {}
                 Ok(Some(why)) => return self.decide_queued(a, &p, spec, "skipped", json!(why)),
-                Err(Held::Refused(m)) if m.contains("nobody answered") => {
+                Err(Held::Refused(m)) if m.starts_with("nobody answered") => {
                     return self.decide_queued(a, &p, spec, "skipped", json!(m))
                 }
-                Err(Held::Refused(m)) | Err(Held::Shut(m)) => {
+                Err(Held::Refused(m)) | Err(Held::Told(m, _)) | Err(Held::Shut(m)) => {
                     return self.decide_queued(a, &p, spec, "refused", json!(m))
                 }
                 Err(Held::Stop(s)) => return Err(s),

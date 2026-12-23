@@ -566,6 +566,48 @@ fn a_webhook_is_tried_with_no_service() {
     let (code, said) = run(&["/github", "--body", "draft.json"]);
     assert_eq!(code, 1);
     assert!(said.contains("X-GitHub-Event"), "{said}");
+    // A type that speaks of what one field of the body holds, and the call
+    // Slack makes once: each is said for what it is.
+    let slack = folder(
+        "tried-slack",
+        &[
+            (
+                "main.leash",
+                r#"use roles { slack }
+type User { email: Text }
+type Join { user: User }
+signal joined: User
+webhook "/slack" from slack key WH_SLACK as slack {
+  on "team_join" e: Join emit joined(e.user)
+}
+workflow hear(u: User) -> Text { on signal joined as slack  return u.email }
+"#,
+            ),
+            (
+                "join.json",
+                r#"{"type":"event_callback","event_id":"E1","event":{"type":"team_join","user":{"email":"a@b.example"}}}"#,
+            ),
+            (
+                "verify.json",
+                r#"{"type":"url_verification","challenge":"3eZb"}"#,
+            ),
+        ],
+    );
+    let tried = |body: &str| {
+        let o = Command::new(BIN)
+            .args(["webhook", ".", "/slack", "--body", body])
+            .current_dir(&slack)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&o.stdout).to_string() + &String::from_utf8_lossy(&o.stderr)
+    };
+    let said = tried("join.json");
+    assert!(
+        said.contains("which holds `user` under `event`: `type Call { event: Join }`"),
+        "{said}"
+    );
+    let said = tried("verify.json");
+    assert!(said.contains("answers it with `3eZb` by itself"), "{said}");
     // Signed as the service would, and sent.
     let s = serve(&dir, &[("WH_GITHUB", "gh"), ("WH_SLACK", "sl")]);
     let to = format!("http://127.0.0.1:{}", s.port);

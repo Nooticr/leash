@@ -2479,7 +2479,7 @@ pub fn short(v: &Value, max: usize) -> String {
 
 /// A name or a path of fields, written as in the source: what a refusal can
 /// name when it says what a value was. Anything else has no short name.
-fn named(e: &Expr) -> Option<String> {
+pub(crate) fn named(e: &Expr) -> Option<String> {
     match e {
         Expr::Var(n) => Some(n.clone()),
         Expr::Field(o, f) => Some(format!("{}.{f}", named(o)?)),

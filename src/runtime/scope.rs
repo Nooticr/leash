@@ -514,6 +514,70 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
     }
 
+    /// The questions about the other calls of the same turn, put beside the
+    /// one just put: a person who looks sees all an agent wants to do, and
+    /// the run goes on once, when each is answered. Only where a no ends
+    /// nothing (`refused skip`): then each is sure to matter, whatever is
+    /// answered to the others. A call that anything else may hold back is
+    /// asked about in its turn, as ever.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn ask_ahead(
+        &mut self,
+        t: &Task,
+        agent: &AgentDecl,
+        a: &str,
+        p: &str,
+        calls: &[crate::host::ToolCall],
+        after: usize,
+        asked: &HashMap<String, u32>,
+    ) {
+        let file: &'a File = self.file;
+        let who = Some(agent.name.as_str());
+        for (i, call) in calls.iter().enumerate().skip(after + 1) {
+            let Some(full) = file.full_tool(&call.name) else {
+                continue;
+            };
+            let Some(c) = file.contract(&full) else {
+                continue;
+            };
+            let same = format!("{full} {}", canonical(&call.args));
+            let key = call_key(&self.run_id, a, &full, &call.args, 0);
+            let needs = ps::needs(file, who, &full);
+            let plain = matches!(&needs[..], [n] if n.refused.is_some() && !n.queued)
+                && t.tools
+                    .iter()
+                    .any(|x| file.full_tool(x).as_ref() == Some(&full))
+                && !c.once
+                && !asked.contains_key(&same)
+                && !calls[..i]
+                    .iter()
+                    .any(|b| b.name == call.name && b.args == call.args)
+                && expr::conform_args(&call.args, c, file).is_ok()
+                && crate::autonomy::rules_for_agent(file, &full, who).is_empty()
+                && ps::denied(file, &agent.name, &full).is_none()
+                && ps::uncapped(file, &full, &call.args, who).is_none()
+                && self.over_calls(&full, &key, &call.args).is_none()
+                && !ps::counted_for(file, who)
+                    .iter()
+                    .any(|l| l.counts(&full, &call.args))
+                && !self.reads_clock(&full, who)
+                && self.gate_for(&full, who).is_none()
+                && self.journal.tool_broken(&full).is_none()
+                && crate::data_policy::Fence::new(file, who, self.host.live())
+                    .call(file, who, &full, &call.args)
+                    .is_ok();
+            if !plain {
+                continue;
+            }
+            let mut context = json!({"task": t.name});
+            if let Some(src) = crate::made::shown(&full, &call.args) {
+                context["show"] = json!(src);
+            }
+            // Its answer is read when its turn comes.
+            let _ = self.need_yes(a, p, &key, &full, &call.args, &context, "", &needs[0]);
+        }
+    }
+
     /// Asks the people one `approve` line names, and waits for their yes:
     /// one question, or one for each of the people a `quorum` asks for. A
     /// yes from the person who began the run, where the line says `not
@@ -557,6 +621,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // `else admin after 4h`: who is asked as well, and when.
             if let Some((to, after)) = &need.backup {
                 ctx["backup"] = json!({"to": to, "after": after});
+            }
+            // `refused skip`: a no is told to the agent, and its task goes on.
+            if let Some(words) = &need.refused {
+                ctx["refused"] = json!({"skip": words});
             }
             if duty {
                 ctx["duty"] = json!({"group": base, "seat": seat, "of": need.people,
@@ -625,15 +693,28 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     if ans["by"] != "timeout" {
                         self.heard();
                     }
-                    return Err(Held::Refused(if ans["by"] == "timeout" {
+                    let why = if ans["by"] == "timeout" {
                         format!("nobody answered in time about its call to {full}")
                     } else {
-                        format!("a person refused its call to {full}")
-                    }));
+                        format!(
+                            "a person refused its call to {full}{}",
+                            said(crate::journal::why_not(&ans))
+                        )
+                    };
+                    return Err(match &need.refused {
+                        Some(words) => Held::Told(why, words.clone()),
+                        None => Held::Refused(why),
+                    });
                 }
                 Err(stop) => return Err(Held::Stop(stop)),
             }
         }
         Ok(None)
     }
+}
+
+/// `: too early`, after what was refused: the reason a person gave with it.
+pub(super) fn said(why: Option<&str>) -> String {
+    why.map(|w| format!(": {}", expr::one_line(w)))
+        .unwrap_or_default()
 }

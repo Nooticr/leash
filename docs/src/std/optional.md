@@ -93,7 +93,7 @@ main(count: Int = 3) {
 ```
 
 ```text
-main.leash:2:17: the left of `??` is an Int, which is never none: `??` has nothing to stand in for
+main.leash:2:11: the left of `count ??` is an Int, which is never none: `??` has nothing to stand in for
 ```
 
 There are four ways to use an optional value: give a fallback, read through

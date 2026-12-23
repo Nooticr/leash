@@ -1,5 +1,6 @@
 target/
 *.jsonl
+!tests/fixtures/**/*.jsonl
 runs/
 .env
 out/

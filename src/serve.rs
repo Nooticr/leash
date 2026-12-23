@@ -4202,18 +4202,19 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                 b["answer"].as_str().unwrap_or(""),
                 b["as"].as_str().unwrap_or(""),
             );
-            let value = if b["value"].is_null() {
-                None
-            } else {
-                Some(b["value"].clone())
-            };
+            let value = given_with(b, answer);
             // Which asking of the question this answers (`n`, as the run's status lists it):
             // a loop asks one question again, and an answer late for its asking must never
             // answer the next one.
             if let Some(n) = b["n"].as_u64() {
-                if let Some((code, body)) =
-                    asking_mismatch(&path, ask, n, answer, &b["value"], &b["edits"])
-                {
+                if let Some((code, body)) = asking_mismatch(
+                    &path,
+                    ask,
+                    n,
+                    answer,
+                    &json!(given_with(b, answer)),
+                    &b["edits"],
+                ) {
                     return respond(&stream, code, &body);
                 }
             }
@@ -4244,7 +4245,7 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                     b["who"].as_str(),
                 )
             } else {
-                crate::answer_as(&path, ask, answer, value, role, b["who"].as_str())
+                crate::answer_as(&path, ask, answer, value.clone(), role, b["who"].as_str())
             };
             match done {
                 Ok(()) => {
@@ -4255,7 +4256,7 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                 // it is recorded already, and that is what is said. Another
                 // answer to a question already answered is a conflict.
                 Err(m) => match answered_before(&path, ask) {
-                    Some((a, v, e)) if a == answer && v == b["value"] && e == b["edits"] => {
+                    Some((a, v, e)) if a == answer && v == json!(value) && e == b["edits"] => {
                         respond(&stream, 200, &json!({"recorded": true, "again": true}))
                     }
                     Some((a, ..)) => respond(
@@ -6557,9 +6558,14 @@ fn exposed(
                         b["ask"].as_str().unwrap_or(""),
                         b["answer"].as_str().unwrap_or(""),
                     );
-                    if let Some((code, body)) =
-                        asking_mismatch(&path, ask, n, answer, &b["value"], &b["edits"])
-                    {
+                    if let Some((code, body)) = asking_mismatch(
+                        &path,
+                        ask,
+                        n,
+                        answer,
+                        &json!(given_with(b, answer)),
+                        &b["edits"],
+                    ) {
                         return respond_with(stream, code, &body, &headers);
                     }
                 }
@@ -6570,7 +6576,9 @@ fn exposed(
                         let answer = b["answer"].as_str().unwrap_or("");
                         match answered_before(&path, ask) {
                             Some((a, v, e))
-                                if a == answer && v == b["value"] && e == b["edits"] =>
+                                if a == answer
+                                    && v == json!(given_with(b, answer))
+                                    && e == b["edits"] =>
                             {
                                 respond_with(
                                     stream,
@@ -6635,6 +6643,16 @@ fn exposed(
     }
 }
 
+/// What was given with an answer: its `value`, or, with a `reject`, the
+/// `reason` it was given for.
+fn given_with(b: &Value, answer: &str) -> Option<Value> {
+    let v = match &b["value"] {
+        Value::Null if answer == "reject" => &b["reason"],
+        v => v,
+    };
+    (!v.is_null()).then(|| v.clone())
+}
+
 /// What a run asked of its caller is answered, as the endpoint's role: a
 /// question for anyone else is not this caller's to answer.
 fn answer_exposed(
@@ -6647,7 +6665,7 @@ fn answer_exposed(
     let (Some(ask), Some(answer)) = (b["ask"].as_str(), b["answer"].as_str()) else {
         return Err("an answer is {\"ask\": ..., \"answer\": ..., \"value\": ...}".into());
     };
-    let value = (!b["value"].is_null()).then(|| b["value"].clone());
+    let value = given_with(b, answer);
     if b["edits"].is_null() {
         crate::answer(path, ask, answer, value, &e.role)?;
     } else {
@@ -7718,7 +7736,14 @@ fn socket(
                                 m["ask"].as_str().unwrap_or(""),
                                 m["answer"].as_str().unwrap_or(""),
                             );
-                            asking_mismatch(&path, ask, n, answer, &m["value"], &m["edits"])
+                            asking_mismatch(
+                                &path,
+                                ask,
+                                n,
+                                answer,
+                                &json!(given_with(&m, answer)),
+                                &m["edits"],
+                            )
                         }) {
                             // The same answer again to its asking: already recorded.
                             Some((200, _)) => Ok(()),

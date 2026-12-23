@@ -319,9 +319,9 @@ main(order: Text = "A-17") {
 ```
 
 ```text
-main.leash:2:20: the left of `??` is a Text, which is never none: `??` has nothing to stand in for
+main.leash:2:14: the left of `order ??` is a Text, which is never none: `??` has nothing to stand in for
        2 |   let code = order ?? "none"
-         |                    ^^
+         |              ^^^^^^^^
 1 error(s): nothing was run
 ```
 

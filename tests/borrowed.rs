@@ -208,11 +208,11 @@ fn what_may_be_none_is_not_read_as_if_it_were_there() {
         ("  let w = note + \"x\"", "the left of `+` may be none"),
         (
             "  let w = n ?? 2",
-            "the left of `??` is an Int, which is never none",
+            "the left of `n ??` is an Int, which is never none",
         ),
         (
             "  let w = n?.len",
-            "`?.` is asked of an Int, which is never none",
+            "`n?.` is asked of an Int, which is never none",
         ),
         (
             "  let w: Text = note",

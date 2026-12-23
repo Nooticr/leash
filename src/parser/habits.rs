@@ -274,6 +274,9 @@ impl Parser<'_> {
                 "is" => "two values are compared with `==`",
                 "in" => "whether a list or a text holds a value is `xs.contains(x)`",
                 "then" | "do" => "what is done stands between braces, `{ ... }`",
+                "with" if matches!(self.peek_n(1), Tok::Sym("{")) => {
+                    "a record with one field changed is written out from it: `Lead { ...lead, score: 3 }`"
+                }
                 _ => return None,
             },
             Tok::Sym("=") => "two values are compared with `==`; `=` gives a name its value",
@@ -375,7 +378,10 @@ impl Parser<'_> {
             ),
             "elif" | "elsif" | "elseif" => format!("`{w}` is written `else if`"),
             "try" | "catch" | "except" | "finally" => format!(
-                "there is no `{w}`: what a failure leads to is written in the workflow's `on fail {{ ... }}`"
+                "there is no `{w}`: what a failure leads to is written in an `on fail {{ ... }}`, of the workflow, of a task, or of a call (`call pay(...) -> r: Text {{ on fail {{ retry 2  skip }} }}`), and what puts a step right in the `undo {{ ... }}` after it"
+            ),
+            "rollback" | "compensate" | "revert" => format!(
+                "there is no `{w}`: what puts a step right is written after it, `undo {{ ... }}`, and is played, last first, when the run fails or is cancelled"
             ),
             "throw" | "raise" | "panic" => {
                 format!("there is no `{w}`: `fail \"why\"` ends the run, and says why")
@@ -419,7 +425,7 @@ impl Parser<'_> {
             "uuid" => format!("`uuid()` gives a value: {AN_ID}"),
             // A step begun as it should be, and written another way.
             "call" => "`call` is written `call tool(input: value) -> name: Type`".into(),
-            "fail" => "`fail` says why, in quotes: `fail \"nothing to send\"`".into(),
+            "fail" => "`fail` says why, in quotes: `fail \"nothing to send\"`, or `fail \"{why}\"` for a value".into(),
             "wait" => "`wait` is given a time, `wait 5m` or `wait n * 30s`, a moment, `wait until day`, or a signal, `wait for signal answered timeout 3d -> answer`".into(),
             "emit" => "`emit` is written `emit signal(value)`".into(),
             "spawn" => "`spawn` is written `spawn workflow(value) -> name`".into(),

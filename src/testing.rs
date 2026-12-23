@@ -592,6 +592,37 @@ impl Host for TestHost<'_> {
         takes.and_then(crate::expr::duration_ms).unwrap_or(0).max(0) as u64
     }
 
+    fn tool_takes(&mut self, full: &str, args: &Value) -> u64 {
+        let short = full.rsplit('.').next().unwrap_or(full);
+        let lines: Vec<_> = self
+            .test
+            .steps
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| match s {
+                TestStep::Tool(n, _, when) if n == short => Some((i, when)),
+                _ => None,
+            })
+            .collect();
+        if self.tape.is_some() || lines.is_empty() {
+            return 0;
+        }
+        let Ok(Some(i)) = self.pick(lines, args, &format!("tool {short}")) else {
+            return 0;
+        };
+        let TestStep::Tool(_, says, _) = &self.test.steps[i] else {
+            return 0;
+        };
+        let nth = self
+            .asked
+            .lock()
+            .unwrap()
+            .get(&format!("{i}\u{0}{args}"))
+            .copied();
+        let takes = says[nth.unwrap_or(0).min(says.len() - 1)].takes();
+        takes.and_then(crate::expr::duration_ms).unwrap_or(0).max(0) as u64
+    }
+
     fn tool_spec(&mut self, full: &str) -> ToolSpec {
         open_spec(full)
     }
@@ -639,9 +670,13 @@ impl Host for TestHost<'_> {
                     *n += 1;
                     *n - 1
                 };
-                match &says[nth.min(says.len() - 1)] {
-                    ToolSays::Returns(e) => eval_in(self.file, e, &Value::Null),
+                let mut said = &says[nth.min(says.len() - 1)];
+                while let ToolSays::Takes(_, then) = said {
+                    said = then;
+                }
+                match said {
                     ToolSays::Fails(e) => Err(as_a_service(text_in(self.file, e, &Value::Null)?)),
+                    said => eval_in(self.file, said.expr(), &Value::Null),
                 }
             }
             // The run hears of it as of any tool that failed, and may well go
@@ -804,6 +839,58 @@ fn given_kept(
     Ok(())
 }
 
+/// What a queue knows of an item beside its fields, as `given queue` says it.
+const KNOWN_OF_AN_ITEM: [&str; 13] = [
+    "state", "priority", "due", "assignee", "stage", "next", "evidence", "reopened", "attempts",
+    "failed", "reason", "until", "handoff",
+];
+
+/// The fields the items of a queue have of their own.
+pub(crate) fn own_fields(file: &File, q: &crate::ast::QueueDecl) -> Vec<String> {
+    match &q.ty {
+        crate::ast::Type::Named(b) => file
+            .type_decl(b)
+            .map(|t| t.fields.iter().map(|(n, _)| n.clone()).collect())
+            .unwrap_or_default(),
+        _ => vec![],
+    }
+}
+
+/// The items of a `given queue`, and beside each what is said of it that is
+/// the queue's to know: `Lead { email: "a@b.c", state: "done" }` is a Lead,
+/// and it is done.
+pub(crate) fn apart(list: &Expr, own: &[String]) -> (Expr, Vec<Vec<(String, Expr)>>) {
+    use crate::ast::StructItem;
+    let one = |e: &Expr| match e {
+        Expr::Struct(name, fields) if !name.is_empty() => {
+            let (mut kept, mut beside) = (vec![], vec![]);
+            for f in fields {
+                match f {
+                    StructItem::Field(k, x)
+                        if KNOWN_OF_AN_ITEM.contains(&k.as_str())
+                            && !own.iter().any(|f| f == k) =>
+                    {
+                        beside.push((k.clone(), x.clone()))
+                    }
+                    _ => kept.push(f.clone()),
+                }
+            }
+            (Expr::Struct(name.clone(), kept), beside)
+        }
+        _ => (e.clone(), vec![]),
+    };
+    match list {
+        Expr::List(items) => {
+            let (items, beside) = items.iter().map(one).unzip();
+            (Expr::List(items), beside)
+        }
+        _ => {
+            let (e, beside) = one(list);
+            (e, vec![beside])
+        }
+    }
+}
+
 /// `given queue fixes has [...]`: each item put on the test's board as an
 /// earlier run would have left it. A field the queue's type does not have
 /// is what the queue knows of the item.
@@ -817,19 +904,22 @@ fn given_queue(
     let q = file
         .queue(queue)
         .ok_or_else(|| format!("no queue `{queue}`"))?;
-    let v = eval_in(file, list, &Value::Null)?;
-    let items = match v {
+    let own = own_fields(file, q);
+    let (list, beside) = apart(list, &own);
+    let v = eval_in(file, &list, &Value::Null)?;
+    let mut items = match v {
         Value::Array(a) => a,
         one @ Value::Object(_) => vec![one],
         other => return Err(format!("a list of items, and got {other}")),
     };
-    let own: Vec<String> = match &q.ty {
-        crate::ast::Type::Named(b) => file
-            .type_decl(b)
-            .map(|t| t.fields.iter().map(|(n, _)| n.clone()).collect())
-            .unwrap_or_default(),
-        _ => vec![],
-    };
+    for (item, more) in items.iter_mut().zip(beside) {
+        for (k, e) in more {
+            let known = eval_in(file, &e, &Value::Null)?;
+            if let Some(o) = item.as_object_mut() {
+                o.insert(k, known);
+            }
+        }
+    }
     let zone = crate::zone::of_run(file, &Value::Null);
     let moment = |v: &Value, what: &str| -> Result<Value, String> {
         match v {
@@ -846,10 +936,7 @@ fn given_queue(
             return Err("an item is a record".into());
         };
         let mut engine = Map::new();
-        for k in [
-            "state", "priority", "due", "assignee", "stage", "next", "evidence", "reopened",
-            "attempts", "failed", "reason", "until", "handoff",
-        ] {
+        for k in KNOWN_OF_AN_ITEM {
             if !own.iter().any(|f| f == k) {
                 if let Some(x) = o.remove(k) {
                     engine.insert(k.into(), x);
@@ -1484,6 +1571,9 @@ fn play<'f>(
     // it stands.
     let queued_asked: Arc<Mutex<Vec<crate::runtime::Spawn>>> = Arc::default();
     let mut children: Vec<(crate::runtime::Spawn, Journal, Outcome)> = vec![];
+    // How much was on record when a wait last looked for a signal the run
+    // had given itself.
+    let mut looked_at: Option<usize> = None;
     // Run, answer what the test answers, resume: as a real run would be.
     loop {
         let mut host = TestHost {
@@ -1584,6 +1674,23 @@ fn play<'f>(
         if !matches!(outcome, Outcome::Waiting) && !children_wait {
             break;
         }
+        // A signal the run gave itself, or that one it began gave it, is in
+        // the inbox: heard before anything else comes, and before time goes
+        // by. Looked at once for what is on record: a `where` may refuse it.
+        let on_record =
+            journal.events.len() + children.iter().map(|c| c.1.events.len()).sum::<usize>();
+        let to_hear = crate::inbox::ready(&journal.events, &*inbox)
+            || children
+                .iter()
+                .any(|c| crate::inbox::ready(&c.1.events, &*inbox));
+        if to_hear && looked_at != Some(on_record) {
+            looked_at = Some(on_record);
+            journal.rewind();
+            for child in children.iter_mut() {
+                child.1.rewind();
+            }
+            continue;
+        }
         // The script is played in the order written. Every `answer` whose
         // question is open is given, up to the next `later`; a `later` is
         // reached only when no answer before it can be given.
@@ -1666,8 +1773,13 @@ fn play<'f>(
                     }
                     break;
                 }
-                // A signal arrives from outside while the run waits.
+                // A signal arrives from outside while the run waits. The
+                // run hears it before what the script says next, as it
+                // would: two signals are two moments.
                 TestStep::Signal(name, e, _) => {
+                    if moved {
+                        break;
+                    }
                     used[i] = true;
                     moved = true;
                     let sent = eval_in(file, e, &Value::Null)
@@ -1699,6 +1811,7 @@ fn play<'f>(
                         }
                         Err(m) => fail(&mut report, format!("signal `{name}`: {m}")),
                     }
+                    break;
                 }
                 // A person changes a rule while the run waits.
                 TestStep::RuleSet { .. } => {
@@ -2092,8 +2205,71 @@ fn play<'f>(
                 None
             }
             Expectation::Emitted(sig) => Some(format!("`{sig}` was never emitted")),
+            Expectation::FailedFor(why) if state == "failed" && reason.contains(why.as_str()) => {
+                None
+            }
+            Expectation::FailedFor(why) if state == "failed" => Some(format!(
+                "expected a failure that says \"{why}\", the run failed ({reason})"
+            )),
+            Expectation::FailedFor(_) => Some(format!("expected failed, the run is {state}")),
+            Expectation::Said(text) => {
+                let said: Vec<&str> = journal
+                    .events
+                    .iter()
+                    .chain(child_events.iter())
+                    .filter(|ev| ev["kind"] == "said")
+                    .filter_map(|ev| ev["data"]["text"].as_str())
+                    .collect();
+                if said.iter().any(|t| t.contains(text.as_str())) {
+                    None
+                } else if said.is_empty() {
+                    Some(format!("\"{text}\" was never said: the run said nothing"))
+                } else {
+                    let said: Vec<String> = said
+                        .iter()
+                        .map(|t| format!("{:?}", crate::expr::short(&json!(t), 80)))
+                        .collect();
+                    Some(format!(
+                        "\"{text}\" was never said (said: {})",
+                        said.join(", ")
+                    ))
+                }
+            }
             Expectation::Expr(x, src) => match eval_in(file, x, &scope_now()) {
                 Ok(Value::Bool(true)) => None,
+                // What was compared, beside what was written: `result` is
+                // what the reader goes looking for otherwise.
+                Ok(Value::Bool(false)) => {
+                    let mut sides = vec![];
+                    crate::expr::measurable(x, &mut sides);
+                    // `result.contains("Ana")`: of what it was asked.
+                    let asked = match x {
+                        Expr::Not(x) => x,
+                        x => x,
+                    };
+                    if let Expr::Call(of, _, _) | Expr::Field(of, _) = asked {
+                        if let Some(name) = crate::expr::named(of) {
+                            sides.insert(0, (name, (**of).clone()));
+                        }
+                    }
+                    let is: Vec<String> = sides
+                        .iter()
+                        .filter_map(|(name, x)| {
+                            let v = eval_in(file, x, &scope_now()).ok()?;
+                            let v = match &v {
+                                Value::String(_) => {
+                                    format!("{:?}", crate::expr::short(&v, 200))
+                                }
+                                _ => crate::expr::short(&v, 200),
+                            };
+                            Some(format!("{name} is {v}"))
+                        })
+                        .collect();
+                    Some(match is.is_empty() {
+                        true => format!("expected {src}, it is false"),
+                        false => format!("expected {src}: {}", is.join(", ")),
+                    })
+                }
                 Ok(v) => Some(format!("expected {src}, it is {v}")),
                 // A run that did not come to its end has no `result`: why it
                 // did not is what the reader is after.

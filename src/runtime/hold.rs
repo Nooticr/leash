@@ -416,7 +416,25 @@ impl<'a, 'h> Runtime<'a, 'h> {
     fn new_id(&self, a: &str) -> R<String> {
         // In a test, the same each time: what it is compared with
         // (`leash test --snapshots`) is written down once.
-        let seed = self.no_sleep.then(|| format!("{}:{a}", self.holder(None)));
+        // Not of the run's own id, which is new at each play: of what began
+        // it, which is written in the test.
+        let seed = self.no_sleep.then(|| {
+            let began = self.journal.with(|j| {
+                j.of_kind("run.started")
+                    .next()
+                    .map(|e| e["data"].clone())
+                    .unwrap_or_default()
+            });
+            let from = &began["origin"];
+            json!([
+                a,
+                began["workflow"],
+                began["inputs"],
+                from["step"],
+                from["signal"]
+            ])
+            .to_string()
+        });
         let at = match (self.no_sleep, self.frozen) {
             (true, None) => 0,
             _ => self.clock(),

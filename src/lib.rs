@@ -2078,6 +2078,15 @@ impl Program {
             .collect()
     }
 
+    /// The workflows whose `on fail` no failure reaches: what `leash check`
+    /// warns of.
+    pub fn deaf_warnings(&self) -> Vec<String> {
+        unsaid::deaf(&self.file)
+            .into_iter()
+            .map(|(line, m)| locate(&format!("line {line}: warning: {m}"), &self.files))
+            .collect()
+    }
+
     /// Where a task that can be tried again is offered a tool that acts and
     /// is not `once`: what `leash check` warns of.
     pub fn retry_warnings(&self) -> Vec<String> {

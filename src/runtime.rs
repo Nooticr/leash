@@ -347,6 +347,10 @@ enum Held {
     Shut(String),
     /// `ask`, and the person said no, or nobody answered in time.
     Refused(String),
+    /// The same where the policy says `refused skip`: an agent is told, with
+    /// the words the policy has for it, and goes on. For the engine's own
+    /// calls it is a no like any other.
+    Told(String, String),
     /// Waiting for the answer, or told to stop.
     Stop(Stop),
 }
@@ -1082,8 +1086,9 @@ pub struct Runtime<'a, 'h> {
     /// What the tasks inside a `repeat` are told about it, innermost last.
     rounds: Vec<String>,
     /// For each enclosing `repeat`, the results that measure its round's
-    /// work: read by the condition, and not what the round yields. The task
-    /// that makes one is told nothing of the loop: it says what is so.
+    /// work (read by the condition, and not what the round yields), and those
+    /// made of what somebody said in the round. The task that makes one is
+    /// told nothing of the loop: it says what is so.
     round_measures: Vec<Vec<String>>,
     /// Added to the clock: a test moves time forward with it.
     pub skew_ms: u64,
@@ -4383,14 +4388,24 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         let mut workers: Vec<Runtime> =
                             forks.iter_mut().map(|h| self.worker(&mut **h)).collect();
                         let beside = self.beside || workers.len() > 1;
-                        workers.iter_mut().for_each(|w| w.beside = beside);
+                        // The first to fail has failed the block: the others
+                        // are told to stop, as the ways a race left are.
+                        // What they would hand in is for nobody.
+                        let over = crate::host::Finish::default();
+                        for w in workers.iter_mut() {
+                            w.beside = beside;
+                            w.halt = w.halt.clone().or(over.halt());
+                        }
                         std::thread::scope(|sc| {
                             for (i, w) in workers.iter_mut().enumerate() {
-                                let slots = &slots;
+                                let (slots, over) = (&slots, &over);
                                 sc.spawn(move || {
                                     w.scopes.push(HashMap::new());
                                     let r =
                                         w.steps(std::slice::from_ref(&list[i]), addr, path, idx);
+                                    if matches!(r, Err(Stop::Failed(_))) {
+                                        over.over();
+                                    }
                                     let produced = w.scopes.pop().unwrap_or_default();
                                     *slots[i].lock().unwrap() = Some((r, produced));
                                 });
@@ -4420,9 +4435,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         }
                     }
                     // Told to stop while they worked: that is how the whole
-                    // ends, whatever each of them was doing.
+                    // ends, whatever each of them was doing. Unless it was
+                    // one of them, failing, that stopped the others.
                     if made.iter().any(|(r, _)| matches!(r, Err(Stop::Cancelled))) {
-                        return Err(Stop::Cancelled);
+                        let why = made
+                            .into_iter()
+                            .find_map(|(r, _)| match r {
+                                Err(Stop::Failed(why)) => Some(why),
+                                _ => None,
+                            })
+                            .filter(|_| self.halted().is_none());
+                        return Err(why.map_or(Stop::Cancelled, Stop::Failed));
                     }
                     let mut waiting = false;
                     for (r, produced) in made {
@@ -4520,6 +4543,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             .cloned()
                             .collect()
                     };
+                    // Nor is who reads what a person said in the round: the
+                    // next round is the next thing they say.
+                    let mut untold = measures.clone();
+                    untold.extend(crate::unsaid::heard_afresh(&r.steps));
                     // What the round before left, read with `previous(name)`.
                     let mut left = HashMap::new();
                     // The rounds it may take: what `up to` says, or, for a
@@ -4570,7 +4597,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         }
                         self.rounds.push(note);
                         self.round_reads.push(aims.clone());
-                        self.round_measures.push(measures.clone());
+                        self.round_measures.push(untold.clone());
                         let body = self.steps(&r.steps, addr, path, &format!("{idx}[{round}]"));
                         self.rounds.pop();
                         self.round_reads.pop();
@@ -6089,7 +6116,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if ans["answer"] != "approve" {
                 // The person who said no knows.
                 self.heard();
-                return self.task_failed(&a, &p, "rejected before it ran");
+                let why = scope::said(crate::journal::why_not(&ans));
+                return self.task_failed(&a, &p, &format!("rejected before it ran{why}"));
             }
         }
         self.around(true, Target::Task, &a, &p);
@@ -6294,12 +6322,18 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .filter(|ap| ap.answer.as_deref() == Some("reject"))
                 // Unanswered, and the policy lets the call go: not a no.
                 .filter(|ap| !(ap.timed_out && crate::policy_scope::skips(self.file, &ap.tool)))
+                // A no the agent hears and goes on after (`refused skip`).
+                .filter(|ap| !ap.goes_on)
                 .map(|ap| {
                     // A time limit is not a person: say which it was.
                     if ap.timed_out {
                         format!("nobody answered in time about its call to {}", ap.tool)
                     } else {
-                        format!("a person refused its call to {}", ap.tool)
+                        format!(
+                            "a person refused its call to {}{}",
+                            ap.tool,
+                            scope::said(ap.why.as_deref())
+                        )
                     }
                 })
                 .collect();
@@ -6632,24 +6666,28 @@ impl<'a, 'h> Runtime<'a, 'h> {
         scope: &Value,
     ) -> Result<(), Fault> {
         let ms = self.host.takes(&t.name, attempt, scope);
-        let at = format!("{a}#answer{attempt}");
-        if ms == 0 || self.journal.recorded(&at, "wait.done", 0).is_some() {
+        self.answer_after(&format!("{a}#answer{attempt}"), p, ms)
+    }
+
+    /// The same, for whatever answers at `at`.
+    fn answer_after(&mut self, at: &str, p: &str, ms: u64) -> Result<(), Fault> {
+        if ms == 0 || self.journal.recorded(at, "wait.done", 0).is_some() {
             return Ok(());
         }
         let now = now_ms() + self.skew_ms;
         self.emit(
-            &at,
+            at,
             p,
             "wait.started",
             0,
             json!({"for": format!("{ms}ms"), "until": now + ms, "parked": true, "why": "answer", "ms": ms}),
         );
-        let begun = self.journal.recorded(&at, "wait.started", 0);
+        let begun = self.journal.recorded(at, "wait.started", 0);
         let until = begun.and_then(|e| e["data"]["until"].as_u64()).unwrap_or(0);
         if now < until {
             return Err(Fault::Waiting);
         }
-        self.emit(&at, p, "wait.done", 0, json!({"why": "answer"}));
+        self.emit(at, p, "wait.done", 0, json!({"why": "answer"}));
         Ok(())
     }
 
@@ -7607,7 +7645,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let lines: Vec<String> = decided
                 .iter()
                 .filter(|ap| ap.answer.as_deref() == Some(verdict))
-                .map(|ap| expr::one_line(&format!("- {} {}", ap.tool, ap.args)))
+                .map(|ap| {
+                    expr::one_line(&format!(
+                        "- {} {}{}",
+                        ap.tool,
+                        ap.args,
+                        ap.why
+                            .as_deref()
+                            .map(|w| format!(" (they said: {w})"))
+                            .unwrap_or_default()
+                    ))
+                })
                 .fold(vec![], |mut all: Vec<String>, l| {
                     // The policy and a rule may both have asked of one call.
                     if !all.contains(&l) {
@@ -9026,6 +9074,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }
                 }
                 let mut skipped: Option<String> = None;
+                let mut refused: Option<(String, String)> = None;
                 for need in &needs {
                     // The person sees what they are saying yes to.
                     // And whether it is the very call they already allowed:
@@ -9056,9 +9105,23 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         Err(Held::Shut(m)) | Err(Held::Refused(m)) => {
                             return Err(Fault::Attempt(m, turns))
                         }
+                        // Unless the policy says it hears it and goes on.
+                        Err(Held::Told(m, words)) => {
+                            refused = Some((m, words));
+                            break;
+                        }
                         Err(Held::Stop(Stop::Cancelled)) => return Err(Fault::Cancelled),
-                        Err(Held::Stop(_)) => return Err(Fault::Waiting),
+                        Err(Held::Stop(_)) => {
+                            if need.refused.is_some() && !sieve.masker.active() {
+                                self.ask_ahead(t, agent, a, p, &reply.calls, i, &asked);
+                            }
+                            return Err(Fault::Waiting);
+                        }
                     }
+                }
+                if let Some((why, words)) = refused {
+                    results.push(self.no_is_told(a, p, call, &full, &key, &why, &words));
+                    continue;
                 }
                 if let Some(why) = skipped {
                     self.emit_new(
@@ -9123,6 +9186,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }
                     Err(Held::Shut(m)) | Err(Held::Refused(m)) => {
                         return Err(Fault::Attempt(m, turns))
+                    }
+                    Err(Held::Told(why, words)) => {
+                        results.push(self.no_is_told(a, p, call, &full, &key, &why, &words));
+                        continue;
                     }
                     Err(Held::Stop(Stop::Cancelled)) => return Err(Fault::Cancelled),
                     Err(Held::Stop(_)) => return Err(Fault::Waiting),
@@ -10613,6 +10680,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if let Some(why) = &arm.skip {
                 data["skip"] = json!(why);
             }
+            if let Some(words) = &arm.refused {
+                data["refused"] = json!({"skip": words});
+            }
             if arm.queued {
                 data["queued"] = json!(true);
                 if arm.as_asked {
@@ -10623,6 +10693,48 @@ impl<'a, 'h> Runtime<'a, 'h> {
         data["key"] = json!(key);
         self.emit(a, p, "rule.applied", n, data.clone());
         Some(data)
+    }
+
+    /// What an agent hears of a person's no where the policy says `refused
+    /// skip`: that the call was not made, why, and that it may go on. On
+    /// record as a call let go of.
+    #[allow(clippy::too_many_arguments)]
+    fn no_is_told(
+        &mut self,
+        a: &str,
+        p: &str,
+        call: &crate::host::ToolCall,
+        full: &str,
+        key: &str,
+        why: &str,
+        words: &str,
+    ) -> ToolResult {
+        self.emit_new(
+            a,
+            p,
+            "approval.skipped",
+            key_of(&[key]),
+            json!({"tool": full, "args": call.args, "key": key, "why": why, "refused": true}),
+        );
+        let end = |t: &str| match t.ends_with(['.', '!', '?']) {
+            true => t.to_string(),
+            false => format!("{t}."),
+        };
+        let words = match words.trim() {
+            "" => String::new(),
+            w => format!(" {}", end(w)),
+        };
+        ToolResult {
+            id: call.id.clone(),
+            name: call.name.clone(),
+            content: format!(
+                "`{}` was not called: {}{words} Do not make this very call again. Go on without it, or make another one that answers what was said; if the task is done, hand in the result with `submit`.",
+                call.name,
+                end(why)
+            ),
+            is_error: true,
+            media: vec![],
+        }
     }
 
     /// The rules of the policy over a call: `auto` lets it go, `notify` lets
@@ -10701,6 +10813,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         .zip(d["backup"]["after"].as_str())
                         .map(|(t, a)| (t.to_string(), a.to_string())),
                     skip: d["skip"].as_str().map(String::from),
+                    refused: d["refused"]["skip"].as_str().map(String::from),
                     queued: false,
                     as_asked: false,
                     rule: Some(rule.clone()),
@@ -12746,32 +12859,45 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // What the owner refused is an example for the task
                     // that wrote it, when the question says it `teaches`.
                     if let Some((task, _)) = &s.teaches {
-                        self.learn_owner(task, &a, &p, asked, &show, "the owner rejected it", None);
+                        self.learn_owner(
+                            task,
+                            &a,
+                            &p,
+                            asked,
+                            &show,
+                            &format!(
+                                "the owner rejected it{}",
+                                scope::said(crate::journal::why_not(&ans))
+                            ),
+                            None,
+                        );
                     }
+                    let why = scope::said(crate::journal::why_not(&ans));
                     self.emit(
                         &a,
                         &p,
                         "ask.rejected",
                         0,
-                        json!({"reason": format!("rejected by {}", s.role)}),
+                        json!({"reason": format!("rejected by {}{why}", s.role)}),
                     );
                     // The person who said no knows.
                     self.heard();
-                    return Err(Stop::Failed(format!("{p}: rejected by {}", s.role)));
+                    return Err(Stop::Failed(format!("{p}: rejected by {}{why}", s.role)));
                 }
                 Value::Bool(true)
             } else if ans["answer"] == "reject" {
                 // Declined by a person: the step ends, as a refused approval does. A run that
                 // would go on without the answer says so with an `on timeout` or a backup.
+                let why = scope::said(crate::journal::why_not(&ans));
                 self.emit(
                     &a,
                     &p,
                     "ask.rejected",
                     0,
-                    json!({"reason": format!("declined by {}", s.role)}),
+                    json!({"reason": format!("declined by {}{why}", s.role)}),
                 );
                 self.heard();
-                return Err(Stop::Failed(format!("{p}: declined by {}", s.role)));
+                return Err(Stop::Failed(format!("{p}: declined by {}{why}", s.role)));
             } else {
                 ans["value"].clone()
             };

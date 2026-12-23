@@ -464,7 +464,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     .task_failed(a, p, &format!("{shown}: {m}"))
                     .map(|_| vec![])
             }
-            Err(Held::Refused(m)) => {
+            Err(Held::Refused(m)) | Err(Held::Told(m, _)) => {
                 return self
                     .task_failed(a, p, &format!("{shown}: {m}"))
                     .map(|_| vec![])

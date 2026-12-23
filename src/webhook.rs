@@ -379,6 +379,34 @@ pub fn challenge<'e>(hook: &Webhook, e: &'e Event) -> Option<&'e str> {
         .flatten()
 }
 
+/// What to add when a body is not read as its line's type because the type
+/// speaks of what one of the body's fields holds. Slack sends its event under
+/// `event`, Stripe under `data`; the type is of the whole body.
+fn wrapped(file: &File, t: &crate::ast::Type, body: &Value) -> String {
+    let crate::ast::Type::Named(n) = t else {
+        return String::new();
+    };
+    let (Some(d), Some(body)) = (file.type_decl(n), body.as_object()) else {
+        return String::new();
+    };
+    let missing = d
+        .fields
+        .iter()
+        .find(|(name, t)| !body.contains_key(name) && !matches!(t, crate::ast::Type::Optional(_)));
+    let Some((field, _)) = missing else {
+        return String::new();
+    };
+    let under = body
+        .iter()
+        .find(|(_, v)| v.as_object().is_some_and(|o| o.contains_key(field)));
+    match under {
+        Some((k, _)) => format!(
+            ". The type is of the whole body, which holds `{field}` under `{k}`: `type Call {{ {k}: {n} }}`, and `call.{k}.{field}` is read from it"
+        ),
+        None => String::new(),
+    }
+}
+
 /// The signal a call says: that of the first line that names its event and
 /// whose `where` holds. The body is read as the line's type: a field the type
 /// has and the body has not is an error, and what the type does not name is
@@ -397,7 +425,7 @@ pub fn outcome<'f>(file: &'f File, hook: &'f Webhook, e: &Event) -> Result<Outco
             format!(
                 "{what} is not read as {}: {m}",
                 crate::expr::type_name(&l.ty)
-            )
+            ) + &wrapped(file, &l.ty, &e.body)
         };
         let got = crate::expr::conform_answer(&e.body, &l.ty, file).map_err(at)?;
         let vars = json!({ l.bind.as_str(): got });

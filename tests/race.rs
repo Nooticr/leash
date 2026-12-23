@@ -899,3 +899,41 @@ fn a_run_that_died_among_its_branches_goes_on_with_each() {
         d.sound();
     }
 }
+
+/// The first branch to fail has failed the block: the model at work in
+/// another is let go of at once, and what it would have written is for
+/// nobody.
+#[test]
+fn a_branch_that_fails_stops_the_others() {
+    let (quick, slow) = (
+        model("trip", Duration::from_millis(200)),
+        model("long", SLOW),
+    );
+    let d = Desk::new(
+        "tripwire",
+        &format!(
+            r#"
+agent quick {{ provider: openai url: "{quick}" model: "q" tool_calls: json }}
+agent slow {{ provider: openai url: "{slow}" model: "s" tool_calls: json }}
+workflow main() -> Text {{
+  parallel {{
+    task answer -> long: Text {{ by: slow goal: "Answer." ensure long.words <= 9 }}
+  }} and {{
+    task guard -> line: Text {{ by: quick goal: "Is it allowed?" ensure line.words <= 9 }}
+    if line == "trip" {{ fail "not allowed" }}
+  }}
+  return long
+}}
+"#
+        ),
+    );
+    let began = Instant::now();
+    let out = d.run();
+    assert!(!out.status.success(), "{}", told(&out));
+    // The run failed, for the reason of the branch that failed: it was not
+    // cancelled.
+    assert!(told(&out).contains("not allowed"), "{}", told(&out));
+    assert_eq!(d.of("run.failed").len(), 1);
+    assert!(began.elapsed() < SLOW / 2, "it took {:?}", began.elapsed());
+    assert_eq!(d.of("turn.dropped")[0]["data"]["agent"], "slow");
+}

@@ -222,9 +222,9 @@ main {
 ```
 
 ```text
-main.leash:5:19: the left of `??` is a Text, which is never none: `??` has nothing to stand in for
+main.leash:5:9: the left of `t.subject ??` is a Text, which is never none: `??` has nothing to stand in for
        5 |   say "{t.subject ?? "none"}"
-         |                   ^^
+         |         ^^^^^^^^^^^^
 1 error(s): nothing was run
 ```
 

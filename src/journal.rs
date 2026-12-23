@@ -14,6 +14,11 @@ pub struct Approval {
     pub tool: String,
     pub args: Value,
     pub answer: Option<String>,
+    /// Why, in the words of whoever said no.
+    pub why: Option<String>,
+    /// The policy says `refused skip`: a no is told to the agent, whose task
+    /// goes on.
+    pub goes_on: bool,
     pub timed_out: bool,
     /// When the question was put, in milliseconds since 1970.
     pub at: u64,
@@ -22,6 +27,14 @@ pub struct Approval {
     pub limit: Option<Option<u64>>,
     /// Which of the run's events asked for it.
     pub nth: usize,
+}
+
+/// Why a person said no, when they said: the words given with a `reject`.
+pub fn why_not(answer: &Value) -> Option<&str> {
+    (answer["answer"] == "reject")
+        .then(|| answer["value"].as_str().map(str::trim))
+        .flatten()
+        .filter(|w| !w.is_empty())
 }
 
 /// Where the chain of a journal stands: the file read up to `pos`, the hash
@@ -1154,6 +1167,8 @@ impl Journal {
                 answer: answered
                     .as_ref()
                     .and_then(|a| a["answer"].as_str().map(String::from)),
+                why: answered.as_ref().and_then(why_not).map(String::from),
+                goes_on: d["context"]["refused"].is_object(),
                 // Nobody answered in time: the engine said no in their place.
                 timed_out: answered.is_some_and(|a| a["by"] == "timeout"),
                 at: d["at"].as_u64().unwrap_or(0),
@@ -1941,6 +1956,9 @@ pub fn fmt_event(ev: &Value) -> String {
             s(&d["after"]),
             s(&d["to"])
         ),
+        "approval.skipped" if d["refused"] == true => {
+            format!("{} not called: {}", s(&d["tool"]), s(&d["why"]))
+        }
         "approval.skipped" => format!(
             "{} not called: nobody approved it in time ({})",
             s(&d["tool"]),

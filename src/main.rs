@@ -100,8 +100,10 @@ const USAGE: &str = "leash: a workflow language for agents
                With no program, the one in this directory; with no workflow,
                `main`; with no role, the first that may run it.
   leash answer <RUN.jsonl> <ask-id> <approve|reject|retry|provide|abort>
-                --as ROLE [--who NAME] [--value JSON] [--edits JSON]
+                --as ROLE [--who NAME] [--value JSON] [--reason TEXT] [--edits JSON]
                 [--always] [--when COND] [--program DIR]
+                                         `--reason`: with `reject`, why: on record, and what an
+                                         agent hears where the policy says `refused skip`
                                          `--edits`: a queued call approved with these inputs changed
                                          `approve --always`: yes, and from now on calls like it go
                                          alone (`reject --always`: never), as far as the rule lets
@@ -701,6 +703,10 @@ fn real_main() -> i32 {
             }
             // Work a loop may lose with nobody the wiser.
             for w in p.loss_warnings() {
+                println!("  {w}");
+            }
+            // A policy for failures that never hears one.
+            for w in p.deaf_warnings() {
                 println!("  {w}");
             }
             // What each agent may do, where the policy speaks of agents.
@@ -2447,6 +2453,10 @@ fn cmd_webhook(path: &str, at: &str, flags: &HashMap<String, String>) -> Result<
     } else {
         format!("`{}`", e.name)
     };
+    if let Some(word) = webhook::challenge(hook, &e) {
+        println!("{what}: what Slack asks once of a new address. `leash serve` answers it with `{word}` by itself; no line is needed for it");
+        return Ok(0);
+    }
     match webhook::outcome(file, hook, &e)? {
         webhook::Outcome::Unheard => {
             println!("{what}: no line of webhook \"{}\" hears it", hook.path);
@@ -5409,7 +5419,16 @@ fn cmd_answer(
         .ok_or("--as ROLE is required: who is answering?")?;
     let value = match flags.get("value") {
         Some(v) => Some(serde_json::from_str(v).map_err(|e| format!("--value: {e}"))?),
-        None => None,
+        // `reject --reason "too early"`: why, on record with the no.
+        None => match flags.get("reason") {
+            Some(why) if answer == "reject" => Some(serde_json::json!(why)),
+            Some(_) => {
+                return Err(
+                    "`--reason` goes with `reject`: it says why the answer is no".to_string(),
+                )
+            }
+            None => None,
+        },
     };
     let edits: Option<serde_json::Value> = match flags.get("edits") {
         Some(v) => Some(serde_json::from_str(v).map_err(|e| format!("--edits: {e}"))?),

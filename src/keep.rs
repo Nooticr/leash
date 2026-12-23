@@ -644,7 +644,7 @@ pub fn view_as(item: &Value, now: u64, owner: &str, own: &[String]) -> Value {
             ("reopened", json!(item["reopened"].as_u64().unwrap_or(0))),
         ];
         for (k, val) in fields {
-            if !own.iter().any(|f| f == k) || matches!(k, "attempts" | "reason") {
+            if !own.iter().any(|f| f == k) {
                 o.insert(k.into(), val);
             }
         }
@@ -1559,18 +1559,6 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                         ),
                     )),
                     _ => {}
-                }
-                for (name, want) in [("attempts", Type::Int), ("reason", Type::Text)] {
-                    if t.fields.iter().any(|(n, ty)| n == name && ty != &want) {
-                        out.push((
-                            q.line,
-                            format!(
-                                "queue `{}`: the queue fills `{name}` of what it hands out (how many times, and why last); in `{base}` it is a {}",
-                                q.name,
-                                crate::expr::type_name(&want)
-                            ),
-                        ));
-                    }
                 }
             }
             _ => out.push((

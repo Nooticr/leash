@@ -1,0 +1,531 @@
+//! What a test of a program can say, and what it is told when it does not
+//! hold; and the words for what newcomers wrote and the language has not.
+
+use leash::Program;
+
+fn accepted(src: &str) -> Program {
+    Program::parse(src).unwrap_or_else(|e| panic!("refused:\n{}\n{src}", e.join("\n")))
+}
+
+fn refused(src: &str, why: &str) {
+    match Program::parse(src) {
+        Ok(_) => panic!("accepted, but should be refused for: {why}\n{src}"),
+        Err(errs) => assert!(
+            errs.iter().any(|e| e.contains(why)),
+            "refused, but not for `{why}`:\n{}",
+            errs.join("\n")
+        ),
+    }
+}
+
+/// What the tests of a program say is wrong, by name.
+fn told(src: &str) -> Vec<(String, String)> {
+    accepted(src)
+        .test()
+        .into_iter()
+        .map(|r| (r.name, r.failures.join("\n")))
+        .collect()
+}
+
+fn plays(src: &str) {
+    for (name, failures) in told(src) {
+        assert_eq!(failures, "", "test \"{name}\"");
+    }
+}
+
+const DESK: &str = r#"
+use roles { owner }
+type Go { n: Int }
+signal go: Go
+workflow w(n: Int) -> Text {
+  say "sent to Ana, {n} times"
+  x = race {
+    wait for signal go where g.n > 0 timeout 1h -> g
+    yield g
+  } or {
+    wait 2h
+    yield none
+  }
+  if n > 5 { fail "too many: {n}" }
+  return "{x?.n ?? 0} of {n}"
+}
+"#;
+
+#[test]
+fn what_was_said_and_why_it_failed() {
+    let with = |n: i64, expects: &str| {
+        format!(
+            "{DESK}\ntest \"t\" {{\n  run w(n: {n})\n  signal go(Go {{ n: 2 }})\n  {expects}\n}}\n"
+        )
+    };
+    for (n, good) in [
+        (3, "expect said \"sent to Ana\""),
+        (3, "expect result == \"2 of 3\""),
+        (6, "expect failed \"too many\""),
+        (6, "expect failed"),
+    ] {
+        assert_eq!(told(&with(n, good))[0].1, "", "{good}");
+    }
+    for (n, bad, why) in [
+        (
+            3,
+            "expect said \"sent to Bob\"",
+            "(said: \"sent to Ana, 3 times\")",
+        ),
+        (
+            6,
+            "expect failed \"too few\"",
+            "the run failed (too many: 6)",
+        ),
+        (
+            3,
+            "expect failed \"too few\"",
+            "expected failed, the run is done",
+        ),
+        // What was compared, and not only that it is false.
+        (3, "expect result == \"2 of 4\"", "result is \"2 of 3\""),
+        (3, "expect result.contains(\"5\")", "result is \"2 of 3\""),
+        (3, "expect result.len > 40", "result.len is 6"),
+    ] {
+        let said = &told(&with(n, bad))[0].1;
+        assert!(said.contains(why), "{bad}: {said}");
+    }
+}
+
+#[test]
+fn signals_come_in_the_order_they_are_written() {
+    plays(
+        r#"
+type U { seq: Int }
+signal first: U
+signal second: U
+signal cleared: U
+workflow two() -> Text {
+  got = for n in range(1, 2) {
+    x = race {
+      wait for signal first timeout 1h -> a
+      yield "first"
+    } or {
+      wait for signal second timeout 1h -> b
+      yield "second"
+    }
+    yield x
+  }
+  return got.join(", ")
+}
+// What a run says itself, it hears, before time goes by.
+workflow aloud() -> Text {
+  parallel {
+    wait for signal cleared where c.seq == 1 timeout 1h -> c
+  } and {
+    emit cleared(U { seq: 1 })
+  }
+  return if c == none { "timed out" } else { "heard" }
+}
+test "second, then first" {
+  run two()
+  signal second(U { seq: 1 })
+  signal first(U { seq: 2 })
+  expect result == "second, first"
+}
+test "a run hears what it says itself" {
+  run aloud()
+  later 2h
+  expect result == "heard"
+}
+"#
+        .replace("  later 2h\n", "")
+        .as_str(),
+    );
+}
+
+#[test]
+fn a_tool_may_take_its_time() {
+    let src = r#"
+api svc {
+  url: "https://x.example"
+  tool fetch(id: Text) -> Text get "/f/{id}" "Fetch."
+  tool slow(id: Text) -> Text get "/s/{id}" "Slow."
+}
+agent a { provider: anthropic  model: "claude-haiku-5-5" }
+workflow w(id: Text) -> Text {
+  x = race { call fetch(id: id) -> r: Text yield r } or { wait 10s yield "gave up" }
+  return x
+}
+workflow both(id: Text) -> Text {
+  x = race { call fetch(id: id) -> r: Text yield r } or { call slow(id: id) -> r: Text yield r }
+  return x
+}
+workflow asked(id: Text) -> Text {
+  agent: a
+  task look -> r: Text { goal: "Look at {id}" tools: [fetch] ensure r != "" }
+  return r
+}
+test "in time" {
+  run w(id: "7")
+  tool fetch takes 5s returns "ok"
+  later 6s
+  expect result == "ok"
+}
+test "too late" {
+  run w(id: "7")
+  tool fetch takes 15s returns "ok"
+  later 11s
+  expect result == "gave up"
+}
+test "the faster of two" {
+  run both(id: "7")
+  tool fetch takes 15s returns "fetch"
+  tool slow takes 3s returns "slow"
+  later 4s
+  expect result == "slow"
+}
+"#;
+    plays(src);
+    refused(
+        &format!("{src}\ntest \"an agent's\" {{\n  run asked(id: \"7\")\n  tool fetch takes 5s returns \"x\"\n  task look calls fetch(id: \"7\") returns \"y\"\n  expect done\n}}\n"),
+        "`task look takes 5s calls fetch(...) returns ...`",
+    );
+}
+
+#[test]
+fn a_queue_item_is_what_the_test_says_it_is() {
+    let src = r#"
+type Lead { email: Text, score: Int, reason: Text }
+queue leads: Lead by email
+workflow put() -> Text {
+  add leads Lead { email: "a@x.example", score: 1, reason: "she called" } "put by triage"
+  seen = for l in leads.ready { close leads l done  yield l.reason }
+  return seen.join("; ")
+}
+workflow count() -> Text {
+  got = for l in leads.ready { yield "{l.score}" }
+  return "{got.len} ready"
+}
+test "its own field is its own" {
+  run put()
+  expect result == "she called"
+}
+test "done is done" {
+  run count()
+  given queue leads has [Lead { email: "a@x.example", score: 1, reason: "", state: "done" }]
+  expect result == "0 ready"
+}
+test "ready is ready" {
+  run count()
+  given queue leads has [Lead { email: "a@x.example", score: 1, reason: "" }]
+  expect result == "1 ready"
+}
+"#;
+    plays(src);
+    refused(
+        &src.replace("state: \"done\"", "stat: \"done\""),
+        "Lead has no field `stat`",
+    );
+}
+
+#[test]
+fn an_answer_that_was_not_taken_says_why() {
+    let said = told(
+        r#"
+use roles { owner }
+workflow w() -> Text {
+  ask owner -> n: Int { label: "How many?" }
+  return "{n}"
+}
+test "t" {
+  run w() as owner
+  answer n with provide "many"
+  expect done
+}
+"#,
+    );
+    assert!(
+        said[0].1.contains("asked again: the answer was not taken"),
+        "{}",
+        said[0].1
+    );
+}
+
+/// A side that yields `none` says that there may be nothing: it is no
+/// other kind of thing.
+#[test]
+fn none_beside_a_value() {
+    plays(
+        r#"
+type Review = "approved" | "rejected"
+fn read(w: Text) -> Review? = if w == "approved" { "approved" } else { none }
+workflow w(t: Text) -> Text {
+  x = if t == "" { yield none } else { yield t.len }
+  return "{x ?? -1} {read(t) ?? "rejected"}"
+}
+test "a" { run w(t: "approved") expect result == "8 approved" }
+test "b" { run w(t: "") expect result == "-1 rejected" }
+"#,
+    );
+    refused(
+        "type Review = \"approved\" | \"rejected\"\nfn read(w: Text) -> Review? = if w == \"a\" { \"aproved\" } else { none }\nworkflow w() -> Text { return \"{read(\"a\") ?? \"rejected\"}\" }",
+        "\"aproved\" is not a Review",
+    );
+}
+
+/// What people used to other languages wrote, and what they are told.
+#[test]
+fn the_words_for_what_is_written_another_way() {
+    for (src, why) in [
+        (
+            "type A { go_on: \"yes\" | \"no\", n: Int }\nworkflow w() -> Text { return \"a\" }",
+            "`type GoOn = \"yes\" | \"no\"` on a line of its own, then `go_on: GoOn` here",
+        ),
+        (
+            "type A = { n: Int }\nworkflow w() -> Text { return \"a\" }",
+            "a record is written with no `=`: `type A { ... }`",
+        ),
+        (
+            "type Id = Text\nworkflow w() -> Text { return \"a\" }",
+            "a type has no second name: write `Text` where `Id` is meant",
+        ),
+        (
+            "type S = Circle | Square\nworkflow w() -> Text { return \"a\" }",
+            "is an `enum`: `enum S { Circle(...)  ... }`",
+        ),
+        (
+            "workflow w(a: List<Text>, b: Text) -> Text { let c = a + b return \"{c}\" }",
+            "one more item is joined as a list, `items + [item]`",
+        ),
+        (
+            "workflow w(why: Text) -> Text { if why != \"\" { fail why } return \"a\" }",
+            "or `fail \"{why}\"` for a value",
+        ),
+        (
+            "api s { url: \"https://x.example\" tool undo(id: Text) -> Text post \"/u/{id}\" \"Undo.\" }\nworkflow w(id: Text) -> Text { on cancel { call undo(id: id) } return id }",
+            "is written after the step that did it, `undo { call undo(...) -> done: Text }`",
+        ),
+        (
+            "type A { n: Int }\nworkflow w(a: A) -> A { return a.with(n: 2) }",
+            "is written `Order { ...order, n: ... }`",
+        ),
+        (
+            "type A { n: Int }\nworkflow w(a: A) -> A { return a.with(2) }",
+            "is written `A { ...it, field: value }`",
+        ),
+        (
+            "workflow w(d: Text) -> Text { if d.matches(\"^[0-9]{4}\") { say \"year\" } return d }",
+            "`{4}` in an ordinary text is the value 4, not a count of a pattern",
+        ),
+        (
+            "workflow w(n: Int) -> Int { return n }\ntest \"t\" { run w(1) expect done }",
+            "each value is given by the name of its input",
+        ),
+        (
+            "type D { id: Text }\nqueue docs: D by id\nworkflow w() -> Text { return \"a\" }\ntest \"t\" { run w() expect docs.status(\"x\") == \"ready\" }",
+            "a test reads `docs` as a list of its items",
+        ),
+        (
+            "type M { t: Text }\nworkflow w(a: M?, b: M?) -> Text { let c = b?.t ?? \"\" let d = a == none || a?.t != \"\" return \"{c}{d}\" }",
+            "`a?.` is asked of a M, which is never none here",
+        ),
+        (
+            "type A { n: Int }\nworkflow w(a: A) -> A { return a with { n: 2 } }",
+            "`Lead { ...lead, score: 3 }`",
+        ),
+        (
+            "workflow w() -> Text { try { say \"a\" } return \"a\" }",
+            "`undo { ... }` after it",
+        ),
+        (
+            "workflow w() -> Text { rollback { say \"a\" } return \"a\" }",
+            "is played, last first, when the run fails or is cancelled",
+        ),
+        (
+            "workflow w(tz: Text) -> Text { schedule cron \"0 2 * * *\" zone tz as owner return \"a\" }",
+            "a schedule's zone is written out",
+        ),
+        (
+            "workflow w() -> Text { let s = \"fn a() {\\n  b = 1\\n}\" return s }",
+            "write `\\{` for a brace that is only a brace",
+        ),
+    ] {
+        refused(src, why);
+    }
+}
+
+/// An `on fail` that no failure can reach is said to be one.
+#[test]
+fn a_policy_that_hears_nothing() {
+    let api = "use roles { owner }\nagent a { provider: anthropic model: \"claude-haiku-5-5\" }\napi s { url: \"https://x.example\" tool pay(id: Text) -> Text post \"/p/{id}\" \"Pay.\" }\n";
+    let on_fail = "on fail { retry 2 notify owner \"no\" abort }";
+    let warned = |body: &str| accepted(&format!("{api}{body}")).deaf_warnings();
+    let deaf = warned(&format!(
+        "workflow w(id: Text) -> Text {{ {on_fail} call pay(id: id) -> r: Text return r }}"
+    ));
+    assert_eq!(deaf.len(), 1);
+    assert!(
+        deaf[0].contains("`call pay(...) -> x: Text { on fail { retry 2 } }`"),
+        "{deaf:?}"
+    );
+    for heard in [
+        format!("workflow w(id: Text) -> Text {{ agent: a {on_fail} call pay(id: id) -> r: Text task t -> s: Text {{ goal: \"{{r}}\" ensure s != \"\" }} return s }}"),
+        format!("workflow in_it(id: Text) -> Text {{ agent: a task t -> s: Text {{ goal: \"{{id}}\" ensure s != \"\" }} return s }}\nworkflow w(id: Text) -> Text {{ {on_fail} call pay(id: id) -> r: Text run in_it(id: r) -> s return s }}"),
+        "workflow w(id: Text) -> Text { on error { notify owner \"no\" } call pay(id: id) -> r: Text return r }".to_string(),
+    ] {
+        assert_eq!(warned(&heard), Vec::<String>::new(), "{heard}");
+    }
+}
+
+const MAIL: &str = r#"
+use roles { owner }
+agent writer { provider: anthropic  model: "claude-haiku-5-5" }
+api mail {
+  url: "https://mail.example"
+  tool send(to: Text, body: Text) -> Text post "/send" "Sends a mail."
+  tool look(id: Text) -> Text get "/m/{id}" "Reads a mail."
+}
+policy { approve tool_call mail.send by owner, timeout 24h, REFUSED }
+workflow reply(id: Text) -> Text {
+  agent: writer
+  task answer -> done: Text {
+    goal: "Read mail {id}, and answer it."
+    tools: [look, send]
+    ensure done != ""
+  }
+  return done
+}
+"#;
+
+/// A person's no fails the task, or is heard by the agent, which goes on:
+/// as the policy says. Either way it can say why.
+#[test]
+fn a_no_that_the_agent_hears() {
+    let skip = MAIL.replace("REFUSED", "refused skip");
+    plays(&format!(
+        r#"{skip}
+test "it writes another" {{
+  run reply(id: "7") as owner
+  tool look returns "Where is my parcel?"
+  tool send returns "sent"
+  task answer calls look(id: "7") then calls send(to: "ana", body: "Tomorrow!") then calls send(to: "ana", body: "Friday.") returns "Friday."
+  answer answer with reject "it comes on Friday"
+  answer answer with approve
+  expect result == "Friday."
+  expect called send 1 time
+  expect !called send(body: "Tomorrow!")
+  expect event approval.skipped in answer
+}}
+test "all that one turn asks for is asked at once" {{
+  run reply(id: "7") as owner
+  tool send returns "sent"
+  task answer calls send(to: "ana", body: "1") calls send(to: "bo", body: "2") calls send(to: "cy", body: "3") returns "two of three"
+  answer answer with approve
+  answer answer with reject "Bo has left"
+  answer answer with approve
+  expect result == "two of three"
+  expect called send 2 times
+  expect !called send(to: "bo")
+}}
+test "unanswered in time, it is a no like another" {{
+  run reply(id: "7") as owner
+  task answer calls send(to: "ana", body: "1") returns "nothing sent"
+  later 25h
+  expect result == "nothing sent"
+}}
+"#
+    ));
+    let fails = |policy: &str| {
+        let src = MAIL.replace("REFUSED", policy);
+        told(&format!(
+            r#"{src}
+test "t" {{
+  run reply(id: "7") as owner
+  tool send returns "sent"
+  task answer calls send(to: "ana", body: "1") returns "sent"
+  answer answer with reject "too early"
+  expect done
+}}
+"#
+        ))[0]
+            .1
+            .clone()
+    };
+    let said = fails("refused fail");
+    assert!(
+        said.contains("a person refused its call to mail.send: too early"),
+        "{said}"
+    );
+    for (policy, why) in [
+        ("refused", "`refused` says what a no does"),
+        (
+            "refused skip, queued",
+            "`queued` and `refused skip` are two ways to go on",
+        ),
+        ("skip", "`refused skip` on a person's no"),
+    ] {
+        refused(&MAIL.replace("REFUSED", policy), why);
+    }
+    // The question about a call is answered by the name of its task.
+    refused(
+        &format!(
+            "{skip}\ntest \"t\" {{\n  run reply(id: \"7\") as owner\n  answer send with approve\n  expect done\n}}\n"
+        ),
+        "`answer answer with approve`",
+    );
+}
+
+/// An arm of a rule says the same of the question it puts; and the engine's
+/// own `call`, which no agent makes, fails on a no.
+#[test]
+fn a_no_to_a_rule_and_to_a_step() {
+    let head = r#"
+use roles { owner }
+agent writer { provider: anthropic  model: "claude-haiku-5-5" }
+api shop {
+  url: "https://shop.example"
+  tool refund(id: Text, cents: Int) -> Text post "/refund" "Pays back."
+}
+policy {
+  rule refunds for shop.refund {
+    auto when cents <= 500
+    ask owner otherwise, refused skip "Offer a voucher"
+    owner may change it up to auto
+  }
+}
+"#;
+    plays(&format!(
+        r#"{head}
+workflow w() -> Text {{
+  agent: writer
+  task settle -> done: Text {{ goal: "Settle it." tools: [refund] ensure done != "" }}
+  return done
+}}
+test "t" {{
+  run w() as owner
+  tool refund returns "ok"
+  task settle calls refund(id: "a", cents: 900) then calls refund(id: "a", cents: 400) returns "400"
+  answer settle with reject "half of it"
+  expect result == "400"
+  expect called refund 1 time
+}}
+"#
+    ));
+    let said = told(&format!(
+        r#"{head}
+workflow w() -> Text {{
+  call refund(id: "a", cents: 900) -> done: Text
+  return done
+}}
+test "t" {{
+  run w() as owner
+  tool refund returns "ok"
+  answer done with reject "not this one"
+  expect done
+}}
+"#
+    ));
+    assert!(
+        said[0]
+            .1
+            .contains("`call refund`: a person refused it: not this one"),
+        "{}",
+        said[0].1
+    );
+}
