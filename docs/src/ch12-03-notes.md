@@ -890,6 +890,57 @@ step: the run plays again with the figures it read. `leash carried <program>
 how long approvals waited (by agent and by role, how many went to a backup,
 how many were not answered in time), read from the journals.
 
+## A result used again: `reuse`
+
+Some work is the same from one run to the next: the same product page read
+again, the same sentence translated, the same question sorted. A task that
+says `reuse:` asks its agent once, and gives the result to every run that
+would have asked the same thing, for as long as it says:
+
+```leash
+use roles { owner }
+
+agent translator { provider: anthropic  model: "claude-haiku-5-5" }
+
+workflow main(lines: List<Text>, language: Text) -> List<Text> {
+  agent: translator
+  let out = for line in lines {
+    task translate -> said: Text {
+      goal: "Say this in {language}: {line}"
+      reuse: 90d
+      ensure said.len <= line.len * 2 + 20 else "about as long as the line"
+      on fail { retry 1  notify owner "a line was not translated" }
+    }
+    yield said
+  }
+  return out
+}
+
+test "a line said twice is translated once" {
+  run main(lines: ["Hello", "Goodbye", "Hello"], language: "French") as owner
+  task translate when line == "Hello" returns "Bonjour"
+  task translate when line == "Goodbye" returns "Au revoir"
+  expect result == ["Bonjour", "Au revoir", "Bonjour"]
+  expect event task.reused
+}
+```
+
+"The same" is strict. The task's own words, the model and its settings, every
+value the goal or a check reads, the passages a `knows:` found: change any of
+them, and the agent is asked. The checks the engine computes are looked at
+again on the result it finds, so a rule you tighten holds for old results too.
+
+The compiler refuses `reuse:` where a result is not all the task gives. A
+task offered a tool that sends or books something would not do it the second
+time; give that to a `call` step after the task. A task that reads a
+`memory` people may ask to have erased cannot keep a copy of what it made of
+it.
+
+```bash
+$ leash reuse . --runs runs            # what is kept, from which run, until when
+$ leash reuse . clear translate        # forget it: the next run asks
+```
+
 ## How long it is all kept
 
 The `policy` says how long notes and closed items are kept, as it does for

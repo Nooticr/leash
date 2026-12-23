@@ -434,6 +434,7 @@ fn probe(file: &File) -> Vec<String> {
         example: None,
         allow_empty: false,
         unchecked_ok: false,
+        reuse: None,
         ensures: vec![exists(OUT)],
         best: None,
         on_fail: None,

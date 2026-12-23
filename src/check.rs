@@ -90,9 +90,10 @@ pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 118] = [
+pub const EVENT_KINDS: [&str; 119] = [
     "once.claimed",
     "once.found",
+    "task.reused",
     "memory.read",
     "memory.written",
     "memory.recalled",
@@ -312,6 +313,9 @@ pub fn check(f: &File) -> Vec<String> {
         c.err(line, m);
     }
     for (line, m) in crate::once::check(f) {
+        c.err(line, m);
+    }
+    for (line, m) in crate::reuse::check(f) {
         c.err(line, m);
     }
     for (line, m) in crate::data_policy::check(f)

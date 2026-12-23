@@ -7,7 +7,7 @@
 //! loop is told from another's by it. The test is then written, and played as
 //! any test is, before it is given to anybody.
 
-use crate::ast::{File, Step, TestStep, Type};
+use crate::ast::{Ensure, File, Step, TestStep, Type};
 use crate::expr;
 use crate::journal::Journal;
 use crate::testing::step_name;
@@ -241,6 +241,43 @@ impl Tape {
                 }
                 "task.candidate" => {
                     open.insert(path, false);
+                }
+                // The agent was not asked: in the test, where no run came
+                // before, it is, and says what the earlier one had.
+                "task.reused" => {
+                    tape.tasks
+                        .entry(path.clone())
+                        .or_default()
+                        .push(Try::default());
+                    open.insert(path, true);
+                    let judged = task_of(&name).into_iter().flat_map(|t| &t.ensures);
+                    for en in judged {
+                        let Ensure::Judge(_, _, by, _) = en else {
+                            continue;
+                        };
+                        let by = by.as_ref();
+                        let rubric = by.and_then(|b| file.rubric(b.rubric.as_ref()?));
+                        let mut who: Vec<Option<String>> = by
+                            .into_iter()
+                            .flat_map(|b| &b.agents)
+                            .map(|a| Some(a.name.clone()))
+                            .collect();
+                        if who.is_empty() {
+                            who.push(None);
+                        }
+                        for _ in 0..rubric.map_or(1, |r| r.criteria.len()) {
+                            for judge in &who {
+                                tape.votes.push(Vote {
+                                    task: name.clone(),
+                                    judge: judge.clone(),
+                                    pass: true,
+                                    why: String::new(),
+                                    sure: true,
+                                    used: false,
+                                });
+                            }
+                        }
+                    }
                 }
                 "should.asked" => {
                     open.insert(path.clone(), false);

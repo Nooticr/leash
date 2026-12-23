@@ -23,6 +23,7 @@ mod learn;
 mod once;
 pub mod queued;
 mod race;
+mod reuse;
 mod room;
 mod rubric;
 
@@ -214,6 +215,9 @@ enum Asked {
     Computed,
     /// Only the judges.
     Judges,
+    /// Of a result used again: not the judges, who accepted it, nor what is
+    /// held against the answers of tools this run did not call.
+    Again,
 }
 
 /// The state of a task that makes candidates, and of the checks of a step
@@ -1033,6 +1037,9 @@ pub struct Runtime<'a, 'h> {
     /// What a task with `best of`, a `sample` or media for its judges is in
     /// the middle of (see `Picking`).
     picking: Picking,
+    /// The task that says `reuse:` being played: its address, and the key
+    /// its result is kept under.
+    reuse: Option<(String, String)>,
     /// Whether the task being played can go up to another agent.
     climbs: bool,
     /// What the tasks inside a `repeat` are told about it, innermost last.
@@ -1141,6 +1148,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             judge_inputs: Value::Null,
             last_vote: None,
             picking: Picking::default(),
+            reuse: None,
             climbs: false,
             till: Arc::new(Mutex::new(())),
             asking: Arc::new(Mutex::new(())),
@@ -1450,6 +1458,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             judge_inputs: Value::Null,
             last_vote: None,
             picking: Picking::default(),
+            reuse: None,
             climbs: false,
             skew_ms: self.skew_ms,
             frozen: self.frozen,
@@ -1708,7 +1717,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 || self.daily_limits()
                 || self.file.keeps()
                 || !self.file.locks.is_empty()
-                || !self.file.autonomy_rules.is_empty())
+                || !self.file.autonomy_rules.is_empty()
+                || !crate::reuse::tasks(self.file).is_empty())
         {
             self.board = Some(Arc::new(crate::board::MemoryBoard::default()));
         }
@@ -6592,6 +6602,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if self.journal.resumed(&a) > 0 {
                 self.journal.write_past(&a, attempt);
             }
+            // An earlier run had this result, from the same words: no agent
+            // is asked.
+            if failed == 0 && granted == 0 {
+                if let Some((v, by)) = self.reuse_found(t, agent, &a, &p, attempt) {
+                    return self.finish(t, &a, &p, v, attempt, 0, &by, Some(agent), level);
+                }
+            }
             let given = json!(up.values);
             let done = if t.best.is_some() {
                 self.attempt_best(t, agent, &given, &a, &p, attempt)
@@ -6609,6 +6626,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             match done {
                 Ok((output, turns)) => {
+                    self.reuse_keep(t, &a, &output, &agent.name, turns);
                     self.finish(
                         t,
                         &a,
@@ -10916,7 +10934,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // A task that makes candidates asks its computed checks of each,
             // and its judges of the one that was picked.
             match (self.picking.asked, en) {
-                (Asked::Computed, Ensure::Judge(..)) => continue,
+                (Asked::Computed | Asked::Again, Ensure::Judge(..)) => continue,
+                (Asked::Again, Ensure::Expr(_, src, _))
+                    if src.contains(crate::types::WORKED_OUT) =>
+                {
+                    continue
+                }
                 (Asked::Judges, Ensure::Expr(..)) => continue,
                 _ => {}
             }

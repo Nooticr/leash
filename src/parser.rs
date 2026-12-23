@@ -9858,6 +9858,7 @@ impl<'s> Parser<'s> {
             example: None,
             allow_empty: false,
             unchecked_ok: false,
+            reuse: None,
             ensures: vec![Ensure::Expr(
                 within,
                 format!("{choice} >= 1 && {choice} <= {count}"),
@@ -9968,6 +9969,7 @@ impl<'s> Parser<'s> {
             example: None,
             allow_empty: false,
             unchecked_ok: false,
+            reuse: None,
             ensures: vec![],
             best: None,
             on_fail: None,
@@ -10007,6 +10009,11 @@ impl<'s> Parser<'s> {
                         .err("`unchecked: ok` is the one thing to say of a result no check reads");
                 }
                 t.unchecked_ok = true;
+            } else if self.setting("reuse")? {
+                if t.reuse.is_some() {
+                    return self.err("a task says `reuse:` once");
+                }
+                t.reuse = Some(self.duration("`reuse`")?);
             } else if self.setting("by")? {
                 t.by = Some(self.agent_ref()?);
             } else if self.setting("system")? {
@@ -10133,6 +10140,7 @@ impl<'s> Parser<'s> {
                             "example",
                             "empty",
                             "unchecked",
+                            "reuse",
                             "best",
                             "ensure",
                             "should",
@@ -10143,7 +10151,7 @@ impl<'s> Parser<'s> {
                     _ => String::new(),
                 };
                 return self.err(&format!(
-                    "a task takes `label`, `by`, `system`, `goal`, `tools`, `requires`, `delegates`, `makes`, `reads`, `remembers`, `knows`, `learns`, `autonomy`, `fix`, `example`, `empty: ok`, `unchecked: ok`, `best of`, `ensure`, `should` and `on fail`{}",
+                    "a task takes `label`, `by`, `system`, `goal`, `tools`, `requires`, `delegates`, `makes`, `reads`, `remembers`, `knows`, `learns`, `autonomy`, `fix`, `example`, `empty: ok`, `unchecked: ok`, `reuse`, `best of`, `ensure`, `should` and `on fail`{}",
                     hint
                 ));
             }

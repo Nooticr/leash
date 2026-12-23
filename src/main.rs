@@ -307,6 +307,9 @@ const USAGE: &str = "leash: a workflow language for agents
   leash once   <program> [tool] [--runs DIR]
                                          what was done once by an input (`once by`), by which run, and
                                          what it answered; `clear TOOL [VALUE]`: the next run does it again
+  leash reuse  <program> [task] [--runs DIR]
+                                         the results tasks keep to be used again (`reuse: 30d`), from which
+                                         run, until when; `clear [TASK]`: the next run asks the agent
   leash policy show <program>            what each agent may do with each tool: the program's policy and the
                                          `policy for` of each agent, auto / notify / ask / never
   leash memory <program> [list MEMORY | show MEMORY KEY | erase MEMORY KEY] [--runs DIR]
@@ -576,6 +579,7 @@ fn real_main() -> i32 {
                 | "carried"
                 | "locks"
                 | "once"
+                | "reuse"
                 | "tick"
                 | "org"
                 | "tenants"
@@ -775,6 +779,11 @@ fn real_main() -> i32 {
             let dir = flags.get("runs").map(String::as_str).unwrap_or("runs");
             let board = leash::board::FileBoard(std::path::Path::new(dir).join("board.json"));
             leash::once::command(&program.file, &board, &pos[2..])
+        }),
+        Some("reuse") if pos.len() >= 2 => load(&pos[1]).and_then(|program| {
+            let dir = flags.get("runs").map(String::as_str).unwrap_or("runs");
+            let board = leash::board::FileBoard(std::path::Path::new(dir).join("board.json"));
+            leash::reuse::command(&program.file, &board, &pos[2..])
         }),
         Some(c @ ("notes" | "carried" | "locks")) if pos.len() >= 2 => {
             load(&pos[1]).and_then(|program| {
@@ -5497,8 +5506,12 @@ fn cmd_status(
         } else {
             state
         };
+        let again = match step["reused"]["run"].as_str() {
+            Some(run) => format!("  (the result of run {run}, used again)"),
+            None => String::new(),
+        };
         println!(
-            "{:<14} {}{mark} {}  {state}{why}{by}",
+            "{:<14} {}{mark} {}  {state}{why}{by}{again}",
             step["addr"].as_str().unwrap_or(""),
             "  ".repeat(path.matches('/').count()),
             path.rsplit('/').next().unwrap_or("")

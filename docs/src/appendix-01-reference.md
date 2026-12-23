@@ -3386,6 +3386,7 @@ main(name: Text = "Ana") {
 | `example: <value>` | one result of the right form, shown as form, not as the answer |
 | `empty: ok` | an empty text is a result |
 | `unchecked: ok` | the result is free: taken as handed in, and not reported as unchecked |
+| `reuse: 30d` | its result is given again, to any run, for as long, when the task, its agent and all it reads are the same; the agent is not asked (`task.reused` on the journal). Refused with a tool that acts. `leash reuse <program>` lists and clears what is kept |
 | `autonomy: <auto \| notify \| ask>` | for this task only |
 | `explore: N` and `pick: "…"` | see [explore and pick](#explore-and-pick) |
 | `best of N by <agent> "…"` | see [best of](#best-of) |
@@ -4925,7 +4926,7 @@ on event <event name> { <actions> }
 **Meaning.** Listens to what happens inside the workflow, by the journal's
 event names: `task.done`, `task.attempt_failed`, `task.failed`,
 `ensure.failed`, `ensure.passed`, `should.asked`, `should.unmet`, `judge.voted`, `judge.sampled`, `candidate.dropped`, `candidate.picked`, `output.rejected`, `output.fixed`, `output.taken`,
-`tool.called`, `tool.denied`, `context.trimmed`, `gate.blocked`, `notify.sent`, `branch.taken`
+`tool.called`, `tool.denied`, `context.trimmed`, `task.reused`, `gate.blocked`, `notify.sent`, `branch.taken`
 and others. It does not see the run begin or end (use `before workflow`,
 `on finalize`, `on error`, `on cancel`). An event that does not exist is
 refused.

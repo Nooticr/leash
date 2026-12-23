@@ -2254,6 +2254,9 @@ pub struct Task {
     /// `unchecked: ok`: what this task hands in is meant to be taken as it
     /// comes. Without it, a run says at its end which texts no check read.
     pub unchecked_ok: bool,
+    /// `reuse: 30d`: the result is given again, to any run, for as long,
+    /// when the task, its agent and all it reads are the same (`reuse.rs`).
+    pub reuse: Option<String>,
     pub ensures: Vec<Ensure>,
     /// `best of 3 by expert "..."`: several candidates, one picked.
     pub best: Option<BestOf>,

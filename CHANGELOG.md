@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+**A task's result is used again.** `reuse: 30d` in a task: a run that would ask its
+agent the same thing is given the result an earlier run had, with no model called.
+The same means the task's words, the model and its settings, and every value it or a
+check reads. It is refused for a task offered a tool that acts. The journal says
+`task.reused`; `leash reuse <program>` lists what is kept, and clears it.
+
 **A run that happened becomes a test.** `leash test <program> --from RUN.jsonl`
 writes a recorded run as a `test`: what each agent, tool, judge and person answered,
 in their order, and what came of it. It is played before it is given; one that does

@@ -3688,6 +3688,57 @@ judge gives:
   attempts, and the picker one line `judge hook by expert picks 2 "why"`.
   It costs N times the task, plus a turn when more than one candidate is left.
 
+### A result used again: `reuse`
+
+Many runs ask an agent the same thing: which kind of message this is, what
+this product page says, a translation of the same line. A task that says
+`reuse:` keeps its result, and gives it to any run that would have asked the
+same, for as long as it says:
+
+```leash,fragment
+task sort -> kind: Kind {
+  goal: "Which kind of message is this? {message.body}"
+  reuse: 30d
+  ensure kind.exists
+}
+```
+
+- *The same* is all the result depends on: the task as it is written, its
+  agent (provider, model, `system` and settings), its goal with the values in
+  it, every value it reads or a check reads, whole, what its `knows:`,
+  `learns:` and memories gave, its tools and their contracts, its skills, its
+  checks and what its judges go by. One word changed anywhere in it, another
+  model, another value, and the agent is asked. What stands around the task
+  in the program, and comments, change nothing.
+- The result found is held again to every check the engine computes, as the
+  program and the clock stand now; one that no longer passes is not used, and
+  the agent is asked. The judges are not asked again: they accepted this
+  result, for the same task and the same values. Nor is a check that reads
+  `worked_out`: it was held against tools this run does not call.
+- No agent, model or tool is called, and no budget counts it. The journal
+  says `task.reused`, with the run it comes from, when that was, and the
+  agent; then `task.done`, as for any task. `leash status` says so beside the
+  step.
+- The time runs from when the result was made, not from when it was last
+  used. A program that now says a shorter time is held to the shorter one.
+- What is kept is on the board, beside the notes, in the runs' folder: the
+  last 1 000 results of each task, none of more than 16 KB (a longer one is
+  not kept, and the task is played each time). Nothing is claimed: two runs
+  that ask at the same moment both ask the agent.
+- Two items of a loop that are the same are one question too, when one comes
+  after the other; and so in a test, whose board begins empty:
+  `expect event task.reused`.
+- `leash reuse <program> [task]` lists what is kept; `leash reuse <program>
+  clear [task]` forgets it, and the next run asks.
+
+It is refused where a result is not all that the task gives: a task offered
+a tool that acts, or one nothing says of whether it acts, or `write_file`;
+one that hands work on (`delegates:`, `makes:`) or runs a workflow; one whose
+result holds a file, which belongs to the run that made it; and one that
+reads a memory a person may ask to have erased, which a kept result would
+outlive. A task that reads files is played each time (a file can change under
+the same path), and so is one an agent of another program does.
+
 ### A workflow offered as a tool
 
 A task's agent can be given small workflows of the program to start itself,
@@ -8710,7 +8761,7 @@ by without being judged), so that a test can play a run that is passed over. `ex
 `task.attempt_failed`, `task.failed`, `ensure.failed`, `ensure.passed`, `should.asked`, `should.unmet`, `judge.voted`,
 `judge.sampled`, `task.candidate`, `candidate.dropped`, `candidate.picked`,
 `output.rejected`, `output.fixed`, `output.taken`, `tool.called`, `tool.denied`,
-`context.trimmed`, `gate.blocked`, `notify.sent`, `branch.taken`, `memory.read`,
+`context.trimmed`, `task.reused`, `gate.blocked`, `notify.sent`, `branch.taken`, `memory.read`,
 `memory.written`, `knowledge.retrieved`, `data.masked`, `data.denied`,
 `spotlight.applied`, `task.made`, `workflow.made`, `made.refused`. `expect told describe "text"` holds if the agent of task
 `describe` was sent that text in its first message of any attempt. A judge of a
@@ -10829,6 +10880,7 @@ that holds it.
 |---|---|
 | `leash new <dir> [--agent anthropic\|local]` | a program to start from; with `--agent`, one that asks a model, with a test that needs none |
 | `leash check` | what the compiler refuses, every error at its line and column, with the closest name; then, as warnings, each task that can be tried again and is offered a tool that acts and is not `once` (§3, *Done once*), and each `isolated as` whose name nothing reads |
+| `leash reuse <program> [task] [clear [TASK]] [--runs DIR]` | the results tasks keep to be used again (`reuse: 30d`): what, from which run, until when; `clear` forgets them, and the next run asks the agent |
 | `leash once <program> [tool] [clear TOOL [VALUE]] [--runs DIR]` | what tools done `once by` an input have done, by which run, with what answer; `clear` forgets it, and the next run that asks does it again (§3) |
 | `leash analyze [--json yes] [--deny warnings]` | every error at once, and what is legal but probably not meant |
 | `leash lsp` | the analyzer as a language server, for an editor |

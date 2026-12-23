@@ -44,7 +44,7 @@ worded as what they are known for.
 | Cost, tokens and limits per run | Logfire, Prefect, OpenAI usage | **has**: per run in `status`, `limit money/turns`, `budget` |
 | Data-quality checks on what a step produced | Dagster asset checks | **has**: `ensure`, and `leash test` says which wrong results the checks let through |
 | Cross-run memory (what was said to this customer before) | LangGraph store, Mastra memory, OpenAI sessions, MCP resources | **has**: `memory` and `session`, by subject, read and written on the journal, erased on request; notes a workflow keeps between runs |
-| Caching a step's result across runs | Prefect cache keys, Dagster assets, Temporal activity results (within a run only) | **partly**: a tool done `once by` an input is not done again for that value by any run, and gives its answer; a note keeps a value between runs. A task's result is not kept by its inputs |
+| Caching a step's result across runs | Prefect cache keys, Dagster assets, Temporal activity results (within a run only) | **has**: a tool done `once by` an input is not done again for that value by any run, and gives its answer; a note keeps a value between runs. a task's result is given again by `reuse: 30d` when its agent, its words and all it reads are the same (`leash reuse`) |
 | Dependency injection of services, for tests | Pydantic AI `deps`, Semantic Kernel plugins | **has, another way**: `tool x returns ...` and `task t returns ...` in a `test`; agents take inputs; handlers are the application's |
 | Evals over datasets, scored | Pydantic Evals, Mastra scorers, DSPy metrics | **has**: `eval` with `cases from file`, `score ... at least 90%`, exit code 1 when under |
 | Tools from MCP servers | all of them | **has, held**: contracts, `tools.lock` (a changed tool stops the run), call keys as idempotency |
@@ -102,21 +102,19 @@ test of `compare/care`) and an example (`examples/desk`):
 
 ## What is left, ranked
 
-Of the ten things this list first held, seven are in the language now: a wait
+Of the ten things this list first held, eight are in the language now: a wait
 for an event, memory across runs, a workflow as an MCP server, a recorded run
-played on a new version, a declared backoff, long tool loops, and a check that
-stops the work it runs beside. What is left:
+played on a new version, a declared backoff, long tool loops, a result used
+again across runs, and a check that stops the work it runs beside. What is left:
 
 1. **A search over prompts.** `leash learn` proposes one check at a time from
    what was refused. Trying wordings and examples of a task against an `eval`,
    and writing the winner back as a diff, is not done.
 2. **A split of live traffic between two versions**, with what each gave, to
    choose from. An `eval ... against` compares them on cases, not on customers.
-3. **A task's result kept by its inputs, across runs**, for steps that cost
-   money and read what does not change.
-4. **A web view** of runs. There is the terminal's tree, the server's feed and
+3. **A web view** of runs. There is the terminal's tree, the server's feed and
    the trace, which a tool that reads OpenTelemetry shows.
-5. **Resources and prompts over MCP**, beside the tools.
+4. **Resources and prompts over MCP**, beside the tools.
 
 What has not been tried on the real thing is not on this list but matters as
 much: see [Project status](../docs/src/appendix-06-status.md).

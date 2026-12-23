@@ -97,6 +97,7 @@ pub mod redact;
 pub mod repl;
 mod repl_line;
 pub mod retention;
+pub mod reuse;
 pub mod room;
 pub mod runtime;
 pub mod sampling;
@@ -3104,6 +3105,14 @@ pub fn status(journal: &str) -> Result<Value, String> {
             }
             if let (Some(f), "retrying" | "failed") = (failed_with.get(a), state[a].0) {
                 step["failure"] = f.clone();
+            }
+            // Its result is one an earlier run had: which.
+            let again = j
+                .events
+                .iter()
+                .find(|e| e["kind"] == "task.reused" && e["addr"] == a.as_str());
+            if let Some(e) = again {
+                step["reused"] = json!({"run": e["data"]["run"], "at": e["data"]["at"]});
             }
             if let Some(c) = call {
                 step["call"] = json!({"workflow": c.workflow, "key": c.key, "task": c.task,

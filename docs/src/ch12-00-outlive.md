@@ -27,6 +27,7 @@ The constructs, by what they hold:
 | `knowledge` | text the program answers from: policies, a handbook | the program's files, or a tool |
 | `notes` | what a workflow knows of its own past runs | one workflow |
 | `queue` | work not yet done, carried to a later run | the program |
+| `reuse:` | a task's result, for a run that would ask the same again | the task |
 | `lock` | what one run does at a time, and who does it now | the program |
 
 This chapter has four sections:

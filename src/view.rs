@@ -260,6 +260,8 @@ struct St {
     agent: Option<String>,
     tool: Option<String>,
     ensures_passed: usize,
+    /// The run its result is from, when an earlier one had it.
+    reused: Option<String>,
     ask: Option<Value>,
     answered: Option<String>,
     // What an opened task shows.
@@ -540,6 +542,10 @@ impl View {
             "ensure.failed" => {
                 let st = self.steps.entry(addr).or_default();
                 st.checks.push((s(&d["ensure"]), false, s(&d["why"])));
+            }
+            "task.reused" => {
+                let st = self.steps.entry(addr).or_default();
+                st.reused = Some(s(&d["run"]));
             }
             "should.unmet" => {
                 let st = self.steps.entry(addr).or_default();
@@ -977,6 +983,9 @@ impl<'v> Draw<'v> {
                             String::new()
                         }
                     ));
+                }
+                if let Some(run) = &st.reused {
+                    beside.push(format!("result of run {run}, used again"));
                 }
                 if let Some(a) = &st.answered {
                     beside.push(a.clone());

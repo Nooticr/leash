@@ -2033,6 +2033,12 @@ pub fn fmt_event(ev: &Value) -> String {
             d["ms"]
         ),
         "context.trimmed" => trimmed_told(d),
+        "task.reused" => format!(
+            "the result {} had in run {}, {}",
+            s(&d["agent"]),
+            s(&d["run"]),
+            d["at"].as_u64().map(crate::keep::show).unwrap_or_default()
+        ),
         _ => s(&d["reason"]),
     };
     let path = s(&ev["path"]);
