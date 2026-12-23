@@ -4126,11 +4126,15 @@ fn begin_as(
             lock(&server.profiles).insert(id.to_string(), p);
         }
     }
-    {
-        // Its runs in a window are counted here, and one over is refused.
-        // Its runs at once (`concurrent`) are not: one past it is accepted
-        // and waits its turn (`spawn_run`), so a burst (a dozen mails, six
-        // hires) is played a few at a time instead of refused and sent again.
+    // Its runs in a window are counted here, and one over is refused.
+    // Its runs at once (`concurrent`) are not: one past it is accepted
+    // and waits its turn (`spawn_run`), so a burst (a dozen mails, six
+    // hires) is played a few at a time instead of refused and sent again.
+    // A run whose journal is there, still empty, was counted when it was
+    // accepted: whoever begins it again while it waits for its place (the
+    // clock does at every tick, for a batch of gathered signals) is not
+    // another start.
+    if !std::path::Path::new(&path).exists() {
         if let Err(m) = crate::tenant::admit(
             &server.program.file,
             &server.tenant,

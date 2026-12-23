@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **A run that waits for its place is counted against the tenant's quota once.** The clock begins
+  a batch of gathered signals at every tick until its run has written its first line, and each of
+  these counted another start (`quota { runs … per hour }`) while the run waited for a place
+  (`concurrent`, `--max-runs`). Live, 62 runs used up a quota of 150 an hour in seven minutes, and
+  everything else of that tenant was refused with 429 until the hour ended. A start is now counted
+  when its journal is made, and never again.
 - **A length passed by little is not asked for again.** `should report.words <= 2000` met with 2,025
   words had the whole report written a second time to lose 25. An upper bound on the words or the
   characters of a text, in a `should`, passed by a tenth or less, is now kept at once and journaled
