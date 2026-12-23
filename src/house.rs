@@ -425,6 +425,7 @@ fn probe(file: &File) -> Vec<String> {
         goal: vec![Part::Lit("probe".into())],
         tools: vec![],
         reads: vec![],
+        fixed: vec![],
         requires: vec![],
         answer_from: vec![],
         delegates: vec![],

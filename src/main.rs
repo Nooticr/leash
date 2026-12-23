@@ -1997,6 +1997,13 @@ fn origin_line(o: &serde_json::Map<String, Value>) -> String {
     if o.contains_key("ready") {
         return format!("work ready in {}", text("ready"));
     }
+    if let Some(nth) = o.get("again").and_then(|v| v.as_u64()) {
+        let first = match text("first") == text("run") {
+            true => String::new(),
+            false => format!(", run {nth} of those that go on from {}", text("first")),
+        };
+        return format!("`begin again`, in the place of run {}{first}", text("run"));
+    }
     let what = if o.contains_key("signal") {
         format!("signal {}", text("signal"))
     } else {
@@ -4654,6 +4661,7 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
         .filter(|d| !d.as_os_str().is_empty())
         .unwrap_or_else(|| std::path::PathBuf::from("."));
     let env_file = flags.get("env-file").cloned();
+    let folder = beside.clone();
     // The runs this one begins, or wakes, look for its locks where it does.
     if let Some(t) = flags.get("transport") {
         std::env::set_var("LEASH_TRANSPORT", t);
@@ -4730,6 +4738,12 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
             })
             .on_spawn(move |req| {
                 let journal = beside.join(format!("{}.jsonl", req.id));
+                // Made here, so that the run has from this moment what is
+                // said to it: its process takes a while to begin.
+                let _ = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&journal);
                 let mut args = vec![
                     "run".to_string(),
                     program_path.clone(),
@@ -4873,10 +4887,17 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
                     Value::String(t) if quiet => t.clone(),
                     other => serde_json::to_string_pretty(other).unwrap_or_default(),
                 };
-                if quiet {
-                    println!("{shown}");
-                } else {
-                    println!("-- done\n{shown}");
+                let next = journal
+                    .as_deref()
+                    .and_then(|j| leash::journal::Journal::existing(j).ok())
+                    .and_then(|j| j.goes_on().map(String::from));
+                match next {
+                    Some(id) => aside(format!(
+                        "-- done: run {} goes on in its place",
+                        folder.join(format!("{id}.jsonl")).display()
+                    )),
+                    None if quiet => println!("{shown}"),
+                    None => println!("-- done\n{shown}"),
                 }
                 // What "done" does not cover. With --quiet the result alone
                 // is on the output, and this is said beside it.
@@ -5983,6 +6004,9 @@ fn print_waits(s: &Value) {
             .map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string())
             .unwrap_or_default()
     };
+    if let Some(next) = s["goes_on"].as_str() {
+        println!("goes on as: run {next}");
+    }
     for w in s["waits_for"].as_array().into_iter().flatten() {
         if w["follow"] != true {
             println!("{}", waiting_for_said(w));

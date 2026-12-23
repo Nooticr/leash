@@ -3865,10 +3865,29 @@ impl<'a> Checker<'a> {
                     TestStep::Expect(e, line) => {
                         expects += 1;
                         match e {
-                            Expectation::Begun(w) if self.f.workflow(w).is_none() => {
+                            Expectation::Begun(CallSeen { tool: w, .. })
+                                if self.f.workflow(w).is_none() =>
+                            {
                                 self.err(*line, format!("test \"{}\": `expect begun {w}`: no such workflow", t.name));
                             }
-                            Expectation::Begun(_) => {}
+                            Expectation::Begun(c) => {
+                                let w = self.f.workflow(&c.tool);
+                                for (n, x) in &c.args {
+                                    if let Some(w) =
+                                        w.filter(|w| w.params.iter().all(|p| p.name != *n))
+                                    {
+                                        let known = w.params.iter().map(|p| p.name.as_str());
+                                        let hint = near(n, known);
+                                        self.err(
+                                            *line,
+                                            format!("`{}` has no input `{n}`{hint}", c.tool),
+                                        );
+                                    }
+                                    let known = ["result", "today", "started"].map(String::from);
+                                    let known = vec![HashSet::from(known)];
+                                    self.names(x, &known, &mut vec![], *line);
+                                }
+                            }
                             Expectation::Emitted(sig) if self.f.signal(sig).is_none() => {
                                 let hint = near(sig, self.f.signals.iter().map(|s| s.name.as_str()));
                                 self.err(*line, format!("test \"{}\": `expect emitted {sig}`: no signal of that name{hint}", t.name));
@@ -4088,6 +4107,22 @@ impl<'a> Checker<'a> {
                         let Some(mut stands) = self.stands.get(n.as_str()).cloned() else {
                             continue;
                         };
+                        for (tool, args) in attempts.iter().flat_map(|a| &a.calls) {
+                            let own = |t: &Task, name: &str| {
+                                let mut given = t.fixed.iter().filter(|x| x.tool == *tool);
+                                given.any(|x| x.args.iter().any(|(k, _)| k == name))
+                            };
+                            let mut of = crate::memory::tasks(self.f).into_iter();
+                            let Some(task) = of.find(|t| t.name == *n) else {
+                                continue;
+                            };
+                            for (name, _) in args.iter().filter(|(name, _)| own(task, name)) {
+                                self.err(
+                                    t.line,
+                                    format!("test \"{}\": `{n}` gives `{tool}` its `{name}` itself, and its agent does not: leave it out of `calls {tool}(...)`; `expect called {tool}({name}: ...)` says what it was given", t.name),
+                                );
+                            }
+                        }
                         for (scopes, _) in &mut stands {
                             scopes.push(plain.clone());
                         }
@@ -4747,6 +4782,27 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Whether a workflow may be left where the step looked at stands, with a
+    /// `return` or a `begin again`.
+    fn left_here(&mut self, word: &str, line: usize) {
+        let value = if word == "return" {
+            "return it after the loop (`found = for ... { ... yield x  break }`, `if found.any { return found.first }`)"
+        } else {
+            "begin again after the loop, with what it gave"
+        };
+        let after = if word == "return" {
+            "return it"
+        } else {
+            "begin again"
+        };
+        match self.leave.last() {
+            None => {}
+            _ if self.undoing => self.err(line, format!("`{word}` inside an `undo`: its steps are played once the workflow has failed or was stopped, and it has nothing to {word} any more")),
+            Some(None) => self.err(line, format!("`{word}` inside a loop: `yield` the value and `break`, then {value}")),
+            Some(Some(_)) => self.err(line, format!("`{word}` inside a block that others are played beside: `yield` the value, and {after} after the block")),
+        }
+    }
+
     fn steps(
         &mut self,
         steps: &'a [Step],
@@ -4755,13 +4811,18 @@ impl<'a> Checker<'a> {
         in_block: bool,
     ) {
         // Every step written is a step played: nothing may sit after the end.
-        if let Some(i) = steps.iter().position(|s| matches!(s, Step::Return(..))) {
-            if let (Step::Return(_, line), true) = (&steps[i], i + 1 < steps.len()) {
-                self.err(
-                    *line,
-                    "`return` ends the workflow: the steps after it would never be played".into(),
-                );
-            }
+        let last = steps
+            .iter()
+            .position(|s| matches!(s, Step::Return(..)) || matches!(s, Step::Run(r) if r.again));
+        if let Some(i) = last.filter(|i| i + 1 < steps.len()) {
+            let what = match &steps[i] {
+                Step::Run(_) => "`begin again` ends the run",
+                _ => "`return` ends the workflow",
+            };
+            self.err(
+                steps[i].line(),
+                format!("{what}: the steps after it would never be played"),
+            );
         }
         if let Some(i) = steps.iter().position(|s| {
             matches!(s, Step::If(_) | Step::Hold(_)) && crate::ast::ends(std::slice::from_ref(s))
@@ -4838,6 +4899,18 @@ impl<'a> Checker<'a> {
                     }
                 }
                 Step::Run(r) => {
+                    let ends = (!r.background)
+                        .then(|| self.f.workflow(&r.target))
+                        .flatten()
+                        .and_then(|t| crate::ast::begins_again(&t.body.steps));
+                    if r.again {
+                        self.left_here("begin again", r.line);
+                    } else if let Some(at) = ends {
+                        self.err(
+                            r.line,
+                            format!("`run {}`: it ends with `begin again` (line {at}), which ends a whole run, and what is run here is a step of this one: `spawn {}(...) -> id` begins it as a run of its own", r.target, r.target),
+                        );
+                    }
                     match self.f.workflow(&r.target) {
                         None => {
                             let hint =
@@ -5533,16 +5606,11 @@ impl<'a> Checker<'a> {
                 }
                 Step::Return(e, line) => {
                     self.names(e, scopes, &mut vec![], *line);
+                    self.left_here("return", *line);
                     // An `if`, a `match` or a `hold` is left on the way out.
                     // A loop keeps what each of its items gave, and a block
                     // side by side has others at work: neither is walked
                     // out of.
-                    match self.leave.last() {
-                        None => {}
-                        _ if self.undoing => self.err(*line, "`return` inside an `undo`: its steps are played once the workflow has failed or was stopped, and it has nothing to return any more".into()),
-                        Some(None) => self.err(*line, "`return` inside a loop: `yield` the value and `break`, then return it after the loop (`found = for ... { ... yield x  break }`, `if found.any { return found.first }`)".into()),
-                        Some(Some(_)) => self.err(*line, "`return` inside a block that others are played beside: `yield` the value, and return it after the block".into()),
-                    }
                 }
                 Step::Break(line) | Step::Continue(line) => {
                     let word = if matches!(s, Step::Break(_)) {
@@ -5854,6 +5922,7 @@ impl<'a> Checker<'a> {
                 }
             }
         }
+        self.fixed_inputs(t, scopes);
         // What its agent may make, and who may do it.
         let makes = t.tools.iter().any(|n| {
             crate::made::NAMES.contains(&n.as_str())
@@ -6166,6 +6235,57 @@ impl<'a> Checker<'a> {
             scopes.pop();
         }
         self.bind(scopes, &t.out_name, t.line);
+    }
+
+    /// What the program gives a tool of the task itself: inputs the tool
+    /// has, each said once.
+    fn fixed_inputs(&mut self, t: &Task, scopes: &Scopes) {
+        for (i, x) in t.fixed.iter().enumerate() {
+            for (_, e) in &x.args {
+                self.names(e, scopes, &mut vec![], x.line);
+            }
+            if t.tools.iter().filter(|n| **n == x.tool).count() > 1
+                && t.fixed[..i].iter().all(|y| y.tool != x.tool)
+            {
+                self.err(
+                    x.line,
+                    format!(
+                        "task `{}` is offered `{}` twice: a tool has one name for its agent, and one set of inputs given to it",
+                        t.name, x.tool
+                    ),
+                );
+            }
+            let full = self.f.full_tool(&x.tool);
+            if full.as_deref().is_some_and(crate::made::is) {
+                self.err(
+                    x.line,
+                    format!(
+                        "`{}` takes what the agent writes: the program gives it nothing",
+                        x.tool
+                    ),
+                );
+                continue;
+            }
+            for (k, (name, _)) in x.args.iter().enumerate() {
+                if x.args[..k].iter().any(|(n, _)| n == name) {
+                    self.err(x.line, format!("`{}` is given `{name}` twice", x.tool));
+                }
+            }
+            // An MCP server's tools say what they take when they are called.
+            let Some(c) = self.f.contract(&x.tool) else {
+                continue;
+            };
+            let known: Vec<String> = c.inputs.iter().map(|(n, _)| n.clone()).collect();
+            if known.is_empty() && !c.has_input {
+                continue;
+            }
+            for (name, _) in &x.args {
+                if !known.contains(name) {
+                    let hint = near(name, known.iter().map(String::as_str));
+                    self.err(x.line, format!("`{}` has no input `{name}`{hint}", x.tool));
+                }
+            }
+        }
     }
 
     fn parts(&mut self, parts: &[Part], scopes: &Scopes, line: usize) {
@@ -6988,6 +7108,9 @@ impl<'a> Checker<'a> {
         fn targets<'a>(steps: &'a [Step], out: &mut Vec<&'a str>) {
             for s in steps {
                 match s {
+                    // `begin again` ends the run it stands in: it says
+                    // outright that another goes on in its place.
+                    Step::Run(r) if r.again => {}
                     Step::Run(r) => out.push(&r.target),
                     Step::Workflow(w) => targets(&w.body.steps, out),
                     Step::For(_)
@@ -7050,7 +7173,7 @@ impl<'a> Checker<'a> {
         for w in &self.f.workflows {
             if reaches(&graph, &w.name, &w.name, &mut HashSet::new()) {
                 self.errs.push(format!(
-                    "line {}: workflow `{}` runs itself, directly or through a spawn or a signal: it would never end",
+                    "line {}: workflow `{}` runs itself, directly or through a spawn or a signal: it would never end. A run that goes on for ever ends with `begin again(input: value)`, and a fresh one goes on in its place",
                     w.line, w.name
                 ));
             }

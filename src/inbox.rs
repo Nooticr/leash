@@ -26,12 +26,15 @@
 //! and an embedding application keep it in memory or give their own.
 
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// How long a signal is kept for runs that have not taken it yet: seven days.
 pub const KEPT_MS: u64 = 7 * 86_400_000;
+/// How often those kept longer are looked for.
+const TIDY_MS: u64 = 600_000;
 
 /// A signal that arrived.
 #[derive(Debug, Clone, PartialEq)]
@@ -230,18 +233,48 @@ impl FileInbox {
         self.0.join(format!("{hash}.json"))
     }
 
-    fn all(&self) -> Vec<(PathBuf, Signal)> {
+    /// The signals kept, each by its file. One is written whole and once,
+    /// so what a file says is read the first time it is met and remembered:
+    /// a week of signals is not read again for each that comes.
+    fn all(&self) -> Vec<(PathBuf, Arc<Head>)> {
+        type Heads = HashMap<OsString, Arc<Head>>;
+        static KNOWN: Mutex<Option<HashMap<PathBuf, Heads>>> = Mutex::new(None);
         let Ok(dir) = std::fs::read_dir(&self.0) else {
             return vec![];
         };
-        dir.flatten()
-            .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
-            .filter_map(|e| {
-                let text = std::fs::read_to_string(e.path()).ok()?;
-                let v: Value = serde_json::from_str(&text).ok()?;
-                Some((e.path(), Signal::from_json(&v)?))
-            })
-            .collect()
+        let names: Vec<OsString> = dir
+            .flatten()
+            .map(|e| e.file_name())
+            .filter(|n| std::path::Path::new(n).extension() == Some("json".as_ref()))
+            .collect();
+        let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+        let here = known
+            .get_or_insert_with(HashMap::new)
+            .entry(self.0.clone())
+            .or_default();
+        if here.len() > names.len() {
+            let there: HashSet<&OsString> = names.iter().collect();
+            here.retain(|n, _| there.contains(n));
+        }
+        let mut out = Vec::with_capacity(names.len());
+        for n in names {
+            let path = self.0.join(&n);
+            let head = match here.get(&n) {
+                Some(h) => h.clone(),
+                None => {
+                    let Some(s) = read(&path) else { continue };
+                    let h = Arc::new(Head {
+                        name: s.name,
+                        id: s.id,
+                        at: s.at,
+                    });
+                    here.insert(n, h.clone());
+                    h
+                }
+            };
+            out.push((path, head));
+        }
+        out
     }
 
     /// What was kept for longer than `KEPT_MS` is let go of.
@@ -253,6 +286,36 @@ impl FileInbox {
             }
         }
     }
+
+    /// The same, now and then: not for each of a thousand signals.
+    fn tidy(&self) {
+        static LAST: Mutex<Option<HashMap<PathBuf, u64>>> = Mutex::new(None);
+        let now = now_ms();
+        {
+            let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+            let at = last
+                .get_or_insert_with(HashMap::new)
+                .entry(self.0.clone())
+                .or_insert(0);
+            if now.saturating_sub(*at) < TIDY_MS {
+                return;
+            }
+            *at = now;
+        }
+        self.forget_old();
+    }
+}
+
+/// What is remembered of a signal: enough to know whether it is asked for.
+struct Head {
+    name: String,
+    id: String,
+    at: u64,
+}
+
+fn read(path: &std::path::Path) -> Option<Signal> {
+    let text = std::fs::read_to_string(path).ok()?;
+    Signal::from_json(&serde_json::from_str(&text).ok()?)
 }
 
 impl Inbox for FileInbox {
@@ -275,7 +338,7 @@ impl Inbox for FileInbox {
         let _ = std::fs::remove_file(&tmp);
         match linked {
             Ok(()) => {
-                self.forget_old();
+                self.tidy();
                 Ok(true)
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
@@ -290,8 +353,12 @@ impl Inbox for FileInbox {
         until: u64,
         taken: &HashSet<String>,
     ) -> Result<Vec<Signal>, String> {
+        // Only those asked for are read.
+        let asked = self.all().into_iter().filter(|(_, s)| {
+            s.name == name && s.at >= since && s.at <= until && !taken.contains(&s.id)
+        });
         Ok(earliest(
-            self.all().into_iter().map(|(_, s)| s),
+            asked.filter_map(|(path, _)| read(&path)),
             name,
             since,
             until,
@@ -303,7 +370,18 @@ impl Inbox for FileInbox {
 /// The signals a run has taken, by id: but those a way of a race heard, did
 /// nothing with, and gave back as it lost (`race.settled`, `back`).
 pub fn taken(events: &[Value]) -> HashSet<String> {
-    let mut taken = HashSet::new();
+    // Those the runs before it took, in whose place this one goes on
+    // (`begin again`).
+    let mut taken: HashSet<String> = before(events)
+        .and_then(|o| o["taken"].as_object())
+        .map(|t| t.keys().cloned().collect())
+        .unwrap_or_default();
+    // And those it was begun with: it has them as its input.
+    if let Some(first) = events.first() {
+        let with = first["data"]["origin"]["signals"].as_array();
+        let with = with.into_iter().flatten().filter_map(|s| s["id"].as_str());
+        taken.extend(with.map(String::from));
+    }
     for e in events {
         if e["kind"] == "signal.received" {
             taken.extend(e["data"]["id"].as_str().map(String::from));
@@ -329,19 +407,25 @@ pub fn open_waits(events: &[Value]) -> Vec<Value> {
     }) {
         return vec![];
     }
+    let place = |e: &Value| {
+        let addr = e["addr"].as_str().unwrap_or("").to_string();
+        (addr, e["data"]["round"].as_u64())
+    };
+    let over: HashSet<(String, Option<u64>)> = events
+        .iter()
+        .filter(|e| {
+            matches!(
+                e["kind"].as_str(),
+                Some("signal.received" | "signal.timeout")
+            )
+        })
+        .map(place)
+        .collect();
     let behind = crate::race::Behind::of(events);
     events
         .iter()
-        .filter(|e| e["kind"] == "signal.waiting" && !behind.holds(e))
-        .filter(|w| {
-            !events.iter().any(|e| {
-                matches!(
-                    e["kind"].as_str(),
-                    Some("signal.received" | "signal.timeout")
-                ) && e["addr"] == w["addr"]
-                    && e["data"]["round"] == w["data"]["round"]
-            })
-        })
+        .filter(|e| e["kind"] == "signal.waiting" && !over.contains(&place(e)))
+        .filter(|e| !behind.holds(e))
         .map(|w| {
             json!({
                 "addr": w["addr"], "step": w["path"], "round": w["data"]["round"],
@@ -352,9 +436,42 @@ pub fn open_waits(events: &[Value]) -> Vec<Value> {
         .collect()
 }
 
-/// When a run began: the first line of its journal.
+/// What began a run that goes on in the place of another (`begin again`).
+fn before(events: &[Value]) -> Option<&Value> {
+    let origin = &events.first()?["data"]["origin"];
+    origin["again"].is_u64().then_some(origin)
+}
+
+/// The moment from which signals are a run's own: when it was asked for,
+/// which is a little before the first line of its journal. One that goes on
+/// in the place of another has those that one had not taken.
 pub fn began(events: &[Value]) -> u64 {
-    events.first().and_then(|e| e["ts"].as_u64()).unwrap_or(0)
+    let Some(first) = events.first() else {
+        return 0;
+    };
+    let line = first["ts"].as_u64().unwrap_or(0);
+    before(events)
+        .and_then(|o| o["since"].as_u64())
+        .or_else(|| first["data"]["asked"].as_u64().filter(|at| *at <= line))
+        .unwrap_or(line)
+}
+
+/// The signals a run has heard, and those the runs before it had, each with
+/// the moment it arrived.
+pub fn taken_at(events: &[Value]) -> Vec<(String, u64)> {
+    let earlier = before(events).and_then(|o| o["taken"].as_object());
+    let earlier = earlier
+        .into_iter()
+        .flatten()
+        .map(|(id, at)| (id.clone(), at.as_u64().unwrap_or(u64::MAX)));
+    let own = events
+        .iter()
+        .filter(|e| e["kind"] == "signal.received")
+        .filter_map(|e| {
+            let id = e["data"]["id"].as_str()?.to_string();
+            Some((id, e["data"]["at"].as_u64().unwrap_or(u64::MAX)))
+        });
+    earlier.chain(own).collect()
 }
 
 /// Whether a run's journal has a wait that something in the inbox answers: it
@@ -379,6 +496,11 @@ pub fn ready(events: &[Value], inbox: &dyn Inbox) -> bool {
 /// The journals in `dir` whose runs wait for this signal and have not taken
 /// it: each is to be played now.
 pub fn waiting_for(dir: &std::path::Path, s: &Signal) -> Vec<PathBuf> {
+    /// A journal as it was last read: its length and moment then, and what
+    /// its run waits for, if anything. A run that has ended says nothing
+    /// more, and is not read again for each signal that comes.
+    type Read = (u64, Option<std::time::SystemTime>, Option<Arc<Asleep>>);
+    static KNOWN: Mutex<Option<HashMap<PathBuf, Read>>> = Mutex::new(None);
     let Ok(entries) = std::fs::read_dir(dir) else {
         return vec![];
     };
@@ -388,30 +510,76 @@ pub fn waiting_for(dir: &std::path::Path, s: &Signal) -> Vec<PathBuf> {
         if path.extension().is_none_or(|x| x != "jsonl") {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(&path) else {
+        let Ok(m) = std::fs::metadata(&path) else {
             continue;
         };
-        // Most journals never waited for a signal: not worth parsing.
-        if !text.contains("\"signal.waiting\"") {
-            continue;
-        }
-        let events: Vec<Value> = text
-            .lines()
-            .filter_map(|l| serde_json::from_str(l).ok())
-            .collect();
-        let since = began(&events);
-        let hit = open_waits(&events).iter().any(|w| {
-            w["signal"] == s.name.as_str()
-                && s.fits(&w["match"])
-                && s.at >= since
-                && s.at <= w["until"].as_u64().unwrap_or(u64::MAX)
-        }) && !taken(&events).contains(&s.id);
-        if hit {
+        let (len, at) = (m.len(), m.modified().ok());
+        let known = KNOWN
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_or_insert_with(HashMap::new)
+            .get(&path)
+            .filter(|(l, a, _)| *l == len && *a == at)
+            .map(|(_, _, w)| w.clone());
+        let asleep = match known {
+            Some(w) => w,
+            None => {
+                let Ok(text) = std::fs::read_to_string(&path) else {
+                    continue;
+                };
+                let w = Asleep::read(&text).map(Arc::new);
+                // Read longer than it was measured, it is measured again
+                // the next time.
+                KNOWN
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get_or_insert_with(HashMap::new)
+                    .insert(path.clone(), (len, at, w.clone()));
+                w
+            }
+        };
+        if asleep.is_some_and(|w| w.hears(s)) {
             out.push(path);
         }
     }
     out.sort();
     out
+}
+
+/// What a run that is not over waits for.
+struct Asleep {
+    waits: Vec<Value>,
+    since: u64,
+    taken: HashSet<String>,
+}
+
+impl Asleep {
+    fn read(journal: &str) -> Option<Asleep> {
+        // Most journals never waited for a signal: not worth parsing.
+        if !journal.contains("\"signal.waiting\"") {
+            return None;
+        }
+        let events: Vec<Value> = journal
+            .lines()
+            .filter_map(|l| serde_json::from_str(l).ok())
+            .collect();
+        let waits = open_waits(&events);
+        (!waits.is_empty()).then(|| Asleep {
+            waits,
+            since: began(&events),
+            taken: taken(&events),
+        })
+    }
+
+    fn hears(&self, s: &Signal) -> bool {
+        s.at >= self.since
+            && !self.taken.contains(&s.id)
+            && self.waits.iter().any(|w| {
+                w["signal"] == s.name.as_str()
+                    && s.fits(&w["match"])
+                    && s.at <= w["until"].as_u64().unwrap_or(u64::MAX)
+            })
+    }
 }
 
 /// A fresh id for a signal that came with none: unique in this process and

@@ -55,6 +55,9 @@ pub struct Parser<'s> {
     /// many `return task "..."` the innermost has had: each is a task with
     /// a name of its own.
     out_types: Vec<Type>,
+    /// The workflows being read, innermost last: the name, the inputs, and
+    /// whether it stands on its own (what `begin again` begins).
+    inside: Vec<(String, Vec<String>, bool)>,
     returned: usize,
     /// Where the last value read ended: what follows it on its line, when
     /// nothing can, was meant to go on with it.
@@ -923,6 +926,7 @@ impl<'s> Parser<'s> {
             own_number,
             queued: vec![],
             out_types: vec![],
+            inside: vec![],
             returned: 0,
             value_end: 0,
             str_at: 0,
@@ -4791,7 +4795,7 @@ impl<'s> Parser<'s> {
                     Expectation::Said(self.string()?)
                 } else if self.is_kw("begun") && matches!(self.peek_n(1), Tok::Ident(_)) {
                     self.bump();
-                    Expectation::Begun(self.ident()?)
+                    Expectation::Begun(self.seen()?)
                 } else if self.is_kw("loaded") && matches!(self.peek_n(1), Tok::Ident(_)) {
                     self.bump();
                     Expectation::Loaded(self.ident()?)
@@ -5227,6 +5231,34 @@ impl<'s> Parser<'s> {
         }
         self.expect_sym("]")?;
         Ok(v)
+    }
+
+    /// `[search, refund(customer: order.customer)]`: the tools of a task,
+    /// some with inputs the program gives them itself.
+    fn offered_list(&mut self) -> PResult<(Vec<String>, Vec<Fixed>)> {
+        self.expect_sym("[")?;
+        let (mut tools, mut fixed) = (vec![], vec![]);
+        while !self.is_sym("]") {
+            let line = self.line();
+            let tool = self.ident()?;
+            if self.is_sym("(") {
+                let args = self.named_args()?;
+                if args.is_empty() {
+                    return Err(format!(
+                        "line {line}: `{tool}()` gives the tool nothing: name it alone, `{tool}`, or give it an input, `{tool}(name: value)`"
+                    ));
+                }
+                fixed.push(Fixed {
+                    tool: tool.clone(),
+                    args,
+                    line,
+                });
+            }
+            tools.push(tool);
+            self.eat_sym(",");
+        }
+        self.expect_sym("]")?;
+        Ok((tools, fixed))
     }
 
     fn type_decl(&mut self) -> PResult<TypeDecl> {
@@ -6663,7 +6695,13 @@ impl<'s> Parser<'s> {
         let outer = std::mem::replace(&mut self.blocks, 0);
         let returned = std::mem::replace(&mut self.returned, 0);
         self.out_types.push(out_type.clone());
+        self.inside.push((
+            name.clone(),
+            params.iter().map(|p| p.name.clone()).collect(),
+            top,
+        ));
         let body = self.body();
+        self.inside.pop();
         self.out_types.pop();
         self.returned = returned;
         let body = body?;
@@ -8610,7 +8648,10 @@ impl<'s> Parser<'s> {
                 line,
                 num: next_num(n),
                 background,
+                again: false,
             }))
+        } else if self.is_kw("begin") && matches!(self.peek_n(1), Tok::Ident(w) if w == "again") {
+            self.begin_again(n, line)
         } else if self.is_kw("call")
             && matches!(self.peek_n(1), Tok::Ident(_))
             && matches!(self.peek_n(2), Tok::Sym("("))
@@ -9665,7 +9706,9 @@ impl<'s> Parser<'s> {
                 break;
             }
             let step = self.step(n)?;
-            if matches!(step, Step::Return(..) | Step::Yield(..)) {
+            if matches!(step, Step::Return(..) | Step::Yield(..))
+                || matches!(&step, Step::Run(r) if r.again)
+            {
                 return Err(format!(
                     "line {line}: `start {target}(...) -> {job}` is never awaited before the block hands something out: write `await {job} -> name` first"
                 ));
@@ -9683,8 +9726,66 @@ impl<'s> Parser<'s> {
             line,
             num,
             background: false,
+            again: false,
         });
         Ok(Step::Parallel(vec![run, Step::Seq(between)], line))
+    }
+
+    /// `begin again(state: next)`: the run ends, and another of the same
+    /// workflow goes on in its place. An input that is not named goes on
+    /// with the value this run has.
+    fn begin_again(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
+        self.bump();
+        self.bump();
+        let Some((target, inputs, top)) = self.inside.last().cloned() else {
+            return Err(format!(
+                "line {line}: `begin again` stands in a workflow: it ends the run, and begins another of the same workflow"
+            ));
+        };
+        if !top {
+            return Err(format!(
+                "line {line}: `{target}` is written inside another workflow, and is a step of its run: `begin again` ends a whole run, and stands in the workflow the run is of"
+            ));
+        }
+        let given = if self.is_sym("(") {
+            self.named_args()?
+        } else if inputs.is_empty() {
+            vec![]
+        } else {
+            return Err(format!(
+                "line {line}: `begin again` says what the next run is given: `begin again({}: ...)`; an input left out goes on with the value it has",
+                inputs[0]
+            ));
+        };
+        if matches!(self.peek(), Tok::Sym("->")) {
+            return Err(format!(
+                "line {line}: `begin again(...)` gives nothing back: this run has ended where it stands"
+            ));
+        }
+        let mut names: Vec<Option<String>> = vec![];
+        let mut args = vec![];
+        for (name, value) in given {
+            names.push(Some(name));
+            args.push(value);
+        }
+        for i in inputs {
+            if !names.iter().any(|n| n.as_deref() == Some(i.as_str())) {
+                names.push(Some(i.clone()));
+                args.push(Expr::Var(i));
+            }
+        }
+        let num = next_num(n);
+        Ok(Step::Run(Run {
+            target,
+            args,
+            names,
+            agents: vec![],
+            out_name: format!("\u{b7}again{num}"),
+            line,
+            num,
+            background: true,
+            again: true,
+        }))
     }
 
     /// A task written as a call, read as the task it stands for:
@@ -10552,6 +10653,7 @@ impl<'s> Parser<'s> {
             goal,
             tools: vec![],
             reads: vec![list.clone()],
+            fixed: vec![],
             requires: vec![],
             answer_from: vec![],
             delegates: vec![],
@@ -10663,6 +10765,7 @@ impl<'s> Parser<'s> {
             system: None,
             tools: vec![],
             reads: vec![],
+            fixed: vec![],
             requires: vec![],
             answer_from: vec![],
             delegates: vec![],
@@ -10731,7 +10834,7 @@ impl<'s> Parser<'s> {
                     t.goal = vec![Part::Expr(self.expr()?)];
                 }
             } else if self.setting("tools")? {
-                t.tools = self.ident_list()?;
+                (t.tools, t.fixed) = self.offered_list()?;
             } else if self.setting("reads")? {
                 t.reads = self.reads_list(&mut t.kept)?;
             } else if self.setting("remembers")? {

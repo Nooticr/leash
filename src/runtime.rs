@@ -11,12 +11,13 @@ use crate::failure::{self, FailKind, Failure};
 use crate::host::{Call, Host, Msg, Said, ToolResult, ToolSpec, TurnRequest};
 use crate::journal::{key_of, Journal, Shared};
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+mod again;
 mod call;
 mod hold;
 mod kept;
@@ -726,6 +727,8 @@ pub fn plain_inputs(file: &File, wf: &Workflow, given: &[(String, Expr)]) -> Res
 enum Flow {
     Next,
     Return(Value),
+    /// `begin again`: the run ends, and this one is begun in its place.
+    Again(Box<Spawn>),
     /// `break`: the innermost loop around ends after this item or round.
     Break,
     /// `continue`: this item or round ends here; the loop goes on.
@@ -1028,6 +1031,8 @@ pub struct Runtime<'a, 'h> {
     /// the passages, and whether they came from outside.
     know: Vec<(String, Vec<Value>, bool)>,
     run_id: String,
+    /// The run that goes on in the place of this one (`begin again`).
+    next_run: Option<String>,
     /// What began this run, when it was not a person: see `Spawn::origin`.
     pub origin: Value,
     /// Why the host will not have this run played, when it will not.
@@ -1222,6 +1227,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             know: vec![],
             run_id: String::new(),
             origin: Value::Null,
+            next_run: None,
             refused: None,
             fresh: false,
             role: String::new(),
@@ -1494,6 +1500,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             know: vec![],
             run_id: self.run_id.clone(),
             origin: self.origin.clone(),
+            next_run: None,
             refused: None,
             fresh: false,
             role: self.role.clone(),
@@ -1858,6 +1865,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             {
                 let mut data = json!({"workflow": wf.name, "inputs": inputs, "context": context, "by": role, "decl": self.file.decl,
                     "id": run_id, "board": figures, "notes": notes, "origin": self.origin});
+                if let Some(at) = self.journal.with(|j| j.asked) {
+                    data["asked"] = json!(at);
+                }
                 if !shared.is_empty() {
                     data["shared"] = Value::Object(shared);
                 }
@@ -1883,7 +1893,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 if let Some(z) = own.or_else(|| crate::zone::of_run(self.file, &self.profile)) {
                     data["zone"] = json!(z);
                 }
-                if let Some(who) = &self.who {
+                let who = self.who.clone().or_else(|| {
+                    let who = self.origin["again"].is_u64().then(|| &self.origin["who"])?;
+                    who.as_str().map(String::from)
+                });
+                if let Some(who) = who {
                     data["who"] = json!(who);
                 }
                 // The packages it is played with, each at its commit (or
@@ -2160,17 +2174,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     unreachable!()
                 };
                 let unread = self.journal.with(|j| crate::unchecked::of(&j.events));
-                self.emit(
-                    "1",
-                    &wf.name,
-                    "run.done",
-                    0,
-                    if unread.is_empty() {
-                        json!({"output": v, "steps": steps})
-                    } else {
-                        json!({"output": v, "steps": steps, "unchecked": crate::unchecked::json(&unread)})
-                    },
-                );
+                let mut data = json!({"output": v, "steps": steps});
+                if !unread.is_empty() {
+                    data["unchecked"] = crate::unchecked::json(&unread);
+                }
+                if let Some(next) = &self.next_run {
+                    data["goes_on"] = json!(next);
+                }
+                self.emit("1", &wf.name, "run.done", 0, data);
                 Outcome::Done(v)
             }
             Err(Stop::Waiting) => Outcome::Waiting,
@@ -3142,6 +3153,28 @@ impl<'a, 'h> Runtime<'a, 'h> {
         })
     }
 
+    /// What the program gives the tools of a task itself (`tools:
+    /// [refund(customer: order.customer)]`), worked out as an attempt
+    /// begins and held to the tool's contract: by tool, its inputs.
+    fn fixed_inputs(&mut self, t: &Task) -> Result<BTreeMap<String, Value>, String> {
+        let mut out = BTreeMap::new();
+        for x in &t.fixed {
+            let takes = self.file.contract(&x.tool);
+            let mut own = serde_json::Map::new();
+            for (name, e) in &x.args {
+                let said = |m: String| format!("`{name}`, given to `{}`: {m}", x.tool);
+                let v = self.eval(e).map_err(said)?;
+                let ty = takes.and_then(|c| c.inputs.iter().find(|(n, _)| n == name));
+                if let Some((_, ty)) = ty {
+                    conform(&v, ty, self.file).map_err(said)?;
+                }
+                own.insert(name.clone(), v);
+            }
+            out.insert(x.tool.clone(), Value::Object(own));
+        }
+        Ok(out)
+    }
+
     /// Whether the task's goal says itself where its checks are told
     /// (`{checks}`) and where the rounds of its loop are (`{rounds}`). A
     /// value of the program's that has one of these names is that value.
@@ -3903,6 +3936,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let result = played.and_then(|flow| {
             let v = match flow {
                 Flow::Return(v) => v,
+                Flow::Again(next) => {
+                    self.goes_on(addr, path, *next)?;
+                    return Ok(Value::Null);
+                }
                 // A `break` or a `continue` stands inside a loop of its own
                 // workflow (the compiler sees to it): it never reaches here.
                 Flow::Next | Flow::Break | Flow::Continue => {
@@ -4276,7 +4313,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let p = format!("{path}/{}{idx}", target.name);
                     // Begun once: a run played again from its journal does
                     // not begin its children again.
-                    if let Some(ev) = self.journal.recorded(&a, "run.spawned", 0) {
+                    let begun = self.journal.recorded(&a, "run.spawned", 0);
+                    if let Some(ev) = begun.filter(|_| !r.again) {
                         self.bind(&r.out_name, ev["data"]["child"].clone());
                         continue;
                     }
@@ -4303,6 +4341,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         .chars()
                         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
                         .collect();
+                    if r.again {
+                        // Begun once this one is out of all it stands in:
+                        // the locks it holds are free for the next.
+                        return Ok(Flow::Again(Box::new(Spawn {
+                            id: String::new(),
+                            workflow: target.name.clone(),
+                            inputs: Value::Object(inputs),
+                            role: self.role.clone(),
+                            origin: json!({ "step": a }),
+                        })));
+                    }
                     let req = Spawn {
                         id: format!("{}-{place}", self.run_id),
                         workflow: target.name.clone(),
@@ -7045,15 +7094,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if agent.quarantined {
             task_tools.retain(|n| n == "submit");
         }
+        let fixed = self.fixed_inputs(t).map_err(|m| Fault::Attempt(m, 0))?;
         // A task that makes candidates begins once, with its first.
         if self.picking.cand <= 1 {
-            self.emit(
-                a,
-                p,
-                "task.started",
-                attempt,
-                json!({"attempt": attempt, "agent": agent.name, "model": agent.model, "system": system, "goal": as_written, "tools": task_tools}),
-            );
+            let mut said = json!({"attempt": attempt, "agent": agent.name, "model": agent.model, "system": system, "goal": as_written, "tools": task_tools});
+            if !fixed.is_empty() {
+                said["fixed"] = json!(fixed);
+            }
+            self.emit(a, p, "task.started", attempt, said);
         }
         if let (Some(b), true) = (&t.best, self.picking.cand > 0) {
             self.emit(
@@ -7216,6 +7264,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     spec
                 }
             };
+            let mut spec = spec;
+            if let Some(given) = fixed.get(short) {
+                expr::without_inputs(&mut spec.schema, given);
+            }
             tools.push(spec);
         }
         if !skills.is_empty() {
@@ -8526,6 +8578,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }
                     None => call,
                 };
+                // What the program gives the tool itself is what it says,
+                // whatever the agent wrote.
+                let given;
+                let call = match fixed.get(&call.name) {
+                    Some(own) => {
+                        given = own_inputs(call, own);
+                        &given
+                    }
+                    None => call,
+                };
                 // The inputs of a workflow an agent writes, given as an
                 // object: read as the JSON text the contract takes.
                 let objected;
@@ -8713,9 +8775,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // This turn was had before, and so was the answer to this call.
                 let again = format!("{full} {}", canonical(&call.args));
                 let had = replayed.as_ref().and_then(|_| {
+                    let sent = &reply.calls[i];
                     let nth = reply.calls[..i]
                         .iter()
-                        .filter(|c| c.name == call.name && c.args == call.args)
+                        .filter(|c| c.name == sent.name && c.args == sent.args)
                         .count();
                     self.answered_in(a, (&key, &print), &full, &call.args, nth)
                 });
@@ -9113,7 +9176,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         Err(Held::Stop(Stop::Cancelled)) => return Err(Fault::Cancelled),
                         Err(Held::Stop(_)) => {
                             if need.refused.is_some() && !sieve.masker.active() {
-                                self.ask_ahead(t, agent, a, p, &reply.calls, i, &asked);
+                                let whole = |c: &crate::host::ToolCall| match fixed.get(&c.name) {
+                                    Some(own) => own_inputs(c, own),
+                                    None => c.clone(),
+                                };
+                                let all: Vec<_> = reply.calls.iter().map(whole).collect();
+                                self.ask_ahead(t, agent, a, p, &all, i, &asked);
                             }
                             return Err(Fault::Waiting);
                         }
@@ -10060,11 +10128,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let tools: Vec<String> = task_tools
             .iter()
             .filter(|n| n.as_str() != "submit")
+            // A tool the program gives inputs itself stays with the task it
+            // gave them in: handed on, they would be the agent's to write.
+            .filter(|n| t.fixed.iter().all(|x| x.tool != **n))
             .filter(|n| deeper || !made::NAMES.contains(&n.as_str()))
             .cloned()
             .collect();
         let workflows: Vec<String> = task_tools
             .iter()
+            .filter(|n| t.fixed.iter().all(|x| x.tool != **n))
             .filter_map(|n| self.file.offered_workflow(n).map(|w| w.name.clone()))
             .collect();
         let mut agents = vec![agent.to_string()];
@@ -12502,10 +12574,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .unwrap_or(Value::Null);
         let until = waiting["until"].as_u64().unwrap_or(0);
         if let (Some(name), Some(inbox)) = (w.signal, self.inbox.clone()) {
-            let since = self
-                .journal
-                .with(|j| j.events.first().and_then(|e| e["ts"].as_u64()))
-                .unwrap_or(0);
+            let since = self.journal.with(|j| crate::inbox::began(&j.events));
             let _one_at_a_time = CLAIM.lock().unwrap_or_else(|e| e.into_inner());
             let taken = self.journal.with(|j| crate::inbox::taken(&j.events));
             let list = inbox
@@ -13254,6 +13323,25 @@ fn offered_tools(t: &Task, agent: &AgentDecl) -> Vec<String> {
         out.push("calc".into());
     }
     out
+}
+
+/// A call as it is made: with the inputs the program gives the tool itself
+/// in the place of whatever the agent wrote for them.
+fn own_inputs(call: &crate::host::ToolCall, own: &Value) -> crate::host::ToolCall {
+    let mut args = match &call.args {
+        Value::Object(m) => m.clone(),
+        // Nothing at all, or something no tool takes: the contract says so.
+        Value::Null => serde_json::Map::new(),
+        _ => return call.clone(),
+    };
+    for (n, v) in own.as_object().into_iter().flatten() {
+        args.insert(n.clone(), v.clone());
+    }
+    crate::host::ToolCall {
+        id: call.id.clone(),
+        name: call.name.clone(),
+        args: Value::Object(args),
+    }
 }
 
 /// The tokens of a turn on the journal that its model read.

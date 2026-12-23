@@ -2159,6 +2159,7 @@ impl<'a> Typer<'a> {
     fn leaves(steps: &[Step]) -> bool {
         match steps.last() {
             Some(Step::Return(..) | Step::Fail(..) | Step::Break(_) | Step::Continue(_)) => true,
+            Some(Step::Run(r)) => r.again,
             Some(Step::If(i)) => Self::leaves(&i.then) && Self::leaves(&i.els),
             Some(s @ (Step::Hold(_) | Step::Race(_))) => s.blocks().into_iter().all(Self::leaves),
             _ => false,
@@ -5414,6 +5415,18 @@ impl<'a> Typer<'a> {
                     }
                     if let Some(acts) = &t.on_fail {
                         self.actions(acts, scopes, t.line);
+                    }
+                    for x in &t.fixed {
+                        let takes = self.f.contract(&x.tool);
+                        for (name, e) in &x.args {
+                            let got = self.expr(e, scopes, &mut vec![], x.line);
+                            let want = takes.and_then(|c| c.inputs.iter().find(|(n, _)| n == name));
+                            if let Some((_, want)) = want {
+                                self.member(e, &Some(want.clone()), x.line);
+                                let what = format!("`{name}`, given to `{}`,", x.tool);
+                                self.fits(&got, want, x.line, &what);
+                            }
+                        }
                     }
                     if let Some((example, src)) = &t.example {
                         let got = self.expr(example, scopes, &mut vec![], t.line);

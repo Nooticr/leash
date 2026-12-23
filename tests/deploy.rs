@@ -605,6 +605,12 @@ fn the_server_moves_waiting_runs_at_start_and_says_version_deployed_once() {
     // The first start of the program here is no deployment.
     assert!(listening(&at).is_empty());
 
+    // Its question is on record a moment before the first server lets go of
+    // the run; one still played is moved by a later pass, not at the start.
+    let journal = at.runs.join(format!("{id}.jsonl"));
+    while leash::journal::playing(journal.to_str().unwrap()).is_some() {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     // The program is edited and the server started again.
     let two = serve(
         &src(AUTO, "first?", "second, reworded?", "TWO", LISTEN),

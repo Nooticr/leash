@@ -1864,6 +1864,18 @@ pub fn contract_schema(t: &crate::ast::ApiTool, f: &File) -> Value {
     serde_json::json!({"type": "object", "properties": props, "required": names, "additionalProperties": false})
 }
 
+/// What a model is told a tool takes, without the inputs the program gives
+/// it itself.
+pub fn without_inputs(schema: &mut Value, given: &Value) {
+    let own = |n: &str| given.get(n).is_some();
+    if let Some(all) = schema["properties"].as_object_mut() {
+        all.retain(|n, _| !own(n));
+    }
+    if let Some(all) = schema["required"].as_array_mut() {
+        all.retain(|n| !n.as_str().is_some_and(own));
+    }
+}
+
 /// The arguments of a call, held to the tool's contract: all of them, each
 /// of its type, and nothing else.
 pub fn conform_args(args: &Value, t: &crate::ast::ApiTool, f: &File) -> Result<(), String> {

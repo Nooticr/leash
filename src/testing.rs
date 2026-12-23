@@ -101,6 +101,53 @@ fn as_a_service(said: String) -> String {
     }
 }
 
+/// What is wrong with the run a test looks for, if anything: none was begun
+/// of that workflow, or none with those inputs.
+fn never_begun(
+    file: &File,
+    want: &CallSeen,
+    all: &[(String, Value)],
+    scope: &Value,
+) -> Option<String> {
+    let mut args = vec![];
+    for (n, x) in &want.args {
+        match eval_in(file, x, scope) {
+            Ok(v) => args.push((n.as_str(), v)),
+            Err(m) => return Some(format!("`{n}` of `{}`: {m}", want.tool)),
+        }
+    }
+    let of: Vec<&Value> = all
+        .iter()
+        .filter(|(w, _)| *w == want.tool)
+        .map(|(_, given)| given)
+        .collect();
+    if of.iter().any(|given| {
+        args.iter()
+            .all(|(n, v)| crate::expr::same(v, &given[*n], file))
+    }) {
+        return None;
+    }
+    if of.is_empty() {
+        let names: Vec<&str> = all.iter().map(|(w, _)| w.as_str()).collect();
+        return Some(match names.is_empty() {
+            true => format!("`{}` was never begun: no run was", want.tool),
+            false => format!(
+                "`{}` was never begun (begun: {})",
+                want.tool,
+                names.join(", ")
+            ),
+        });
+    }
+    let args: Vec<String> = args.iter().map(|(n, v)| format!("{n}: {v}")).collect();
+    let of: Vec<String> = of.iter().map(|v| crate::expr::short(v, 200)).collect();
+    Some(format!(
+        "`{}` was not begun with {} (begun with: {})",
+        want.tool,
+        args.join(", "),
+        of.join(", ")
+    ))
+}
+
 /// What is wrong with the calls a test looks for, if anything. A call asked
 /// again after it failed is one call, as it is for a limit.
 fn calls_seen(file: &File, e: &Expectation, events: &[Value], scope: &Value) -> Option<String> {
@@ -1461,7 +1508,7 @@ fn play<'f>(
         }
         None => (crate::tenant::DEFAULT.to_string(), Value::Null),
     };
-    let begun: Arc<Mutex<Vec<String>>> = Arc::default();
+    let begun: Arc<Mutex<Vec<(String, Value)>>> = Arc::default();
     let open: Open = Arc::default();
     // Which `answer ... when` lines answered which question.
     let mut gave: Vec<(usize, String)> = vec![];
@@ -1601,7 +1648,8 @@ fn play<'f>(
             if req.origin["queued"].is_object() {
                 handed.lock().unwrap().push(req.clone());
             } else {
-                seen.lock().unwrap().push(req.workflow.clone());
+                let began = (req.workflow.clone(), req.inputs.clone());
+                seen.lock().unwrap().push(began);
             }
             Ok(())
         });
@@ -1805,7 +1853,8 @@ fn play<'f>(
                                     crate::events::skips(file, b, c, src, &s.value).unwrap_or(false)
                                 });
                                 if !skipped && l.gather.is_none() {
-                                    begun.lock().unwrap().push(w.name.clone());
+                                    let with = json!({w.params[0].name.clone(): s.value.clone()});
+                                    begun.lock().unwrap().push((w.name.clone(), with));
                                 }
                             }
                         }
@@ -2184,19 +2233,20 @@ fn play<'f>(
                 }
                 Some(m)
             }
-            Expectation::Begun(w) if begun.lock().unwrap().contains(w) => None,
-            // Started by an agent, as a tool: played in this run.
-            Expectation::Begun(w)
-                if journal.events.iter().any(|ev| {
-                    ev["kind"] == "workflow.called" && ev["data"]["workflow"] == w.as_str()
-                }) =>
-            {
-                None
+            Expectation::Begun(c) => {
+                let mut all = begun.lock().unwrap().clone();
+                // Started by an agent, as a tool: played in this run.
+                let played = journal.events.iter();
+                all.extend(
+                    played
+                        .filter(|ev| ev["kind"] == "workflow.called")
+                        .map(|ev| {
+                            let w = ev["data"]["workflow"].as_str().unwrap_or("");
+                            (w.to_string(), ev["data"]["args"].clone())
+                        }),
+                );
+                never_begun(file, c, &all, &scope_now())
             }
-            Expectation::Begun(w) => Some(format!(
-                "`{w}` was never begun (begun: {})",
-                begun.lock().unwrap().join(", ")
-            )),
             Expectation::Emitted(sig)
                 if journal.events.iter().chain(child_events.iter()).any(|ev| {
                     ev["kind"] == "signal.emitted" && ev["data"]["signal"] == sig.as_str()

@@ -2248,18 +2248,35 @@ impl<'f> Taint<'f> {
                 );
             }
         }
+        // What the program gives a tool itself is held to what a `call` is.
+        for x in &t.fixed {
+            let info = self.info(&x.tool);
+            let said = format!("`{}`, offered to task `{}`,", x.tool, t.name);
+            if let Some(child) = self.f.offered_workflow(&x.tool) {
+                for (name, e) in &x.args {
+                    let v = self.ev(e, &mut vec![]);
+                    self.give(&child.name, name, &v.t);
+                }
+                continue;
+            }
+            self.given_args(&said, &info, false, &x.args, x.line);
+        }
         // What the agent writes as the arguments of a workflow it is offered
         // as a tool is what it wrote having read all this: the inputs of
         // that workflow hold it, under the rules for any input.
         if let Some(why) = &seen {
             for name in &t.tools {
+                let own = |p: &str| {
+                    let mut given = t.fixed.iter().filter(|x| x.tool == *name);
+                    given.any(|x| x.args.iter().any(|(n, _)| n == p))
+                };
                 if let Some(child) = self.f.offered_workflow(name) {
                     let given = T::of(format!(
                         "what the agent of task `{}` wrote, having read {why}",
                         t.name
                     ))
                     .with(if self.private { kinds } else { 0 }, None);
-                    for p in &child.params {
+                    for p in child.params.iter().filter(|p| !own(&p.name)) {
                         self.give(&child.name, &p.name, &given);
                     }
                 }
@@ -2430,17 +2447,23 @@ impl<'f> Taint<'f> {
         }
     }
 
-    fn call_step(&mut self, c: &CallStep) {
-        self.line = c.line;
-        let info = self.info(&c.tool);
-        let handler = self.f.handlers.contains(&c.tool);
+    /// The values the program gives a tool: in a `call`, or as inputs of a
+    /// tool it offers an agent.
+    fn given_args(
+        &mut self,
+        said: &str,
+        info: &Info,
+        handler: bool,
+        args: &[(String, Expr)],
+        line: usize,
+    ) {
         let mut bad = vec![];
         let denied = if self.private {
             crate::data_policy::denied_to_tool(self.f, None, &info.full)
         } else {
             vec![]
         };
-        for (name, e) in &c.args {
+        for (name, e) in args {
             let v = self.ev(e, &mut vec![]);
             let t = self.whole(&v);
             if let Some(o) = t.origin() {
@@ -2452,10 +2475,9 @@ impl<'f> Taint<'f> {
                     .collect();
                 if !hit.is_empty() {
                     self.err(
-                        c.line,
+                        line,
                         format!(
-                            "`call {}` is given {} in its input `{name}` ({o}), which the policy does not let it have (`deny ... to tool`): leave it out, or mask it where a model reads it and say `allow` for the tools that need it",
-                            c.tool,
+                            "{said} is given {} in its input `{name}` ({o}), which the policy does not let it have (`deny ... to tool`): leave it out, or mask it where a model reads it and say `allow` for the tools that need it",
                             hit.join(", ")
                         ),
                     );
@@ -2467,10 +2489,10 @@ impl<'f> Taint<'f> {
             && !handler
             && info.acts
             && !bad.is_empty()
-            && !self.approved(&info.full, c.line)
+            && !self.approved(&info.full, line)
             && !self.bound_refused(
                 &info.full,
-                &format!("the untrusted input `{}` of `call {}`", bad[0].0, c.tool),
+                &format!("the untrusted input `{}` of {said}", bad[0].0),
             );
         if refused_here {
             let (arg, why) = &bad[0];
@@ -2488,13 +2510,26 @@ impl<'f> Taint<'f> {
                 )
             };
             self.err(
-                c.line,
+                line,
                 format!(
-                    "`call {}` acts, and its input `{arg}` is untrusted text{more}: {why}. Text someone outside the program wrote must not choose what a tool that acts is given: narrow it to a choice type, pick it among the program's own values, say why it is safe with `.vouch(\"...\")`, or have a person approve each call (`approve tool_call {} by <role>` in the `policy`){undescribed}",
-                    c.tool, info.full
+                    "{said} acts, and its input `{arg}` is untrusted text{more}: {why}. Text someone outside the program wrote must not choose what a tool that acts is given: narrow it to a choice type, pick it among the program's own values, say why it is safe with `.vouch(\"...\")`, or have a person approve each call (`approve tool_call {} by <role>` in the `policy`){undescribed}",
+                    info.full
                 ),
             );
         }
+    }
+
+    fn call_step(&mut self, c: &CallStep) {
+        self.line = c.line;
+        let info = self.info(&c.tool);
+        let handler = self.f.handlers.contains(&c.tool);
+        self.given_args(
+            &format!("`call {}`", c.tool),
+            &info,
+            handler,
+            &c.args,
+            c.line,
+        );
         let t = if handler {
             T::default()
         } else {

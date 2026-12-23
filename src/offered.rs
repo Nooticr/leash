@@ -243,6 +243,12 @@ pub fn link(file: &mut File) -> Vec<String> {
                 wf.line
             ));
         }
+        if let Some(at) = crate::ast::begins_again(&wf.body.steps) {
+            errs.push(format!(
+                "line {}: workflow `{full}` is offered as a tool, and ends with `begin again` (line {at}): it ends a whole run, and a tool is a part of the agent's. Offer a workflow that begins it with `spawn`",
+                wf.line
+            ));
+        }
         let describe = match wf.doc.clone().or_else(|| wf.body.label.clone()) {
             Some(d) => d,
             None => {

@@ -648,6 +648,9 @@ impl Step {
                 out.extend(t.fixes.iter_mut().map(|(e, _)| e));
                 out.extend(t.example.iter_mut().map(|(e, _)| e));
                 out.extend(t.kept.exprs_mut());
+                for f in &mut t.fixed {
+                    out.extend(f.args.iter_mut().map(|(_, e)| e));
+                }
                 for e in &mut t.ensures {
                     e.exprs_mut(&mut out);
                 }
@@ -2312,6 +2315,14 @@ pub struct Workflow {
     pub rests: Vec<String>,
 }
 
+/// A tool of a task with some of its inputs given by the program.
+#[derive(Debug, Clone)]
+pub struct Fixed {
+    pub tool: String,
+    pub args: Vec<(String, Expr)>,
+    pub line: usize,
+}
+
 #[derive(Debug, Clone)]
 pub struct Task {
     pub name: String,
@@ -2323,6 +2334,10 @@ pub struct Task {
     pub system: Option<Vec<Part>>,
     pub goal: Vec<Part>,
     pub tools: Vec<String>,
+    /// `tools: [refund(customer: order.customer)]`: what the program gives
+    /// a tool itself. The agent is not told of these inputs, and what it
+    /// calls the tool with cannot change them.
+    pub fixed: Vec<Fixed>,
     /// Values the agent is given besides those its text mentions.
     pub reads: Vec<String>,
     /// `requires: [add_note]`: tools the agent must have called, and been
@@ -2626,6 +2641,10 @@ pub struct Run {
     /// `spawn`: a run of its own, begun and not waited for. The name it
     /// gives is that run's id.
     pub background: bool,
+    /// `begin again(state: s)`: this run ends here, and a new one of the same
+    /// workflow goes on in its place. `background` is true as well: what
+    /// begins is a run of its own. It gives no name.
+    pub again: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -3080,6 +3099,7 @@ impl Step {
         match self {
             Step::Task(t) => format!("task {}", t.name),
             Step::Workflow(w) => format!("workflow {}", w.name),
+            Step::Run(r) if r.again => "begin again".into(),
             Step::Run(r) if r.background => format!("spawn {}", r.target),
             Step::Run(r) => format!("run {}", r.target),
             Step::Ask(a) => format!("ask {} -> {}", a.role, a.out_name),
@@ -3135,6 +3155,7 @@ pub fn yields(steps: &[Step], always: bool) -> bool {
     steps.iter().any(|s| match s {
         Step::Yield(..) => true,
         Step::Return(..) | Step::Fail(..) | Step::Break(_) | Step::Continue(_) => always,
+        Step::Run(r) if r.again => always,
         s if !s.hands_on() => false,
         s if always => s.blocks().into_iter().all(|b| yields(b, true)),
         s => s.blocks().into_iter().any(|b| yields(b, false)),
@@ -3146,10 +3167,20 @@ pub fn yields(steps: &[Step], always: bool) -> bool {
 pub fn ends(steps: &[Step]) -> bool {
     match steps.last() {
         Some(Step::Return(..) | Step::Fail(..)) => true,
+        Some(Step::Run(r)) => r.again,
         Some(Step::If(i)) => ends(&i.then) && ends(&i.els),
         Some(Step::Hold(h)) => ends(&h.steps) && h.els.as_ref().is_none_or(|e| ends(e)),
         _ => false,
     }
+}
+
+/// The first `begin again` among these steps, in whatever block it stands
+/// (not in a workflow written inside): its line.
+pub fn begins_again(steps: &[Step]) -> Option<usize> {
+    steps.iter().find_map(|s| match s {
+        Step::Run(r) if r.again => Some(r.line),
+        _ => s.blocks().into_iter().find_map(begins_again),
+    })
 }
 
 /// Whether a workflow of these steps returns somewhere: at its end, or in an
@@ -3157,6 +3188,7 @@ pub fn ends(steps: &[Step]) -> bool {
 pub fn returns(steps: &[Step]) -> bool {
     steps.iter().any(|s| match s {
         Step::Return(..) => true,
+        Step::Run(r) => r.again,
         Step::If(_) | Step::Hold(_) => s.blocks().into_iter().any(returns),
         _ => false,
     })
@@ -4019,7 +4051,7 @@ pub enum Expectation {
     /// An event of this kind, optionally `in` a step of this name.
     Event(String, Option<String>),
     /// A workflow begun by a `spawn` or by a signal.
-    Begun(String),
+    Begun(CallSeen),
     /// `expect emitted order_placed`: the run said this signal (whoever
     /// listens, in this program or in another member of its workspace).
     Emitted(String),
@@ -4057,9 +4089,9 @@ impl Expectation {
     pub fn seen(&self) -> &[CallSeen] {
         match self {
             Expectation::Called(all) => all,
-            Expectation::CalledTimes(one, _) | Expectation::NotCalled(one) => {
-                std::slice::from_ref(one)
-            }
+            Expectation::CalledTimes(one, _)
+            | Expectation::NotCalled(one)
+            | Expectation::Begun(one) => std::slice::from_ref(one),
             _ => &[],
         }
     }
@@ -4067,9 +4099,9 @@ impl Expectation {
     pub fn seen_mut(&mut self) -> &mut [CallSeen] {
         match self {
             Expectation::Called(all) => all,
-            Expectation::CalledTimes(one, _) | Expectation::NotCalled(one) => {
-                std::slice::from_mut(one)
-            }
+            Expectation::CalledTimes(one, _)
+            | Expectation::NotCalled(one)
+            | Expectation::Begun(one) => std::slice::from_mut(one),
             _ => &mut [],
         }
     }

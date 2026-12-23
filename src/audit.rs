@@ -315,6 +315,9 @@ impl Walker<'_> {
                     if let Some(pos) = self.step(&a, &r.target, "run.spawned", after) {
                         after = pos;
                     }
+                    if r.again {
+                        self.left = Some(true);
+                    }
                 }
                 Step::Run(r) => {
                     let a = format!("{addr}.{}{idx}", r.num);

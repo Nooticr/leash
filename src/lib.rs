@@ -2845,7 +2845,14 @@ pub fn cancel(program: &Program, journal: &str, role: &str, reason: &str) -> Res
             return status(journal);
         }
         match j.ended() {
-            Some(Ok(_)) => return Err("the run has already ended: done".into()),
+            Some(Ok(_)) => {
+                return Err(match j.goes_on() {
+                    Some(next) => format!(
+                        "the run has already ended: done, and run `{next}` goes on in its place"
+                    ),
+                    None => "the run has already ended: done".into(),
+                })
+            }
             Some(Err(why)) => return Err(format!("the run has already ended: failed ({why})")),
             None => {}
         }
@@ -2913,7 +2920,12 @@ pub fn tell(
     }
     runtime::may_tell(program.workflow(first["data"]["workflow"].as_str())?, role)?;
     if j.cancelled().is_some() || j.ended().is_some() {
-        return Err("the run has already ended".into());
+        return Err(match j.goes_on() {
+            Some(next) => {
+                format!("the run has already ended, and run `{next}` goes on in its place")
+            }
+            None => "the run has already ended".into(),
+        });
     }
     let text = text.trim();
     if text.is_empty() {
@@ -3241,6 +3253,14 @@ pub fn status(journal: &str) -> Result<Value, String> {
         .collect();
     // What the losers of a race were waiting for wakes nobody.
     let behind = race::Behind::of(&j.events);
+    // Where something ended, by what is said of its end: a run that went on
+    // for a thousand rounds is read once, not once a round.
+    let over = |kind: &str| -> std::collections::HashSet<&str> {
+        let ends = j.events.iter().filter(|d| d["kind"] == kind);
+        ends.filter_map(|d| d["addr"].as_str()).collect()
+    };
+    let waited = over("wait.done");
+    let followed = over("follow.done");
     // A long `wait` parks the run on the journal: it waits for a moment, not
     // for a person. The earliest such moment still ahead is when it goes on.
     let wakes_at = j
@@ -3248,11 +3268,7 @@ pub fn status(journal: &str) -> Result<Value, String> {
         .iter()
         .filter(|e| e["kind"] == "wait.started" && e["data"]["parked"] == true)
         .filter(|e| !behind.holds(e))
-        .filter(|e| {
-            !j.events
-                .iter()
-                .any(|d| d["kind"] == "wait.done" && d["addr"] == e["addr"])
-        })
+        .filter(|e| !waited.contains(e["addr"].as_str().unwrap_or("")))
         .filter_map(|e| e["data"]["until"].as_u64())
         .min();
     // A wait for a signal ends at the signal or at its time, whichever comes
@@ -3285,11 +3301,7 @@ pub fn status(journal: &str) -> Result<Value, String> {
         j.events
             .iter()
             .filter(|e| e["kind"] == "follow.started" && !behind.holds(e))
-            .filter(|e| {
-                !j.events
-                    .iter()
-                    .any(|d| d["kind"] == "follow.done" && d["addr"] == e["addr"])
-            })
+            .filter(|e| !followed.contains(e["addr"].as_str().unwrap_or("")))
             .map(|e| {
                 let looks = j
                     .events
@@ -3335,10 +3347,18 @@ pub fn status(journal: &str) -> Result<Value, String> {
     // The workflows agents started as tools: each one's line says so, by
     // whom, and whether it waits on a person.
     let calls = offered::calls(&j.events);
+    let mut call_of = std::collections::HashMap::new();
+    for c in &calls {
+        call_of.entry(c.child.as_str()).or_insert(c);
+    }
+    let mut reused: std::collections::HashMap<&str, &Value> = Default::default();
+    for e in j.events.iter().filter(|e| e["kind"] == "task.reused") {
+        reused.entry(e["addr"].as_str().unwrap_or("")).or_insert(e);
+    }
     let steps: Vec<Value> = order
         .iter()
         .map(|a| {
-            let call = calls.iter().find(|c| &c.child == a);
+            let call = call_of.get(a.as_str()).copied();
             let now = match call.map(|c| c.state.as_str()) {
                 Some("waiting") if state[a].0 == "running" => "waiting",
                 _ => state[a].0,
@@ -3354,11 +3374,7 @@ pub fn status(journal: &str) -> Result<Value, String> {
                 step["failure"] = f.clone();
             }
             // Its result is one an earlier run had: which.
-            let again = j
-                .events
-                .iter()
-                .find(|e| e["kind"] == "task.reused" && e["addr"] == a.as_str());
-            if let Some(e) = again {
+            if let Some(e) = reused.get(a.as_str()) {
                 step["reused"] = json!({"run": e["data"]["run"], "at": e["data"]["at"]});
             }
             if let Some(c) = call {
@@ -3459,7 +3475,7 @@ pub fn status(journal: &str) -> Result<Value, String> {
     } else {
         Value::Null
     };
-    Ok(json!({
+    let mut shown = json!({
         "plan": plan, "kept": versions::is_kept(journal, &plan),
         "state": run, "events": j.events.len(), "cost": cost,
         "started_at": started_at, "ended_at": ended_at,
@@ -3473,7 +3489,11 @@ pub fn status(journal: &str) -> Result<Value, String> {
         "at_work": at_work, "told": tell::shown(journal, &j.events),
         "unchecked": unchecked, "calls": calls, "branches": branches,
         "queued": queued,
-    }))
+    });
+    if let Some(next) = j.goes_on() {
+        shown["goes_on"] = json!(next);
+    }
+    Ok(shown)
 }
 
 /// The calls a run queued for a person's approval (`queued` in the policy):

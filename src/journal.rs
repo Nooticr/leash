@@ -351,6 +351,10 @@ pub struct Journal {
     pub events: Vec<Value>,
     pub loaded: usize,
     pub print: bool,
+    /// When the run was asked for, if its journal was made then and is still
+    /// empty: whoever asked has its id from that moment, and may have said
+    /// something to it since.
+    pub asked: Option<u64>,
 }
 
 impl Journal {
@@ -393,8 +397,15 @@ impl Journal {
             events: vec![],
             loaded: 0,
             print,
+            asked: None,
         };
         if let Some(p) = path {
+            j.asked = std::fs::metadata(p)
+                .ok()
+                .filter(|m| m.len() == 0)
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as u64);
             if let Ok(text) = std::fs::read_to_string(p) {
                 // A process killed mid-write leaves half a last line. It was
                 // never a recorded event, and it is not read as one. It is
@@ -942,6 +953,11 @@ impl Journal {
             Some("run.cancelled") => Err(stopped(e).told()),
             _ => Err(e["data"]["reason"].as_str().unwrap_or("").to_string()),
         })
+    }
+
+    /// The run that goes on in the place of this one (`begin again`).
+    pub fn goes_on(&self) -> Option<&str> {
+        self.over()?["data"]["goes_on"].as_str()
     }
 
     /// Who told the run to stop and why, if that is how it ended.
@@ -1837,6 +1853,11 @@ pub fn fmt_event(ev: &Value) -> String {
             up_to if up_to.starts_with("until ") => up_to,
             long => format!("for {long}"),
         },
+        "run.spawned" if d["again"].is_u64() => format!(
+            "{} begins again: {} goes on in this run's place",
+            short(&d["workflow"], 40),
+            short(&d["child"], 60)
+        ),
         "run.spawned" => format!(
             "{} begun on its own as {}",
             short(&d["workflow"], 40),

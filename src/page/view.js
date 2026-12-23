@@ -311,13 +311,14 @@ function one(id) {
     const live = ["running", "waiting", "starting", "paused"].includes(run.state);
     const start = events.find((e) => e.kind === "run.started");
     document.title = `${run.workflow || "Run"}: ${run.state}`;
-    if (changed("head", [run.state, run.cost, run.ended_at, run.cancelling, run.wakes_at, run.waits_for, run.waits_lock, run.paused, run.newest, run.at_work, run.told, start && start.data.by])) {
+    if (changed("head", [run.state, run.cost, run.ended_at, run.cancelling, run.wakes_at, run.waits_for, run.waits_lock, run.paused, run.newest, run.at_work, run.told, run.goes_on, start && start.data.by])) {
       const tokens = run.cost ? run.cost.input_tokens + run.cost.output_tokens : 0;
       fill(head, el("h1", null, run.workflow || id), el("div", { class: "facts" },
         state(run.state), el("span", { class: "mono" }, id),
         el("span", null, `began ${new Date(run.started_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" })}${start && start.data.by ? ` by ${start.data.by}` : ""}`),
         run.ended_at && el("span", null, "took ", long(run.ended_at - run.started_at)),
         money(run.cost) && el("span", null, money(run.cost)), tokens > 0 && el("span", null, many(tokens, "token")),
+        run.goes_on && el("span", null, "goes on as ", el("a", { href: `#/runs/${encodeURIComponent(run.goes_on)}` }, run.goes_on)),
         run.newest === false && el("span", null, "on an earlier version of the program"),
         (run.waits_for || []).map((w) => el("span", null, `waits to hear ${w.signal}`)),
         (run.waits_lock || []).map((w) => el("span", null, `waits for the lock ${w.lock || words(w.locks)}`)),
