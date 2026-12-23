@@ -44,6 +44,12 @@ workflow answered(session_id: Text, name: Text, age: Int = 0, likes: List<Size> 
   return HttpReply { status: 303  body: "{name} {age} {likes.join("+")} {agreed}"  location: "/interview/{session_id}" }
 }
 
+workflow front() -> Text {
+  route get "/" as visitor { open: yes  reply: html  limit: 1000 per minute }
+  access { run: [visitor, owner]  decide: [owner] }
+  return page("Front", "<p>Come in</p>")
+}
+
 workflow newest() -> Text {
   route get "/interview/new" as visitor { open: yes  reply: text  limit: 1000 per minute }
   access { run: [visitor, owner]  decide: [owner] }
@@ -232,6 +238,18 @@ fn a_word_goes_before_an_input_and_the_program_says_the_status() {
         (s.code, s.head("location")),
         (303, "https://pay.example.com/x")
     );
+}
+
+#[test]
+fn the_front_page_is_the_programs_to_give() {
+    for at in ["/", ""] {
+        let said = ask("GET", at, &[], None);
+        assert_eq!(said.code, 200, "{}", said.text);
+        assert!(said.text.contains("<p>Come in</p>"), "{}", said.text);
+    }
+    // And nothing else of the server is behind it.
+    assert_eq!(ask("GET", "/nowhere", &[], None).code, 404);
+    assert_eq!(ask("GET", "/health", &[], None).code, 200);
 }
 
 #[test]

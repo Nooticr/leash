@@ -675,6 +675,29 @@ curl localhost:7700/ready
 `leash deploy` wires these as the probes of each container
 ([Containers and `deploy.toml`](ch16-01-deploy.md)).
 
+## Traces
+
+```bash
+leash serve . --trace http://collector:4318 --service support-desk
+```
+
+Every run is sent to an OpenTelemetry collector (Jaeger, Grafana Tempo,
+Logfire, Datadog, Langfuse...) while it goes on: each workflow, task, model
+turn, tool call and question is a span, sent once, some seconds after it ends.
+A collector that is down is sent what it missed when it is back, and no run
+waits for it. `OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer ..."` adds what
+the collector asks for.
+
+- **What was said is not sent** unless you ask: `--trace-words yes` adds what
+  the models and the tools were given, and what they answered. That is your
+  customers' text, going to another system. What a policy masks stays masked,
+  and an agent of `record: result` has nothing to send.
+- **A call from your own service joins its trace.** Where a request has a
+  `traceparent` header, as an instrumented client sends it, the run it begins
+  is shown under the call.
+- A run that waits for a person shows what it did before; the question's span
+  comes with the answer, and is as long as the person took.
+
 ## Every route
 
 | Route | What it does |
@@ -1087,6 +1110,8 @@ workflows by `expose`.
 
 ### What to know of routes
 
+- `route get "/"` is the front page. A path begins with none of the words the server
+  answers under itself (`/runs`, `/health`, `/pause`...): `leash check` names the one in the way.
 - Every request is a run, with its journal: also a `get`. `policy { keep journals last 1000 }` keeps the
   newest thousand finished runs of each workflow, and deletes the others within the hour.
 - A `get` may be asked again by a browser, a proxy or a search engine. Let it read, and do in a `post`

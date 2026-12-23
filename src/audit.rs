@@ -38,6 +38,9 @@ struct Walker<'a> {
     /// steps were played after it.
     looks: HashMap<(String, u64), Vec<bool>>,
     expected: HashSet<String>,
+    /// The steps the run was forked past, whose result a person gave: nothing
+    /// is owed of what is inside, and the result stands where it was written.
+    given: HashSet<String>,
     /// A `break` (true) or a `continue` (false) the walk has just passed, on
     /// a branch the run took: the rest of the item is not owed, and after a
     /// `break` no later item either.
@@ -78,6 +81,7 @@ pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
         rounds: HashMap::new(),
         looks: HashMap::new(),
         expected: HashSet::new(),
+        given: HashSet::new(),
         left: None,
         audit: Audit {
             planned: 0,
@@ -102,6 +106,14 @@ pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
         }
         let at_line = (addr.clone(), ev["data"]["seq"].as_u64().unwrap_or(0));
         match kind.as_str() {
+            "run.forked" => {
+                let set = ev["data"]["set"].as_array().into_iter().flatten();
+                w.given.extend(
+                    set.filter(|s| s["given"] == true)
+                        .filter_map(|s| s["run"].as_str().or(s["addr"].as_str()))
+                        .map(String::from),
+                );
+            }
             "item.failed" => {
                 w.set_aside.insert((
                     ev["addr"].as_str().unwrap_or("").to_string(),
@@ -243,6 +255,10 @@ impl Walker<'_> {
     fn step(&mut self, addr: &str, name: &str, kind: &str, after: usize) -> Option<usize> {
         self.audit.planned += 1;
         self.expected.insert(addr.to_string());
+        if self.given.contains(addr) {
+            self.audit.done += 1;
+            return Some(after);
+        }
         match self.at.get(&(addr.to_string(), kind.to_string())) {
             Some(&pos) => {
                 self.audit.done += 1;
@@ -303,7 +319,8 @@ impl Walker<'_> {
                 }
                 Step::Workflow(w) => {
                     let a = format!("{addr}.{}{idx}", w.num);
-                    let inner = self.steps(&w.body.steps, &a, "", after);
+                    let owed = !self.given.contains(&a);
+                    let inner = self.lane(&w.body.steps, &a, "", after, owed);
                     // It returned early, and what follows it goes on.
                     self.left = None;
                     after = self
@@ -328,7 +345,8 @@ impl Walker<'_> {
                     if r.deeper && !self.at.keys().any(|(at, _)| at.starts_with(&a)) {
                         continue;
                     }
-                    let inner = self.steps(&target.body.steps, &a, "", after);
+                    let owed = !self.given.contains(&a);
+                    let inner = self.lane(&target.body.steps, &a, "", after, owed);
                     self.left = None;
                     after = self
                         .step(&a, &r.target, "workflow.done", after)

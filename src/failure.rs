@@ -25,12 +25,14 @@ pub enum FailKind {
     Unavailable,
     /// The model's own result was refused: a type or an `ensure`, or no result.
     Output,
+    /// The model will not do it, and said so.
+    Declined,
     /// None of the above (a gate, a person's no, a turn limit).
     Other,
 }
 
 impl FailKind {
-    pub const ALL: [FailKind; 8] = [
+    pub const ALL: [FailKind; 9] = [
         FailKind::Transient,
         FailKind::Auth,
         FailKind::Quota,
@@ -38,6 +40,7 @@ impl FailKind {
         FailKind::Capability,
         FailKind::Unavailable,
         FailKind::Output,
+        FailKind::Declined,
         FailKind::Other,
     ];
 
@@ -50,6 +53,7 @@ impl FailKind {
             FailKind::Capability => "capability",
             FailKind::Unavailable => "unavailable",
             FailKind::Output => "output",
+            FailKind::Declined => "declined",
             FailKind::Other => "other",
         }
     }
@@ -216,6 +220,9 @@ pub fn classify(msg: &str, rules: &[FailRule]) -> (FailKind, Option<u16>) {
     // A price is no limit that passes: the same call is refused the same way.
     if msg.contains("asks to be paid") {
         return (FailKind::Validation, status);
+    }
+    if msg.contains("the model declined") {
+        return (FailKind::Declined, status);
     }
     if let Some(s) = status {
         let k = match s {

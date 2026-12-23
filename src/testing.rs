@@ -795,6 +795,22 @@ impl Host for TestHost<'_> {
         text_in(self.file, &e, scope).ok()
     }
 
+    fn id_given(&mut self, name: &str) -> Option<String> {
+        let e = self.test.steps.iter().find_map(|s| match s {
+            TestStep::Given(n, e) if n == name => Some(e),
+            _ => None,
+        })?;
+        // One text is the first it makes; a list, the first ones in order.
+        let mut asked = self.asked.lock().unwrap();
+        let n = asked.entry(format!("given\u{0}{name}")).or_default();
+        *n += 1;
+        match eval_in(self.file, e, &Value::Null).ok()? {
+            Value::Array(all) => all.get(*n - 1)?.as_str().map(String::from),
+            v if *n == 1 => v.as_str().map(String::from),
+            _ => None,
+        }
+    }
+
     fn tool_was_late(&mut self, full: &str, args: &Value) {
         let short = full.rsplit('.').next().unwrap_or(full);
         if self.tape.is_some() {
@@ -2033,6 +2049,13 @@ fn play_run<'f>(
                             },
                             0,
                         );
+                    } else if !file.context.contains(name) {
+                        // An id the run makes, handed out as it is made.
+                        let texts = v.as_array().map_or(vec![&v], |a| a.iter().collect());
+                        if texts.is_empty() || !texts.iter().all(|t| t.is_string()) {
+                            let why = "an id is a Text, or a list of them for the ones it makes one after the other";
+                            fail(&mut report, format!("given `{name}`: {why}"));
+                        }
                     } else {
                         context.insert(name.clone(), v);
                     }

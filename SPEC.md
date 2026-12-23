@@ -6731,7 +6731,7 @@ A failure has a kind. A credential that lapsed, a service that is briefly
 down and a call that was written wrongly are not mended the same way, and an
 `on fail` that treats them alike retries a 401 twice and tells a person
 nothing they can use. The engine reads each failure of a tool or a model into
-one of eight kinds, and `on fail` can say what each does:
+one of nine kinds, and `on fail` can say what each does:
 
 ```
 on fail transient { retry 3 backoff 2s }
@@ -6752,6 +6752,7 @@ on fail { retry 2  notify owner "…"  abort }          // every other failure, 
 | `capability` | the tool cannot do this | 404, 405, 410, 501; "not supported", "not implemented", "unknown tool" |
 | `unavailable` | the tool is not connected, or its server is not there | "not connected", "disconnected", a connection refused, a host name not found |
 | `output` | the model's own result was refused: not of its type, an `ensure` that does not hold, no result in its turns; or a `call` was answered with something that is not of its type | the engine, not the words of a service |
+| `declined` | the model will not do it, and said so: asked the same again, it says the same | the provider's own word (`stop_reason: refusal`, a `refusal` in the message), or a filter that kept the answer back (`content_filter`) |
 | `other` | none of these (a gate that is shut, a person's no, a limit of the policy) | |
 
 The status is read first, then the words (a 502 that says "not connected" is
@@ -8998,7 +8999,8 @@ It is a step, not a function: the id is written on the journal (`uuid.made`)
 and a run played again reads the same one, so what was sent under it before a
 crash is found under it after. That is why it is written in a `let` of its
 own, and refused inside an `fn`, a rule or another value. In a test it is the
-same each time the test is played, and differs from one step to another. A
+same each time the test is played, and differs from one step to another; `given id =
+"t-1"` says what it is, and `given id = ["a", "b"]` what the first ones made under that name are. A
 program that has an `fn uuid` of its own keeps it.
 
 `let at = now()` is made the same way: the moment the step is reached, a text in
@@ -11600,6 +11602,7 @@ leash trace runs/r1.jsonl                          # OTLP/JSON on the output
 leash trace runs/r1.jsonl --out r1.otlp.json
 leash trace runs/r1.jsonl --to http://localhost:4318 --service support-desk
 leash run . --journal runs/r1.jsonl --trace http://localhost:4318
+leash serve . --trace http://localhost:4318 --service support-desk
 ```
 
 The journal says when every step began and ended, what each model turn
@@ -11630,9 +11633,33 @@ characters of the program's fingerprint, so that a trace says which version
 of the program played it. Span and trace ids are made from the run's id and
 the events' keys, so exporting a journal again gives the same trace.
 
-What a model was sent and what it answered is not exported: a trace goes to
-other systems than the journal does. The prompts are in the journal and in
-`leash explain`.
+**From a server.** `leash serve --trace URL` sends what its runs do while they
+do it: a span goes out some seconds after its step ends, once, and the run's
+own when the run ends. A run that waits a week for a person has the spans of
+what it did before in the collector, and the question's when it is answered. A
+collector that is down is tried again, and is sent what it missed; no run
+waits for it. Another server that takes a run up sends what is played from
+there on. A stop sends what has ended; a server that is killed may leave out
+the spans of its last seconds, which `leash trace RUN --to URL` sends (the ids
+are the same).
+
+**The trace of whoever called.** A run begun by a request that has a W3C
+`traceparent` header (over HTTP, at an `expose`, a `route` or a `webhook`) is
+part of that trace, under the span that called, so that a request is followed
+from the page through the run to its tools. Otherwise a run is a trace of its
+own. The run keeps the header in its `origin`.
+
+**What was said.** A trace goes to other systems than the journal does, so
+what the models and the tools were given, and what they said, is left out
+unless it is asked for: `--trace-words yes`, for `serve`, `run` and `trace`.
+Then a `chat` span has `gen_ai.system_instructions`, `gen_ai.input.messages`
+(what is new since the turn before) and `gen_ai.output.messages`, an
+`execute_tool` span `gen_ai.tool.call.id`, `gen_ai.tool.call.arguments` and
+`gen_ai.tool.call.result`, in the form of OpenTelemetry's GenAI conventions,
+and the run `leash.inputs`. They are what the journal has: masked where a
+policy masks, absent for an agent of `record: result`. A text is cut at
+20,000 characters. The names of a service's own: `--service`, or
+`OTEL_SERVICE_NAME`.
 
 ### Going back: a run's history, and a run forked from it
 
@@ -11659,7 +11686,10 @@ journal. `leash fork` writes a new run, from one of these:
 - **`--set STEP=JSON`**: the run with that step's result replaced by this one
   (a `run` of another workflow too: its own steps stay as they were played),
   or with an input of the workflow replaced (`--set start='"x"'`). It may be
-  said several times. The value is held to the step's or the input's type
+  said several times. A step that had not ended there (it failed, it was waiting on
+  its agent, the run had not come to it) is given this result and is not
+  played: the new run goes on past it (`--before plan --set plan='"by train"'`). One of a loop is named
+  with its number (`part[0]`); an `ask` is not given an answer so. The value is held to the step's or the input's type
   first, and refused if it is not one; and where the step is a task, to its
   `ensure`s once the run gets there, with all the task could read: one they
   refuse ends the run, for what comes after counts on them. With no `--before` or `--at`, the run
@@ -12448,9 +12478,10 @@ workflow's result is the answer**. A workflow may have several routes, and an
 
 **The address.** A method (`get post put patch delete`; a `HEAD` is a `get`
 without its body) and a path whose parts are words or whole inputs, `{id}`.
-The first part is a word. No two routes answer one method and one path, none
-is under an `expose` or at an address of the server's own; the compiler
-refuses these. Where several fit a request, the one with a word where the other has
+The first part is a word; `"/"` alone is the front page. No two routes answer
+one method and one path, none is under an `expose`, and none begins with a
+word the server answers under itself (`/runs`, `/health`, `/pause`, `/view`,
+`/mcp`...); the compiler refuses these. Where several fit a request, the one with a word where the other has
 an input is taken, from the left.
 
 **The inputs.** From the path; then, for those not in it, from the query; then
@@ -12523,7 +12554,7 @@ place of the same site, and is otherwise dropped; a picture is written as a link
 | `leash prepare [--rebuild yes]` | builds the servers of the program's models and fetches the models, ahead of the first run; `--rebuild yes` builds the servers again |
 | `leash models` | the catalogue: the models a program can name, by what they do |
 | `leash explain [--test NAME] [--task NAME] [--unsaid yes]` | what the program leaves to the engine (who does a task, what holds its result, what happens when it fails, what a loop tells), the skills the program declares (each with the hash of its files), then what each agent is sent, word for word, as the tests play it: its task as the engine words it, the shape it hands in, what it is told after a refusal (§11) |
-| `leash trace <journal> [--to URL] [--out FILE] [--service NAME]` | a run as OpenTelemetry spans (§11, "A run as a trace"): printed as OTLP/JSON, written to a file, or sent to a collector |
+| `leash trace <journal> [--to URL] [--out FILE] [--service NAME] [--trace-words yes]` | a run as OpenTelemetry spans (§11, "A run as a trace"): printed as OTLP/JSON, written to a file, or sent to a collector |
 | `leash plan`, `status`, `audit` | the plan, the state of a run, the proof everything was played |
 | `leash plan <program> [--workflow NAME] --format json` | the plan as data: `{"plan", "workflows": [...]}`, each workflow a tree of steps, each step with its `addr`, `name`, `kind` (`task`, `ask`, `call`, `run`, `workflow`, `spawn`, `if`, `match arm`, `branch`, `for`, `repeat`, `parallel`, `start`, `follow`, `watch`, `say`, `wait`, `emit`, `keep`, `post`, `break`, `continue`), `file`, `line`, what its kind says (a task's `agent`, `ensure` count, `ensures` and `tools`; an ask's `role` and `type`; a call's `tool`; an `if`'s `condition`) and its `children`; an `if` holds one `branch` for each side (below, *The plan and a run as data*) |
 | `leash status <journal> [program] --format json` | the state of a run as data: each step played with its `state`, when it began and last ended (`started_at`, `ended_at`, in ms; no `ended_at` while it is going), `attempts`, `agent`, `model`, `turns`, tokens, `ms`, `ensures` (each with its verdict), `output` (cut to 500 characters) and the questions open at it (`asks`); with its program known, `graph`: the whole plan with each step's state, `skipped` for a branch not taken and `not played` for what the run has not reached |
@@ -12548,6 +12579,7 @@ place of the same site, and is otherwise dropped; a picture is written as a link
 | `leash run`, `serve` | real agents; refuse to start if a key is missing |
 | `leash run … --background yes` | begins the run and returns at once |
 | `leash run … --trace URL` | sends the run's trace to an OTLP/HTTP collector when it ends (a run that waits is sent when it does) |
+| `leash serve … --trace URL [--trace-words yes] [--service NAME]` | sends what the runs do while they do it (§11, "A run as a trace") |
 | `leash run … --unchecked fail` | ends in failure (`4`) when the run took a text no check of its task read (§5) |
 | `leash schedule` | when each scheduled workflow begins next |
 | `leash team [--runs DIR]` | the team's goal, figures, targets and runs, and who listens to which signal |
@@ -13675,10 +13707,11 @@ prints the command if it is not; `leash deploy` never stores credentials.
   run played by nothing waits past its moment. `wait` is not a calendar:
   10 years at most, no time of day, and the moment is counted from when the
   step first ran.
-- **A trace** (`leash trace`) is made from the journal when asked, not
-  while the run goes: a run that is still going is exported as it stands,
-  with its open steps marked, and exported again it gives the same ids, which
-  a collector may keep twice. It carries no prompt and no answer of a model.
+- **A trace** is made from the journal: by `leash trace` when asked, by
+  `leash serve --trace` some seconds after each step ends. A step that is
+  still going is not sent by the server, and is marked open by the command;
+  exported again a run gives the same ids, which a collector may keep twice.
+  It carries no prompt and no answer of a model unless `--trace-words yes`.
 - **A fork** is a new run of the same program; a fork of a run played with
   another version of the program is refused like any resume. A forked run
   asks the model again whatever comes after the point it went back to:

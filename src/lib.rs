@@ -137,6 +137,7 @@ pub mod tools;
 pub mod tools_add;
 pub mod tools_lock;
 pub mod trace;
+pub mod trace_out;
 pub mod transport;
 pub mod travel;
 pub mod trial;

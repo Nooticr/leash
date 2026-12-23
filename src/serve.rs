@@ -5752,6 +5752,14 @@ fn begin_as(
     take_empty: bool,
     asked: bool,
 ) -> Result<bool, String> {
+    // Begun by a call that is part of a trace, it goes on with that trace.
+    let mut origin = origin;
+    if let (Some(t), true) = (
+        crate::serve_ops::trace_parent(),
+        origin.is_null() || origin.is_object(),
+    ) {
+        origin["trace"] = json!(t);
+    }
     // A run begins on the newest version only.
     if server.program.file.workflow(workflow).is_none() {
         return Err(format!(
@@ -6125,6 +6133,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                     break;
                 }
                 let _walk = queued.walks();
+                crate::trace_out::walks(&path);
                 let written_from = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
                 let wanted = || server.tenants.gate.wanted(&server.tenant);
                 let run = engine
@@ -6190,6 +6199,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                     .give_up(give_up.clone())
                     .run(Some(&wf), &inputs, &context, &role);
                 walked(&path, written_from, &run);
+                crate::trace_out::stands(&path);
                 // Refused before its first line, in either way.
                 let run = match run {
                     Ok(r) if std::fs::metadata(&path).is_ok_and(|m| m.len() == 0) => {

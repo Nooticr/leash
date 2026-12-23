@@ -568,10 +568,11 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   run played by nothing waits past its moment. `wait` is not a calendar:
   10 years at most, no time of day, and the moment is counted from when the
   step first ran.
-- **A trace** (`leash trace`) is made from the journal when asked, not
-  while the run goes: a run that is still going is exported as it stands,
-  with its open steps marked, and exported again it gives the same ids, which
-  a collector may keep twice. It carries no prompt and no answer of a model.
+- **A trace** is made from the journal: by `leash trace` when asked, by
+  `leash serve --trace` some seconds after each step ends. A step that is
+  still going is not sent by the server, and is marked open by the command;
+  exported again a run gives the same ids, which a collector may keep twice.
+  It carries no prompt and no answer of a model unless `--trace-words yes`.
 - **A fork** is a new run of the same program; a fork of a run played with
   another version of the program is refused like any resume. A forked run
   asks the model again whatever comes after the point it went back to:

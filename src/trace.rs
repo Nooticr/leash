@@ -11,8 +11,8 @@
 //! It reads a journal and nothing else: no program, no model, no network
 //! unless `--to` is given. Ids come from the run's id and the events' own
 //! keys, so the same journal exported twice gives the same trace. What a model
-//! was sent and what it answered is not exported: a trace goes to another
-//! system than the journal does.
+//! was sent and what it answered is exported only where that is asked for: a
+//! trace goes to another system than the journal does.
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -109,7 +109,55 @@ struct Tracer {
     /// `workflow.called` line, and once begun, its span.
     called: HashMap<String, Value>,
     offered: HashMap<String, usize>,
+    /// The run, where its trace is a caller's and other runs may be in it.
+    within: String,
+    /// Whether what was said is written too.
+    words: bool,
+    /// address -> what its model has not been shown yet: the task, then what
+    /// its tools answered.
+    unread: HashMap<String, Vec<Value>>,
+    /// address -> the calls its model made that are not sent yet: id, name
+    asked: HashMap<String, Vec<(String, String)>>,
+    /// span of a call -> the id the model gave it
+    ids: HashMap<usize, String>,
     last_ts: u64,
+}
+
+/// A text of a trace: a collector takes a few megabytes at once.
+fn cut(text: &str) -> String {
+    const MOST: usize = 20_000;
+    match text.char_indices().nth(MOST) {
+        Some((i, _)) => format!(
+            "{}... (cut: {} characters)",
+            &text[..i],
+            text.chars().count()
+        ),
+        None => text.to_string(),
+    }
+}
+
+/// A message, as the conventions write one.
+fn message(role: &str, part: Value) -> Value {
+    json!({"role": role, "parts": [part]})
+}
+
+fn text_part(text: &str) -> Value {
+    json!({"type": "text", "content": cut(text)})
+}
+
+/// The trace a caller says it is in, and the span that calls: W3C's
+/// `traceparent`, `00-<trace>-<span>-01`.
+pub fn parent_of(header: &str) -> Option<(String, String)> {
+    let mut parts = header.trim().split('-');
+    let (version, trace, span) = (parts.next()?, parts.next()?, parts.next()?);
+    let hex = |s: &str, n: usize| {
+        s.len() == n
+            && s.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            && s.bytes().any(|b| b != b'0')
+    };
+    let known = version.len() == 2 && version != "ff" && parts.next().is_some();
+    (known && hex(trace, 32) && hex(span, 16)).then(|| (trace.to_string(), span.to_string()))
 }
 
 impl Tracer {
@@ -121,7 +169,10 @@ impl Tracer {
         kind: u8,
         start: u64,
     ) -> usize {
-        let id = hex(&[&[self.trace.as_str()], key].concat(), 8);
+        let id = match self.within.is_empty() {
+            true => hex(&[&[self.trace.as_str()], key].concat(), 8),
+            false => hex(&[&[self.trace.as_str(), &self.within], key].concat(), 8),
+        };
         let parent = parent.map(|p| self.spans[p].id.clone());
         self.spans.push(Span {
             id,
@@ -167,6 +218,49 @@ impl Tracer {
         self.run
     }
 
+    /// What a turn's model was shown since its last one, and what it said.
+    fn said(&mut self, s: usize, addr: &str, d: &Value) {
+        let (shown, said) = match d["judge"] == true {
+            // A judge is asked once, and what it was asked is on its turn.
+            true => (
+                vec![message("user", text_part(d["text"].as_str().unwrap_or("")))],
+                vec![text_part(d["why"].as_str().unwrap_or(""))],
+            ),
+            false => {
+                let reply = &d["reply"];
+                let text = reply["text"].as_str().or(d["text"].as_str()).unwrap_or("");
+                let mut said: Vec<Value> = vec![];
+                if !text.is_empty() {
+                    said.push(text_part(text));
+                }
+                for c in reply["calls"].as_array().into_iter().flatten() {
+                    said.push(json!({"type": "tool_call", "id": c["id"], "name": c["name"], "arguments": c["args"]}));
+                    let of = |k: &str| c[k].as_str().unwrap_or("").to_string();
+                    let made = self.asked.entry(addr.to_string()).or_default();
+                    made.push((of("id"), of("name")));
+                }
+                (self.unread.remove(addr).unwrap_or_default(), said)
+            }
+        };
+        let (system, shown): (Vec<Value>, Vec<Value>) =
+            shown.into_iter().partition(|m| m["system"].is_string());
+        if let Some(own) = system.first() {
+            let own = json!([{"type": "text", "content": own["system"]}]);
+            self.attr(s, "gen_ai.system_instructions", own.to_string());
+        }
+        if !shown.is_empty() {
+            self.attr(s, "gen_ai.input.messages", Value::Array(shown).to_string());
+        }
+        if !said.is_empty() {
+            let stopped = match said.iter().any(|p| p["type"] == "tool_call") {
+                true => "tool_call",
+                false => "stop",
+            };
+            let all = json!([{"role": "assistant", "parts": said, "finish_reason": stopped}]);
+            self.attr(s, "gen_ai.output.messages", all.to_string());
+        }
+    }
+
     fn close(&mut self, s: usize, ts: u64) {
         if self.spans[s].end.is_none() {
             self.spans[s].end = Some(ts.max(self.spans[s].start));
@@ -189,6 +283,12 @@ impl Tracer {
 /// The trace of a run, as an OTLP/JSON `ExportTraceServiceRequest`.
 /// `service` names the service the spans come from.
 pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
+    otlp_with(events, service, false)
+}
+
+/// The same, with what was said to the models and to the tools, and what they
+/// answered, where `words`.
+pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, String> {
     let first = events.first().ok_or("no run here: the journal is empty")?;
     let started = events.iter().find(|e| e["kind"] == "run.started");
     let run_id = started
@@ -206,8 +306,14 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
         .unwrap_or("run")
         .to_string();
     let t0 = first["ts"].as_u64().unwrap_or(0);
+    let origin = started.map_or(&Value::Null, |e| &e["data"]["origin"]);
+    // Begun by a call that is part of a trace: the run goes on with it.
+    let under = origin["trace"].as_str().and_then(parent_of);
     let mut t = Tracer {
-        trace: hex(&[&run_id], 16),
+        trace: match &under {
+            Some((trace, _)) => trace.clone(),
+            None => hex(&[&run_id], 16),
+        },
         spans: vec![],
         run: 0,
         workflows: HashMap::new(),
@@ -221,10 +327,34 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
         models: HashMap::new(),
         called: HashMap::new(),
         offered: HashMap::new(),
+        within: String::new(),
+        words,
+        unread: HashMap::new(),
+        asked: HashMap::new(),
+        ids: HashMap::new(),
         last_ts: t0,
     };
-    let root = t.span(&["run"], None, format!("run {workflow}"), 1, t0);
+    // Two runs may stand under one call: each has spans of its own.
+    let key: &[&str] = match under {
+        Some(_) => &["run", &run_id],
+        None => &["run"],
+    };
+    let root = t.span(key, None, format!("run {workflow}"), 1, t0);
+    if let Some((_, span)) = &under {
+        t.spans[root].parent = Some(span.clone());
+        t.within = run_id.clone();
+    }
     t.run = root;
+    for of in [
+        "endpoint", "webhook", "schedule", "signal", "run", "step", "ready",
+    ] {
+        if origin[of].is_string() {
+            t.attr(root, &format!("leash.origin.{of}"), origin[of].clone());
+        }
+    }
+    if let (true, Some(e)) = (words, started) {
+        t.attr(root, "leash.inputs", cut(&e["data"]["inputs"].to_string()));
+    }
     t.attr(root, "leash.run.id", run_id.clone());
     t.attr(root, "leash.workflow", workflow.clone());
     if let Some(e) = started {
@@ -370,6 +500,15 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
                 t.attr(at, "leash.attempt", attempt as i64);
                 t.attempts.insert((addr.to_string(), attempt), at);
                 t.open_attempt.insert(addr.to_string(), at);
+                if t.words {
+                    let goal = d["goal"].as_str().unwrap_or("");
+                    let mut new = vec![message("user", text_part(goal))];
+                    if let Some(own) = d["system"].as_str().filter(|s| !s.is_empty()) {
+                        new.insert(0, json!({"system": cut(own)}));
+                    }
+                    t.unread.insert(addr.to_string(), new);
+                    t.asked.remove(addr);
+                }
             }
             // The attempt waited on a person and goes on: the part before
             // the wait ends here, with no error.
@@ -451,6 +590,9 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
                 if d["judge"] == true {
                     t.attr(s, "leash.judge", true);
                 }
+                if t.words {
+                    t.said(s, addr, d);
+                }
                 t.close(s, ts);
                 turns += 1;
                 tokens_in += d["input_tokens"].as_i64().unwrap_or(0);
@@ -473,6 +615,20 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
                 t.attr(s, "gen_ai.operation.name", "execute_tool");
                 t.attr(s, "gen_ai.tool.name", tool.clone());
                 t.attr(s, "leash.by", d["by"].clone());
+                if t.words {
+                    t.attr(s, "gen_ai.tool.call.arguments", cut(&d["args"].to_string()));
+                    // The first of the calls its model made under that name.
+                    let short = tool.rsplit('.').next().unwrap_or("");
+                    let made = t.asked.get_mut(addr);
+                    let id = made.and_then(|all| {
+                        let i = all.iter().position(|(_, n)| n == short || *n == tool)?;
+                        Some(all.remove(i).0)
+                    });
+                    if let Some(id) = id {
+                        t.attr(s, "gen_ai.tool.call.id", id.clone());
+                        t.ids.insert(s, id);
+                    }
+                }
                 t.calls.entry((addr.to_string(), tool)).or_default().push(s);
             }
             "tool.returned" => {
@@ -481,6 +637,19 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
                 if !open.is_empty() {
                     let s = open.remove(0);
                     t.close(s, ts);
+                    if t.words {
+                        let said = match &d["result"] {
+                            Value::String(s) => cut(s),
+                            v => cut(&v.to_string()),
+                        };
+                        t.attr(s, "gen_ai.tool.call.result", said.clone());
+                        if let Some(id) = t.ids.remove(&s) {
+                            let part =
+                                json!({"type": "tool_call_response", "id": id, "result": said});
+                            let new = t.unread.entry(addr.to_string()).or_default();
+                            new.push(message("tool", part));
+                        }
+                    }
                     if d["ok"] == false {
                         t.attr(s, "leash.failure.kind", d["kind"].clone());
                         t.attr(s, "leash.failure.status", d["status"].clone());
@@ -817,6 +986,11 @@ fn attrs(list: &[(String, Value)]) -> Vec<Value> {
 /// the full `…/v1/traces`). Headers come from `OTEL_EXPORTER_OTLP_HEADERS`
 /// (`name=value,name=value`), as for any OpenTelemetry exporter.
 pub fn send(trace: &Value, to: &str) -> Result<(), String> {
+    post(trace, to).map_err(|(_, why)| why)
+}
+
+/// The same, and of one that was not taken, whether it may be another time.
+pub(crate) fn post(trace: &Value, to: &str) -> Result<(), (bool, String)> {
     let url = if to.trim_end_matches('/').ends_with("/v1/traces") {
         to.to_string()
     } else {
@@ -834,7 +1008,11 @@ pub fn send(trace: &Value, to: &str) -> Result<(), String> {
     }
     match req.send_string(&trace.to_string()) {
         Ok(_) => Ok(()),
-        Err(ureq::Error::Status(code, _)) => Err(format!("{url} answered {code}")),
-        Err(e) => Err(format!("{url}: {e}")),
+        Err(ureq::Error::Status(code, _)) => Err((
+            // What it cannot read it never will.
+            !matches!(code, 400 | 413 | 422),
+            format!("{url} answered {code}"),
+        )),
+        Err(e) => Err((true, format!("{url}: {e}"))),
     }
 }

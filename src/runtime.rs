@@ -4015,6 +4015,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// shared notes are read.
     fn workflow_played(&mut self, wf: &'a Workflow, addr: &str, path: &str) -> R<Value> {
         let b = &wf.body;
+        // Forked past: what it hands in was given, and it is not played.
+        if let Some(v) = self.given_by_fork(addr) {
+            return Ok(v);
+        }
         // A workflow that had not begun when the run was told to stop does
         // not begin, and so has nothing to wind up.
         if self.journal.recorded(addr, "workflow.started", 0).is_none() {
@@ -6559,6 +6563,18 @@ impl<'a, 'h> Runtime<'a, 'h> {
             j.of_kind("run.forked").rev().find_map(|e| {
                 let mut all = e["data"]["set"].as_array().into_iter().flatten();
                 all.rfind(|s| s["run"] == *addr).map(|s| s["now"].clone())
+            })
+        })
+    }
+
+    /// What a `run` hands in without being played, where the run was forked
+    /// past it: it had not ended there.
+    fn given_by_fork(&self, addr: &str) -> Option<Value> {
+        self.journal.with(|j| {
+            j.of_kind("run.forked").rev().find_map(|e| {
+                let mut all = e["data"]["set"].as_array().into_iter().flatten();
+                all.rfind(|s| s["run"] == *addr && s["given"] == true)
+                    .map(|s| s["now"].clone())
             })
         })
     }

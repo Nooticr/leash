@@ -150,8 +150,9 @@ pub struct Back {
     /// The run as it stood before this step began: its address (`1.2`), its
     /// path (`main/draft`) or its name.
     pub before: Option<String>,
-    /// Steps that had ended (a `run` too), with another result, by their
-    /// name or by what the result is called; inputs of the run, with
+    /// Steps (a `run` too), by their name or by what the result is called:
+    /// one that had ended has another result, one that had not is given
+    /// this one and is not played; inputs of the run, with
     /// another value; and `let`s, which give this one in the new run.
     pub set: Vec<(String, Value)>,
 }
@@ -392,6 +393,7 @@ pub fn cut(
     };
     let mut changed = vec![];
     let mut now = vec![];
+    let mut given: Vec<(Given, Value)> = vec![];
     // With no point said, the run goes on from the last thing changed.
     let mut cut = point.unwrap_or(1);
     for (name, value) in &back.set {
@@ -415,10 +417,42 @@ pub fn cut(
                 changed.push((name.clone(), Value::Null));
                 continue;
             }
-            if point.is_some() && evs.iter().any(of) {
-                return Err(format!(
-                    "step {name} had not ended there: the fork plays it, so it has no result to change yet"
-                ));
+            // A step that has not ended there is given its result, and the
+            // new run goes on past it.
+            if let Some(g) = a_step(file, &evs, name)? {
+                let has = evs[..point.unwrap_or(total)]
+                    .iter()
+                    .position(|e| e["addr"] == g.addr.as_str());
+                let over = |e: &Value| {
+                    e["addr"] == "1"
+                        && matches!(
+                            e["kind"].as_str(),
+                            Some("run.done" | "run.failed" | "run.cancelled")
+                        )
+                };
+                if point.is_none() {
+                    match has {
+                        Some(i) => cut = cut.max(i),
+                        None if evs.iter().any(over) => {
+                            return Err(format!(
+                                "step {name} was not reached in {from}, which has ended: say where the new run goes on from too, with `--before <step>` or `--at <event>`"
+                            ))
+                        }
+                        None => cut = total,
+                    }
+                }
+                crate::expr::conform(value, &g.ty, file).map_err(|why| {
+                    format!(
+                        "{} hands in a {}: {why}",
+                        g.path,
+                        crate::expr::type_name(&g.ty)
+                    )
+                })?;
+                let key = if g.kind == "run" { "run" } else { "addr" };
+                now.push(json!({key: g.addr, "now": value, "given": true}));
+                changed.push((g.addr.clone(), Value::Null));
+                given.push((g, value.clone()));
+                continue;
             }
             let done = steps_of(&evs, ends);
             return Err(match done.is_empty() {
@@ -477,6 +511,19 @@ pub fn cut(
         "ts": stamp as u64, "plan": plan, "addr": "1", "path": kept[0]["path"],
         "kind": "run.forked", "k": format!("1|run.forked|0|{forks}"), "data": data,
     }));
+    // The step a run was forked past reads its result where it would have
+    // written it. A `run` finds it on the line above.
+    for (g, value) in given.iter().filter(|(g, _)| g.kind != "run") {
+        let (kind, n) = match g.kind {
+            "task" => ("task.done", 1),
+            _ => ("call.done", 0),
+        };
+        kept.push(json!({
+            "ts": stamp as u64, "plan": plan, "addr": g.addr, "path": g.path, "kind": kind,
+            "k": format!("{}|{kind}|{n}|0", g.addr),
+            "data": {"output": value, "given": by},
+        }));
+    }
     let done = Forked {
         kept: cut,
         dropped: total - cut,
@@ -594,6 +641,112 @@ fn a_let(
     Ok(Some(json!({
         "let": name, "addr": e["addr"], "path": e["path"], "idx": idx, "now": value,
     })))
+}
+
+/// A step a fork is given the result of, and goes on past.
+struct Given {
+    kind: &'static str,
+    addr: String,
+    path: String,
+    ty: Type,
+}
+
+/// The step of a name (its own, or what its result is called) in the last
+/// workflow begun that has it: where the runtime comes to it. `None`: no
+/// workflow the run began has a step of that name whose result can be given.
+fn a_step(file: &File, evs: &[Value], said: &str) -> Result<Option<Given>, String> {
+    let (at, name) = said.rsplit_once('/').unwrap_or(("", said));
+    let (name, idx) = name.split_at(name.find('[').unwrap_or(name.len()));
+    let begun = (evs.iter().rev()).filter(|e| e["kind"] == "workflow.started");
+    for e in begun {
+        let (addr, path) = (
+            e["addr"].as_str().unwrap_or(""),
+            e["path"].as_str().unwrap_or(""),
+        );
+        let last = path.rsplit('/').next().unwrap_or("");
+        if !at.is_empty() && at != path && at != last {
+            continue;
+        }
+        let of = last.split('[').next().unwrap_or("");
+        let mut steps = vec![];
+        for w in bodies(file, of) {
+            steps_named(file, w, name, false, &mut steps);
+        }
+        // By its own name before what its result is called.
+        steps.sort_by_key(|s| s.called != name);
+        let own = steps.first().is_some_and(|s| s.called == name);
+        steps.retain(|s| !own || s.called == name);
+        let step = match steps.len() {
+            0 => continue,
+            1 => steps.remove(0),
+            n => {
+                return Err(format!(
+                    "`{of}` has {n} steps called `{name}`: go back to before the one meant, and let the run play it"
+                ))
+            }
+        };
+        if step.looped && idx.is_empty() {
+            return Err(format!(
+                "`{name}` is a step of a loop, played once each time: say which, `{said}[0]` for the first, by the number `leash history` gives the steps beside it"
+            ));
+        }
+        if !step.looped && !idx.is_empty() {
+            return Err(format!(
+                "`{name}` is played once, not in a loop: name it `{}`",
+                said.strip_suffix(idx).unwrap_or(said)
+            ));
+        }
+        return Ok(Some(Given {
+            kind: step.kind,
+            addr: format!("{addr}.{}{idx}", step.num),
+            path: format!("{path}/{}{idx}", step.called),
+            ty: step.ty,
+        }));
+    }
+    Ok(None)
+}
+
+struct Named {
+    kind: &'static str,
+    called: String,
+    num: usize,
+    ty: Type,
+    looped: bool,
+}
+
+/// The tasks, calls and `run`s of this name in the steps of one workflow.
+fn steps_named(file: &File, list: &[Step], name: &str, looped: bool, out: &mut Vec<Named>) {
+    for s in list {
+        let (kind, called, made, num, ty) = match s {
+            Step::Task(t) => ("task", &t.name, &t.out_name, t.num, t.out_type.clone()),
+            Step::Call(c) => ("call", &c.out_name, &c.out_name, c.num, c.out_type.clone()),
+            Step::Run(r) if !r.background => {
+                let Some(w) = file.workflow(&r.target) else {
+                    continue;
+                };
+                ("run", &r.target, &r.out_name, r.num, w.out_type.clone())
+            }
+            // Another workflow, whose steps are its own.
+            Step::Workflow(w) => ("run", &w.name, &w.name, w.num, w.out_type.clone()),
+            other => {
+                let looped =
+                    looped || matches!(other, Step::For(_) | Step::Repeat(_) | Step::Follow(_));
+                for b in other.blocks() {
+                    steps_named(file, b, name, looped, out);
+                }
+                continue;
+            }
+        };
+        if called == name || made == name {
+            out.push(Named {
+                kind,
+                called: called.clone(),
+                num,
+                ty,
+                looped,
+            });
+        }
+    }
 }
 
 /// The steps of the workflows of this name, one inside another included.

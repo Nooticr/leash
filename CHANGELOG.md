@@ -40,9 +40,25 @@ that takes a file, nor one whose agents are shown a caller's text and can see pi
 **A workflow at a plain address: `route get "/tickets/{id}" as visitor { open: yes  reply: html }`.** The request begins a run, and
 what the workflow returns is the answer: JSON, a page, or a `HttpReply` that says its status and where it leads. Inputs come from
 the path, the query, a form or a JSON body (`body: order` for a whole one), each read as its type. For your own pages, a service that posts JSON
-where you tell it, a link in a letter. No script runs in a page, and a `location` leads to this server or to a host `egress` allows.
+where you tell it, a link in a letter; `"/"` is the front page. No script runs in a page, and a `location` leads to this server or to a host `egress` allows.
 - `text.to_html` writes Markdown as HTML with nothing of the text used as a tag; `text.escape_html` shows it as it is.
 - `keep journals last 1000`, in a policy, keeps the newest so many finished runs of each workflow.
+
+**`leash serve --trace http://collector:4318` sends what its runs do to an OpenTelemetry collector, while they do it.**
+Only `leash run` and `leash trace` could. Each span goes once, some seconds after its step ends; a collector that was down is
+sent what it missed; a run a person keeps waiting shows what it did before.
+- `--trace-words yes` (`serve`, `run`, `trace`) adds what the models and the tools were given and said, in the form of
+  OpenTelemetry's GenAI conventions. Left out unless asked for, as before.
+- A request with a `traceparent` header begins a run that is part of the caller's trace.
+
+**Going back past a step that never ended.** `leash fork ... --set answer='"yes"'` hands in what a step was to give that
+failed, or that still waited: the fork goes on from there. A step of a loop is `part[0]`.
+
+**A model that declines is a failure of its own: `declined`.** `on fail declined { use other }`. It was read as an answer of the
+wrong shape, and asked again as many times as there were attempts.
+
+**A test says which ids a run makes: `given order_id = "t-1"`**, for `let order_id = uuid()`; a list for those made one after the other.
+A test made from a recorded run says them.
 
 **`record: result`, on an agent, keeps its words out of the run's journal**: what it was asked, what it said, and what its tools were given and
 answered. What it hands in, its turns and their cost are there. A task cut short begins again, so such an agent has no tool that acts.

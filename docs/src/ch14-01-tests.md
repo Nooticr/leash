@@ -751,6 +751,9 @@ test "a note that is too long goes up to the owner" {
 
 - `given name = value` sets a value of the run's context (`use context`),
   one of the team's figures, or a note, as it stands when the run begins.
+- `given id = "t-1"` says what `let id = uuid()` gives, so that the test can name it
+  (`expect called charge(key: "t-1")`). A list, `["a", "b"]`, is for the ones made one after the other,
+  as in a loop. With no such line the id is the engine's, the same each time.
 - `given account("A") held` says that another run holds a [lock](ch12-04-locks.md#testing)
   as the run begins (`held shared`, `held for 5m`);
 - `given refund("A-17") = "refunded"` says that a tool done `once by` an

@@ -224,6 +224,13 @@ fn a_run_goes_back_over_http() {
     // Forked with another topic.
     let other = s.forked(&first, json!({"set": {"topic": "chickens"}, "as": "owner"}));
     assert_eq!(s.rest(&other)["output"], "joke 3 about chickens");
+    // Given what a step had not given there, the run goes on past it: no
+    // topic is asked for.
+    let past = s.forked(
+        &first,
+        json!({"before": "topic", "set": {"topic": "ducks"}, "as": "owner"}),
+    );
+    assert_eq!(s.rest(&past)["output"], "joke 4 about ducks");
     // The run it came from is as it was.
     assert_eq!(s.rest(&first)["output"], "joke 1 about socks");
 
@@ -266,9 +273,9 @@ fn a_run_goes_back_over_http() {
             "has no such input",
         ),
         (
-            json!({"before": "topic", "set": {"topic": "x"}, "as": "owner"}),
+            json!({"before": "topic", "set": {"topic": 7}, "as": "owner"}),
             400,
-            "had not ended there",
+            "hands in a Text",
         ),
     ] {
         let (got, v) = s.fork(&first, body.clone());
@@ -524,4 +531,124 @@ test "a text" {
         Ok(p) => format!("{:?}", p.test()[0].failures),
     };
     assert!(said.contains("Int"), "{said}");
+}
+
+/// A step that had not ended is given its result, and the new run goes on
+/// past it: a task, a `run`, one in a loop, one the run never came to.
+#[test]
+fn a_fork_goes_past_a_step_that_did_not_end() {
+    let src = r#"
+use roles { owner }
+agent writer { provider: http  url: "http://127.0.0.1:9" }
+workflow research(about: Text) -> Text {
+  on fail { notify owner "no"  abort }
+  task look -> found: Text { by: writer  goal: "Look up {about}"  ensure found.len > 3 }
+  return "{found}!"
+}
+workflow main(about: Text) -> Text {
+  on fail { notify owner "no"  abort }
+  let named = "about {about}"
+  run research(named) -> facts
+  let parts = for n in [1, 2] {
+    task part -> one: Text { by: writer  goal: "Part {n} of {facts}"  ensure one != "" }
+    yield one
+  }
+  ask owner -> ok: Bool { label: "Send it?"  show: parts.join(" ") }
+  task last -> end: Text { by: writer  goal: "End {facts}"  ensure end != "" }
+  return "{facts} {parts.join(" ")} {end}"
+}
+"#;
+    let dir = folder("past", src);
+    let leash = |args: &[&str]| {
+        let o = Command::new(env!("CARGO_BIN_EXE_leash"))
+            .args(args)
+            .current_dir(&dir)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        (
+            o.status.code(),
+            String::from_utf8_lossy(&o.stdout).to_string() + &String::from_utf8_lossy(&o.stderr),
+        )
+    };
+    let (code, said) = leash(&["run", ".", "about=ducks", "--journal", "a.jsonl"]);
+    assert_eq!(code, Some(1), "nobody answers there: {said}");
+    // Where the run that failed stopped, and on past it; the one after it
+    // was never come to, and says where from.
+    let (code, said) = leash(&[
+        "fork",
+        ".",
+        "a.jsonl",
+        "--to",
+        "no.jsonl",
+        "--set",
+        "last=\"x\"",
+    ]);
+    assert_eq!(code, Some(1), "{said}");
+    assert!(
+        said.contains("step last was not reached in a.jsonl"),
+        "{said}"
+    );
+    for (to, sets, why) in [
+        ("n1", vec!["part=\"x\""], "is a step of a loop"),
+        ("n2", vec!["facts[1]=\"x\""], "is played once"),
+        ("n3", vec!["facts=3"], "hands in a Text"),
+        ("n4", vec!["ok=true"], "no step ok ended"),
+    ] {
+        let to = format!("{to}.jsonl");
+        let mut args = vec!["fork", ".", "a.jsonl", "--to", &to, "--before", "facts"];
+        for s in &sets {
+            args.extend(["--set", s]);
+        }
+        let (code, said) = leash(&args);
+        assert_eq!(code, Some(1), "{said}");
+        assert!(said.contains(why), "{why}: {said}");
+    }
+    let (code, said) = leash(&[
+        "fork",
+        ".",
+        "a.jsonl",
+        "--to",
+        "b.jsonl",
+        "--before",
+        "facts",
+        "--set",
+        "facts=\"known\"",
+        "--set",
+        "part[1]=\"left\"",
+        "--set",
+        "part[0]=\"right\"",
+        "--set",
+        "last=\"fin\"",
+    ]);
+    assert_eq!(code, Some(0), "{said}");
+    let (code, said) = leash(&["run", ".", "--journal", "b.jsonl"]);
+    assert_eq!(code, Some(2), "it waits for the owner: {said}");
+    assert!(said.contains("Send it?"), "{said}");
+    let (code, said) = leash(&[
+        "answer", "b.jsonl", "1.3", "provide", "--value", "true", "--as", "owner",
+    ]);
+    assert_eq!(code, Some(0), "{said}");
+    let (code, said) = leash(&["run", ".", "--journal", "b.jsonl"]);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains("known right left fin"), "{said}");
+    let (code, said) = leash(&["audit", ".", "b.jsonl"]);
+    assert_eq!(code, Some(0), "{said}");
+    // Held to the task's own checks, as one that is replaced.
+    let (code, said) = leash(&[
+        "fork",
+        ".",
+        "a.jsonl",
+        "--to",
+        "c.jsonl",
+        "--set",
+        "look=\"abc\"",
+    ]);
+    assert_eq!(code, Some(0), "{said}");
+    let (code, said) = leash(&["run", ".", "--journal", "c.jsonl"]);
+    assert_eq!(code, Some(1), "{said}");
+    assert!(
+        said.contains("is refused as the task's own would be"),
+        "{said}"
+    );
 }

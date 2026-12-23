@@ -229,11 +229,15 @@ const USAGE: &str = "leash: a workflow language for agents
                [--drain-timeout 25] [--log text|json] [--metrics token|open|off]
                [--keep-alive 5] [--keep-alive-requests 1000] [--rate-limit N/s [--rate-burst N]]
                [--tls-cert cert.pem --tls-key key.pem] [--model MODEL] [--view yes]
+               [--trace http://collector:4318 [--trace-words yes] [--service NAME]]
                                          --view yes: a page at /view to look at the runs and answer
                                          what they ask, off unless asked for; it calls the
                                          server's own routes, with LEASH_TOKEN if there is one;
                                          --model: every agent that asks a provider's model on
                                          MODEL, as `leash run --model` says, while it serves;
+                                         --trace: what the runs do, sent to an OpenTelemetry collector
+                                         while they do it; --trace-words yes: with what the models
+                                         and the tools were given and said;
                                          --tls-cert, --tls-key (or LEASH_TLS_CERT, LEASH_TLS_KEY):
                                          HTTPS, off unless both are given;
                                          --max-runs: runs played at once, shared by the tenants in a
@@ -267,10 +271,10 @@ const USAGE: &str = "leash: a workflow language for agents
                                          cancel, scores, steps, judges, learn, memory, notes, carried,
                                          locks, emit, tick, rules, team and versions reads that tenant's folder
   leash history <RUN.jsonl>              the points of a run one can go back to
-  leash trace  <RUN.jsonl> [--to http://collector:4318] [--out FILE] [--service NAME]
+  leash trace  <RUN.jsonl> [--to http://collector:4318] [--out FILE] [--service NAME] [--trace-words yes]
                                          the run as OpenTelemetry spans (OTLP/JSON): printed, written,
                                          or sent to a collector. `leash run --trace URL` sends it
-                                         when the run ends
+                                         when the run ends, `leash serve --trace URL` as its runs go on
   leash fork   <program> <RUN.jsonl> --to NEW.jsonl [--before STEP | --at EVENT] [--set STEP=JSON ...] [--as ROLE]
                                          a new run: this one as it stood after an event, or with a
                                          step's result changed; `leash run --journal NEW.jsonl` plays it on
@@ -1666,10 +1670,33 @@ fn cmd_tools_check(program: &str) -> Result<i32, String> {
     Ok(if bad == 0 { 0 } else { 1 })
 }
 
+/// The name a trace's spans come under: `--service`, or what an OpenTelemetry
+/// exporter reads.
+fn trace_service(flags: &HashMap<String, String>) -> String {
+    let own = std::env::var("OTEL_SERVICE_NAME").ok();
+    let own = own.filter(|v| !v.is_empty());
+    flags
+        .get("service")
+        .cloned()
+        .or(own)
+        .unwrap_or("leash".into())
+}
+
+/// `--trace-words yes`: what the models and the tools said goes too.
+fn trace_words(flags: &HashMap<String, String>) -> Result<bool, String> {
+    match flags.get("trace-words").map(String::as_str) {
+        None | Some("no") => Ok(false),
+        Some("yes") => Ok(true),
+        Some(other) => Err(format!(
+            "--trace-words takes `yes` or `no`, not `{other}`: whether what the models and the tools said is sent too"
+        )),
+    }
+}
+
 /// A run as OpenTelemetry spans: printed, written to a file, or sent to a collector.
 fn cmd_trace(journal: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
-    let service = flags.get("service").map(String::as_str).unwrap_or("leash");
-    let trace = leash::trace::otlp(&leash::trace::read(journal)?, service)?;
+    let events = leash::trace::read(journal)?;
+    let trace = leash::trace::otlp_with(&events, &trace_service(flags), trace_words(flags)?)?;
     if let Some(to) = flags.get("to") {
         leash::trace::send(&trace, to)?;
         let n = trace["resourceSpans"][0]["scopeSpans"][0]["spans"]
@@ -2001,6 +2028,9 @@ fn cmd_versions_prune(path: &str, flags: &HashMap<String, String>) -> Result<i32
 /// What began a run, in a line: a signal, a spawn, a schedule.
 fn origin_line(o: &serde_json::Map<String, Value>) -> String {
     let text = |k: &str| o.get(k).and_then(|v| v.as_str()).unwrap_or("");
+    if o.keys().all(|k| k == "trace") {
+        return "a call of the application".to_string();
+    }
     if o.contains_key("schedule") {
         return format!("schedule {} ({})", text("schedule"), text("at"));
     }
@@ -4920,7 +4950,9 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
         if let (Some(to), Some(j)) = (flags.get("trace"), journal.as_deref()) {
             if !matches!(run.outcome, Outcome::Waiting) {
                 let sent = leash::trace::read(j)
-                    .and_then(|ev| leash::trace::otlp(&ev, "leash"))
+                    .and_then(|ev| {
+                        leash::trace::otlp_with(&ev, &trace_service(flags), trace_words(flags)?)
+                    })
                     .and_then(|t| leash::trace::send(&t, to));
                 if let Err(e) = sent {
                     eprintln!("the trace was not sent: {e}");
@@ -6605,6 +6637,15 @@ fn set_max_runs(flags: &HashMap<String, String>) -> Result<(), String> {
         .get("view")
         .is_some_and(|v| !matches!(v.as_str(), "no" | "false" | "off"));
     leash::serve_ops::set_view(view);
+    if let Some(url) = flags.get("trace") {
+        leash::trace_out::begin(leash::trace_out::To {
+            url: url.clone(),
+            service: trace_service(flags),
+            words: trace_words(flags)?,
+        })?;
+    } else if flags.contains_key("trace-words") {
+        return Err("--trace-words goes with --trace".into());
+    }
     match flags.get("metrics").map(String::as_str) {
         None | Some("token") => {}
         Some("open") => leash::serve_ops::set_metrics(leash::serve_ops::MetricsAccess::Open),

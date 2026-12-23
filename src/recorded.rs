@@ -1689,6 +1689,27 @@ fn beginning(file: &File, events: &[Value], w: &mut Writer) -> Result<Vec<String
             }
         }
     }
+    // The ids it made, by the name each `let` gave them, in order: a test
+    // makes others, and what its tools were called with would not be the same.
+    let mut ids: Vec<(&str, Vec<&Value>)> = vec![];
+    for e in events.iter().filter(|e| e["kind"] == "uuid.made") {
+        let step = e["path"].as_str().unwrap_or("").rsplit('/').next();
+        let name = step.unwrap_or("").split('[').next().unwrap_or("");
+        match ids.iter_mut().find(|(n, _)| *n == name) {
+            Some((_, all)) => all.push(&e["data"]["value"]),
+            None => ids.push((name, vec![&e["data"]["value"]])),
+        }
+    }
+    for (name, all) in ids {
+        let taken =
+            file.context.iter().any(|c| c == name) || wf.body.notes.iter().any(|n| n.name == name);
+        if !taken && crate::memory::makes_id(file, name) {
+            match all[..] {
+                [id] => given(name.to_string(), id, None),
+                _ => given(name.to_string(), &json!(all), None),
+            }
+        }
+    }
     let mut kept = HashSet::new();
     // What another run held, and for how long, when this one wanted it.
     let mut held: Vec<String> = others_met;

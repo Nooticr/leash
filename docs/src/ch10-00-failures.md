@@ -36,7 +36,7 @@ This chapter has three sections:
   written and which one plays, what the compiler refuses, and the hooks that
   observe a workflow's end.
 - [Kinds of failure](ch10-02-kinds.md) shows how the engine sorts each
-  failure into one of eight kinds, how `on fail transient`, `on fail auth`
+  failure into one of nine kinds, how `on fail transient`, `on fail auth`
   and the others give each its own handling, with waits and backoff, and why
   a tool that is not connected is not called again in the same run.
 - [Putting right what was done](ch10-03-undo.md) takes back the hotel when the flight

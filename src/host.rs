@@ -413,6 +413,11 @@ pub trait Host: Send {
     fn so_far(&mut self, _at: (&str, &str), _attempt: u32, _scope: &Value) -> Option<String> {
         None
     }
+    /// In a test: what `let id = uuid()` gives, where the test says it
+    /// (`given id = "t-1"`).
+    fn id_given(&mut self, _name: &str) -> Option<String> {
+        None
+    }
     /// In a test: a call that was not waited for to its end was made all the
     /// same, and the next has the next answer of its line.
     fn tool_was_late(&mut self, _full: &str, _args: &Value) {}

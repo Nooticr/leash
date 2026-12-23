@@ -6760,7 +6760,7 @@ test "a spike begins the campaign, from where the team stands" {
     refused(
         &(TEAM.to_string()
             + "\ntest \"t\" {\n  run watch() as owner\n  given visitors = 3\n  expect done\n}\n"),
-        "neither in `use context` nor one of the team's metrics",
+        "neither in `use context`, nor one of the team's metrics, nor an id the program makes (`let visitors = uuid()`)",
     );
     refused(
         &(TEAM.to_string() + "\ntest \"t\" {\n  run watch() as owner\n  expect begun nobody\n}\n"),

@@ -328,10 +328,12 @@ pub(crate) fn accept(listener: TcpListener, serve: Arc<dyn Fn(Conn) + Send + Syn
             let requests = IN_FLIGHT.load(Ordering::SeqCst).max(0);
             let runs = WALKING.load(Ordering::SeqCst).max(0);
             if requests + runs == 0 {
+                crate::trace_out::flush();
                 eprintln!("leash: stopped: what was under way has ended");
                 return;
             }
             if Instant::now() >= until {
+                crate::trace_out::flush();
                 eprintln!(
                     "leash: stopped at the end of the drain time: {requests} request(s) cut; {runs} run(s) still walking are left in their journals and resumed at the next start"
                 );
@@ -596,6 +598,8 @@ struct Ctx {
     began: Instant,
     status: u16,
     counted: bool,
+    /// The trace the caller is in (`traceparent`).
+    trace: Option<String>,
 }
 
 thread_local! {
@@ -650,6 +654,10 @@ pub(crate) fn answering(method: &str, path: &str, headers: &HashMap<String, Stri
             began: Instant::now(),
             status: 0,
             counted: true,
+            trace: headers
+                .get("traceparent")
+                .filter(|v| crate::trace::parent_of(v).is_some())
+                .map(|v| v.trim().to_string()),
         })
     });
     Answering
@@ -684,6 +692,11 @@ impl Drop for Answering {
 /// The id of the request this thread answers.
 pub(crate) fn request_id() -> Option<String> {
     CTX.with(|c| c.borrow().as_ref().map(|c| c.id.clone()))
+}
+
+/// The trace the request this thread answers is part of.
+pub(crate) fn trace_parent() -> Option<String> {
+    CTX.with(|c| c.borrow().as_ref().and_then(|c| c.trace.clone()))
 }
 
 /// The status this thread answered with.

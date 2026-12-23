@@ -2526,7 +2526,6 @@ impl<'a> Checker<'a> {
                     format!("{what}: `{}` has a route there already: one method and one path, one workflow", o.name),
                 );
             }
-            let first = r.parts().next().map_or("", |(p, _)| p).to_string();
             let words: String = r
                 .parts()
                 .take_while(|(_, is)| !is)
@@ -2544,12 +2543,6 @@ impl<'a> Checker<'a> {
                 self.err(
                     line,
                     format!("{what}: a webhook is there: give the route another path"),
-                );
-            }
-            if ["mcp", "view", "members", "tenants"].contains(&first.as_str()) {
-                self.err(
-                    line,
-                    format!("{what}: `/{first}` is the server's own: give the route another path"),
                 );
             }
         }
@@ -4106,6 +4099,7 @@ impl<'a> Checker<'a> {
                     TestStep::Given(n, _)
                         if !self.f.context.contains(n)
                             && self.f.metric(n).is_none()
+                            && !crate::memory::makes_id(self.f, n)
                             && !n.split_once('.').is_some_and(|(set, name)| {
                                 self.f.note_decl("", Some(set), name).is_some()
                             })
@@ -4117,7 +4111,7 @@ impl<'a> Checker<'a> {
                         self.err(
                             t.line,
                             format!(
-                                "test \"{}\": `{n}` is neither in `use context` nor one of the team's metrics{}",
+                                "test \"{}\": `{n}` is neither in `use context`, nor one of the team's metrics, nor an id the program makes (`let {n} = uuid()`){}",
                                 t.name,
                                 if self.f.workflow(&t.workflow).is_some_and(|w| !w.body.notes.is_empty()) {
                                     format!(" (nor a note of `{}`)", t.workflow)

@@ -4805,7 +4805,9 @@ let <name> = uuid()
 **Meaning.** A version 7 UUID, as a `Text`: random, and beginning with the
 time. A step of its own, written on the journal (`uuid.made`): a run played
 again reads the same one. It stands alone in a `let` of a workflow, not in
-an `fn`, a rule or another value. In a test it is the same each time.
+an `fn`, a rule or another value. In a test it is the same each time, or what
+the test says: `given id = "t-1"`, or `given id = ["a", "b"]` for the ones
+made one after the other.
 
 **Example.**
 
@@ -5149,7 +5151,7 @@ on fail validation, capability { notify <role> "{failed_tool}: {failure_reason}"
 on fail [<kind>] when <yes or no> { retry 5 backoff 200ms jitter }
 ```
 
-**Meaning.** Every failure of a tool or a model is read into one of eight
+**Meaning.** Every failure of a tool or a model is read into one of nine
 kinds; `on fail <kind>` says what each does. Any other name after `on fail`
 is refused.
 
@@ -5162,6 +5164,7 @@ is refused.
 | `capability` | the tool cannot do this | 404, 405, 410, 501 |
 | `unavailable` | the tool's server is not there | "not connected", a refused connection |
 | `output` | the model's result was refused (type or `ensure`) | the engine |
+| `declined` | the model will not do it | the provider's `refusal`, or its filter |
 | `other` | none of these (a shut gate, a person's no, a policy limit) | |
 
 - A section for a kind is written beside the plain `on fail`, in any order;
@@ -7155,6 +7158,7 @@ never asked for.
 |---|---|
 | `run wf(a: v) [as role]` | the run to play (required) |
 | `given name = value` | a context value, a team metric or a note, as the run begins |
+| `given id = "t-1"` | what `let id = uuid()` gives; a list for the ones made one after the other |
 | `given tool("value") = answer` | a tool done `once by` an input was done for that value before the run, with that answer |
 | `given <workflow>(<which>) running \| waiting [shows v]` | another run there is: by what it is `one per` of, or by its id, which a `spawn` is then given |
 | `given <workflow>(<which>) done [after <duration>] returns v`, `failed "<why>"`, `cancelled "<why>"` | one that is over, or will be after so long |
@@ -8103,7 +8107,8 @@ no program, `leash run` uses the current directory.
 | `leash adopt <program> <RUN.jsonl> [--workflow NAME] [--as NAME]` | keeps a workflow an agent wrote in that run as `workflows/NAME.leash`, for a person to read; never writes over a file |
 | `leash history <RUN.jsonl>` | the points of a run one can go back to |
 | `leash fork <program> <RUN.jsonl> --to NEW.jsonl [--before STEP \| --at EVENT] [--set STEP=JSON ...] [--as ROLE]` | a new run from a point of an old one, with an input, a step's result or a `let` changed |
-| `leash trace <RUN.jsonl> [--to URL] [--out FILE] [--service NAME]` | the run as OpenTelemetry spans |
+| `leash trace <RUN.jsonl> [--to URL] [--out FILE] [--service NAME] [--trace-words yes]` | the run as OpenTelemetry spans; `--trace-words yes`: with what the models and the tools were given and said |
+| `leash serve <program> --trace URL [--trace-words yes] [--service NAME]` | what the runs do, sent to an OTLP collector while they do it |
 | `leash migrate <program> <RUN.jsonl> [--as ROLE] [--dry-run yes]` | carries a waiting run to the program as it is now |
 | `leash versions [prune] <program> [--runs DIR]` | the versions runs are on; prune those no run needs |
 | `leash versions plan <program> [--runs DIR] [--json yes] [--check yes]` | before deploying: which waiting runs would move and why others would not; `--check yes` exits 1 if any would stay on an earlier version |

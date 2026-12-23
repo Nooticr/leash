@@ -41,6 +41,36 @@ const RESERVED: [&str; 7] = [
     "endpoints",
 ];
 
+/// The other first words the server answers under: a route there would hide
+/// what is the operator's (`POST /pause`), or be hidden by it.
+const ANSWERED: [&str; 25] = [
+    "a2a",
+    "agents",
+    "carried",
+    "follows",
+    "health",
+    "listeners",
+    "locks",
+    "mcp",
+    "members",
+    "memory",
+    "metrics",
+    "notes",
+    "once",
+    "openapi.json",
+    "org",
+    "pause",
+    "ready",
+    "resume",
+    "rules",
+    "shifts",
+    "tenants",
+    "tokens",
+    "transport",
+    "versions",
+    "view",
+];
+
 /// What follows an endpoint's own path.
 const OWN: [&str; 3] = ["runs", "socket", "openapi.json"];
 
@@ -93,6 +123,10 @@ pub fn route_path_ok(r: &Route) -> Result<(), String> {
     let Some(rest) = r.path.strip_prefix('/') else {
         return Err("a path begins with `/`: \"/orders/{id}\"".into());
     };
+    // The front page: the server has none of its own.
+    if rest.is_empty() {
+        return Ok(());
+    }
     if rest.starts_with('{') {
         return Err("a path begins with a word, not with an input: \"/orders/{id}\"".into());
     }
@@ -114,6 +148,12 @@ pub fn route_path_ok(r: &Route) -> Result<(), String> {
             words.push('/');
             words.push_str(seg);
         }
+    }
+    let first = words[1..].split('/').next().unwrap_or("");
+    if ANSWERED.contains(&first) {
+        return Err(format!(
+            "`/{first}` is the server's own: give the route another path (`/app/{first}`)"
+        ));
     }
     match path_ok(&words) {
         // What an endpoint answers under its own path is free here.

@@ -104,6 +104,21 @@ impl Reply {
     }
 }
 
+/// A model that will not do it, as OpenAI's API says so: in words of its own
+/// (`refusal`), or by a filter that kept the answer back. Asked again in the
+/// same words it says the same, so the attempt ends there.
+fn declined(choice: &Value) -> Result<(), String> {
+    let why = choice["message"]["refusal"].as_str().unwrap_or("").trim();
+    if !why.is_empty() {
+        let why = crate::expr::short(&Value::from(why), 300);
+        return Err(format!("the model declined: {why}"));
+    }
+    if choice["finish_reason"] == "content_filter" {
+        return Err("the model declined (a filter of the provider kept its answer back)".into());
+    }
+    Ok(())
+}
+
 /// A request a service refused, with what it said and how long it asks to be
 /// left alone.
 struct Turned {
@@ -1100,6 +1115,7 @@ impl LiveHost {
         body["stream"] = json!(true);
         body["stream_options"] = json!({"include_usage": true});
         let mut text = String::new();
+        let mut refusal = String::new();
         let mut calls: Vec<Value> = vec![];
         let mut finish = Value::Null;
         let mut usage = json!({});
@@ -1132,6 +1148,9 @@ impl LiveHost {
             }
             if let (Some(t), true) = (d["reasoning_content"].as_str(), shown) {
                 self.piece(req, "thinking", t);
+            }
+            if let Some(t) = d["refusal"].as_str() {
+                refusal.push_str(t);
             }
             for tc in d["tool_calls"].as_array().into_iter().flatten() {
                 let i = tc["index"].as_u64().unwrap_or(calls.len() as u64) as usize;
@@ -1167,6 +1186,9 @@ impl LiveHost {
         let mut msg = json!({"role": "assistant", "content": if text.is_empty() { Value::Null } else { json!(text) }});
         if !calls.is_empty() {
             msg["tool_calls"] = Value::Array(calls);
+        }
+        if !refusal.is_empty() {
+            msg["refusal"] = json!(refusal);
         }
         Ok(
             json!({"choices": [{"message": msg, "finish_reason": finish}], "usage": usage, "timings": timings}),
@@ -1726,6 +1748,7 @@ impl LiveHost {
         if v["choices"][0]["finish_reason"] == "length" {
             return Err(cut_short(a));
         }
+        declined(&v["choices"][0])?;
         let (fresh, held) = prompt_tokens(&v);
         let mut turn = Turn {
             raw: msg.clone(),
@@ -1978,6 +2001,7 @@ impl LiveHost {
         if v["choices"][0]["finish_reason"] == "length" {
             return Err(cut_short(a));
         }
+        declined(&v["choices"][0])?;
         // What the model said, without what it thought first: a server
         // that does not take the thinking apart (vLLM without a reasoning
         // parser, a server of its own on an accelerator) leaves it in the

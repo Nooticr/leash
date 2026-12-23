@@ -410,7 +410,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 self.stop_here()?;
                 let value = match u.what {
                     Making::Moment => Value::from(crate::keep::stamp(self.clock())),
-                    Making::Id => Value::from(self.new_id(&a)?),
+                    Making::Id => Value::from(match self.host.id_given(&u.name) {
+                        Some(said) => said,
+                        None => self.new_id(&a)?,
+                    }),
                     Making::Length => Value::from(self.journal.with(|j| j.events.len())),
                 };
                 self.emit(

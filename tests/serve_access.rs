@@ -38,6 +38,12 @@ workflow quote(item: Text = "x") -> Text {
   access { run: [owner, visitor]  decide: [owner] }
   return "{tenant.name}: {item}"
 }
+
+workflow price(item: Text) -> Text {
+  route get "/price/{item}" as visitor { key: ACCESS_TEST_DOOR_KEY }
+  access { run: [owner, visitor]  decide: [owner] }
+  return "{tenant.name}: {item}"
+}
 "#;
 
 fn dir(name: &str) -> PathBuf {
@@ -73,6 +79,7 @@ fn env() {
     std::env::set_var("LEASH_TOKEN", OPERATOR);
     std::env::remove_var("LEASH_TOKEN_PREVIOUS");
     std::env::set_var("ACCESS_TEST_DOOR_KEY", "door-key");
+    std::env::set_var("ACCESS_TEST_DOOR_KEY__ACME", "acme-door-key");
 }
 
 fn serve_program(name: &str) -> (String, PathBuf) {
@@ -639,6 +646,19 @@ fn a_tenant_token_is_no_key_to_a_door() {
             );
         }
     }
+    // Nor of a plain address, on its own server or on the operator's: the key
+    // a tenant has there is what opens it, and the shared one does not.
+    for token in [&tokens[0], &tokens[1]] {
+        for at in ["/tenants/acme/price/mug", "/price/mug"] {
+            let (code, text) = call("GET", &format!("{base}{at}"), Some(token), &[], None);
+            assert!(refused(code) || code == 404, "{at}: {code} {text}");
+        }
+    }
+    let at = format!("{base}/tenants/acme/price/mug");
+    let (code, text) = call("GET", &at, Some("door-key"), &[], None);
+    assert_eq!(code, 401, "{text}");
+    let (code, text) = call("GET", &at, Some("acme-door-key"), &[], None);
+    assert!(code == 200 && text.contains("mug"), "{code} {text}");
 }
 
 /// Tokens are given, listed and taken back by the operator; one taken back
@@ -1115,4 +1135,37 @@ fn in_a_workspace_a_tenant_token_is_held_to_its_tenant_too() {
         Some(ping),
     );
     assert_eq!(code, 403);
+}
+
+/// No program takes a path of the server for its own page: every first word
+/// the server answers under is refused in a `route`.
+#[test]
+fn a_route_takes_no_path_of_the_servers() {
+    let mut own: Vec<String> = tenant_routes().into_iter().map(|(_, p)| p).collect();
+    own.extend(fixed_paths());
+    let first = |p: &String| {
+        let p = p
+            .trim_matches('/')
+            .strip_prefix("tenants/acme/")
+            .unwrap_or(p.trim_matches('/'));
+        p.split('/').next().unwrap_or("").to_string()
+    };
+    let mut words: Vec<String> = own.iter().map(first).filter(|w| !w.is_empty()).collect();
+    words.sort();
+    words.dedup();
+    assert!(words.len() > 15, "{words:?}");
+    for w in words {
+        let src = format!(
+            "use roles {{ owner, visitor }}\nworkflow w() -> Text {{\n  route get \"/{w}\" as visitor {{ open: yes }}\n  access {{ run: [owner, visitor] }}\n  return \"x\"\n}}\n"
+        );
+        let said = match leash::Program::parse(&src) {
+            Ok(_) => panic!("`/{w}` is the server's, and a program may take it"),
+            Err(e) => e.join("\n"),
+        };
+        let dotted = w.starts_with('.') && said.contains("each part of a path");
+        assert!(
+            dotted || said.contains(&format!("`/{w}` is the server's own")),
+            "{said}"
+        );
+    }
 }

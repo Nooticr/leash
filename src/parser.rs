@@ -7844,7 +7844,7 @@ impl<'s> Parser<'s> {
 
     /// `route post "/orders/{id}" as visitor { open: yes  body: order }`, in a
     /// workflow: a plain address of the web, answered by what the run returns.
-    fn route(&mut self) -> PResult<Route> {
+    fn plain_address(&mut self) -> PResult<Route> {
         const METHODS: [&str; 5] = ["get", "post", "put", "patch", "delete"];
         let line = self.line();
         self.bump();
@@ -8243,7 +8243,7 @@ impl<'s> Parser<'s> {
                     || matches!(self.peek_n(2), Tok::Str(_))
                         && matches!(self.peek_n(1), Tok::Ident(_)))
             {
-                b.routes.push(self.route()?);
+                b.routes.push(self.plain_address()?);
             } else if self.is_kw("access") && matches!(self.peek_n(1), Tok::Sym("{")) {
                 b.access = Some(self.access()?);
             } else if self.is_kw("calls") && matches!(self.peek_n(1), Tok::Sym("{")) {

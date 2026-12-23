@@ -8,7 +8,7 @@ same way however often it is made. A plain `on fail` treats all of these
 alike: it retries a 401 twice and then tells someone a message too vague to
 act on.
 
-So the engine reads every failure of a model or a tool into one of eight
+So the engine reads every failure of a model or a tool into one of nine
 *kinds*, and `on fail <kind>` gives each kind its own handling. This section
 keeps the welcome note of [the previous section](ch10-01-on-fail.md), and
 points its agent at small local servers that answer every request with an
@@ -25,6 +25,7 @@ error, so that each kind can be seen in a real run without a model.
 | `capability` | the tool cannot do this | 404, 405, 410, 501; "not supported", "not implemented", "unknown tool" |
 | `unavailable` | the tool or model is not connected, or its server is not there | "not connected", a connection refused, a host name not found |
 | `output` | the model's own result was refused: not of its type, or an `ensure` did not hold | the engine itself |
+| `declined` | the model will not do it, and said so | the provider's own word for it (`refusal`), or a filter that kept the answer back |
 | `other` | none of these: a gate that is shut, a person's no, a limit of the policy | |
 
 The engine reads the HTTP status first, then the words of the answer: a 502
@@ -32,7 +33,8 @@ that says "not connected" is `unavailable`. What neither places is `other`.
 A model's failure is read the same way as a tool's: a model that answers 401
 is `auth`, one that answers 429 is `quota`. `output` is the one kind that no
 service produces; it is the kind of an attempt that a task's `ensure`
-refused.
+refused. A model that `declined` says the same when asked the same, so give it a section of its own,
+`on fail declined { ask owner "The model will not do this" { provide | abort } }`, and spare the retries.
 
 The set is closed. Any other name after `on fail` is refused, with the list:
 
@@ -50,7 +52,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:5:11: `network` is not a kind of failure (the kinds: transient, auth, quota, validation, capability, unavailable, output, other)
+main.leash:5:11: `network` is not a kind of failure (the kinds: transient, auth, quota, validation, capability, unavailable, output, declined, other)
 ```
 
 ## The form
@@ -684,7 +686,7 @@ tools](ch08-01-declaring.md)).
 
 ## Summary
 
-- Every failure of a model or a tool has one of eight kinds, read from its
+- Every failure of a model or a tool has one of nine kinds, read from its
   status and its words; `output` is a refused answer.
 - `on fail <kind> { … }` handles a kind: its own retries, a `backoff` that
   doubles, a `wait`, then `notify` and `ask` or `abort`. One that only tries

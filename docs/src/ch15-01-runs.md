@@ -679,6 +679,10 @@ it was: the run has said "4500 cents asked back" already, and does not say it tw
   It may be written several times, and each value must be of the right type. Without
   `--before` or `--at`, the run goes on from the last thing changed, and everything after it is
   played again on the new value: "what would it have written, had the plan been this one?"
+- **`--set` of a step that had not ended** gives its result and goes on past it. A task failed at four in the
+  morning, and you know the answer: `--set plan='"by train"'` writes a run that goes on after `plan`,
+  without asking its agent. The value is held to the task's checks. A step the run never came to needs to be told
+  where to go on from (`--before STEP`), and one in a loop is named with its number, `part[0]`.
 - **`--set` changes a `let` too**, what the workflow has gathered on the way:
   `--before age --set named='["Ada", "Paris"]'`. A `let` leaves no record of its own, so say with
   `--before` or `--at` where the run goes on from. What the program makes from it later is made
@@ -698,8 +702,10 @@ again if its step is played again.
 
 `leash trace run.jsonl` writes the run as OpenTelemetry spans (OTLP/JSON):
 printed, written with `--out`, or sent to a collector with `--to
-http://collector:4318`; `leash run --trace URL` sends it when the run ends.
-What a model was sent and answered is not exported; it stays in the journal.
+http://collector:4318`; `leash run --trace URL` sends it when the run ends,
+and `leash serve --trace URL` [while its runs go on](ch15-02-serving.md#traces).
+What a model was sent and answered stays in the journal, unless you add
+`--trace-words yes`.
 
 ## Exit codes
 

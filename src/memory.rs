@@ -433,6 +433,21 @@ pub fn tasks(f: &File) -> Vec<&Task> {
     out
 }
 
+/// Whether the program makes an id of that name (`let id = uuid()`).
+pub fn makes_id(f: &File, name: &str) -> bool {
+    fn walk(steps: &[Step], name: &str) -> bool {
+        steps.iter().any(|s| {
+            let here = match s {
+                Step::Made(u) => u.what == crate::ast::Making::Id && u.name == name,
+                Step::Workflow(w) => walk(&w.body.steps, name),
+                _ => false,
+            };
+            here || s.blocks().into_iter().any(|b| walk(b, name))
+        })
+    }
+    f.workflows.iter().any(|w| walk(&w.body.steps, name))
+}
+
 /// Every `ask` step of the program, nested ones too.
 pub fn asks(f: &File) -> Vec<&crate::ast::AskStep> {
     fn walk<'a>(steps: &'a [Step], out: &mut Vec<&'a crate::ast::AskStep>) {

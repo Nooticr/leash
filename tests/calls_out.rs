@@ -469,3 +469,99 @@ main() -> Text {{ task t -> out: Text {{ by: {by} goal: "Say" ensure out != "" }
         "a key is never written in a program",
     );
 }
+
+/// A model that says it will not do it is not asked again and again for a
+/// result: the attempt ends on its first answer, with its words.
+#[test]
+fn a_model_that_declines_is_asked_once() {
+    let at = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = at.local_addr().unwrap().port();
+    let asked = Arc::new(Mutex::new(0));
+    let count = asked.clone();
+    std::thread::spawn(move || {
+        for s in at.incoming().flatten() {
+            let mut r = BufReader::new(&s);
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                r.read_line(&mut line).unwrap();
+                let low = line.to_ascii_lowercase();
+                if let Some(v) = low.strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap();
+                }
+                if line.trim().is_empty() {
+                    break;
+                }
+            }
+            r.read_exact(&mut vec![0u8; length]).unwrap();
+            let mut n = count.lock().unwrap();
+            *n += 1;
+            let body = match *n {
+                1 => json!({"choices": [{"message": {"content": null, "refusal": "I can't help with that."}, "finish_reason": "stop"}], "usage": {}}),
+                _ => json!({"choices": [{"message": {"content": ""}, "finish_reason": "content_filter"}], "usage": {}}),
+            }
+            .to_string();
+            let mut out = &s;
+            let _ = write!(out, "HTTP/1.1 200 X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+        }
+    });
+    let src = format!(
+        r#"use roles {{ owner }}
+agent base {{ provider: openai  url: "http://127.0.0.1:{port}/v1"  model: "m" }}
+main() -> Text {{
+  task t -> out: Text {{
+    by: base  goal: "Say"  ensure out != ""
+    on fail declined {{ notify owner "It would not: {{failure_reason}}"  abort }}
+    on fail {{ retry 3  notify owner "It failed"  abort }}
+  }}
+  return out
+}}
+"#
+    );
+    for (n, why) in [
+        (1, "the model declined: I can't help with that."),
+        (2, "a filter of the provider kept its answer back"),
+    ] {
+        let Outcome::Failed(said) = play(&src, json!({})) else {
+            panic!("it was taken for a result")
+        };
+        assert!(said.contains(why), "{said}");
+        assert_eq!(*asked.lock().unwrap(), n);
+    }
+}
+
+/// The ids a run makes are what the test says, so that it can name them; past
+/// those it gives, they are made as they always were.
+#[test]
+fn a_test_gives_the_ids_a_run_makes() {
+    let src = r#"use roles { owner }
+workflow one(n: Int) -> Text { let mark = uuid()  return "{n}:{mark}" }
+main(n: Int) -> Text {
+  let id = uuid()
+  let each = for i in range(0, n) { let part = uuid()  yield part }
+  run one(n) -> last
+  return "{id} {each.join(" ")} {last}"
+}
+"#;
+    let told = |lines: &str| {
+        let src = format!("{src}\ntest \"t\" {{\n  run main(n: 2) as owner\n  {lines}\n}}\n");
+        match Program::parse(&src) {
+            Ok(p) => p.test()[0].failures.join("\n"),
+            Err(e) => e.join("\n"),
+        }
+    };
+    let all = "given id = \"o-1\"\n  given part = [\"a\", \"b\", \"c\"]\n  given mark = \"m\"";
+    assert_eq!(
+        told(&format!("{all}\n  expect result == \"o-1 a b c 2:m\"")),
+        ""
+    );
+    // One text is the first of them, and the second is another.
+    assert_eq!(
+        told("given part = \"a\"\n  expect result.contains(\" a \")\n  expect !result.contains(\"a a\")"),
+        ""
+    );
+    let wrong = told("given id = 3\n  expect done");
+    assert!(wrong.contains("given `id`: an id is a Text"), "{wrong}");
+    let wrong = told("given ids = \"x\"\n  expect done");
+    assert!(wrong.contains("nor an id the program makes"), "{wrong}");
+}
