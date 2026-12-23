@@ -849,7 +849,7 @@ pub fn prove(
     // The version the run is on, when it is kept: the types of what waits are
     // then compared with what they were. Who may move a run is the rule of
     // the version it is on.
-    let on = crate::versions::on(program, journal).unwrap_or(None);
+    let on = crate::versions::on_shared(program, journal).unwrap_or(None);
     if !by.is_empty() {
         let began = j.events[0]["data"]["by"].as_str().unwrap_or("");
         let rules = on

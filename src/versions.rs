@@ -32,7 +32,8 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// The folder, beside the journals, where versions are kept.
 pub const DIR: &str = ".versions";
@@ -340,7 +341,7 @@ pub fn is_kept(journal: &str, plan: &str) -> bool {
 }
 
 /// The manifest of a kept version whose every file is as it was kept.
-pub fn unchanged(store: &Path, plan: &str) -> Result<Value, String> {
+fn unchanged(store: &Path, plan: &str) -> Result<Value, String> {
     if !plan.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(format!("`{plan}` is not a plan"));
     }
@@ -364,12 +365,19 @@ pub fn unchanged(store: &Path, plan: &str) -> Result<Value, String> {
 }
 
 /// What a kept version holds, in one word: two copies that say the same
-/// (its locks included) read as the same program. None: it is not there.
-pub fn holds(kept: &Path) -> Option<String> {
-    let manifest: Value =
-        serde_json::from_str(&std::fs::read_to_string(kept.join(MANIFEST)).ok()?).ok()?;
-    let sums: BTreeMap<String, String> = serde_json::from_value(manifest["files"].clone()).ok()?;
-    Some(sha(format!("{:?} {sums:?}", manifest["entry"]).as_bytes()))
+/// (its locks included) read as the same program.
+fn holds(manifest: &Value) -> String {
+    sha(format!("{} {}", manifest["entry"], {
+        let mut files: Vec<(String, String)> = manifest["files"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(f, s)| (f.clone(), s.to_string()))
+            .collect();
+        files.sort();
+        json!(files)
+    })
+    .as_bytes())
 }
 
 /// A kept version, read back as a program. `now` is the program as it stands:
@@ -454,6 +462,74 @@ pub fn on(now: &Program, journal: &str) -> Result<Option<Program>, String> {
         return Ok(None);
     }
     load(&store_of(journal), &plan, now).map(Some)
+}
+
+/// An earlier version held in memory, and what it was read from.
+struct Held {
+    program: Arc<Program>,
+    /// What its copy holds (`holds`), and that copy's store: its locks are
+    /// read from there while it plays.
+    holds: String,
+    store: PathBuf,
+    /// The model the program was put on when it was read.
+    on_model: Option<String>,
+    used: Instant,
+}
+
+/// The earlier versions this process holds: see `on_shared`.
+static HELD: Mutex<Vec<Held>> = Mutex::new(vec![]);
+
+/// The same as `on`, the program shared by everything that asks for it: a
+/// server that starts on a new version has, for each of its tenants, runs
+/// that wait on the one before, and asks for it at each look at each of
+/// them. It is read once for every copy that holds the same files and the
+/// same locks; each copy is still held to its checksums each time.
+pub fn on_shared(now: &Program, journal: &str) -> Result<Option<Arc<Program>>, String> {
+    let Ok(text) = std::fs::read_to_string(journal) else {
+        return Ok(None);
+    };
+    let Some(plan) = plan_of(&text) else {
+        return Ok(None);
+    };
+    drop(text);
+    if plan == now.plan || !is_kept(journal, &plan) {
+        return Ok(None);
+    }
+    let store = store_of(journal);
+    let holds = holds(&unchanged(&store, &plan)?);
+    let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+    // From this very copy, or from one still there and still the same.
+    let found = held.iter_mut().find(|h| {
+        h.program.plan == plan
+            && h.holds == holds
+            && h.program.root == now.root
+            && h.on_model == now.on_model
+            && (h.store == store
+                || unchanged(&h.store, &plan).is_ok_and(|m| self::holds(&m) == holds))
+    });
+    if let Some(h) = found {
+        h.used = Instant::now();
+        return Ok(Some(h.program.clone()));
+    }
+    let mut program = load(&store, &plan, now)?;
+    crate::footprint::slim(&mut program);
+    let program = Arc::new(program);
+    held.push(Held {
+        program: program.clone(),
+        holds,
+        store,
+        on_model: now.on_model.clone(),
+        used: Instant::now(),
+    });
+    Ok(Some(program))
+}
+
+/// Lets go of the earlier versions nothing has asked for since `idle`, but
+/// for those a run is being played on.
+pub fn let_go(idle: Duration) {
+    HELD.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|h| Arc::strong_count(&h.program) > 1 || h.used.elapsed() < idle);
 }
 
 /// A kept version, and the runs beside it that are on it.
