@@ -1249,11 +1249,11 @@ test "a step inside a branch taken is owed like any other" {
     refused(
         &program(
             r#"
-  if n > 1 { return "a" }
+  for i in [1, 2] { if i > n { return "a" } }
   ensure n > 0
   return "b""#,
         ),
-        "`return` inside a block",
+        "`return` inside a loop",
     );
 }
 

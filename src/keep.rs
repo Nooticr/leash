@@ -290,11 +290,23 @@ pub fn show(ms: u64) -> String {
         .unwrap_or_else(|| ms.to_string())
 }
 
-/// A date or a moment, written as a text, in milliseconds.
-pub fn moment(text: &str) -> Option<u64> {
-    use chrono::{NaiveDate, NaiveDateTime, TimeZone};
+/// A date or a moment, written as a text, in milliseconds. One that says no
+/// offset (a date is its first moment) is read in `zone`, the run's own, as
+/// `today` is; UTC when it has none.
+pub fn moment(text: &str, zone: Option<&str>) -> Option<u64> {
+    use chrono::{LocalResult, NaiveDate, NaiveDateTime, TimeZone};
     let t = text.trim();
-    let utc = |n: NaiveDateTime| chrono::Utc.from_utc_datetime(&n).timestamp_millis();
+    let tz = zone
+        .and_then(|z| z.parse::<chrono_tz::Tz>().ok())
+        .unwrap_or(chrono_tz::Tz::UTC);
+    let utc = |n: NaiveDateTime| match tz.from_local_datetime(&n) {
+        LocalResult::Single(t) | LocalResult::Ambiguous(t, _) => t.timestamp_millis(),
+        // The clocks jump over it: the moment they come out at.
+        LocalResult::None => tz
+            .from_local_datetime(&(n - chrono::Duration::hours(3)))
+            .earliest()
+            .map_or(0, |t| (t + chrono::Duration::hours(3)).timestamp_millis()),
+    };
     let ms = if let Ok(d) = NaiveDate::parse_from_str(t, "%Y-%m-%d") {
         utc(d.and_hms_opt(0, 0, 0)?)
     } else if let Ok(d) = chrono::DateTime::parse_from_rfc3339(t) {
@@ -1786,14 +1798,6 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                                     r.target
                                 ),
                             ));
-                        } else if let Some(set) = target.body.shared.first() {
-                            out.push((
-                                r.line,
-                                format!(
-                                    "`run {}`: it reads the shared notes `{set}`, which a run reads as it begins: begin it with `spawn`, a schedule or a signal",
-                                    r.target
-                                ),
-                            ));
                         }
                     }
                 }
@@ -1813,6 +1817,23 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
             .filter(|a| !a.handed)
             .map(|a| a.name.clone())
             .collect()
+    }
+    // An agent's tool is played within the run that uses it, as `run` is.
+    for (_, full) in f
+        .tools
+        .iter()
+        .filter(|e| e.workflows)
+        .flat_map(|e| &e.remote)
+    {
+        let Some(n) = f.workflow(full).and_then(|w| w.body.notes.first()) else {
+            continue;
+        };
+        out.push((
+            n.line,
+            format!(
+                "`{full}` is offered to an agent as a tool, and keeps notes, which belong to the runs it begins itself: keep them at the top of the file (`notes office {{ ... }}`), where every workflow may read them"
+            ),
+        ));
     }
     for q in &f.queues {
         for h in &q.helpers {

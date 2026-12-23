@@ -48,9 +48,9 @@ const DECLARES: [&str; 20] = [
 ];
 
 /// Steps that reach outside: a model, a tool, a person, another run.
-const REACHES: [&str; 12] = [
+const REACHES: [&str; 13] = [
     "run", "call", "ask", "task", "follow", "emit", "wait", "post", "spawn", "start", "await",
-    "hold",
+    "hold", "undo",
 ];
 
 /// Steps that only mean something inside a workflow.
@@ -164,6 +164,7 @@ fn reaching(word: &str) -> String {
         "task" => "a `task` is done by a model".into(),
         "wait" => "`wait` waits on time or a signal".into(),
         "hold" => "`hold` waits for a lock that other runs take".into(),
+        "undo" => "`undo` is played when a workflow fails".into(),
         _ => format!("`{word}` reaches outside the engine"),
     }
 }

@@ -300,13 +300,20 @@ impl Inbox for FileInbox {
     }
 }
 
-/// The signals a run has taken, by id.
+/// The signals a run has taken, by id: but those a way of a race heard, did
+/// nothing with, and gave back as it lost (`race.settled`, `back`).
 pub fn taken(events: &[Value]) -> HashSet<String> {
-    events
-        .iter()
-        .filter(|e| e["kind"] == "signal.received")
-        .filter_map(|e| e["data"]["id"].as_str().map(String::from))
-        .collect()
+    let mut taken = HashSet::new();
+    for e in events {
+        if e["kind"] == "signal.received" {
+            taken.extend(e["data"]["id"].as_str().map(String::from));
+        } else if e["kind"] == "race.settled" {
+            for id in e["data"]["back"].as_array().into_iter().flatten() {
+                taken.remove(id.as_str().unwrap_or(""));
+            }
+        }
+    }
+    taken
 }
 
 /// The waits a run has not yet ended, each as `{addr, step, round, signal,

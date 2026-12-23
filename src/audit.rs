@@ -173,6 +173,8 @@ pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
                 && e["data"]["ok"] == true
         });
         let kept = (w.audit.planned, w.audit.done, w.audit.remaining.len());
+        // The workflow walked before it came to its `return`.
+        w.left = None;
         w.step(child, &wf.name, "workflow.done", 0);
         w.steps(&wf.body.steps, child, "", 0);
         if !ended {
@@ -283,8 +285,8 @@ impl Walker<'_> {
     /// Walks steps in plan order. `after` is where the previous step ended.
     fn steps(&mut self, steps: &[Step], addr: &str, idx: &str, mut after: usize) -> usize {
         for s in steps {
-            // Left by a `break` or a `continue`: what follows in the item
-            // was never to be played.
+            // Left by a `break` or a `continue`, or by a `return`: what
+            // follows in the item, or the workflow, was never to be played.
             if self.left.is_some() {
                 break;
             }
@@ -302,6 +304,8 @@ impl Walker<'_> {
                 Step::Workflow(w) => {
                     let a = format!("{addr}.{}{idx}", w.num);
                     let inner = self.steps(&w.body.steps, &a, "", after);
+                    // It returned early, and what follows it goes on.
+                    self.left = None;
                     after = self
                         .step(&a, &w.name, "workflow.done", after)
                         .unwrap_or(inner);
@@ -318,6 +322,7 @@ impl Walker<'_> {
                         continue;
                     };
                     let inner = self.steps(&target.body.steps, &a, "", after);
+                    self.left = None;
                     after = self
                         .step(&a, &r.target, "workflow.done", after)
                         .unwrap_or(inner);
@@ -337,6 +342,14 @@ impl Walker<'_> {
                         _ => &h.steps,
                     };
                     after = self.steps(played, addr, idx, after);
+                }
+                // Written down is what is owed of it. What it holds is played
+                // only where the workflow, or the item, fails.
+                Step::Undo(u) => {
+                    let a = format!("{addr}.{}{idx}", u.num);
+                    after = self.step(&a, "undo", "undo.ready", after).unwrap_or(after);
+                    self.lane(&u.steps, addr, idx, after, false);
+                    self.left = None;
                 }
                 Step::Made(u) => {
                     let a = format!("{addr}.{}{idx}", u.num);
@@ -532,7 +545,10 @@ impl Walker<'_> {
                             .push(format!("{addr}{idx} ensure {}", en.src()));
                     }
                 }
-                Step::Return(..) | Step::Yield(..) => {}
+                Step::Yield(..) => {}
+                // In an `if`: what follows in the workflow was not to be
+                // played. (It never stands in a loop.)
+                Step::Return(..) => self.left = Some(true),
                 Step::Break(_) => self.left = Some(true),
                 Step::Continue(_) => self.left = Some(false),
             }

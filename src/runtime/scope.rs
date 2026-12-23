@@ -593,6 +593,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 &message,
                 &["approve", "reject"],
                 ctx,
+                need.timeout.as_deref(),
             );
             match asked {
                 Ok(ans) if ans["answer"] == "approve" => {

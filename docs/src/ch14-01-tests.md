@@ -567,7 +567,9 @@ ok    each message is sorted on its own  (11 events)
 
 An `answer` line takes a `when` too, for a question asked in a loop: `answer
 said when guest == "Ana" with provide "yes"`. Such a line answers every question
-its condition holds for, and a line without one answers the rest.
+its condition holds for. A line without one answers one question, the next that
+no `when` answers: two guests left take two lines, and a run whose questions
+outnumber the lines is `waiting`.
 
 The condition reads what stands where the task runs: here `m`, the loop's
 item; elsewhere `round` and `previous(...)` in a `repeat`, and the values

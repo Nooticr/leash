@@ -185,6 +185,12 @@ fn steps(f: &File, list: &[Step], addr: &str, idx: &str, depth: usize) -> Vec<No
                     out.extend(steps(f, b, addr, idx, depth));
                 }
             }
+            Step::Undo(u) => {
+                let mut n = Node::new(format!("{addr}.{}{idx}", u.num), "undo", Kind::Call);
+                n.note = "if it fails or is stopped".into();
+                out.push(n);
+                out.extend(steps(f, &u.steps, addr, idx, depth));
+            }
             Step::Race(r) => {
                 for (k, way) in r.ways.iter().enumerate() {
                     out.extend(steps(f, way, addr, &format!("{idx}[{k}]"), depth));
@@ -200,7 +206,7 @@ fn steps(f: &File, list: &[Step], addr: &str, idx: &str, depth: usize) -> Vec<No
                 n.is_loop = Some(Loop {
                     def: l.def,
                     letter: c,
-                    parallel: l.parallel,
+                    parallel: l.parallel.as_ref().and_then(crate::ast::Width::fixed),
                     what: format!("for each {}", l.var),
                     repeat: false,
                 });
@@ -400,7 +406,8 @@ impl View {
                 st.status = Status::Running;
                 st.started.get_or_insert(ts);
             }
-            "workflow.done" | "call.done" | "wait.done" | "lock.taken" | "lock.timeout" => {
+            "workflow.done" | "undo.ready" | "call.done" | "wait.done" | "lock.taken"
+            | "lock.timeout" => {
                 let st = self.steps.entry(addr).or_default();
                 st.status = Status::Done;
                 st.ended = Some(ts);
@@ -1165,7 +1172,7 @@ impl<'v> Draw<'v> {
 
     /// The items of a loop: those under way in full, the others counted.
     fn items_of(&mut self, n: &Node, wf_addr: &str, l: &Loop, inner: &str, subst: &[(char, u64)]) {
-        let (count, _) = self.items(wf_addr, l);
+        let (count, width) = self.items(wf_addr, l);
         if count == 0 {
             // Not begun: the steps of one item, as the plan has them.
             let kids = &n.children;
@@ -1231,7 +1238,7 @@ impl<'v> Draw<'v> {
                 Row::More(w) => {
                     let mut row = Line::default();
                     row.push(branch, C::Dim);
-                    let slot = if l.parallel.unwrap_or(1) > 1 {
+                    let slot = if width.unwrap_or(1) > 1 {
                         " · waiting for a slot"
                     } else {
                         ""

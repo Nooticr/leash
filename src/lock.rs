@@ -577,6 +577,7 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
     let mut w = Walk {
         f,
         takes: HashMap::new(),
+        base: 0,
         out,
     };
     for wf in &f.workflows {
@@ -646,6 +647,9 @@ struct Walk<'a> {
     f: &'a File,
     /// The locks each workflow takes, its own steps and what they run.
     takes: HashMap<&'a str, BTreeSet<usize>>,
+    /// How many of the locks held around are held by whoever runs the
+    /// workflow walked.
+    base: usize,
     out: Vec<(usize, String)>,
 }
 
@@ -716,7 +720,17 @@ impl<'a> Walk<'a> {
                 }
                 // Nested, it is written here: what it takes is looked at
                 // step by step, under what is held around it.
-                Step::Workflow(w) => self.steps(&w.body.steps, around),
+                Step::Workflow(w) => {
+                    let base = std::mem::replace(&mut self.base, around.len());
+                    self.steps(&w.body.steps, around);
+                    self.base = base;
+                }
+                // Played once the workflow is over: what it held is let go of.
+                Step::Undo(u) => {
+                    let mut left = around[..self.base].to_vec();
+                    self.steps(&u.steps, &mut left);
+                    continue;
+                }
                 _ if !around.is_empty() => {
                     for w in self.runs(s) {
                         for l in self.taken_by(w) {

@@ -446,6 +446,11 @@ pub struct Retries {
     pub backoff: Option<u64>,
 }
 
+/// Whether what failed is gone on without: `on fail { ... skip }`.
+pub fn skips(acts: &[Action]) -> bool {
+    acts.iter().any(|a| matches!(a, Action::Skip))
+}
+
 pub fn retries(sect: &[Action]) -> Retries {
     let mut r = Retries {
         count: 0,
@@ -491,6 +496,7 @@ pub fn program_handles(file: &crate::ast::File, kind: FailKind) -> bool {
         list.iter().any(|s| {
             let own = match s {
                 Step::Task(t) => t.on_fail.as_deref().is_some_and(|a| handles(a, kind)),
+                Step::Call(c) => c.on_fail.as_deref().is_some_and(|a| handles(a, kind)),
                 Step::Workflow(w) => workflow(&w.body, kind),
                 _ => false,
             };

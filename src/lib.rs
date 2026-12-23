@@ -3096,6 +3096,26 @@ pub fn spawned(journal: &str) -> Result<Vec<String>, String> {
         .collect())
 }
 
+/// When time does something to an open question: its limit passes, or the one
+/// after which somebody else is asked too. None when it never does, or has.
+fn question_due(events: &[Value], ask: &Value) -> Option<u64> {
+    let d = &ask["data"];
+    let since = d["at"].as_u64().or(ask["ts"].as_u64())?;
+    let ms = |v: &Value| expr::duration_ms(v.as_str()?).and_then(|ms| u64::try_from(ms).ok());
+    let context = &d["context"];
+    let said = |kind: &str| {
+        let of = |e: &&Value| e["kind"] == kind && e["addr"] == ask["addr"];
+        events.iter().rev().find(of).is_some()
+    };
+    let limit = ms(&d["timeout"]).filter(|_| !said("ask.timeout"));
+    let backup = ms(&context["backup"]["after"]).filter(|_| !d["backup"].is_string());
+    [limit, context["timeout_ms"].as_u64(), backup]
+        .into_iter()
+        .flatten()
+        .min()
+        .map(|ms| since.saturating_add(ms))
+}
+
 /// Where a run stands, from its journal alone: its state, every step reached
 /// with its own state, the questions open, and the output or the reason.
 pub fn status(journal: &str) -> Result<Value, String> {
@@ -3239,6 +3259,11 @@ pub fn status(journal: &str) -> Result<Value, String> {
     let wakes_at = wakes_at
         .into_iter()
         .chain(waits_lock.iter().filter_map(|w| w["until"].as_u64()))
+        .min();
+    // And a question with a limit is looked at when it passes.
+    let wakes_at = wakes_at
+        .into_iter()
+        .chain(open.iter().filter_map(|e| question_due(&j.events, e)))
         .min();
     if run == "running" && (!pending.is_empty() || wakes_at.is_some()) {
         run = "waiting";

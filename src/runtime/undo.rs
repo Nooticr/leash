@@ -1,0 +1,279 @@
+//! `undo { ... }`: how what a workflow did is put right when it does not come
+//! to its end.
+//!
+//! Where one stands, nothing is played: it is written down (`undo.ready`),
+//! with the values its steps read as they are there. A workflow that then
+//! fails, or is told to stop, plays those it wrote down, the last one first;
+//! an item of an `isolated` loop that fails plays its own, and is set aside.
+//!
+//! What happens is on the journal. `undo.begun` says that the workflow is
+//! over and why: a run cut short from there on, and played again, plays none
+//! of its steps again (what failed might pass this time, over things that
+//! have been undone), only what is left to put right. Each one ends with
+//! `undo.done` or `undo.failed`; one that fails does not keep the others
+//! from being played, and people are told of it.
+
+use super::*;
+use crate::ast::Undo;
+
+/// One that was written down and not played yet.
+struct Left {
+    addr: String,
+    num: usize,
+    idx: String,
+    with: HashMap<String, Value>,
+}
+
+/// The `undo` numbered `num` among these steps, however deep in the workflow.
+fn find(steps: &[Step], num: usize) -> Option<&Undo> {
+    steps.iter().find_map(|s| match s {
+        Step::Undo(u) if u.num == num => Some(u),
+        s => s.blocks().into_iter().find_map(|b| find(b, num)),
+    })
+}
+
+fn any(steps: &[Step]) -> bool {
+    steps
+        .iter()
+        .any(|s| matches!(s, Step::Undo(_)) || s.blocks().into_iter().any(any))
+}
+
+impl<'a, 'h> Runtime<'a, 'h> {
+    /// Writes one down. A run that was just told to stop does so too: what
+    /// stands ahead of it is done.
+    pub(super) fn undo_step(&mut self, u: &'a Undo, addr: &str, path: &str, idx: &str) {
+        let a = format!("{addr}.{}{idx}", u.num);
+        if self.journal.recorded(&a, "undo.ready", 0).is_some() {
+            return;
+        }
+        let mut with = serde_json::Map::new();
+        for w in &u.words {
+            if let Some(v) = self.scopes.iter().rev().find_map(|s| s.get(w)) {
+                with.insert(w.clone(), v.clone());
+            }
+        }
+        self.emit(
+            &a,
+            &format!("{path}/undo{idx}"),
+            "undo.ready",
+            0,
+            json!({"with": with, "def": u.def}),
+        );
+    }
+
+    /// Why the workflow at `at` (or the item) was over, if what it did was
+    /// already being put right when the run was cut short. One that was told
+    /// to stop is walked again: nothing new is done in it.
+    pub(super) fn undone(&self, at: &str) -> Option<Stop> {
+        let e = self.journal.recorded(at, "undo.begun", 0)?;
+        (e["data"]["stopped"] != true)
+            .then(|| Stop::Failed(e["data"]["why"].as_str().unwrap_or("").to_string()))
+    }
+
+    /// The steps of an item of a loop: one that fails in an `isolated` loop is
+    /// undone alone, before it is set aside.
+    pub(super) fn item_steps(&mut self, f: &'a For, addr: &str, path: &str, idx: &str) -> R<Flow> {
+        if f.isolated.is_none() || !any(&f.steps) {
+            return self.steps(&f.steps, addr, path, idx);
+        }
+        let r = match self.undone(&format!("{addr}{idx}")) {
+            Some(why) => Err(why),
+            None => self.steps(&f.steps, addr, path, idx),
+        };
+        // Stopped, or out of what the whole run may spend: the workflow is
+        // over, and undoes all it did.
+        if !matches!(r, Err(Stop::Failed(_))) || self.spent_out() {
+            return r;
+        }
+        self.wind_back(&f.steps, addr, path, idx, r)
+    }
+
+    /// What `steps` had written down is played, if `result` says that they
+    /// did not come to their end.
+    pub(super) fn wind_back<T>(
+        &mut self,
+        steps: &'a [Step],
+        addr: &str,
+        path: &str,
+        idx: &str,
+        result: R<T>,
+    ) -> R<T> {
+        let (why, stopped) = match &result {
+            Err(Stop::Failed(why)) => (why.clone(), false),
+            Err(Stop::Cancelled) => (self.halted().map(|s| s.reason).unwrap_or_default(), true),
+            _ => return result,
+        };
+        if !any(steps) {
+            return result;
+        }
+        let at = format!("{addr}{idx}");
+        let left = self.left_to_undo(addr, idx);
+        if left.is_empty() && self.journal.recorded(&at, "undo.begun", 0).is_none() {
+            return result;
+        }
+        self.emit(
+            &at,
+            path,
+            "undo.begun",
+            0,
+            json!({"why": why, "stopped": stopped, "of": left.len()}),
+        );
+        // Played to the end, whoever says stop meanwhile: this is how it stops.
+        let winding = std::mem::replace(&mut self.winding, true);
+        let mut waits = false;
+        for l in left {
+            let Some(u) = find(steps, l.num) else {
+                continue;
+            };
+            let p = format!("{path}/undo{}", l.idx);
+            match self.undo_one(u, addr, path, l.idx, l.with) {
+                Ok(()) => self.emit(&l.addr, &p, "undo.done", 0, json!({"def": u.def})),
+                Err(Stop::Waiting) if !stopped => {
+                    waits = true;
+                    break;
+                }
+                Err(e) => {
+                    let why = match e {
+                        Stop::Failed(m) => m,
+                        _ => "it waits for an answer, and the run was told to stop".into(),
+                    };
+                    self.emit(
+                        &l.addr,
+                        &p,
+                        "undo.failed",
+                        0,
+                        json!({"reason": why, "line": u.line, "def": u.def}),
+                    );
+                }
+            }
+        }
+        self.winding = winding;
+        if waits {
+            return Err(Stop::Waiting);
+        }
+        let not: Vec<String> = self.not_undone(addr, idx);
+        if not.is_empty() {
+            return result;
+        }
+        // What was done and could not be put right is for a person to see to.
+        let said = not.join("; ");
+        let mut roles = self.decide.last().cloned().unwrap_or_default();
+        if roles.is_empty() && !self.role.is_empty() {
+            roles.push(self.role.clone());
+        }
+        let name = self.flows.last().cloned().unwrap_or_default();
+        let over = match stopped {
+            true => "was stopped".to_string(),
+            false => format!("failed ({why})"),
+        };
+        for role in roles {
+            let words =
+                format!("`{name}` {over}, and what it had done could not all be put right: {said}");
+            self.note(&at, path, &role, &words);
+            // The run fails for the same reason: they have been told.
+            if at == "1" {
+                self.told.store(true, Ordering::SeqCst);
+            }
+        }
+        result.map_err(|e| match e {
+            Stop::Failed(why) => Stop::Failed(format!("{why} (and not put right: {said})")),
+            e => e,
+        })
+    }
+
+    /// One of them, with the values it was written down with.
+    fn undo_one(
+        &mut self,
+        u: &'a Undo,
+        addr: &str,
+        path: &str,
+        idx: String,
+        with: HashMap<String, Value>,
+    ) -> R<()> {
+        // Where the workflow failed may be deep in it: none of what stood
+        // around that step stands around this one.
+        let depth = self.scopes.len();
+        self.scopes.push(with);
+        let item_at = self.item_at.take();
+        let rounds = std::mem::take(&mut self.rounds);
+        let reads = std::mem::take(&mut self.round_reads);
+        let measures = std::mem::take(&mut self.round_measures);
+        let r = self.steps(&u.steps, addr, path, &idx).map(|_| ());
+        (self.rounds, self.round_reads, self.round_measures) = (rounds, reads, measures);
+        self.item_at = item_at;
+        self.scopes.truncate(depth);
+        r
+    }
+
+    /// Those written down by the workflow at `addr` (by its item `idx`) and
+    /// not played yet, the last one first.
+    fn left_to_undo(&self, addr: &str, idx: &str) -> Vec<Left> {
+        self.journal.with(|j| {
+            j.of_kind("undo.ready")
+                .rev()
+                .filter_map(|e| {
+                    let a = e["addr"].as_str()?;
+                    let (num, at) = own(a, addr, idx)?;
+                    let over = ["undo.done", "undo.failed"]
+                        .iter()
+                        .any(|k| j.recorded(a, k, 0).is_some());
+                    (!over).then(|| Left {
+                        addr: a.to_string(),
+                        num,
+                        idx: at.to_string(),
+                        with: e["data"]["with"]
+                            .as_object()
+                            .into_iter()
+                            .flatten()
+                            .map(|(k, v)| (k.clone(), v.clone()))
+                            .collect(),
+                    })
+                })
+                .collect()
+        })
+    }
+
+    /// What could not be put right there, and why.
+    fn not_undone(&self, addr: &str, idx: &str) -> Vec<String> {
+        self.journal.with(|j| {
+            j.of_kind("undo.failed")
+                .filter(|e| {
+                    e["addr"]
+                        .as_str()
+                        .is_some_and(|a| own(a, addr, idx).is_some())
+                })
+                .map(|e| {
+                    format!(
+                        "line {}: {}",
+                        e["data"]["line"],
+                        e["data"]["reason"].as_str().unwrap_or("")
+                    )
+                })
+                .collect()
+        })
+    }
+}
+
+/// The number and the items of a step at `a`, if it is one of the workflow at
+/// `addr` itself, played in its item `idx`.
+fn own<'s>(a: &'s str, addr: &str, idx: &str) -> Option<(usize, &'s str)> {
+    let rest = a.strip_prefix(addr)?.strip_prefix('.')?;
+    let (num, at) = rest.split_at(rest.find('[').unwrap_or(rest.len()));
+    (!at.contains('.') && at.starts_with(idx)).then_some((num.parse().ok()?, at))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_step_is_known_as_the_workflow_s_own() {
+        use super::own;
+        assert_eq!(own("1.4", "1", ""), Some((4, "")));
+        assert_eq!(own("1.4[2]", "1", ""), Some((4, "[2]")));
+        assert_eq!(own("1.4[2][0]", "1", "[2]"), Some((4, "[2][0]")));
+        assert_eq!(own("1.4[20]", "1", "[2]"), None);
+        // One of a workflow it runs is that workflow's.
+        assert_eq!(own("1.4.1", "1", ""), None);
+        assert_eq!(own("1.4[1].2", "1", ""), None);
+        assert_eq!(own("10.4", "1", ""), None);
+    }
+}

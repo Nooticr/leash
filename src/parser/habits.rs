@@ -11,10 +11,10 @@ use super::*;
 use crate::fault;
 
 /// The first words of the steps, for one that is a letter or two away.
-const STEPS: [&str; 26] = [
+const STEPS: [&str; 27] = [
     "task", "call", "let", "say", "run", "ask", "for", "if", "match", "repeat", "parallel",
     "ensure", "return", "yield", "break", "continue", "wait", "emit", "spawn", "start", "follow",
-    "fail", "workflow", "post", "hold", "race",
+    "fail", "workflow", "post", "hold", "race", "undo",
 ];
 
 /// The first words of what a file declares, for the same.
@@ -420,7 +420,7 @@ impl Parser<'_> {
             // A step begun as it should be, and written another way.
             "call" => "`call` is written `call tool(input: value) -> name: Type`".into(),
             "fail" => "`fail` says why, in quotes: `fail \"nothing to send\"`".into(),
-            "wait" => "`wait` is given a time, `wait 5m`, or a signal, `wait for signal answered timeout 3d -> answer`".into(),
+            "wait" => "`wait` is given a time, `wait 5m` or `wait n * 30s`, a moment, `wait until day`, or a signal, `wait for signal answered timeout 3d -> answer`".into(),
             "emit" => "`emit` is written `emit signal(value)`".into(),
             "spawn" => "`spawn` is written `spawn workflow(value) -> name`".into(),
             "start" => "`start` is written `start workflow(value) -> job`, and `await job -> name` takes what it gives".into(),

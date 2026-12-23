@@ -423,6 +423,19 @@ fn steps(
             Step::Race(r) => out.push(race(f, r, addr, depth, idx, agent)),
             Step::Seq(list) => out.extend(steps(f, list, addr, depth, idx, agent)),
             Step::Hold(h) => out.push(hold(f, h, addr, depth, idx, agent)),
+            Step::Undo(u) => {
+                let mut n = Node::new(
+                    at(u.num),
+                    "undo",
+                    "undo",
+                    "undo    ",
+                    "if the workflow fails or is stopped".into(),
+                    depth,
+                    u.line,
+                );
+                n.children = steps(f, &u.steps, addr, depth + 1, idx, agent);
+                out.push(n);
+            }
             Step::Made(u) => out.push(Node::new(
                 at(u.num),
                 &u.name,
@@ -664,8 +677,10 @@ fn steps(
                 )
                 .with("var", json!(l.var))
                 .with("seq", json!(l.seq));
-                if let Some(p) = l.parallel {
-                    n = n.with("parallel", json!(p));
+                match &l.parallel {
+                    Some(Width::Fixed(p)) => n = n.with("parallel", json!(p)),
+                    Some(Width::Of(_, src)) => n = n.with("parallel", json!(src)),
+                    None => {}
                 }
                 if l.first.is_some() {
                     n = n.with("first", json!(l.first_src));
@@ -736,9 +751,9 @@ fn touched(events: &[Value]) -> Vec<(String, &'static str)> {
         let state = match e["kind"].as_str().unwrap_or("") {
             "wait.started" | "lock.waiting" => "waiting",
             "follow.started" | "watch.looked" | "follow.looked" | "lock.taken" => "running",
-            "call.done" | "said" | "signal.emitted" | "wait.done" | "run.spawned"
-            | "metric.posted" | "note.written" | "follow.done" | "watch.done" | "lock.released"
-            | "lock.timeout" | "uuid.made" | "now.read" => "done",
+            "undo.ready" | "call.done" | "said" | "signal.emitted" | "wait.done"
+            | "run.spawned" | "metric.posted" | "note.written" | "follow.done" | "watch.done"
+            | "lock.released" | "lock.timeout" | "uuid.made" | "now.read" => "done",
             k if k.starts_with("queue.") => "done",
             _ => continue,
         };

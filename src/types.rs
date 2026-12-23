@@ -720,6 +720,11 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
                 | TestStep::Expect(Expectation::Snapshot { of: e, .. }, line) => {
                     read(e, *line, &mut t)
                 }
+                TestStep::Expect(other, line) => {
+                    for (_, e) in other.seen().iter().flat_map(|c| &c.args) {
+                        read(e, *line, &mut t);
+                    }
+                }
                 _ => {}
             }
         }
@@ -5127,7 +5132,7 @@ impl<'a> Typer<'a> {
         self.steps(&w.body.steps, scopes, &w.out_type, &w.name);
         // A workflow that hands out a named value hands out one of its type.
         if let Some(name) = &w.out_name {
-            if !w.body.steps.iter().any(|s| matches!(s, Step::Return(..))) {
+            if !crate::ast::ends(&w.body.steps) {
                 let got = Self::lookup(scopes, &[], name);
                 self.lit = None;
                 self.fits(
@@ -5448,6 +5453,15 @@ impl<'a> Typer<'a> {
                         let got = self.expr(k, scopes, &mut vec![], f.line);
                         self.fits(&got, &Type::Int, f.line, "how many items `first` waits for");
                     }
+                    if let Some(Width::Of(e, _)) = &f.parallel {
+                        let got = self.expr(e, scopes, &mut vec![], f.line);
+                        self.fits(
+                            &got,
+                            &Type::Int,
+                            f.line,
+                            "how many items `parallel` plays at once",
+                        );
+                    }
                     let over_mix = self.mixed_in(&f.iter, scopes, &[]);
                     scopes.push(if f.parallel.is_none() {
                         carried(&f.steps)
@@ -5597,6 +5611,11 @@ impl<'a> Typer<'a> {
                 }
                 Step::Seq(list) => self.steps(list, scopes, out, wf),
                 Step::Hold(h) => self.hold(h, scopes, out, wf),
+                Step::Undo(u) => {
+                    scopes.push(HashMap::new());
+                    self.steps(&u.steps, scopes, out, wf);
+                    scopes.pop();
+                }
                 Step::Made(u) => bind(scopes, &u.name, Some(Type::Text), None),
                 Step::Let(name, e, line, ty) => {
                     let got = self.expr(e, scopes, &mut vec![], *line);
@@ -5668,16 +5687,50 @@ impl<'a> Typer<'a> {
                     bind(scopes, name, got, two);
                 }
                 Step::Say(say) => self.parts(&say.text, scopes, say.line),
-                Step::Wait(_) => {}
+                Step::Wait(w) => match &w.how {
+                    Lasts::Fixed => {}
+                    Lasts::Times(e, unit) => {
+                        let got = self.expr(e, scopes, &mut vec![], w.line);
+                        if got != Some(Type::Int) {
+                            self.fits(
+                                &got,
+                                &Type::Number,
+                                w.line,
+                                &format!("how many times {unit} it waits"),
+                            );
+                        }
+                    }
+                    Lasts::Until(e) => {
+                        let got = self.expr(e, scopes, &mut vec![], w.line);
+                        self.fits(
+                            &got,
+                            &Type::Text,
+                            w.line,
+                            "`until`, a date or a moment written as a text,",
+                        );
+                    }
+                },
                 Step::Fail(text, line) => self.parts(text, scopes, *line),
                 Step::Call(c) => {
+                    if let Some(acts) = &c.on_fail {
+                        self.actions(acts, scopes, c.line);
+                    }
                     // An api's tool says what it takes: held to it here,
                     // not on the wire.
                     let declared = self.f.contract(&c.tool);
                     // What the step says it gets is what the tool says it
                     // answers: two words for it could not both be held.
                     if let Some(out) = declared.and_then(|t| t.output.as_ref()) {
-                        if out != &c.out_type {
+                        // Gone on without, its value is `none`.
+                        let read = match &c.out_type {
+                            Type::Optional(t)
+                                if c.on_fail.as_deref().is_some_and(crate::failure::skips) =>
+                            {
+                                t
+                            }
+                            t => t,
+                        };
+                        if out != read && out != &c.out_type {
                             self.err(
                                 c.line,
                                 format!(

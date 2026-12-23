@@ -71,6 +71,9 @@ pub fn history(journal: &str) -> Result<Vec<Point>, String> {
         .map(|(i, e)| {
             let d = &e["data"];
             let what = match e["kind"].as_str().unwrap_or("") {
+                "task.done" | "call.done" if d["skipped"].is_string() => {
+                    format!("gone on without: {}", short(&d["skipped"], 80))
+                }
                 "task.done" | "call.done" => short(&d["output"], 80),
                 "ask.waiting" => format!("asks {}", d["id"].as_str().unwrap_or("")),
                 // Who answered (the role, and the person where named),

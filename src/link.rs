@@ -180,7 +180,7 @@ impl Linker {
                 Step::Repeat(r) => self.steps(&mut r.steps),
                 Step::Follow(f) => self.steps(&mut f.steps),
                 Step::Parallel(list, _) | Step::Seq(list) => self.steps(list),
-                Step::Hold(_) | Step::Race(_) => {
+                Step::Hold(_) | Step::Race(_) | Step::Undo(_) => {
                     for b in s.blocks_mut() {
                         self.steps(b);
                     }
@@ -444,6 +444,11 @@ pub fn link(file: &mut File) -> Vec<String> {
                 | TestStep::Given(_, e)
                 | TestStep::Signal(_, e, _)
                 | TestStep::Answer(_, _, Some(e), _) => each(e),
+                TestStep::Expect(other, _) => {
+                    for (_, e) in other.seen_mut().iter_mut().flat_map(|c| &mut c.args) {
+                        each(e);
+                    }
+                }
                 TestStep::Task(_, attempts, _) => {
                     for a in attempts {
                         if let Some(e) = &mut a.returns {

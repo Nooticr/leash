@@ -456,8 +456,10 @@ pub fn add(
     let id = crate::keep::identity(item, &q.by)?;
     let until = match until {
         None => Value::Null,
-        Some(t) => json!({"at": crate::keep::moment(t)
-            .ok_or_else(|| format!("{t:?} is not a date (2027-01-04) or a moment (2027-01-04T09:00:00Z)"))?}),
+        Some(t) => {
+            json!({"at": crate::keep::moment(t, crate::zone::of_run(file, &Value::Null).as_deref())
+            .ok_or_else(|| format!("{t:?} is not a date (2027-01-04) or a moment (2027-01-04T09:00:00Z)"))?})
+        }
     };
     kept(
         board,

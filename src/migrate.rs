@@ -380,7 +380,7 @@ pub fn seal(file: &mut File) {
                 }
                 Step::For(f) => steps(&mut f.steps, types),
                 Step::Parallel(list, _) | Step::Seq(list) => steps(list, types),
-                Step::Hold(_) | Step::Race(_) => {
+                Step::Hold(_) | Step::Race(_) | Step::Undo(_) => {
                     for b in s.blocks_mut() {
                         steps(b, types);
                     }
@@ -548,6 +548,13 @@ fn places(file: &File, steps: &[Step], addr: &str, idx: &str, out: &mut Places) 
                     places(file, b, addr, idx, out);
                 }
             }
+            Step::Undo(u) => {
+                out.insert(
+                    format!("{addr}.{}{idx}", u.num),
+                    ("undo".to_string(), u.def),
+                );
+                places(file, &u.steps, addr, idx, out);
+            }
             Step::Made(u) => {
                 out.insert(
                     format!("{addr}.{}{idx}", u.num),
@@ -651,7 +658,7 @@ fn points(file: &File, steps: &[Step], addr: &str, idx: &str, out: &mut HashMap<
                 }
             }
             Step::Parallel(list, _) | Step::Seq(list) => points(file, list, addr, idx, out),
-            Step::Hold(_) => {
+            Step::Hold(_) | Step::Undo(_) => {
                 for b in s.blocks() {
                     points(file, b, addr, idx, out);
                 }

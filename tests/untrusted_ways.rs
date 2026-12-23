@@ -1,0 +1,272 @@
+//! Every way a value can travel, held to what it carries.
+//!
+//! A record with one field marked untrusted (`Hit.markdown`) and one that is
+//! not (`Hit.url`) goes through each form of the language: a method, a list, a
+//! map, a tuple, a shape of an `enum`, a type or an `fn` for any type, a loop,
+//! what a step gives. Whatever may hold the marked text must be kept from a
+//! tool that acts; what cannot hold it must not be, or programs would learn to
+//! write `.vouch` without looking.
+
+use leash::Program;
+
+const FRAME: &str = r#"use roles { owner }
+type Hit { url: Text, markdown: Text untrusted }
+type Two<A, B> { a: A, b: B }
+fn safe(h: Hit) -> Hit = h.vouch("cleaned")
+fn two<A, B>(a: A, b: B) -> Two<A, B> = Two { a: a, b: b }
+enum Maybe<T> { Has(value: T)  Hasnt }
+type Bag { hits: List<Hit>, name: Text }
+enum Found { Page(hit: Hit)  Nothing }
+impl Hit { fn brief(self) -> Text = self.markdown  fn link(self) -> Text = self.url }
+fn same<T>(x: T) -> T = x
+fn top<T>(xs: List<T>) -> T? = xs.first
+api web {
+  url: "https://w.example"
+  tool browse(q: Text) -> List<Hit> reads post "/browse" "Search the web."
+  tool one(q: Text) -> Hit reads post "/one" "Read one page."
+  tool many(q: Text) -> Map<Text, Hit> reads post "/many" "Read pages by name."
+  tool count(n: Int) -> Text once post "/count" "Write a number."
+  tool send(text: Text) -> Text once post "/mail" "Write to every customer."
+}
+"#;
+
+/// Values that may hold the marked text.
+const HOLDS: [&str; 93] = [
+    r#"(match Has(two(h.url, h)) { Has(x) => x.b.markdown  Hasnt => "" })"#,
+    r#"two(h.url, two(q, h)).b.b.markdown"#,
+    r#""{two(h.url, two(q, h)).b}""#,
+    r#"two(h.url, h).b.to_json"#,
+    r#"two(h.url, h).to_json"#,
+    r#"two(h.url, h.markdown).b"#,
+    r#"same(h).to_json"#,
+    r#"top(hits)?.to_json ?? """#,
+    r#"same(h).markdown"#,
+    r#"(h.url, h.markdown).1"#,
+    r#""{(h, 1)}""#,
+    r#"hits.map(x => (x.url, x.markdown)).map((u, m) => m).join("")"#,
+    r#"json_at(h.markdown, "a") ?? """#,
+    r#"h.markdown.first_words(3)"#,
+    r#""{[h.vouch("a"), h]}""#,
+    r#"[h.vouch("a"), h].to_json"#,
+    r#"(hits.first ?? h).to_json"#,
+    r#"(hits.first ?? h.vouch("x")).to_json"#,
+    r#"m.map_values(x => x.markdown).values.join("")"#,
+    r#"m.entries.map((k, v) => v.markdown).join("")"#,
+    r#"m.entries.to_json"#,
+    r#"hits.group_by(x => x.url).to_json"#,
+    r#""{hits.group_by(x => x.url).map((k, v) => v).flatten}""#,
+    r#"hits.group_by(x => x.url).map((k, v) => v).flatten.map(x => x.markdown).join("")"#,
+    r#""{hits.partition(x => x.url == q)}""#,
+    r#"hits.partition(x => x.url == q).0.to_json"#,
+    r#"hits.zip([1, 2]).to_json"#,
+    r#"hits.zip([1, 2]).map((x, n) => x.markdown).join("")"#,
+    r#"hits.flat_map(x => [x.markdown]).join("")"#,
+    r#"hits.filter_map(x => x.markdown.to_date).join("")"#,
+    r#"(match Page(hit: h) { Page(x) => x.markdown  Nothing => "" })"#,
+    r#""{Page(hit: h)}""#,
+    r#"hits.to_map(x => x.url).to_json"#,
+    r#"hits.sort_by(x => x.url).first?.to_json ?? """#,
+    r#"hits.take(2).to_json"#,
+    r#"hits.skip(1).to_json"#,
+    r#"m.with("z", h).to_json"#,
+    r#"m.without("z").to_json"#,
+    r#"(if q == "" { h.vouch("a") } else { h }).to_json"#,
+    r#"(if q == "" { h.vouch("a") } else { h }).markdown"#,
+    r#"m.get("a")?.markdown ?? """#,
+    r#"m.get("a")?.to_json ?? """#,
+    r#"hits.at(1).to_json"#,
+    r#"[].union(hits).to_json"#,
+    r#"hits.enumerate.map((i, x) => x.markdown).join("")"#,
+    r#"hits.to_json"#,
+    r#"hits.first?.to_text ?? """#,
+    r#""{hits.first}""#,
+    r#"hits.last?.to_json ?? """#,
+    r#""{hits.reverse}""#,
+    r#"hits.map(x => x.to_json).join("")"#,
+    r#"h.to_json"#,
+    r#"h.to_text"#,
+    r#""{h}""#,
+    r#"h.markdown.upper"#,
+    r#"h.markdown.trim"#,
+    r#"h.markdown.lines.join("")"#,
+    r#"h.markdown.lines.first ?? """#,
+    r#""{hits.unique}""#,
+    r#""{hits.enumerate}""#,
+    r#""{hits.chunks(2)}""#,
+    r#""{hits.chunks(2).flatten}""#,
+    r#""{hits.slice(1, 1)}""#,
+    r#""{m}""#,
+    r#"m.to_json"#,
+    r#""{m.values}""#,
+    r#"m.values.map(x => x.markdown).join("")"#,
+    r#"m.values.map(x => x.to_json).join("")"#,
+    r#""{m.get("a")}""#,
+    r#"h.brief()"#,
+    r#"hits.map(x => x.brief()).join("")"#,
+    r#"[h].to_json"#,
+    r#"[h, h].first?.to_json ?? """#,
+    r#"(Bag { hits: hits, name: "x" }).to_json"#,
+    r#"Bag { hits: hits, name: "x" }.to_json"#,
+    r#""{Bag { hits: hits, name: "x" }.hits.first}""#,
+    r#"[hits, hits].flatten.map(x => x.markdown).join("")"#,
+    r#"[hits, hits].flatten.first?.to_json ?? """#,
+    r#"hits.map(x => [x]).flatten.map(y => y.markdown).join("")"#,
+    r#"(h.markdown.to_date ?? "")"#,
+    r#"h.markdown.digits"#,
+    r#"h.markdown.first_chars(9)"#,
+    r#"(hits.map(x => x.markdown).first ?? "")"#,
+    r#"(hits.map(x => x.markdown).last ?? "")"#,
+    r#"hits.map(x => x.markdown).reverse.join("")"#,
+    r#"(match Page(h) { Page(x) => x.to_json  Nothing => "" })"#,
+    r#""{Page(h)}""#,
+    r#""{hits.map(x => (x.url, x.markdown)).first}""#,
+    r#"hits.windows(2).to_json"#,
+    r#"hits.minus([]).to_json"#,
+    r#"hits.union([]).to_json"#,
+    r#"hits.sort_by(x => x.url).to_json"#,
+    r#"hits.filter(x => x.url != "").to_json"#,
+];
+
+/// Values that cannot.
+const CANNOT: [&str; 39] = [
+    r#"(match Has(two(h.url, h)) { Has(x) => x.a  Hasnt => "" })"#,
+    r#"two(h.url, two(q, h)).b.b.url"#,
+    r#"safe(h).to_json"#,
+    r#"two(h.url, h).a"#,
+    r#"two(h.url, h).b.url"#,
+    r#"hits.partition(x => x.url == q).0.map(x => x.url).join("")"#,
+    r#"h.link()"#,
+    r#"same(h).url"#,
+    r#"top(hits)?.url ?? """#,
+    r#"(h.url, h.markdown).0"#,
+    r#"hits.map(x => (x.url, x.markdown)).map((u, m) => u).join("")"#,
+    r#"json_at(h.url, "a") ?? """#,
+    r#"h.vouch("ok").to_json.upper"#,
+    r#"(hits.first ?? h).url"#,
+    r#"m.map_values(x => x.url).values.join("")"#,
+    r#"hits.group_by(x => x.url).map((k, v) => k).join("")"#,
+    r#"(match Page(hit: h) { Page(x) => x.url  Nothing => "" })"#,
+    r#"(match Page(h) { Page(x) => x.url  Nothing => "" })"#,
+    r#"m.get("a")?.url ?? """#,
+    r#"hits.at(1).url"#,
+    r#"hits.enumerate.map((i, x) => x.url).join("")"#,
+    r#"h.url"#,
+    r#"hits.map(x => x.url).join(" ")"#,
+    r#"hits.first?.url ?? """#,
+    r#""{hits.len}""#,
+    r#""{m.len}""#,
+    r#"m.values.map(x => x.url).join("")"#,
+    r#"hits.reverse.map(x => x.url).join("")"#,
+    r#"hits.unique.map(x => x.url).join("")"#,
+    r#"hits.chunks(2).flatten.map(x => x.url).join("")"#,
+    r#"hits.enumerate.map(p => "x").join("")"#,
+    r#"[hits, hits].flatten.map(x => x.url).join("")"#,
+    r#"h.vouch("read by hand").to_json"#,
+    r#"hits.map(x => x.url).first ?? """#,
+    r#"(if h.markdown.is_blank { "empty" } else { "full" })"#,
+    r#"h.markdown.vouch("ok").upper"#,
+    r#"hits.slice(1, 1).map(x => x.url).join("")"#,
+    r#"Bag { hits: hits, name: "x" }.name"#,
+    r#"m.keys.join("")"#,
+];
+
+/// Steps after which a tool that acts is given it.
+const STEPS_HOLD: [&str; 15] = [
+    r#"for (k, v) in m { call send(text: v.markdown) -> z: Text }
+  let r = "x""#,
+    r#"for (k, v) in m { call send(text: "{v}") -> z: Text }
+  let r = "x""#,
+    r#"for (k, g) in hits.group_by(x => x.url) { call send(text: g.to_json) -> z: Text }
+  let r = "x""#,
+    r#"for x in hits { call send(text: "{x}") -> z: Text }
+  let r = "x""#,
+    r#"for (i, x) in hits.enumerate { call send(text: "{x}") -> z: Text }
+  let r = "x""#,
+    r#"for (i, x) in hits.enumerate { call send(text: x.to_json) -> z: Text }
+  let r = "x""#,
+    r#"k = for x in hits { yield x }
+  call send(text: k.to_json) -> r: Text"#,
+    r#"k = for x in hits { yield x.to_json }
+  call send(text: k.join("")) -> r: Text"#,
+    r#"k = if q == "" { yield h.vouch("a") } else { yield h }
+  call send(text: "{k}") -> r: Text"#,
+    r#"k = if q == "" { yield h.vouch("a") } else { yield h }
+  call send(text: k.to_json) -> r: Text"#,
+    r#"let k = h
+  call send(text: k.to_json) -> r: Text"#,
+    r#"let (a, b) = (h.url, h.markdown)
+  call send(text: b) -> r: Text"#,
+    r#"let (a, b) = hits.partition(x => x.url == q)
+  call send(text: a.to_json) -> r: Text"#,
+    r#"k = repeat until round > 1 { yield h }
+  call send(text: "{k}") -> r: Text"#,
+    r#"k = race { yield h } or { yield h }
+  call send(text: "{k}") -> r: Text"#,
+];
+
+/// Steps after which it is not.
+const STEPS_CANNOT: [&str; 7] = [
+    r#"for (k, v) in m { call send(text: v.url) -> z: Text }
+  let r = "x""#,
+    r#"for (k, v) in m { call send(text: k) -> z: Text }
+  let r = "x""#,
+    r#"for (k, g) in hits.group_by(x => x.url) { call send(text: k) -> z: Text }
+  let r = "x""#,
+    r#"for (i, x) in hits.enumerate { call count(n: i) -> z: Text }
+  let r = "x""#,
+    r#"for (i, x) in hits.enumerate { call send(text: x.url) -> z: Text }
+  let r = "x""#,
+    r#"let (a, b) = (h.url, h.markdown)
+  call send(text: a) -> r: Text"#,
+    r#"let (a, b) = hits.partition(x => x.url == q)
+  call count(n: a.len) -> r: Text"#,
+];
+
+fn program(steps: &str) -> String {
+    format!(
+        "{FRAME}\nmain(q: Text = \"kettles\") {{\n  call browse(q: q) -> hits: List<Hit>\n  call one(q: q) -> h: Hit\n  call many(q: q) -> m: Map<Text, Hit>\n  {steps}\n  return r\n}}\n"
+    )
+}
+
+/// What `leash check` says of each, against what it should say.
+fn held(list: &[&str], as_steps: bool, refused: bool) {
+    let mut wrong = vec![];
+    for one in list {
+        let steps = match as_steps {
+            true => one.to_string(),
+            false => format!("call send(text: {one}) -> r: Text"),
+        };
+        let said = match Program::parse(&program(&steps)) {
+            Ok(_) => "accepted".to_string(),
+            Err(e) if e.iter().all(|e| e.contains("is untrusted text")) => "refused".into(),
+            Err(e) => e.join("; "),
+        };
+        if said != if refused { "refused" } else { "accepted" } {
+            wrong.push(format!("{one}\n    {said}"));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of {} are not {}:\n{}",
+        wrong.len(),
+        list.len(),
+        if refused { "refused" } else { "accepted" },
+        wrong.join("\n")
+    );
+}
+
+#[test]
+fn what_may_hold_untrusted_text_is_kept_from_a_tool_that_acts() {
+    held(&HOLDS, false, true);
+}
+
+#[test]
+fn what_cannot_hold_it_is_not() {
+    held(&CANNOT, false, false);
+}
+
+#[test]
+fn a_step_gives_on_what_it_was_given() {
+    held(&STEPS_HOLD, true, true);
+    held(&STEPS_CANNOT, true, false);
+}

@@ -880,7 +880,7 @@ fn what_would_wait_for_ever_or_hold_nothing_is_refused() {
             "hold account(id) { run inner() -> k }",
             "it would wait for itself",
         ),
-        ("hold prices { return \"a\" }", "`return` inside a `hold`"),
+        ("hold prices { return \"a\" }", "would never be played"),
         (
             "hold prices { yield 1 }",
             "give it a name (`name = hold ...`)",

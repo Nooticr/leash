@@ -470,6 +470,8 @@ pub enum Action {
     Wait(Option<String>),
     /// `retry 3 backoff 2s`: the first wait before a retry, doubled each time.
     Backoff(String),
+    /// `skip`: the run goes on without it, its value `none`.
+    Skip,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -668,12 +670,20 @@ impl Step {
             Step::For(f) => {
                 out.push(&mut f.iter);
                 out.extend(f.first.iter_mut());
+                if let Some(Width::Of(e, _)) = &mut f.parallel {
+                    out.push(e);
+                }
             }
             Step::If(i) => out.push(&mut i.cond),
             Step::Repeat(r) => out.push(&mut r.until),
             Step::Ensure(e, ..) => e.exprs_mut(&mut out),
             Step::Return(e, _) | Step::Yield(e, _) | Step::Let(_, e, _, _) => out.push(e),
-            Step::Call(c) => out.extend(c.args.iter_mut().map(|(_, e)| e)),
+            Step::Call(c) => {
+                out.extend(c.args.iter_mut().map(|(_, e)| e));
+                if let Some(acts) = &mut c.on_fail {
+                    actions_mut(acts, &mut out);
+                }
+            }
             Step::Say(s) => parts_mut(&mut s.text, &mut out),
             Step::Fail(parts, _) => parts_mut(parts, &mut out),
             Step::Emit(e) => out.push(&mut e.value),
@@ -741,10 +751,14 @@ impl Step {
                 KeepOp::Take { .. } | KeepOp::Count { .. } => {}
             },
             Step::Hold(h) => out.extend(h.on.iter_mut().flat_map(|o| o.args.iter_mut())),
-            Step::Wait(_)
-            | Step::Made(_)
+            Step::Wait(w) => match &mut w.how {
+                Lasts::Fixed => {}
+                Lasts::Times(e, _) | Lasts::Until(e) => out.push(e),
+            },
+            Step::Made(_)
             | Step::Parallel(..)
             | Step::Race(_)
+            | Step::Undo(_)
             | Step::Seq(_)
             | Step::Break(_)
             | Step::Continue(_) => {}
@@ -763,6 +777,7 @@ impl Step {
             Step::Parallel(steps, _) | Step::Seq(steps) => vec![steps],
             Step::Race(r) => r.ways.iter_mut().collect(),
             Step::Hold(h) => std::iter::once(&mut h.steps).chain(&mut h.els).collect(),
+            Step::Undo(u) => vec![&mut u.steps],
             _ => vec![],
         }
     }
@@ -1123,6 +1138,9 @@ pub struct CallStep {
     pub args: Vec<(String, Expr)>,
     pub out_name: String,
     pub out_type: Type,
+    /// `{ on fail transient { retry 3 backoff 2s } }`, of the call itself: a
+    /// workflow's `on fail` is for its tasks.
+    pub on_fail: Option<Vec<Action>>,
     pub line: usize,
     pub num: usize,
     pub def: u32,
@@ -1138,11 +1156,48 @@ pub struct Say {
 
 #[derive(Debug, Clone)]
 pub struct Wait {
-    /// As written: `30s`, `5m`.
+    /// As written: `30s`, `n * 30s`, `until day`.
     pub time: String,
+    pub how: Lasts,
     pub line: usize,
     pub num: usize,
     pub def: u32,
+}
+
+/// `undo { call cancel(id: booking.id) }`: how what was done is put right.
+/// Its steps are played only if the workflow fails or is told to stop after
+/// it, the last one written down first.
+#[derive(Debug, Clone)]
+pub struct Undo {
+    pub steps: Vec<Step>,
+    /// Every word of it that may be a name it reads: the values these have
+    /// where it stands are written down with it.
+    pub words: Vec<String>,
+    pub line: usize,
+    pub num: usize,
+    pub def: u32,
+}
+
+/// How long a `wait` is.
+#[derive(Debug, Clone)]
+pub enum Lasts {
+    /// `wait 30s`: `Wait.time` says it.
+    Fixed,
+    /// `wait n * 30s`: that many times the duration, worked out as the wait
+    /// begins.
+    Times(Expr, String),
+    /// `wait until day`: up to a date or a moment. One gone by is no wait.
+    Until(Expr),
+}
+
+impl Wait {
+    /// The value it is worked out from, if it is.
+    pub fn value(&self) -> Option<&Expr> {
+        match &self.how {
+            Lasts::Fixed => None,
+            Lasts::Times(e, _) | Lasts::Until(e) => Some(e),
+        }
+    }
 }
 
 /// `wait for signal customer_replied where reply.thread == tid timeout 3d ->
@@ -2587,12 +2642,40 @@ pub struct AskStep {
     pub def: u32,
 }
 
+/// How many items of a loop are played side by side.
+#[derive(Debug, Clone)]
+pub enum Width {
+    Fixed(i64),
+    /// Worked out as the loop begins, and as it was written.
+    Of(Expr, String),
+}
+
+impl Width {
+    pub fn fixed(&self) -> Option<i64> {
+        match self {
+            Width::Fixed(n) => Some(*n),
+            Width::Of(..) => None,
+        }
+    }
+}
+
+impl std::fmt::Display for Width {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Width::Fixed(n) => write!(f, "{n}"),
+            Width::Of(_, src) => write!(f, "{src}"),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct For {
     pub bind: Option<String>,
     pub var: String,
     pub iter: Expr,
-    pub parallel: Option<i64>,
+    /// `parallel 5`, or `parallel window`: how many items are played side by
+    /// side. Absent, one after the other.
+    pub parallel: Option<Width>,
     /// `isolated as name`: an item that fails is set aside instead of
     /// failing the loop; `name` is given the list of (position, reason).
     pub isolated: Option<String>,
@@ -2884,6 +2967,8 @@ pub enum Step {
     /// `hold account(id) { ... }`: steps played while no other run holds the
     /// same locks.
     Hold(Hold),
+    /// `undo { ... }`
+    Undo(Undo),
     /// `let id = uuid()`, `let at = now()`: made once by the engine.
     Made(Made),
     /// Steps in order, in the scope around them: what runs between a `start`
@@ -2903,6 +2988,7 @@ impl Step {
             Step::Watch(w) => vec![&w.look],
             Step::Parallel(steps, _) | Step::Seq(steps) => vec![steps],
             Step::Race(r) => r.ways.iter().map(Vec::as_slice).collect(),
+            Step::Undo(u) => vec![&u.steps],
             Step::Hold(h) => std::iter::once(&h.steps)
                 .chain(&h.els)
                 .map(Vec::as_slice)
@@ -2929,6 +3015,7 @@ impl Step {
             Step::Post(p) => Some(p.num),
             Step::Keep(k) => Some(k.num),
             Step::Hold(h) => Some(h.num),
+            Step::Undo(u) => Some(u.num),
             Step::Made(u) => Some(u.num),
             Step::For(_)
             | Step::If(_)
@@ -2976,6 +3063,7 @@ impl Step {
             Step::Post(p) => p.line,
             Step::Keep(k) => k.line,
             Step::Hold(h) => h.line,
+            Step::Undo(u) => u.line,
             Step::Made(u) => u.line,
             Step::Seq(steps) => steps.first().map(Step::line).unwrap_or(0),
         }
@@ -3013,6 +3101,7 @@ impl Step {
             Step::Post(p) => format!("post {}", p.metric),
             Step::Keep(k) => k.label(),
             Step::Hold(h) => format!("hold {}", h.names()),
+            Step::Undo(_) => "undo".into(),
             Step::Made(u) => format!("let {}", u.name),
             Step::Seq(_) => "steps".into(),
         }
@@ -3036,12 +3125,35 @@ impl Step {
 /// their own, or of an `if`, a `race` or a `hold` among them with no name,
 /// which hands on what its steps do.
 /// `always`: whichever way the `if` or the `hold` goes, whoever wins the race.
+/// A side that goes no further (`else { fail "..." }`) owes no value.
 pub fn yields(steps: &[Step], always: bool) -> bool {
     steps.iter().any(|s| match s {
         Step::Yield(..) => true,
+        Step::Return(..) | Step::Fail(..) | Step::Break(_) | Step::Continue(_) => always,
         s if !s.hands_on() => false,
         s if always => s.blocks().into_iter().all(|b| yields(b, true)),
         s => s.blocks().into_iter().any(|b| yields(b, false)),
+    })
+}
+
+/// Whether these steps never come to their end: whatever is true, they
+/// return, or fail.
+pub fn ends(steps: &[Step]) -> bool {
+    match steps.last() {
+        Some(Step::Return(..) | Step::Fail(..)) => true,
+        Some(Step::If(i)) => ends(&i.then) && ends(&i.els),
+        Some(Step::Hold(h)) => ends(&h.steps) && h.els.as_ref().is_none_or(|e| ends(e)),
+        _ => false,
+    }
+}
+
+/// Whether a workflow of these steps returns somewhere: at its end, or in an
+/// `if` or a `hold` it leaves early.
+pub fn returns(steps: &[Step]) -> bool {
+    steps.iter().any(|s| match s {
+        Step::Return(..) => true,
+        Step::If(_) | Step::Hold(_) => s.blocks().into_iter().any(returns),
+        _ => false,
     })
 }
 
@@ -3876,7 +3988,13 @@ pub enum Expectation {
     /// `done`, `failed`, `waiting`, `cancelled` or `refused`.
     Outcome(String),
     Expr(Expr, String),
-    Called(String),
+    /// `expect called archive_run`: a function of the application was. And a
+    /// tool: `expect called cancel_hotel(id: "h1")`, `expect called cancel_flight
+    /// then cancel_hotel` (in that order), `expect called charge 1 time`,
+    /// `expect !called charge`.
+    Called(Vec<CallSeen>),
+    CalledTimes(CallSeen, usize),
+    NotCalled(CallSeen),
     /// An event of this kind, optionally `in` a step of this name.
     Event(String, Option<String>),
     /// A workflow begun by a `spawn` or by a signal.
@@ -3903,6 +4021,37 @@ pub enum Expectation {
         of: Expr,
         src: String,
     },
+}
+
+/// A call a test looks for: a tool, and the arguments it was given (those
+/// written; any, for the rest).
+#[derive(Debug, Clone)]
+pub struct CallSeen {
+    pub tool: String,
+    pub args: Vec<(String, Expr)>,
+}
+
+impl Expectation {
+    /// The calls it looks for.
+    pub fn seen(&self) -> &[CallSeen] {
+        match self {
+            Expectation::Called(all) => all,
+            Expectation::CalledTimes(one, _) | Expectation::NotCalled(one) => {
+                std::slice::from_ref(one)
+            }
+            _ => &[],
+        }
+    }
+
+    pub fn seen_mut(&mut self) -> &mut [CallSeen] {
+        match self {
+            Expectation::Called(all) => all,
+            Expectation::CalledTimes(one, _) | Expectation::NotCalled(one) => {
+                std::slice::from_mut(one)
+            }
+            _ => &mut [],
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

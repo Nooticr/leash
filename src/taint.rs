@@ -104,6 +104,28 @@ impl T {
     fn is_clean(&self) -> bool {
         self.origin().is_none()
     }
+    fn spotlit(&self) -> Option<Spot> {
+        self.spot
+            .or_else(|| self.fields.values().find_map(T::spotlit))
+    }
+    /// The same said of the whole: of a value made out of this one, whose
+    /// parts are no longer told apart.
+    fn melted(&self) -> T {
+        T {
+            whole: self.origin().map(Rc::from),
+            fields: BTreeMap::new(),
+            kinds: self.all_kinds(),
+            spot: self.spotlit(),
+        }
+    }
+    /// As one part of a value that has several.
+    fn under(self, name: impl Into<String>) -> T {
+        let mut t = T::default();
+        if self != T::default() {
+            t.fields.insert(name.into(), self);
+        }
+        t
+    }
     fn join(&mut self, other: &T) {
         if self.whole.is_none() {
             self.whole = other.whole.clone();
@@ -701,7 +723,127 @@ impl<'f> Taint<'f> {
                     .find(|(f, _)| f == name)
                     .map(|(_, t)| t.clone())
             }
+            // `pair.1`: the parts of a tuple go by their places.
+            Type::Tuple(parts) => parts.get(name.parse::<usize>().ok()?).cloned(),
             _ => None,
+        }
+    }
+
+    /// What the names of a pattern stand for: each part of a tuple, or of a
+    /// shape of an `enum`, with its own type and its own marks.
+    fn taken(&self, p: &Pattern, v: &V, out: &mut Vec<(String, V)>) {
+        match p {
+            Pattern::Bind(n) => out.push((n.clone(), v.clone())),
+            Pattern::Tuple(parts) => {
+                for (i, p) in parts.iter().enumerate() {
+                    self.taken(p, &self.field_of(v.clone(), &i.to_string()), out);
+                }
+            }
+            Pattern::Variant(name, parts) => {
+                let fields = self
+                    .f
+                    .variant(name)
+                    .map(|(_, d)| d.fields.clone())
+                    .unwrap_or_default();
+                for (i, (named, p)) in parts.iter().enumerate() {
+                    let of = match named {
+                        Some(n) => fields.iter().find(|(f, _)| f == n),
+                        None => fields.get(i),
+                    };
+                    let part = match of {
+                        Some((f, ty)) => V {
+                            t: v.t.field(f),
+                            ty: Some(ty.clone()),
+                        },
+                        None => self.unknown(v),
+                    };
+                    self.taken(p, &part, out);
+                }
+            }
+            Pattern::Wild | Pattern::Lit(_) => {}
+        }
+    }
+
+    /// The marks a type puts on its values, part by part: what a value carries
+    /// into a place whose type does not say what is there (the `T` of a
+    /// `Page<T>`).
+    fn spelled(&self, t: &Type, depth: usize) -> T {
+        if depth > 6 {
+            return match self.marks(t, 0) {
+                Some((o, kinds, spot)) => T::of(o).with(kinds, spot),
+                None => T::default(),
+            };
+        }
+        match t {
+            Type::List(i) | Type::Map(i) | Type::Optional(i) => self.spelled(i, depth + 1),
+            Type::Tuple(parts) => {
+                let mut out = T::default();
+                for (n, p) in parts.iter().enumerate() {
+                    out.join(&self.spelled(p, depth + 1).under(n.to_string()));
+                }
+                out
+            }
+            Type::Named(n) => {
+                let Some(d) = self.f.type_decl(n) else {
+                    return T::default();
+                };
+                let mut out = T::default();
+                let shapes = d.variants.iter().flat_map(|v| v.fields.iter());
+                for (name, ty) in d.fields.iter().chain(shapes) {
+                    if self.closed(ty, 0) {
+                        continue;
+                    }
+                    let mut part = self.spelled(ty, depth + 1);
+                    if let Some((kinds, spot)) = source_of(self.private, d, name) {
+                        let word = if self.private { "private" } else { "untrusted" };
+                        part.join(
+                            &T::of(format!("the field `{name}` of `{n}`, marked {word}"))
+                                .with(kinds, spot),
+                        );
+                    }
+                    out.join(&part.under(name));
+                }
+                out
+            }
+            _ => T::default(),
+        }
+    }
+
+    /// What goes into a field: its marks, and those of its type where the
+    /// field's own says nothing of them.
+    fn put(&self, declared: Option<&Type>, v: &V) -> T {
+        match (declared, &v.ty) {
+            (Some(t), _) if !is_open(t) => v.t.clone(),
+            (_, Some(ty)) => v.t.clone().joined(&self.spelled(ty, 0)),
+            _ => v.t.clone(),
+        }
+    }
+
+    /// A tuple of these: each part keeps its own marks, under its place.
+    fn side_by_side(&self, parts: Vec<V>) -> V {
+        let mut t = T::default();
+        let mut tys = vec![];
+        for (n, v) in parts.into_iter().enumerate() {
+            let v = match v.ty {
+                None => self.unknown(&v),
+                Some(_) => v,
+            };
+            t.join(&v.t.under(n.to_string()));
+            // A part whose type is not known here is a part all the same.
+            tys.push(v.ty.unwrap_or(Type::Text));
+        }
+        V {
+            t,
+            ty: Some(Type::Tuple(tys)),
+        }
+    }
+
+    /// A value whose type is not followed from here on. The marks of its type
+    /// are lost with the type: what it may hold is said of all of it.
+    fn unknown(&self, v: &V) -> V {
+        V {
+            t: self.whole(v).melted(),
+            ty: None,
         }
     }
 
@@ -712,6 +854,31 @@ impl<'f> Taint<'f> {
         match t.as_ref()?.solid() {
             Type::List(i) => Some((**i).clone()),
             _ => None,
+        }
+    }
+
+    /// What one of its items is: of a map, a key beside its value. Of a value
+    /// that is no list, or whose type is not known here, all that it may hold.
+    fn item(&self, v: &V) -> V {
+        if let Some(ty) = Self::item_type(&v.ty) {
+            return V {
+                t: v.t.clone(),
+                ty: Some(ty),
+            };
+        }
+        match v.ty.as_ref().map(Type::solid) {
+            Some(Type::Map(of)) => {
+                let key = V {
+                    t: names_of(&v.t),
+                    ty: Some(Type::Text),
+                };
+                let value = V {
+                    t: v.t.clone(),
+                    ty: Some((**of).clone()),
+                };
+                self.side_by_side(vec![key, value])
+            }
+            _ => self.unknown(v),
         }
     }
 
@@ -914,40 +1081,20 @@ impl<'f> Taint<'f> {
             Expr::Var(n) => self.lookup(n, loc).unwrap_or_default(),
             Expr::Field(o, name) => {
                 let v = self.ev(o, loc);
-                let mut t = v.t.field(name);
-                let ty = v.ty.as_ref().and_then(|t| self.field_type(t, name));
-                match &v.ty {
-                    Some(ty) => {
-                        if let Type::Named(n) = ty.solid() {
-                            let src = self
-                                .f
-                                .type_decl(n)
-                                .and_then(|d| source_of(self.private, d, name));
-                            if let Some((kinds, spot)) = src {
-                                if t.whole.is_none() {
-                                    t.whole = Some(Rc::from(format!(
-                                        "the field `{name}` of `{n}`, marked {}",
-                                        if self.private { "private" } else { "untrusted" }
-                                    )));
-                                    t.spot = t.spot.or(spot);
-                                }
-                                t.kinds |= kinds;
-                            }
+                match self.holds(&v.ty, name) {
+                    Some(true) => self.field_of(v, name),
+                    Some(false) => self.asked(v, name, &[], loc),
+                    // Of a value whose type is not known here: whichever it
+                    // is, what either carries is carried.
+                    None => {
+                        let t = self.field_of(v.clone(), name).t;
+                        let asked = self.asked(v, name, &[], loc);
+                        V {
+                            t: t.joined(&asked.t),
+                            ty: asked.ty,
                         }
                     }
-                    // A value whose type is not known by this pass: a field
-                    // of that name that any type marks is read as marked.
-                    None if self.marked.contains(name) => {
-                        t.whole.get_or_insert_with(|| {
-                            Rc::from(format!(
-                                "a field `{name}`, marked {}",
-                                if self.private { "private" } else { "untrusted" }
-                            ))
-                        });
-                    }
-                    None => {}
                 }
-                V { t, ty }
             }
             Expr::Call(o, method, args) => self.call(o, method, args, loc),
             Expr::Not(x) => {
@@ -962,9 +1109,20 @@ impl<'f> Taint<'f> {
                     "==" | "!=" | "<" | ">" | "<=" | ">=" | "&&" | "||" => {
                         V::clean(Some(Type::Bool))
                     }
+                    // One or the other, as it is.
+                    "??" => {
+                        let there = a.ty.map(|t| match t {
+                            Type::Optional(t) => *t,
+                            t => t,
+                        });
+                        V {
+                            t: a.t.joined(&b.t),
+                            ty: Self::either(there, b.ty),
+                        }
+                    }
                     _ => V {
                         t: self.whole(&a).joined(&self.whole(&b)),
-                        ty: a.ty.or(b.ty),
+                        ty: Self::either(a.ty, b.ty),
                     },
                 }
             }
@@ -978,8 +1136,13 @@ impl<'f> Taint<'f> {
                         }
                         StructItem::Field(n, x) => {
                             let v = self.ev(x, loc);
-                            if !v.t.is_clean() {
-                                t.fields.entry(n.clone()).or_default().join(&v.t);
+                            let declared = self
+                                .f
+                                .type_decl(name)
+                                .and_then(|d| d.fields.iter().find(|(f, _)| f == n));
+                            let part = self.put(declared.map(|(_, t)| t), &v);
+                            if !part.is_clean() {
+                                t.fields.entry(n.clone()).or_default().join(&part);
                             }
                         }
                     }
@@ -994,19 +1157,17 @@ impl<'f> Taint<'f> {
                 for x in items {
                     let i = self.ev(x, loc);
                     v.t.join(&i.t);
-                    if v.ty.is_none() {
-                        v.ty = i.ty.map(|t| Type::List(Box::new(t)));
-                    }
+                    v.ty = Self::either(v.ty, i.ty);
                 }
+                v.ty = v.ty.map(|t| match t.is_hole() {
+                    true => t,
+                    false => Type::List(Box::new(t)),
+                });
                 v
             }
             Expr::Tuple(items) => {
-                let mut v = V::default();
-                for x in items {
-                    let i = self.ev(x, loc);
-                    v.t.join(&self.whole(&i));
-                }
-                v
+                let parts = items.iter().map(|x| self.ev(x, loc)).collect();
+                self.side_by_side(parts)
             }
             Expr::Check(tool, args) => {
                 for (_, x) in args {
@@ -1027,17 +1188,29 @@ impl<'f> Taint<'f> {
                 if let Some(d) = self.f.func(name) {
                     return self.inline(d, vals, loc);
                 }
-                if let Some((decl, _)) = self.f.variant(name) {
+                if let Some((decl, shape)) = self.f.variant(name) {
                     let mut t = T::default();
-                    for v in &vals {
-                        t.join(&self.whole(v));
+                    for (i, v) in vals.iter().enumerate() {
+                        match shape.fields.get(i) {
+                            Some((f, ty)) => t.join(&self.put(Some(ty), v).under(f)),
+                            None => t.join(&self.whole(v)),
+                        }
                     }
                     return V {
                         t,
                         ty: Some(Type::Named(decl.name.clone())),
                     };
                 }
-                V::default()
+                if self.f.agent(name).is_some() {
+                    return V::default();
+                }
+                // One of the language's own (`json_at`, `max`): made of what
+                // it is given.
+                let mut t = T::default();
+                for v in &vals {
+                    t.join(&self.whole(v).melted());
+                }
+                V { t, ty: None }
             }
             Expr::If(c, a, b) => {
                 self.ev(c, loc);
@@ -1045,7 +1218,7 @@ impl<'f> Taint<'f> {
                 let y = self.block(b, loc);
                 V {
                     t: x.t.joined(&y.t),
-                    ty: x.ty.or(y.ty),
+                    ty: Self::either(x.ty, y.ty),
                 }
             }
             Expr::Match(of, arms, _) => {
@@ -1053,8 +1226,8 @@ impl<'f> Taint<'f> {
                 let mut out = V::default();
                 for arm in arms {
                     let mark = loc.len();
-                    for n in arm.binds() {
-                        loc.push((n, scrutinee.clone()));
+                    if let Some(p) = arm.pats.first() {
+                        self.taken(p, &scrutinee, loc);
                     }
                     if let Some(g) = &arm.guard {
                         self.ev(g, loc);
@@ -1062,9 +1235,7 @@ impl<'f> Taint<'f> {
                     let v = self.block(&arm.body, loc);
                     loc.truncate(mark);
                     out.t.join(&v.t);
-                    if out.ty.is_none() {
-                        out.ty = v.ty;
-                    }
+                    out.ty = Self::either(out.ty, v.ty);
                 }
                 out
             }
@@ -1078,7 +1249,7 @@ impl<'f> Taint<'f> {
         if self.depth > 6 {
             let mut t = T::default();
             for v in &vals {
-                t.join(&self.whole(v));
+                t.join(&self.whole(v).melted());
             }
             return V {
                 t,
@@ -1099,12 +1270,97 @@ impl<'f> Taint<'f> {
         let _ = loc;
         let mut out = self.block(&d.body, &mut inner);
         self.depth -= 1;
-        out.ty = Some(d.out.clone());
+        // Of an `fn` for any type (`fn first<T>(...) -> T`), what it gives
+        // here is what its body gives; and one that vouches has vouched.
+        if out.ty.is_none() {
+            out = self.unknown(&out);
+        }
+        if !is_open(&d.out) && !out.ty.as_ref().is_some_and(Type::is_hole) {
+            out.ty = Some(d.out.clone());
+        }
         out
+    }
+
+    /// Whether `name`, written after a value of this type with no brackets, is
+    /// a field of it. A method may be written so too (`hits.first`,
+    /// `order.to_json`), and what it gives holds what the value holds. None:
+    /// the type is not known here.
+    fn holds(&self, ty: &Option<Type>, name: &str) -> Option<bool> {
+        let method = crate::members::known(name) || crate::members::FIELDS.contains(&name);
+        let Some(ty) = ty.as_ref().filter(|t| !matches!(t.solid(), Type::Param(_))) else {
+            return (!method).then_some(true);
+        };
+        if ty.is_hole() {
+            return Some(true);
+        }
+        match ty.solid() {
+            Type::Named(n) => {
+                let d = self.f.type_decl(n);
+                let has = d.is_some_and(|d| d.fields.iter().any(|(f, _)| f == name));
+                Some(has || !method)
+            }
+            Type::Tuple(_) => Some(!method),
+            _ => Some(false),
+        }
+    }
+
+    fn field_of(&self, v: V, name: &str) -> V {
+        let mut t = v.t.field(name);
+        let ty = v.ty.as_ref().and_then(|t| self.field_type(t, name));
+        match &v.ty {
+            Some(ty) => {
+                if let Type::Named(n) = ty.solid() {
+                    let src = self
+                        .f
+                        .type_decl(n)
+                        .and_then(|d| source_of(self.private, d, name));
+                    if let Some((kinds, spot)) = src {
+                        if t.whole.is_none() {
+                            t.whole = Some(Rc::from(format!(
+                                "the field `{name}` of `{n}`, marked {}",
+                                if self.private { "private" } else { "untrusted" }
+                            )));
+                            t.spot = t.spot.or(spot);
+                        }
+                        t.kinds |= kinds;
+                    }
+                }
+            }
+            // A value whose type is not known by this pass: a field
+            // of that name that any type marks is read as marked.
+            None if self.marked.contains(name) => {
+                t.whole.get_or_insert_with(|| {
+                    Rc::from(format!(
+                        "a field `{name}`, marked {}",
+                        if self.private { "private" } else { "untrusted" }
+                    ))
+                });
+            }
+            None => {}
+        }
+        V { t, ty }
+    }
+
+    /// The type of a value that is one or the other: of two that are not the
+    /// same, the one that says more. One vouched for beside one that is not
+    /// does not vouch for it.
+    fn either(a: Option<Type>, b: Option<Type>) -> Option<Type> {
+        match (a, b) {
+            (Some(a), b) if a.is_hole() => b,
+            (a, Some(b)) if b.is_hole() => a,
+            (a, b) => a.or(b),
+        }
     }
 
     fn call(&mut self, o: &Expr, method: &str, args: &[Arg], loc: &mut Vec<(String, V)>) -> V {
         let recv = self.ev(o, loc);
+        self.asked(recv, method, args, loc)
+    }
+
+    /// What a method of a value gives.
+    fn asked(&mut self, recv: V, method: &str, args: &[Arg], loc: &mut Vec<(String, V)>) -> V {
+        // As the types pass wrote it, once it knew the value was a map.
+        let method = method.strip_prefix("map:").unwrap_or(method);
         if method == "vouch" {
             let said = matches!(args, [Arg::Expr(Expr::Str(p))]
                 if p.iter().any(|x| matches!(x, Part::Lit(t) if !t.trim().is_empty()))
@@ -1119,20 +1375,21 @@ impl<'f> Taint<'f> {
             // its type no longer hold for it.
             return V::clean(Some(Type::hole()));
         }
-        let item = Self::item_type(&recv.ty);
+        let one = match recv.ty.as_ref().map(Type::solid) {
+            Some(Type::Map(v)) if method == "map_values" => V {
+                t: recv.t.clone(),
+                ty: Some((**v).clone()),
+            },
+            _ => self.item(&recv),
+        };
+        let item = one.ty.clone();
         // Each lambda is read with its item, as the items of the list are.
         let mut bodies = vec![];
         let mut exprs = vec![];
         for a in args {
             match a {
                 Arg::Lambda(p, body) => {
-                    loc.push((
-                        p.clone(),
-                        V {
-                            t: recv.t.clone(),
-                            ty: item.clone(),
-                        },
-                    ));
+                    loc.push((p.clone(), one.clone()));
                     bodies.push(self.ev(body, loc));
                     loc.pop();
                 }
@@ -1156,6 +1413,135 @@ impl<'f> Taint<'f> {
             return V::clean(Some(Type::Bool));
         }
         match method {
+            // Which of its shapes a value has is one of the program's words.
+            "is" => V::clean(Some(Type::Text)),
+            // How many there are, and under which names: nothing of the items.
+            "len" | "keys"
+                if matches!(
+                    recv.ty.as_ref().map(Type::solid),
+                    Some(Type::List(_) | Type::Map(_))
+                ) =>
+            {
+                let ty = match method {
+                    "len" => Type::Int,
+                    _ => Type::List(Box::new(Type::Text)),
+                };
+                V {
+                    t: names_of(&recv.t),
+                    ty: Some(ty),
+                }
+            }
+            // Items of the list, or values of the map, as they are.
+            "values" | "get" | "at" | "flatten" | "enumerate" | "chunks" | "windows" | "slice"
+            | "minus" | "intersect" | "union"
+                if recv.ty.as_ref().is_some_and(|t| !t.is_hole()) =>
+            {
+                let ty = recv.ty.clone().unwrap_or_else(Type::hole);
+                let list = |t: Type| Type::List(Box::new(t));
+                let ty = match (method, ty.solid()) {
+                    ("values", Type::Map(v)) => Some(list((**v).clone())),
+                    ("get" | "at", Type::Map(v) | Type::List(v)) => Some(Type::Optional(v.clone())),
+                    ("flatten", Type::List(l)) => match l.solid() {
+                        Type::List(_) => Some((**l).clone()),
+                        _ => None,
+                    },
+                    ("enumerate", Type::List(i)) => {
+                        Some(list(Type::Tuple(vec![Type::Int, (**i).clone()])))
+                    }
+                    ("chunks" | "windows", l @ Type::List(_)) => Some(list(l.clone())),
+                    ("slice" | "minus" | "intersect" | "union", l @ Type::List(_)) => {
+                        Some(l.clone())
+                    }
+                    _ => None,
+                };
+                // An item goes with its place: it is the second of the two.
+                let mut t = match (method, &ty) {
+                    (_, None) => self.whole(&recv).melted(),
+                    ("enumerate", _) => recv.t.under("1"),
+                    _ => recv.t,
+                };
+                // What stands for one that is not there, and another list's
+                // items, are among them. A key, or a place, is not.
+                let given = match method {
+                    "get" => exprs.get(1),
+                    "union" => exprs.first(),
+                    _ => None,
+                };
+                if let Some(x) = given {
+                    t.join(&self.whole(x));
+                }
+                V { t, ty }
+            }
+            // Made from each, one by one, as with `map`.
+            "flat_map" | "filter_map" | "sum_by" | "map_values" if !bodies.is_empty() => {
+                let mut out = V::default();
+                for b in &bodies {
+                    out.t.join(&b.t);
+                    out.ty = Self::either(out.ty, b.ty.clone());
+                }
+                if method == "filter_map" {
+                    out.ty = out.ty.map(|t| Type::List(Box::new(t.solid().clone())));
+                }
+                if method == "map_values" {
+                    out.t.join(&names_of(&recv.t));
+                    out.ty = out.ty.map(|t| Type::Map(Box::new(t)));
+                }
+                out
+            }
+            // The items again, beside something else or in two lists.
+            "partition" | "group_by" | "zip" | "entries" => {
+                let list = |t: &Type| Type::List(Box::new(t.clone()));
+                let (first, second) = match (method, &item) {
+                    ("partition", Some(i)) => (
+                        V {
+                            t: recv.t.clone(),
+                            ty: Some(list(i)),
+                        },
+                        V {
+                            t: recv.t.clone(),
+                            ty: Some(list(i)),
+                        },
+                    ),
+                    ("group_by", Some(i)) => (
+                        bodies.first().cloned().unwrap_or_default(),
+                        V {
+                            t: recv.t.clone(),
+                            ty: Some(list(i)),
+                        },
+                    ),
+                    ("zip", Some(i)) => {
+                        let other = exprs.first().cloned().unwrap_or_default();
+                        (
+                            V {
+                                t: recv.t.clone(),
+                                ty: Some(i.clone()),
+                            },
+                            match Self::item_type(&other.ty) {
+                                Some(ty) => V {
+                                    t: other.t,
+                                    ty: Some(ty),
+                                },
+                                None => self.unknown(&other),
+                            },
+                        )
+                    }
+                    // `m.entries`: what going through the map gives.
+                    _ => {
+                        return V {
+                            t: one.t,
+                            ty: one.ty.map(|t| Type::List(Box::new(t))),
+                        }
+                    }
+                };
+                let both = self.side_by_side(vec![first, second]);
+                match method {
+                    "partition" => both,
+                    _ => V {
+                        t: both.t,
+                        ty: both.ty.map(|t| Type::List(Box::new(t))),
+                    },
+                }
+            }
             // What these give is some of the list's own items, picked by a
             // condition: nothing of what the condition reads is in them.
             "filter" | "find" | "first" | "last" | "take" | "skip" | "reverse" | "unique"
@@ -1166,16 +1552,20 @@ impl<'f> Taint<'f> {
                     "position" | "count" => Some(Type::Int),
                     _ => recv.ty.clone(),
                 };
-                V { t: recv.t, ty }
-            }
-            "map" => {
-                let mut t = recv.t.clone();
-                let mut ty = None;
-                for b in &bodies {
-                    t.join(&b.t);
-                    ty = ty.or(b.ty.clone().map(|i| Type::List(Box::new(i))));
+                match ty {
+                    Some(_) => V { t: recv.t, ty },
+                    None => self.unknown(&recv),
                 }
-                V { t, ty }
+            }
+            // Made from the items one by one: what the body gives.
+            "map" => {
+                let mut out = V::default();
+                for b in &bodies {
+                    out.t.join(&b.t);
+                    out.ty = Self::either(out.ty, b.ty.clone());
+                }
+                out.ty = out.ty.map(|i| Type::List(Box::new(i)));
+                out
             }
             _ => {
                 let mut t = self.whole(&recv);
@@ -1185,7 +1575,15 @@ impl<'f> Taint<'f> {
                 for x in &exprs {
                     t.join(&self.whole(x));
                 }
-                V { t, ty: None }
+                let ty = match method {
+                    "to_json" | "to_text" | "join" => Some(Type::Text),
+                    // Made of what was vouched for alone.
+                    _ if recv.ty.as_ref().is_some_and(Type::is_hole) && t.is_clean() => {
+                        Some(Type::hole())
+                    }
+                    _ => None,
+                };
+                V { t: t.melted(), ty }
             }
         }
     }
@@ -1258,10 +1656,12 @@ impl<'f> Taint<'f> {
                     self.line = *line;
                     let v = self.ev(e, &mut vec![]);
                     if let Some(acc) = yields {
+                        let v = match v.ty {
+                            None => self.unknown(&v),
+                            Some(_) => v,
+                        };
                         acc.t.join(&v.t);
-                        if acc.ty.is_none() {
-                            acc.ty = v.ty;
-                        }
+                        acc.ty = Self::either(acc.ty.take(), v.ty);
                     }
                 }
                 Step::Break(_) | Step::Continue(_) => {}
@@ -1285,13 +1685,8 @@ impl<'f> Taint<'f> {
                     self.steps(&w.look, ret, &mut None);
                     let mut loc = vec![];
                     let items = self.vars.get("seen_now").cloned().unwrap_or_default();
-                    self.bind(
-                        &w.item,
-                        V {
-                            t: items.t.clone(),
-                            ty: Self::item_type(&items.ty),
-                        },
-                    );
+                    let one = self.item(&items);
+                    self.bind(&w.item, one);
                     let v = self.ev(&w.value, &mut loc);
                     self.give_signal(&w.signal, &v.t);
                     for (l, _) in self.f.listeners(&w.signal) {
@@ -1338,13 +1733,8 @@ impl<'f> Taint<'f> {
                 Step::For(f) => {
                     self.line = f.line;
                     let it = self.ev(&f.iter, &mut vec![]);
-                    self.bind(
-                        &f.var,
-                        V {
-                            t: it.t.clone(),
-                            ty: Self::item_type(&it.ty),
-                        },
-                    );
+                    let one = self.item(&it);
+                    self.bind(&f.var, one);
                     let mut acc = f.bind.as_ref().map(|_| V::default());
                     self.steps(&f.steps, ret, &mut acc);
                     if let (Some(name), Some(acc)) = (&f.bind, acc) {
@@ -1378,10 +1768,11 @@ impl<'f> Taint<'f> {
                     let mut acc = r.bind.as_ref().map(|_| V::default());
                     self.steps(&r.steps, ret, &mut acc);
                     if let (Some(name), Some(acc)) = (&r.bind, acc) {
-                        self.bind(name, V { t: acc.t, ty: None });
+                        self.bind(name, acc);
                     }
                 }
                 Step::Parallel(list, _) | Step::Seq(list) => self.steps(list, ret, yields),
+                Step::Undo(u) => self.steps(&u.steps, ret, yields),
                 Step::Hold(h) => {
                     self.line = h.line;
                     for a in h.on.iter().flat_map(|o| &o.args) {
@@ -2142,36 +2533,60 @@ pub fn vouched(f: &File) -> Vec<(usize, String)> {
             walk(x, line, out);
         }
     }
-    fn steps(list: &[Step], out: &mut Vec<(usize, String)>) {
+    // Every value of every kind of step is read, whatever the step is.
+    fn steps(list: &mut [Step], out: &mut Vec<(usize, String)>) {
         for s in list {
-            match s {
-                Step::Let(_, e, line, _) | Step::Return(e, line) | Step::Yield(e, line) => {
-                    walk(e, *line, out)
-                }
-                Step::Call(c) => c.args.iter().for_each(|(_, e)| walk(e, c.line, out)),
-                Step::Run(r) => r.args.iter().for_each(|e| walk(e, r.line, out)),
-                Step::Task(t) => {
-                    for p in &t.goal {
-                        if let Part::Expr(e) = p {
-                            walk(e, t.line, out);
-                        }
-                    }
-                }
-                Step::Workflow(w) => steps(&w.body.steps, out),
-                other => {
-                    for b in other.blocks() {
-                        steps(b, out);
-                    }
-                }
+            let line = s.line();
+            for e in s.exprs_mut() {
+                walk(e, line, out);
+            }
+            if let Step::Workflow(w) = s {
+                body(&mut w.body, w.line, out);
+            }
+            for b in s.blocks_mut() {
+                steps(b, out);
             }
         }
     }
+    fn body(b: &mut Body, line: usize, out: &mut Vec<(usize, String)>) {
+        for e in b.exprs_mut() {
+            walk(e, line, out);
+        }
+        steps(&mut b.steps, out);
+    }
     let mut out = vec![];
-    for w in &f.workflows {
-        steps(&w.body.steps, &mut out);
+    for w in &mut f.workflows.clone() {
+        body(&mut w.body, w.line, &mut out);
+    }
+    for g in &f.fns {
+        for (_, e) in &g.body.lets {
+            walk(e, g.line, &mut out);
+        }
+        walk(&g.body.value, g.line, &mut out);
     }
     out.sort();
     out
+}
+
+/// What is said of a list or a map as a whole, and not of what it holds: how
+/// many there are, or the names they go by.
+fn names_of(t: &T) -> T {
+    T {
+        fields: BTreeMap::new(),
+        ..t.clone()
+    }
+}
+
+/// Whether a type holds one that an `fn` takes (`T`, `Page<T>`): what it is
+/// is known where the `fn` is called, and not from what it says it gives.
+fn is_open(t: &Type) -> bool {
+    match t {
+        Type::Param(_) => true,
+        Type::Named(n) => n.contains('<'),
+        Type::List(i) | Type::Map(i) | Type::Optional(i) => is_open(i),
+        Type::Tuple(parts) => parts.iter().any(is_open),
+        _ => false,
+    }
 }
 
 fn merge_mark(into: &mut Option<(String, u8, Option<Spot>)>, m: (String, u8, Option<Spot>)) {

@@ -1048,9 +1048,10 @@ fn the_owner_stops_a_run_and_the_runs_it_began() {
     assert!(code == 200 || code == 202, "{code} {v}");
     let s = until_status(&id, "cancelled");
     assert_eq!(s["cancelled"]["reason"], "too slow today");
+    // (Asleep in its `wait`, it holds no place of the server's.)
     assert_eq!(
         leash::status(&far_journal(&child)).unwrap()["state"],
-        "running"
+        "waiting"
     );
     // Tidied: it would otherwise wait its hour.
     let (code, _, _) = call(
@@ -1274,7 +1275,7 @@ fn a_task_handed_over_lets_go_of_the_run_it_began() {
         loop {
             let resting = far_runs_of("sleeps")
                 .iter()
-                .any(|s| s["state"] == "running" && s["cancelling"] == false);
+                .any(|s| s["state"] == "waiting" && s["cancelling"] == false);
             if resting {
                 break;
             }

@@ -201,6 +201,23 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
     }
 
+    /// How many items of a loop are played side by side: what it says, or
+    /// what it works out as it begins.
+    pub(super) fn width_of(&mut self, f: &'a For) -> R<Option<i64>> {
+        match &f.parallel {
+            None => Ok(None),
+            Some(Width::Fixed(n)) => Ok(Some(*n)),
+            Some(Width::Of(e, src)) => match self.ev(e)?.as_i64() {
+                Some(n) if n >= 1 => Ok(Some(n)),
+                got => Err(Stop::Failed(format!(
+                    "`for {} in ... parallel {src}`: it is a count of items, 1 or more, not {}",
+                    f.var,
+                    got.map_or("this".to_string(), |n| n.to_string())
+                ))),
+            },
+        }
+    }
+
     /// A loop whose items are played one after the other has its `first N`:
     /// the items after this one are not begun.
     pub(super) fn enough(
@@ -368,13 +385,61 @@ impl<'a, 'h> Runtime<'a, 'h> {
     }
 
     fn settled(&mut self, c: &Contest, at: &Place) {
-        self.emit(
-            &at.own(),
-            at.path,
-            "race.settled",
-            c.seq as u32,
-            json!({"seq": c.seq, "def": c.def}),
-        );
+        let mut d = json!({"seq": c.seq, "def": c.def});
+        let back = self.unused_signals(c, at);
+        if !back.is_empty() {
+            d["back"] = json!(back);
+        }
+        self.emit(&at.own(), at.path, "race.settled", c.seq as u32, d);
+    }
+
+    /// The signals the others had heard and done nothing with, by id: the
+    /// run's again, for whichever step waits for one next. Two that come at
+    /// the same moment are both heard, one a race. One that a way was already
+    /// answering (it asked a model, sent a call) is gone with that way: it is
+    /// not to be answered twice.
+    fn unused_signals(&self, c: &Contest, at: &Place) -> Vec<String> {
+        let kind = if c.items { "loop.enough" } else { "race.won" };
+        let own = at.own();
+        let end = self.journal.recorded(&own, kind, c.seq as u32);
+        let end = end.or_else(|| self.journal.recorded(&own, "race.failed", c.seq as u32));
+        let Some(end) = end else { return vec![] };
+        let kept = end["data"]["left"]["but"].as_array().cloned();
+        let kept = kept.unwrap_or_default();
+        // One whose failure decided it, or was set aside, had its turn.
+        let failed = |lane: usize| {
+            end["data"]["lane"] == lane || list(&end["data"]["aside"]).any(|a| a[0] == lane)
+        };
+        self.journal.with(|j| {
+            let mut back: Vec<String> = vec![];
+            for lane in (0..c.lanes.len()).filter(|l| !kept.contains(&json!(l)) && !failed(*l)) {
+                let mut heard: Vec<String> = vec![];
+                for e in &j.events {
+                    if !at.of(lane, e["addr"].as_str().unwrap_or("")) {
+                        continue;
+                    }
+                    match e["kind"].as_str().unwrap_or("") {
+                        "signal.received" => {
+                            heard.extend(e["data"]["id"].as_str().map(String::from))
+                        }
+                        // Given back by a race inside this way already.
+                        "race.settled" => {
+                            let gone = list(&e["data"]["back"]);
+                            let gone: Vec<&str> = gone.filter_map(Value::as_str).collect();
+                            heard.retain(|id| !gone.contains(&id.as_str()));
+                        }
+                        "signal.waiting" | "signal.timeout" | "wait.started" | "wait.done"
+                        | "branch.taken" | "ensure.passed" | "repeat.round" | "loop.expanded"
+                        | "loop.enough" | "loop.broke" | "item.ended" | "item.skipped"
+                        | "race.won" | "race.failed" | "way.failed" | "lock.waiting"
+                        | "lock.taken" | "lock.timeout" | "lock.released" => {}
+                        _ => heard.clear(),
+                    }
+                }
+                back.extend(heard);
+            }
+            back
+        })
     }
 
     /// The lanes that did something, in this process or an earlier one.
@@ -708,6 +773,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             bell.notify_all();
         }
     }
+}
+
+fn list(v: &Value) -> impl Iterator<Item = &Value> {
+    v.as_array().into_iter().flatten()
 }
 
 /// The lanes that had failed and were set aside when it was decided.

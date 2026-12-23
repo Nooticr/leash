@@ -122,6 +122,7 @@ fn steps<'a>(
                     "{pad}for {} in …{}{}{}",
                     f.var,
                     f.parallel
+                        .as_ref()
                         .map(|n| format!(" parallel {n}"))
                         .unwrap_or_default(),
                     f.first
@@ -133,7 +134,7 @@ fn steps<'a>(
                         .map(|n| format!(" isolated as {n}{}", trip_said(f.trip)))
                         .unwrap_or_default()
                 ));
-                match (f.parallel, &f.isolated) {
+                match (&f.parallel, &f.isolated) {
                     (Some(n), Some(name)) => {
                         out.push(format!("{pad}    up to {n} items at a time; what they yield is kept in the order of the list,"));
                         out.push(format!("{pad}    whichever ends first; an item that fails is set aside, the others go on, and `{name}` lists (position, reason)"));
@@ -449,6 +450,7 @@ fn said_kind(sect: &[Action]) -> String {
             Action::Notify(role, _) => parts.push(format!("`{role}` is told")),
             Action::Ask(role, _, _) => parts.push(format!("`{role}` is asked what to do")),
             Action::Abort => parts.push("the run fails".to_string()),
+            Action::Skip => parts.push("the run goes on without it".to_string()),
             _ => {}
         }
     }
@@ -471,6 +473,7 @@ fn said_plain(acts: &[Action]) -> String {
             Action::Escalate(r) => parts.push(format!("the task goes to agent `{}`", r.name)),
             Action::Ask(role, _, _) => parts.push(format!("`{role}` is asked what to do")),
             Action::Abort => parts.push("the run fails".to_string()),
+            Action::Skip => parts.push("the run goes on without it".to_string()),
             Action::Call(name) => parts.push(format!("the host's `{name}` is called")),
             Action::Kind(..) | Action::Wait(_) | Action::Backoff(_) => {}
         }

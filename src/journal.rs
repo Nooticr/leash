@@ -205,6 +205,10 @@ fn alive(pid: u32) -> bool {
         .unwrap_or(false)
 }
 
+/// How long what a process of another machine has in hand is left to it: its
+/// marks are renewed every minute while it lives.
+pub(crate) const ABANDONED: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
 /// Whether the mark at `path` is held by a process still playing.
 fn held_by_another(path: &std::path::Path) -> Option<String> {
     let text = std::fs::read_to_string(path).ok()?;
@@ -226,7 +230,7 @@ fn held_by_another(path: &std::path::Path) -> Option<String> {
             .and_then(|m| m.modified())
             .ok()
             .and_then(|t| t.elapsed().ok())
-            .is_some_and(|age| age < std::time::Duration::from_secs(15 * 60));
+            .is_some_and(|age| age < ABANDONED);
         return fresh.then_some(who);
     }
     if pid == std::process::id() {
@@ -238,6 +242,13 @@ fn held_by_another(path: &std::path::Path) -> Option<String> {
             .then_some(who);
     }
     alive(pid).then_some(who)
+}
+
+/// Whether whoever played this run last was cut off: its mark is still there,
+/// and it is gone. One that parks a run takes its mark away.
+pub(crate) fn cut_off(journal: &str) -> bool {
+    let mark = std::path::PathBuf::from(format!("{journal}.playing"));
+    mark.exists() && held_by_another(&mark).is_none()
 }
 
 /// Who is playing the run in this journal right now, if anyone.
@@ -1440,6 +1451,19 @@ impl Journal {
                     }
                     e["data"]["backup"] = to;
                 }
+                // Asked again, because what was answered was not a value of
+                // the type it asks for: it says why.
+                let why = self
+                    .recorded(
+                        e["addr"].as_str().unwrap_or(""),
+                        "output.rejected",
+                        e["data"]["n"].as_u64().unwrap_or(0) as u32,
+                    )
+                    .filter(|_| e["data"]["n"].as_u64().unwrap_or(0) > 0)
+                    .map(|r| r["data"]["reason"].clone());
+                if let Some(why) = why {
+                    e["data"]["not_taken"] = why;
+                }
                 e
             })
             .collect()
@@ -1689,6 +1713,16 @@ pub fn fmt_event(ev: &Value) -> String {
         ),
         "lock.waiting" => format!("{}: {}", words(&d["locks"]), crate::lock::who(&d["by"])),
         "lock.taken" => words(&d["locks"]),
+        "notes.read" => d["shared"]
+            .as_object()
+            .map(|o| o.keys().cloned().collect::<Vec<_>>().join(", "))
+            .unwrap_or_default(),
+        "undo.begun" => format!(
+            "{} thing(s) to put right: {}",
+            d["of"],
+            short(&d["why"], 160)
+        ),
+        "undo.failed" => short(&d["reason"], 160),
         "lock.timeout" => format!("{}: not had within {}", words(&d["locks"]), s(&d["within"])),
         "lock.released" if d["lost"] == true => {
             format!(
@@ -1784,7 +1818,10 @@ pub fn fmt_event(ev: &Value) -> String {
             }
         ),
         "said" => s(&d["text"]),
-        "wait.started" => format!("for {}", s(&d["for"])),
+        "wait.started" => match s(&d["for"]) {
+            up_to if up_to.starts_with("until ") => up_to,
+            long => format!("for {long}"),
+        },
         "run.spawned" => format!(
             "{} begun on its own as {}",
             short(&d["workflow"], 40),
@@ -2167,7 +2204,11 @@ pub fn race_told(ev: &Value) -> String {
                 .collect();
             format!("item {} of {}: enough", items.join(", "), d["of"])
         }
-        _ => "the others have ended".to_string(),
+        _ => match d["back"].as_array().map_or(0, |b| b.len()) {
+            0 => "the others have ended".to_string(),
+            1 => "the others have ended; a signal one had only heard is given back".to_string(),
+            n => format!("the others have ended; {n} signals they had only heard are given back"),
+        },
     }
 }
 

@@ -4892,6 +4892,10 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
                 println!("-- waiting: {}", timer_said(journal.as_deref()));
                 Ok(2)
             }
+            Outcome::Waiting if run.pending.is_empty() => {
+                println!("-- waiting for a signal or a moment, with no journal: this run cannot go on. Kept with `--journal run.jsonl`, it is gone on with by the same command; `leash serve` goes on with it by itself");
+                Ok(2)
+            }
             Outcome::Waiting => {
                 println!("-- waiting for a human");
                 for ev in &run.pending {
@@ -5107,6 +5111,9 @@ fn told_in_tree(
                     .flatten()
                     .filter_map(|c| c.as_str())
                     .collect();
+                if let Some(why) = q["not_taken"].as_str() {
+                    println!("{DIM}asked again: the last answer was not taken, {why}{OFF}");
+                }
                 let mine = roles.is_empty() || roles.contains(&role);
                 if !here || !mine {
                     // Someone else answers, or later: how.

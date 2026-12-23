@@ -633,6 +633,72 @@ fn a_run_that_died_as_the_race_was_won_winds_up_the_others() {
     }
 }
 
+/// Signals that come while the run is busy are all there when its race
+/// begins: both ways hear one at the same moment, and one way loses.
+#[test]
+fn a_signal_heard_by_the_way_that_lost_is_there_for_the_next_race() {
+    let src = r#"
+use roles { robot }
+type U { seq: Int }
+signal first: U
+signal second: U
+
+/// Counts what it is given.
+tools desk {
+  url: "http://desk.invalid/mcp"
+  tool note(seq: Int) -> Text "Writes it down."
+}
+
+workflow main() -> Text {
+  access { run: [robot] }
+  got = for n in range(1, 2) {
+    x = race {
+      wait for signal first timeout 20s -> a
+      yield if a == none { "nothing" } else { "first" }
+    } or {
+      wait for signal second timeout 20s -> b
+      yield if b == none { "nothing" } else { "second" }
+    }
+    yield x
+  }
+  return got.join(", ")
+}
+"#;
+    let p = accepted(src);
+    for round in 0..20 {
+        let dir = std::env::temp_dir().join(format!("leash-heard-{}-{round}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let journal = dir.join("r.jsonl").to_string_lossy().to_string();
+        let now = leash::inbox::now_ms();
+        let inbox = leash::inbox::FileInbox::beside(&journal);
+        for (i, name) in ["second", "first"].iter().enumerate() {
+            use leash::inbox::Inbox;
+            let s = json!({"signal": name, "id": format!("{name}-1"), "value": {"seq": i},
+                "at": now + 5_000 + i as u64, "by": "robot"});
+            assert!(inbox
+                .put(&leash::inbox::Signal::from_json(&s).unwrap())
+                .unwrap());
+        }
+        let none = json!({});
+        let r = leash::Engine::live(&p)
+            .journal(&journal)
+            .inbox(inbox)
+            .run(None, &none, &none, "robot")
+            .unwrap();
+        let text = std::fs::read_to_string(&journal).unwrap();
+        let leash::Outcome::Done(out) = r.outcome else {
+            panic!("{:?}\n{text}", r.outcome)
+        };
+        let out = out.as_str().unwrap().to_string();
+        assert!(
+            ["first, second", "second, first"].contains(&out.as_str()),
+            "{out}\n{text}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 #[test]
 fn the_first_two_of_many_are_enough() {
     let (quick, slow) = (model("ok", Duration::from_millis(200)), model("late", SLOW));

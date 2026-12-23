@@ -51,6 +51,29 @@ workflow nap() -> Text {
   return "rested"
 }
 
+workflow doze() -> Text {
+  access { run: [owner]  decide: [owner] }
+  wait 7s
+  return "rested"
+}
+
+signal go: Text
+
+workflow hears() -> Text {
+  access { run: [owner]  decide: [owner] }
+  wait for signal go timeout 2s -> heard
+  return heard ?? "nothing"
+}
+
+workflow beside() -> Text {
+  access { run: [owner]  decide: [owner] }
+  parallel {
+    call run_shell(script: "sleep 4; echo slept") -> out: Text
+    ask owner -> sure: Approval { label: "Now?" }
+  }
+  return out
+}
+
 workflow deadline() -> Text {
   access { run: [owner]  decide: [owner] }
   ask owner -> go: Approval { label: "Go?"  timeout 2s then abort }
@@ -427,7 +450,8 @@ fn two_servers_over_one_folder_never_walk_one_run_at_once() {
         1,
         "{k:?}"
     );
-    assert!(b.log().contains("another process"), "{}", b.log());
+    let left = format!("run {id} is left to process {}", a.child.id());
+    assert!(b.log().contains(&left), "{}", b.log());
     // Either replica answers; the run ends once.
     let (code, _, _) = call(
         "POST",
@@ -1270,6 +1294,192 @@ fn the_sweeper_watches_the_runs_not_over_and_still_finds_the_others() {
         .and_then(|n| n.parse().ok())
         .unwrap();
     assert!(full >= 2, "{m}");
+}
+
+/// Two servers over one folder, and one of them dies in the middle of its
+/// runs: the other takes each up where its journal ends, and does nothing
+/// twice.
+#[test]
+fn the_runs_of_a_server_that_dies_are_taken_up_by_another() {
+    let dir = project("dies");
+    let runs = dir.join("runs");
+    let env = [("LEASH_SWEEP_SECS", "1"), ("LEASH_RESCAN_SECS", "2")];
+    let mut a = serve(&dir, &runs, &[], &env);
+    let b = serve(&dir, &runs, &[], &env);
+    let naps: Vec<String> = (0..5).map(|_| start(&a, "nap", json!({}))).collect();
+    let asked = start(&a, "asks", json!({}));
+    until_state(&a, &asked, "waiting");
+    a.child.kill().unwrap();
+    a.child.wait().unwrap();
+    for id in &naps {
+        let v = until_state(&b, id, "done");
+        assert_eq!(v["output"], json!("rested"), "{v}");
+        let k = kinds(&runs.join(format!("{id}.jsonl")));
+        for once in ["run.started", "wait.started", "wait.done", "run.done"] {
+            assert_eq!(k.iter().filter(|k| *k == once).count(), 1, "{k:?}");
+        }
+        let said = format!("run {id} was left under way");
+        assert_eq!(b.log().matches(&said).count(), 1, "{}", b.log());
+    }
+    // One that waits for a person is nobody's to take up.
+    assert!(
+        !b.log().contains(&format!("run {asked} was left")),
+        "{}",
+        b.log()
+    );
+}
+
+/// A run that waits for a moment is played when its moment comes, and not at
+/// the next look of the sweeper: a wait, a wait for a signal, a question with
+/// a limit.
+#[test]
+fn a_parked_run_goes_on_at_its_moment() {
+    let dir = project("moment");
+    let runs = dir.join("runs");
+    let env = [("LEASH_SWEEP_SECS", "600")];
+    let s = serve(&dir, &runs, &[], &env);
+    let took = |id: &str| -> u64 {
+        let text = std::fs::read_to_string(runs.join(format!("{id}.jsonl"))).unwrap();
+        let at = |l: &str| serde_json::from_str::<Value>(l).unwrap()["ts"].as_u64();
+        at(text.lines().last().unwrap()).unwrap() - at(text.lines().next().unwrap()).unwrap()
+    };
+    let (hears, deadline, doze) = (
+        start(&s, "hears", json!({})),
+        start(&s, "deadline", json!({})),
+        start(&s, "doze", json!({})),
+    );
+    assert_eq!(until_state(&s, &hears, "done")["output"], json!("nothing"));
+    until_state(&s, &deadline, "failed");
+    assert_eq!(until_state(&s, &doze, "done")["output"], json!("rested"));
+    for (id, ms) in [(&hears, 2000), (&deadline, 2000), (&doze, 7000)] {
+        let t = took(id);
+        assert!((ms..ms + 2500).contains(&t), "{id} took {t} ms, not {ms}");
+    }
+    // One whose moment came while no server was there goes on at once.
+    let id = start(&s, "hears", json!({}));
+    until_state(&s, &id, "waiting");
+    drop(s);
+    std::thread::sleep(Duration::from_millis(2200));
+    let s = serve(&dir, &runs, &[], &env);
+    assert_eq!(until_state(&s, &id, "done")["output"], json!("nothing"));
+}
+
+/// A run that waits holds no place: with one place, and a run asleep in it,
+/// the next is played at once.
+#[test]
+fn a_run_that_waits_leaves_its_place_to_one_that_works() {
+    let dir = project("place");
+    let runs = dir.join("runs");
+    let s = serve(&dir, &runs, &["--max-runs", "1"], &[]);
+    let naps: Vec<String> = (0..3).map(|_| start(&s, "doze", json!({}))).collect();
+    let began = Instant::now();
+    let id = start(&s, "echo", json!({"word": "me"}));
+    assert_eq!(until_state(&s, &id, "done")["output"], json!("echo me"));
+    assert!(began.elapsed() < Duration::from_secs(4), "{}", s.log());
+    for id in &naps {
+        until_state(&s, id, "done");
+    }
+    // And they slept side by side, not one after the other.
+    assert!(began.elapsed() < Duration::from_secs(13), "{}", s.log());
+}
+
+/// A run that waits for a person while an agent, or a tool, is at work beside
+/// the question is one under way: cut off there, it is gone on with.
+#[test]
+fn a_run_cut_off_beside_an_open_question_goes_on() {
+    let dir = project("beside");
+    let runs = dir.join("runs");
+    let env = [("LEASH_SWEEP_SECS", "1"), ("LEASH_RESCAN_SECS", "2")];
+    let out = |id: &str| {
+        let k = kinds(&runs.join(format!("{id}.jsonl")));
+        k.iter().filter(|k| *k == "call.done").count()
+    };
+    let until_called = |s: &Served, id: &str| {
+        let began = Instant::now();
+        while out(id) == 0 {
+            assert!(began.elapsed() < Duration::from_secs(25), "{}", s.log());
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    // By the next start, and by another server of the folder.
+    let mut a = serve(&dir, &runs, &[], &env);
+    let id = start(&a, "beside", json!({}));
+    until_state(&a, &id, "waiting");
+    a.child.kill().unwrap();
+    a.child.wait().unwrap();
+    assert_eq!(out(&id), 0);
+    let mut b = serve(&dir, &runs, &[], &env);
+    until_called(&b, &id);
+    let c = serve(&dir, &runs, &[], &env);
+    let other = start(&b, "beside", json!({}));
+    until_state(&b, &other, "waiting");
+    b.child.kill().unwrap();
+    b.child.wait().unwrap();
+    until_called(&c, &other);
+    // Parked for good, neither is played again and again.
+    std::thread::sleep(Duration::from_millis(1500));
+    let said = |id: &str| {
+        c.log()
+            .matches(&format!("run {id} was left under way"))
+            .count()
+    };
+    assert_eq!((said(&id), said(&other)), (0, 1), "{}", c.log());
+}
+
+/// A run that stands on a question time does nothing to is left alone until
+/// something changes: with thousands of them, to play each again every half
+/// minute is most of what the server would do.
+#[test]
+fn a_run_that_only_waits_for_a_person_is_not_played_again_and_again() {
+    let dir = project("still");
+    let runs = dir.join("runs");
+    let env = [("LEASH_SWEEP_SECS", "1"), ("LEASH_RESCAN_SECS", "600")];
+    let s = serve(&dir, &runs, &[], &env);
+    let walks = || -> u64 {
+        let (_, m, _) = call("GET", &s.url("/metrics"), &[], None);
+        let line = m.as_str().unwrap().lines();
+        let of = |l: &str| l.starts_with("leash_run_walks_total");
+        line.filter(|l| of(l))
+            .filter_map(|l| l.rsplit(' ').next()?.parse::<u64>().ok())
+            .sum()
+    };
+    let id = start(&s, "words", json!({}));
+    until_state(&s, &id, "waiting");
+    // Seen once more by the sweep at most, then no more.
+    std::thread::sleep(Duration::from_millis(2500));
+    let before = walks();
+    std::thread::sleep(Duration::from_secs(4));
+    assert_eq!(walks(), before, "{}", s.log());
+    // Beside it, one with a limit still ends when that has passed.
+    let late = start(&s, "deadline", json!({}));
+    until_state(&s, &late, "failed");
+    // Answered by another process, on its journal alone, it goes on: to its
+    // next question, and to its end.
+    let journal = runs.join(format!("{id}.jsonl"));
+    let journal = journal.to_string_lossy().to_string();
+    let answer = |word: &str, with: Value| {
+        let began = Instant::now();
+        let open = loop {
+            let open = leash::pending(&journal).unwrap();
+            if !open.is_empty() {
+                break open[0]["data"]["id"].as_str().unwrap().to_string();
+            }
+            assert!(began.elapsed() < Duration::from_secs(20), "{}", s.log());
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        leash::answer(&journal, &open, word, Some(with), "owner").unwrap();
+        open
+    };
+    let first = answer("provide", json!("sent"));
+    let began = Instant::now();
+    while leash::pending(&journal).unwrap().is_empty() {
+        assert!(began.elapsed() < Duration::from_secs(20), "{}", s.log());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let second = answer("provide", json!("today"));
+    assert_ne!(first, second);
+    let v = until_state(&s, &id, "done");
+    assert_eq!(v["output"], json!("sent today"), "{v}");
 }
 
 #[test]

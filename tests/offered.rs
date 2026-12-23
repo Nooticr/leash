@@ -757,6 +757,143 @@ fn a_person_asked_inside_the_workflow_parks_the_task_until_answered() {
     assert!(host.told().iter().any(|t| t.contains("out/b.png")));
 }
 
+/// Charges a card and then fails, asks a person, and is called once more.
+const TILL: &str = r#"
+agent a { provider: http url: "http://agent.invalid" }
+use roles { owner }
+tools bank {
+  url: "http://bank.invalid/mcp"
+  tool charge(card: Text) -> Text once "Charge a card."
+}
+
+/// Charges a card, and prints the receipt.
+workflow pay(card: Text) -> Text {
+  call charge(card: card) -> receipt: Text
+  ensure receipt.contains("printed") else "the receipt could not be printed"
+  return receipt
+}
+
+/// Asks the owner a question.
+workflow check(question: Text) -> Text {
+  access { run: [owner]  decide: [owner] }
+  ask owner -> said: Text { label: "A question from the agent"  show: question }
+  return said
+}
+
+workflow main(collection: Text = "autumn") -> Text {
+  agent: a
+  access { run: [owner]  decide: [owner] }
+  task handle -> out: Text {
+    goal: "Charge the card, then ask the owner."
+    tools: [pay, check]
+    ensure !out.is_blank
+  }
+  return out
+}
+"#;
+
+fn till(calls: Vec<(&'static str, Value)>) -> Studio {
+    Studio::new(vec![("handle", calls)])
+}
+
+fn reply(j: &str, word: &str) {
+    let open = leash::pending(j).unwrap();
+    let id = open[0]["data"]["id"].as_str().unwrap();
+    leash::answer(j, id, "provide", Some(json!(word)), "owner").unwrap();
+}
+
+#[test]
+fn a_workflow_that_failed_is_not_begun_again_when_the_run_goes_on() {
+    let p = accepted(TILL);
+    let host = till(vec![
+        ("workflow_pay", json!({"card": "4242"})),
+        ("workflow_check", json!({"question": "One?"})),
+        ("workflow_check", json!({"question": "Two?"})),
+        ("submit", json!({"out": "Done."})),
+    ]);
+    let d = dir("till");
+    let j = d.join("run.jsonl").to_string_lossy().to_string();
+    for word in ["no", "neither"] {
+        assert!(matches!(play(&p, &host, &j, &d), Outcome::Waiting));
+        assert_eq!(host.sent.lock().unwrap().len(), 1, "one charge");
+        reply(&j, word);
+    }
+    let out = play(&p, &host, &j, &d);
+    assert!(matches!(out, Outcome::Done(_)), "{out:?}");
+    assert_eq!(host.sent.lock().unwrap().len(), 1, "one charge");
+    // Each time the agent was told what it was told the first time.
+    let failed = |t: &&String| t.contains("the receipt could not be printed");
+    let told = host.told();
+    let told: Vec<&String> = told.iter().filter(failed).collect();
+    assert!(
+        !told.is_empty() && told.iter().all(|t| t == &told[0]),
+        "{told:?}"
+    );
+}
+
+#[test]
+fn a_workflow_that_failed_begins_afresh_when_the_agent_asks_again() {
+    let p = accepted(TILL);
+    let host = till(vec![
+        ("workflow_pay", json!({"card": "4242"})),
+        ("workflow_pay", json!({"card": "4242"})),
+        ("workflow_check", json!({"question": "Again?"})),
+        ("workflow_pay", json!({"card": "4242"})),
+        ("submit", json!({"out": "Done."})),
+    ]);
+    let d = dir("till-again");
+    let j = d.join("run.jsonl").to_string_lossy().to_string();
+    let began = || {
+        let evs = events(&j);
+        let pays = |e: &&Value| e["kind"] == "workflow.called" && e["data"]["workflow"] == "pay";
+        evs.iter().filter(pays).count()
+    };
+    assert!(matches!(play(&p, &host, &j, &d), Outcome::Waiting));
+    assert_eq!(began(), 2);
+    reply(&j, "yes");
+    let out = play(&p, &host, &j, &d);
+    assert!(matches!(out, Outcome::Done(_)), "{out:?}");
+    // The two before the question are read back; the one after it is new.
+    assert_eq!(began(), 3);
+}
+
+#[test]
+fn a_workflow_that_failed_is_not_begun_again_after_a_crash() {
+    let p = accepted(TILL);
+    let d = dir("till-crash");
+    let j = d.join("run.jsonl").to_string_lossy().to_string();
+    let host = till(vec![
+        ("workflow_pay", json!({"card": "4242"})),
+        ("submit", json!({"out": "Done."})),
+    ]);
+    play(&p, &host, &j, &d);
+    // The process died before the agent was told that it had failed.
+    let text = std::fs::read_to_string(&j).unwrap();
+    let kept: Vec<&str> = text
+        .lines()
+        .take_while(|l| !l.contains("\"tool.returned\",\"k\":\"1.1|"))
+        .collect();
+    assert!(
+        kept.last().unwrap().contains("workflow.returned"),
+        "{kept:?}"
+    );
+    let cut = d.join("cut.jsonl").to_string_lossy().to_string();
+    std::fs::write(&cut, format!("{}\n", kept.join("\n"))).unwrap();
+    let host = till(vec![("submit", json!({"out": "Done."}))]);
+    let out = play(&p, &host, &cut, &d);
+    assert!(matches!(out, Outcome::Done(_)), "{out:?}");
+    assert_eq!(
+        host.sent.lock().unwrap().len(),
+        0,
+        "charged before the crash"
+    );
+    let told = host.told();
+    assert!(
+        told.iter().any(|t| t.contains("could not be printed")),
+        "{told:?}"
+    );
+}
+
 // ------------------------------------------------- tests that script it
 
 #[test]
@@ -1257,4 +1394,80 @@ fn the_server_lists_the_runs_that_called_a_workflow() {
         .is_empty());
     // Without it, the runs as before.
     assert_eq!(get("")["runs"].as_array().unwrap().len(), 1);
+}
+
+/// A workflow that reads the shared notes, begun by another with `run` or by
+/// an agent as a tool, reads them as it begins; what it wrote is what the
+/// one that began it holds after.
+#[test]
+fn shared_notes_read_as_a_workflow_begins() {
+    let src = r#"
+use roles { owner }
+agent boss { provider: local  model: hub::text::qwen_0_5b }
+notes office { started: List<Text> = []  last: Text = "" }
+
+/// What has been started.
+workflow list_all() -> Text {
+  return "started: {office.started.join(", ")}"
+}
+
+/// Starts one.
+workflow start(what: Text) -> Text {
+  note office.started += what
+  note office.last = what
+  return "{office.started.len} started"
+}
+
+workflow assistant(q: Text) -> Text {
+  agent: boss
+  task answer -> said: Text { goal: "{q}"  tools: [list_all, start]  ensure said.exists }
+  return said
+}
+
+workflow by_run(q: Text) -> Text {
+  access { decide: [owner] }
+  let before = office.started.len
+  run start(q) -> one
+  run list_all() -> two
+  ask owner -> ok: Bool { label: "On?" }
+  note office.last = "{q} and on"
+  run start("c") -> three
+  return "{before} {one} {two} {three} {office.last} {office.started.len}"
+}
+
+test "offered to an agent" {
+  given office.started = ["a", "b"]
+  run assistant(q: "what is started?") as owner
+  task answer calls start(what: "x") calls list_all() returns "Two."
+  expect done
+  expect event notes.read in list_all
+  expect office.started == ["a", "b", "x"]
+}
+
+test "by run" {
+  given office.started = ["a"]
+  run by_run(q: "b") as owner
+  answer ok with provide true
+  expect result == "1 2 started started: a, b 3 started c 3"
+  expect office.last == "c"
+}
+"#;
+    for r in Program::parse(src).unwrap().test() {
+        assert!(r.failures.is_empty(), "{}: {:?}", r.name, r.failures);
+    }
+    // Notes of its own belong to the runs a workflow begins itself.
+    let own = src
+        .replace(
+            "workflow list_all() -> Text {",
+            "workflow list_all() -> Text {\n  notes { n: Int = 0 }\n  note n = n + 1",
+        )
+        .replace("  run list_all() -> two\n", "  let two = \"\"\n");
+    let said = match Program::parse(&own) {
+        Ok(_) => panic!("accepted:\n{own}"),
+        Err(e) => e.join("\n"),
+    };
+    assert!(
+        said.contains("is offered to an agent as a tool, and keeps notes"),
+        "{said}"
+    );
 }

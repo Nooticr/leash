@@ -166,6 +166,8 @@ struct Tenants {
     root: std::sync::OnceLock<Arc<Server>>,
     map: Mutex<std::collections::HashMap<String, Arc<Server>>>,
     gate: crate::tenant::Gate,
+    /// When the parked runs go on, those of every tenant together.
+    alarms: Alarms,
     addr: Mutex<String>,
     /// The runs folder `leash serve` was given, whose `.access` holds the
     /// tenants' tokens: one for every member of a workspace.
@@ -1141,6 +1143,7 @@ fn build(
             0 => None,
             n => Some(n as usize),
         }),
+        alarms: Default::default(),
         addr: Mutex::new(String::new()),
         access: std::path::PathBuf::from(access),
     });
@@ -1431,6 +1434,37 @@ struct SweepState {
     scoring_said: Option<String>,
     last_full: Option<std::time::Instant>,
     reported: usize,
+    /// The runs that stand on a question or on a moment to come, each with how
+    /// its journal and the board were when it was last looked at. Played
+    /// again, it would only wait again: it is left until one of them changes,
+    /// or its moment comes (`Alarms`).
+    /// So is one left under way by a process that is gone, which has been
+    /// taken up from there once already.
+    still: std::collections::HashMap<String, Still>,
+}
+
+/// When a journal was last written and how long it was, and when the board
+/// it reads was last written.
+type Still = (std::time::SystemTime, u64, Option<std::time::SystemTime>);
+
+/// Whether a run waits for people, or for a moment that is known (`at`, for
+/// which an alarm is set), and for nothing else: no signal, lock or other run
+/// is waited for.
+fn stands_still(s: &Value, now: u64) -> bool {
+    let none =
+        |v: &Value| v.is_null() || v == &json!(false) || v.as_array().is_some_and(|a| a.is_empty());
+    // A question says its limit, `null` where it has none; one put by an
+    // earlier version of Leash says nothing, and is looked at.
+    let known = |d: &Value| d.get("timeout").is_some();
+    let asks = s["pending"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let wakes = s["wakes_at"].as_u64();
+    let other = ["waits_for", "waits_lock", "queued", "calls"];
+    let more = ["paused", "cancelling", "follows"];
+    s["state"] == "waiting"
+        && (!asks.is_empty() || wakes.is_some())
+        && asks.iter().all(known)
+        && wakes.is_none_or(|t| t > now)
+        && other.iter().chain(&more).all(|k| none(&s[*k]))
 }
 
 /// One look of the sweeper at one tenant's runs: time passes for the runs
@@ -1554,11 +1588,21 @@ fn sweep_once(sweeper: &Arc<Server>, st: &mut SweepState, full_every: Duration, 
     } else {
         lock(&sweeper.watch).iter().cloned().collect()
     };
+    let written = |p: &std::path::Path| p.metadata().and_then(|m| Ok((m.modified()?, m.len())));
+    let board = std::path::Path::new(&sweeper.runs).join("board.json");
+    let board = written(&board).ok().map(|(at, _)| at);
+    if full {
+        st.still.clear();
+    }
     for id in ids {
         let path = std::path::Path::new(&sweeper.runs).join(format!("{id}.jsonl"));
         let journal = path.to_string_lossy().to_string();
-        if !path.exists() {
+        let Ok((at, len)) = written(&path) else {
             lock(&sweeper.watch).remove(&id);
+            st.still.remove(&id);
+            continue;
+        };
+        if st.still.get(&id) == Some(&(at, len, board)) {
             continue;
         }
         // A run held back by a changed tool is looked at again too: it
@@ -1578,6 +1622,50 @@ fn sweep_once(sweeper: &Arc<Server>, st: &mut SweepState, full_every: Duration, 
         // its own, most would be played to go on waiting.
         if let Ok(s) = &status {
             parked_on_locks(sweeper, &id, s);
+        }
+        // Where a workspace keeps its board elsewhere, nothing here says it
+        // has changed.
+        let cut_off = crate::journal::cut_off(&journal);
+        if let Some(s) = status.as_ref().ok().filter(|_| !ended) {
+            wake_at(sweeper, &id, s);
+        }
+        if sweeper.meet.is_none()
+            && !std::path::Path::new(&format!("{journal}.playing")).exists()
+            && status.as_ref().is_ok_and(|s| stands_still(s, now))
+        {
+            st.still.insert(id.clone(), (at, len, board));
+        } else {
+            st.still.remove(&id);
+        }
+        // Accepted by a server that stopped before it could begin it.
+        if len == 0 {
+            let old = |p: &str| {
+                let at = std::fs::metadata(p).and_then(|m| m.modified()).ok();
+                at.and_then(|t| t.elapsed().ok())
+                    .is_some_and(|age| age >= crate::journal::ABANDONED)
+            };
+            if full && old(&launch_file(&journal)) {
+                spawn_run(sweeper, id, None);
+            }
+            continue;
+        }
+        // Under way, and nobody plays it: whoever did is gone (another
+        // server of this folder), or left it to be gone on with (answered
+        // from the command line). Taken up where its journal ends. So is one
+        // that waits for something and was cut off: beside what it waits for,
+        // an agent may have been at work.
+        let left = status.as_ref().is_ok_and(|s| {
+            let waits = s["state"] == "waiting" && (s["cancelling"] == true || cut_off);
+            (s["state"] == "running" || waits) && s["paused"].is_null()
+        });
+        if left
+            && !lock(&sweeper.active).contains(&id)
+            && crate::journal::playing(&journal).is_none()
+        {
+            println!("leash: run {id} was left under way: going on with it");
+            st.still.insert(id.clone(), (at, len, board));
+            spawn_run(sweeper, id, None);
+            continue;
         }
         let waiting = status.is_ok_and(|s| {
             if let Some(state) = s["state"].as_str() {
@@ -1604,6 +1692,87 @@ fn sweep_once(sweeper: &Arc<Server>, st: &mut SweepState, full_every: Duration, 
     let watched = lock(&sweeper.watch).len();
     crate::serve_ops::swept(st.reported, watched, full);
     st.reported = watched;
+}
+
+/// The moments parked runs go on at (`wait`, the limit of a question or of a
+/// signal): each is played when its own comes, and not at the next look of
+/// the sweeper, half a minute later at worst.
+#[derive(Default)]
+struct Alarms {
+    set: Mutex<AlarmsSet>,
+    bell: std::sync::Condvar,
+}
+
+#[derive(Default)]
+struct AlarmsSet {
+    /// By moment, then by run: its folder and its id.
+    due: std::collections::BTreeMap<(u64, String, String), std::sync::Weak<Server>>,
+    of: std::collections::HashMap<(String, String), u64>,
+    /// The last moment each run was played for. One that is played and still
+    /// waits for the same moment is left to the sweeper, not played in a loop.
+    rung: std::collections::HashMap<(String, String), u64>,
+}
+
+/// Sets the alarm of a parked run to the moment its journal says it goes on.
+fn wake_at(server: &Arc<Server>, id: &str, status: &Value) {
+    let run = (server.runs.clone(), id.to_string());
+    let at = status["wakes_at"]
+        .as_u64()
+        .filter(|_| status["state"] == "waiting" && status["paused"].is_null());
+    let mut set = lock(&server.tenants.alarms.set);
+    if let Some(old) = set.of.remove(&run) {
+        set.due.remove(&(old, run.0.clone(), run.1.clone()));
+    }
+    let Some(at) = at else {
+        set.rung.remove(&run);
+        return;
+    };
+    if set.rung.get(&run) == Some(&at) {
+        return;
+    }
+    let first = set.due.keys().next().is_none_or(|k| at < k.0);
+    let due = (at, run.0.clone(), run.1.clone());
+    set.due.insert(due, Arc::downgrade(server));
+    set.of.insert(run, at);
+    drop(set);
+    if first {
+        server.tenants.alarms.bell.notify_one();
+    }
+}
+
+/// Plays each parked run when its moment comes.
+fn ring(alarms: &Alarms) {
+    let mut set = lock(&alarms.set);
+    loop {
+        let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
+        let next = set.due.keys().next().map(|k| k.0);
+        match next {
+            Some(at) if at <= now && !crate::serve_ops::draining() => {
+                let Some(((at, runs, id), server)) = set.due.pop_first() else {
+                    continue;
+                };
+                let run = (runs, id);
+                set.of.remove(&run);
+                set.rung.insert(run.clone(), at);
+                drop(set);
+                if let Some(server) = server.upgrade() {
+                    // Another server of this folder may have been first.
+                    let journal = format!("{}/{}.jsonl", run.0, run.1);
+                    if crate::journal::playing(&journal).is_none() {
+                        spawn_run(&server, run.1, None);
+                    }
+                }
+                set = lock(&alarms.set);
+            }
+            _ => {
+                // A minute at most: the clock of the machine may be set.
+                let left = next.map_or(60_000, |at| at.saturating_sub(now));
+                let nap = Duration::from_millis(left.clamp(10, 60_000));
+                let woken = alarms.bell.wait_timeout(set, nap);
+                set = woken.unwrap_or_else(|e| e.into_inner()).0;
+            }
+        }
+    }
 }
 
 /// Notes which locks a run that is not being played waits for.
@@ -2439,6 +2608,8 @@ fn start_loops(root: &Arc<Server>, tag: &str) {
     let file = &root.program.file;
     let (every, full_every) = sweep_times();
     let hourly = (3600 / every.as_secs().max(1)).max(1) as u32;
+    let ringer = root.clone();
+    std::thread::spawn(move || ring(&ringer.tenants.alarms));
     let sweeper = root.clone();
     std::thread::spawn(move || {
         let mut states: std::collections::HashMap<String, SweepState> = Default::default();
@@ -4780,18 +4951,31 @@ fn resume_unfinished(server: &Arc<Server>) {
             }
             continue;
         }
-        let state = crate::status(&path.to_string_lossy()).ok();
-        if let Some(st) = state.as_ref().and_then(|s| s["state"].as_str()) {
-            crate::serve_ops::run_state(&path.to_string_lossy(), st);
+        let journal = path.to_string_lossy();
+        let Ok(s) = crate::status(&journal) else {
+            continue;
+        };
+        if let Some(st) = s["state"].as_str() {
+            crate::serve_ops::run_state(&journal, st);
+        }
+        // Another server of this folder has it in hand.
+        if let Some(who) = crate::journal::playing(&journal) {
+            println!("leash: run {id} is left to {who}, which plays it");
+            continue;
         }
         // Under way, or told to stop while the server was down: wound up now.
-        if state.is_some_and(|s| {
-            matches!(s["state"].as_str(), Some("running" | "held"))
-                || (s["state"] == "paused" && s["paused"].is_null())
-                || s["cancelling"] == true
-        }) {
+        // One that waits for something and was cut off had an agent at work
+        // beside it, maybe.
+        let cut_off = s["state"] == "waiting" && crate::journal::cut_off(&journal);
+        if matches!(s["state"].as_str(), Some("running" | "held"))
+            || ((s["state"] == "paused" || cut_off) && s["paused"].is_null())
+            || s["cancelling"] == true
+        {
             println!("leash: resuming run {id}");
             spawn_run(server, id, None);
+        } else {
+            // What it waits for may have come while no server was there.
+            wake_at(server, &id, &s);
         }
     }
 }
@@ -5331,14 +5515,17 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                 }
                 active.remove(&id);
                 drop(active);
-                if !server.program.file.locks.is_empty() {
-                    if let Ok(s) = crate::status(&path) {
+                if let Ok(s) = crate::status(&path) {
+                    if !server.program.file.locks.is_empty() {
                         parked_on_locks(&server, &id, &s);
                     }
+                    wake_at(&server, &id, &s);
                 }
                 return;
             }
         }
+        // It ended: it goes on at no moment.
+        wake_at(&server, &id, &Value::Null);
         lock(&server.active).remove(&id);
     });
 }
@@ -7187,7 +7374,7 @@ fn tasks_listed(
     };
     let since = match p["statusTimestampAfter"].as_str() {
         None => 0,
-        Some(t) => crate::keep::moment(t).ok_or_else(|| {
+        Some(t) => crate::keep::moment(t, None).ok_or_else(|| {
             Fault::params("`statusTimestampAfter` is a moment, 2026-12-20T09:00:00Z")
         })?,
     };

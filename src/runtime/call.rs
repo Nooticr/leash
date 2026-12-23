@@ -1,0 +1,438 @@
+//! `call tool(...) -> out: T`: the engine calls a tool itself.
+//!
+//! With `{ on fail ... }` of its own, a call whose tool fails is made again
+//! as that says. Each try writes its events under its number, and
+//! `call.failed` when it fell; the tries share one key, so a service that
+//! knows the key does the thing once, and a limit counts one call. When its
+//! tries are spent, who it names is told, and the step ends the workflow, or
+//! gives `none` where it says `skip`.
+//!
+//! What is made again is a tool that failed. A call the policy blocks, one a
+//! person refused, an answer that is not of the type written: these would end
+//! the same way the next time, and end the workflow.
+
+use super::*;
+
+impl<'a, 'h> Runtime<'a, 'h> {
+    pub(super) fn call_step(
+        &mut self,
+        c: &'a CallStep,
+        addr: &str,
+        path: &str,
+        idx: &str,
+    ) -> R<()> {
+        let a = format!("{addr}.{}{idx}", c.num);
+        let p = format!("{path}/{}{idx}", c.out_name);
+        // Called once: a run played again reads the answer back.
+        if let Some(ev) = self.journal.recorded(&a, "call.done", 0) {
+            self.bind(&c.out_name, ev["data"]["output"].clone());
+            return Ok(());
+        }
+        let Some(policy) = c.on_fail.as_deref() else {
+            let got = self.call_once(c, &a, &p, 0)?;
+            let v = got.map_err(|f| Stop::Failed(format!("`call {}`: {}", c.tool, f.reason)))?;
+            self.bind(&c.out_name, v);
+            return Ok(());
+        };
+        // How many times it fell under each part of its policy: a kind that
+        // has a section of its own is counted apart.
+        let mut fell: HashMap<&str, u32> = HashMap::new();
+        for n in 0.. {
+            let f = match self.journal.recorded(&a, "call.failed", n) {
+                // It fell before this process began: what follows is read
+                // back, or played from here.
+                Some(ev) => ev["data"].clone(),
+                None => match self.call_once(c, &a, &p, n)? {
+                    Ok(v) => {
+                        self.bind(&c.out_name, v);
+                        return Ok(());
+                    }
+                    Err(f) => {
+                        let mut d = f.data();
+                        d["attempt"] = json!(n + 1);
+                        d["reason"] = json!(f.reason);
+                        self.emit(&a, &p, "call.failed", n, d.clone());
+                        d
+                    }
+                },
+            };
+            let kind = f["kind"].as_str().and_then(FailKind::parse);
+            let kind = kind.unwrap_or(FailKind::Other);
+            let (sect, of) = match failure::section(policy, kind) {
+                Some(s) => (s, kind.name()),
+                None => (failure::plain(policy), "plain"),
+            };
+            let nth = fell.entry(of).or_default();
+            *nth += 1;
+            let nth = *nth;
+            let r = failure::retries(sect);
+            if nth <= r.count {
+                let waits = match r.wait {
+                    Some(Some(ms)) => ms,
+                    Some(None) => f["wait_ms"].as_u64().unwrap_or(60_000),
+                    None => 0,
+                };
+                let back = r.backoff.map_or(0, |b| failure::backoff_ms(b, nth));
+                if waits + back > 0 {
+                    self.hold(&a, &p, kind, n + 1, waits + back)?;
+                }
+                continue;
+            }
+            let why = f["reason"].as_str().unwrap_or("").to_string();
+            let mut told = HashMap::new();
+            for (name, v) in failure_values(&f, &why) {
+                if !self.scopes.iter().any(|s| s.contains_key(name)) {
+                    told.insert(name.to_string(), v);
+                }
+            }
+            self.fail_words(sect, Some(&told), &a, &p);
+            if failure::skips(sect) {
+                let d = json!({"output": Value::Null, "def": c.def, "skipped": why});
+                self.emit(&a, &p, "call.done", 0, d);
+                self.bind(&c.out_name, Value::Null);
+                return Ok(());
+            }
+            return Err(Stop::Failed(format!("`call {}`: {why}", c.tool)));
+        }
+        Ok(())
+    }
+
+    /// One try of a call: what the tool answered, or how it failed. `Err` is
+    /// what no other try would mend.
+    fn call_once(
+        &mut self,
+        c: &'a CallStep,
+        a: &str,
+        p: &str,
+        n: u32,
+    ) -> R<Result<Value, Failure>> {
+        self.stop_here()?;
+        let full = self
+            .file
+            .full_tool(&c.tool)
+            .unwrap_or_else(|| c.tool.clone());
+        let mut args = serde_json::Map::new();
+        for (name, x) in &c.args {
+            args.insert(name.clone(), self.ev(x)?);
+        }
+        let args = Value::Object(args);
+        // Held to the tool's contract like an agent's call: a
+        // value worked out at run time may not be what the tool
+        // takes (a text that is not one of a type's choices).
+        if let Some(contract) = self.file.contract(&full) {
+            if let Err(why) = expr::conform_args(&args, contract, self.file) {
+                return Err(Stop::Failed(format!(
+                    "`call {}` was not made: {why}",
+                    c.tool
+                )));
+            }
+        }
+        // Done once: by an input, whichever run did it; without
+        // one, sent and answered before this process died.
+        // What it answered is the step's, and nothing is sent.
+        let once_by: Option<String> = self.file.once_of(&full).flatten().map(String::from);
+        let mut once_key: Option<(String, String, String)> = None;
+        let mut found: Option<String> = None;
+        if let Some(by) = &once_by {
+            match self.once_ahead(a, p, n, &c.tool, &full, by, &args) {
+                once::Ahead::Send { key, by, value } => once_key = Some((key, by, value)),
+                once::Ahead::Done {
+                    answer, fit: true, ..
+                } => found = Some(answer),
+                once::Ahead::Done { told, .. } | once::Ahead::Refused(told) => {
+                    return Err(Stop::Failed(format!("`call {}`: {told}", c.tool)));
+                }
+            }
+        } else if self.file.is_once(&full) {
+            let again = format!("{full} {}", canonical(&args));
+            if let Some((_, before, answer)) = self.done_before(a, &full, &again, n + 1) {
+                self.emit(
+                    a,
+                    p,
+                    "once.found",
+                    n,
+                    json!({"tool": full, "args": args, "key": before, "attempt": n,
+                        "answer": expr::short(&Value::from(answer.clone()), 400)}),
+                );
+                found = Some(answer);
+            }
+        }
+        if let Some(answer) = found {
+            let answer = serde_json::from_str::<Value>(answer.trim())
+                .unwrap_or_else(|_| Value::from(answer));
+            let value = expr::conform_answer(&answer, &c.out_type, self.file).map_err(|m| {
+                Stop::Failed(format!(
+                    "`call {}`: what it answered when it was done is not a {}: {m}",
+                    c.tool,
+                    expr::type_name(&c.out_type)
+                ))
+            })?;
+            self.emit(
+                a,
+                p,
+                "call.done",
+                0,
+                json!({"output": value, "def": c.def, "once": true}),
+            );
+            return Ok(Ok(value));
+        }
+        // Under the same gates, limits and approvals as a call
+        // an agent makes: the policy speaks of tools, not of
+        // who calls them.
+        let moment = match &once_key {
+            Some((k, _, _)) if !k.is_empty() => k.clone(),
+            _ => call_key(&self.run_id, a, &full, &args, 0),
+        };
+        self.stamp(a, p, &moment, &full, None);
+        if let Some(src) = self.gate(&full, None) {
+            self.emit(
+                a,
+                p,
+                "gate.blocked",
+                n,
+                json!({"tool": full, "require": src, "args": args}),
+            );
+            return Err(Stop::Failed(format!("`{full}` blocked by gate: {src}")));
+        }
+        // Not connected earlier in this run: not asked again.
+        if let Some(said) = self.journal.tool_broken(&full).filter(|_| n == 0) {
+            self.emit(
+                a,
+                p,
+                "tool.denied",
+                n,
+                json!({"tool": full, "broken": true}),
+            );
+            let why = format!("not connected in this run ({said}); it is not called again");
+            let mut f = Failure::of_tool(&full, &said, &[]);
+            f.kind = FailKind::Unavailable;
+            f.reason = why;
+            return Ok(Err(f));
+        }
+        // Where the call goes, and what it is given: the policy's
+        // word, before anyone is asked to approve it.
+        let fence = crate::data_policy::Fence::new(self.file, None, self.host.live());
+        let _pin = match fence.call(self.file, None, &full, &args) {
+            Ok(pin) => pin,
+            Err(r) => {
+                self.emit(
+                    a,
+                    p,
+                    "tool.denied",
+                    n,
+                    json!({"tool": full, "reason": r.reason, "why": r.why, "kinds": r.kinds}),
+                );
+                return Err(Stop::Failed(format!(
+                    "`call {}` blocked by {}: {}",
+                    c.tool,
+                    r.by(),
+                    r.why
+                )));
+            }
+        };
+        let key = moment.clone();
+        if let Some(why) = self.limits_say(a, p, &key, &full, &args, None) {
+            self.emit(
+                a,
+                p,
+                "gate.blocked",
+                n,
+                json!({"tool": full, "require": why, "args": args, "key": key}),
+            );
+            return Err(Stop::Failed(format!("`{full}` blocked: {why}")));
+        }
+        let needs = crate::policy_scope::needs(self.file, None, &full);
+        let asked: Option<String> = needs
+            .first()
+            .filter(|n| n.people == 1 && !n.not_starter)
+            .map(|n| n.roles[0].clone());
+        if !needs.is_empty() || !crate::autonomy::rules_for(self.file, &full).is_empty() {
+            self.expire_approvals(a);
+        }
+        for need in &needs {
+            let context = json!({"step": c.out_name});
+            match self.need_yes(a, p, &key, &full, &args, &context, "", need) {
+                Ok(None) => {}
+                // Checked at compile time: a `call` step needs
+                // its answer, so its approval is not skipped.
+                Ok(Some(why)) => {
+                    return Err(Stop::Failed(format!(
+                        "`call {}`: nobody answered in time ({why})",
+                        c.tool
+                    )))
+                }
+                Err(Held::Shut(m)) => return Err(Stop::Failed(m)),
+                Err(Held::Refused(m)) => {
+                    return Err(Stop::Failed(format!(
+                        "`call {}`: {}",
+                        c.tool,
+                        if m.contains("nobody answered") {
+                            "nobody answered in time"
+                        } else {
+                            "a person refused it"
+                        }
+                    )))
+                }
+                Err(Held::Stop(stop)) => return Err(stop),
+            }
+        }
+        let context = json!({"step": c.out_name});
+        match self.rule_check(
+            a,
+            p,
+            &key,
+            &full,
+            &args,
+            context,
+            asked.as_deref(),
+            None,
+            c.line,
+        ) {
+            Ok(None) => {}
+            // Checked at compile time, as for `approve`.
+            Ok(Some(why)) => {
+                return Err(Stop::Failed(format!(
+                    "`call {}`: nobody answered in time ({why})",
+                    c.tool
+                )))
+            }
+            Err(Held::Shut(m)) => return Err(Stop::Failed(m)),
+            Err(Held::Refused(_)) => {
+                return Err(Stop::Failed(format!(
+                    "`call {}`: a person refused it",
+                    c.tool
+                )))
+            }
+            Err(Held::Stop(stop)) => return Err(stop),
+        }
+        if let Some((k, by, value)) = &once_key {
+            match self.once_take(a, p, n, &c.tool, &full, by, value, k, &args) {
+                once::Ahead::Send { .. } => {}
+                once::Ahead::Done {
+                    answer, fit: true, ..
+                } => {
+                    let answer = serde_json::from_str::<Value>(answer.trim())
+                        .unwrap_or_else(|_| Value::from(answer));
+                    let value = expr::conform_answer(&answer, &c.out_type, self.file)
+                        .map_err(|m| Stop::Failed(format!("`call {}`: {m}", c.tool)))?;
+                    self.emit(
+                        a,
+                        p,
+                        "call.done",
+                        0,
+                        json!({"output": value, "def": c.def, "once": true}),
+                    );
+                    return Ok(Ok(value));
+                }
+                once::Ahead::Done { told, .. } | once::Ahead::Refused(told) => {
+                    return Err(Stop::Failed(format!("`call {}`: {told}", c.tool)));
+                }
+            }
+        }
+        self.emit(
+            a,
+            p,
+            "tool.called",
+            n,
+            json!({"tool": full, "args": args, "key": key}),
+        );
+        let began = Instant::now();
+        let own = if self.host.answers_for(&full) {
+            None
+        } else {
+            crate::builtin::call_reading_in(
+                &full,
+                &args,
+                &Value::Null,
+                self.file.root.as_deref(),
+                self.host.writes_files(),
+                self.file.sandbox.as_ref(),
+            )
+        };
+        let result = match own {
+            Some(own) => own,
+            None => self.tool_from(a, None, &full, &args, &key),
+        };
+        // What the tool's own declaration says of its failures,
+        // and the kind the failure is of.
+        let rules: Vec<failure::FailRule> = self
+            .file
+            .contract(&full)
+            .map(|k| k.fails.clone())
+            .unwrap_or_default();
+        let result = match result {
+            Err(m) if !full.starts_with("leash.") => match failure::taken_as_done(&m, &rules) {
+                Some(v) => Ok(v),
+                None => Err(m),
+            },
+            other => other,
+        };
+        let ms = began.elapsed().as_millis() as i64;
+        self.charge(0, ms);
+        let (ok, shown) = match &result {
+            Ok(v) => (true, expr::short(v, 400)),
+            Err(m) => (false, m.clone()),
+        };
+        let mut returned = json!({"tool": full, "ok": ok, "result": shown, "ms": ms});
+        // The whole answer, for a host that shows what the run did (a tool's
+        // card is drawn from its data, which `result` cuts to a line).
+        if let Ok(v) = &result {
+            returned["whole"] = json!(whole_answer(v));
+        }
+        // What a tool that does its thing once answered is kept
+        // whole: a run cut before its step was done reads it back.
+        if let (Ok(v), true) = (&result, self.file.is_once(&full)) {
+            let text = match v {
+                Value::String(t) => t.clone(),
+                other => other.to_string(),
+            };
+            returned["answer"] = json!(text.chars().take(20_000).collect::<String>());
+        }
+        if let Some((_, by, value)) = &once_key {
+            let said = match &result {
+                Ok(v) => {
+                    let text = match v {
+                        Value::String(t) => t.clone(),
+                        other => other.to_string(),
+                    };
+                    let fit = expr::conform_answer(v, &c.out_type, self.file).is_ok();
+                    self.once_settle(&full, value, Ok((&text, fit)))
+                }
+                Err(m) => self.once_settle(&full, value, Err(m)),
+            };
+            returned["once"] = json!({"input": by, "value": value, "version": said});
+        }
+        if let (Err(m), false) = (&result, full.starts_with("leash.")) {
+            let f = Failure::of_tool(&full, m, &rules);
+            returned["kind"] = f.kind.name().into();
+            if let Some(st) = f.status {
+                returned["status"] = st.into();
+            }
+            if f.kind == FailKind::Unavailable {
+                self.emit(
+                    a,
+                    p,
+                    "tool.broken",
+                    crate::journal::key_of(&[&full]),
+                    json!({"tool": full, "source": f.source, "reason": expr::short(&Value::from(m.clone()), 300)}),
+                );
+            }
+        }
+        self.emit(a, p, "tool.returned", n, returned);
+        let answer = match result {
+            Ok(v) => v,
+            Err(m) => return Ok(Err(Failure::of_tool(&full, &m, &rules))),
+        };
+        // A tool answers in text. Held to another type, the
+        // text is read as the value it spells.
+        let value = expr::conform_answer(&answer, &c.out_type, self.file).map_err(|m| {
+            Stop::Failed(format!(
+                "`call {}`: what it answered is not a {}: {m}",
+                c.tool,
+                expr::type_name(&c.out_type)
+            ))
+        })?;
+        self.emit(a, p, "call.done", 0, json!({"output": value, "def": c.def}));
+        Ok(Ok(value))
+    }
+}

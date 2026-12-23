@@ -71,7 +71,8 @@ struct TestHost<'a> {
     file: &'a File,
     test: &'a TestDecl,
     called: Arc<Mutex<Vec<String>>>,
-    /// Tasks that ran although the test says nothing of them.
+    /// What the run asked for and the test says nothing of: each a sentence,
+    /// and each fails the test.
     unscripted: Arc<Mutex<Vec<String>>>,
     said: Arc<Mutex<Vec<Exchange>>>,
     /// The `task` and `tool` lines that answered at least once.
@@ -87,6 +88,118 @@ struct TestHost<'a> {
 }
 
 type Open = Arc<Mutex<HashMap<String, Result<Vec<usize>, String>>>>;
+
+/// A failure written as a service gives it, `fails "503 busy"`: the status is
+/// one, as in a real run, where the engine writes `HTTP 503 from ...`.
+fn as_a_service(said: String) -> String {
+    let status = said.split(|c: char| !c.is_ascii_digit()).next();
+    match status.and_then(|d| d.parse::<u16>().ok()) {
+        Some(400..=599) if said.len() == 3 || said[3..].starts_with([' ', ':']) => {
+            format!("HTTP {said}")
+        }
+        _ => said,
+    }
+}
+
+/// What is wrong with the calls a test looks for, if anything. A call asked
+/// again after it failed is one call, as it is for a limit.
+fn calls_seen(file: &File, e: &Expectation, events: &[Value], scope: &Value) -> Option<String> {
+    let mut keys = std::collections::HashSet::new();
+    let made: Vec<(&str, &Value)> = events
+        .iter()
+        .filter(|ev| ev["kind"] == "tool.called" && ev["data"]["by"] != "ensure")
+        .filter(|ev| {
+            ev["data"]["key"]
+                .as_str()
+                .is_none_or(|k| keys.insert(k.to_string()))
+        })
+        .map(|ev| {
+            (
+                ev["data"]["tool"].as_str().unwrap_or(""),
+                &ev["data"]["args"],
+            )
+        })
+        .collect();
+    let mut want: Vec<(&CallSeen, Vec<(&str, Value)>)> = vec![];
+    for c in e.seen() {
+        let mut args = vec![];
+        for (n, x) in &c.args {
+            match eval_in(file, x, scope) {
+                Ok(v) => args.push((n.as_str(), v)),
+                Err(m) => return Some(format!("`{n}` of `{}`: {m}", c.tool)),
+            }
+        }
+        want.push((c, args));
+    }
+    let short = |t: &str| t.rsplit('.').next().unwrap_or(t).to_string();
+    let same = |a: &Value, b: &Value| match (a.as_f64(), b.as_f64()) {
+        (Some(a), Some(b)) => a == b,
+        _ => a == b,
+    };
+    let fits = |(c, args): &(&CallSeen, Vec<(&str, Value)>), (tool, given): &(&str, &Value)| {
+        (c.tool == *tool || c.tool == short(tool)) && args.iter().all(|(n, v)| same(v, &given[*n]))
+    };
+    let said = |c: &CallSeen, args: &[(&str, Value)]| {
+        if args.is_empty() {
+            return format!("`{}`", c.tool);
+        }
+        let args: Vec<String> = args.iter().map(|(n, v)| format!("{n}: {v}")).collect();
+        format!("`{}({})`", c.tool, args.join(", "))
+    };
+    // What the reader needs next is what was called instead.
+    let all = || {
+        let list: Vec<String> = made
+            .iter()
+            .map(|(t, args)| format!("{}{}", short(t), crate::expr::short(args, 80)))
+            .collect();
+        match list.is_empty() {
+            true => " (no tool was called)".to_string(),
+            false => format!(" (called: {})", list.join(", ")),
+        }
+    };
+    let (first, args) = want.first()?;
+    let count = made.iter().filter(|m| fits(&want[0], m)).count();
+    match e {
+        Expectation::NotCalled(_) if count > 0 => {
+            Some(format!("{} was called {}", said(first, args), times(count)))
+        }
+        Expectation::CalledTimes(_, n) if count != *n => Some(format!(
+            "{} was called {}, and not {}{}",
+            said(first, args),
+            times(count),
+            times(*n),
+            all()
+        )),
+        Expectation::Called(_) => {
+            let mut left = made.iter();
+            for (k, w) in want.iter().enumerate() {
+                if left.any(|m| fits(w, m)) {
+                    continue;
+                }
+                let ever = made.iter().any(|m| fits(w, m));
+                let what = said(w.0, &w.1);
+                return Some(match ever && k > 0 {
+                    true => format!(
+                        "{what} was not called after {}{}",
+                        said(want[k - 1].0, &want[k - 1].1),
+                        all()
+                    ),
+                    false => format!("{what} was never called{}", all()),
+                });
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn times(n: usize) -> String {
+    match n {
+        0 => "never".into(),
+        1 => "once".into(),
+        n => format!("{n} times"),
+    }
+}
 
 pub(crate) fn eval_in(file: &File, e: &Expr, vars: &Value) -> Result<Value, String> {
     eval_with(file, e, vars, &mut NoHost)
@@ -177,6 +290,14 @@ impl TestHost<'_> {
         Some((*v, (**why).clone().unwrap_or_default(), *sure))
     }
 
+    /// The run asked for something the test does not answer.
+    fn met(&self, what: String) {
+        let mut seen = self.unscripted.lock().unwrap();
+        if !seen.contains(&what) {
+            seen.push(what);
+        }
+    }
+
     /// Of the test's lines for this task or tool, the one that answers here:
     /// the first whose `when` holds (read in `scope`), else the one written
     /// without a `when`.
@@ -262,10 +383,10 @@ impl TestHost<'_> {
                 _ => None,
             })
             .ok_or_else(|| {
-                let mut seen = self.unscripted.lock().unwrap();
-                if !seen.contains(&req.task.to_string()) {
-                    seen.push(req.task.to_string());
-                }
+                self.met(format!(
+                    "task `{}` ran, but the test does not say what it does",
+                    req.task
+                ));
                 format!("this test does not say what task `{}` does", req.task)
             })?;
         let nth = self.which(req);
@@ -520,16 +641,28 @@ impl Host for TestHost<'_> {
                 };
                 match &says[nth.min(says.len() - 1)] {
                     ToolSays::Returns(e) => eval_in(self.file, e, &Value::Null),
-                    ToolSays::Fails(e) => Err(text_in(self.file, e, &Value::Null)?),
+                    ToolSays::Fails(e) => Err(as_a_service(text_in(self.file, e, &Value::Null)?)),
                 }
             }
-            _ => Err(match at {
-                None if self.answers_for(full) => format!(
-                    "no `tool {short}` line of this test answers this call ({})",
-                    crate::expr::one_line(&args.to_string())
-                ),
-                _ => format!("this test does not say what tool `{short}` returns"),
-            }),
+            // The run hears of it as of any tool that failed, and may well go
+            // on without: the test is told all the same.
+            _ if self.answers_for(full) => {
+                let call = crate::expr::one_line(&args.to_string());
+                self.met(format!(
+                    "`{short}` was called with {call}, and no `tool {short}` line of the test answers that"
+                ));
+                Err(format!(
+                    "no `tool {short}` line of this test answers this call ({call})"
+                ))
+            }
+            _ => {
+                self.met(format!(
+                    "tool `{short}` was called, but the test does not say what it answers: add `tool {short} returns ...`, or `tool {short} fails \"...\"`"
+                ));
+                Err(format!(
+                    "this test does not say what tool `{short}` returns"
+                ))
+            }
         }
     }
 
@@ -697,11 +830,12 @@ fn given_queue(
             .unwrap_or_default(),
         _ => vec![],
     };
+    let zone = crate::zone::of_run(file, &Value::Null);
     let moment = |v: &Value, what: &str| -> Result<Value, String> {
         match v {
             Value::Null => Ok(Value::Null),
             Value::String(t) if t.is_empty() => Ok(Value::Null),
-            Value::String(t) => crate::keep::moment(t)
+            Value::String(t) => crate::keep::moment(t, zone.as_deref())
                 .map(|ms| json!(ms))
                 .ok_or_else(|| format!("`{what}` is a date or a moment, and got {t:?}")),
             other => Err(format!("`{what}` is a date or a moment, and got {other}")),
@@ -1781,9 +1915,7 @@ fn play<'f>(
     };
     // What the test wrote and the run never met would let it pass by accident.
     for t in &unscripted {
-        report.failures.push(format!(
-            "task `{t}` ran, but the test does not say what it does"
-        ));
+        report.failures.push(t.clone());
     }
     for (i, s) in test.steps.iter().enumerate() {
         if let (TestStep::Signal(name, _, _), false) = (s, used[i]) {
@@ -1933,6 +2065,9 @@ fn play<'f>(
                         step_name(ask["path"].as_str().unwrap_or("")),
                         ask["data"]["message"].as_str().unwrap_or("")
                     ));
+                    if let Some(why) = ask["data"]["not_taken"].as_str() {
+                        m.push_str(&format!(", asked again: the answer was not taken, {why}"));
+                    }
                 }
                 Some(m)
             }
@@ -1981,8 +2116,13 @@ fn play<'f>(
                     Some(format!("`{task}`'s agent was never told \"{text}\""))
                 }
             }
-            Expectation::Called(h) if called.contains(h) => None,
-            Expectation::Called(h) => Some(format!("handler `{h}` was never called")),
+            Expectation::Called(one) if one.len() == 1 && file.handlers.contains(&one[0].tool) => {
+                (!called.contains(&one[0].tool))
+                    .then(|| format!("handler `{}` was never called", one[0].tool))
+            }
+            Expectation::Called(_) | Expectation::CalledTimes(..) | Expectation::NotCalled(_) => {
+                calls_seen(file, e, &journal.events, &scope_now())
+            }
             Expectation::Loaded(n) | Expectation::ReadSkill(n, _) => {
                 let want = match e {
                     Expectation::ReadSkill(_, path) => path.as_str(),

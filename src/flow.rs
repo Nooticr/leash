@@ -405,6 +405,7 @@ impl<'f> Walk<'f> {
                     self.steps(&f.steps, at);
                 }
                 Step::Watch(w) => self.steps(&w.look, at),
+                Step::Undo(u) => self.steps(&u.steps, at),
                 Step::Parallel(list, _) | Step::Seq(list) => self.steps(list, at),
                 Step::Hold(h) => {
                     let mut inner = at.clone();

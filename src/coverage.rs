@@ -382,6 +382,12 @@ impl<'a> Marker<'a> {
                     self.steps(&w.look, addr, entered && here, looped);
                 }
                 Step::Seq(list) => self.steps(list, addr, entered, looped),
+                Step::Undo(u) => {
+                    let a = num(u.num);
+                    self.mark(key(u, STEP), self.ix.at.contains(&a));
+                    let played = self.ix.has(&a, "undo.done") || self.ix.has(&a, "undo.failed");
+                    self.steps(&u.steps, addr, entered && played, looped);
+                }
                 Step::Hold(h) => {
                     let a = num(h.num);
                     let (had, late) = (
@@ -650,6 +656,10 @@ impl<'a> Lister<'a, '_> {
                         );
                         self.steps(way, policy, in_loop);
                     }
+                }
+                Step::Undo(u) => {
+                    self.push(key(u, STEP), false, "undo".to_string(), u.line);
+                    self.steps(&u.steps, policy, in_loop);
                 }
                 Step::Hold(h) => {
                     let what = format!("hold `{}`", h.names());

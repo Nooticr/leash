@@ -70,6 +70,8 @@ pub struct Parser<'s> {
     tall: std::cell::Cell<usize>,
     /// How many of the levels it is in are blocks'.
     in_blocks: std::cell::Cell<usize>,
+    /// Where the `*` of a `wait n * 30s` stands, while its `n` is read.
+    nap_unit: Option<usize>,
     /// The tokens of the whole file, when some were taken out to read on
     /// after an error: what they declare is still declared.
     whole: Option<std::rc::Rc<Vec<Token>>>,
@@ -928,6 +930,7 @@ impl<'s> Parser<'s> {
             deep: Default::default(),
             tall: Default::default(),
             in_blocks: Default::default(),
+            nap_unit: None,
             whole: None,
         }
     }
@@ -4277,6 +4280,18 @@ impl<'s> Parser<'s> {
         Ok(e)
     }
 
+    /// A call a test looks for: `cancel_hotel`, `cancel_hotel(id: "h1")`.
+    fn seen(&mut self) -> PResult<CallSeen> {
+        Ok(CallSeen {
+            tool: self.dotted()?,
+            args: if self.is_sym("(") {
+                self.named_args()?
+            } else {
+                vec![]
+            },
+        })
+    }
+
     fn named_args(&mut self) -> PResult<Vec<(String, Expr)>> {
         self.expect_sym("(")?;
         let mut args = vec![];
@@ -4708,7 +4723,32 @@ impl<'s> Parser<'s> {
                 {
                     Expectation::Outcome(self.ident()?)
                 } else if self.eat_kw("called") {
-                    Expectation::Called(self.ident()?)
+                    let one = self.seen()?;
+                    if let (Tok::Int(n), true) = (
+                        self.peek().clone(),
+                        self.is_kw_at(1, "times") || self.is_kw_at(1, "time"),
+                    ) {
+                        self.bump();
+                        self.bump();
+                        match usize::try_from(n) {
+                            Ok(0) => Expectation::NotCalled(one),
+                            Ok(n) => Expectation::CalledTimes(one, n),
+                            Err(_) => return self.err("a call is counted from 0"),
+                        }
+                    } else {
+                        let mut all = vec![one];
+                        while self.eat_kw("then") {
+                            all.push(self.seen()?);
+                        }
+                        Expectation::Called(all)
+                    }
+                } else if self.is_sym("!")
+                    && self.is_kw_at(1, "called")
+                    && matches!(self.peek_n(2), Tok::Ident(_))
+                {
+                    self.bump();
+                    self.bump();
+                    Expectation::NotCalled(self.seen()?)
                 } else if self.is_kw("begun") && matches!(self.peek_n(1), Tok::Ident(_)) {
                     self.bump();
                     Expectation::Begun(self.ident()?)
@@ -6899,6 +6939,7 @@ impl<'s> Parser<'s> {
             args,
             out_name: "seen_now".into(),
             out_type: Type::List(Box::new(item_ty)),
+            on_fail: None,
             line,
             num: next_num(&mut n),
             def: self.fingerprint(start),
@@ -7030,6 +7071,9 @@ impl<'s> Parser<'s> {
             } else if self.is_kw("zone") && matches!(self.peek_n(1), Tok::Str(_)) {
                 self.bump();
                 zone = Some(self.string()?);
+            } else if self.is_kw("zone") {
+                self.bump();
+                return self.err("a schedule's zone is written out, `zone \"Europe/Paris\"`: it is read before there is a run, and so before an input");
             } else if self.is_kw("as") && role.is_none() {
                 self.bump();
                 role = Some(self.ident()?);
@@ -8238,6 +8282,34 @@ impl<'s> Parser<'s> {
         crate::failure::merge(list, kinds, acts).map_err(|m| format!("line {line}: {who} has {m}"))
     }
 
+    /// `call pay(id: id) -> r: Text { on fail transient { retry 3 } }`: what a
+    /// call does when its tool fails.
+    fn call_policy(&mut self, tool: &str, line: usize) -> PResult<Option<Vec<Action>>> {
+        if !self.eat_sym("{") {
+            return Ok(None);
+        }
+        let mut held = None;
+        while !self.eat_sym("}") {
+            if self.eat_sym(",") {
+                continue;
+            }
+            if !(self.is_kw("on") && self.is_kw_at(1, "fail")) {
+                return self.err(&format!(
+                    "between the braces of a `call` stands what it does when the tool fails: `call {tool}(...) -> x: Text {{ on fail transient {{ retry 3 backoff 2s }} }}`"
+                ));
+            }
+            self.bump();
+            self.bump();
+            self.fail_into(&mut held, &format!("`call {tool}`"), line)?;
+        }
+        if held.is_none() {
+            return Err(format!(
+                "line {line}: `call {tool}`: nothing stands between its braces: leave them out, or say what it does when the tool fails (`on fail transient {{ retry 3 backoff 2s }}`)"
+            ));
+        }
+        Ok(held)
+    }
+
     fn actions_block(&mut self) -> PResult<Vec<Action>> {
         self.expect_sym("{")?;
         let v = self.actions()?;
@@ -8322,11 +8394,13 @@ impl<'s> Parser<'s> {
                 v.push(Action::Ask(role, msg, choices));
             } else if self.eat_kw("abort") {
                 v.push(Action::Abort);
+            } else if self.eat_kw("skip") {
+                v.push(Action::Skip);
             } else if self.eat_kw("call") {
                 v.push(Action::Call(self.ident()?));
             } else {
                 return self.err(
-                    "expected `log`, `notify`, `call`, `retry`, `backoff`, `wait`, `escalate to`, `ask` or `abort`",
+                    "expected `log`, `notify`, `call`, `retry`, `backoff`, `wait`, `escalate to`, `ask`, `skip` or `abort`",
                 );
             }
         }
@@ -8416,14 +8490,19 @@ impl<'s> Parser<'s> {
             let out_name = self.ident()?;
             self.expect_sym(":")?;
             let out_type = self.ty()?;
+            // What is done when it fails is no part of what it is: a run
+            // under way keeps a call it made under another policy.
+            let (num, def) = (next_num(n), self.fingerprint(start));
+            let on_fail = self.call_policy(&tool, line)?;
             Ok(Step::Call(CallStep {
                 tool,
                 args,
                 out_name,
                 out_type,
+                on_fail,
                 line,
-                num: next_num(n),
-                def: self.fingerprint(start),
+                num,
+                def,
             }))
         } else if self.is_kw("let") && matches!(self.peek_n(1), Tok::Sym("(")) {
             // `let (lead, score) = best(leads)`: each part under its name.
@@ -8482,28 +8561,8 @@ impl<'s> Parser<'s> {
             && matches!(self.peek_n(2), Tok::Sym("("))
         {
             self.step_follow(n, line)
-        } else if self.is_kw("wait") && matches!(self.peek_n(1), Tok::Dur(_)) {
-            let start = self.pos;
-            self.bump();
-            let Tok::Dur(time) = self.bump() else {
-                unreachable!("checked just above")
-            };
-            // Up to an hour a process sleeps through it. Longer, the run is
-            // parked on the journal until the moment comes (`wait 3d`), and
-            // whoever plays runs again (`leash serve`, `leash run`) picks it up.
-            if !crate::expr::duration_ms(&time)
-                .is_some_and(|ms| (0..=90 * 86_400_000).contains(&ms))
-            {
-                return Err(format!(
-                    "line {line}: `wait` takes up to 90 days (30s, 5m, 1h, 3d); for something that recurs, give the workflow a `schedule`"
-                ));
-            }
-            Ok(Step::Wait(Wait {
-                time,
-                line,
-                num: next_num(n),
-                def: self.fingerprint(start),
-            }))
+        } else if self.is_kw("wait") && self.waits() {
+            self.step_nap(n, line)
         } else if self.is_kw("fail") && matches!(self.peek_n(1), Tok::Str(_)) {
             self.bump();
             let raw = self.raw_string()?;
@@ -8543,6 +8602,8 @@ impl<'s> Parser<'s> {
             }))
         } else if self.is_kw("hold") && matches!(self.peek_n(1), Tok::Ident(_)) {
             self.step_hold(None, n, line)
+        } else if self.is_kw("undo") && matches!(self.peek_n(1), Tok::Sym("{")) {
+            self.step_undo(n, line)
         } else if self.is_kw("propose") && matches!(self.peek_n(1), Tok::Ident(w) if w == "rule") {
             self.step_propose(n, line)
         } else if self.is_kw("note")
@@ -8743,6 +8804,7 @@ impl<'s> Parser<'s> {
                 ],
                 out_name: name,
                 out_type: ty.clone().unwrap_or(Type::Text),
+                on_fail: None,
                 line,
                 num: next_num(n),
                 def: self.fingerprint(start),
@@ -8769,6 +8831,7 @@ impl<'s> Parser<'s> {
                 args: vec![("repo".into(), repo), ("file".into(), file)],
                 out_name: name,
                 out_type: ty.clone().unwrap_or(Type::Text),
+                on_fail: None,
                 line,
                 num: next_num(n),
                 def: self.fingerprint(start),
@@ -8909,6 +8972,7 @@ impl<'s> Parser<'s> {
             args,
             out_name,
             out_type,
+            on_fail: None,
             line,
             num: next_num(n),
             def: self.fingerprint(start),
@@ -9038,6 +9102,37 @@ impl<'s> Parser<'s> {
             if matches!(&h.tok, Tok::Ident(k) if k == "hold")
                 && matches!(l.tok, Tok::Ident(_))
                 && h.line == l.line)
+    }
+
+    /// `undo { call cancel(id: booking.id) }`.
+    #[inline(never)]
+    fn step_undo(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
+        let start = self.pos;
+        self.bump();
+        let num = next_num(n);
+        let steps = self.block(n)?;
+        let mut words = std::collections::BTreeSet::new();
+        for t in &self.toks[start..self.pos] {
+            match &t.tok {
+                Tok::Ident(w) => {
+                    words.insert(w.clone());
+                }
+                // What is read between the braces of a text.
+                Tok::Str(s) if s.contains('{') => words.extend(
+                    s.split(|c: char| !c.is_alphanumeric() && c != '_')
+                        .filter(|w| !w.is_empty())
+                        .map(String::from),
+                ),
+                _ => {}
+            }
+        }
+        Ok(Step::Undo(Undo {
+            steps,
+            words: words.into_iter().collect(),
+            line,
+            num,
+            def: self.fingerprint(start),
+        }))
     }
 
     /// `hold account(id), prices shared within 10m { ... } else { ... }`.
@@ -9798,11 +9893,26 @@ impl<'s> Parser<'s> {
                 }
             }
         }
-        let parallel = if self.eat_kw("parallel") {
-            Some(self.int()?)
-        } else {
-            None
-        };
+        let parallel =
+            if self.eat_kw("parallel") {
+                // A number alone is what it always was; anything else is worked
+                // out as the loop begins.
+                Some(match (self.peek().clone(), self.peek_n(1)) {
+                    (Tok::Int(n), next) if !matches!(next, Tok::Sym(s) if *s != "{") => {
+                        self.bump();
+                        Width::Fixed(n)
+                    }
+                    (Tok::Sym("{"), _) => return self.err(
+                        "`parallel` is followed by how many items are played at once: `parallel 5`",
+                    ),
+                    _ => {
+                        let (e, src) = self.expr_src()?;
+                        Width::Of(e, src)
+                    }
+                })
+            } else {
+                None
+            };
         // `first 3`: it ends once so many have yielded something.
         let (first, first_src) = if self.eat_kw("first") {
             let (e, src) = self.expr_src()?;
@@ -10010,6 +10120,122 @@ impl<'s> Parser<'s> {
         Ok((why, w))
     }
 
+    /// Whether what follows `wait` is a time: `30s`, `n * 30s`, `until day`,
+    /// or a number that lacks its unit, which `step_nap` says.
+    fn waits(&self) -> bool {
+        let line = self.toks[self.pos].line;
+        if self.toks.get(self.pos + 1).is_none_or(|t| t.line != line) {
+            return false;
+        }
+        match self.peek_n(1) {
+            Tok::Dur(_) | Tok::Int(_) | Tok::Dec(_) => true,
+            Tok::Ident(k) if k == "until" => !matches!(self.peek_n(2), Tok::Sym("=")),
+            Tok::Ident(k) if k == "for" => false,
+            Tok::Ident(_) => true,
+            Tok::Sym("(") => self.nap_star(self.pos + 1).is_some(),
+            _ => false,
+        }
+    }
+
+    /// Where the `*` of `n * 30s` stands, outside any bracket, on the line
+    /// of the token at `from`.
+    fn nap_star(&self, from: usize) -> Option<usize> {
+        let line = self.toks[from].line;
+        let mut deep = 0i32;
+        let mut star = None;
+        for (i, t) in self.toks.iter().enumerate().skip(from) {
+            if t.line != line {
+                break;
+            }
+            match t.tok {
+                Tok::Sym("(" | "[" | "{") => deep += 1,
+                Tok::Sym(")" | "]" | "}") => deep -= 1,
+                Tok::Dur(_) if deep == 0 && self.toks[i - 1].tok == Tok::Sym("*") => {
+                    star = Some(i - 1)
+                }
+                _ => {}
+            }
+            if deep < 0 {
+                break;
+            }
+        }
+        star
+    }
+
+    /// `wait 30s`, `wait n * 30s`, `wait until started.add_hours(2)`.
+    ///
+    /// Up to an hour a process sleeps through it. Longer, the run is parked
+    /// on the journal until the moment comes (`wait 3d`), and whoever plays
+    /// runs again (`leash serve`, `leash run`) picks it up.
+    fn step_nap(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
+        let start = self.pos;
+        self.bump();
+        let from = self.toks[self.pos].start;
+        let unit = |d: String| {
+            match crate::expr::duration_ms(&d) {
+            Some(ms) if (0..=90 * 86_400_000).contains(&ms) => Ok(d),
+            _ => Err(format!(
+                "line {line}: `wait` takes up to 90 days (30s, 5m, 1h, 3d); for something that recurs, give the workflow a `schedule`"
+            )),
+        }
+        };
+        let how = if self.eat_kw("until") {
+            Lasts::Until(match self.date_lit() {
+                Some(d) => Expr::Lit(Value::from(d)),
+                None => self.expr()?,
+            })
+        } else if let Tok::Dur(d) = self.peek().clone() {
+            self.bump();
+            let d = unit(d)?;
+            // `wait 30s * n` is `wait n * 30s`.
+            if self.eat_sym("*") {
+                Lasts::Times(self.mul()?, d)
+            } else {
+                Lasts::Fixed
+            }
+        } else {
+            self.nap_unit = self.nap_star(self.pos);
+            let times = self.mul();
+            self.nap_unit = None;
+            let times = times?;
+            let said = self.src[from..self.toks[self.pos - 1].end].to_string();
+            if self.is_sym("+") || self.is_sym("-") {
+                return self.stop(&format!(
+                    "how many times a duration is waited is put in parentheses: `wait ({said} {} ...) * 1s`",
+                    if self.is_sym("+") { "+" } else { "-" }
+                ));
+            }
+            if !self.is_sym("*") || !matches!(self.peek_n(1), Tok::Dur(_)) {
+                if said.bytes().all(|b| b.is_ascii_digit()) {
+                    return Err(format!(
+                        "line {line}: `wait {said}` lacks a unit: `wait {said}s`, `wait {said}m`, `wait {said}h` or `wait {said}d`"
+                    ));
+                }
+                return Err(format!(
+                    "line {line}: `wait {said}` lacks a unit: `wait {said} * 1s` waits that many seconds (or `* 1m`, `* 1h`, `* 1d`), and `wait until day` waits up to a date or a moment"
+                ));
+            }
+            self.bump();
+            match self.bump() {
+                Tok::Dur(d) => Lasts::Times(times, unit(d)?),
+                _ => unreachable!("`mul` stops only at a `*` before a duration"),
+            }
+        };
+        if let Tok::Sym(op @ ("+" | "-" | "/" | "%" | "*")) = self.peek().clone() {
+            return self.stop(&format!(
+                "`wait` takes one duration, or a number times one (`wait n * 30s`): `{op}` does not go with it"
+            ));
+        }
+        let end = self.toks[self.pos - 1].end;
+        Ok(Step::Wait(Wait {
+            time: self.src[from..end].to_string(),
+            how,
+            line,
+            num: next_num(n),
+            def: self.fingerprint(start),
+        }))
+    }
+
     /// A date written as one, `2027-01-04`, as its text; nothing is read
     /// if what follows is not one.
     fn date_lit(&mut self) -> Option<String> {
@@ -10149,7 +10375,7 @@ impl<'s> Parser<'s> {
             bind: Some(list.clone()),
             var: index,
             iter: Expr::List((1..=count).map(|i| Expr::Lit(Value::from(i))).collect()),
-            parallel: Some(count),
+            parallel: Some(Width::Fixed(count)),
             isolated: None,
             isolated_kind: false,
             trip: TRIP_DEFAULT,
@@ -10847,6 +11073,10 @@ impl<'s> Parser<'s> {
     fn mul(&mut self) -> PResult<Expr> {
         let mut left = self.unary()?;
         loop {
+            // `wait n * 30s`: what is ahead of the `*` is how many times.
+            if self.nap_unit == Some(self.pos) {
+                return Ok(left);
+            }
             let op = if self.eat_sym("*") {
                 "*"
             } else if self.eat_sym("/") {
@@ -11308,15 +11538,25 @@ impl<'s> Parser<'s> {
                 _ => p.stop(&format!("cannot read `{{{inner}}}` in string")),
             }
         };
+        // Its place is one of the text it is written in: at the first
+        // braces that hold it, one of a `\{` left aside.
+        let from = self.src.get(self.str_at..).unwrap_or("");
+        let held = format!("{{{inner}}}");
+        let at = from
+            .match_indices(&held)
+            .map(|(i, _)| i)
+            .find(|i| !from[..*i].ends_with('\\'));
+        // Lines written `\n`: this is a text, a program or a page, whose
+        // braces are its own.
+        if at.is_none() && inner.contains('\n') {
+            return read().map_err(|_| {
+                crate::fault::said_of(
+                    line,
+                    "a `{` in a text begins a value (`{name}`), and what stands here up to its `}` is none: write `\\{` for a brace that is only a brace",
+                )
+            });
+        }
         read().inspect_err(|_| {
-            // Its place is one of the text it is written in: at the first
-            // braces that hold it, one of a `\{` left aside.
-            let from = self.src.get(self.str_at..).unwrap_or("");
-            let held = format!("{{{inner}}}");
-            let at = from
-                .match_indices(&held)
-                .map(|(i, _)| i)
-                .find(|i| !from[..*i].ends_with('\\'));
             if let Some(i) = at {
                 crate::fault::inside(self.src, self.str_at + i + 1);
             }

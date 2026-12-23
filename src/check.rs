@@ -49,6 +49,11 @@ struct Checker<'a> {
     /// for a `for` or a `repeat` it may leave, or why it may not (a
     /// `parallel` block, a `for ... parallel`, a `follow`).
     leave: Vec<Option<&'static str>>,
+    /// What gives up on steps it has begun, around the step looked at (a
+    /// way of a `race` that did not come in): an `undo` has no place there.
+    given_up: Option<&'static str>,
+    /// Whether the step looked at stands in an `undo`.
+    undoing: bool,
     /// Where each task stands, by its name: what can be read there, and the
     /// loops around. A test's `task` lines read the same.
     stands: HashMap<&'a str, Vec<Stand>>,
@@ -90,7 +95,7 @@ pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 123] = [
+pub const EVENT_KINDS: [&str; 129] = [
     "once.claimed",
     "once.found",
     "task.reused",
@@ -113,6 +118,7 @@ pub const EVENT_KINDS: [&str; 123] = [
     "said",
     "wait.started",
     "wait.done",
+    "call.failed",
     "call.done",
     "signal.emitted",
     "signal.waiting",
@@ -133,6 +139,11 @@ pub const EVENT_KINDS: [&str; 123] = [
     "lock.taken",
     "lock.timeout",
     "lock.released",
+    "notes.read",
+    "undo.ready",
+    "undo.begun",
+    "undo.done",
+    "undo.failed",
     "queue.put",
     "queue.taken",
     "queue.aside",
@@ -227,6 +238,8 @@ pub fn check(f: &File) -> Vec<String> {
         handed: HashSet::new(),
         loops: vec![],
         leave: vec![],
+        given_up: None,
+        undoing: false,
         stands: HashMap::new(),
     };
     for e in &f.tools {
@@ -2482,6 +2495,64 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The calls a test looks for: each to a tool there is, by inputs it has.
+    fn seen(&mut self, e: &Expectation, line: usize) {
+        for c in e.seen() {
+            let name = c.tool.as_str();
+            // A function of the application: that it was called is all that
+            // is known of it.
+            if self.f.handlers.contains(&c.tool) {
+                if !c.args.is_empty() || !matches!(e, Expectation::Called(all) if all.len() == 1) {
+                    self.err(
+                        line,
+                        format!("`{name}` is a function of the application: `expect called {name}` is all a test can say of it"),
+                    );
+                }
+                continue;
+            }
+            if self.f.offered_workflow(name).is_some() || self.f.workflow(name).is_some() {
+                self.err(
+                    line,
+                    format!("`{name}` is a workflow, and no tool: `expect event workflow.done in {name}` says it was played, `expect begun {name}` that it was begun as a run of its own"),
+                );
+                continue;
+            }
+            if !self.tools.contains(name) {
+                let known = self.tools.iter().copied();
+                let known = known.chain(self.f.handlers.iter().map(String::as_str));
+                let alone = name.rsplit('.').next().unwrap_or(name);
+                let hint = match self.tools.contains(alone) {
+                    true => format!(": a tool is named without its set, `{alone}`"),
+                    false => near(name, known),
+                };
+                self.err(
+                    line,
+                    format!("`expect called {name}`: no tool or handler of that name{hint}"),
+                );
+                continue;
+            }
+            let inputs: Option<Vec<String>> = self
+                .f
+                .contract(name)
+                .filter(|t| t.has_input || !t.inputs.is_empty())
+                .map(|t| t.inputs.iter().map(|(n, _)| n.clone()).collect());
+            for (n, x) in &c.args {
+                if let Some(known) = inputs.as_ref().filter(|i| !i.contains(n)) {
+                    let hint = near(n, known.iter().map(String::as_str));
+                    self.err(line, format!("`{name}` has no input `{n}`{hint}"));
+                }
+                self.names(
+                    x,
+                    &vec![HashSet::from(
+                        ["result", "today", "started"].map(String::from),
+                    )],
+                    &mut vec![],
+                    line,
+                );
+            }
+        }
+    }
+
     fn event_kind(&mut self, kind: &str, line: usize) {
         if !EVENT_KINDS.contains(&kind) {
             self.err(line, format!("`{kind}` is not an event a run writes"));
@@ -3081,7 +3152,7 @@ impl<'a> Checker<'a> {
                 }
             }
             if let Some((acts, line)) = &a.on_fail {
-                self.policy(acts, *line);
+                self.policy(acts, *line, None);
                 // What it tells people, and what it gives whoever it hands
                 // the task up to, reads what the agent itself is given.
                 let scope: Scopes = vec![a
@@ -3480,6 +3551,7 @@ impl<'a> Checker<'a> {
                     | Step::Parallel(..)
                     | Step::Race(_)
                     | Step::Hold(_)
+                    | Step::Undo(_)
                     | Step::Seq(_) => {
                         for b in s.blocks() {
                             flow_names(b, out);
@@ -3522,6 +3594,7 @@ impl<'a> Checker<'a> {
                     | Step::Parallel(..)
                     | Step::Race(_)
                     | Step::Hold(_)
+                    | Step::Undo(_)
                     | Step::Seq(_) => {
                         for b in s.blocks() {
                             names(b, tasks, asks);
@@ -3771,9 +3844,9 @@ impl<'a> Checker<'a> {
                                     self.err(*line, format!("test \"{}\": `expect rule {name}`: {m}", t.name));
                                 }
                             }
-                            Expectation::Called(h) if !self.f.handlers.contains(h) => {
-                                self.err(*line, format!("`expect called {h}`: no such handler"))
-                            }
+                            Expectation::Called(_)
+                            | Expectation::CalledTimes(..)
+                            | Expectation::NotCalled(_) => self.seen(e, *line),
                             Expectation::Loaded(n) | Expectation::ReadSkill(n, _)
                                 if self.f.skill(n).is_none() =>
                             {
@@ -3856,7 +3929,6 @@ impl<'a> Checker<'a> {
                                 }
                             }
                             Expectation::Outcome(_)
-                            | Expectation::Called(_)
                             | Expectation::Loaded(_)
                             | Expectation::ReadSkill(..) => {}
                         }
@@ -4071,10 +4143,21 @@ impl<'a> Checker<'a> {
     }
 
     /// The `on fail` of a level: its plain actions, then each section for a
-    /// kind of failure.
-    fn policy(&mut self, all: &[Action], line: usize) {
+    /// kind of failure. `made`: what the step it belongs to makes, and what
+    /// that step is; none for a policy that many tasks play.
+    fn policy(&mut self, all: &[Action], line: usize, made: Option<(&Type, &str)>) {
         let acts = crate::failure::plain(all);
         let sections = crate::failure::sections(all);
+        if crate::failure::skips(all) {
+            match made {
+                Some((Type::Optional(_), _)) => {}
+                Some((ty, what)) => {
+                    let ty = crate::expr::type_name(ty);
+                    self.err(line, format!("{what} is gone on without where it says `skip`, and its value is `none` then: make its type `{ty}?`"));
+                }
+                None => self.err(line, "`skip` belongs in the `on fail` of one task or one `call`, whose value may be `none` (`-> x: Text?`): not in a policy many tasks play".into()),
+            }
+        }
         self.plain_policy(acts, line, !sections.is_empty());
         for (kinds, at, sect) in sections {
             self.kind_policy(kinds, sect, at);
@@ -4087,11 +4170,14 @@ impl<'a> Checker<'a> {
     /// failure it does not mend ends the task, and the run tells whoever began it.
     fn kind_policy(&mut self, kinds: &[crate::failure::FailKind], acts: &[Action], line: usize) {
         let names: Vec<&str> = kinds.iter().map(|k| k.name()).collect();
-        let what = format!("`on fail {}`", names.join(", "));
+        let what = match names.as_slice() {
+            [] => "`on fail`".to_string(),
+            some => format!("`on fail {}`", some.join(", ")),
+        };
         if acts.is_empty() {
             self.err(
                 line,
-                format!("{what} says nothing: write `retry`, `notify`, `ask` or `abort`"),
+                format!("{what} says nothing: write `retry`, `notify`, `ask`, `skip` or `abort`"),
             );
         }
         let mut stage = 0;
@@ -4122,6 +4208,7 @@ impl<'a> Checker<'a> {
                     (2, "ask")
                 }
                 Action::Abort => (2, "abort"),
+                Action::Skip => (2, "skip"),
                 Action::Escalate(_) => {
                     self.err(line, format!("{what}: `escalate to` belongs in the plain `on fail`, which plays for every failure that has no section of its own"));
                     continue;
@@ -4138,7 +4225,7 @@ impl<'a> Checker<'a> {
             if this < stage || (this == 2 && stage == 2) {
                 self.err(
                     line,
-                    format!("{what} is played in this order: `retry`, `backoff` and `wait`, then `notify`, then one `ask` or `abort`: `{name}` is out of place"),
+                    format!("{what} is played in this order: `retry`, `backoff` and `wait`, then `notify`, then one `ask`, `skip` or `abort`: `{name}` is out of place"),
                 );
             }
             stage = this.max(stage);
@@ -4162,6 +4249,34 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// What a `call` does when its tool fails: tried again, who is told, and
+    /// whether the workflow goes on without it. The sections for a kind are
+    /// those of a task; the plain part holds back its retries too, since no
+    /// agent reads the failure and does better at once.
+    fn call_policy(&mut self, c: &CallStep, all: &[Action]) {
+        let what = format!("`call {}`", c.tool);
+        for a in all {
+            let word = match a {
+                Action::Escalate(_) => "`escalate to` hands a task to another agent",
+                Action::Ask(..) => "`ask` is for a task",
+                _ => continue,
+            };
+            self.err(c.line, format!("the `on fail` of {what}: {word}, and no agent makes a `call`: write `skip`, and an `if {} == none` after it that asks", c.out_name));
+            return;
+        }
+        let plain = crate::failure::plain(all);
+        if !plain.is_empty() || all.is_empty() {
+            self.kind_policy(&[], plain, c.line);
+        }
+        for (kinds, at, sect) in crate::failure::sections(all) {
+            self.kind_policy(kinds, sect, at);
+        }
+        if crate::failure::skips(all) && !matches!(c.out_type, Type::Optional(_)) {
+            let ty = crate::expr::type_name(&c.out_type);
+            self.err(c.line, format!("{what} is gone on without where it says `skip`, and its value is `none` then: make its type `{ty}?`"));
+        }
+    }
+
     fn plain_policy(&mut self, acts: &[Action], line: usize, kinds_too: bool) {
         let mut heard = false;
         // The order written is the order played: retries, then who is told,
@@ -4174,6 +4289,7 @@ impl<'a> Checker<'a> {
                 Action::Notify(..) => (2, "notify"),
                 Action::Ask(..) => (3, "ask"),
                 Action::Abort => (3, "abort"),
+                Action::Skip => (3, "skip"),
                 Action::Log(_) => {
                     self.err(line, "`log` does not belong in `on fail`: the failure is on the journal already, and who is told of it is `notify owner \"...\"`".into());
                     continue;
@@ -4198,7 +4314,7 @@ impl<'a> Checker<'a> {
             if this < stage || (this == 3 && stage == 3) || (this == 0 && stage == 0 && heard) {
                 self.err(
                     line,
-                    format!("`on fail` is played in this order: `retry`, then `escalate to`, then `notify`, then one `ask` or `abort`: `{name}` is out of place"),
+                    format!("`on fail` is played in this order: `retry`, then `escalate to`, then `notify`, then one `ask`, `skip` or `abort`: `{name}` is out of place"),
                 );
             }
             stage = this.max(stage);
@@ -4228,6 +4344,8 @@ impl<'a> Checker<'a> {
                 _ => {}
             }
         }
+        // Gone on without, its value is `none`: the program says what then.
+        let heard = heard || crate::failure::skips(acts);
         if !heard && !(kinds_too && acts.is_empty()) {
             self.err(
                 line,
@@ -4259,8 +4377,12 @@ impl<'a> Checker<'a> {
         // A workflow is a world of its own: a loop around it is not one its
         // `break` leaves.
         let leave = std::mem::take(&mut self.leave);
+        let given_up = self.given_up.take();
+        let undoing = std::mem::take(&mut self.undoing);
         self.workflow_body(w, scopes, inh);
         self.leave = leave;
+        self.given_up = given_up;
+        self.undoing = undoing;
     }
 
     fn workflow_body(&mut self, w: &'a Workflow, scopes: &mut Scopes, mut inh: Inherited<'a>) {
@@ -4366,7 +4488,7 @@ impl<'a> Checker<'a> {
         for h in &b.hooks {
             match h {
                 Hook::OnFail(acts, line) => {
-                    self.policy(acts, *line);
+                    self.policy(acts, *line, None);
                     self.escalations(acts, &inh, *line);
                     // Given once, as the workflow begins: from what it
                     // reads then.
@@ -4427,6 +4549,7 @@ impl<'a> Checker<'a> {
                     | Step::Parallel(..)
                     | Step::Race(_)
                     | Step::Hold(_)
+                    | Step::Undo(_)
                     | Step::Seq(_) => {
                         for b in s.blocks() {
                             collect(b, out);
@@ -4448,13 +4571,17 @@ impl<'a> Checker<'a> {
         }
         self.held_out(&b.steps);
         self.steps(&b.steps, scopes, &inh, false);
-        let returns = b.steps.iter().any(|s| matches!(s, Step::Return(..)));
+        let ends = crate::ast::ends(&b.steps);
         match &w.out_name {
-            None if !returns => self.err(
+            None if !crate::ast::returns(&b.steps) => self.err(
                 w.line,
                 format!("workflow `{}` never returns its output", w.name),
             ),
-            Some(n) if !returns && !scopes.last().unwrap().contains(n) => self.err(
+            None if !ends => self.err(
+                b.steps.last().map_or(w.line, |s| s.line()),
+                format!("workflow `{}` can come to its end without a `return`: a `return` in an `if` is played only where the `if` holds. End it with a `return` (or a `fail`)", w.name),
+            ),
+            Some(n) if !ends && !scopes.last().unwrap().contains(n) => self.err(
                 w.line,
                 format!("workflow `{}` never produces `{n}`", w.name),
             ),
@@ -4490,19 +4617,66 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `undo { ... }`: its steps are played once the workflow is over, with
+    /// the values there were where it stands.
+    fn undo(&mut self, u: &'a Undo, scopes: &mut Scopes, inh: &Inherited<'a>) {
+        if let Some(what) = self.given_up {
+            self.err(
+                u.line,
+                format!("`undo` inside {what}: steps it gives up on are not undone one by one. Put them in a workflow of their own, with the `undo`, and `run` it here: one that is given up on is undone"),
+            );
+        }
+        if self.undoing {
+            self.err(
+                u.line,
+                "an `undo` inside an `undo`: what puts a thing right is not put right in its turn"
+                    .into(),
+            );
+        }
+        if u.steps.is_empty() {
+            self.err(
+                u.line,
+                "`undo` says what puts right what was done: `undo { call cancel(id: booking.id) }`"
+                    .into(),
+            );
+        }
+        fn waits<'s>(steps: &'s [Step], out: &mut Vec<(&'s Step, &'static str)>) {
+            for s in steps {
+                match s {
+                    Step::Ask(_) => out.push((s, "`ask` waits for a person")),
+                    Step::WaitSignal(_) => out.push((s, "`wait for signal` waits for somebody")),
+                    Step::Follow(_) => out.push((s, "`follow` waits for something to happen")),
+                    Step::Watch(_) => out.push((s, "`watch` waits for something to happen")),
+                    // A workflow nested here waits as one that is run does.
+                    Step::Workflow(_) => {}
+                    s => s.blocks().into_iter().for_each(|b| waits(b, out)),
+                }
+            }
+        }
+        let mut found = vec![];
+        waits(&u.steps, &mut found);
+        for (s, why) in found {
+            self.err(
+                s.line(),
+                format!("{why}, and an `undo` is played as the run ends, even one told to stop at once: tell them with `say` or a `call`, and go on"),
+            );
+        }
+        let was = std::mem::replace(&mut self.undoing, true);
+        self.leave.push(Some(
+            "an `undo`: its steps are played after the loop, once the workflow has failed",
+        ));
+        scopes.push(HashSet::new());
+        self.steps(&u.steps, scopes, inh, false);
+        scopes.pop();
+        self.leave.pop();
+        self.undoing = was;
+    }
+
     fn hold(&mut self, h: &'a Hold, scopes: &mut Scopes, inh: &Inherited<'a>) {
         for a in h.on.iter().flat_map(|o| &o.args) {
             self.names(a, scopes, &mut vec![], h.line);
         }
         for b in std::iter::once(&h.steps).chain(&h.els) {
-            // The lock is let go of as its steps end: the workflow goes on
-            // to its one `return`, after it.
-            let end = b.iter().position(|s| matches!(s, Step::Return(..)));
-            if let Some(Step::Return(e, line)) = end.map(|i| &b[i]) {
-                self.names(e, scopes, &mut vec![], *line);
-                self.err(*line, "`return` inside a `hold`: a workflow returns at its end (use `yield` to hand a value out: `name = hold ...`)".into());
-            }
-            let b = &b[..end.unwrap_or(b.len())];
             // Without an `else` its steps are always played, or the workflow
             // fails: what they make stays. With one, either side may be.
             if h.els.is_none() {
@@ -4532,7 +4706,13 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn steps(&mut self, steps: &'a [Step], scopes: &mut Scopes, inh: &Inherited<'a>, in_for: bool) {
+    fn steps(
+        &mut self,
+        steps: &'a [Step],
+        scopes: &mut Scopes,
+        inh: &Inherited<'a>,
+        in_block: bool,
+    ) {
         // Every step written is a step played: nothing may sit after the end.
         if let Some(i) = steps.iter().position(|s| matches!(s, Step::Return(..))) {
             if let (Step::Return(_, line), true) = (&steps[i], i + 1 < steps.len()) {
@@ -4540,6 +4720,18 @@ impl<'a> Checker<'a> {
                     *line,
                     "`return` ends the workflow: the steps after it would never be played".into(),
                 );
+            }
+        }
+        if let Some(i) = steps.iter().position(|s| {
+            matches!(s, Step::If(_) | Step::Hold(_)) && crate::ast::ends(std::slice::from_ref(s))
+        }) {
+            if let Some(next) = steps.get(i + 1) {
+                let what = if matches!(steps[i], Step::Hold(_)) {
+                    "the `hold` ahead of it"
+                } else {
+                    "each side of the `if` ahead of it"
+                };
+                self.err(next.line(), format!("{what} returns, or fails: this step, and what follows it, would never be played"));
             }
         }
         if let Some(i) = steps
@@ -4759,6 +4951,7 @@ impl<'a> Checker<'a> {
                 }
                 Step::Seq(list) => self.steps(list, scopes, inh, true),
                 Step::Hold(h) => self.hold(h, scopes, inh),
+                Step::Undo(u) => self.undo(u, scopes, inh),
                 Step::Made(u) => self.bind(scopes, &u.name, u.line),
                 Step::Let(name, e, line, ty) => {
                     if let Some(t) = ty {
@@ -4768,7 +4961,11 @@ impl<'a> Checker<'a> {
                     self.bind(scopes, name, *line);
                 }
                 Step::Say(say) => self.parts(&say.text, scopes, say.line),
-                Step::Wait(_) => {}
+                Step::Wait(w) => {
+                    if let Some(e) = w.value() {
+                        self.names(e, scopes, &mut vec![], w.line);
+                    }
+                }
                 Step::WaitSignal(w) => {
                     if self.f.signal(&w.signal).is_none() {
                         let hint = near(&w.signal, self.f.signals.iter().map(|s| s.name.as_str()));
@@ -4791,6 +4988,7 @@ impl<'a> Checker<'a> {
                 }
                 Step::Follow(f) => {
                     self.leave.push(Some("a `follow`: it ends on its `until`; `break` and `continue` belong to a `for` or a `repeat`"));
+                    let given_up = self.given_up.replace("a `follow`");
                     self.steps(&f.look, scopes, inh, true);
                     self.names(&f.until, scopes, &mut vec![], f.line);
                     if let Some(w) = &f.wake {
@@ -4811,13 +5009,16 @@ impl<'a> Checker<'a> {
                     scopes.push(HashSet::new());
                     self.steps(&f.steps, scopes, inh, true);
                     scopes.pop();
+                    self.given_up = given_up;
                     self.leave.pop();
                 }
                 Step::Watch(w) => {
                     self.leave.push(Some(
                         "a `watch`: `break` and `continue` belong to a `for` or a `repeat`",
                     ));
+                    let given_up = self.given_up.replace("a `watch`");
                     self.steps(&w.look, scopes, inh, true);
+                    self.given_up = given_up;
                     self.leave.pop();
                     if self.f.signal(&w.signal).is_none() {
                         let hint = near(&w.signal, self.f.signals.iter().map(|s| s.name.as_str()));
@@ -4926,6 +5127,18 @@ impl<'a> Checker<'a> {
                         }
                     }
                     self.ty(&c.out_type, c.line);
+                    if let Some(acts) = &c.on_fail {
+                        self.call_policy(c, acts);
+                        self.words(
+                            acts,
+                            scopes,
+                            c.line,
+                            &format!(
+                                "the `on fail` of `call {}` reads what the step can read",
+                                c.tool
+                            ),
+                        );
+                    }
                     self.bind(scopes, &c.out_name, c.line);
                 }
                 Step::Emit(e) => {
@@ -5141,6 +5354,7 @@ impl<'a> Checker<'a> {
                     self.leave.push(Some(
                         "a `race`: its ways are played side by side, in no order to stop in",
                     ));
+                    let given_up = self.given_up.replace("a way of a `race`");
                     for way in &r.ways {
                         // What a way makes is gone when another wins: it
                         // comes out through `yield`.
@@ -5148,6 +5362,7 @@ impl<'a> Checker<'a> {
                         self.steps(way, scopes, inh, true);
                         scopes.pop();
                     }
+                    self.given_up = given_up;
                     self.leave.pop();
                     if let Some(b) = &r.bind {
                         if let Some(k) = r.ways.iter().position(|w| !yields(w, true)) {
@@ -5227,8 +5442,12 @@ impl<'a> Checker<'a> {
                             );
                         }
                     }
-                    if f.parallel.is_some_and(|p| p < 1) {
-                        self.err(f.line, "`parallel` needs a count of at least 1".into());
+                    match &f.parallel {
+                        Some(Width::Fixed(n)) if *n < 1 => {
+                            self.err(f.line, "`parallel` needs a count of at least 1".into());
+                        }
+                        Some(Width::Of(e, _)) => self.names(e, scopes, &mut vec![], f.line),
+                        _ => {}
                     }
                     self.not_a_global(&f.var, f.line);
                     scopes.push(HashSet::from([f.var.clone()]));
@@ -5243,7 +5462,12 @@ impl<'a> Checker<'a> {
                             .is_some()
                             .then_some("a `for ... parallel`: its items are played side by side, in no order to stop in"),
                     );
+                    let given_up = self.given_up;
+                    if f.first.is_some() && f.parallel.is_some() {
+                        self.given_up = Some("a `for ... parallel ... first`");
+                    }
                     self.steps(&f.steps, scopes, inh, true);
+                    self.given_up = given_up;
                     self.leave.pop();
                     self.loops.pop();
                     scopes.pop();
@@ -5268,8 +5492,15 @@ impl<'a> Checker<'a> {
                 }
                 Step::Return(e, line) => {
                     self.names(e, scopes, &mut vec![], *line);
-                    if in_for {
-                        self.err(*line, "`return` inside a block: a workflow returns at its end (use `yield` to hand a value out of the block)".into());
+                    // An `if`, a `match` or a `hold` is left on the way out.
+                    // A loop keeps what each of its items gave, and a block
+                    // side by side has others at work: neither is walked
+                    // out of.
+                    match self.leave.last() {
+                        None => {}
+                        _ if self.undoing => self.err(*line, "`return` inside an `undo`: its steps are played once the workflow has failed or was stopped, and it has nothing to return any more".into()),
+                        Some(None) => self.err(*line, "`return` inside a loop: `yield` the value and `break`, then return it after the loop (`found = for ... { ... yield x  break }`, `if found.any { return found.first }`)".into()),
+                        Some(Some(_)) => self.err(*line, "`return` inside a block that others are played beside: `yield` the value, and return it after the block".into()),
                     }
                 }
                 Step::Break(line) | Step::Continue(line) => {
@@ -5292,7 +5523,7 @@ impl<'a> Checker<'a> {
                 }
                 Step::Yield(e, line) => {
                     self.names(e, scopes, &mut vec![], *line);
-                    if !in_for {
+                    if !in_block {
                         self.err(*line, "`yield` outside a `for`, `if` or `repeat`".into());
                     }
                 }
@@ -5668,7 +5899,8 @@ impl<'a> Checker<'a> {
         let theirs = performer.and_then(|n| self.f.agent_policy(n));
         match (&t.on_fail, theirs) {
             (Some(acts), _) => {
-                self.policy(acts, t.line);
+                let what = format!("task `{}`", t.name);
+                self.policy(acts, t.line, Some((&t.out_type, &what)));
                 self.escalations(acts, inh, t.line);
                 self.escalation_values(acts, scopes);
                 self.words(
@@ -6703,6 +6935,7 @@ impl<'a> Checker<'a> {
                     | Step::Parallel(..)
                     | Step::Race(_)
                     | Step::Hold(_)
+                    | Step::Undo(_)
                     | Step::Seq(_) => {
                         for b in s.blocks() {
                             targets(b, out);
