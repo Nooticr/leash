@@ -242,6 +242,9 @@ What another language keeps in a dictionary is, in Leash, one of two things:
 
 The [Map](std/map.md) page of the library has every method.
 
+A document whose shape the program does not write down, as a service answers
+one, is a [`Json`](std/json.md): `found.at("results.1.title")?.text`.
+
 ## Optional values
 
 A value that may be missing has a type followed by `?`: a `Text?` is a
@@ -537,7 +540,8 @@ types, with the rules for each, is in the
 ## Summary
 
 `Text`, `Int`, `Number`, `Bool` and `Url` are the simple types; an `Int` is
-whole, a `Number` need not be, and an amount of money has its currency. `List<T>` holds values of one type, counted from 1;
+whole, a `Number` need not be, and an amount of money has its currency. A `Json`
+is any JSON value. `List<T>` holds values of one type, counted from 1;
 a tuple holds a few of different types, counted from 0; a record holds
 named fields. `T?` is a value that may be none, and the compiler refuses to
 read it until you say what stands for none. A choice type is a text that is

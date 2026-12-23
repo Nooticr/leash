@@ -1084,6 +1084,7 @@ main(doc: Text = "First part.\n\nSecond part.") {
 | `Int` | a whole number, 64 bits |
 | `Number` | a number that need not be whole, worked out in decimal |
 | `Money` | an amount with its currency |
+| `Json` | any JSON value: `.at("a.1.b")`, `.text`, `.int`, `.number`, `.bool`, `.items`, `.keys`, `.len`, `.kind`, `.with(path, value)`, `.without(path)` ([Json](std/json.md)) |
 | `Bool` | `true` or `false` |
 | `Url` | an address; reads as a text, `.host` gives its host |
 | `Audio`, `Image` | a recording, a picture: the path of a file (`.wav`, `.png` …) |

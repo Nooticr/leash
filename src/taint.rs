@@ -210,6 +210,8 @@ struct Taint<'f> {
     errs: Vec<String>,
     /// For the workflow being read.
     wf: String,
+    /// What the workflow whose steps are read says it gives.
+    out: Option<Type>,
     vars: HashMap<String, V>,
     /// What the agents of the workflows around read: their given values.
     ambient: Vec<T>,
@@ -315,6 +317,7 @@ fn run(f: &File, private: bool) -> (Vec<String>, Vec<Fact>) {
         report: false,
         errs: vec![],
         wf: String::new(),
+        out: None,
         vars: HashMap::new(),
         ambient: vec![],
         line: 0,
@@ -580,6 +583,7 @@ impl<'f> Taint<'f> {
         self.webhooks();
         for w in &self.f.workflows {
             self.wf = w.name.clone();
+            self.out = Some(w.out_type.clone());
             self.vars.clear();
             self.ambient.clear();
             for p in &w.params {
@@ -844,8 +848,18 @@ impl<'f> Taint<'f> {
     /// field's own says nothing of them.
     fn put(&self, declared: Option<&Type>, v: &V) -> T {
         match (declared, &v.ty) {
-            (Some(t), _) if !is_open(t) => v.t.clone(),
+            (Some(t), _) if !is_open(t) => self.as_said(t, v),
             (_, Some(ty)) => v.t.clone().joined(&self.spelled(ty, 0)),
+            _ => v.t.clone(),
+        }
+    }
+
+    /// What a value holds once it goes where a type is written. A `Json`
+    /// says nothing of the fields of what it was made from: their marks are
+    /// then those of all of it.
+    fn as_said(&self, declared: &Type, v: &V) -> T {
+        match (crate::json::within(declared), &v.ty) {
+            (true, Some(ty)) if !crate::json::within(ty) => self.whole(v).melted(),
             _ => v.t.clone(),
         }
     }
@@ -1191,17 +1205,11 @@ impl<'f> Taint<'f> {
                             Type::Optional(t) => *t,
                             t => t,
                         });
-                        V {
-                            t: a.t.joined(&b.t),
-                            ty: Self::either(there, b.ty),
-                        }
+                        self.or(V { t: a.t, ty: there }, b)
                     }
                     // Two lists made one: their items are as they were, and
                     // what is read of one is read by its field.
-                    "+" if Self::lists(l, &a) && Self::lists(r, &b) => V {
-                        t: a.t.joined(&b.t),
-                        ty: Self::either(a.ty, b.ty),
-                    },
+                    "+" if Self::lists(l, &a) && Self::lists(r, &b) => self.or(a, b),
                     _ => V {
                         t: self.whole(&a).joined(&self.whole(&b)),
                         ty: Self::either(a.ty, b.ty),
@@ -1238,8 +1246,7 @@ impl<'f> Taint<'f> {
                 let mut v = V::default();
                 for x in items {
                     let i = self.ev(x, loc);
-                    v.t.join(&i.t);
-                    v.ty = Self::either(v.ty, i.ty);
+                    v = self.or(v, i);
                 }
                 v.ty = v.ty.map(|t| match t.is_hole() {
                     true => t,
@@ -1307,10 +1314,7 @@ impl<'f> Taint<'f> {
                 self.ev(c, loc);
                 let x = self.block(a, loc);
                 let y = self.block(b, loc);
-                V {
-                    t: x.t.joined(&y.t),
-                    ty: Self::either(x.ty, y.ty),
-                }
+                self.or(x, y)
             }
             Expr::Match(of, arms, _) => {
                 let scrutinee = self.ev(of, loc);
@@ -1325,8 +1329,7 @@ impl<'f> Taint<'f> {
                     }
                     let v = self.block(&arm.body, loc);
                     loc.truncate(mark);
-                    out.t.join(&v.t);
-                    out.ty = Self::either(out.ty, v.ty);
+                    out = self.or(out, v);
                 }
                 out
             }
@@ -1353,8 +1356,11 @@ impl<'f> Taint<'f> {
             inner.push((
                 p.name.clone(),
                 V {
-                    t: v.t,
-                    ty: v.ty.or(Some(p.ty.clone())),
+                    t: self.as_said(&p.ty, &v),
+                    ty: match crate::json::within(&p.ty) {
+                        true => Some(p.ty.clone()),
+                        false => v.ty.or(Some(p.ty.clone())),
+                    },
                 },
             ));
         }
@@ -1366,6 +1372,7 @@ impl<'f> Taint<'f> {
         if out.ty.is_none() {
             out = self.unknown(&out);
         }
+        out.t = self.as_said(&d.out, &out);
         if !is_open(&d.out) && !out.ty.as_ref().is_some_and(Type::is_hole) {
             out.ty = Some(d.out.clone());
         }
@@ -1439,6 +1446,31 @@ impl<'f> Taint<'f> {
     /// The type of a value that is one or the other: of two that are not the
     /// same, the one that says more. One vouched for beside one that is not
     /// does not vouch for it.
+    /// One value or the other. A `Json` beside a value of a type is a `Json`
+    /// that may be either, as the types say (`one_type`).
+    fn or(&self, a: V, b: V) -> V {
+        let json = [&a, &b]
+            .into_iter()
+            .find_map(|v| v.ty.clone().filter(crate::json::within));
+        if let Some(json) = json {
+            return V {
+                t: self.as_said(&json, &a).joined(&self.as_said(&json, &b)),
+                ty: Some(json),
+            };
+        }
+        // Two types: a list written for a `Json`. The marks of each are of
+        // the whole, since one type is kept.
+        let two = matches!((&a.ty, &b.ty), (Some(x), Some(y))
+            if !x.is_hole() && !y.is_hole() && x.solid() != y.solid());
+        V {
+            t: match two {
+                true => self.whole(&a).joined(&self.whole(&b)),
+                false => a.t.joined(&b.t),
+            },
+            ty: Self::either(a.ty, b.ty),
+        }
+    }
+
     fn either(a: Option<Type>, b: Option<Type>) -> Option<Type> {
         match (a, b) {
             (Some(a), b) if a.is_hole() => b,
@@ -1508,6 +1540,10 @@ impl<'f> Taint<'f> {
             return V::clean(Some(Type::Bool));
         }
         match method {
+            // What a `Json` is, and how much of it, is none of its texts.
+            "json:kind" => V::clean(Some(Type::Text)),
+            "json:bool" => V::clean(Some(Type::Bool)),
+            "json:len" => V::clean(Some(Type::Int)),
             // Which of its shapes a value has is one of the program's words.
             "is" => V::clean(Some(Type::Text)),
             // How many there are, and under which names: nothing of the items.
@@ -1572,8 +1608,7 @@ impl<'f> Taint<'f> {
             "flat_map" | "filter_map" | "sum_by" | "map_values" if !bodies.is_empty() => {
                 let mut out = V::default();
                 for b in &bodies {
-                    out.t.join(&b.t);
-                    out.ty = Self::either(out.ty, b.ty.clone());
+                    out = self.or(out, b.clone());
                 }
                 if method == "filter_map" {
                     out.ty = out.ty.map(|t| Type::List(Box::new(t.solid().clone())));
@@ -1657,8 +1692,7 @@ impl<'f> Taint<'f> {
             "map" => {
                 let mut out = V::default();
                 for b in &bodies {
-                    out.t.join(&b.t);
-                    out.ty = Self::either(out.ty, b.ty.clone());
+                    out = self.or(out, b.clone());
                 }
                 out.ty = out.ty.map(|i| Type::List(Box::new(i)));
                 out
@@ -1736,6 +1770,7 @@ impl<'f> Taint<'f> {
                     self.line = *line;
                     let mut v = self.ev(e, &mut vec![]);
                     if let Some(a) = ann {
+                        v.t = self.as_said(a, &v);
                         v.ty = Some(a.clone());
                         if self.closed(a, 0) {
                             v.t = T::default();
@@ -1746,7 +1781,10 @@ impl<'f> Taint<'f> {
                 Step::Return(e, line) => {
                     self.line = *line;
                     let v = self.ev(e, &mut vec![]);
-                    ret.join(&v.t);
+                    ret.join(&match &self.out {
+                        Some(out) => self.as_said(out, &v),
+                        None => v.t,
+                    });
                 }
                 Step::Yield(e, line) => {
                     self.line = *line;
@@ -1756,8 +1794,7 @@ impl<'f> Taint<'f> {
                             None => self.unknown(&v),
                             Some(_) => v,
                         };
-                        acc.t.join(&v.t);
-                        acc.ty = Self::either(acc.ty.take(), v.ty);
+                        *acc = self.or(std::mem::take(acc), v);
                     }
                 }
                 Step::Break(_) | Step::Continue(_) => {}
@@ -1812,14 +1849,16 @@ impl<'f> Taint<'f> {
                             self.bind(
                                 &p.name,
                                 V {
-                                    t: v.t,
+                                    t: self.as_said(&p.ty, &v),
                                     ty: Some(p.ty.clone()),
                                 },
                             );
                         }
                     }
                     let mut inner = T::default();
+                    let outer = self.out.replace(w.out_type.clone());
                     self.body(&w.body, &mut inner, &mut None);
+                    self.out = outer;
                     if let Some(out) = &w.out_name {
                         let mut v = self.vars.get(out).cloned().unwrap_or_default();
                         v.t.join(&inner);
@@ -1958,7 +1997,11 @@ impl<'f> Taint<'f> {
             return;
         };
         for (p, v) in target.params.iter().zip(&vals) {
-            self.give(&target.name.clone(), &p.name.clone(), &v.t);
+            self.give(
+                &target.name.clone(),
+                &p.name.clone(),
+                &self.as_said(&p.ty, v),
+            );
         }
         if r.background {
             self.bind(&r.out_name, V::clean(Some(Type::Text)));

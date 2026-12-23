@@ -39,6 +39,10 @@ struct Typer<'a> {
     /// bound to one is marked in its own scope (`mixed_key`), so that it
     /// goes with the name: shadowed, rebound or out of scope, it is gone.
     mixed: HashMap<usize, String>,
+    /// What was said against a list of several kinds, by its place, and the
+    /// lists that may be so: those written where a `Json` is expected.
+    kinds: HashMap<usize, String>,
+    free: std::collections::HashSet<usize>,
     /// What `one_type` just saw of two kinds of choice, for the `if` or the
     /// `match` it was asked by.
     one_mix: Option<String>,
@@ -328,6 +332,7 @@ fn key_of(t: &Type) -> Option<String> {
         | Type::Bool
         | Type::Url
         | Type::Money
+        | Type::Json
         | Type::Audio
         | Type::Image
         | Type::Video
@@ -419,6 +424,8 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         yield_mix: vec![],
         lit: None,
         mixed: HashMap::new(),
+        kinds: HashMap::new(),
+        free: Default::default(),
         one_mix: None,
         asked: Default::default(),
         bounds: vec![],
@@ -744,16 +751,30 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         let read = |e: &Expr, line: usize, t: &mut Typer| {
             t.expr(e, &scopes, &mut vec![], line);
         };
-        for (_, e) in &test.args {
+        for (n, e) in &test.args {
+            let wf = f.workflow(&test.workflow);
+            if let Some(p) = wf.and_then(|w| w.params.iter().find(|p| &p.name == n)) {
+                t.mix_for(e, &p.ty);
+            }
             read(e, test.line, &mut t);
         }
         for s in &test.steps {
             match s {
-                TestStep::Given(_, e)
-                | TestStep::Signal(_, e, _)
-                | TestStep::Answer(_, _, Some(e), ..) => read(e, test.line, &mut t),
-                TestStep::Tool(_, says, _) => {
+                TestStep::Signal(n, e, _) => {
+                    if let Some(sig) = f.signal(n) {
+                        t.mix_for(e, &sig.ty);
+                    }
+                    read(e, test.line, &mut t)
+                }
+                TestStep::Given(_, e) | TestStep::Answer(_, _, Some(e), ..) => {
+                    read(e, test.line, &mut t)
+                }
+                TestStep::Tool(n, says, _) => {
+                    let gives = tool_of(f, n).and_then(|c| c.output.clone());
                     for s in says {
+                        if let Some(ty) = &gives {
+                            t.mix_for(s.expr(), ty);
+                        }
                         read(s.expr(), test.line, &mut t);
                     }
                 }
@@ -790,8 +811,14 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
                     held(&g.why, Some(&text), "why it ended");
                     held(&Some(g.which.clone()), of.as_ref(), "which run is meant");
                 }
-                TestStep::Task(_, attempts, _) => {
+                TestStep::Task(n, attempts, _) => {
+                    let gives = crate::memory::tasks(f).into_iter().find(|t| &t.name == n);
                     for a in attempts {
+                        for e in a.returns.iter().chain(&a.so_far) {
+                            if let Some(g) = gives {
+                                t.mix_for(e, &g.out_type);
+                            }
+                        }
                         for (_, e) in a.calls.iter().flat_map(|(_, args)| args) {
                             read(e, test.line, &mut t);
                         }
@@ -805,8 +832,14 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
                     read(e, *line, &mut t)
                 }
                 TestStep::Expect(other, line) => {
-                    for (_, e) in other.seen().iter().flat_map(|c| &c.args) {
-                        read(e, *line, &mut t);
+                    for c in other.seen() {
+                        let takes = tool_of(f, &c.tool).map_or(&[][..], |c| &c.inputs);
+                        for (n, e) in &c.args {
+                            if let Some((_, ty)) = takes.iter().find(|(i, _)| i == n) {
+                                t.mix_for(e, ty);
+                            }
+                            read(e, *line, &mut t);
+                        }
                     }
                 }
                 _ => {}
@@ -945,10 +978,37 @@ fn compatible(a: &Type, b: &Type) -> bool {
             a.is_nothing() || b.is_nothing() || compatible(x, y)
         }
         (x, Type::Optional(y)) => compatible(x, y),
+        (Type::Optional(_), Type::Json) => false,
+        (x, Type::Json) => crate::json::takes(x),
         // A whole number is a number; the other way it says how it is
         // made whole (`.round`, `.floor`).
         (Type::Int, Type::Number) => true,
         (x, y) => x == y,
+    }
+}
+
+/// A tool by the name a test gives it, short or full.
+fn tool_of<'f>(f: &'f File, name: &str) -> Option<&'f crate::ast::ApiTool> {
+    match f.full_tool(name) {
+        Some(full) => f.contract(&full),
+        None => f.contract(name),
+    }
+}
+
+/// What a method of a `Json` gives.
+fn json_gives(name: &str) -> Type {
+    let maybe = |t: Type| Type::Optional(Box::new(t));
+    match name {
+        "at" | "get" => maybe(Type::Json),
+        "text" => maybe(Type::Text),
+        "int" => maybe(Type::Int),
+        "number" => maybe(Type::Number),
+        "bool" => maybe(Type::Bool),
+        "items" => Type::List(Box::new(Type::Json)),
+        "keys" => Type::List(Box::new(Type::Text)),
+        "len" => Type::Int,
+        "with" | "without" => Type::Json,
+        _ => Type::Text,
     }
 }
 
@@ -963,11 +1023,12 @@ fn texts(t: &Ty) -> bool {
 
 /// Whether a type is `Number`, or a list or a map of them: `[1, 2.5]` is of
 /// the one that is not whole, whichever comes first.
-fn of_number(t: &Type) -> bool {
+/// A `Json` is as wide: beside one, whatever may stand for one is one.
+fn wide(t: &Type) -> bool {
     match plain(t) {
-        Type::Number => true,
-        Type::List(i) | Type::Map(i) | Type::Optional(i) => of_number(i),
-        Type::Tuple(parts) => parts.iter().any(of_number),
+        Type::Number | Type::Json => true,
+        Type::List(i) | Type::Map(i) | Type::Optional(i) => wide(i),
+        Type::Tuple(parts) => parts.iter().any(wide),
         _ => false,
     }
 }
@@ -1249,6 +1310,13 @@ impl<'a> Typer<'a> {
             let at = self.site;
             return self
                 .map_call(at, value, m, &given, scopes, locals, line)
+                .unwrap_or(None);
+        }
+        if t == Type::Json && crate::json::METHODS.iter().any(|(n, _, _)| *n == m) {
+            let given: Vec<Arg> = args.iter().skip(1).cloned().map(Arg::Expr).collect();
+            let at = self.site;
+            return self
+                .json_call(at, m, &given, scopes, locals, line)
                 .unwrap_or(None);
         }
         let what = format!("`.{m}`");
@@ -1974,9 +2042,51 @@ impl<'a> Typer<'a> {
         }
     }
 
+    /// The same, wherever a value written for a type goes into a `Json` of
+    /// it: `{ page: "p1", children: [1, "x"] }`.
+    fn mix_for(&mut self, e: &Expr, want: &Type) {
+        if crate::json::within(want) {
+            return self.mix(e);
+        }
+        match (e, want.solid()) {
+            (Expr::List(items), Type::List(t)) => items.iter().for_each(|x| self.mix_for(x, t)),
+            (Expr::Struct(_, items), Type::Named(n)) => {
+                let Some(d) = self.f.type_decl(n) else { return };
+                for it in items {
+                    if let StructItem::Field(name, x) = it {
+                        if let Some((_, t)) = d.fields.iter().find(|(f, _)| f == name) {
+                            self.mix_for(x, t);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A list or a map written out where a `Json` is expected may hold values
+    /// of several kinds, as JSON's do: what was said against it is taken back.
+    fn mix(&mut self, e: &Expr) {
+        if matches!(e, Expr::List(_)) {
+            let at = e as *const Expr as usize;
+            self.free.insert(at);
+            if let Some(said) = self.kinds.remove(&at) {
+                if let Some(i) = self.errs.iter().rposition(|m| *m == said) {
+                    self.errs.remove(i);
+                }
+            }
+        }
+        for (x, _) in e.inner() {
+            self.mix(x);
+        }
+    }
+
     /// A text written out where one of a few texts is expected must be one
     /// of them.
     fn member(&mut self, e: &Expr, want: &Ty, line: usize) {
+        if let Some(want) = want {
+            self.mix_for(e, want);
+        }
         // A text written out, with nothing worked into it.
         let written = match e {
             Expr::Lit(serde_json::Value::String(s)) => Some(s.clone()),
@@ -2361,6 +2471,7 @@ impl<'a> Typer<'a> {
     /// type, no key written twice.
     fn map_literal(
         &mut self,
+        at: usize,
         pairs: &[Expr],
         scopes: &Scopes,
         locals: &mut Vec<(String, Ty)>,
@@ -2397,6 +2508,8 @@ impl<'a> Typer<'a> {
                     if compatible(&v, had) {
                     } else if compatible(had, &v) {
                         value = Some(v);
+                    } else if self.free.contains(&at) {
+                        return Some(Type::Map(Box::new(Type::Json)));
                     } else {
                         self.err(
                             line,
@@ -2406,12 +2519,97 @@ impl<'a> Typer<'a> {
                                 article(&v)
                             ),
                         );
+                        if let Some(said) = self.errs.last() {
+                            self.kinds.insert(at, said.clone());
+                        }
                         return None;
                     }
                 }
             }
         }
         Some(Type::Map(Box::new(value.unwrap_or_else(Type::hole))))
+    }
+
+    /// What is asked of a `Json` and takes nothing, read as a field:
+    /// `page.kind`. None when any value has it (`.exists`, `.to_json`).
+    fn json_field(&mut self, e: &Expr, name: &str, line: usize) -> Option<Ty> {
+        if crate::json::BARE.contains(&name) {
+            self.settled.json.insert(e as *const Expr as usize);
+            return Some(Some(json_gives(name)));
+        }
+        if matches!(name, "exists" | "to_text" | "to_json") {
+            return None;
+        }
+        let how = match crate::json::METHODS.iter().any(|(n, _, _)| *n == name) {
+            true => format!(": `.{name}` is given something, `.{name}(...)`"),
+            false => crate::json::hint(name),
+        };
+        self.err(line, format!("a Json has no field `.{name}`{how}"));
+        Some(None)
+    }
+
+    /// What is asked of a `Json`: what it is given, and what it gives. None
+    /// when any value has it.
+    fn json_call(
+        &mut self,
+        at: usize,
+        method: &str,
+        args: &[Arg],
+        scopes: &Scopes,
+        locals: &mut Vec<(String, Ty)>,
+        line: usize,
+    ) -> Option<Ty> {
+        if matches!(method, "exists" | "to_text" | "to_json" | "or" | "vouch") {
+            return None;
+        }
+        let mut given = vec![];
+        for a in args {
+            match a {
+                Arg::Expr(x) => given.push(self.expr(x, scopes, locals, line)),
+                Arg::Lambda(p, body) => {
+                    locals.push((p.clone(), None));
+                    self.expr(body, scopes, locals, line);
+                    locals.pop();
+                }
+            }
+        }
+        let wants: &[Type] = match method {
+            "at" | "get" | "without" => &[Type::Text],
+            "with" => &[Type::Text, Type::Json],
+            m if crate::json::BARE.contains(&m) => &[],
+            _ => {
+                let hint = match args.is_empty() || matches!(args, [Arg::Lambda(..)]) {
+                    true => crate::json::hint(method),
+                    false => match crate::check::near(
+                        method,
+                        crate::json::METHODS.iter().map(|(n, _, _)| *n),
+                    ) {
+                        near if !near.is_empty() => near,
+                        _ => ": `T.from_json(it)` makes it a value of a type".into(),
+                    },
+                };
+                self.err(line, format!("a Json has no `.{method}`{hint}"));
+                return Some(None);
+            }
+        };
+        if given.len() != wants.len() || given.len() != args.len() {
+            let how = match method {
+                "with" => "a path and a value: `.with(\"title\", \"Q3\")`",
+                "at" | "without" => "a path: `\"results.1.title\"`",
+                "get" => "a key: `.get(\"title\")`",
+                _ => "nothing",
+            };
+            self.err(line, format!("`.{method}` of a Json takes {how}"));
+            return Some(None);
+        }
+        for (got, want) in given.iter().zip(wants) {
+            self.fits(got, want, line, &format!("what is given to `.{method}`"));
+        }
+        if let ("with", [_, Arg::Expr(x)]) = (method, args) {
+            self.member(x, &Some(Type::Json), line);
+        }
+        self.settled.json.insert(at);
+        Some(Some(json_gives(method)))
     }
 
     /// `m.keys`, `m.len`: a method of a map that takes nothing, read as a
@@ -2943,6 +3141,11 @@ impl<'a> Typer<'a> {
                         return t;
                     }
                 }
+                if of == Some(Type::Json) {
+                    if let Some(t) = self.json_field(e, name, line) {
+                        return t;
+                    }
+                }
                 // `pairs.to_map`, written without brackets.
                 if name == "to_map" && matches!(of, Some(Type::List(_))) {
                     return self.pairs_to_map(&of, line);
@@ -3009,11 +3212,16 @@ impl<'a> Typer<'a> {
                                     | Type::File
                             )
                         };
-                        if let Some(other) = known.iter().find(|t| {
+                        let json = known.iter().any(|t| **t == Type::Json);
+                        if let Some(other) = known.iter().filter(|_| !json).find(|t| {
                             !compatible(t, first)
                                 && !compatible(first, t)
                                 && !(texty(t) && texty(first))
                         }) {
+                            let at = e as *const Expr as usize;
+                            if self.free.contains(&at) {
+                                return Some(Type::List(Box::new(Type::Json)));
+                            }
                             self.err(
                                 line,
                                 format!(
@@ -3022,6 +3230,9 @@ impl<'a> Typer<'a> {
                                     article(other)
                                 ),
                             );
+                            if let Some(said) = self.errs.last() {
+                                self.kinds.insert(at, said.clone());
+                            }
                             return None;
                         }
                     }
@@ -3030,7 +3241,7 @@ impl<'a> Typer<'a> {
                 let widest = types
                     .iter()
                     .flatten()
-                    .find(|t| of_number(t) && types.iter().flatten().all(|x| compatible(x, t)));
+                    .find(|t| wide(t) && types.iter().flatten().all(|x| compatible(x, t)));
                 match widest.or(types.first().and_then(Option::as_ref)).cloned() {
                     Some(first)
                         if types
@@ -3095,7 +3306,13 @@ impl<'a> Typer<'a> {
                 };
                 if let Some(text) = args.get(1) {
                     let got = self.expr(text, scopes, locals, line);
-                    self.fits(&got, &Type::Text, line, &format!("what `{t}.{name}` reads"));
+                    // A `Json` is read already.
+                    if name != "from_json" || got != Some(Type::Json) {
+                        self.fits(&got, &Type::Text, line, &format!("what `{t}.{name}` reads"));
+                    }
+                }
+                if t == "Json" && name == "from_json" && self.f.type_decl(t).is_none() {
+                    return Some(Type::Json);
                 }
                 let ok = match self.f.type_decl(t) {
                     Some(d)
@@ -3705,12 +3922,19 @@ impl<'a> Typer<'a> {
                         .iter()
                         .all(|p| matches!(p, Expr::Tuple(x) if x.len() == 2))
                     {
-                        return self.map_literal(pairs, scopes, locals, line);
+                        let at = &**o as *const Expr as usize;
+                        return self.map_literal(at, pairs, scopes, locals, line);
                     }
                 }
                 // One of a few texts has a text's methods; `.or` gives back
                 // one of the few when what stands in for it is one.
                 let whole = self.expr(o, scopes, locals, line);
+                if whole == Some(Type::Json) {
+                    let at = e as *const Expr as usize;
+                    if let Some(t) = self.json_call(at, method, args, scopes, locals, line) {
+                        return t;
+                    }
+                }
                 if let Some(Type::Map(value)) = &whole {
                     let at = e as *const Expr as usize;
                     if let Some(t) = self.map_call(at, value, method, args, scopes, locals, line) {
@@ -4147,7 +4371,9 @@ impl<'a> Typer<'a> {
                     }
                     ("at", [Arg::Expr(x)]) => {
                         let n = self.expr(x, scopes, locals, line);
-                        self.fits(&n, &Type::Int, line, "the number given to `.at`");
+                        if of.is_some() {
+                            self.fits(&n, &Type::Int, line, "the number given to `.at`");
+                        }
                         return match of {
                             Some(Type::List(inner)) => Some(*inner),
                             Some(other) => {
@@ -4315,8 +4541,10 @@ impl<'a> Typer<'a> {
         let Some(first) = solid.first().cloned() else {
             return Some(Type::nothing());
         };
+        let json = solid.contains(&Type::Json);
         if let Some(other) = solid
             .iter()
+            .filter(|_| !json)
             .find(|t| !compatible(t, &first) && !compatible(&first, t))
         {
             self.err(
@@ -4338,7 +4566,7 @@ impl<'a> Typer<'a> {
         // `[1, 2.5]` is of numbers, whichever comes first.
         let widest = solid
             .iter()
-            .find(|t| of_number(t) && solid.iter().all(|o| compatible(o, t)))
+            .find(|t| wide(t) && solid.iter().all(|o| compatible(o, t)))
             .unwrap_or(&first);
         let one = if same { first } else { plain(widest).clone() };
         Some(if maybe {
@@ -5784,9 +6012,13 @@ impl<'a> Typer<'a> {
                         self.err(
                             f.line,
                             format!(
-                                "`for {} in ...` goes through a list, and this is {}",
+                                "`for {} in ...` goes through a list, and this is {}{}",
                                 f.var,
-                                article(&other)
+                                article(&other),
+                                match other {
+                                    Type::Json => ": `.items` is what it lists",
+                                    _ => "",
+                                }
                             ),
                         );
                         None
@@ -5962,6 +6194,7 @@ impl<'a> Typer<'a> {
                     // `[k, "zzz"]`, `ks + ["zzz"]`: what is written out
                     // in it is held now, whatever stands beside it.
                     self.written_in(e, t, scopes, &[], *line);
+                    self.mix_for(e, t);
                 }
                 let two = if ty.is_none() {
                     self.mixed_in(e, scopes, &[])

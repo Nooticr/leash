@@ -82,7 +82,7 @@
   (#any-of? @keyword.control.conditional "else" "when" "otherwise" "unless"))
 (clause
   (identifier) @keyword.control.repeat
-  (#any-of? @keyword.control.repeat "for" "in" "repeat" "until" "parallel" "race" "or" "times" "every" "break" "continue"))
+  (#any-of? @keyword.control.repeat "for" "in" "repeat" "until" "untold" "parallel" "race" "or" "times" "every" "break" "continue"))
 ; `x = race { ... } or { ... }`, `x = repeat up to 3 until ... { ... }`: the
 ; word that begins the block stands alone after the `=`.
 (assignment
@@ -169,7 +169,7 @@
 ; ---------------------------------------------------------------------------
 ; Types
 ((type_identifier) @type.builtin
-  (#any-of? @type.builtin "Text" "Int" "Number" "Bool" "Money" "List" "Map" "Url" "Audio" "Image" "Video" "Document" "Model3D" "File" "Approval" "Agent" "Choice"))
+  (#any-of? @type.builtin "Text" "Int" "Number" "Bool" "Money" "Json" "List" "Map" "Url" "Audio" "Image" "Video" "Document" "Model3D" "File" "Approval" "Agent" "Choice"))
 (self_type) @type.builtin
 ; `ANTHROPIC_API_KEY`: the name of a variable of the machine
 ((type_identifier) @constant

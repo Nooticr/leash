@@ -3599,7 +3599,7 @@ is not handed everything that happens to exist around it.
 **System prompt.** A task receives, in this order: its agent's, those of the
 workflows around it (outermost first), its own.
 
-Types: `Text`, `Int`, `Number` (below, *Number*), `Bool`, `Url`, `Money` (below, *Money*), the files `Audio`, `Image`, `Video`,
+Types: `Text`, `Int`, `Number` (below, *Number*), `Bool`, `Url`, `Money` (below, *Money*), `Json` (below, *Json*), the files `Audio`, `Image`, `Video`,
 `Document`, `Model3D` and `File` (§3), `List<T>`, `Approval`, `Agent` (§2),
 those declared with `type Name { field: Type }` or
 `type Name = "one" | "other"`, an `enum` (§5), and any of them followed by
@@ -4584,6 +4584,22 @@ and what a model hands in; one written otherwise is refused with what is
 wrong. A cell of a CSV file, an input on the command line and a tool that
 answers in text may write `18.50 EUR`. Written into a text it is `18.50 EUR`.
 A type a program itself names `Money` is used in place of this one.
+
+**Json.** A `Json` is any JSON value: what a program writes no type for. Any
+value but `none`, an `Agent` or an `Approval` stands where one is expected, and
+there a list or a map written out may hold several kinds of value
+(`[1, "x", { a: none }]`, `Map { "@type": "Order", "n": 1 }`).
+A `Json` stands for no other type: what it holds is asked of it. `.at("results.1.title")`
+is what stands at a path of keys and places from 1 (`Json?`), `.get(key)` what
+stands under one key; `.text`, `.int`, `.number`, `.bool` are the value when it is
+that, and none when it is anything else, with nothing turned into something else;
+`.items` (`List<Json>`), `.keys`, `.len`, `.kind` (`"object"`, `"list"`, `"text"`,
+`"number"`, `"bool"`). `.with(path, value)` and `.without(path)` give a new one.
+`Json.from_json(text)` reads a text; `T.from_json(json)` makes it a value of `T` or
+stops the run. A tool that takes one is sent the value, and not a text that
+writes it. The schema a model or a caller is given for it allows anything. Made of
+a value with an `untrusted` or a private field, all of it is that, its `.kind`, `.len`
+and `.bool` aside. A type a program itself names `Json` is used in place of this one.
 
 **`.to_*` and `.is_*`.** As in Rust, what a value turns into and what can be
 asked of it are written after it, with `()` or without when nothing is

@@ -41,6 +41,11 @@ neither what the loop goes on until nor what its rounds gave.
 **A server that stops cuts less.** In the last third of `--drain-timeout`, `leash serve` begins no
 new step, model turn or call: what is under way ends, and the next start goes on from there.
 
+**`Json`, for what has no type.** `call search(query: topic) -> found: Json`, then
+`found.at("results.1.id")?.text`: the answer of a service a program reads two things of, or a page it
+builds for one (`{ type: "divider", divider: {} }`), with no type to declare. It is sent as JSON, and text
+from outside stays marked through it.
+
 **One run for each, and what others ask of it.** `one per user` keeps one run at a time for each
 account, with notes of its own: a signal that comes meanwhile is heard by it, or played after it, in
 order. `show State { ... }` is what others see of a run, and `let a = account.status(user)` reads it at

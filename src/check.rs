@@ -7367,6 +7367,8 @@ impl<'a> Checker<'a> {
                     // what they are given, is for the types to say.
                     m if crate::maps::has_method(m)
                         && !args.iter().any(|a| matches!(a, Arg::Lambda(..))) => {}
+                    // Nor is what a `Json` is asked, `page.kind()`.
+                    m if args.is_empty() && crate::json::BARE.contains(&m) => {}
                     // `s.len()`: written with brackets or without.
                     _ if args.is_empty() && crate::members::FIELDS.contains(&method.as_str()) => {}
                     // `.to_cents()`, `.clamp(0, 10)`: a member of the

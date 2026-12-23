@@ -141,9 +141,9 @@ const VALUES: [&str; 9] = [
 ];
 
 /// The types the language has of its own.
-const TYPES: [&str; 13] = [
-    "Text", "Int", "Bool", "Url", "Audio", "Image", "Video", "Document", "Model3D", "File", "List",
-    "Approval", "Agent",
+const TYPES: [&str; 17] = [
+    "Text", "Int", "Number", "Bool", "Money", "Url", "Json", "Audio", "Image", "Video", "Document",
+    "Model3D", "File", "List", "Map", "Approval", "Agent",
 ];
 
 /// A bracket that is open where the editor stands.
@@ -589,6 +589,15 @@ fn members(f: &ast::File, t: &Type, out: &mut Out) {
         Type::Tuple(parts) => {
             for (i, p) in parts.iter().enumerate() {
                 out.add(&i.to_string(), FIELD, &type_name(p));
+            }
+        }
+        Type::Json => {
+            for (name, gives, _) in crate::json::METHODS {
+                let kind = match crate::json::BARE.contains(&name) {
+                    true => FIELD,
+                    false => METHOD,
+                };
+                out.add(name, kind, gives);
             }
         }
         Type::Map(inner) => {

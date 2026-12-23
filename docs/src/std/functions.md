@@ -427,7 +427,7 @@ A JSON text as a value of a declared type, held to it: a field missing, a
 field of the wrong type, or a text that is not JSON stops the run with the
 reason (`` `Row.from_json`: the text is not JSON: … ``). To read a part of a
 larger JSON text, give it [`json_at`](#json_attext-text-path-text---text)
-first.
+first, or read the text as a [`Json`](json.md), which `from_json` takes too.
 
 ```leash
 type Rate { code: Text, per_100: Int }

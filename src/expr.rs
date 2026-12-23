@@ -1072,6 +1072,13 @@ pub(crate) fn missing(v: &Val) -> bool {
 /// which works out its value only where it is needed.
 pub(crate) fn method(recv: Val, name: &str, given: Vec<Val>, file: &File) -> Result<Val, String> {
     // `m.keys`, once the types said `m` is a map.
+    if let Some(asked) = name.strip_prefix(crate::json::MARK) {
+        if matches!(recv, Val::Null) {
+            return Err(format!("`.{asked}` is asked of none"));
+        }
+        let args = given.iter().map(Val::out).collect::<Result<Vec<_>, _>>()?;
+        return crate::json::call(asked, &recv.out()?, &args).map(Val::from);
+    }
     if let Some(bare) = name.strip_prefix(crate::maps::MARK) {
         return match &recv {
             Val::Object(m) => {
@@ -1324,13 +1331,26 @@ pub fn from_cell(_: &Type, cell: &str, ty: &Type, f: &File) -> Option<Result<Val
 fn from_text(how: &str, given: &[Value], f: &File) -> Result<Value, String> {
     let t = given[0].as_str().unwrap_or("");
     let text = given.get(1).and_then(Value::as_str).unwrap_or("");
+    // A text that writes a document of any shape.
+    if t == "Json" && how == "from_json" && f.type_decl(t).is_none() {
+        let v = serde_json::from_str(text)
+            .map_err(|e| format!("`Json.from_json`: the text is not JSON: {e}"))?;
+        if matches!(v, Value::Null) {
+            return Err("`Json.from_json`: the text says `null`, which is none".into());
+        }
+        return Ok(v);
+    }
     let ty = Type::Named(t.to_string());
     let decl = f
         .type_decl(t)
         .ok_or_else(|| format!("type `{t}` is not declared"))?;
     if how == "from_json" {
-        let v: Value = serde_json::from_str(text)
-            .map_err(|e| format!("`{t}.from_json`: the text is not JSON: {e}"))?;
+        let v: Value = match given.get(1) {
+            // A `Json` is read already.
+            Some(v) if !v.is_string() => v.clone(),
+            _ => serde_json::from_str(text)
+                .map_err(|e| format!("`{t}.from_json`: the text is not JSON: {e}"))?,
+        };
         conform(&v, &ty, f).map_err(|e| format!("`{t}.from_json`: {e}"))?;
         return Ok(v);
     }
@@ -1374,6 +1394,7 @@ pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
         Type::Bool | Type::Approval => v.is_boolean(),
         Type::Agent => return agent_given(v, f).map(|_| ()),
         Type::Money => return Money::read(v).map(|_| ()),
+        Type::Json => !v.is_null(),
         Type::Number if v.is_number() => {
             return Num::read(v).and_then(|n| n.plus(&Num::ZERO)).map(|_| ())
         }
@@ -1786,7 +1807,21 @@ pub fn texts(
     out: &mut Vec<(Vec<String>, String)>,
 ) {
     match (t, v) {
-        (Type::Text, Value::String(s)) => out.push((at.clone(), s.clone())),
+        (Type::Text | Type::Json, Value::String(s)) => out.push((at.clone(), s.clone())),
+        (Type::Json, Value::Array(items)) => {
+            for (i, it) in items.iter().enumerate() {
+                at.push(i.to_string());
+                texts(it, t, f, at, out);
+                at.pop();
+            }
+        }
+        (Type::Json, Value::Object(m)) => {
+            for (k, x) in m {
+                at.push(k.clone());
+                texts(x, t, f, at, out);
+                at.pop();
+            }
+        }
         (Type::List(inner), Value::Array(items)) => {
             for (i, it) in items.iter().enumerate() {
                 at.push(i.to_string());
@@ -2418,6 +2453,7 @@ fn schema_named(t: &Type, f: &File, full: bool, inside: &mut Vec<String>) -> Val
         Type::Agent => agent_schema(f, full),
         Type::Url => json!({"type": "string", "description": "An http(s) URL"}),
         Type::Number => json!({"type": "number"}),
+        Type::Json => json!({"description": "Any JSON value"}),
         Type::Money => json!({
             "type": "object",
             "description": "An amount of money with its currency",
@@ -2524,6 +2560,7 @@ pub fn type_name(t: &Type) -> String {
         Type::Url => "Url".into(),
         Type::Number => "Number".into(),
         Type::Money => "Money".into(),
+        Type::Json => "Json".into(),
         Type::Audio => "Audio".into(),
         Type::Image => "Image".into(),
         Type::Video => "Video".into(),

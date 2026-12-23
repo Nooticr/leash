@@ -14,6 +14,9 @@ type Hit { url: Text, markdown: Text untrusted }
 type Two<A, B> { a: A, b: B }
 fn safe(h: Hit) -> Hit = h.vouch("cleaned")
 fn two<A, B>(a: A, b: B) -> Two<A, B> = Two { a: a, b: b }
+fn raw(h: Hit) -> Json = h
+fn any(j: Json) -> Json = j
+type Sent { body: Json, all: List<Json> }
 enum Maybe<T> { Has(value: T)  Hasnt }
 type Bag { hits: List<Hit>, name: Text }
 enum Found { Page(hit: Hit)  Nothing }
@@ -31,7 +34,33 @@ api web {
 "#;
 
 /// Values that may hold the marked text.
-const HOLDS: [&str; 97] = [
+const HOLDS: [&str; 122] = [
+    r#"any(Map { "a": 1, "b": h }).to_json"#,
+    // A `Json` says nothing of the fields of what it was made from.
+    r#"raw(h).to_json"#,
+    r#"any(h).to_json"#,
+    r#""{any(h)}""#,
+    r#"any(hits).to_json"#,
+    r#"any(m).to_json"#,
+    r#"any({ a: h }).to_json"#,
+    r#"any({ a: [1, h] }).to_json"#,
+    r#"any([h, 1]).to_json"#,
+    r#"any([1, h, any(q)]).at("2.markdown")?.text ?? """#,
+    r#"any(h).at("markdown")?.text ?? """#,
+    r#"any(h).get("url")?.text ?? """#,
+    r#"any(q).with("a", h).to_json"#,
+    r#"any(h).without("url").to_json"#,
+    r#"any(q).with("a", h.markdown).at("a")?.text ?? """#,
+    r#"any(m).keys.join("")"#,
+    r#"any(hits).items.map(x => x.to_json).join("")"#,
+    r#"Sent { body: h, all: [] }.to_json"#,
+    r#"Sent { body: h, all: [] }.body.to_json"#,
+    r#"Sent { body: q, all: [q, h] }.all.map(x => x.to_json).join("")"#,
+    r#"(if q == "" { any(q) } else { h }).to_json"#,
+    r#"(match q { "a" => h  _ => any(q) }).to_json"#,
+    r#"(any(q).at("a") ?? h).to_json"#,
+    r#"[any(q), h].to_json"#,
+    r#"Hit.from_json(any(h)).markdown"#,
     r#"(hits + [h]).at(1).markdown"#,
     r#""{hits + [h]}""#,
     r#"([] + hits).to_json"#,
@@ -132,7 +161,17 @@ const HOLDS: [&str; 97] = [
 ];
 
 /// Values that cannot.
-const CANNOT: [&str; 42] = [
+const CANNOT: [&str; 52] = [
+    r#"any(h.url).to_json"#,
+    r#"any(q).with("a", h.url).to_json"#,
+    r#"any({ a: [1, h.url] }).to_json"#,
+    r#"any(h).kind"#,
+    r#""{any(h).len}""#,
+    r#""{any(h).bool ?? false}""#,
+    r#"any(h).vouch("read").to_json"#,
+    r#"Sent { body: h.url, all: [h.url] }.to_json"#,
+    r#"(if q == "" { any(q) } else { h.url }).to_json"#,
+    r#"[any(q), h.url].to_json"#,
     r#"(hits + [h]).at(1).url"#,
     r#"([h] + hits + []).map(x => x.url).join("")"#,
     r#"([] + hits).first?.url ?? """#,
@@ -178,7 +217,15 @@ const CANNOT: [&str; 42] = [
 ];
 
 /// Steps after which a tool that acts is given it.
-const STEPS_HOLD: [&str; 15] = [
+const STEPS_HOLD: [&str; 19] = [
+    r#"let k: Json = h
+  call send(text: k.to_json) -> r: Text"#,
+    r#"let k: Json = [1, h]
+  call send(text: k.to_json) -> r: Text"#,
+    r#"let k: List<Json> = hits
+  call send(text: k.map(x => x.to_json).join("")) -> r: Text"#,
+    r#"k = for x in hits { if x.url == q { yield any(q) } else { yield x } }
+  call send(text: k.to_json) -> r: Text"#,
     r#"for (k, v) in m { call send(text: v.markdown) -> z: Text }
   let r = "x""#,
     r#"for (k, v) in m { call send(text: "{v}") -> z: Text }
@@ -212,7 +259,9 @@ const STEPS_HOLD: [&str; 15] = [
 ];
 
 /// Steps after which it is not.
-const STEPS_CANNOT: [&str; 7] = [
+const STEPS_CANNOT: [&str; 8] = [
+    r#"let k: Json = h.url
+  call send(text: k.to_json) -> r: Text"#,
     r#"for (k, v) in m { call send(text: v.url) -> z: Text }
   let r = "x""#,
     r#"for (k, v) in m { call send(text: k) -> z: Text }
@@ -276,6 +325,43 @@ fn what_cannot_hold_it_is_not() {
 fn a_step_gives_on_what_it_was_given() {
     held(&STEPS_HOLD, true, true);
     held(&STEPS_CANNOT, true, false);
+}
+
+/// What a workflow is given and gives as a `Json` is what it was made from.
+#[test]
+fn a_run_gives_on_what_its_json_was_made_from() {
+    let of = |given: &str, back: &str| {
+        format!(
+            r#"{FRAME}
+workflow echo(j: Json) -> Json {{
+  call one(q: "a") -> h: Hit
+  return {back}
+}}
+main(q: Text = "kettles") {{
+  call one(q: q) -> h: Hit
+  run echo({given}) -> back
+  call send(text: back.to_json) -> r: Text
+  return r
+}}
+"#
+        )
+    };
+    for (given, back, kept) in [
+        ("q", "j", false),
+        ("h.url", "j", false),
+        ("q", "h.url", false),
+        ("h", "j", true),
+        ("q", "h", true),
+        ("q", "[1, h]", true),
+    ] {
+        let said = Program::parse(&of(given, back)).err().unwrap_or_default();
+        assert_eq!(
+            said.iter().any(|e| e.contains("is untrusted text")),
+            kept,
+            "{given} {back}: {said:?}"
+        );
+        assert!(kept || said.is_empty(), "{given} {back}: {said:?}");
+    }
 }
 
 /// A value kept for a later run may hold untrusted text where its type says

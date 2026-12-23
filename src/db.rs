@@ -573,7 +573,7 @@ fn row(r: Map<String, Value>, ty: &Type, f: &File) -> Result<Value, String> {
         }
         return Ok(Value::Object(out));
     }
-    if matches!(bare, Type::Map(_))
+    if matches!(bare, Type::Map(_) | Type::Json)
         || matches!(bare, Type::Named(_))
             && f.types
                 .iter()

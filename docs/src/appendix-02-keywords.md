@@ -128,6 +128,7 @@ every word below as taken.
 | `Int` | the type of whole numbers | [Int](std/numbers.md) |
 | `Number` | the type of numbers that need not be whole | [Number](std/number.md) |
 | `Money` | the type of amounts with a currency | [Money](std/money.md) |
+| `Json` | the type of any JSON value | [Json](std/json.md) |
 | `Bool` | the type of `true` and `false` | [Bool](std/bool.md) |
 | `List` | `List<T>`, the type of lists | [List](std/list.md) |
 | `Url`, `Audio`, `Image` | an address, a recording, a picture | [Approval and other built-in types](std/builtin-types.md) |

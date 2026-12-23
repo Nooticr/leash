@@ -46,6 +46,7 @@ pub struct Parser<'s> {
     applied: Applied,
     /// The program declares a type named `Money`: the name is that type's.
     own_money: bool,
+    own_json: bool,
     /// The same of `Number`.
     own_number: bool,
     /// Whether `work(...)` is a function, a rule or an agent of the program,
@@ -900,16 +901,15 @@ impl<'s> Parser<'s> {
         resolve: Option<&'s Resolve<'s>>,
         str_locals: StrLocals,
     ) -> Parser<'s> {
-        let own_money = resolve.is_some_and(|r| r("Money", 0).is_some())
-            || toks.windows(2).any(|w| {
-                matches!((&w[0].tok, &w[1].tok), (Tok::Ident(k), Tok::Ident(n))
-                    if matches!(k.as_str(), "type" | "enum") && n == "Money")
-            });
-        let own_number = resolve.is_some_and(|r| r("Number", 0).is_some())
-            || toks.windows(2).any(|w| {
-                matches!((&w[0].tok, &w[1].tok), (Tok::Ident(k), Tok::Ident(n))
-                    if matches!(k.as_str(), "type" | "enum") && n == "Number")
-            });
+        // A type of the program's own by one of these names is meant by it.
+        let own = |name: &str| {
+            resolve.is_some_and(|r| r(name, 0).is_some())
+                || toks.windows(2).any(|w| {
+                    matches!((&w[0].tok, &w[1].tok), (Tok::Ident(k), Tok::Ident(n))
+                    if matches!(k.as_str(), "type" | "enum") && n == name)
+                })
+        };
+        let (own_money, own_number, own_json) = (own("Money"), own("Number"), own("Json"));
         Parser {
             src,
             toks,
@@ -928,6 +928,7 @@ impl<'s> Parser<'s> {
             self_ty: None,
             applied: Default::default(),
             own_money,
+            own_json,
             own_number,
             own_work: Default::default(),
             asked: Default::default(),
@@ -6103,7 +6104,7 @@ impl<'s> Parser<'s> {
         };
         // The type the methods are looked up under.
         let of = match &target {
-            Type::Text | Type::Int | Type::Number | Type::Bool | Type::Url | Type::Money | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File => {
+            Type::Text | Type::Int | Type::Number | Type::Bool | Type::Url | Type::Money | Type::Json | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File => {
                 crate::expr::type_name(&target)
             }
             Type::Named(n) => match self.applied.get(n) {
@@ -6948,6 +6949,7 @@ impl<'s> Parser<'s> {
             "Url" => Type::Url,
             // A type the program declares by that name is its own.
             "Money" if !self.own_money => Type::Money,
+            "Json" if !self.own_json => Type::Json,
             "Audio" => Type::Audio,
             "Image" => Type::Image,
             "Video" => Type::Video,

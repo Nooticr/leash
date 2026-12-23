@@ -16,6 +16,7 @@ language's types is:
 | `Bool` | `true` or `false` | [Bool](bool.md) |
 | `List<T>` | values of one type, in order | [List](list.md) |
 | `Map<Text, T>` | values of one type under texts, in the order the keys came | [Map](map.md) |
+| `Json` | any JSON value, for what the program writes no type for | [Json](json.md) |
 | `T?` | a `T`, or `none` | [Optional values](optional.md) |
 | `Approval` | a person's yes, from an `ask` | [below](#approval) |
 | `Agent` | an agent, with what it was given | [below](#agent) |
@@ -32,8 +33,8 @@ for why, and what to use.
 
 The names of the built-in types are taken: a program's own type cannot be
 called `Text`, `Int`, `Bool`, `Url`, `Audio`, `Image`, `Video`, `Document`,
-`Model3D`, `File`, `Approval`, `List` or `Map`. `Money` and
-`Number` are not: a type the
+`Model3D`, `File`, `Approval`, `List` or `Map`. `Money`, `Number` and
+`Json` are not: a type the
 program gives that name is used in place of the built-in one.
 
 ## Approval

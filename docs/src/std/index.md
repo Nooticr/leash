@@ -28,6 +28,7 @@ checked by `leash check` and played by `leash test`.
 | [Bool](bool.md) | `true` and `false`, `!`, `&&`, `\|\|` |
 | [List](list.md) | lists and every method on them: `map`, `filter`, `sort_by`, `group_by` and the rest |
 | [Map](map.md) | `Map<Text, T>`: values under texts, `get`, `with`, `to_map` and the rest; and when a record is better |
+| [Json](json.md) | any JSON value: read by its path, built, and sent to a tool as it is |
 | [Optional values](optional.md) | `T?`, `none`, `??`, `?.` and how the compiler keeps them apart |
 | [Time and durations](time.md) | dates as `YYYY-MM-DD` texts, `today`, and durations such as `3d` |
 | [Approval and other built-in types](builtin-types.md) | `Approval`, `Agent`, `Url`, `Audio`, `Image`, `Video`, `Document`, `Model3D`, `File` and tuples |

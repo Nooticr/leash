@@ -792,6 +792,7 @@ fn fits<'a>(v: &'a Val, t: &'a Type, f: &'a File) -> bool {
             (Type::Int, Val::Num(n)) => n.is_i64() || n.is_u64(),
             (Type::Bool | Type::Approval, _) => matches!(v, Val::Bool(_)),
             (Type::Param(_), _) => true,
+            (Type::Json, _) => !matches!(v, Val::Null),
             (Type::Optional(_), Val::Null) => true,
             (Type::Optional(inner), _) => {
                 left.push(Part::Of(v, inner));

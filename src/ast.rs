@@ -14,6 +14,8 @@ pub enum Type {
     /// An amount of money with its currency (`18.50 EUR`): exact, and
     /// never put together with an amount in another one (see `money`).
     Money,
+    /// Any JSON value, for what the program writes no type for (see `json`).
+    Json,
     /// A recording, by the path of its file: what a model that reads a
     /// text aloud hands in, and what one that writes down speech is given.
     Audio,
@@ -4986,6 +4988,7 @@ impl File {
             | Type::Bool
             | Type::Url
             | Type::Money
+            | Type::Json
             | Type::Audio
             | Type::Image
             | Type::Video

@@ -78,6 +78,9 @@ How a call becomes a request:
   body for `post`, `put` and `patch`.
 - A JSON answer is read as the value it is, and held to the answer type. Of
   a record, only the fields the type names are passed on.
+- An input or an answer of type [`Json`](std/json.md) is any JSON value, for a
+  service whose documents are not worth a type: `-> found: Json`, then
+  `found.at("results.1.id")?.text`.
 - Each call carries an `Idempotency-Key` header, the same key if the call is
   made again after a crash, so a service that honours it does the work once.
 

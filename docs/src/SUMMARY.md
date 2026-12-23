@@ -97,6 +97,7 @@
   - [Bool](std/bool.md)
   - [List](std/list.md)
   - [Keys and values](std/map.md)
+  - [Json](std/json.md)
   - [Optional values](std/optional.md)
   - [Time and durations](std/time.md)
   - [Approval and other built-in types](std/builtin-types.md)

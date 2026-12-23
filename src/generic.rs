@@ -274,7 +274,9 @@ fn methods(file: &mut File, errs: &mut Vec<String>) {
                 | "Int"
                 | "Bool"
                 | "Url"
+                | "Number"
                 | "Money"
+                | "Json"
                 | "Audio"
                 | "Image"
                 | "Video"
@@ -757,6 +759,8 @@ pub struct Settled {
     /// `m.len()`), by the place of the expression: each is written again
     /// as a call no record field can be (`crate::maps::MARK`).
     pub maps: HashSet<usize>,
+    /// The same for what is asked of a `Json` (`crate::json::MARK`).
+    pub json: HashSet<usize>,
     /// Where a division, or the mean of a list, is one of `Number`s, by the
     /// place of the expression: 3 is held as a whole number is, and only its
     /// type says that a half of it is 1.5.
@@ -773,6 +777,7 @@ pub fn settle(file: &mut File, mut settled: Settled) {
     file.files_read = std::mem::take(&mut settled.files_read);
     let maps = std::mem::take(&mut settled.maps);
     let numbers = std::mem::take(&mut settled.numbers);
+    let json = std::mem::take(&mut settled.json);
     let mut placed = 0;
     let place = |e: &mut Expr| {
         if maps.contains(&(e as *const Expr as usize)) {
@@ -785,6 +790,18 @@ pub fn settle(file: &mut File, mut settled: Settled) {
                 }
                 other => other,
             };
+            return;
+        }
+        if json.contains(&(e as *const Expr as usize)) {
+            unmark(e);
+            match e {
+                Expr::Call(_, name, _) => *name = format!("{}{name}", crate::json::MARK),
+                Expr::Field(of, name) => {
+                    let of = std::mem::replace(of, Box::new(Expr::Lit(serde_json::Value::Null)));
+                    *e = Expr::Call(of, format!("{}{name}", crate::json::MARK), vec![]);
+                }
+                _ => {}
+            }
             return;
         }
         if numbers.contains(&(e as *const Expr as usize)) {
