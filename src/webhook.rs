@@ -428,6 +428,13 @@ pub fn outcome<'f>(file: &'f File, hook: &'f Webhook, e: &Event) -> Result<Outco
             ) + &wrapped(file, &l.ty, &e.body)
         };
         let got = crate::expr::conform_answer(&e.body, &l.ty, file).map_err(at)?;
+        // Another service may give the address of a file, never the path of
+        // one of this machine's.
+        let own = crate::sent::each_file(&got, &l.ty, file, &mut |v, _| match v.as_str() {
+            Some(s) if s.starts_with("http://") || s.starts_with("https://") => Ok(v.clone()),
+            _ => Err("a file is given by its http(s) address".into()),
+        });
+        own.map_err(at)?;
         let vars = json!({ l.bind.as_str(): got });
         if let Some((cond, src)) = &l.cond {
             match crate::testing::eval_in(file, cond, &vars) {

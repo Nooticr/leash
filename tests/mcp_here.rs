@@ -318,3 +318,47 @@ fn a_program_with_no_tool_says_what_makes_one() {
     assert!(log.contains("mcp: yes"), "{log}");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// Its model cannot write out a file's bytes: it names one of the program's
+/// folder, and no other of the machine.
+#[test]
+fn an_assistant_names_a_file_of_the_programs_folder() {
+    let src = r#"
+use roles { owner, visitor }
+workflow file(doc: File) -> File {
+  expose "/file" as visitor { open: yes  mcp: yes }
+  access { run: [visitor, owner]  decide: [owner] }
+  return doc
+}
+"#;
+    let dir = folder("files", src);
+    std::fs::write(dir.join("a.txt"), "mine").unwrap();
+    std::fs::write(dir.join(".env"), "K=secret").unwrap();
+    let beside = dir.with_extension("secret");
+    std::fs::write(&beside, "secret").unwrap();
+    let mut here = Here::start(&dir);
+    let tools = here.ask_now("tools/list", json!({}));
+    let takes = &tools["result"]["tools"][0]["inputSchema"]["properties"]["doc"];
+    assert_eq!(takes["type"], "string", "{tools}");
+    let mut give = |doc: &str| {
+        let call = json!({"name": "file", "arguments": {"doc": doc}});
+        here.ask_now("tools/call", call)["result"].clone()
+    };
+    let v = give("a.txt");
+    assert_eq!(v["structuredContent"]["result"], "a.txt", "{v}");
+    assert!(v["structuredContent"]["files"].is_null(), "{v}");
+    for (doc, why) in [
+        (beside.to_str().unwrap(), "not in the program's folder"),
+        ("/etc/hostname", "not in the program's folder"),
+        (".env", "not in the program's folder"),
+        ("b.txt", "there is no file"),
+    ] {
+        let v = give(doc);
+        assert_eq!(v["isError"], true, "{v}");
+        assert!(
+            v["content"][0]["text"].as_str().unwrap().contains(why),
+            "{v}"
+        );
+    }
+    let _ = std::fs::remove_file(beside);
+}

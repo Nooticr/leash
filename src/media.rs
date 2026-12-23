@@ -196,7 +196,7 @@ fn sent(
 
 /// The whole of an answer that is a file, up to a size no recording or
 /// picture of one task reaches.
-fn bytes_of(url: &str, r: ureq::Response) -> Result<Vec<u8>, String> {
+pub fn bytes_of(url: &str, r: ureq::Response) -> Result<Vec<u8>, String> {
     use std::io::Read;
     const MOST: u64 = 512 * 1024 * 1024;
     let mut out = vec![];

@@ -43,6 +43,33 @@ function decimals(much, currency) {
   return part.length < n ? `${whole}.${part.padEnd(n, "0")}` : much;
 }
 
+/// A file is read as it is chosen, so that it is there when the form is sent.
+const isFile = (s) => Boolean(s && s.properties && s.properties.data && s.properties.data.contentEncoding === "base64");
+const MOST = 11 * 1024 * 1024;
+const KINDS = { "A picture": "image/*", "A recording": "audio/*", "A video": "video/*" };
+function chooser(s, many, needed) {
+  const what = (s.description || "").split(",")[0];
+  const box = el("input", { type: "file", required: needed, multiple: many, accept: KINDS[what] });
+  let read = [], turn = 0;
+  box.addEventListener("change", () => {
+    const mine = ++turn;
+    read = [...box.files].map((f) => ({ name: f.name, data: null, size: f.size }));
+    [...box.files].forEach((f, i) => {
+      if (f.size > MOST) return;
+      const r = new FileReader();
+      // `data:...;base64,AAAA`: what comes after the comma.
+      r.onload = () => { if (mine === turn) read[i].data = r.result.slice(r.result.indexOf(",") + 1); };
+      r.readAsDataURL(f);
+    });
+  });
+  const all = () => read.map((f) => {
+    if (f.size > MOST) throw new Wrong(`${f.name} is too large: 11 MB at most.`, box);
+    if (f.data === null) throw new Wrong(`${f.name} is still being read. Try again in a moment.`, box);
+    return { name: f.name, data: f.data };
+  });
+  return { box, all };
+}
+
 /// What cannot be read is said beside its box.
 class Wrong extends Error {
   constructor(said, box) { super(said); this.box = box; }
@@ -66,6 +93,15 @@ function field(name, s, needed, was, inside) {
     const said = [sentence(s.description), hint].filter(Boolean).join(" ");
     return el("fieldset", { class: "field" }, el("legend", null, title(name)), said && el("p", { class: "quiet" }, said), inside);
   };
+  if (isFile(s)) {
+    const c = chooser(s, false, needed);
+    s = { ...s, description: /, sent whole$/.test(s.description) ? "" : s.description };
+    return boxed(c.box, "", () => c.all()[0]);
+  }
+  if (s.type === "array" && isFile(s.items)) {
+    const c = chooser(s.items, true, needed);
+    return boxed(c.box, "One or more.", () => { const v = c.all(); return v.length || needed ? v : undefined; });
+  }
   if (s.enum) {
     const pick = el("select", { required: needed }, s.default === undefined && el("option", { value: "" }, needed ? "Choose one" : "None"), s.enum.map((v) => el("option", { value: v, selected: v === was }, v)));
     return boxed(pick, "", (b) => b.value || undefined);
@@ -271,9 +307,37 @@ function boxes() {
 
 // ---- one run ------------------------------------------------------------------------
 
+/// A file the run gives: a button that saves it, and a picture shown. It is
+/// asked for with the key, which a plain link would not carry.
+const files = new Map();
+const isPicture = (name) => /\.(png|jpe?g|gif|webp)$/i.test(name);
+async function fetched(f) {
+  const r = await fetch(f.href, { headers: key.now ? { authorization: `Bearer ${key.now}` } : {}, cache: "no-store" });
+  if (!r.ok) throw new Error("The file is not there any more.");
+  return r.blob();
+}
+function file(f) {
+  // As it was called, without what the engine adds to tell files apart.
+  const called = f.name.replace(/-[0-9a-f]{16}(\.\w+)?$/, "$1");
+  const bad = el("span", { class: "wrong", role: "alert" }), picture = isPicture(f.name) && el("img", { alt: called, class: "given" });
+  const save = async () => {
+    try {
+      const at = URL.createObjectURL(await fetched(f));
+      const a = el("a", { href: at, download: called });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(at), 60000);
+    } catch (e) { bad.textContent = e.message; }
+  };
+  if (picture) fetched(f).then((b) => { const r = new FileReader(); r.onload = () => { picture.src = r.result; }; r.readAsDataURL(b); }).catch(() => picture.remove());
+  return el("span", { class: "file" }, picture, el("button", { type: "button", onclick: save }, `Save ${called}`), " ", bad);
+}
+
 /// A value as a person reads it, whatever it holds.
 function drawn(v) {
   if (v === null || v === undefined) return el("span", { class: "quiet" }, "nothing");
+  if (typeof v === "string" && files.has(v)) return file(files.get(v));
   if (typeof v === "string") return /^https?:\/\/\S+$/.test(v) ? el("a", { href: v, target: "_blank", rel: "noopener noreferrer" }, v) : el("span", { class: "text" }, v);
   if (typeof v === "boolean") return v ? "yes" : "no";
   if (typeof v !== "object") return String(v);
@@ -295,6 +359,7 @@ function one(id) {
   const changed = (what, v) => { const now = JSON.stringify(v); if (was[what] === now) return false; was[what] = now; return true; };
 
   function draw(run) {
+    (run.files || []).forEach((f) => files.set(f.href, f));
     const live = run.state === "running" || run.state === "waiting";
     const words = { running: "Working", waiting: run.asks.length ? "It asks you something" : "Waiting for somebody else", done: "Done", failed: "It could not be done", cancelled: "Stopped" };
     document.title = `${words[run.state]}: ${name()}`;

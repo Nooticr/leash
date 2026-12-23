@@ -2335,6 +2335,18 @@ impl<'a> Checker<'a> {
                         );
                     }
                 }
+                for d in &e.files {
+                    let parts = std::path::Path::new(d).components();
+                    if !parts
+                        .into_iter()
+                        .any(|c| matches!(c, std::path::Component::Normal(_)))
+                    {
+                        self.err(
+                            e.line,
+                            format!("{what}: `files` names folders whose files a caller may be handed, `files: \"reports\"`: \"{d}\" would be all there is"),
+                        );
+                    }
+                }
                 if let Some(d) = &e.wait {
                     match crate::expr::duration_ms(d) {
                         Some(ms) if (1_000..=600_000).contains(&ms) => {}

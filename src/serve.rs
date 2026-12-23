@@ -340,6 +340,7 @@ pub fn serve_assistant(
     drain: Duration,
 ) -> Result<(), String> {
     use std::io::BufRead;
+    crate::sent::from_here();
     // The doors are for those who come from elsewhere.
     for w in &mut Arc::make_mut(&mut program.file).workflows {
         for e in &mut w.body.exposes {
@@ -1228,6 +1229,7 @@ fn build_for(
     secret: Arc<Secret>,
 ) -> Result<Arc<Server>, String> {
     crate::private::create_dir_all(runs).map_err(|e| format!("{runs}: {e}"))?;
+    crate::sent::a_server(&program.file);
     // An endpoint's key is read once, here: a server that cannot check its
     // callers does not open the door.
     let mut keys = std::collections::HashMap::new();
@@ -3167,7 +3169,7 @@ fn read_request(
     // What a stranger sends is smaller than what the application does, or
     // another service, which says all it knows of what happened.
     let door = door(path);
-    let most = if door == Door::Endpoint {
+    let most = if door == Door::Endpoint && !crate::sent::are_taken() {
         1024 * 1024
     } else {
         16 * 1024 * 1024
@@ -3442,6 +3444,37 @@ fn operations(
 }
 
 /// An answer that is not JSON (`/metrics`, the files of `/view`).
+/// A file, to be saved: what somebody sent is not opened as a page of this
+/// server's.
+fn respond_file(
+    mut stream: &Conn,
+    mime: &str,
+    bytes: &[u8],
+    headers: &[(&str, String)],
+) -> std::io::Result<()> {
+    let mut head = format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: {mime}\r\ncontent-length: {}\r\ncontent-disposition: attachment\r\nx-content-type-options: nosniff\r\ncontent-security-policy: default-src 'none'; sandbox\r\ncache-control: private, no-store\r\n{}",
+        bytes.len(),
+        crate::serve_ops::connection_headers()
+    );
+    if let Some(id) = crate::serve_ops::request_id() {
+        head.push_str(&format!("x-request-id: {id}\r\n"));
+    }
+    for (k, v) in headers {
+        let v: String = v.chars().filter(|c| !c.is_control()).collect();
+        head.push_str(&format!("{k}: {v}\r\n"));
+    }
+    head.push_str("\r\n");
+    crate::serve_ops::answered(200);
+    let wrote = stream
+        .write_all(head.as_bytes())
+        .and_then(|_| stream.write_all(bytes));
+    if wrote.is_err() {
+        crate::serve_ops::close_after();
+    }
+    wrote
+}
+
 fn respond_text(
     mut stream: &Conn,
     status: u16,
@@ -3706,11 +3739,17 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
     if req.path.trim_end_matches('/') == mcp::PATH {
         let tools = tools_of(server);
         if !tools.is_empty() {
+            let tools: Vec<_> = tools
+                .into_iter()
+                .map(|(w, e)| (w, e.found_under(&req.under)))
+                .collect();
+            let tools = tools.iter().map(|(w, e)| (*w, e)).collect();
             return toolbox(server, &stream, &req, tools);
         }
     }
     if let Some((wf, e, rest)) = endpoint::find(file, &req.path) {
-        return exposed(server, &stream, &req, wf, e, &rest);
+        let e = e.found_under(&req.under);
+        return exposed(server, &stream, &req, wf, &e, &rest);
     }
     if let Some(hook) = webhook::find(file, &req.path) {
         return called(server, &stream, &req, hook);
@@ -6698,6 +6737,9 @@ fn start_exposed(
             None,
         ));
     }
+    // A file is sent, never named: what this machine has is not a caller's to
+    // read, nor to find out.
+    let (inputs, parcel) = crate::sent::inputs(file, wf, &inputs).map_err(|m| (400, m, None))?;
     if let Err(m) = crate::runtime::preflight(file, wf, &inputs, &json!({}), &e.role) {
         let code = if m.contains("may not run") { 403 } else { 400 };
         return Err((code, m, None));
@@ -6761,6 +6803,8 @@ fn start_exposed(
             Some(secs),
         ));
     }
+    // Only now: a call that is refused leaves no file.
+    parcel.keep().map_err(|m| (500, m, None))?;
     let mut origin = json!({"endpoint": e.path});
     for (k, v) in by.as_object().into_iter().flatten() {
         origin[k.as_str()] = v.clone();
@@ -6772,10 +6816,10 @@ fn start_exposed(
 
 /// The run as its caller sees it, once it has moved on from `running` or
 /// the wait is over.
-fn view_after(file: &crate::ast::File, path: &str, id: &str, role: &str, wait: Duration) -> Value {
+fn view_after(file: &crate::ast::File, path: &str, id: &str, e: &Expose, wait: Duration) -> Value {
     let until = std::time::Instant::now() + wait;
     loop {
-        let v = endpoint::view(file, path, id, role)
+        let v = endpoint::view(file, path, id, e)
             .unwrap_or_else(|_| json!({"id": id, "state": "running", "asks": [], "said": []}));
         if v["state"] != "running" || std::time::Instant::now() >= until {
             return v;
@@ -6928,19 +6972,35 @@ fn exposed(
                 }
                 Ok((id, new)) => {
                     let path = format!("{}/{id}.jsonl", server.runs);
-                    let v = view_after(file, &path, &id, &e.role, asked_wait(e, req));
-                    headers.push(("location", format!("{}/runs/{id}", e.path)));
+                    let v = view_after(file, &path, &id, e, asked_wait(e, req));
+                    headers.push(("location", format!("{}/runs/{id}", e.at())));
                     respond_with(stream, if new { 201 } else { 200 }, &v, &headers)
                 }
             }
         }
         ("GET", ["runs", id]) => match exposed_run(server, e, id) {
             Some(path) => {
-                let v = view_after(file, &path, id, &e.role, asked_wait(e, req));
+                let v = view_after(file, &path, id, e, asked_wait(e, req));
                 respond_with(stream, 200, &v, &headers)
             }
             None => respond_with(stream, 404, &no_run, &headers),
         },
+        // A file the run gives: its result, or what it shows.
+        ("GET", ["runs", id, "files", name]) => {
+            let found = exposed_run(server, e, id).and_then(|path| {
+                let name = decoded(name);
+                let its = endpoint::files(file, &path, id, e);
+                let (_, at) = its.into_iter().find(|(n, _)| *n == name)?;
+                std::fs::read(crate::sent::found(&at, file)).ok()
+            });
+            match found {
+                Some(bytes) => {
+                    let (_, mime) = crate::seen::what(&decoded(name), &bytes);
+                    respond_file(stream, &mime, &bytes, &headers)
+                }
+                None => respond_with(stream, 404, &json!({"error": "no such file"}), &headers),
+            }
+        }
         ("GET", ["runs", id, "events"]) => match exposed_run(server, e, id) {
             Some(path) => {
                 let after = req
@@ -6948,13 +7008,17 @@ fn exposed(
                     .get("last-event-id")
                     .and_then(|v| v.parse::<usize>().ok())
                     .unwrap_or(0);
-                caller_events(stream, &path, &e.role, after, &headers)
+                caller_events(stream, file, (wf, e), &path, id, after, &headers)
             }
             None => respond_with(stream, 404, &no_run, &headers),
         },
         ("POST", ["runs", id, "answers"]) => match exposed_run(server, e, id) {
             Some(path) => {
-                let b = &req.body;
+                let b = match taken(server, &path, e, &req.body) {
+                    Ok(b) => b,
+                    Err(m) => return respond_with(stream, 400, &json!({"error": m}), &headers),
+                };
+                let b = &b;
                 // `n` is read here as on the owner's route: an answer late for its asking
                 // never answers the next one.
                 if let Some(n) = b["n"].as_u64() {
@@ -7016,7 +7080,7 @@ fn exposed(
                             respond_with(stream, code, &v, &headers)
                         }
                         Err(m) => {
-                            let run = endpoint::view(&server.program.file, &path, id, &e.role)
+                            let run = endpoint::view(&server.program.file, &path, id, e)
                                 .unwrap_or(Value::Null);
                             respond_with(
                                 stream,
@@ -7036,14 +7100,19 @@ fn exposed(
             &json!({"error": "an agent is spoken to with `POST`, in JSON-RPC"}),
             &headers,
         ),
-        (_, [] | ["openapi.json"] | ["runs", _] | ["runs", _, "events" | "answers" | "cancel"]) => {
-            respond_with(
-                stream,
-                405,
-                &json!({"error": format!("`{}` is not asked that way", req.path)}),
-                &headers,
-            )
-        }
+        (
+            _,
+            []
+            | ["openapi.json"]
+            | ["runs", _]
+            | ["runs", _, "events" | "answers" | "cancel"]
+            | ["runs", _, "files", _],
+        ) => respond_with(
+            stream,
+            405,
+            &json!({"error": format!("`{}` is not asked that way", req.path)}),
+            &headers,
+        ),
         _ => respond_with(stream, 404, &json!({"error": "no such route"}), &headers),
     }
 }
@@ -7056,6 +7125,28 @@ fn given_with(b: &Value, answer: &str) -> Option<Value> {
         v => v,
     };
     (!v.is_null()).then(|| v.clone())
+}
+
+/// A caller's answer, with the path of each file it sent in its place: before
+/// it is compared with one given before, or recorded. The files are kept if it
+/// answers a question that is open, and is this caller's.
+fn taken(server: &Server, path: &str, e: &Expose, b: &Value) -> Result<Value, String> {
+    let (b, parcel) = crate::sent::answer(&server.program.file, path, b)?;
+    let open = crate::pending(path)?.into_iter().any(|p| {
+        let d = if p["data"].is_object() {
+            &p["data"]
+        } else {
+            &p
+        };
+        d["id"] == b["ask"]
+            && d["roles"]
+                .as_array()
+                .is_some_and(|r| r.contains(&json!(e.role)))
+    });
+    if open {
+        parcel.keep()?;
+    }
+    Ok(b)
 }
 
 /// What a run asked of its caller is answered, as the endpoint's role: a
@@ -7104,7 +7195,7 @@ fn cancel_exposed(
     cancel_run(server, id, path, &e.role, reason, false)?;
     let until = std::time::Instant::now() + wait;
     loop {
-        let v = endpoint::view(&server.program.file, path, id, &e.role)?;
+        let v = endpoint::view(&server.program.file, path, id, e)?;
         if v["cancelling"] != true || std::time::Instant::now() >= until {
             return Ok(v);
         }
@@ -7205,15 +7296,36 @@ fn task_after(
 ) -> (Value, Value) {
     let until = std::time::Instant::now() + wait;
     let view = loop {
-        let v = endpoint::view(file, path, id, &e.role)
+        let v = endpoint::view(file, path, id, e)
             .unwrap_or_else(|_| json!({"id": id, "state": "running", "asks": [], "said": []}));
         if a2a::at_rest(&v) || std::time::Instant::now() >= until {
             break v;
         }
         std::thread::sleep(Duration::from_millis(50));
     };
-    let task = a2a::task(&view, &wf.name, &context_of(path, id), moved_at(path));
+    let whole = given_whole(file, path, id, e, &view);
+    let task = a2a::task(
+        &view,
+        &whole,
+        &wf.name,
+        &context_of(path, id),
+        moved_at(path),
+    );
     (view, task)
+}
+
+/// The files of a run that is done, for an answer that carries them.
+fn given_whole(
+    file: &crate::ast::File,
+    path: &str,
+    id: &str,
+    e: &Expose,
+    view: &Value,
+) -> Vec<crate::sent::Whole> {
+    if view["state"] != "done" || !view["files"].is_array() {
+        return vec![];
+    }
+    crate::sent::whole(&endpoint::files(file, path, id, e), file)
 }
 
 /// The program's workflows as the tools of an assistant (`mcp: yes`): the
@@ -7378,8 +7490,7 @@ fn runs_listed(
             next = Some(last);
             break;
         }
-        let view =
-            endpoint::view(&server.program.file, &path, &id, &e.role).unwrap_or(json!({"id": id}));
+        let view = endpoint::view(&server.program.file, &path, &id, e).unwrap_or(json!({"id": id}));
         all.push(mcp::run_listed(e, &view, &crate::keep::stamp(at)));
         last = format!("{at}:{id}");
     }
@@ -7399,7 +7510,7 @@ fn run_read(
         .iter()
         .find_map(|(_, e)| Some((exposed_run(server, e, id)?, *e)))
         .ok_or_else(none)?;
-    let view = endpoint::view(&server.program.file, &path, id, &e.role).map_err(|_| none())?;
+    let view = endpoint::view(&server.program.file, &path, id, e).map_err(|_| none())?;
     Ok(mcp::run_read(uri, &view))
 }
 
@@ -7483,13 +7594,15 @@ fn tool_called(
     let mut put_away = false;
     let mut again = None;
     if p["inputResponses"].is_object() {
-        let view = endpoint::view(&server.program.file, &path, &id, &e.role).unwrap_or(Value::Null);
+        let view = endpoint::view(&server.program.file, &path, &id, e).unwrap_or(Value::Null);
         let asks = view["asks"].as_array().cloned().unwrap_or_default();
         for (_, said) in mcp::answers(&asks, &p["inputResponses"]) {
             match said {
                 None => put_away = true,
                 Some(said) => {
-                    if let Err(m) = answer_exposed(server, &path, &id, e, &said) {
+                    let done = taken(server, &path, e, &said)
+                        .and_then(|said| answer_exposed(server, &path, &id, e, &said));
+                    if let Err(m) = done {
                         again = Some(m);
                     }
                 }
@@ -7503,20 +7616,21 @@ fn tool_called(
         let why = args["reason"].as_str().unwrap_or("");
         let wait = wait.min(Duration::from_secs(5));
         return Ok(match cancel_exposed(server, &path, &id, e, why, wait) {
-            Ok(v) => mcp::outcome(&v),
+            Ok(v) => mcp::outcome(&v, &[]),
             Err(m) => mcp::refused(&m),
         });
     } else if let Some(secs) = args["wait"].as_u64().filter(|_| name == mcp::LOOK) {
         wait = wait.min(Duration::from_secs(secs));
     }
-    let view = view_after(&server.program.file, &path, &id, &e.role, wait);
+    let view = view_after(&server.program.file, &path, &id, e, wait);
     let asks = view["asks"].as_array().cloned().unwrap_or_default();
     // Its user is there to be asked: the question goes to them, and the call
     // is made again with what they say. What they put away is left open.
     if call.asks && !put_away && !asks.is_empty() {
         return Ok(mcp::asked(&id, &asks, again.as_deref()));
     }
-    Ok(mcp::outcome(&view))
+    let whole = given_whole(&server.program.file, &path, &id, e, &view);
+    Ok(mcp::outcome(&view, &whole))
 }
 
 /// `run_answer`: an answer to a question of a run, as the endpoint's own
@@ -7528,6 +7642,7 @@ fn tool_answers(
     e: &Expose,
     said: &Value,
 ) -> Result<(), String> {
+    let said = &taken(server, path, e, said)?;
     let (ask, answer) = (
         said["ask"].as_str().unwrap_or(""),
         said["answer"].as_str().unwrap_or(""),
@@ -7649,8 +7764,7 @@ fn agent_answers(
         }
         Method::Subscribe => {
             let (id, path) = mine(&p["id"])?;
-            let v =
-                endpoint::view(&server.program.file, &path, &id, &e.role).unwrap_or(Value::Null);
+            let v = endpoint::view(&server.program.file, &path, &id, e).unwrap_or(Value::Null);
             if matches!(v["state"].as_str(), Some("done" | "failed" | "cancelled")) {
                 return Err(Fault::unsupported("the task has ended: ask for it").into());
             }
@@ -7659,8 +7773,7 @@ fn agent_answers(
                 &server.program.file,
                 &path,
                 &id,
-                wf,
-                e,
+                (wf, e),
                 call,
                 headers,
             )
@@ -7682,8 +7795,7 @@ fn agent_answers(
                     &server.program.file,
                     &path,
                     &id,
-                    wf,
-                    e,
+                    (wf, e),
                     call,
                     headers,
                 )
@@ -7768,8 +7880,8 @@ fn answer_task(
     {
         return Err(Fault::params("the task is part of another `contextId`").into());
     }
-    let view = endpoint::view(&server.program.file, path, id, &e.role)
-        .map_err(|m| Fault::new(-32603, m))?;
+    let view =
+        endpoint::view(&server.program.file, path, id, e).map_err(|m| Fault::new(-32603, m))?;
     if matches!(
         view["state"].as_str(),
         Some("done" | "failed" | "cancelled")
@@ -7783,6 +7895,7 @@ fn answer_task(
         );
     }
     let said = a2a::answered(&asks, m)?;
+    let said = taken(server, path, e, &said).map_err(Fault::params)?;
     if let Some(n) = said["n"].as_u64() {
         let (ask, answer) = (
             said["ask"].as_str().unwrap_or(""),
@@ -7900,8 +8013,7 @@ fn task_events(
     file: &crate::ast::File,
     path: &str,
     id: &str,
-    wf: &Workflow,
-    e: &Expose,
+    (wf, e): (&Workflow, &Expose),
     call: &a2a::Call,
     headers: &[(&'static str, String)],
 ) -> std::io::Result<()> {
@@ -7922,7 +8034,7 @@ fn task_events(
     let mut idle = 0u32;
     loop {
         std::thread::sleep(Duration::from_millis(100));
-        let Ok(view) = endpoint::view(file, path, id, &e.role) else {
+        let Ok(view) = endpoint::view(file, path, id, e) else {
             continue;
         };
         let at = moved_at(path);
@@ -7940,7 +8052,8 @@ fn task_events(
         }
         told = told.max(count(&view));
         if a2a::at_rest(&view) {
-            for one in a2a::closing(&view, &wf.name, &context, at) {
+            let whole = given_whole(file, path, id, e, &view);
+            for one in a2a::closing(&view, &whole, &wf.name, &context, at) {
                 send(stream, one)?;
             }
             return Ok(());
@@ -7958,8 +8071,10 @@ fn task_events(
 /// picks up where it was (`Last-Event-ID`).
 fn caller_events(
     mut stream: &Conn,
+    file: &crate::ast::File,
+    (wf, e): (&Workflow, &Expose),
     path: &str,
-    role: &str,
+    id: &str,
     after: usize,
     headers: &[(&str, String)],
 ) -> std::io::Result<()> {
@@ -7974,7 +8089,7 @@ fn caller_events(
             let Ok(ev) = serde_json::from_str::<Value>(line) else {
                 continue;
             };
-            if let Some(shown) = endpoint::caller_event(&ev, role) {
+            if let Some(shown) = endpoint::caller_event(file, &wf.name, e, id, &ev) {
                 let kind = shown["type"].as_str().unwrap_or("event").to_string();
                 write!(stream, "id: {}\nevent: {kind}\ndata: {shown}\n\n", n + 1)?;
                 ended |= kind == "done" || kind == "failed" || kind == "cancelled";
@@ -8166,7 +8281,16 @@ fn socket(
                 }
                 "answer" => {
                     let id = m["run"].as_str().unwrap_or("");
-                    let done = match exposed_run(server, e, id) {
+                    let at = exposed_run(server, e, id);
+                    let m = match at.as_deref().map(|path| taken(server, path, e, &m)) {
+                        Some(Err(why)) => {
+                            send(stream, &json!({"type": "error", "message": why, "run": id}))?;
+                            continue;
+                        }
+                        Some(Ok(m)) => m,
+                        None => m.clone(),
+                    };
+                    let done = match at {
                         // `asking`, not `n`: on this line `n` numbers the events.
                         Some(path) => match m["asking"].as_u64().and_then(|n| {
                             let (ask, answer) = (
@@ -8239,7 +8363,9 @@ fn socket(
                 let Ok(ev) = serde_json::from_str::<Value>(line) else {
                     continue;
                 };
-                if let Some(mut shown) = endpoint::caller_event(&ev, &e.role) {
+                if let Some(mut shown) =
+                    endpoint::caller_event(&server.program.file, &wf.name, e, id, &ev)
+                {
                     shown["run"] = json!(id);
                     shown["n"] = json!(n + 1);
                     send(stream, &shown)?;

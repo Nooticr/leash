@@ -2015,6 +2015,25 @@ impl LiveHost {
         Ok((code, v))
     }
 
+    pub fn program(&self) -> &File {
+        &self.file
+    }
+
+    /// A file of another server's, whole.
+    fn fetch(&self, url: &str, headers: &[(&str, String)]) -> Result<Vec<u8>, String> {
+        crate::net::guard(url, crate::net::carries_a_key(headers))?;
+        let agent = self.agent_for(url);
+        let mut req = agent.get(url).timeout(Duration::from_secs(120));
+        for (k, v) in headers {
+            req = req.set(k, v);
+        }
+        let shown = crate::net::hide(url);
+        let got = req
+            .call()
+            .map_err(|e| crate::redact::text(&format!("{shown}: {e}")))?;
+        crate::media::bytes_of(&shown, got)
+    }
+
     /// A whole task handed to a workflow another engine exposes
     /// (`provider: remote`), over the endpoint contract: the run is begun
     /// under a key, so that asking twice begins it once, and followed until
@@ -2142,7 +2161,17 @@ impl LiveHost {
                     known.join(", ")
                 ));
             }
-            inputs.insert(name.clone(), value.clone());
+            // A file goes whole: its path says nothing over there.
+            let ty = a.params.iter().find(|p| p.name == *name).map(|p| &p.ty);
+            let taken = &card["input"]["properties"][name.as_str()];
+            let value = match ty {
+                Some(ty) if crate::sent::takes_files(taken) => {
+                    crate::sent::to_send(value, ty, &self.file)
+                        .map_err(|m| format!("`{name}`: {m}"))?
+                }
+                _ => value.clone(),
+            };
+            inputs.insert(name.clone(), value);
         }
         if takes.iter().any(|t| *t == "goal") && !inputs.contains_key("goal") {
             inputs.insert("goal".into(), Value::String(the_task()));
@@ -2274,12 +2303,28 @@ impl LiveHost {
             }
             view = next;
         }
+        // The files it gives are fetched, and are this side's from then on.
+        let mut result = view["result"].clone();
+        if crate::sent::holds_a_file(req.wants, &self.file) {
+            let origin = crate::a2a::client::origin(url);
+            for f in view["files"].as_array().into_iter().flatten() {
+                let (Some(name), Some(href)) = (f["name"].as_str(), f["href"].as_str()) else {
+                    continue;
+                };
+                if !crate::sent::says(&result, href) {
+                    continue;
+                }
+                let bytes = self.fetch(&format!("{origin}{href}"), &headers)?;
+                let kept = crate::seen::keep(self.file.root.as_deref(), name, &bytes, "")?;
+                result = crate::sent::renamed(&result, href, &kept);
+            }
+        }
         Ok(Turn {
             text: String::new(),
             calls: vec![ToolCall {
                 id: id.clone(),
                 name: "submit".into(),
-                args: json!({out: view["result"]}),
+                args: json!({out: result}),
             }],
             input_tokens: view["usage"]["input_tokens"].as_u64().unwrap_or(0),
             output_tokens: view["usage"]["output_tokens"].as_u64().unwrap_or(0),

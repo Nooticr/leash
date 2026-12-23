@@ -8,6 +8,7 @@
 //! waiting, and say so, whenever its own run is told to.
 
 use super::{is_over, message_down, task_with, Version, CARD};
+use crate::ast::{File, Type};
 use crate::host::{ToolCall, Turn, TurnRequest};
 use crate::live::LiveHost;
 use serde_json::{json, Value};
@@ -26,7 +27,7 @@ fn is_card(v: &Value) -> bool {
 }
 
 /// `https://a.example/x/y` is `https://a.example`.
-fn origin(url: &str) -> &str {
+pub fn origin(url: &str) -> &str {
     let from = url.find("://").map_or(0, |i| i + 3);
     url[from..].find('/').map_or(url, |i| &url[..from + i])
 }
@@ -230,6 +231,49 @@ fn json_in(text: &str) -> Option<Value> {
         .and_then(|(i, j)| serde_json::from_str(&t[i..=j]).ok())
 }
 
+/// What an agent handed over where a file is wanted: the files themselves,
+/// kept here. `None` when it handed over none, or no file is wanted.
+fn files_of(parts: &[Value], wants: &Type, file: &File) -> Result<Option<Value>, String> {
+    let kept = |p: &Value| -> Option<Result<Value, String>> {
+        if let Some(url) = p["url"].as_str() {
+            return Some(Ok(json!(url)));
+        }
+        let name = p["filename"].as_str().unwrap_or("file");
+        let mime = p["mediaType"].as_str().unwrap_or("");
+        Some(
+            crate::media::decode64(p["raw"].as_str()?)
+                .and_then(|b| crate::seen::keep(file.root.as_deref(), name, &b, mime))
+                .map(Value::String),
+        )
+    };
+    let all = |parts: &[Value]| parts.iter().filter_map(kept).collect::<Result<Vec<_>, _>>();
+    Ok(match wants.solid() {
+        t if crate::sent::is_file(t) => all(parts)?.into_iter().next(),
+        Type::List(t) if crate::sent::is_file(t) => Some(all(parts)?)
+            .filter(|l| !l.is_empty())
+            .map(Value::Array),
+        t if crate::sent::holds_a_file(t, file) => {
+            // In a record, each is named as it is called.
+            let (files, rest): (Vec<Value>, Vec<Value>) = parts
+                .iter()
+                .cloned()
+                .partition(|p| p["raw"].is_string() || p["url"].is_string());
+            if files.is_empty() || rest.is_empty() {
+                return Ok(None);
+            }
+            let mut value = result_of(&rest, &json!({"type": "object"}))?;
+            for p in &files {
+                if let (Some(name), Some(at)) = (p["filename"].as_str(), kept(p)) {
+                    let at = at?;
+                    value = crate::sent::renamed(&value, name, at.as_str().unwrap_or(""));
+                }
+            }
+            Some(value)
+        }
+        _ => None,
+    })
+}
+
 /// What an agent handed over, as a value of the task's type, as near as it
 /// can be read: the type itself is held to where every result is.
 fn result_of(parts: &[Value], schema: &Value) -> Result<Value, String> {
@@ -407,7 +451,25 @@ pub(crate) fn hand_over(
                 .filter_map(|x| x.as_str())
                 .any(|x| x == "application/json" || x == "*/*" || x == "application/*")
     });
-    let given = req.given.as_object().filter(|m| !m.is_empty());
+    // A file goes whole, beside the values, which say its name.
+    let (mut given, mut sent) = (req.given.clone(), vec![]);
+    for (name, v) in req.given.as_object().into_iter().flatten() {
+        let Some(p) = req.agent.params.iter().find(|p| p.name == *name) else {
+            continue;
+        };
+        let named = crate::sent::each_file(v, &p.ty, host.program(), &mut |v, t| {
+            let whole = crate::sent::to_send(v, t, host.program())?;
+            let Some(name) = whole["name"].as_str() else {
+                sent.push(json!({"url": v}));
+                return Ok(v.clone());
+            };
+            let (_, mime) = crate::seen::what(name, &[]);
+            sent.push(json!({"raw": whole["data"], "filename": name, "mediaType": mime}));
+            Ok(json!(name))
+        });
+        given[name] = named.map_err(|m| format!("`{name}`: {m}"))?;
+    }
+    let given = given.as_object().filter(|m| !m.is_empty());
     let mut text = told.to_string();
     if let (Some(given), false) = (given, takes_data) {
         text.push_str(&format!("\n\nWhat you are given:\n{}", json!(given)));
@@ -421,6 +483,7 @@ pub(crate) fn hand_over(
     if let (Some(given), true) = (given, takes_data) {
         parts.push(json!({"data": given}));
     }
+    parts.extend(sent);
     let message = json!({"messageId": name, "role": "ROLE_USER", "parts": parts});
     let modes = if of_text {
         json!(["text/plain"])
@@ -447,6 +510,10 @@ pub(crate) fn hand_over(
             .unwrap_or(600_000)
             .max(1_000) as u64,
     );
+    let result = |parts: &[Value]| match files_of(parts, req.wants, host.program())? {
+        Some(v) => Ok(v),
+        None => result_of(parts, &schema),
+    };
     let began = Instant::now();
     // Sent once: whether an agent knows a message it was already sent is its
     // own to say, and most do not.
@@ -459,7 +526,7 @@ pub(crate) fn hand_over(
                 .as_array()
                 .cloned()
                 .unwrap_or_default();
-            return done(result_of(&parts, &schema)?, out, url, "", version);
+            return done(result(&parts)?, out, url, "", version);
         }
         let task = &at["task"];
         let id = task["id"]
@@ -475,9 +542,7 @@ pub(crate) fn hand_over(
             format!(": \"{}\"", said.trim())
         };
         match state.as_str() {
-            "TASK_STATE_COMPLETED" => {
-                return done(result_of(&handed(task), &schema)?, out, url, &id, version)
-            }
+            "TASK_STATE_COMPLETED" => return done(result(&handed(task))?, out, url, &id, version),
             _ if is_over(&state) => {
                 let how = match state.as_str() {
                     "TASK_STATE_CANCELED" => "was stopped there",

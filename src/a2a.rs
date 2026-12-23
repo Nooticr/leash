@@ -14,6 +14,7 @@
 pub(crate) mod client;
 
 use crate::ast::*;
+use crate::sent::Whole;
 use serde_json::{json, Map, Value};
 
 /// Where an agent's card is, under its own address.
@@ -537,6 +538,13 @@ pub fn card(file: &File, wf: &Workflow, e: &Expose, plan: &str, base: &str) -> V
     } else {
         "application/json"
     };
+    let mut modes = vec!["application/json", "text/plain"];
+    let takes_files = crate::endpoint::caller_inputs(file, wf)
+        .iter()
+        .any(|p| crate::sent::holds_a_file(&p.ty, file));
+    if takes_files {
+        modes.push("*/*");
+    }
     let mut card = json!({
         "name": in_words(e),
         "description": what,
@@ -550,7 +558,7 @@ pub fn card(file: &File, wf: &Workflow, e: &Expose, plan: &str, base: &str) -> V
         "url": url,
         "preferredTransport": "JSONRPC",
         "capabilities": {"streaming": true, "pushNotifications": false},
-        "defaultInputModes": ["application/json", "text/plain"],
+        "defaultInputModes": modes,
         "defaultOutputModes": [answers],
         "skills": [{
             "id": e.name(),
@@ -595,10 +603,7 @@ pub fn read_parts(message: &Value) -> Result<(String, Vec<Value>), Fault> {
         if let Some(t) = p["text"].as_str() {
             texts.push(t.to_string());
         } else if p["raw"].is_string() || p["url"].is_string() {
-            return Err(Fault::new(
-                -32005,
-                "a file is not taken here: send a text, or the inputs as a data part",
-            ));
+            // Read by `files`, for what takes one.
         } else if !p["data"].is_null() {
             data.push(whole(&p["data"]));
         } else {
@@ -610,9 +615,76 @@ pub fn read_parts(message: &Value) -> Result<(String, Vec<Value>), Fault> {
     Ok((texts.join("\n"), data))
 }
 
+/// The files of a message, in the form a caller sends one in.
+fn files(message: &Value) -> Vec<Value> {
+    let parts = message["parts"].as_array();
+    let of = |p: &Value| match (&p["raw"], &p["url"]) {
+        (Value::String(raw), _) => {
+            let name = p["filename"].as_str().unwrap_or("");
+            // One with no name is known by its first bytes.
+            let name = if name.is_empty() { "file" } else { name };
+            Some(json!({"name": name, "data": raw}))
+        }
+        (_, Value::String(url)) => Some(json!(url)),
+        _ => None,
+    };
+    parts.into_iter().flatten().filter_map(of).collect()
+}
+
+/// Puts each file of a message where it goes: where the data says its name,
+/// else in the inputs that take one and were not given, in order. A list
+/// takes all that are left.
+fn placed(
+    file: &File,
+    known: &[&Param],
+    given: &mut Map<String, Value>,
+    sent: Vec<Value>,
+) -> Result<(), Fault> {
+    let mut used = vec![false; sent.len()];
+    for p in known {
+        let Some(v) = given.get_mut(&p.name) else {
+            continue;
+        };
+        let named = crate::sent::each_file(v, &p.ty, file, &mut |v, _| {
+            let at = sent.iter().position(|f| f["name"] == *v && v.is_string());
+            Ok(at.map_or(v.clone(), |i| {
+                used[i] = true;
+                sent[i].clone()
+            }))
+        });
+        if let Ok(named) = named {
+            *v = named;
+        }
+    }
+    let left = sent.into_iter().zip(used).filter(|(_, used)| !used);
+    let mut sent = left.map(|(f, _)| f).peekable();
+    for p in known {
+        if given.contains_key(&p.name) || sent.peek().is_none() {
+            continue;
+        }
+        match p.ty.solid() {
+            t if crate::sent::is_file(t) => {
+                given.insert(p.name.clone(), sent.next().unwrap_or(Value::Null));
+            }
+            Type::List(t) if crate::sent::is_file(t) => {
+                given.insert(p.name.clone(), sent.by_ref().collect());
+            }
+            _ => {}
+        }
+    }
+    match sent.next() {
+        None => Ok(()),
+        Some(_) => Err(Fault::new(
+            -32005,
+            "a file was sent that none of its inputs takes: send a text, or the inputs as a data part",
+        )),
+    }
+}
+
 /// The inputs of the workflow a message begins.
 pub fn inputs(file: &File, wf: &Workflow, message: &Value) -> Result<Value, Fault> {
     let (text, data) = read_parts(message)?;
+    let sent = files(message);
     let mut given = Map::new();
     for d in data {
         let Value::Object(fields) = d else {
@@ -624,6 +696,8 @@ pub fn inputs(file: &File, wf: &Workflow, message: &Value) -> Result<Value, Faul
         given.extend(fields);
     }
     let known = crate::endpoint::caller_inputs(file, wf);
+    let of_files = !sent.is_empty();
+    placed(file, &known, &mut given, sent)?;
     let text = text.trim();
     if text.is_empty() {
         return Ok(Value::Object(given));
@@ -641,7 +715,7 @@ pub fn inputs(file: &File, wf: &Workflow, message: &Value) -> Result<Value, Faul
             given.insert(p.name.clone(), json!(text));
         }
         // With data that says everything, a text beside it is a covering note.
-        None if !given.is_empty() => {}
+        None if !given.is_empty() || of_files => {}
         None => {
             return Err(Fault::params(format!(
                 "a text says none of its inputs. {}",
@@ -666,7 +740,8 @@ fn listed(choices: &Value) -> String {
 /// What a run asks its caller, as the answer the endpoint takes
 /// (`{ask, answer, value, n}`), from a message to a task that waits.
 pub fn answered(asks: &[Value], message: &Value) -> Result<Value, Fault> {
-    let (text, data) = read_parts(message)?;
+    let (text, mut data) = read_parts(message)?;
+    data.extend(files(message));
     let text = text.trim();
     let named = data.iter().find_map(|d| d["ask"].as_str());
     let ask = match named {
@@ -752,13 +827,32 @@ fn question(ask: &Value) -> Value {
     ])
 }
 
-/// The result, as the one thing a task hands over.
-pub fn artifact(name: &str, result: &Value) -> Value {
-    let part = match result {
+/// The result, as the one thing a task hands over: its files whole, each by
+/// the name the result says for it.
+pub fn artifact(name: &str, view: &Value, whole: &[Whole]) -> Value {
+    let mut result = view["result"].clone();
+    for f in view["files"].as_array().into_iter().flatten() {
+        let (Some(at), Some(name)) = (f["href"].as_str(), f["name"].as_str()) else {
+            continue;
+        };
+        if whole.iter().any(|(n, ..)| n == name) {
+            result = crate::sent::renamed(&result, at, name);
+        }
+    }
+    let mut parts = vec![match &result {
         Value::String(t) => json!({"text": t, "mediaType": "text/plain"}),
         v => json!({"data": v, "mediaType": "application/json"}),
-    };
-    json!({"artifactId": "result", "name": name, "parts": [part]})
+    }];
+    // One file and nothing else is itself, not its name.
+    if whole.iter().any(|(n, ..)| result == n.as_str()) {
+        parts.clear();
+    }
+    for (name, mime, bytes) in whole {
+        parts.push(
+            json!({"raw": crate::endpoint::base64(bytes), "filename": name, "mediaType": mime}),
+        );
+    }
+    json!({"artifactId": "result", "name": name, "parts": parts})
 }
 
 /// Where a run stands (`endpoint::view`), as a task's status.
@@ -821,11 +915,11 @@ pub fn status(view: &Value, context: &str, at: u64) -> Value {
 }
 
 /// A run, as a task.
-pub fn task(view: &Value, name: &str, context: &str, at: u64) -> Value {
+pub fn task(view: &Value, whole: &[Whole], name: &str, context: &str, at: u64) -> Value {
     let mut t = json!({"id": view["id"], "contextId": context, "status": status(view, context, at),
         "metadata": {"usage": view["usage"]}});
     if view["state"] == "done" {
-        t["artifacts"] = json!([artifact(name, &view["result"])]);
+        t["artifacts"] = json!([artifact(name, view, whole)]);
         // What the run took unread goes with its result.
         if view["unchecked"].is_array() {
             t["metadata"]["unchecked"] = view["unchecked"].clone();
@@ -863,13 +957,13 @@ pub fn says(run: &str, context: &str, n: usize, text: &str, at: u64) -> Value {
 }
 
 /// What a stream sends last: the result, if there is one, and how it stands.
-pub fn closing(view: &Value, name: &str, context: &str, at: u64) -> Vec<Value> {
+pub fn closing(view: &Value, whole: &[Whole], name: &str, context: &str, at: u64) -> Vec<Value> {
     let run = &view["id"];
     let mut out = vec![];
     if view["state"] == "done" {
         out.push(
             json!({"artifactUpdate": {"taskId": run, "contextId": context,
-            "artifact": artifact(name, &view["result"]), "append": false, "lastChunk": true}}),
+            "artifact": artifact(name, view, whole), "append": false, "lastChunk": true}}),
         );
     }
     out.push(json!({"statusUpdate": {"taskId": run, "contextId": context,

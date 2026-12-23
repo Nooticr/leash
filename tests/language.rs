@@ -3705,7 +3705,8 @@ workflow main() -> Note {
         json!([{"task": "main/write", "texts": ["note.body"], "times": 1}])
     );
     // And a caller over the network is told with the result.
-    let told = leash::endpoint::caller_event(&end, "owner").unwrap();
+    let told =
+        leash::endpoint::caller_event(&p.file, "main", &Default::default(), "r1", &end).unwrap();
     assert_eq!(told["type"], "done");
     assert_eq!(told["unchecked"][0]["texts"], json!(["note.body"]));
     let lines = leash::unchecked::said(&r.unchecked).join("\n");

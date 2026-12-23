@@ -15,6 +15,11 @@ The engine runs where keys are, and its journals hold customers' words
 - **Journals are private, and as short-lived as the policy says.** Created
   `0600`; `policy { keep journals 90d  redact emails, cards after 7d }` and
   `leash prune` delete finished runs and take personal data out of them.
+- **No stranger names a file of yours.** A caller of an exposed workflow sends the
+  file itself; a path is refused, whether or not it is there. What an agent hands in is a
+  file of the program or one it was given. A server shows a model no file from elsewhere,
+  whatever text names it, and gives a caller only what the engine made and what is in the
+  folders the endpoint names ([Files, sent and given](ch15-02-serving.md#files-sent-and-given)).
 - **The server is not a page's to use.** Without a `LEASH_TOKEN` it answers
   the programs of this machine and no browser page, and it will not listen
   beyond this machine without one (`--open yes` says it is meant).

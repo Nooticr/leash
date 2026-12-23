@@ -866,6 +866,94 @@ A program that calls the same address is given the card, as before: a browser sa
 It is made for one person who begins something and sees it through. When you want your own words, colours or
 steps, write a page of your own over the same endpoint.
 
+## Files, sent and given
+
+A path is no use to a caller: it names a file on your server. So where an input is an `Image`, a
+`Document` or a `File`, the caller **sends** the file, and what the run makes is fetched back:
+
+*Listing 15-5a: a workflow that takes a photo (receipts/main.leash)*
+
+```leash
+use roles { owner, employee }
+
+type Receipt { shop: Text, total: Money, day: Text }
+
+agent reader {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  on fail { notify owner "A receipt could not be read"  abort }
+}
+
+workflow receipt(
+  /// A photo of the whole receipt, flat and in focus
+  photo: Image,
+) -> Receipt {
+  label: "Send a receipt"
+  expose "/receipts" as employee { key: RECEIPTS_KEY  page: yes }
+  access { run: [employee, owner]  decide: [employee, owner] }
+
+  task read -> found: Receipt {
+    by:    reader
+    reads: [photo]
+    goal:  "Read the shop, the total with its currency, and the day."
+    ensure found.total.is_positive else "no total could be read: take the photo again, closer"
+    ensure found.day.is_date
+    ensure found.shop.words <= 8
+  }
+  ask employee -> right: Approval { label: "Is this right?"  show: { photo: photo, found: found } }
+  return found
+}
+
+test "a receipt is read, and whoever sent it says it is right" {
+  run receipt(photo: "receipt.jpg") as employee
+  task read returns Receipt { shop: "Bakery", total: 12.40 EUR, day: "2026-05-02" }
+  answer right with approve
+  expect result.total == 12.40 EUR
+}
+```
+
+```bash
+RECEIPTS_KEY=k3y leash serve . --port 7704 --runs runs
+```
+
+On its page, `http://localhost:7704/receipts`, the photo is chosen in a box and shown again beside the
+question. Over HTTP, a file is its name and its bytes in base64:
+
+```bash
+curl -s "localhost:7704/receipts?wait=20" -H "Authorization: Bearer k3y" \
+  -d "{\"inputs\": {\"photo\": {\"name\": \"receipt.png\", \"data\": \"$(base64 -w0 receipt.png)\"}}}"
+```
+
+```text
+{"id":"e7f0a8bc6-…","state":"waiting","asks":[{"ask":"1.2","n":0,"message":"Is this right?","choices":["approve","reject"],
+ "context":{"show":{"photo":"/receipts/runs/e7f0a8bc6-…/files/receipt-e4047d147308ee7a.png","found":{"shop":"Bakery","total":{"money":"12.40","currency":"EUR"},"day":"2026-05-02"}}}}],
+ "said":[],"usage":{"model_turns":1,"input_tokens":1840,"output_tokens":71},
+ "files":[{"name":"receipt-e4047d147308ee7a.png","href":"/receipts/runs/e7f0a8bc6-…/files/receipt-e4047d147308ee7a.png"}]}
+```
+
+- **What was sent** is kept in `out/files/` beside the program, which has its path as it would have any
+  other. Its first bytes must be of the kind the input asks for; 11 MB at most. An `https://` address does
+  as well.
+- **What a run gives** is in `files`, each with the address it is fetched at, with the same key.
+- **A path is refused**, whether or not there is such a file:
+
+```bash
+curl -s localhost:7704/receipts -H "Authorization: Bearer k3y" -d '{"inputs": {"photo": "/etc/passwd"}}'
+```
+
+```text
+{"error":"`photo`: a file is sent, not named: {\"name\": \"report.pdf\", \"data\": \"<its bytes, in base64>\"}, or its https:// address"}
+```
+
+Only what the engine made goes back by itself: what was sent, what a model drew, what a tool answered as a
+file. When your own tools write a report in `reports/`, say that it may leave: `expose "/report" as client
+{ key: REPORT_KEY  files: "reports" }`. Without that line the result still says where the file is, and nobody
+can fetch it. An agent may have been led by what it read to name another file, so the program says which
+folders are for callers.
+
+A server reads no file outside the program's folder because some text names it. When it should, say so
+when it starts: `LEASH_FILES=/srv/plans leash serve .`.
+
 ## An agent to others: `a2a`
 
 An assistant built with another framework does not know Leash's contract. It

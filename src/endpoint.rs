@@ -157,7 +157,7 @@ pub fn inputs_schema(file: &File, wf: &Workflow) -> Value {
     let props: Map<String, Value> = mine
         .iter()
         .map(|p| {
-            let mut s = crate::expr::schema(&p.ty, file);
+            let mut s = crate::expr::schema_sent(&p.ty, file);
             if let Some(d) = &p.doc {
                 crate::expr::describe(&mut s, d);
             }
@@ -187,7 +187,7 @@ pub fn wait_ms(e: &Expose) -> u64 {
 /// The card: everything a caller needs to use the endpoint, and nothing of
 /// how the workflow behind it is written.
 pub fn card(file: &File, wf: &Workflow, e: &Expose, plan: &str) -> Value {
-    let p = &e.path;
+    let p = &e.at();
     let mut card = json!({
         "contract": CONTRACT,
         "name": e.name(),
@@ -197,13 +197,14 @@ pub fn card(file: &File, wf: &Workflow, e: &Expose, plan: &str) -> Value {
         "plan": plan,
         "auth": if e.open { "none" } else { "bearer" },
         "input": inputs_schema(file, wf),
-        "output": crate::expr::schema(&wf.out_type, file),
+        "output": crate::expr::schema_given(&wf.out_type, file),
         "limit": e.limit.as_ref().map(|(n, per)| json!({"requests": n, "per": per})),
         "wait_ms": wait_ms(e),
         "calls": {
             "start":   {"method": "POST", "path": p},
             "run":     {"method": "GET",  "path": format!("{p}/runs/{{id}}")},
             "events":  {"method": "GET",  "path": format!("{p}/runs/{{id}}/events")},
+            "file":    {"method": "GET",  "path": format!("{p}/runs/{{id}}/files/{{name}}")},
             "answer":  {"method": "POST", "path": format!("{p}/runs/{{id}}/answers")},
             "cancel":  {"method": "POST", "path": format!("{p}/runs/{{id}}/cancel")},
             "socket":  {"method": "GET",  "path": format!("{p}/socket")},
@@ -250,6 +251,11 @@ pub fn run_schema(output: Value) -> Value {
                 }}},
             "said": {"type": "array", "items": {"type": "string"}},
             "shown": {"description": "What the run says of itself now, in place of what it said before"},
+            "files": {"type": "array", "description": "The files among these: each is fetched at its `href`, with the same key. The result says the `href` where it says the file", "items": {
+                "type": "object", "required": ["name", "href"], "properties": {
+                    "name": {"type": "string"},
+                    "href": {"type": "string"},
+                }}},
             "usage": {"type": "object", "properties": {
                 "model_turns": {"type": "integer"},
                 "input_tokens": {"type": "integer"},
@@ -345,7 +351,14 @@ pub fn openapi(file: &File, wf: &Workflow, e: &Expose, plan: &str) -> Value {
 }
 
 /// One event of a run's journal as its caller is shown it, if it is.
-pub fn caller_event(ev: &Value, role: &str) -> Option<Value> {
+pub fn caller_event(
+    file: &File,
+    workflow: &str,
+    e: &Expose,
+    id: &str,
+    ev: &Value,
+) -> Option<Value> {
+    let role = e.role.as_str();
     let d = &ev["data"];
     let step = || {
         ev["path"]
@@ -363,7 +376,13 @@ pub fn caller_event(ev: &Value, role: &str) -> Option<Value> {
                 .as_array()
                 .is_some_and(|r| r.iter().any(|x| x == role));
             if mine {
-                json!({"type": "ask", "ask": d["id"], "asking": d["n"].as_u64().unwrap_or(0), "message": d["message"], "choices": d["choices"], "context": d["context"]})
+                let mut v = json!({"asks": [{"context": d["context"]}]});
+                addressed(file, Some(workflow), e, id, &mut v);
+                let mut ask = json!({"type": "ask", "ask": d["id"], "asking": d["n"].as_u64().unwrap_or(0), "message": d["message"], "choices": d["choices"], "context": v["asks"][0]["context"]});
+                if v["files"].is_array() {
+                    ask["files"] = v["files"].take();
+                }
+                ask
             } else {
                 json!({"type": "waiting"})
             }
@@ -371,10 +390,14 @@ pub fn caller_event(ev: &Value, role: &str) -> Option<Value> {
         "ask.answered" => json!({"type": "answered", "ask": d["id"]}),
         // What the run took unread goes with its result: "done" alone
         // would say more than was checked.
-        "run.done" if d["unchecked"].is_array() => {
-            json!({"type": "done", "result": d["output"], "unchecked": d["unchecked"]})
+        "run.done" => {
+            let mut done = json!({"type": "done", "result": d["output"]});
+            addressed(file, Some(workflow), e, id, &mut done);
+            if d["unchecked"].is_array() {
+                done["unchecked"] = d["unchecked"].clone();
+            }
+            done
         }
-        "run.done" => json!({"type": "done", "result": d["output"]}),
         "run.failed" => json!({"type": "failed", "error": d["reason"]}),
         "run.cancelled" => json!({"type": "cancelled", "by": d["by"], "reason": d["reason"]}),
         _ => return None,
@@ -384,16 +407,80 @@ pub fn caller_event(ev: &Value, role: &str) -> Option<Value> {
 /// The form of what answers a question, as a JSON Schema, for whoever draws
 /// it: a record's fields, a number, one of a few words.
 fn answer_schema(file: &File, context: &Value) -> Option<Value> {
+    answer_type(file, context).map(|ty| crate::expr::schema_sent(&ty, file))
+}
+
+/// The type of what answers a question.
+pub fn answer_type(file: &File, context: &Value) -> Option<Type> {
     let ty = crate::parser::parse_type(context["wants"].as_str()?).ok()?;
     let known = match ty.solid() {
         Type::Named(n) => file.type_decl(n).is_some(),
         _ => true,
     };
-    known.then(|| crate::expr::schema(&ty, file))
+    known.then_some(ty)
 }
 
-/// Where a run stands, as its caller sees it.
-pub fn view(file: &File, journal: &str, id: &str, role: &str) -> Result<Value, String> {
+/// A name as a piece of an address.
+fn encoded(name: &str) -> String {
+    name.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (b as char).to_string()
+            }
+            b => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// Where a run stands, as its caller sees it: the files it gives by the
+/// address each is fetched at. Their paths are this machine's own affair.
+pub fn view(file: &File, journal: &str, id: &str, e: &Expose) -> Result<Value, String> {
+    let (mut v, workflow) = as_it_stands(file, journal, id, e)?;
+    addressed(file, workflow.as_deref(), e, id, &mut v);
+    Ok(v)
+}
+
+/// The files a run gives its caller, by name, each with its path.
+pub fn files(file: &File, journal: &str, id: &str, e: &Expose) -> Vec<(String, String)> {
+    match as_it_stands(file, journal, id, e) {
+        Ok((v, workflow)) => crate::sent::handed(file, workflow.as_deref(), &v, &e.files),
+        Err(_) => vec![],
+    }
+}
+
+/// Puts, in what a caller is told of a run (its `result`, its `asks`, what it
+/// has `shown`), the address of each file it may have in place of its path.
+fn addressed(file: &File, workflow: Option<&str>, e: &Expose, id: &str, v: &mut Value) {
+    let files = crate::sent::handed(file, workflow, v, &e.files);
+    if files.is_empty() {
+        return;
+    }
+    // An assistant of this machine opens them where they are.
+    let here = crate::sent::is_from_here();
+    let mut said = vec![];
+    for (name, path) in files {
+        if here {
+            said.push(json!({"name": name, "path": path}));
+            continue;
+        }
+        let href = format!("{}/runs/{id}/files/{}", e.at(), encoded(&name));
+        for k in ["result", "asks", "shown"] {
+            if let Some(part) = v.get_mut(k) {
+                *part = crate::sent::renamed(part, &path, &href);
+            }
+        }
+        said.push(json!({"name": name, "href": href}));
+    }
+    v["files"] = said.into();
+}
+
+fn as_it_stands(
+    file: &File,
+    journal: &str,
+    id: &str,
+    e: &Expose,
+) -> Result<(Value, Option<String>), String> {
+    let role = e.role.as_str();
     let s = crate::status(journal)?;
     let state = match s["state"].as_str().unwrap_or("running") {
         "done" => "done",
@@ -471,7 +558,7 @@ pub fn view(file: &File, journal: &str, id: &str, role: &str) -> Result<Value, S
     if s["cancelling"] == true {
         v["cancelling"] = json!(true);
     }
-    Ok(v)
+    Ok((v, s["workflow"].as_str().map(str::to_string)))
 }
 
 /// Two texts compared without saying, by the time it takes, where they differ.

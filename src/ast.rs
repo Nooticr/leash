@@ -1059,10 +1059,29 @@ pub struct Expose {
     /// `page: yes`: a browser sent to its path is given a page to use it on:
     /// a form for its inputs, what the run says and asks, and its result.
     pub page: bool,
+    /// `files: ["reports"]`: folders of the program whose files its runs may
+    /// hand their caller, beside those the engine made.
+    pub files: Vec<String>,
+    /// What stands before its path at the server that is asked: that of a
+    /// member (`/members/desk`) or of a tenant. The program does not say it.
+    pub under: String,
     pub line: usize,
 }
 
 impl Expose {
+    /// Where its callers find it on their server.
+    pub fn at(&self) -> String {
+        format!("{}{}", self.under, self.path)
+    }
+
+    /// The same, as it was asked for.
+    pub fn found_under(&self, under: &str) -> Expose {
+        Expose {
+            under: under.to_string(),
+            ..self.clone()
+        }
+    }
+
     /// The endpoint's name: its path without the first stroke, `sdr`, or
     /// `sales_sdr` for `/sales/sdr`.
     pub fn name(&self) -> String {
@@ -4858,6 +4877,15 @@ impl File {
         self.policy
             .iter()
             .any(|r| matches!(r, Policy::VerifiedOnly(_)))
+    }
+    /// Whether what a tool answers is text someone outside wrote.
+    pub fn answers_from_outside(&self, full: &str) -> bool {
+        let short = full.rsplit('.').next().unwrap_or(full);
+        self.contract(full).is_some_and(|c| c.untrusted)
+            || self
+                .tools
+                .iter()
+                .any(|e| e.untrusted.iter().any(|n| n == short))
     }
     pub fn full_tool(&self, short: &str) -> Option<String> {
         self.tools

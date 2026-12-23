@@ -212,8 +212,8 @@ fn segment(pat: &str, id: &str) -> Option<String> {
 /// Every (method, path) the arms of a `match (method, segments)` hold: `_`
 /// and a name for the method are a GET and a POST.
 fn arms(body: &str, id: &str) -> Vec<(String, String)> {
-    let re =
-        regex::Regex::new(r#"\(\s*("[A-Z]+"|_|m)\s*,\s*((?:\[[^\]]*\]\s*\|?\s*)+)\)"#).unwrap();
+    let re = regex::Regex::new(r#"\(\s*("[A-Z]+"|_|m)\s*,\s*((?:\[[^\]]*\]\s*\|?\s*)+),?\s*\)"#)
+        .unwrap();
     let slice = regex::Regex::new(r#"\[([^\]]*)\]"#).unwrap();
     // Every `(<method>, [` of the body is an arm this reads, or the test
     // stops: a route written in a shape it does not know is not passed over.

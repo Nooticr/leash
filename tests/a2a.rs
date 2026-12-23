@@ -383,7 +383,7 @@ fn a_text_finds_its_input() {
             "t-8",
             json!([{"raw": "AAAA", "filename": "a.png"}]),
             -32005,
-            "a file is not taken",
+            "none of its inputs takes",
         ),
         ("t-9", json!([]), -32602, "at least one part"),
         ("", json!([{"text": "x"}]), -32602, "messageId"),

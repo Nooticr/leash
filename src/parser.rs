@@ -7493,9 +7493,22 @@ impl<'s> Parser<'s> {
                 "a2a" => e.a2a = self.yes_or_no("a2a", l)?,
                 "mcp" => e.mcp = self.yes_or_no("mcp", l)?,
                 "page" => e.page = self.yes_or_no("page", l)?,
+                "files" => {
+                    let many = self.eat_sym("[");
+                    while !self.is_sym("]") {
+                        e.files.push(self.string()?);
+                        if !many {
+                            break;
+                        }
+                        self.eat_sym(",");
+                    }
+                    if many {
+                        self.expect_sym("]")?;
+                    }
+                }
                 other => {
                     return Err(format!(
-                        "line {l}: an endpoint takes `describe`, `key`, `open`, `limit`, `origins`, `wait`, `a2a`, `mcp` and `page`, not `{other}`"
+                        "line {l}: an endpoint takes `describe`, `key`, `open`, `limit`, `origins`, `wait`, `a2a`, `mcp`, `page` and `files`, not `{other}`"
                     ))
                 }
             }

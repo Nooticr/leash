@@ -1145,6 +1145,8 @@ pub struct Runtime<'a, 'h> {
     worked: Vec<String>,
     /// The task `worked` was gathered for.
     worked_at: String,
+    /// The files its tools of this machine told it of: those it may hand in.
+    tool_files: Vec<String>,
     /// Time the checks of the `ensure` being evaluated took, and model turns
     /// its judge was paid: both go on the event that records the verdict.
     check_ms: i64,
@@ -1285,6 +1287,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             early: HashMap::new(),
             worked: vec![],
             worked_at: String::new(),
+            tool_files: vec![],
             check_ms: 0,
             judged: 0,
             told: Arc::new(AtomicBool::new(false)),
@@ -1579,6 +1582,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             early: HashMap::new(),
             worked: vec![],
             worked_at: String::new(),
+            tool_files: vec![],
             check_ms: 0,
             judged: 0,
             told: self.told.clone(),
@@ -6003,6 +6007,103 @@ impl<'a, 'h> Runtime<'a, 'h> {
         Ok((verdict, why, sure))
     }
 
+    /// Whether a file may be read for a model or a judge: in a server, not
+    /// any that a text happens to name (`sent.rs`).
+    fn readable(&self, path: &str) -> Result<(), String> {
+        crate::sent::read_by_a_server(path, self.file, |p| self.named_by_its_owner(p))
+    }
+
+    /// Whether whoever began this run, a person or the application, named
+    /// this file among its inputs. A run that a caller, another service or a
+    /// signal began has no such word.
+    fn named_by_its_owner(&self, path: &str) -> bool {
+        let of_theirs = match &self.origin {
+            Value::Object(m) => m.keys().all(|k| k == "who" || k == "zone"),
+            _ => true,
+        };
+        of_theirs
+            && self.journal.with(|j| {
+                j.events
+                    .first()
+                    .is_some_and(|e| crate::sent::says(&e["data"]["inputs"], path))
+            })
+    }
+
+    /// What a tool answered an agent, kept while its task lasts: what its
+    /// checks look at, and which files it was told of.
+    fn gathered(&mut self, full: &str, answer: String) {
+        if self.is_a_command(full) && !self.file.answers_from_outside(full) {
+            fn walk(v: &Value, out: &mut Vec<String>) {
+                match v {
+                    Value::String(s) if s.len() < 4096 && Path::new(s).is_file() => {
+                        out.push(s.clone())
+                    }
+                    Value::Array(all) => all.iter().for_each(|v| walk(v, out)),
+                    Value::Object(m) => m.values().for_each(|v| walk(v, out)),
+                    _ => {}
+                }
+            }
+            let said = serde_json::from_str::<Value>(answer.trim())
+                .unwrap_or_else(|_| Value::from(answer.trim()));
+            walk(&said, &mut self.tool_files);
+        }
+        self.worked.push(answer);
+    }
+
+    /// Whether a tool is a command of this machine, whose answer is its own. A
+    /// file it reads out or a row of a database may be anybody's words.
+    fn is_a_command(&self, full: &str) -> bool {
+        let set = full.split('.').next().unwrap_or("");
+        let runs = |e: &crate::ast::Endpoint| e.cli || e.hub || e.command.is_some();
+        self.file.tools.iter().any(|e| e.name == set && runs(e))
+    }
+
+    /// Whether a tool works on another machine: a service, not a command.
+    fn is_elsewhere(&self, full: &str) -> bool {
+        let set = full.split('.').next().unwrap_or("");
+        self.file
+            .tools
+            .iter()
+            .any(|e| e.name == set && !(e.builtin || e.cli || e.hub || e.db || e.command.is_some()))
+    }
+
+    /// The file a result names that is not the agent's to hand over: neither
+    /// the program's nor one it was given, by its task, by the run or by a
+    /// tool of this machine. A page it read may have told it to.
+    fn not_its_file(&self, t: &Task, v: &Value) -> Option<String> {
+        let given = |path: &str| {
+            self.named_by_its_owner(path)
+                || self.tool_files.iter().any(|p| p == path)
+                || t.reads
+                    .iter()
+                    .filter_map(|n| self.scopes.iter().rev().find_map(|s| s.get(n)))
+                    .any(|v| crate::sent::says(v, path))
+        };
+        crate::sent::misplaced(v, &t.out_type, self.file, &given).map(|path| {
+            format!(
+                "`{}` names a file, {}, that is not one of the program's, nor one this task was given: hand in one that was",
+                t.out_name,
+                expr::short(&Value::String(path), 200)
+            )
+        })
+    }
+
+    /// What a tool answered, as its type. A tool elsewhere may give the
+    /// address of a file, or a file itself (which is kept): not the path of
+    /// one of this machine's.
+    pub(crate) fn answer_as(&self, full: &str, v: &Value, ty: &Type) -> Result<Value, String> {
+        let v = expr::conform_answer(v, ty, self.file)?;
+        if self.is_elsewhere(full) && self.host.live() {
+            if let Some(path) = crate::sent::misplaced(&v, ty, self.file, &|_| false) {
+                return Err(format!(
+                    "it names a file of this machine, {}, and `{full}` works on another: such a tool gives the address of a file, or the file itself",
+                    expr::short(&Value::String(path), 200)
+                ));
+            }
+        }
+        Ok(v)
+    }
+
     /// What `with [...]` shows the judges now: the values it names, as
     /// pictures to look at and words to read.
     fn shown_to_judges(
@@ -6018,6 +6119,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Value::Null => vec![],
             one => vec![one],
         };
+        for path in items.iter().filter_map(|v| v.as_str()) {
+            if crate::media::named_as(path, &crate::media::IMAGE) {
+                self.readable(path).map_err(|m| format!("judge: {m}"))?;
+            }
+        }
         crate::media::shown(&items, self.file.root.as_deref(), self.host.live())
             .map_err(|m| format!("judge: {m}"))
     }
@@ -7446,6 +7552,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     _ => {}
                 }
             }
+            // What an agent that writes down speech is given is read too.
+            let listened = t
+                .reads
+                .iter()
+                .filter(|_| agent.does == Some(crate::catalogue::Kind::SpeechToText))
+                .filter_map(|n| scope.get(n)?.as_str());
+            for path in shown.iter().map(String::as_str).chain(listened) {
+                self.readable(path).map_err(|e| {
+                    Fault::Attempt(
+                        format!("task `{}` reads a file it cannot be shown: {e}", t.name),
+                        0,
+                    )
+                })?;
+            }
             if shown.is_empty() {
                 crate::seen::Shown::default()
             } else {
@@ -7526,6 +7646,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // before a refusal is no less computed after it.
         if self.worked_at != a {
             self.worked.clear();
+            self.tool_files.clear();
             self.worked_at = a.to_string();
         }
         if agent.tool_calls.as_deref() == Some("json") && t.fixes.is_empty() {
@@ -8120,7 +8241,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // Held to its contract like any answer.
                 let output = self.file.contract(&full).and_then(|c| c.output.as_ref());
                 let held = match (again, output) {
-                    (Ok(v), Some(ty)) => expr::conform_answer(&v, ty, self.file)
+                    (Ok(v), Some(ty)) => self
+                        .answer_as(&full, &v, ty)
                         .map(|v| expr::text(&v))
                         .map_err(|why| (true, why)),
                     (Ok(v), None) => Ok(expr::text(&v)),
@@ -9035,7 +9157,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     continue;
                 }
                 if let Some((content, _)) = had {
-                    self.worked.push(content.clone());
+                    self.gathered(&full, content.clone());
                     if !answered_by.contains(&call.name) {
                         answered_by.push(call.name.clone());
                     }
@@ -9137,7 +9259,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             answered_by.push(call.name.clone());
                         }
                         last.insert(full.clone(), (again.clone(), answer.clone()));
-                        self.worked.push(answer.clone());
+                        self.gathered(&full, answer.clone());
                         results.push(ToolResult {
                             id: call.id.clone(),
                             name: call.name.clone(),
@@ -9163,7 +9285,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                     answered_by.push(call.name.clone());
                                 }
                                 last.insert(full.clone(), (again.clone(), answer.clone()));
-                                self.worked.push(answer);
+                                self.gathered(&full, answer);
                             }
                             results.push(ToolResult {
                                 id: call.id.clone(),
@@ -9552,7 +9674,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                         answered_by.push(call.name.clone());
                                     }
                                     last.insert(full.clone(), (again.clone(), answer.clone()));
-                                    self.worked.push(answer);
+                                    self.gathered(&full, answer);
                                 }
                                 results.push(ToolResult {
                                     id: call.id.clone(),
@@ -9679,7 +9801,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let mut unfit = None;
                 let mut answered_unfit = false;
                 let (content, is_error) = match (answered, output) {
-                    (Ok(v), Some(ty)) => match expr::conform_answer(&v, ty, self.file) {
+                    (Ok(v), Some(ty)) => match self.answer_as(&full, &v, ty) {
                         Ok(v) => (expr::text(&v), false),
                         Err(why) => {
                             unfit = Some(why);
@@ -9733,7 +9855,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let in_doubt =
                     is_error && t.requires.contains(&call.name) && self.file.is_once(&full);
                 if !is_error {
-                    self.worked.push(content.clone());
+                    self.gathered(&full, content.clone());
                     if !answered_by.contains(&call.name) {
                         answered_by.push(call.name.clone());
                     }
@@ -10243,6 +10365,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // tasks gather theirs, and the task takes up where it was.
         let worked = std::mem::take(&mut self.worked);
         let worked_at = std::mem::take(&mut self.worked_at);
+        let tool_files = std::mem::take(&mut self.tool_files);
         let early = std::mem::take(&mut self.early);
         let checks = std::mem::take(&mut self.checks);
         let levels = std::mem::take(&mut self.levels);
@@ -10257,6 +10380,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let res = given.and_then(|_| self.workflow(wf, &child, &cp));
         self.worked = worked;
         self.worked_at = worked_at;
+        self.tool_files = tool_files;
         self.early = early;
         self.checks = checks;
         self.levels = levels;
@@ -11532,6 +11656,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         n: u32,
     ) -> Result<(), String> {
         if let Some(m) = self.misshapen(t, v) {
+            self.emit(a, p, "output.rejected", n, json!({"reason": m}));
+            return Err(m);
+        }
+        if let Some(m) = self.not_its_file(t, v) {
             self.emit(a, p, "output.rejected", n, json!({"reason": m}));
             return Err(m);
         }

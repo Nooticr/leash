@@ -543,7 +543,7 @@ fn told(view: &Value) -> Value {
 }
 
 /// Where a run stands (`endpoint::view`), as the answer of a tool.
-pub fn outcome(view: &Value) -> Value {
+pub fn outcome(view: &Value, whole: &[crate::sent::Whole]) -> Value {
     let run = told(view);
     let state = view["state"].as_str().unwrap_or("");
     let open = view["asks"].as_array().is_some_and(|a| !a.is_empty());
@@ -554,6 +554,17 @@ pub fn outcome(view: &Value) -> Value {
         _ => None,
     };
     let mut content = vec![json!({"type": "text", "text": run.to_string()})];
+    // The files it gives, for a client that can show them.
+    for (name, mime, bytes) in whole {
+        let data = crate::endpoint::base64(bytes);
+        content.push(match mime.split('/').next() {
+            Some(kind @ ("image" | "audio")) => {
+                json!({"type": kind, "data": data, "mimeType": mime})
+            }
+            _ => json!({"type": "resource", "resource": {
+                "uri": format!("file:///{name}"), "mimeType": mime, "blob": data}}),
+        });
+    }
     if let Some(next) = next {
         content.push(json!({"type": "text", "text": next}));
     }

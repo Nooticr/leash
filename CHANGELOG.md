@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+**Security: a caller of an exposed workflow could have any file of the server read.** Where an
+`expose`d workflow had an input of a file type (`Image`, `Audio`, `Video`, `Document`, `Model3D`, `File`),
+or asked its caller for one, a caller could give the path of any file the server can read, its `.env`
+included, and the agent was shown it. A text that named a picture was read the same way. **2.8.0 and the
+versions before it have this hole: until you run a version that has this fix, do not expose a workflow
+that takes a file, nor one whose agents are shown a caller's text and can see pictures.** Now:
+
+- A caller **sends** a file, `{"name": "receipt.png", "data": "<base64>"}`, over HTTP, the socket, MCP and
+  A2A, or from the workflow's page, and names none. **This changes what a client sends**: a path is a `400`.
+  An `https://` address is taken as before. A webhook gives an address, never a path.
+- What a run gives is fetched at an address of its own (`files`, `GET /sdr/runs/{id}/files/{name}`), where the
+  result had a path of the server. `files: "reports"` in the `expose` names other folders callers may be given from.
+- An agent that hands in a file which is neither the program's nor one it was given is refused, and told so.
+- `leash serve` shows a model no file from outside the program's folder, whatever names it.
+  `LEASH_FILES=/srv/plans` lets it read from other folders.
+- A `remote` agent is sent files, and what it makes comes back: neither side needs the other's disk.
+
 **What was done for nothing is put right.** `undo { call cancel_hotel(key: key) -> gone:
 Text }` next to a step says how it is taken back. When the workflow fails, or is stopped,
 the `undo`s it reached are played, the last first, each once, a crash in the middle

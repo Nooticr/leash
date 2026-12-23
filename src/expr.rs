@@ -2343,6 +2343,31 @@ pub fn schema(t: &Type, f: &File) -> Value {
     schema_with(t, f, true)
 }
 
+thread_local! {
+    /// How a file is written: as its path, as a caller sends one, or as a
+    /// caller is given one.
+    static A_FILE: std::cell::Cell<fn(&Type) -> Option<Value>> =
+        const { std::cell::Cell::new(|_| None) };
+}
+
+/// The same for whoever is on another machine: a file is sent whole, and not
+/// named by a path only this one knows.
+pub fn schema_sent(t: &Type, f: &File) -> Value {
+    schema_where(t, f, |t| Some(crate::sent::schema(t)))
+}
+
+/// The same for what a caller is given.
+pub fn schema_given(t: &Type, f: &File) -> Value {
+    schema_where(t, f, crate::sent::schema_given)
+}
+
+fn schema_where(t: &Type, f: &File, a_file: fn(&Type) -> Option<Value>) -> Value {
+    let was = A_FILE.replace(a_file);
+    let out = schema(t, f);
+    A_FILE.set(was);
+    out
+}
+
 fn schema_with(t: &Type, f: &File, full: bool) -> Value {
     schema_in(t, f, full, &mut vec![])
 }
@@ -2397,6 +2422,9 @@ fn schema_named(t: &Type, f: &File, full: bool, inside: &mut Vec<String>) -> Val
             },
             "required": ["money", "currency"],
         }),
+        t if crate::sent::is_file(t) && A_FILE.get()(t).is_some() => {
+            A_FILE.get()(t).unwrap_or_default()
+        }
         Type::Audio => {
             json!({"type": "string", "description": "The path of a recording (.wav, .mp3, ...)"})
         }

@@ -65,6 +65,14 @@ workflow quick(name: Text) -> Text {
   if name == "clerk" { ask clerk -> ok: Approval { label: "Let them in?" } }
   return "Hello {name},\\nand welcome."
 }
+
+type Kept { photo: Image  papers: List<File>  signed: Document }
+workflow papers(photo: Image, papers: List<File> = [], other: File?) -> Kept {
+  expose "/papers" as client { key: HELLO_KEY  page: yes }
+  access { run: [owner, client]  decide: [owner, client] }
+  ask client -> signed: Document { label: "The signed page?"  show: { photo: photo } }
+  return Kept { photo: photo, papers: papers, signed: signed }
+}
 `;
 
 const freePort = () => new Promise((ok) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => ok(port)); }); });
@@ -227,6 +235,37 @@ async function main() {
     await locked.getByRole("button", { name: "Yes, stop it" }).click();
     await locked.getByText("Stopped", { exact: true }).waitFor();
     await shot(locked, "stopped");
+
+    // Files: chosen in a box, sent whole, and saved from what the run gives.
+    await locked.goto(`${base}/papers`);
+    await locked.getByLabel("Key").fill(KEY);
+    await locked.getByRole("button", { name: "Go on" }).click();
+    const choose = (name, all) => locked.getByLabel(name, { exact: true }).setInputFiles(all);
+    const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+    await locked.getByRole("button", { name: "Start" }).waitFor();
+    await choose("Photo", { name: "big.png", mimeType: "image/png", buffer: Buffer.alloc(12 * 1024 * 1024) });
+    await locked.getByRole("button", { name: "Start" }).click();
+    await locked.getByRole("alert").getByText("big.png is too large").waitFor();
+    await choose("Photo", { name: "not one.png", mimeType: "image/png", buffer: Buffer.from("words") });
+    await locked.getByRole("button", { name: "Start" }).click();
+    await locked.getByRole("alert").getByText("a picture is wanted").waitFor();
+    await choose("Photo", { name: "my photo.png", mimeType: "image/png", buffer: PNG });
+    await choose("Papers", [{ name: "a.txt", mimeType: "text/plain", buffer: Buffer.from("first") }, { name: "b.txt", mimeType: "text/plain", buffer: Buffer.from("second") }]);
+    await shot(locked, "files");
+    await locked.getByRole("button", { name: "Start" }).click();
+    await locked.getByRole("heading", { name: "The signed page?" }).waitFor();
+    const seen = () => locked.waitForFunction(() => { const i = document.querySelector("img.given"); return i && i.complete && i.naturalWidth === 1; });
+    await seen();
+    await choose("Your answer", { name: "signed.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 signed") });
+    await locked.getByRole("button", { name: "Send" }).click();
+    await locked.getByText("Done", { exact: true }).waitFor();
+    await seen();
+    await shot(locked, "given");
+    assert.equal(await locked.getByRole("button", { name: /^Save / }).count(), 4);
+    const [saved] = await Promise.all([locked.waitForEvent("download"), locked.getByRole("button", { name: "Save b.txt" }).click()]);
+    assert.equal(saved.suggestedFilename(), "b.txt");
+    assert.equal(fs.readFileSync(await saved.path(), "utf8"), "second");
+
     const next = await locked.context().newPage();
     await next.goto(`${base}/hello`);
     await next.getByRole("heading", { name: "This page asks for a key" }).waitFor();

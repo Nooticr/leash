@@ -980,6 +980,9 @@ out: Outreach = task reach {
   workflow has an input named `goal`, the task's goal goes in it, with what
   the task's last attempt was refused for. An input the endpoint does not
   take, or one it needs and is not given, fails the attempt and says which.
+- **Files** go with it. A `File`, an `Image` and the like among the inputs is sent
+  whole (11 MB at most), and those of the result are fetched and kept under
+  `out/files/` here: neither side reads the other's disk.
 - **What comes back.** The run's result is the task's result. It is held to
   the task's type and its `ensure`s here, exactly as a model's would be: a
   remote agent is trusted no more than a local one. What the other side
@@ -1033,8 +1036,10 @@ agent pricing(item: Text) {
   was refused.
 - **What it hands over** (its artifacts, or the message it answers with) is
   read as a value of the task's type, from its data or from the JSON in its
-  text, and is held to the type and the `ensure`s. A file is not read, and
-  fails the attempt.
+  text, and is held to the type and the `ensure`s.
+- **Files** among the inputs go as parts of the message, beside the data that names
+  them. Those it hands over are kept under `out/files/`, and are the result
+  where the task's type is a file, or where its data names them.
 - **When it asks** its caller something, or to sign in, the attempt fails
   with its question, and the task there is told to stop; so it is when the
   `timeout` passes or this run is stopped.
@@ -3080,6 +3085,22 @@ main(plan: Document, site: List<Image>, walk: Video, memo: Audio, part: Model3D)
   the values it reads. A text that names a picture is shown as one, as it
   always was. A file is read from where the engine was started or from the
   program's folder; one that is not there fails the attempt and says so.
+- **Which files.** A path is a text, and whoever wrote the text says which file
+  is read. So a path is held to who may name it:
+
+  | who names the file | what it may name |
+  |---|---|
+  | the program, and whoever starts it (`leash run`, `POST /runs`) | any file |
+  | an agent, in what it hands in; a service, in what it answers | a file of the program's folder or of one its tools work in (`root:`), one the engine made, and one it was given: by its task, by the run or by a command of this machine |
+  | a caller of an exposed workflow, a webhook | none: it sends the file itself, or an `https://` address (§12, *Files*) |
+
+  An agent that names another has its result refused, and is told so: a page it
+  read may have told it to. Under `leash serve`, where any text of a run may be a
+  stranger's, no file outside the second line is shown to a model at all, whatever
+  names it; `LEASH_FILES=/srv/plans:/srv/photos` lets the server read from
+  folders of its own. The program's keys (`.env`), its source, its journals and
+  `.git` are of none of these. What else is in the program's folder, one of its
+  agents can be led to name: keep what none should see somewhere else.
 - **What it is** is said by its first bytes, then by its name: a picture,
   a recording, a video, a PDF, an office file (Word, Excel, PowerPoint,
   OpenDocument), a file of text, a 3D model, or other bytes.
@@ -11551,6 +11572,7 @@ outside. No server of yours stands between.
   whoever's opened it. All of a body is untrusted text (§8), unless its type marks
   the fields that are (`title: Text untrusted`), which says of the others that they
   are the service's own.
+- *A file* in it is an address, `http://` or `https://`: a path is a `422`.
 - *Tenants and members.* A tenant's service calls `/tenants/<id>/github`, and signs
   with that tenant's own key (`<KEY>__<TENANT>`, or the one given in `PUT
   /tenants/<id>`); one with no key has no such address (`404`). A member's webhook
@@ -11575,6 +11597,8 @@ workflow main(goal: Text, seller: Text = "Atelier Nord") -> Outreach {
     wait:     20s                            // how long a call may be held
     a2a:      yes                            // an agent to others too (Agent2Agent)
     mcp:      yes                            // a tool to assistants too (Model Context Protocol)
+    page:     yes                            // a page of its own, for people
+    files:    "reports"                      // a folder whose files its callers may be given
   }
   access { run: [owner, client]  decide: [owner] }
   …
@@ -11602,6 +11626,7 @@ GET  /sdr/openapi.json           the same, as an OpenAPI 3.1 document
 POST /sdr                        {"inputs": {…}}  -> 201 and the run        ?wait=20
 GET  /sdr/runs/{id}              the run, as its caller sees it             ?wait=20
 GET  /sdr/runs/{id}/events       the same as it happens (server-sent events)
+GET  /sdr/runs/{id}/files/{name} a file the run gives
 POST /sdr/runs/{id}/answers      {"ask", "answer", "value", "n"}  what the run asked its caller
 POST /sdr/runs/{id}/cancel       {"reason"}  stops the run                  ?wait=20
 DELETE /sdr/runs/{id}            the same
@@ -11628,6 +11653,7 @@ values, not the program's workers, so such an input must have a default.
   "asks":   [{ "ask", "n", "message", "choices", "context", "schema" }],   // open questions put to the caller's role
   "said":   ["Reading about the company", …],               // the workflow's own `say`
   "shown":  …,                       // what it says of itself now (`show`, §6)
+  "files":  [{ "name", "href" }],                           // the files among these, and where each is fetched
   "usage":  { "model_turns", "input_tokens", "output_tokens" } }
 ```
 
@@ -11642,6 +11668,32 @@ with the run and a `Location`. A call that must not begin two runs sends
 `Idempotency-Key: <its own name for the request>`: asked again under the
 same key, the endpoint answers `200` with the run it had begun; under the
 same key with other inputs, `409`.
+
+**Files.** A caller has no file on the server, and which ones are there is not
+its to say, nor to find out. Where an input is a file (`Image`, `Audio`, `Video`,
+`Document`, `Model3D`, `File`, or a list or a type that holds one), it **sends**
+it:
+
+```
+POST /sdr   {"inputs": {"photo": {"name": "front.jpg", "data": "<its bytes, in base64>"}}}
+```
+
+- *What it may send* is what the card says. The file's first bytes must be of the
+  kind the type asks for (`photo: Image` refuses a text named `.jpg`). It weighs 11 MB at
+  most, and a call 16. An `https://` address does as well, and is given to the
+  program as it is. A path is refused, `400`, whether or not there is such a file.
+- *Where it goes.* It is kept under `out/files/`, by its name and what it holds, so
+  the same file sent twice is one; the program has its path. A call that is
+  refused, for its inputs or its `limit`, leaves none.
+- *What a run gives* back is in `files`: those of its result, and of what it shows
+  and asks. The result says the `href` of a file where the program has its path; it
+  is fetched there, as an attachment, by who may see the run. Only what the engine
+  made goes out this way (what was sent, drawn, spoken, downloaded, what a tool
+  answered as a file), and what is in the folders the endpoint names: `files:
+  "reports"`, or a list. Any other path of a result stays a text: an agent
+  misled by what it read could have named it.
+- An answer that is a file is sent the same way. So it is over the socket, over
+  A2A and MCP, and from a page.
 
 **Waiting.** `?wait=N` (seconds), or `Prefer: wait=N`, holds a `POST` or a
 `GET` of a run until it is done, failed or asks its caller something, at
@@ -11719,7 +11771,7 @@ the program already says, with nothing to write for it:
   (`research_topic` is "Research topic"), with its `///` comment beside it and
   its default already there: one of a few words is a choice, a `Bool` a tick, a
   `Url` and a number are held to be one, a list has a line or a group of boxes
-  for each, a record a box for each field, an `enum` a choice and the boxes of
+  for each, a record a box for each field, a file a box to choose it from, an `enum` a choice and the boxes of
   what was chosen, an amount its figures and its currency. A form of a value
   the page has no box for is written as JSON. The address may fill boxes
   (`/research?topic=tea&depth=2`) and begins nothing.
@@ -11727,7 +11779,7 @@ the program already says, with nothing to write for it:
   `#`: loaded again, or sent to somebody the endpoint lets in, it is the same
   run). It shows what the run says (`say`), how it stands (`show`), and each
   question put to the caller's role with the boxes for its answer. At the end
-  it gives the result, or the program's own words for why there is none and the form as it was
+  it gives the result, its pictures shown and its files to save, or the program's own words for why there is none and the form as it was
   left. A run under way can be stopped.
 - *Nothing more than a caller has.* The page calls the endpoint as any client
   does and sees what a caller sees. It holds nothing of the program itself, so
@@ -11743,7 +11795,7 @@ the program already says, with nothing to write for it:
 
 It is for a workflow that somebody begins and answers in one sitting. A page of
 an application's own, with its words, its colours and its steps, is written
-against the endpoint, or with a client (`leash client`).
+against the endpoint.
 
 **As an agent to others: `a2a: yes`.** The endpoint also speaks
 [Agent2Agent](https://a2a-protocol.org), so that an agent or an application
@@ -11760,13 +11812,15 @@ POST /sdr/a2a                           JSON-RPC: SendMessage, SendStreamingMess
 - *A run is a task.* Under way, or waiting on the program's own people, it is
   `WORKING`; when it asks its caller something, `INPUT_REQUIRED`, with the
   question in words and as data; `COMPLETED`, it has one artifact, the
-  workflow's result: a text, or its value as data. What the workflow says
+  workflow's result: a text, or its value as data, and its files as parts beside it. What the workflow says
   (`say`) is the message of its status. What leaves is what leaves an
   endpoint, and nothing more.
 - *What begins one* is a message whose data part holds the inputs by name. A
   text goes to the input named `goal`, or else to the first `Text` input that
   must be given and is not; a text that is the JSON of the inputs is read as
-  them. Files are refused. The `messageId` is what `Idempotency-Key` is: the
+  them. A file (`raw`, with its `filename`) goes to the input whose value in the data
+  is its name, or else to the first that takes a file and has none; where no
+  input takes one, it is refused. The `messageId` is what `Idempotency-Key` is: the
   same message again is the same task.
 - *An answer* is a message that names the task: the value asked for, or one of
   the words offered, alone (`approve`). A text that means yes and does not say
@@ -11798,7 +11852,8 @@ tenant), which an endpoint of the program cannot take then:
 - *The answer* is the run as its caller sees it, as JSON and in text: its `id`,
   its `state` and, once it is `done`, its `result`. A call is held as long as the
   endpoint's `wait`; a run still under way then goes on by itself, and the answer
-  says to look at it again. A refused input, a run that `failed` and a `limit`
+  says to look at it again. The files a run gives are in the answer of its end, as
+  pictures, recordings and embedded files, up to 11 MB together. A refused input, a run that `failed` and a `limit`
   that is reached are errors of the tool, in words the model can act on.
 - *What the run asks* of its caller goes to the person at the other end, not to
   the model, when their client can ask them (`elicitation`, in the version that
@@ -11840,6 +11895,9 @@ and versions as `POST /mcp`:
 - *Where.* The program works in its own folder, wherever the command was started
   from; its runs are kept there, under `runs/`, unless `--runs` says another. A
   `leash serve` may have the same folder at the same time.
+- *Files.* A model cannot write out a file's bytes: here an input that is a file
+  is its path, in the program's folder or one of `LEASH_FILES`, and a run gives the
+  paths of its own.
 - *For as long as it is open* it does what a server does: runs that wait go on,
   schedules begin. When its input ends, what is under way has five seconds to end;
   a run that is cut goes on from its journal at the next start.
@@ -11864,7 +11922,8 @@ and versions as `POST /mcp`:
   (CORS), and a socket opened by a page of another is refused. With none,
   no page may: a call that names an origin not on the list is refused
   whatever it is. A call that says no `Origin` is not a page's.
-- *Size and time.* A body over 1 MiB is refused, as are over-long headers;
+- *Size and time.* A body over 1 MiB is refused (16 MiB where a workflow takes a
+  file from its callers), as are over-long headers;
   a caller that stops sending is dropped after thirty seconds.
 - *The owner's routes.* Once a program exposes anything, `/runs`,
   `/workflows`, `/signals` and the rest answer only with `LEASH_TOKEN`, or,
@@ -12564,8 +12623,10 @@ prints the command if it is not; `leash deploy` never stores credentials.
   another waits for (`run`, `await`) cannot go on in a fresh one.
 - **Pages** are drawn from the program (`page: yes`, `leash serve --view`): their words are its
   labels and comments, and there is nothing to say of their layout, their colours or a form of
-  several steps. That is a page of the application's own, over the endpoint. A person cannot send a file
-  from one: a `File` input is a path on the server.
+  several steps. That is a page of the application's own, over the endpoint.
+- **Files sent by a caller** come in the call, 11 MB each at most: there is no upload in
+  parts. What is larger is given by its `https://` address. Nothing under `out/files/` is
+  deleted by the engine: how long files are kept is the server's to say.
 - **Packages** (§1) come from git or from a folder: there is no registry. A
   range of versions takes the highest tag in it on its own: two declarations
   of one package whose ranges take two commits are refused, not reconciled

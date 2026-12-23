@@ -183,7 +183,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if let Some(answer) = found {
             let answer = serde_json::from_str::<Value>(answer.trim())
                 .unwrap_or_else(|_| Value::from(answer));
-            let value = expr::conform_answer(&answer, &c.out_type, self.file).map_err(|m| {
+            let value = self.answer_as(&full, &answer, &c.out_type).map_err(|m| {
                 Stop::Failed(format!(
                     "`call {}`: what it answered when it was done is not a {}: {m}",
                     c.tool,
@@ -327,7 +327,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 } => {
                     let answer = serde_json::from_str::<Value>(answer.trim())
                         .unwrap_or_else(|_| Value::from(answer));
-                    let value = expr::conform_answer(&answer, &c.out_type, self.file)
+                    let value = self
+                        .answer_as(&full, &answer, &c.out_type)
                         .map_err(|m| Stop::Failed(format!("`call {}`: {m}", c.tool)))?;
                     self.emit(
                         a,
@@ -413,7 +414,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         Value::String(t) => t.clone(),
                         other => other.to_string(),
                     };
-                    let fit = expr::conform_answer(v, &c.out_type, self.file).is_ok();
+                    let fit = self.answer_as(&full, v, &c.out_type).is_ok();
                     self.once_settle(&full, value, Ok((&text, fit)))
                 }
                 Err(m) => self.once_settle(&full, value, Err(m)),
@@ -443,7 +444,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         // A tool answers in text. Held to another type, the
         // text is read as the value it spells.
-        let value = expr::conform_answer(&answer, &c.out_type, self.file).map_err(|m| {
+        let value = self.answer_as(&full, &answer, &c.out_type).map_err(|m| {
             Stop::Failed(format!(
                 "`call {}`: what it answered is not a {}: {m}",
                 c.tool,

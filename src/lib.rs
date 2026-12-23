@@ -110,6 +110,7 @@ pub mod sampling;
 pub mod schedule;
 pub mod scoring;
 pub mod seen;
+pub mod sent;
 pub mod serve;
 pub mod serve_local;
 pub mod serve_ops;

@@ -22,4 +22,6 @@ input[type="checkbox"] { min-height: 0; width: 1.125rem; height: 1.125rem; verti
 .ask h2:focus-visible { outline: none; }
 .result ul { margin: 0; padding-left: 1.25rem; } .result dl { margin: 0; }
 .result .text { white-space: pre-wrap; }
+.given { display: block; max-width: 100%; max-height: 24rem; margin: .25rem 0 .5rem; border: 1px solid var(--line); border-radius: 6px; }
+.result .file button { max-width: 100%; overflow-wrap: anywhere; }
 .stopping { margin-top: 2rem; }
