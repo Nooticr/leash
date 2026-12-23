@@ -133,6 +133,7 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
                 field("log", Type::Text),
                 field("failed", Type::Optional(Box::new(Type::Text))),
                 field("attempts", Type::Int),
+                field("turns", Type::Int),
             ],
             vec![
                 doc(
@@ -149,6 +150,7 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
                     "why it gave nothing, in the words of its last failure; none when it gave its result",
                 ),
                 doc("attempts", "how many times it was tried"),
+                doc("turns", "how many times its model answered, over all its attempts"),
             ],
         ),
         (
@@ -225,6 +227,7 @@ pub fn read<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
     let mut attempt = 1;
     // How often it was tried, and what the last try fell on.
     let mut tried = 0;
+    let mut turns = 0;
     let mut failed = Value::Null;
     let words = |v: &Value| match v {
         Value::String(s) => s.clone(),
@@ -245,6 +248,7 @@ pub fn read<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
                 }
             }
             "agent.turn" => {
+                turns += 1;
                 let said = d["reply"]["text"].as_str().or(d["text"].as_str());
                 let said = said.unwrap_or("").trim();
                 if !said.is_empty() {
@@ -322,7 +326,7 @@ pub fn read<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
         }
     }
     json!({"so_far": so_far, "calls": calls, "log": log.join("\n"),
-        "failed": failed, "attempts": tried})
+        "failed": failed, "attempts": tried, "turns": turns})
 }
 
 /// What a task hands in, as a text: the one value it is given under its own

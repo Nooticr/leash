@@ -488,8 +488,43 @@ main(company: Text = "Nord") {
   program's to say, and are refused here:
 
 ```text
-main.leash:7:7: agent `sdr` is `remote`: `model` is said by the workflow on the other side, which has its own agents; here it takes `url`, `key`, `timeout`, `max_turns`, `price` and `on fail`
+main.leash:7:7: agent `sdr` is `remote`: `model` is said by the workflow on the other side, which has its own agents; here it takes `url`, `key`, `headers`, `timeout`, `max_turns`, `price` and `on fail`
 ```
+
+### What a gateway wants said
+
+Many teams put a gateway in front of their models, or in front of their agents, and it wants a
+word of its own in every request: which team asks, which project pays, a key of the gateway
+beside the key of the model. `headers` says it, in any agent: a text, or the NAME of the variable
+that holds it, always so for a key.
+
+*Listing 5-21b: two agents behind one gateway (main.leash)*
+
+```leash
+use roles { owner }
+
+agent writer {
+  provider: openai
+  url:      "https://gateway.example.com/v1"
+  model:    "small"
+  key:      MODEL_KEY
+  headers { "X-Team": "growth"  "X-Gateway-Key": GATEWAY_KEY }
+}
+
+agent reviewer from writer {
+  model: "large"
+  headers { "X-Team": "quality" }
+}
+
+main(topic: Text = "autumn") {
+  agents: [writer, reviewer]
+  let draft = task "One sentence on {topic}"
+  return task "Correct this: {draft}" { by: reviewer }
+}
+```
+
+An agent written `from` another says its headers too, but for one it writes itself: `reviewer`
+sends the same `X-Gateway-Key`, and its own `X-Team`. `leash doctor` lists the variables.
 
 ### An agent built with something else
 

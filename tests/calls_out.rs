@@ -340,3 +340,132 @@ fn a_test_counts_what_happened() {
     refused(&of("expect !emitted payed"), "payed");
     refused(&of("expect notified nobody"), "nobody");
 }
+
+/// `body payload`: one input is what is sent, as it is, and the others go in
+/// the query. A text goes as a text.
+#[test]
+fn an_input_is_the_whole_body_of_a_request() {
+    let (port, asked) = service();
+    let api = |tool: &str| {
+        format!("use roles {{ owner }}\ntype Paid {{ id: Int, note: Text? }}\napi out {{ url: \"http://127.0.0.1:{port}\"  {tool} }}\n")
+    };
+    let src = api("tool tell(kind: Text, payload: Json) -> Text once post \"/hook\" body payload \"Tells.\"  tool paid(p: Paid) -> Text once put \"/paid\" body p \"Tells.\"  tool write(id: Int, words: Text) -> Text once { post \"/notes/{id}\" body words describe: \"Writes.\" }")
+        .replace("tool write(id: Int, words: Text) -> Text once { post", "tool write { input { id: Int, words: Text } output: Text once post");
+    let src = src
+        + "main(payload: Json) -> Text {\n  call tell(kind: \"a b\", payload: payload) -> a: Text\n  call paid(p: Paid { id: 7 }) -> b: Text\n  call write(id: 3, words: r\"[plain, words]\") -> c: Text\n  return a + b + c\n}\n";
+    let given = json!({"payload": [1, {"of": "theirs"}]});
+    let out = play(&src, given);
+    assert!(matches!(out, Outcome::Done(_)), "{out:?}");
+    let sent = asked.lock().unwrap().clone();
+    assert_eq!(
+        sent[0],
+        (
+            "POST /hook?kind=a%20b".into(),
+            r#"[1,{"of":"theirs"}]"#.into()
+        )
+    );
+    let paid: Value = serde_json::from_str(&sent[1].1).unwrap();
+    assert_eq!((sent[1].0.as_str(), &paid["id"]), ("PUT /paid", &json!(7)));
+    assert_eq!(sent[2], ("POST /notes/3".into(), "[plain, words]".into()));
+    let main = "main { return \"x\" }";
+    for (tool, why) in [
+        (
+            "tool t(a: Json) -> Text get \"/x\" body a \"T.\"",
+            "a `get` has no body",
+        ),
+        (
+            "tool t(a: Json) -> Text once post \"/x\" body b \"T.\"",
+            "it has no input `b`",
+        ),
+        (
+            "tool t(a: Text) -> Text once post \"/x/{a}\" body a \"T.\"",
+            "`a` is in its path already",
+        ),
+        (
+            "tool t(a: Json?) -> Text once post \"/x\" body a \"T.\"",
+            "`a` may be none",
+        ),
+        (
+            "tool t(a: File) -> Text once post \"/x\" body a \"T.\"",
+            "a file is not sent this way",
+        ),
+    ] {
+        refused(&(api(tool) + main), why);
+    }
+}
+
+/// What every request to an agent's model says beside: a gateway in front of
+/// it asks for the name of a team, a trace, a key of its own.
+#[test]
+fn a_model_is_sent_the_headers_its_agent_fixes() {
+    std::env::set_var("CALLS_OUT_GATE_KEY", "gate-123456789");
+    let at = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = at.local_addr().unwrap().port();
+    let heard: Arc<Mutex<Vec<String>>> = Default::default();
+    let kept = heard.clone();
+    std::thread::spawn(move || {
+        for s in at.incoming().flatten() {
+            let mut r = BufReader::new(&s);
+            let (mut said, mut length) = (String::new(), 0);
+            loop {
+                let mut line = String::new();
+                r.read_line(&mut line).unwrap();
+                let low = line.to_ascii_lowercase();
+                if let Some(v) = low.strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap();
+                }
+                if line.trim().is_empty() {
+                    break;
+                }
+                said += &low;
+            }
+            r.read_exact(&mut vec![0u8; length]).unwrap();
+            kept.lock().unwrap().push(said);
+            let call = json!({"id": "1", "type": "function", "function": {"name": "submit", "arguments": "{\"out\": \"fine\"}"}});
+            let body = json!({"choices": [{"message": {"content": "{\"out\": \"fine\"}", "tool_calls": [call]}}], "usage": {}}).to_string();
+            let mut out = &s;
+            let _ = write!(out, "HTTP/1.1 200 X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+        }
+    });
+    let src = |by: &str| {
+        format!(
+            r#"use roles {{ owner }}
+agent base {{ provider: openai  url: "http://127.0.0.1:{port}/v1"  model: "m"
+  headers {{ "X-Team": "growth"  "X-Gate-Key": CALLS_OUT_GATE_KEY }} }}
+agent other from base {{ headers {{ "X-Team": "sales" }} }}
+main() -> Text {{ task t -> out: Text {{ by: {by} goal: "Say" ensure out != "" }} return out }}
+"#
+        )
+    };
+    for (by, team) in [("base", "growth"), ("other", "sales")] {
+        let out = play(&src(by), json!({}));
+        assert!(matches!(out, Outcome::Done(_)), "{out:?}");
+        let said = heard.lock().unwrap().pop().unwrap();
+        assert!(said.contains(&format!("x-team: {team}\r\n")), "{said}");
+        assert!(said.contains("x-gate-key: gate-123456789\r\n"), "{said}");
+        assert_eq!(said.matches("x-team").count(), 1, "{said}");
+    }
+    let unset = src("base").replace("CALLS_OUT_GATE_KEY", "CALLS_OUT_NOT_SET");
+    let Outcome::Failed(why) = play(&unset, json!({})) else {
+        panic!("it was sent without")
+    };
+    assert!(why.contains("`CALLS_OUT_NOT_SET` is not set"), "{why}");
+    let needs = Program::parse(&unset).unwrap().needs();
+    assert!(
+        needs.iter().any(|n| n.var == "CALLS_OUT_NOT_SET"),
+        "it is asked for by `leash doctor`"
+    );
+    let own = |h: &str| src("base").replace("\"X-Team\": \"growth\"", h);
+    refused(
+        &own("\"x-api-key\": THE_KEY"),
+        "the agent's key is `key: NAME_OF_A_VARIABLE`",
+    );
+    refused(
+        &own("\"Authorization\": THE_KEY"),
+        "goes in `key: SERVICE_KEY`",
+    );
+    refused(
+        &own("\"X-Own-Token\": \"abc\""),
+        "a key is never written in a program",
+    );
+}

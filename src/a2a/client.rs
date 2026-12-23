@@ -428,7 +428,8 @@ pub(crate) fn hand_over(
     name: &str,
 ) -> Result<Turn, String> {
     let to = interface(card, url)?;
-    crate::net::guard(&to.url, key.is_some())?;
+    let said = crate::live::beside(req.agent)?;
+    crate::net::guard(&to.url, key.is_some() || crate::net::carries_a_key(&said))?;
     let version = to.version;
     let own = key_header(card);
     let mut headers: Vec<(&str, String)> = vec![("a2a-version", version.name().to_string())];
@@ -438,6 +439,7 @@ pub(crate) fn hand_over(
             None => headers.push(("authorization", format!("Bearer {k}"))),
         }
     }
+    headers.extend(said);
     let schema = req
         .tools
         .iter()

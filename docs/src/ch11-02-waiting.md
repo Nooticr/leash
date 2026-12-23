@@ -27,7 +27,7 @@ main(customer: Text = "Ana") {
 }
 ```
 
-The form is `wait <duration>`: `30s`, `5m`, `1h`, `3d`, up to 90 days. A
+The form is `wait <duration>`: `30s`, `5m`, `1h`, `3d`, up to 10 years. A
 real program would have tasks where the two `say` steps are; they are left
 out so that the program runs with no model.
 
@@ -85,18 +85,18 @@ it holds. For something that recurs, every morning or every hour, a
 follow-ups](ch11-03-watchers.md)). The compiler says so if you try to wait
 too long:
 
-*Listing 11-9: a wait of four months (main.leash)*
+*Listing 11-9: a wait of eleven years (main.leash)*
 
 ```leash,fails
 use roles { owner }
 main(thread: Text = "t-17") {
-  wait 120d
+  wait 4000d
   return thread
 }
 ```
 
 ```text
-main.leash:3:3: `wait` takes up to 90 days (30s, 5m, 1h, 3d); for something that recurs, give the workflow a `schedule`
+main.leash:3:3: `wait` takes up to 10 years (30s, 5m, 1h, 3d, 180d); for something that recurs, give the workflow a `schedule`
 ```
 
 ### A wait the run works out
@@ -199,7 +199,7 @@ wait for signal <signal> [where <condition>] timeout <duration> -> <name>
   Inside the condition, `reply` (the name after `->`) is the signal's value,
   and every other name is the run's: here, the workflow's input `thread`.
   Many runs may wait on `customer_replied` at once, each for its own thread.
-- `timeout 3d` is required, from 1 second to 90 days: no run is left waiting
+- `timeout 3d` is required, from 1 second to 10 years: no run is left waiting
   for ever. In a way of a `race`, which another way ends, it may be [left
   out](#waiting-for-one-thing-or-another).
 - `-> reply` names the result, a `Reply?`: the signal's value, or `none` when

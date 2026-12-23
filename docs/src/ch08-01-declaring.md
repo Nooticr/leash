@@ -175,6 +175,38 @@ ok    nobody answers there  (34 events)
 2 test(s), 0 failed
 ```
 
+The body here is `{"job": …, "words": …}`. Some want back the very JSON they gave with the
+job, or a list, or a text: `body <input>` after the path sends that one input as it is, and the
+others go in the query.
+
+*Listing 8-26b: giving back what came with the job (main.leash)*
+
+```leash
+use roles { owner, app }
+
+policy { egress allow ["*.partner.example"] }
+
+api callbacks {
+  tool give_back(to: Url, state: Text, payload: Json) -> Text  once post "{to}" body payload "Gives back what came with the job."
+}
+
+workflow later(callback: Url, payload: Json) -> Text {
+  access { run: [app] decide: [owner] }
+  wait 180d
+  call give_back(to: callback, state: "done", payload: payload) -> heard: Text
+  return heard
+}
+
+test "half a year later" {
+  run later(callback: "https://hooks.partner.example/done", payload: ["theirs", 7]) as app
+  tool give_back returns "ok"
+  later 180d
+  expect called give_back(state: "done", payload: ["theirs", 7])
+}
+```
+
+The server receives `POST /done?state=done` with the body `["theirs",7]`.
+
 The request goes to `https://hooks.partner.example/done` with the body `{"job": "j-1",
 "words": 3}`. An address given by somebody else is a way to have your server call what
 they cannot reach themselves, so more is refused here than for a `url:` you wrote:

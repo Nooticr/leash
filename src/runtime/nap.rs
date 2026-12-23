@@ -7,8 +7,8 @@ use crate::ast::{Lasts, Wait, Within};
 use crate::number::Num;
 use crate::quiet::Limits;
 
-/// The longest a run waits: 90 days.
-const MOST_MS: u64 = 90 * 86_400_000;
+/// The longest a run waits.
+const MOST_MS: u64 = crate::ast::PARKED_MS as u64;
 
 impl<'a, 'h> Runtime<'a, 'h> {
     /// How long `w` is from now, in milliseconds, and how the record says it.
@@ -18,7 +18,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             &w.time,
             "wait",
             MOST_MS,
-            "a wait takes up to 90 days",
+            "a wait takes up to 10 years (3650d)",
         )
     }
 

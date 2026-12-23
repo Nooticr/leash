@@ -151,12 +151,10 @@ pub fn recording(reads: &[String], inputs: &Value, root: Option<&Path>) -> Resul
     found.ok_or_else(|| format!("`{name}` is {path}, and there is no such file"))
 }
 
-/// The request with its key, if it has one.
-fn keyed(req: ureq::Request, key: Option<&str>) -> ureq::Request {
-    match key {
-        Some(k) => req.set("authorization", &format!("Bearer {k}")),
-        None => req,
-    }
+/// The request with its key, if it has one, and what the agent's `headers`
+/// say beside.
+fn keyed(req: ureq::Request, headers: &[(&str, String)]) -> ureq::Request {
+    headers.iter().fold(req, |r, (k, v)| r.set(k, v))
 }
 
 /// A request sent, and asked again a few times of a server that is busy or
@@ -244,14 +242,14 @@ fn kept(bytes: &[u8], to: &Path, audio: bool, from: &str) -> Result<String, Stri
 pub fn hear(
     http: &ureq::Agent,
     base: &str,
-    key: Option<&str>,
+    headers: &[(&str, String)],
     model: &str,
     file: &Path,
     language: Option<&str>,
     hint: &str,
 ) -> Result<String, String> {
     let url = format!("{base}/audio/transcriptions");
-    crate::net::guard(&url, key.is_some())?;
+    crate::net::guard(&url, crate::net::carries_a_key(headers))?;
     let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
     if bytes.is_empty() {
         return Err(format!("{} is empty", file.display()));
@@ -300,7 +298,7 @@ pub fn hear(
     body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
     let ctype = format!("multipart/form-data; boundary={boundary}");
     let r = sent(&url, || {
-        keyed(http.post(&url), key)
+        keyed(http.post(&url), headers)
             .set("content-type", &ctype)
             .send_bytes(&body)
             .map_err(Box::new)
@@ -325,21 +323,21 @@ pub fn hear(
 pub fn speak(
     http: &ureq::Agent,
     base: &str,
-    key: Option<&str>,
+    headers: &[(&str, String)],
     model: &str,
     text: &str,
     voice: Option<&str>,
     to: &Path,
 ) -> Result<String, String> {
     let url = format!("{base}/audio/speech");
-    crate::net::guard(&url, key.is_some())?;
+    crate::net::guard(&url, crate::net::carries_a_key(headers))?;
     let mut body = json!({"model": model, "input": text, "response_format": "wav"});
     if let Some(v) = voice {
         body["voice"] = json!(v);
     }
     let body = body.to_string();
     let r = sent(&url, || {
-        keyed(http.post(&url), key)
+        keyed(http.post(&url), headers)
             .set("content-type", "application/json")
             .send_string(&body)
             .map_err(Box::new)
@@ -352,14 +350,14 @@ pub fn speak(
 pub fn draw(
     http: &ureq::Agent,
     base: &str,
-    key: Option<&str>,
+    headers: &[(&str, String)],
     model: &str,
     prompt: &str,
     size: Option<&str>,
     to: &Path,
 ) -> Result<String, String> {
     let url = format!("{base}/images/generations");
-    crate::net::guard(&url, key.is_some())?;
+    crate::net::guard(&url, crate::net::carries_a_key(headers))?;
     let mut body = json!({"model": model, "prompt": prompt, "n": 1});
     if let Some(s) = size {
         body["size"] = json!(s);
@@ -368,7 +366,7 @@ pub fn draw(
     // A picture of twenty steps takes minutes on a processor, and many on
     // a busy one: the request waits an hour before it gives up.
     let r = sent(&url, || {
-        keyed(http.post(&url), key)
+        keyed(http.post(&url), headers)
             .timeout(std::time::Duration::from_secs(3600))
             .set("content-type", "application/json")
             .send_string(&body)

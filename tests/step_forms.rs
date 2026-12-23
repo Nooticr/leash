@@ -240,7 +240,7 @@ workflow fixed() -> Text {
 test "waits" { run back(n: 1) as owner  expect result == 1 }
 test "gone by" { run fixed() as owner  expect result == "gone by" }
 test "no date" { run till(day: "soon") as owner  expect failed }
-test "too long" { run back(n: 100000000) as owner  expect failed }
+test "too long" { run back(n: 1000000000) as owner  expect failed "up to 10 years" }
 test "late" { clock "2026-12-23T04:00:00Z" run tomorrow() as owner  later 4h  expect result == "2026-12-23" }
 test "a date far off" { clock "2026-12-22T20:00:00Z"  run till(day: "2027-01-04")  as owner later 14d  expect result == "it is 2027-01-04" }"#,
     );
@@ -262,7 +262,7 @@ fn a_wait_that_says_no_time() {
             "is a Text, where a Number is expected",
         ),
         ("let x = n * 30s", "`30s` is a time, and no value"),
-        ("wait n * 100d", "up to 90 days"),
+        ("wait n * 4000d", "up to 10 years"),
     ] {
         refused(
             &format!("workflow w(n: Int) -> Int {{\n  {steps}\n  return n\n}}\n"),

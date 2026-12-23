@@ -199,7 +199,8 @@ Its fields, for the steps after the task:
 - **`so_far`** is the answer, or as much of it as was written when [the task was
   stopped](ch11-05-side-by-side.md#what-the-one-that-was-stopped-had-written).
 - **`failed`** is why it gave nothing, where the task may be gone on without (`on fail { skip }`),
-  and `none` when it gave its result. **`attempts`** is how often it was tried.
+  and `none` when it gave its result. **`attempts`** is how often it was tried,
+  and **`turns`** how many times its model answered, over all of them.
 
 What an agent did is as untrusted as what it read. If `find_invoice` answers words somebody
 outside wrote (`untrusted`), a call that acts cannot be given `work(look).log`, as it could

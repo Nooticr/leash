@@ -348,12 +348,18 @@ fn by_words(msg: &str) -> FailKind {
 }
 
 /// How long to wait before retry number `n` (1 is the first retry), with
-/// `base` the first wait: doubled each time, to `most`, or an hour where
-/// nothing is said.
-pub fn backoff_ms(base: u64, n: u32, most: Option<u64>) -> u64 {
-    let shift = n.saturating_sub(1).min(20);
-    base.saturating_mul(1u64 << shift)
-        .min(most.unwrap_or(3_600_000))
+/// `base` the first wait: `by` times as long each time (in hundredths; 200
+/// is twice), to `most`, or an hour where nothing is said.
+pub fn backoff_ms(base: u64, n: u32, by: u32, most: Option<u64>) -> u64 {
+    let most = most.unwrap_or(3_600_000);
+    let mut ms = u128::from(base);
+    for _ in 1..n.min(2_000) {
+        if ms >= u128::from(most) || by <= 100 {
+            break;
+        }
+        ms = ms * u128::from(by) / 100;
+    }
+    (ms as u64).min(most)
 }
 
 /// The actions of an `on fail` that play for every failure: all that come
@@ -494,6 +500,8 @@ pub struct Retries {
     pub count: u32,
     pub wait: Option<Option<u64>>,
     pub backoff: Option<u64>,
+    /// How many times longer each wait is than the one before, in hundredths.
+    pub by: u32,
     /// The longest one wait of the backoff may be (`up to 30s`).
     pub most: Option<u64>,
     /// Whether each wait of the backoff is cut by a part of its own.
@@ -506,7 +514,7 @@ impl Retries {
     /// it did, and a thousand runs that failed together do not come back
     /// together.
     pub fn held_ms(&self, n: u32, of: &str) -> u64 {
-        let Some(ms) = self.backoff.map(|b| backoff_ms(b, n, self.most)) else {
+        let Some(ms) = self.backoff.map(|b| backoff_ms(b, n, self.by, self.most)) else {
             return 0;
         };
         match self.jitter {
@@ -541,6 +549,7 @@ pub fn retries(sect: &[Action]) -> Retries {
         count: 0,
         wait: None,
         backoff: None,
+        by: 200,
         most: None,
         jitter: false,
     };
@@ -554,11 +563,12 @@ pub fn retries(sect: &[Action]) -> Retries {
                         .map(|m| m as u64),
                 )
             }
-            Action::Backoff(d, most, jitter) => {
-                r.backoff = crate::expr::fine_ms(d).map(|m| m as u64);
-                let most = most.as_deref().and_then(crate::expr::fine_ms);
+            Action::Backoff(b) => {
+                r.backoff = crate::expr::fine_ms(&b.first).map(|m| m as u64);
+                r.by = b.by.unwrap_or(200);
+                let most = b.most.as_deref().and_then(crate::expr::fine_ms);
                 r.most = most.map(|m| m as u64);
-                r.jitter = *jitter;
+                r.jitter = b.jitter;
             }
             _ => {}
         }
@@ -605,4 +615,29 @@ pub fn program_handles(file: &crate::ast::File, kind: FailKind) -> bool {
         .iter()
         .any(|a| a.on_fail.as_ref().is_some_and(|(l, _)| handles(l, kind)))
         || file.workflows.iter().any(|w| workflow(&w.body, kind))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::backoff_ms;
+
+    #[test]
+    fn each_wait_is_so_many_times_the_one_before() {
+        let waits =
+            |by, most| -> Vec<u64> { (1..=6).map(|n| backoff_ms(2_000, n, by, most)).collect() };
+        assert_eq!(
+            waits(200, None),
+            [2_000, 4_000, 8_000, 16_000, 32_000, 64_000]
+        );
+        assert_eq!(
+            waits(300, Some(30_000)),
+            [2_000, 6_000, 18_000, 30_000, 30_000, 30_000]
+        );
+        assert_eq!(
+            waits(150, None),
+            [2_000, 3_000, 4_500, 6_750, 10_125, 15_187]
+        );
+        assert_eq!(waits(100, None), [2_000; 6]);
+        assert_eq!(backoff_ms(2_000, u32::MAX, 101, None), 3_600_000);
+    }
 }

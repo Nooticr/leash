@@ -390,7 +390,7 @@ main(x: Text) -> Text {{
     );
     told(
         &format!("{task}\n say work(look).answers"),
-        "TaskWork has no field `answers` (it has: so_far, calls, log, failed, attempts)",
+        "TaskWork has no field `answers` (it has: so_far, calls, log, failed, attempts, turns)",
     );
     refused(
         r#"

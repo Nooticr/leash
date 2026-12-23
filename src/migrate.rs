@@ -108,6 +108,9 @@ fn declarations(file: &File) -> u32 {
         if a.context.is_some() || a.no_tools {
             all.push_str(&format!(" limits {:?} {}\n", a.context, a.no_tools));
         }
+        if !a.headers.is_empty() {
+            all.push_str(&format!(" headers {:?}\n", a.headers));
+        }
         // What an agent is given, what its text reads, where its address is
         // kept and what it does on a failure: only when there is any, so a
         // program written before agents took inputs reads as it did.
@@ -240,7 +243,11 @@ fn declarations(file: &File) -> u32 {
                                         (false, true) => " input{}",
                                         (false, false) => "",
                                     }
-                                )
+                                ) + &t
+                                    .whole
+                                    .as_ref()
+                                    .map(|b| format!(" body {b}"))
+                                    .unwrap_or_default()
                             })
                             .collect();
                         format!(" api {:?} [{}]", e.header, tools.join(", "))

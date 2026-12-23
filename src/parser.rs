@@ -2689,6 +2689,27 @@ impl<'s> Parser<'s> {
                 self.eat_sym(",");
                 continue;
             }
+            // Those of the agent it starts from are said too, but for one it
+            // writes itself.
+            if self.is_kw("headers") && matches!(self.peek_n(1), Tok::Sym("{" | ":")) {
+                let line = self.line();
+                self.headers(&mut a.headers)?;
+                let ours = ["a2a-version", "anthropic-version", "x-api-key"];
+                let said = |h: &&Header| ours.contains(&h.name.to_ascii_lowercase().as_str());
+                if let Some(h) = a.headers.iter().find(said) {
+                    return Err(format!(
+                        "line {line}: agent `{}`: the engine writes the header \"{}\" itself{}",
+                        a.name,
+                        h.name,
+                        match h.name.eq_ignore_ascii_case("x-api-key") {
+                            true => " (the agent's key is `key: NAME_OF_A_VARIABLE`)",
+                            false => "",
+                        }
+                    ));
+                }
+                self.eat_sym(",");
+                continue;
+            }
             if self.setting("rules")? {
                 let line = self.line();
                 for name in self.ident_list()? {
@@ -3021,12 +3042,12 @@ impl<'s> Parser<'s> {
                 "quiet" => a.quiet = Some(self.silence()?),
                 _ => {
                     return Err(format!(
-                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `system`, `thinking`, `tool_calls`, `tools`, `skills`, `context`, `max_tokens`, `max_turns`, `temperature`, `top_p`, `stop`, `seed`, `timeout`, `quiet`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `{key}`{}",
+                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `headers`, `system`, `thinking`, `tool_calls`, `tools`, `skills`, `context`, `max_tokens`, `max_turns`, `temperature`, `top_p`, `stop`, `seed`, `timeout`, `quiet`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `{key}`{}",
                         self.line(),
                         crate::check::near(
                             &key,
                             [
-                                "provider", "model", "does", "serve", "url", "key", "system",
+                                "provider", "model", "does", "serve", "url", "key", "headers", "system",
                                 "thinking", "tool_calls", "tools", "skills", "context", "max_tokens", "max_turns", "timeout", "quiet",
                                 "price", "choices", "voice", "size", "language", "takes", "hears", "max_file", "max_turn_files", "temperature", "top_p", "stop", "seed", "rules", "quarantined", "spotlight"
                             ]
@@ -3429,7 +3450,7 @@ impl<'s> Parser<'s> {
                 }
                 e.header = Some(name);
             } else if self.is_kw("headers") && matches!(self.peek_n(1), Tok::Sym("{" | ":")) {
-                self.headers(&mut e)?;
+                self.headers(&mut e.headers)?;
             } else if self.is_kw("oauth") && matches!(self.peek_n(1), Tok::Sym("{")) {
                 self.oauth(&mut e)?;
             } else if self.is_kw("x402") && matches!(self.peek_n(1), Tok::Sym("{")) {
@@ -3473,7 +3494,7 @@ impl<'s> Parser<'s> {
 
     /// `headers { "Notion-Version": "2022-06-28"  "X-Org": ORG_ID }`: said in
     /// every request to the service.
-    fn headers(&mut self, e: &mut Endpoint) -> PResult<()> {
+    fn headers(&mut self, all: &mut Vec<Header>) -> PResult<()> {
         self.bump();
         self.eat_sym(":");
         self.expect_sym("{")?;
@@ -3487,7 +3508,7 @@ impl<'s> Parser<'s> {
                 ));
             }
             let low = name.to_ascii_lowercase();
-            if e.headers.iter().any(|h| h.name.to_ascii_lowercase() == low) {
+            if all.iter().any(|h| h.name.to_ascii_lowercase() == low) {
                 return Err(format!(
                     "line {line}: the header \"{name}\" is written twice"
                 ));
@@ -3541,7 +3562,7 @@ impl<'s> Parser<'s> {
                 }
                 _ => h.var = Some(self.key_name()?),
             }
-            e.headers.push(h);
+            all.push(h);
             self.eat_sym(",");
         }
         self.expect_sym("}")
@@ -3860,6 +3881,18 @@ impl<'s> Parser<'s> {
         Ok(e)
     }
 
+    /// `post "/notes/{id}"`, and `post "/hook" body payload`: a request whose
+    /// whole body is one input, as it is.
+    fn request_of(&mut self, t: &mut ApiTool) -> PResult<()> {
+        t.method = self.ident()?;
+        t.path = self.raw_string()?.replace(OPEN, "{").replace(CLOSE, "}");
+        if self.is_kw("body") && matches!(self.peek_n(1), Tok::Ident(_)) {
+            self.bump();
+            t.whole = Some(self.ident()?);
+        }
+        Ok(())
+    }
+
     /// `once`, or `once by order`, in a tool's contract.
     fn once_word(&mut self, t: &mut ApiTool) -> PResult<()> {
         let line = self.line();
@@ -3986,8 +4019,7 @@ impl<'s> Parser<'s> {
                     && matches!(self.peek(), Tok::Ident(m) if matches!(m.as_str(), "get" | "post" | "put" | "patch" | "delete" | "sql"))
                     && matches!(self.peek_n(1), Tok::Str(_))
                 {
-                    t.method = self.ident()?;
-                    t.path = self.raw_string()?.replace(OPEN, "{").replace(CLOSE, "}");
+                    self.request_of(&mut t)?;
                 } else if self.resource(&mut t, api)? {
                 } else if t.describe.is_empty() && matches!(self.peek(), Tok::Str(_)) {
                     t.describe = self.label()?;
@@ -4044,8 +4076,7 @@ impl<'s> Parser<'s> {
                 && matches!(self.peek(), Tok::Ident(_))
                 && matches!(self.peek_n(1), Tok::Str(_))
             {
-                t.method = self.ident()?;
-                t.path = self.raw_string()?.replace(OPEN, "{").replace(CLOSE, "}");
+                self.request_of(&mut t)?;
             } else if api {
                 return Err(format!(
                     "line {}: a tool of an api holds its request (`get \"/path\"`), `describe: \"...\"`, `input {{ name: Type }}`, `output: Type`, `once`, `acts`, `reads`, `untrusted` and `require`",
@@ -4189,7 +4220,7 @@ impl<'s> Parser<'s> {
                 continue;
             }
             if self.is_kw("headers") && matches!(self.peek_n(1), Tok::Sym("{" | ":")) {
-                self.headers(&mut e)?;
+                self.headers(&mut e.headers)?;
                 self.eat_sym(",");
                 continue;
             }
@@ -9142,6 +9173,29 @@ impl<'s> Parser<'s> {
         let long = |d: &str| crate::expr::fine_ms(d).is_some_and(|ms| ms >= 10);
         match self.bump() {
             Tok::Dur(d) if long(&d) => {
+                // `by 3`: each three times the one before it.
+                let by = match self.eat_kw("by") {
+                    false => None,
+                    true => {
+                        let said = match self.bump() {
+                            Tok::Int(n) => n.to_string(),
+                            Tok::Dec(d) => d,
+                            _ => String::new(),
+                        };
+                        let part = said.split_once('.').map_or("", |(_, p)| p);
+                        let hundredths = said.parse::<f64>().map(|n| (n * 100.0).round());
+                        match hundredths {
+                            Ok(n) if (100.0..=1000.0).contains(&n) && part.len() <= 2 => {
+                                Some(n as u32)
+                            }
+                            _ => {
+                                return Err(format!(
+                                    "line {line}: `backoff {d} by` takes how many times longer each wait is than the one before it, from 1 (always the same) to 10: `backoff {d} by 3`, `backoff {d} by 1.5`"
+                                ))
+                            }
+                        }
+                    }
+                };
                 let most = match self.is_kw("up") && self.is_kw_at(1, "to") {
                     false => None,
                     true => {
@@ -9158,7 +9212,12 @@ impl<'s> Parser<'s> {
                         }
                     }
                 };
-                Ok(Action::Backoff(d, most, self.eat_kw("jitter")))
+                Ok(Action::Backoff(Backoff {
+                    first: d,
+                    by,
+                    most,
+                    jitter: self.eat_kw("jitter"),
+                }))
             }
             _ => Err(format!(
                 "line {line}: `backoff` takes a duration of 10ms or more: 200ms, 2s, 10m"
@@ -9599,6 +9658,7 @@ impl<'s> Parser<'s> {
                 field("log", text("")),
                 field("failed", why),
                 field("attempts", Expr::Lit(Value::from(1))),
+                field("turns", Expr::Lit(Value::from(0))),
             ],
         )
     }
@@ -10060,17 +10120,15 @@ impl<'s> Parser<'s> {
                 }
             }
         } else if open {
-            "90d".to_string()
+            "3650d".to_string()
         } else {
             return Err(format!(
                 "line {line}: a wait for a signal has an end, so that the run is never left waiting for ever: `wait for signal {signal} timeout 3d -> reply`"
             ));
         };
-        if !crate::expr::duration_ms(&timeout)
-            .is_some_and(|ms| (1_000..=90 * 86_400_000).contains(&ms))
-        {
+        if !crate::expr::duration_ms(&timeout).is_some_and(|ms| (1_000..=PARKED_MS).contains(&ms)) {
             return Err(format!(
-                "line {line}: `timeout` takes from 1s to 90 days (30s, 5m, 1h, 3d)"
+                "line {line}: `timeout` takes from 1s to 10 years (30s, 5m, 1h, 3d)"
             ));
         }
         self.expect_sym("->")?;
@@ -10164,11 +10222,9 @@ impl<'s> Parser<'s> {
             ));
         };
         for (what, d) in [("every", &every), ("for", &within)] {
-            if !crate::expr::duration_ms(d)
-                .is_some_and(|ms| (1_000..=90 * 86_400_000).contains(&ms))
-            {
+            if !crate::expr::duration_ms(d).is_some_and(|ms| (1_000..=PARKED_MS).contains(&ms)) {
                 return Err(format!(
-                    "line {line}: `{what}` takes from 1s to 90 days (30m, 6h, 2d)"
+                    "line {line}: `{what}` takes from 1s to 10 years (30m, 6h, 2d)"
                 ));
             }
         }
@@ -11414,7 +11470,7 @@ impl<'s> Parser<'s> {
                 None => self.expr()?,
             })
         } else {
-            self.lasts("wait", line, 0..=90 * 86_400_000, "up to 90 days (30s, 5m, 1h, 3d); for something that recurs, give the workflow a `schedule`")?
+            self.lasts("wait", line, 0..=PARKED_MS, "up to 10 years (30s, 5m, 1h, 3d, 180d); for something that recurs, give the workflow a `schedule`")?
         };
         let end = self.toks[self.pos - 1].end;
         Ok(Step::Wait(Wait {

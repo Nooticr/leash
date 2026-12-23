@@ -460,7 +460,13 @@ pub fn collect(program: &Program, all: bool) -> Docs {
             let acts = crate::taint::acts(t);
             let mut notes = vec![];
             if !t.method.is_empty() {
-                notes.push(format!("{} {}", t.method, t.path));
+                let whole = t.whole.as_ref().map(|b| format!(" body {b}"));
+                notes.push(format!(
+                    "{} {}{}",
+                    t.method,
+                    t.path,
+                    whole.unwrap_or_default()
+                ));
             }
             notes.push(if acts { "acts" } else { "reads" }.to_string());
             if t.untrusted {

@@ -7149,7 +7149,7 @@ test "it can stop itself" {
 
     for (from, to, why) in [
         ("n / 2", "name / 2", "the left of `/`"),
-        ("wait 1h", "wait 91d", "up to 90 days"),
+        ("wait 1h", "wait 3651d", "up to 10 years"),
         ("evens.sum", "name.sum", "has no `.sum`"),
         ("x => x * 10", "x => x.len", "has no `.len`"),
         (

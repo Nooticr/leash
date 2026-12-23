@@ -472,13 +472,46 @@ pub enum Action {
     /// `wait 1h` in an `on fail <kind>`: held that long before each retry.
     /// With no duration, as long as the service asked, or a minute.
     Wait(Option<String>),
-    /// `retry 3 backoff 2s`: the first wait before a retry, doubled each time.
-    /// With `jitter`, each is cut by up to half, differently for each step.
-    /// ... to at most so long: `backoff 1s up to 30s`; with some taken off
-    /// each (`jitter`).
-    Backoff(String, Option<String>, bool),
+    /// `retry 3 backoff 2s`: what is waited before each retry.
+    Backoff(Backoff),
     /// `skip`: the run goes on without it, its value `none`.
     Skip,
+}
+
+/// The longest a run may be parked, for a moment, a question or a signal: ten
+/// years, in milliseconds. A record of it is all there is to keep.
+pub const PARKED_MS: i64 = 3_650 * 86_400_000;
+
+/// `backoff 2s by 3 up to 1m jitter`: the first wait, how many times longer
+/// each is than the one before it (twice, where nothing is said), the
+/// longest one, and whether each is cut by up to half, differently for each
+/// step.
+#[derive(Debug, Clone)]
+pub struct Backoff {
+    pub first: String,
+    /// In hundredths: `by 1.5` is 150.
+    pub by: Option<u32>,
+    pub most: Option<String>,
+    pub jitter: bool,
+}
+
+impl Backoff {
+    /// `backoff 2s by 1.5 up to 1m jitter`, as it is written.
+    pub fn written(&self) -> String {
+        let mut out = format!("backoff {}", self.first);
+        if let Some(by) = self.by {
+            let part = format!("{}.{:02}", by / 100, by % 100);
+            let part = part.trim_end_matches('0').trim_end_matches('.');
+            out.push_str(&format!(" by {part}"));
+        }
+        if let Some(most) = &self.most {
+            out.push_str(&format!(" up to {most}"));
+        }
+        if self.jitter {
+            out.push_str(" jitter");
+        }
+        out
+    }
 }
 
 /// `when failure_reason.contains("deadlock")`: the failures a section of an
@@ -3966,6 +3999,9 @@ pub struct AgentDecl {
     /// `max_file: "20 MB"`: the most one file shown to the model may weigh,
     /// in bytes.
     pub max_file: Option<u64>,
+    /// `headers { "X-Team": "growth" }`: what every request to its model, or
+    /// to a remote agent, says beside.
+    pub headers: Vec<Header>,
     /// `max_turn_files: "32 MB"`: the most the files shown in one turn may
     /// weigh together, in bytes.
     pub max_turn_files: Option<u64>,
@@ -4257,6 +4293,9 @@ pub struct ApiTool {
     /// a `resource`, its address: `docs://{name}`, or `docs://{+path}` for an
     /// input that is a path and keeps its slashes.
     pub path: String,
+    /// `post "/hook" body payload`: the input that is the whole body of its
+    /// request, as it is; the others go in the query.
+    pub whole: Option<String>,
     pub describe: String,
     pub inputs: Vec<(String, Type)>,
     /// `input { ... }` was written, even empty: the tool's arguments are
@@ -5439,6 +5478,12 @@ impl AgentDecl {
                     "seed" => self.seed = base.seed,
                     _ => self.stop = base.stop.clone(),
                 }
+            }
+        }
+        for h in &base.headers {
+            let same = |o: &Header| o.name.eq_ignore_ascii_case(&h.name);
+            if !self.headers.iter().any(same) {
+                self.headers.push(h.clone());
             }
         }
         // House rules only add: what the base holds, this agent holds too.

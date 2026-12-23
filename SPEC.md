@@ -98,7 +98,7 @@ Five steps need no agent:
 | `let name = value` | gives a name to a value |
 | `call tool(name: value) -> out: Type` | the engine calls a tool itself, with no model in between; what the tool answers is held to the type. With `{ on fail { … } }` after it, it is made again when the tool fails (§7) |
 | `say "text {x}"` | a line for whoever follows the run; on record, said once |
-| `wait 30s` | nothing happens for that long; a run killed while it waits waits only what is left. Past an hour (up to 90 days) the run is parked until its moment (§6). `wait n * 1m` and `wait until day` wait what the run works out |
+| `wait 30s` | nothing happens for that long; a run killed while it waits waits only what is left. Past an hour (up to 10 years) the run is parked until its moment (§6). `wait n * 1m` and `wait until day` wait what the run works out |
 | `fail "reason"` | the workflow stops there, failed, for that reason |
 
 `return value` ends the workflow with its result: as its last step, or
@@ -1007,6 +1007,8 @@ out: Outreach = task reach {
   compiler refuses them here. So are `tools:`, `requires:` and `answer:` on
   a task done by an agent known to be remote: it works with its own tools.
 
+Its `headers` are said in every request to it, as those of an `api` are (§3).
+
 In every other way it is an agent: named in `agents:`, given to `by:`,
 handed to a workflow, kept in a list, escalated to, priced (`price:`).
 `leash doctor` lists its address and its key.
@@ -1403,6 +1405,21 @@ policy's `egress` as any `Url` argument, and further: `https://` only, and never
 machine or its network by what the name resolves to, but at a host an `egress allow`
 names. An address marked `untrusted` is untrusted text like another, and this tool acts:
 the call is refused until a person approves it, or the program vouches for the address.
+
+**One input as the whole body.** The body of a `post`, a `put` or a `patch` is an object of the
+inputs its path does not take. Where the service wants something else there (a list, a text, or
+the very JSON that whoever asked gave with the job), `body <input>` after the path names the
+input that is sent as it is:
+
+```
+api callbacks {
+  tool tell(to: Url, kind: Text, payload: Json) -> Text  once post "{to}" body payload "Tells whoever asked."
+}
+```
+
+A `Text` goes as `text/plain`, and any other value as the JSON it is. The other inputs go in the
+query (`?kind=done`). It is refused for a `get` or a `delete`, which have no body, and of an input
+that may be none, that is a file, or that is in the path.
 
 What goes into the path is one segment of it: a value is percent-encoded, and
 `.` or `..` is refused, since a server folds them into the path and the call
@@ -5829,7 +5846,7 @@ yes = for reader in [a, b, c] parallel 3 first 2 {
 - **A wait for a signal in a way** may leave out its `timeout`: the other ways end it.
   `wait for signal stop -> why` then gives a `Stop`, not a `Stop?`. If every way waited so, none
   might ever come, and the compiler asks for a `timeout` in one of them. The longest it waits
-  is 90 days, after which that way fails.
+  is 10 years, after which that way fails.
 - **Where they are refused.** `break` and `continue` do not leave a way of a
   race, nor an item of a loop with `parallel`. `first` needs a `yield` to count.
 - **In a test** nothing takes time but what says so: the ways are played in the
@@ -5860,6 +5877,7 @@ It is a `TaskWork`, a type the compiler makes as it makes a session's turn:
 | `calls: List<TaskCall>` | the calls the agent made, in every attempt, in order: `tool` (`"books.find_invoice"`), `input` (what it was given, as JSON), `answer` (what the agent was told), `ok` |
 | `failed: Text?` | why it gave nothing: the reason of its last failure, where the program went on without it (`skip`); none when it gave its result |
 | `attempts: Int` | how often it was tried |
+| `turns: Int` | how many times its model answered, over all its attempts; 0 of a `call` |
 | `log: Text` | what the agent said, what it called and what was answered, in order, as a text for the next agent; an answer longer than 4,000 characters is cut there, and is whole in `calls` |
 
 - **Stopped is not lost.** When another way of a `race` comes in first, a limit on time or
@@ -6205,12 +6223,12 @@ says (an `Int` or a `Number`; in parentheses when it is worked out: `wait (n + 1
 * 1h`), and `wait until day` waits up to a day or a moment, a text as everywhere: a day
 (`2027-01-04`) is its start where the program or the client is (`zone`, below), and
 a moment says its offset (`2027-01-04T09:00:00Z`). A moment gone by, or a time of
-nothing or less, is no wait. More than 90 days fails the workflow, which says
+nothing or less, is no wait. More than 10 years fails the workflow, which says
 what it came to. What was worked out is on the journal: a run played again waits
 for the same moment.
 
 A `wait` of an hour or less is slept through by the process that plays the
-run. A longer one (up to 90 days) is **parked**: the moment it ends is written
+run. A longer one (up to 10 years) is **parked**: the moment it ends is written
 to the journal (`wait.started`, with `until`), the run says `waiting`, nothing
 is held in memory and no process sleeps. When the moment has passed, whoever
 plays the run again goes on from there: `leash serve` looks at its waiting
@@ -6446,7 +6464,7 @@ can do both.
 
 - **Matching.** Inside `where`, the name the step gives its result (`reply`)
   is the signal's value; everything else is what the run has. The step needs
-  a `timeout` (1 second to 90 days), unless it stands in a way of a `race`, which
+  a `timeout` (1 second to 10 years), unless it stands in a way of a `race`, which
   another way ends; and the condition must be true or false.
   A signal is the run's own when its `where` holds, read when the run is
   played. So that the server does not play every waiting run for every
@@ -6748,7 +6766,9 @@ holds.
 - `wait` and `backoff` hold the work **before each retry**. The wait before
   retry *n* is the `wait`, plus the `backoff` doubled each time
   (`backoff 2s` is 2s, 4s, 8s, ...; at most an hour for the backoff, or as long as the
-  section says: `backoff 1s up to 30s` is 1s, 2s, 4s, 8s, 16s, 30s, 30s, …). `backoff 2s jitter`
+  section says: `backoff 1s up to 30s` is 1s, 2s, 4s, 8s, 16s, 30s, 30s, …). `by` says another
+  factor, from 1 to 10 with two decimals at most: `backoff 2s by 3 up to 1m` is 2s, 6s, 18s, 54s,
+  1m, and `backoff 5s by 1` is 5s each time. `backoff 2s jitter`
   takes up to half off each, a part that is each run's own, so that a thousand runs that
   failed together do not come back together; a run played again waits as it did. Each
   is written in the journal as it begins (`wait.started` at `<step>#retry<n>`,
@@ -11200,7 +11220,7 @@ that program for it (next section).
 
 ### A run finishes on its own version
 
-A run may park for ninety days (`wait`), for a question, for a signal. The
+A run may park for years (`wait`), for a question, for a signal. The
 program may be edited, and the server started again, meanwhile. The run goes
 on under the program it began with. The program is not looked up by its name
 or its path: the engine keeps it.
@@ -13539,7 +13559,7 @@ prints the command if it is not; `leash deploy` never stores credentials.
 - **A parked `wait`** goes on when something plays the run again: `leash
   serve` within half a minute of the moment, or `leash run` by hand. A
   run played by nothing waits past its moment. `wait` is not a calendar:
-  90 days at most, no time of day, and the moment is counted from when the
+  10 years at most, no time of day, and the moment is counted from when the
   step first ran.
 - **A trace** (`leash trace`) is made from the journal when asked, not
   while the run goes: a run that is still going is exported as it stands,

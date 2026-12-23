@@ -42,6 +42,13 @@ pieces and each cut again, a question that raises others. An agent may be offere
 parts of its work to others like it; the deepest is not offered it. All forty-three published patterns of control flow
 are written now (recursion was the one that was not).
 
+**Smaller forms the outside readers missed.**
+- `backoff 2s by 3 up to 1m`: how many times longer each wait is than the one before it (twice, where nothing is said).
+- `work(task).turns`: how many times its model answered.
+- `headers { "X-Team": "growth" }` in an agent: what a gateway, or a remote agent, wants said in every request.
+- `post "{to}" body payload`: one input sent as the whole body of a request, as it is.
+- A `wait`, a `timeout` and a `follow` may last 10 years (90 days before).
+
 **A list written with another in it.** `[first, ...others]`, as in a record `{ ...before, state: "paid" }`.
 
 **A run goes on without a workflow that failed.** `run opinions(product) -> said { on fail { skip } }`: `said` is none, and

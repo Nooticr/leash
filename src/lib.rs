@@ -3939,6 +3939,17 @@ impl Program {
                     required: true,
                 });
             }
+            for h in &a.headers {
+                if let Some(var) = &h.var {
+                    out.push(Need {
+                        what: format!("agent {} (its header {})", a.name, h.name),
+                        var: var.clone(),
+                        set: has(var),
+                        from: from(var),
+                        required: true,
+                    });
+                }
+            }
         }
         for (kind, sets) in [
             ("tools", &self.file.tools),

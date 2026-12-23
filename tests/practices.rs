@@ -657,12 +657,12 @@ fn a_parked_run_says_when_it_wakes_and_goes_on_from_its_journal() {
 }
 
 #[test]
-fn a_wait_is_held_to_ninety_days() {
+fn a_wait_is_held_to_ten_years() {
     refused(
         &format!(
-            "{HEAD}\nworkflow main() -> Text {{\n  agent: a\n  access {{ run: [owner] }}\n  wait 91d\n  return \"x\"\n}}\n"
+            "{HEAD}\nworkflow main() -> Text {{\n  agent: a\n  access {{ run: [owner] }}\n  wait 3651d\n  return \"x\"\n}}\n"
         ),
-        "up to 90 days",
+        "up to 10 years",
     );
 }
 

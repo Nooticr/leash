@@ -246,6 +246,29 @@ fn key_of(name: &Option<String>, default: &str) -> Option<String> {
     std::env::var(var).ok().filter(|v| !v.is_empty())
 }
 
+/// What the program says beside in every request to an agent's model, or to
+/// the agent itself when it is a remote one: `headers { "X-Team": TEAM }`.
+pub(crate) fn beside(a: &AgentDecl) -> Result<Vec<(&str, String)>, String> {
+    let said = |h: &crate::ast::Header| match &h.var {
+        None => h.text.clone(),
+        Some(var) => std::env::var(var).ok().map(|v| v.trim().to_string()),
+    };
+    a.headers
+        .iter()
+        .map(|h| {
+            let var = h.var.as_deref().unwrap_or("");
+            let text = said(h).filter(|t| !t.is_empty());
+            let text = text.ok_or_else(|| {
+                format!(
+                    "its header \"{}\" is what `{var}` holds, and `{var}` is not set",
+                    h.name
+                )
+            })?;
+            Ok((h.name.as_str(), text))
+        })
+        .collect()
+}
+
 /// What several runs one after the other may keep between them: the model
 /// servers they started (a model is loaded once, not once a run) and what
 /// was found out of how far each goes in holding a reply to a shape.
@@ -286,6 +309,7 @@ impl LiveHost {
                 .chain(
                     (file.tools.iter().chain(&file.handler_sets))
                         .flat_map(|e| &e.headers)
+                        .chain(file.agents.iter().flat_map(|a| &a.headers))
                         .filter(|h| crate::net::carries_a_key(&[(&h.name, String::new())]))
                         .filter_map(|h| h.var.clone()),
                 )
@@ -412,8 +436,20 @@ impl LiveHost {
             Some(_) => String::new(),
             None => filled(tool, &mut left)?,
         };
+        // `body payload`: that input, as it is, is what is sent.
+        let whole = match &tool.whole {
+            Some(name) => match left.remove(name) {
+                Some(v) => Some(v),
+                None => return Err(format!("`{}` needs `{name}`", tool.name)),
+            },
+            None => None,
+        };
+        // A text goes as a text, and any other value as the JSON it is.
+        let of = |name: &String| tool.inputs.iter().find(|(n, _)| n == name);
+        let ty = tool.whole.as_ref().and_then(of).map(|(_, ty)| ty);
+        let as_text = matches!(ty, Some(crate::ast::Type::Text | crate::ast::Type::Url));
         let method = tool.method.to_uppercase();
-        let in_query = matches!(method.as_str(), "GET" | "DELETE");
+        let in_query = whole.is_some() || matches!(method.as_str(), "GET" | "DELETE");
         let mut url = given.clone().unwrap_or_else(|| format!("{base}{path}"));
         if in_query && !left.is_empty() {
             let q: Vec<String> = left
@@ -464,11 +500,20 @@ impl LiveHost {
             if let Some(p) = &payment {
                 req = req.set("payment-signature", p);
             }
-            let body = (!in_query).then(|| Value::Object(left.clone()).to_string());
+            let (body, kind) = match &whole {
+                Some(Value::String(text)) if as_text => {
+                    (Some(text.clone()), "text/plain; charset=utf-8")
+                }
+                Some(v) => (Some(v.to_string()), "application/json"),
+                None => (
+                    (!in_query).then(|| Value::Object(left.clone()).to_string()),
+                    "application/json",
+                ),
+            };
             let send = move || {
                 Box::new(match body {
                     None => req.call(),
-                    Some(b) => req.set("content-type", "application/json").send_string(&b),
+                    Some(b) => req.set("content-type", kind).send_string(&b),
                 })
             };
             // What only reads is not waited for once its race is over, nor
@@ -1175,6 +1220,8 @@ impl LiveHost {
             }
         };
         let base = base.trim_end_matches('/').to_string();
+        let mut headers = beside(a)?;
+        headers.extend(key.map(|k| ("authorization", format!("Bearer {k}"))));
         let own = base.contains("://api.openai.com");
         let http = self.agent_for(&base);
         let root = self.file.root.clone();
@@ -1195,7 +1242,7 @@ impl LiveHost {
                 let heard = media::hear(
                     &http,
                     &base,
-                    key.as_deref(),
+                    &headers,
                     &a.model,
                     &file,
                     a.language.as_deref(),
@@ -1218,7 +1265,7 @@ impl LiveHost {
                 let path = media::speak(
                     &http,
                     &base,
-                    key.as_deref(),
+                    &headers,
                     &a.model,
                     req.goal.trim(),
                     voice,
@@ -1241,7 +1288,7 @@ impl LiveHost {
                 let path = media::draw(
                     &http,
                     &base,
-                    key.as_deref(),
+                    &headers,
                     &a.model,
                     req.goal.trim(),
                     a.size.as_deref(),
@@ -1490,6 +1537,7 @@ impl LiveHost {
         if let Some(k) = key_of(&a.key, "ANTHROPIC_API_KEY") {
             headers.push(("x-api-key", k));
         }
+        headers.extend(beside(a)?);
         let url = format!("{base}/v1/messages");
         // A task's first turn begins as the first turn of every other item
         // does. The call that sends that start first goes ahead of the rest
@@ -1663,6 +1711,7 @@ impl LiveHost {
         if let Some(k) = key_of(&a.key, "OPENAI_API_KEY") {
             headers.push(("authorization", format!("Bearer {k}")));
         }
+        headers.extend(beside(a)?);
         let url = format!("{base}/chat/completions");
         let v = if self.in_pieces(req) {
             self.openai_streamed(req, &url, &headers, &body, true)?
@@ -1832,6 +1881,7 @@ impl LiveHost {
         if let Some(k) = key_of(&a.key, "OPENAI_API_KEY") {
             headers.push(("authorization", format!("Bearer {k}")));
         }
+        headers.extend(beside(a)?);
         // Servers say it three ways. Which one this server takes, for this
         // model, is found by asking, and settled by the first reply that
         // comes back: from then on a refusal is an error like any other, not
@@ -2061,6 +2111,7 @@ impl LiveHost {
         if let Some(k) = key_of(&a.key, "") {
             headers.push(("authorization", format!("Bearer {k}")));
         }
+        headers.extend(beside(a)?);
         let v = self.post_json(a.url.as_deref().unwrap_or(""), &headers, &body)?;
         let mut turn = Turn {
             raw: v.clone(),
@@ -2168,6 +2219,7 @@ impl LiveHost {
             (Some(var), None) => return Err(format!("its key `{var}` is not set")),
             (None, None) => {}
         }
+        headers.extend(beside(a)?);
         // What the other side takes, as it says itself.
         let known = self.cards.lock().ok().and_then(|c| c.get(url).cloned());
         let card = match known {
@@ -3390,6 +3442,11 @@ impl Host for LiveHost {
             .timeout(std::time::Duration::from_secs(600));
         if let Some(k) = &key {
             req = req.set("authorization", &format!("Bearer {k}"));
+        }
+        let said = beside(a)?;
+        crate::net::guard(&url, key.is_some() || crate::net::carries_a_key(&said))?;
+        for (name, text) in &said {
+            req = req.set(name, text);
         }
         let body = json!({"model": model, "input": texts});
         let answer: Value = match req.send_json(body) {

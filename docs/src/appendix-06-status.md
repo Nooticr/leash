@@ -566,7 +566,7 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
 - **A parked `wait`** goes on when something plays the run again: `leash
   serve` within half a minute of the moment, or `leash run` by hand. A
   run played by nothing waits past its moment. `wait` is not a calendar:
-  90 days at most, no time of day, and the moment is counted from when the
+  10 years at most, no time of day, and the moment is counted from when the
   step first ran.
 - **A trace** (`leash trace`) is made from the journal when asked, not
   while the run goes: a run that is still going is exported as it stands,

@@ -1439,6 +1439,38 @@ impl<'a> Checker<'a> {
                         format!("tool `{}`: the path starts with `/` (or is `{{to}}` alone, a `Url` the tool is given, in an api with no `url`)", t.name),
                     );
                 }
+                if let Some(body) = &t.whole {
+                    let of = t.inputs.iter().find(|(n, _)| n == body);
+                    let in_path = t.holes().unwrap_or_default();
+                    let why = match of {
+                        _ if matches!(t.method.as_str(), "get" | "delete") => {
+                            format!("a `{}` has no body", t.method)
+                        }
+                        None => {
+                            let names = t.inputs.iter().map(|(n, _)| n.as_str());
+                            format!("it has no input `{body}`{}", near(body, names))
+                        }
+                        _ if in_path.iter().any(|(n, _)| n == body) => {
+                            format!("`{body}` is in its path already")
+                        }
+                        Some((_, ty)) if crate::sent::is_file(ty) => {
+                            format!(
+                                "`{body}` is {}, and a file is not sent this way",
+                                crate::expr::type_name(ty)
+                            )
+                        }
+                        Some((_, Type::Optional(_))) => {
+                            format!("`{body}` may be none, and the request has a body")
+                        }
+                        _ => String::new(),
+                    };
+                    if !why.is_empty() {
+                        self.err(
+                            t.line,
+                            format!("tool `{}`: `body {body}` sends one of its inputs as the whole body of its request, and {why}", t.name),
+                        );
+                    }
+                }
                 let mut seen = HashSet::new();
                 for (name, ty) in &t.inputs {
                     if !seen.insert(name) {
@@ -3584,7 +3616,7 @@ impl<'a> Checker<'a> {
                         self.err(
                             a.line,
                             format!(
-                                "agent `{}` is `remote`: `{setting}` is said by the workflow on the other side, which has its own agents; here it takes `url`, `key`, `timeout`, `max_turns`, `price` and `on fail`",
+                                "agent `{}` is `remote`: `{setting}` is said by the workflow on the other side, which has its own agents; here it takes `url`, `key`, `headers`, `timeout`, `max_turns`, `price` and `on fail`",
                                 a.name
                             ),
                         );

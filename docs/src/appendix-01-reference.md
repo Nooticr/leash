@@ -1595,6 +1595,7 @@ main(name: Text = "Ana") {
 | `persona { … }`, `ensure`, `forbid`, `fix:`, `disclose:` | | house rules written on the agent itself |
 | `url:` | `"https://…"`, or a VARIABLE | an endpoint other than the default |
 | `key:` | a VARIABLE | the name of the variable that holds the key |
+| `headers { … }` | `"X-Team": "growth"`, or a VARIABLE | said in every request to the model or to the `remote` agent, beside the key; those of the agent it starts `from` too |
 | `timeout:` | a duration, 1s to 24h | for a `remote` agent only (10m if unset) |
 | `quiet:` | a duration, 1s to 24h | how long the model may say nothing at all; past it, the turn is given up, a `transient` failure ([a step that has stopped](ch10-02-kinds.md#a-step-that-takes-too-long-and-one-that-has-stopped)). Not on a `remote` agent, nor one that `does:` |
 | `does:` | `speech_to_text`, `text_to_speech`, `text_to_image` | a model that hears, speaks or draws |
@@ -2027,6 +2028,7 @@ agent <name>[(<input>: <type>)] {
   provider: remote
   url:      <VARIABLE> | "<address>"
   key:      <VARIABLE>
+  headers   { "<header name>": "<text>" | <VARIABLE> ... }
   timeout:  <duration>
 }
 ```
@@ -2361,7 +2363,7 @@ api <name> {
   [timeout: <duration>]
   [quiet: <duration>]
   [tries: <N>]
-  tool <name>(<input>: <type>, ...) -> <type> [once [by <input>]] <get|post|put|patch|delete> "<path with {input}>" "<description>"
+  tool <name>(<input>: <type>, ...) -> <type> [once [by <input>]] <get|post|put|patch|delete> "<path with {input}>" [body <input>] "<description>"
   tool <name> {
     <get|post|put|patch|delete> "<path>"
     describe: "<description>"
@@ -2374,7 +2376,8 @@ api <name> {
 **Meaning.** Tools that are plain HTTP requests, for a service with no MCP
 server. Each tool is one request. What the path names (`{email}`) goes into
 the path, percent-encoded as one segment; other inputs go in the query for
-`get` and `delete`, and in a JSON body for `post`, `put` and `patch`. The key
+`get` and `delete`, and in a JSON body for `post`, `put` and `patch`. `body payload` sends that
+one input as the whole body, as it is, and the others in the query. The key
 is sent as `Authorization: Bearer …`, or in the header `header:` names. `headers` are said in every
 request beside it. With `oauth`, the engine signs in for a token and sends that. With `x402`, it pays a
 service that asks for money by the call, no more than the tool's `pay: Money`
@@ -3777,7 +3780,7 @@ call <tool>(<input>: <value>, ...) -> <name>: <type>
 call <tool>(...) -> <name>: <type> {
   within: <duration>
   quiet: <duration>
-  on fail [<kind>] [when <condition>] { [retry <N>] [backoff <duration> [up to <duration>]] [wait <duration>] [notify <role> "<message>"] [abort | skip] }
+  on fail [<kind>] [when <condition>] { [retry <N>] [backoff <duration> [by <N>] [up to <duration>] [jitter]] [wait <duration>] [notify <role> "<message>"] [abort | skip] }
 }
 calls { within: <duration>  quiet: <duration>  on fail … { … } }    // a setting of a workflow
 ```
@@ -4399,6 +4402,7 @@ work(<task>).calls
 work(<task>).so_far
 work(<task or call>).failed
 work(<task or call>).attempts
+work(<task>).turns
 ```
 
 **Meaning.** What the agent of a task did, read in the steps after the one the task is
@@ -4406,7 +4410,8 @@ in. `log` is a text of all of it for the next agent: what it said, what it calle
 answered. `calls` is a `List<TaskCall>`, each with `tool`, `input`, `answer` and `ok`.
 `so_far` is the answer, or as much of it as was written when the task was stopped or its model
 failed. `failed` (a `Text?`) is why it gave nothing, none when it gave its result, and
-`attempts` how often it was tried: of a task, or of a `call`, by the name it gives.
+`attempts` how often it was tried: of a task, or of a `call`, by the name it gives. `turns` is how
+many times its model answered, over all its attempts.
 
 - A task that never began did nothing. A task of a loop is read in the loop.
 - It is as untrusted, and as private, as what the agent read.
@@ -4520,7 +4525,7 @@ wait <number> * <duration>
 wait until <day or moment>
 ```
 
-**Meaning.** Nothing happens for that long, up to 90 days; or for as many times that long
+**Meaning.** Nothing happens for that long, up to 10 years; or for as many times that long
 as a value says; or up to a day (its first minute, in the run's [zone](#zone)) or a moment
 (`"2027-01-04T09:00:00Z"`). A moment gone by is no wait. Up to an hour,
 the process sleeps through it; a run killed while it waits waits only what is
@@ -4552,7 +4557,7 @@ wait for signal <signal> [where <condition>] timeout <duration> -> <name>
 
 **Meaning.** The run is parked until a signal of that name arrives whose
 value makes the condition true (inside `where`, `<name>` is the signal's
-value), or until the timeout (1 second to 90 days). `<name>` is then the
+value), or until the timeout (1 second to 10 years). `<name>` is then the
 signal's value, or `none` when the time ran out. A signal is taken by a run
 once, however often the run is played. Signals come from `emit`, `leash emit`
 or `POST /signals`.
@@ -5052,7 +5057,7 @@ on fail {
   [notify <role> "<message>"] ...
   [ask <role> "<message>" { retry | provide | abort } | abort]
 }
-on fail <kind>[, <kind>] { [retry <N>] [backoff <duration> [up to <duration>]] [wait [<duration>]] [notify ...] [ask ... | abort] }
+on fail <kind>[, <kind>] { [retry <N>] [backoff <duration> [by <N>] [up to <duration>] [jitter]] [wait [<duration>]] [notify ...] [ask ... | abort] }
 ```
 
 **Meaning.** What happens when a task fails (its attempts are refused, a
@@ -5122,7 +5127,8 @@ is refused.
 - `when` holds a section for the failures its condition is true of
   (`on fail transient when failure_reason.contains("deadlock") { … }`); it reads what the
   messages read, and is asked before the sections with none.
-- Its order: `retry n` (with `backoff 2s`, doubled each time, an hour at most, or `backoff 2s up to 30s`; `backoff 2s jitter` takes up to
+- Its order: `retry n` (with `backoff 2s`, doubled each time, an hour at most, or `backoff 2s up to 30s`; `backoff 2s by 3`, three times
+  as long each time; `backoff 2s jitter` takes up to
   half off each, differently in each run), `wait 1h` (or
   `wait` alone: as long as the service asked), then `notify`, then one `ask`
   or `abort`. `escalate to` belongs to the plain block. `wait` and `backoff`
@@ -5212,7 +5218,7 @@ main(text: Text = "Leash runs agents and holds them to checks.") {
 | `notify <role> ["<message>"]` | any hook | tell the people of a role |
 | `call <handler>` | any hook but `on fail` | POST to a [handler](#handlers) |
 | `retry [N]` | `on fail` | N more attempts (one if no number) |
-| `backoff <duration>` | `on fail <kind>` | wait before each retry, doubled each time |
+| `backoff <duration> [by <N>]` | `on fail <kind>` | wait before each retry, doubled each time, or `N` times as long |
 | `wait [<duration>]` | `on fail <kind>` | hold the work before each retry |
 | `escalate to <agent>` | plain `on fail` | hand the task to another agent |
 | `ask <role> "<message>" { retry \| provide \| abort }` | `on fail` | a person decides |

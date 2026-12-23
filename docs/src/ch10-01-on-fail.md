@@ -589,6 +589,9 @@ nothing of time, so its `within` is the 20 seconds of the others. `skip` cannot 
 `calls`: going on without an answer is for each call to say, since its type is
 optional then.
 
+Each wait of a `backoff` is twice the one before it. `by` says otherwise: `backoff 2s by 3 up to 1m`
+waits 2s, 6s, 18s, 54s, then a minute each time, and `backoff 5s by 1` five seconds each time.
+
 An `on fail` on a workflow that has no task in it is played by nothing, and `leash
 check` warns of it.
 
