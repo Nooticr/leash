@@ -1332,6 +1332,10 @@ pub const RECEIVED: &str = "Received";
 pub struct ReadyListen {
     pub queue: String,
     pub role: String,
+    /// `ahead`: somebody waits for what is in the queue. Its runs are not
+    /// refused by a window of the quota shorter than a day, and go before
+    /// the tenant's others.
+    pub ahead: bool,
     pub line: usize,
 }
 

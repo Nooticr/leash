@@ -52,6 +52,10 @@ struct Server {
     starters: Mutex<std::collections::HashMap<String, String>>,
     /// Runs a thread is working on right now.
     active: Mutex<HashSet<String>>,
+    /// Runs somebody waits for (asked for over HTTP, answered, begun by an
+    /// `ahead` listener or by such a run), until they end or wait again:
+    /// they go before the tenant's others.
+    ahead: Mutex<HashSet<String>>,
     /// The runs the sweeper looks at on each tick: every run this server
     /// has walked or begun and not yet seen end, and those its full looks
     /// at the folder found not ended. A run that ended (done, failed,
@@ -962,6 +966,7 @@ fn build_for(
         starting: Mutex::new(Default::default()),
         starters: Mutex::new(Default::default()),
         active: Mutex::new(HashSet::new()),
+        ahead: Mutex::new(HashSet::new()),
         watch: Mutex::new(HashSet::new()),
         for_locks: Mutex::new(Default::default()),
         own_ids: Mutex::new(Default::default()),
@@ -1301,6 +1306,9 @@ struct ClockState {
     /// The first of the moments that wait for it: a process that takes over
     /// meanwhile looks from there.
     waits: Option<i64>,
+    /// The moments the tenant's quota refused, each with when the full window
+    /// turns: they stay due until then.
+    refused: std::collections::HashMap<(String, usize), (i64, crate::shift::Moment)>,
     /// The run each schedule last began: whether it has ended is read from
     /// that one journal, not from every journal the schedule ever made.
     previous: std::collections::HashMap<(String, usize), String>,
@@ -1348,6 +1356,7 @@ impl ClockState {
             soonest: None,
             asks_again: 0,
             waits: None,
+            refused: Default::default(),
             previous: Default::default(),
             unserved,
             when_said: Default::default(),
@@ -1379,6 +1388,11 @@ fn schedule_grace_ms() -> i64 {
         .unwrap_or(900)
         * 1000
 }
+
+/// How much longer than the grace a moment refused by the tenant's quota
+/// waits for the full window to turn: an hour, so that no hourly window loses
+/// a scheduled run.
+const QUOTA_WAIT_MS: i64 = 3_600_000;
 
 /// How long a profile that could not be read is left before it is asked for
 /// again.
@@ -1458,8 +1472,15 @@ fn clock_tick(
                 continue;
             }
             let key = (w.name.clone(), i);
+            // Refused by the quota: due again once the window has turned.
+            if st.refused.get(&key).is_some_and(|(turns, _)| *turns > now) {
+                continue;
+            }
+            let held = st.refused.remove(&key).map(|(_, m)| m);
             let known = st.due.get(&key).filter(|(v, _)| *v == version);
-            if matches!(known, Some((_, m)) if m.as_ref().is_none_or(|m| m.at > now)) {
+            if held.is_none()
+                && matches!(known, Some((_, m)) if m.as_ref().is_none_or(|m| m.at > now))
+            {
                 continue;
             }
             let known = known.and_then(|(_, m)| m.clone());
@@ -1471,7 +1492,13 @@ fn clock_tick(
                 &lock(&clock.shifts).set,
                 &clock.tenant,
             );
-            let first = known.or_else(|| hours.next(looked));
+            let first = held.clone().or(known).or_else(|| hours.next(looked));
+            // What the quota held back is late by no fault of its own.
+            let grace = if held.is_some() {
+                grace + QUOTA_WAIT_MS
+            } else {
+                grace
+            };
             let Some(first) = first.filter(|m| m.at <= now) else {
                 st.due.insert(key, (version, hours.next(now.max(looked))));
                 continue;
@@ -1487,7 +1514,21 @@ fn clock_tick(
                 );
             }
             let missed = hours.following((first.at - 1).max(now - grace - 1), now + 1, 2_000);
-            let Some(moment) = missed.into_iter().next_back() else {
+            let last = missed.into_iter().next_back();
+            // One held back gives way to a later one of the same schedule,
+            // as moments missed for any other reason do.
+            if let (Some(h), Some(l)) = (&held, &last) {
+                if l.at > h.at {
+                    eprintln!(
+                        "leash: {}schedule of `{}`: the moment of {}, refused by the quota, is missed: that of {} has come",
+                        st.tag,
+                        w.name,
+                        hours.show(h.at),
+                        hours.show(l.at)
+                    );
+                }
+            }
+            let Some(moment) = last.or(held.filter(|h| now - h.at <= grace)) else {
                 continue;
             };
             let moment = lock(&clock.shifts).set.run(moment);
@@ -1583,6 +1624,7 @@ fn clock_tick(
                     }
                 }
             }
+            let held_moment = moment.clone();
             let id = moment.run;
             // Whether the last run has ended is read from its journal, not
             // from memory; a clock that has not begun one yet (the server
@@ -1642,7 +1684,30 @@ fn clock_tick(
                 }
                 Err(m) => {
                     lock(&clock.profiles).remove(&id);
-                    eprintln!("leash: schedule of `{}`: {m}", w.name)
+                    let turns = crate::tenant::full_until(
+                        &clock.program.file,
+                        std::path::Path::new(&clock.runs),
+                        now.max(0) as u64,
+                    )
+                    .map(|t| t as i64);
+                    match turns {
+                        Some(t) if t <= at + QUOTA_WAIT_MS + schedule_grace_ms() => {
+                            eprintln!(
+                                "leash: {}schedule of `{}`: {m}; the moment of {} waits until then",
+                                st.tag,
+                                w.name,
+                                hours.show(at)
+                            );
+                            st.refused.insert(key, (t, held_moment));
+                        }
+                        Some(_) => eprintln!(
+                            "leash: {}schedule of `{}`: the moment of {} is missed: {m}",
+                            st.tag,
+                            w.name,
+                            hours.show(at)
+                        ),
+                        None => eprintln!("leash: schedule of `{}`: {m}", w.name),
+                    }
                 }
             }
         }
@@ -1652,6 +1717,7 @@ fn clock_tick(
         st.due
             .values()
             .filter_map(|(_, m)| m.as_ref().map(|m| m.at))
+            .chain(st.refused.values().map(|(turns, _)| *turns))
             .min()
             .unwrap_or(i64::MAX),
     ));
@@ -2260,6 +2326,13 @@ fn begin_ready(
         held_said.remove(&wf);
         let id = format!("{prefix}{now}");
         let origin = json!({"ready": queue});
+        let ahead = server.program.file.workflow(&wf).is_some_and(|w| {
+            w.body
+                .ready_listens
+                .iter()
+                .any(|l| l.queue == queue && l.ahead)
+        });
+        let begin = if ahead { begin_asked } else { begin };
         match begin(server, &id, &wf, json!({}), json!({}), &role, origin) {
             Ok(()) => {
                 eprintln!("leash: work ready in `{queue}` began `{wf}` as run {id}");
@@ -3152,7 +3225,7 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                                     <= h.began
                         });
                     list.push(json!({
-                        "workflow": w.name, "queue": l.queue, "as": l.role,
+                        "workflow": w.name, "queue": l.queue, "as": l.role, "ahead": l.ahead,
                         "ready": ready.iter().any(|(wf, _, q)| wf == &w.name && q == &l.queue),
                         "failed_in_a_row": hold.as_ref().map_or(0, |h| h.failed),
                         "held_until": hold.as_ref().map(|h| crate::keep::stamp(h.until)),
@@ -3502,6 +3575,7 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
             };
             match done {
                 Ok(()) => {
+                    go_ahead(server, id);
                     spawn_run(server, id.to_string(), None);
                     respond(&stream, 200, &json!({"recorded": true}))
                 }
@@ -4041,7 +4115,7 @@ fn start(server: &Arc<Server>, stream: &Conn, req: &Request) -> std::io::Result<
     if let Some(who) = b["who"].as_str().filter(|w| !w.is_empty()) {
         lock(&server.starters).insert(id.clone(), who.to_string());
     }
-    if let Err(e) = begin(server, &id, &wf.name, inputs, context, &role, Value::Null) {
+    if let Err(e) = begin_asked(server, &id, &wf.name, inputs, context, &role, Value::Null) {
         return respond(stream, begin_code(&e), &json!({"error": e}));
     }
     respond(
@@ -4074,10 +4148,38 @@ fn begin(
     role: &str,
     origin: Value,
 ) -> Result<(), String> {
-    begin_as(server, id, workflow, inputs, context, role, origin, true).map(|_| ())
+    begin_as(
+        server, id, workflow, inputs, context, role, origin, true, false,
+    )
+    .map(|_| ())
 }
 
-/// As `begin`, for a start under an idempotency key: a journal another call
+/// As `begin`, for a run somebody asked for and waits for: it is counted
+/// against the tenant's quota, a window shorter than a day does not refuse
+/// it, and it goes before the tenant's other runs that wait for a place.
+fn begin_asked(
+    server: &Arc<Server>,
+    id: &str,
+    workflow: &str,
+    inputs: Value,
+    context: Value,
+    role: &str,
+    origin: Value,
+) -> Result<(), String> {
+    begin_as(
+        server, id, workflow, inputs, context, role, origin, true, true,
+    )
+    .map(|_| ())
+}
+
+/// Somebody waits for this run: it goes before the tenant's others, also if
+/// it stands in line already.
+fn go_ahead(server: &Arc<Server>, id: &str) {
+    lock(&server.ahead).insert(id.to_string());
+    server.tenants.gate.hurry(&server.tenant, id);
+}
+
+/// As `begin_asked`, for a start under an idempotency key: a journal another call
 /// has just created, still empty, is that call's to begin, not this one's.
 /// Whether this call began the run.
 fn begin_once(
@@ -4089,7 +4191,9 @@ fn begin_once(
     role: &str,
     origin: Value,
 ) -> Result<bool, String> {
-    begin_as(server, id, workflow, inputs, context, role, origin, false)
+    begin_as(
+        server, id, workflow, inputs, context, role, origin, false, true,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -4102,6 +4206,7 @@ fn begin_as(
     role: &str,
     origin: Value,
     take_empty: bool,
+    asked: bool,
 ) -> Result<bool, String> {
     // A run begins on the newest version only.
     if server.program.file.workflow(workflow).is_none() {
@@ -4135,12 +4240,13 @@ fn begin_as(
     // clock does at every tick, for a batch of gathered signals) is not
     // another start.
     if !std::path::Path::new(&path).exists() {
-        if let Err(m) = crate::tenant::admit(
+        if let Err(m) = crate::tenant::admit_for(
             &server.program.file,
             &server.tenant,
             std::path::Path::new(&server.runs),
             crate::inbox::now_ms(),
             0,
+            asked,
         ) {
             lock(&server.profiles).remove(id);
             return Err(m);
@@ -4173,8 +4279,11 @@ fn begin_as(
     // stops is begun by the next one, not lost.
     let launch = json!({
         "workflow": workflow, "inputs": inputs, "context": context, "as": role, "origin": origin,
-        "who": lock(&server.starters).get(id).cloned(),
+        "who": lock(&server.starters).get(id).cloned(), "asked": asked,
     });
+    if asked {
+        go_ahead(server, id);
+    }
     let tmp = format!("{}.tmp", launch_file(&path));
     if crate::private::write(&tmp, launch.to_string()).is_ok() {
         let _ = std::fs::rename(&tmp, launch_file(&path));
@@ -4273,6 +4382,9 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                 let l: Value =
                     serde_json::from_str(&std::fs::read_to_string(launch_file(&path)).ok()?)
                         .ok()?;
+                if l["asked"] == true {
+                    lock(&server.ahead).insert(id.clone());
+                }
                 if let Some(who) = l["who"].as_str() {
                     lock(&server.starters).insert(id.clone(), who.to_string());
                 }
@@ -4310,6 +4422,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                 // A `spawn` step begins another run on this same server.
                 let again = server.clone();
                 let freed = server.clone();
+                let parent = id.clone();
                 // The version it began on: a run is played where it began,
                 // and its hooks with it.
                 let program = match on_version(&server, &path) {
@@ -4337,10 +4450,12 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                 // And no more of the tenant's runs at once than its quota's
                 // `concurrent`: one past it waits here for one of its own.
                 let quota = server.program.file.quota.as_ref();
-                let _place = server.tenants.gate.take_within(
+                let _place = server.tenants.gate.take_for(
                     &server.tenant,
                     quota.map(|q| q.weight.max(1) as u64).unwrap_or(1),
                     quota.and_then(|q| q.concurrent).map(|c| c.max(1) as usize),
+                    &id,
+                    || lock(&server.ahead).contains(&id),
                 );
                 // A server that stops walks no run it can leave as it is:
                 // the next one picks it up from its journal, or, for one
@@ -4370,7 +4485,10 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                     .board(crate::board::FileBoard(
                         std::path::Path::new(&server.runs).join("board.json"),
                     ))
+                    // What a run somebody waits for begins, they wait for too.
                     .on_spawn(move |req| {
+                        let asked = lock(&again.ahead).contains(&parent);
+                        let begin = if asked { begin_asked } else { begin };
                         begin(
                             &again,
                             &req.id,
@@ -4427,6 +4545,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                     continue;
                 }
                 active.remove(&id);
+                lock(&server.ahead).remove(&id);
                 drop(active);
                 if !server.program.file.locks.is_empty() {
                     if let Ok(s) = crate::status(&path) {
@@ -4436,7 +4555,9 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                 return;
             }
         }
-        lock(&server.active).remove(&id);
+        let mut active = lock(&server.active);
+        active.remove(&id);
+        lock(&server.ahead).remove(&id);
     });
 }
 
@@ -5504,6 +5625,7 @@ fn answer_exposed(
             None,
         )?;
     }
+    go_ahead(server, id);
     spawn_run(server, id.to_string(), None);
     Ok(())
 }

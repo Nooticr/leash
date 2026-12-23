@@ -397,6 +397,22 @@ fn starts(dir: &Path) -> Vec<u64> {
 /// quota's `concurrent`; `leash serve` passes 0 and has a run past it wait
 /// its turn instead (`Gate::take_within`).
 pub fn admit(file: &File, id: &str, dir: &Path, now: u64, playing: usize) -> Result<(), String> {
+    admit_for(file, id, dir, now, playing, false)
+}
+
+/// As `admit`; `asked`: somebody asked for this run and waits for it (a start
+/// over HTTP, and what such a run begins). It is counted like any other, and
+/// a window shorter than a day does not refuse it: the runs begun by events
+/// and schedules cannot use up the hour of the person in front of the
+/// screen. A day's window, and any longer, holds for it too.
+pub fn admit_for(
+    file: &File,
+    id: &str,
+    dir: &Path,
+    now: u64,
+    playing: usize,
+    asked: bool,
+) -> Result<(), String> {
     let Some(q) = &file.quota else {
         return Ok(());
     };
@@ -412,7 +428,7 @@ pub fn admit(file: &File, id: &str, dir: &Path, now: u64, playing: usize) -> Res
     for (w, most) in &q.runs {
         let (from, to) = w.bounds(now);
         let used = seen.iter().filter(|t| **t >= from && **t < to).count() as i64;
-        if used >= *most {
+        if used >= *most && !(asked && w.length() < 86_400_000) {
             return Err(format!(
                 "tenant `{id}`: {used} run(s) begun this {}, and the quota is {most} (the window ends {})",
                 w.word(),
@@ -430,6 +446,21 @@ pub fn admit(file: &File, id: &str, dir: &Path, now: u64, playing: usize) -> Res
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     std::fs::write(starts_path(dir), text).map_err(|e| format!("{}: {e}", dir.display()))?;
     Ok(())
+}
+
+/// Until when the tenant's quota lets no run begin, if a window of it is full
+/// at `now`: the end of the last of them to turn.
+pub fn full_until(file: &File, dir: &Path, now: u64) -> Option<u64> {
+    let q = file.quota.as_ref()?;
+    let seen = starts(dir);
+    q.runs
+        .iter()
+        .filter_map(|(w, most)| {
+            let (from, to) = w.bounds(now);
+            let used = seen.iter().filter(|t| **t >= from && **t < to).count() as i64;
+            (used >= *most).then_some(to)
+        })
+        .max()
 }
 
 static STARTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -511,7 +542,8 @@ pub fn summary(file: &File, id: &str, dir: &Path, now: u64, serving: bool) -> Va
 /// How many runs are played at once on a server, shared by its tenants: when
 /// there are more ready runs than places, the next place goes to the tenant
 /// that has had the least for its weight, so that one tenant with a hundred
-/// runs cannot keep another with one waiting behind them.
+/// runs cannot keep another with one waiting behind them. Within a tenant, a
+/// run somebody asked for goes before those that began by themselves.
 pub struct Gate {
     capacity: Option<usize>,
     state: std::sync::Mutex<GateState>,
@@ -529,13 +561,35 @@ struct GateState {
 
 #[derive(Default)]
 struct Lane {
-    waiting: std::collections::VecDeque<u64>,
+    waiting: Vec<Waiter>,
     taken: u64,
     weight: u64,
     playing: usize,
     /// The tenant's own `concurrent`: past it, its runs wait, and the
     /// others go by.
     cap: Option<usize>,
+}
+
+/// A run that waits for a place.
+struct Waiter {
+    ticket: u64,
+    run: String,
+    /// Somebody waits for it: before the tenant's others, whenever they came.
+    ahead: bool,
+}
+
+impl Lane {
+    /// The one of its runs that goes next: the oldest of those that go
+    /// ahead, else the oldest.
+    fn front(&self) -> Option<u64> {
+        let oldest = |ahead: bool| {
+            self.waiting
+                .iter()
+                .find(|w| w.ahead || !ahead)
+                .map(|w| w.ticket)
+        };
+        oldest(true).or_else(|| oldest(false))
+    }
 }
 
 /// A place in the gate; given back when dropped.
@@ -564,6 +618,20 @@ impl Gate {
     /// `concurrent`): a run past it waits for one of the tenant's own to
     /// end, and the other tenants' runs go by it meanwhile.
     pub fn take_within(&self, tenant: &str, weight: u64, cap: Option<usize>) -> Place<'_> {
+        self.take_for(tenant, weight, cap, "", || false)
+    }
+
+    /// As `take_within`, for the run named `run`. `ahead`, asked once as it
+    /// gets in line: whether somebody waits for it, so that it goes before
+    /// the tenant's other runs. Which tenant's turn it is stays what it was.
+    pub fn take_for(
+        &self,
+        tenant: &str,
+        weight: u64,
+        cap: Option<usize>,
+        run: &str,
+        ahead: impl Fn() -> bool,
+    ) -> Place<'_> {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let me = st.ticket;
         st.ticket += 1;
@@ -571,13 +639,17 @@ impl Gate {
             let lane = st.tenants.entry(tenant.to_string()).or_default();
             lane.weight = weight.max(1);
             lane.cap = cap.map(|c| c.max(1));
-            lane.waiting.push_back(me);
+            lane.waiting.push(Waiter {
+                ticket: me,
+                run: run.to_string(),
+                ahead: ahead(),
+            });
         }
         loop {
             let free = self.capacity.is_none_or(|c| st.playing < c);
             if free && Self::next(&st).is_some_and(|(t, n)| t == tenant && n == me) {
                 let lane = st.tenants.get_mut(tenant).expect("lane");
-                lane.waiting.pop_front();
+                lane.waiting.retain(|w| w.ticket != me);
                 lane.taken += 1;
                 lane.playing += 1;
                 st.playing += 1;
@@ -600,7 +672,7 @@ impl Gate {
             .iter()
             // A tenant at its own `concurrent` waits, whatever its share.
             .filter(|(_, l)| l.cap.is_none_or(|c| l.playing < c))
-            .filter_map(|(t, l)| l.waiting.front().map(|n| (t.as_str(), l, *n)))
+            .filter_map(|(t, l)| l.front().map(|n| (t.as_str(), l, n)))
             // taken / weight, compared without division: a/b < c/d
             .min_by(|(_, a, an), (_, b, bn)| {
                 (a.taken * b.weight)
@@ -608,6 +680,18 @@ impl Gate {
                     .then(an.cmp(bn))
             })
             .map(|(t, _, n)| (t, n))
+    }
+
+    /// Somebody now waits for this run (it was answered while it stood in
+    /// line): it goes before the tenant's others from here on.
+    pub fn hurry(&self, tenant: &str, run: &str) {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(l) = st.tenants.get_mut(tenant) {
+            for w in l.waiting.iter_mut().filter(|w| w.run == run) {
+                w.ahead = true;
+            }
+        }
+        self.freed.notify_all();
     }
 
     /// Whether a run waits for the place one of `tenant`'s would leave: any
