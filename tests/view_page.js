@@ -289,7 +289,7 @@ async function main() {
 
     // A run is stopped, with why.
     await page.getByRole("button", { name: "Stop this run" }).click();
-    await page.getByLabel("Why").fill("they called");
+    await page.getByLabel("Why", { exact: true }).fill("they called");
     await page.getByRole("button", { name: "Stop it" }).click();
     await page.getByRole("heading", { name: "Why it was stopped" }).waitFor();
     assert.equal(await page.locator(".result").innerText(), "owner: they called");

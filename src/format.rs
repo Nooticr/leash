@@ -17,12 +17,54 @@ enum In {
 /// Words that continue the step above them, in a test's script.
 const CONTINUES: [&str; 4] = ["calls", "returns", "fails", "then"];
 
+/// Words that go on with the line above them where its writer set them deeper
+/// than it: a tool's `require`, an `ensure`'s `else`. At its own depth, such a
+/// word is a line like another.
+const GOES_ON: [&str; 9] = [
+    "else", "require", "once", "by", "when", "where", "timeout", "within", "or",
+];
+
+/// Whether a line begins as no step and no setting does.
+fn goes_on(line: &str, first: &str, under: &str) -> bool {
+    GOES_ON.contains(&first)
+        // A webhook's `on "issues" e: IssueEvent`, and what it emits.
+        || (under, first) == ("on", "emit")
+        || line.starts_with(['"', '.', '+', '|', '&', '?', '='])
+        || line.starts_with("->")
+}
+
+/// How much deeper the next line stands, because this one is not ended: it
+/// stops on what asks for more.
+fn unended(line: &str) -> usize {
+    let asks = |w: &&str| line.ends_with(*w);
+    if ["returns", "fails"].iter().any(|w| asks(&w)) {
+        2
+    } else if ["=", "&&", "||", "??", " +", "->", "=>"]
+        .iter()
+        .any(|w| asks(&w))
+    {
+        1
+    } else {
+        0
+    }
+}
+
+/// How far in a line was written.
+fn width(raw: &str) -> usize {
+    raw.len() - raw.trim_start().len()
+}
+
 pub fn format(src: &str) -> Result<String, String> {
     let mut out = String::new();
-    let mut depth: usize = 0;
+    // One for each bracket open: how much deeper than the brackets say the
+    // line that opened it stands. What it holds stands as much deeper.
+    let mut open: Vec<usize> = vec![];
     let mut inside = In::Code;
     let mut blank = true; // swallows blank lines at the top
-    let mut hanging = false; // the line above ended on `returns`
+    let mut hanging = 0; // the line above is not ended: `returns`, `=`, `&&`
+    let mut head = (0, 0, ""); // the last line that began something: its depth, how far in, its first word
+    let mut last = (0, 0); // the line above: its depth, and how much deeper it stands
+    let mut more = 0; // how much deeper the line a text was opened on stands
     let mut lines: Vec<&str> = src.split('\n').collect();
     if lines.last() == Some(&"") {
         lines.pop();
@@ -33,7 +75,7 @@ pub fn format(src: &str) -> Result<String, String> {
             // the spaces at the end and a carriage return included.
             out.push_str(raw);
             out.push('\n');
-            inside = scan(raw, &mut depth, inside);
+            inside = scan(raw, &mut open, more, inside);
             continue;
         }
         if raw.trim().is_empty() {
@@ -47,8 +89,7 @@ pub fn format(src: &str) -> Result<String, String> {
         // Only the start of the line is ours to move. Its end is too, unless
         // a string is still open there: then the end belongs to the string.
         let from_start = raw.trim_start();
-        let mut probe = depth;
-        let line = if scan(from_start, &mut probe, In::Code) != In::Code {
+        let line = if scan(from_start, &mut vec![], 0, In::Code) != In::Code {
             from_start
         } else {
             from_start.trim_end()
@@ -61,20 +102,44 @@ pub fn format(src: &str) -> Result<String, String> {
             .split(|c: char| !c.is_alphanumeric() && c != '_')
             .next()
             .unwrap_or("");
-        let mut indent = depth.saturating_sub(closers);
+        let depth = open.len().saturating_sub(closers);
+        // A line that closes a bracket stands as the line that opened it.
+        more = open
+            .get(if closers > 0 {
+                depth
+            } else {
+                depth.wrapping_sub(1)
+            })
+            .copied()
+            .unwrap_or(0);
         if CONTINUES.contains(&first) {
-            indent += 1;
-        } else if hanging {
-            indent += 2;
+            more += 1;
+        } else if closers > 0 || line.starts_with("//") {
+        } else if hanging > 0 {
+            more += hanging;
+        } else if first == "else" && last.0 == depth && last.1 > more {
+            // Under an `if` that itself goes on: `fn f(n: Int) -> Text =`,
+            // the `if` on the next line, and each `else` below it.
+            more = last.1;
+        } else if head.0 == depth && width(raw) > head.1 && goes_on(line, first, head.2) {
+            more += 1;
+        } else {
+            head = (depth, width(raw), first);
         }
-        out.push_str(&"  ".repeat(indent));
+        last = (depth, more);
+        out.push_str(&"  ".repeat(depth + more));
         out.push_str(line);
         out.push('\n');
-        inside = scan(line, &mut depth, In::Code);
-        hanging = inside == In::Code
-            && ["returns", "fails"]
-                .iter()
-                .any(|w| code_part(line).trim_end().ends_with(w));
+        inside = scan(line, &mut open, more, In::Code);
+        if inside != In::Code {
+            hanging = 0;
+        } else if !line.starts_with("//") {
+            // What a bracket left open holds stands deeper already.
+            hanging = match unended(code_part(line).trim_end()) {
+                1 if open.len() > depth => 0,
+                n => n,
+            };
+        }
     }
     while out.ends_with("\n\n") {
         out.pop();
@@ -118,9 +183,10 @@ fn close(b: &[u8], i: usize) -> Option<usize> {
     }
 }
 
-/// Follows braces and strings along a line. Returns where the line ends:
+/// Follows brackets and strings along a line that stands `more` deeper than
+/// its brackets say. Returns where the line ends:
 /// in code, or inside a text.
-fn scan(line: &str, depth: &mut usize, from: In) -> In {
+fn scan(line: &str, open: &mut Vec<usize>, more: usize, from: In) -> In {
     let b = line.as_bytes();
     let mut i = 0;
     match from {
@@ -145,8 +211,10 @@ fn scan(line: &str, depth: &mut usize, from: In) -> In {
                 None => return In::Text,
             },
             b'/' if b.get(i + 1) == Some(&b'/') => break,
-            b'{' | b'[' | b'(' => *depth += 1,
-            b'}' | b']' | b')' => *depth = depth.saturating_sub(1),
+            b'{' | b'[' | b'(' => open.push(more),
+            b'}' | b']' | b')' => {
+                open.pop();
+            }
             _ => {}
         }
         i += 1;

@@ -161,6 +161,10 @@ at their moment, where they could be half a minute late. A run that only waits c
 - `leash history` lists the signals a run waited for and what came. `leash fork --set` of a
   question says how to go back to it with `--at`: what a person answered is not rewritten, since a
   no made a yes would let a call through that nobody allowed.
+- `leash fmt` sets a line that goes on with the one above deeper than it: a tool's `require`, an
+  `ensure`'s `else`, the body of `fn f(n: Int) -> Text =` on its own line, a condition that ends on
+  `&&`, and the blocks those lines open. They were pulled back to the margin of the block, so
+  `leash fmt --check yes` may name files that were laid out before.
 - `call shop.refund(...)` is answered with the form to write, `call refund(...)`: the set's name is
   how a policy speaks of a tool.
 

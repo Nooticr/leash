@@ -1423,6 +1423,104 @@ fn the_formatter_only_moves_the_start_of_lines() {
     assert!(leash::format::format("workflow w() -> Text { return \"x").is_err());
 }
 
+/// A line that goes on with the one above stands deeper than it, and what it
+/// opens stands deeper still. Laid out as it is here, it is left alone.
+#[test]
+fn a_line_that_goes_on_is_set_in_under_the_one_above() {
+    let laid = r#"api bank {
+  tool pay(order: Text, cents: Int) -> Text  once by order  post "/payments"  "Pay a supplier."
+    require cents > 0 else "a payment is of something"
+  tool look(order: Text) -> Text  get "/payments/{order}"  "Look at a payment."
+}
+
+fn grade(n: Int) -> Text =
+  if n > 90 { "gold" }
+  else if n > 70 {
+    "silver"
+  }
+  else { "" }
+
+fn named(n: Int) -> Text {
+  match n {
+    1 =>
+      if n == 1 {
+        "one"
+      } else {
+        "many"
+      }
+    _ => "none"
+  }
+}
+
+webhook "/github" from github key GITHUB_WEBHOOK_SECRET as robot {
+  on "issues" e: IssueEvent where e.action == "opened"
+    emit issue_opened(Opened { issue: e.issue })
+}
+
+workflow main(xs: List<Int>) -> Text {
+  let known = xs.is_empty ||
+    xs.first == 1
+  let long = xs.map(x => x + 1)
+    .filter(x => x > 2)
+  task write -> line: Text {
+    goal: "Write."
+    ensure judge by expert "the line is warm"
+      else "warmer"
+  }
+  return line
+}
+
+test "x" {
+  run main(xs: [1])
+  task write returns
+      "a"
+    then returns [
+      "b",
+      "c"
+    ]
+}
+"#;
+    assert_eq!(leash::format::format(laid).unwrap(), laid);
+    // Flush left, what stands under an `if` that goes on is set in with it.
+    let flat = "fn grade(n: Int) -> Text =\nif n > 90 { \"gold\" }\nelse { \"\" }\n";
+    assert_eq!(
+        leash::format::format(flat).unwrap(),
+        "fn grade(n: Int) -> Text =\n  if n > 90 { \"gold\" }\n  else { \"\" }\n"
+    );
+    // A step that was only set in too far goes back to its place.
+    let far = "workflow w() -> Text {\n  say \"a\"\n      say \"b\"\n  return \"x\"\n}\n";
+    assert_eq!(
+        leash::format::format(far).unwrap(),
+        "workflow w() -> Text {\n  say \"a\"\n  say \"b\"\n  return \"x\"\n}\n"
+    );
+}
+
+/// The examples are laid out as `leash fmt` lays them out.
+#[test]
+fn the_examples_are_laid_out() {
+    fn walk(at: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(at).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, out);
+            } else if p.extension().is_some_and(|x| x == "leash") {
+                out.push(p);
+            }
+        }
+    }
+    let mut files = vec![];
+    walk(std::path::Path::new("examples"), &mut files);
+    assert!(files.len() > 40);
+    for f in files {
+        let src = std::fs::read_to_string(&f).unwrap();
+        assert!(
+            leash::format::format(&src).unwrap() == src,
+            "{}: `leash fmt` would lay it out otherwise",
+            f.display()
+        );
+    }
+}
+
 fn three_steps(second_goal: &str, first_goal: &str) -> Program {
     accepted(&program(&format!(
         r#"
