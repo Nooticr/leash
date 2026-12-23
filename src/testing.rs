@@ -2275,6 +2275,14 @@ fn play_run<'f>(
                         }
                         Err(m) => fail(&mut report, format!("{said}: {m}")),
                     }
+                    given.extend(crate::autonomy::also_answered(
+                        file,
+                        &*board,
+                        &mut journal,
+                        &id,
+                        choice,
+                        &role,
+                    ));
                     given.push(id);
                 }
                 TestStep::AnswerQueued(tool, choice, edits, _) => {
@@ -2655,9 +2663,41 @@ fn play_run<'f>(
                     })
                 }
             },
-            Expectation::Emitted(sig) => counted(&format!("`{sig}` was"), "emitted", &|ev| {
-                ev["kind"] == "signal.emitted" && ev["data"]["signal"] == sig.as_str()
-            }),
+            Expectation::Emitted(c) => {
+                let sent = |ev: &Value| {
+                    ev["kind"] == "signal.emitted" && ev["data"]["signal"] == c.tool.as_str()
+                };
+                let args = c.args.iter().map(|(n, x)| {
+                    let v = eval_in(file, x, &scope_now()).map_err(|m| format!("`{n}`: {m}"))?;
+                    Ok((n.as_str(), v))
+                });
+                match args.collect::<Result<Vec<(&str, Value)>, String>>() {
+                    Err(m) => Some(m),
+                    Ok(args) => {
+                        let holds = |ev: &Value| {
+                            let v = &ev["data"]["value"];
+                            args.iter().all(|(n, want)| v[*n] == *want)
+                        };
+                        let given: Vec<String> =
+                            args.iter().map(|(n, v)| format!("{n}: {v}")).collect();
+                        let who = match given.is_empty() {
+                            true => format!("`{}` was", c.tool),
+                            false => format!("`{}({})` was", c.tool, given.join(", ")),
+                        };
+                        counted(&who, "emitted", &|ev| sent(ev) && holds(ev)).map(|m| {
+                            let all = journal.events.iter().chain(child_events.iter());
+                            let said: Vec<String> = all
+                                .filter(|ev| sent(ev))
+                                .map(|ev| crate::expr::short(&ev["data"]["value"], 200))
+                                .collect();
+                            match args.is_empty() || said.is_empty() || many == Some(0) {
+                                true => m,
+                                false => format!("{m} (it carried: {})", said.join("; ")),
+                            }
+                        })
+                    }
+                }
+            }
             Expectation::Notified(role, text) => {
                 let sent =
                     |ev: &Value| ev["kind"] == "notify.sent" && ev["data"]["to"] == role.as_str();
@@ -2697,7 +2737,10 @@ fn play_run<'f>(
                     .filter(|ev| ev["kind"] == "said")
                     .filter_map(|ev| ev["data"]["text"].as_str())
                     .collect();
-                if said.iter().any(|t| t.contains(text.as_str())) {
+                let times = said.iter().filter(|t| t.contains(text.as_str())).count();
+                if let Some(n) = many {
+                    (times != n).then(|| not_so_many(&format!("\"{text}\" was"), "said", times, n))
+                } else if times > 0 {
                     None
                 } else if said.is_empty() {
                     Some(format!("\"{text}\" was never said: the run said nothing"))
@@ -2757,13 +2800,18 @@ fn play_run<'f>(
             },
             Expectation::Told(task, text) => {
                 let told: Vec<&Exchange> = report.said.iter().filter(|x| &x.task == task).collect();
-                if told.is_empty() {
+                let hears = |x: &&&Exchange| {
+                    let mut all = x.messages.iter();
+                    all.any(|(who, m)| *who == "engine" && m.contains(text.as_str()))
+                };
+                let times = told.iter().filter(hears).count();
+                if let Some(n) = many {
+                    let who = format!("`{task}`'s agent was");
+                    let did = format!("told \"{text}\"");
+                    (times != n).then(|| not_so_many(&who, &did, times, n))
+                } else if told.is_empty() {
                     Some(format!("`{task}`'s agent was never asked anything"))
-                } else if told.iter().any(|x| {
-                    x.messages
-                        .iter()
-                        .any(|(who, m)| *who == "engine" && m.contains(text.as_str()))
-                }) {
+                } else if times > 0 {
                     None
                 } else {
                     Some(format!("`{task}`'s agent was never told \"{text}\""))

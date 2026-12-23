@@ -129,6 +129,10 @@ open(id: "7") then returns "..."` plays one attempt turn by turn, so a test can 
   to `https://` only, and never to this machine or its network unless the policy names the host.
 - `headers { "X-Org": "acme"  "X-Api-Key": SHOP_KEY }` in an `api` or a tool server: what a service wants
   in every request, beside its `key`. A key is named, never written out.
+- `ask owner when cents > 5000  auto otherwise even untrusted`: a rule that asks a person of some calls may
+  hold a tool given to an agent that reads what customers write. Before, only one that asks of every call could.
+- What one turn asks for is put to people together when a `rule ... refused skip` asks, as when an `approve` does;
+  and "yes, for the rest of this run" answers the questions like it that are already open.
 - `tries: 1` in an `api` sends a call once. The engine asks a busy service again up to six
   times by itself, which came on top of every `retry` and could not be turned off.
 - A `race` no longer waits for the answer of a call that only reads, once another way has won.
@@ -137,7 +141,9 @@ open(id: "7") then returns "..."` plays one attempt turn by turn, so a test can 
 - Tests: `expect called refund(cents: 500) then notify_owner`, `expect called refund 2 times`,
   `expect !called refund`, `expect said "..."`, `expect failed "too many"`, `expect begun
   account(points: 40)`, `answer ok with reject "why"`, `tool fetch takes 5s returns ...`,
-  `expect notified owner "not charged"`, `expect !event run.failed`, `expect emitted paid 2 times`.
+  `expect notified owner "not charged"`, `expect !event run.failed`, `expect emitted paid 2 times`,
+  `expect emitted paid(id: "A-1")`, `expect !said "sorry"`, `expect !told reply "4111"`. An answer may be for one of
+  several calls: `answer settle when order == 2 with reject "too old"`.
   One that does not hold says what the values were.
 - `leash runs` says which run goes on in the place of one that ended.
 - A journal given where a command takes the program is said so, and not read as a program.

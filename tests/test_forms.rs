@@ -786,3 +786,103 @@ test "one that failed leaves the rest to the next" {
 "#
     ));
 }
+
+/// What a run did not say, what its signals carried, and the one call among
+/// several that an answer is for.
+#[test]
+fn what_was_not_said_and_what_a_signal_carried() {
+    let src = r#"use roles { owner }
+agent a { provider: openai  url: "http://127.0.0.1:1/v1"  model: "x" }
+type Paid { id: Text, cents: Int }
+signal paid: Paid
+api shop {
+  url: "http://127.0.0.1:1"
+  tool cancel(order: Int) -> Text once post "/cancel" "Cancels an order."
+}
+policy { approve tool_call shop.cancel by owner, refused skip }
+main(id: Text) -> Text {
+  agent: a
+  emit paid(Paid { id: id, cents: 500 })
+  emit paid(Paid { id: "b", cents: 700 })
+  say "sent {id}"
+  task tidy -> said: Text { goal: "Tidy up after {id}."  tools: [cancel]  ensure said.words < 9 }
+  return said
+}
+"#;
+    plays(&format!(
+        "{src}{}",
+        r#"
+test "said, and not said" {
+  run main(id: "a") as owner
+  task tidy returns "ok"
+  expect emitted paid(id: "a", cents: 500)
+  expect emitted paid(cents: 700) 1 time
+  expect emitted paid 2 times
+  expect !emitted paid(id: "c")
+  expect said "sent a" 1 time
+  expect !said "sent b"
+  expect told tidy "after a"
+  expect !told tidy "after b"
+}
+test "one of three is answered" {
+  run main(id: "a") as owner
+  tool cancel returns "gone"
+  task tidy calls cancel(order: 1) calls cancel(order: 2) calls cancel(order: 3) returns "ok"
+  answer tidy when order == 2 with reject "not that one"
+  answer tidy with approve
+  answer tidy with approve
+  expect result == "ok"
+  expect called cancel(order: 1) then cancel(order: 3)
+  expect !called cancel(order: 2)
+}
+"#
+    ));
+    let why = told(&format!(
+        "{src}{}",
+        r#"
+test "wrong" {
+  run main(id: "a") as owner
+  task tidy returns "ok"
+  expect emitted paid(id: "z")
+  expect !said "sent"
+  expect !told tidy "Tidy"
+}
+"#
+    ));
+    let why = &why[0].1;
+    for part in [
+        r#"`paid(id: "z")` was never emitted (it carried: "#,
+        r#""sent" was said once"#,
+        r#"`tidy`'s agent was told "Tidy" once"#,
+    ] {
+        assert!(why.contains(part), "{why}\n--- {part}");
+    }
+    for (line, says) in [
+        (
+            "expect emitted paid(cent: 5)",
+            "has no `cent` (did you mean `cents`?)",
+        ),
+        ("expect emitted payd(cents: 5)", "no signal of that name"),
+        (
+            "answer tidy when zebra == 2 with approve",
+            "and the inputs of the call it is asked about",
+        ),
+    ] {
+        refused(
+            &format!("{src}test \"t\" {{ run main(id: \"a\") as owner  task tidy returns \"ok\"  {line} }}"),
+            says,
+        );
+    }
+    refused(
+        &src.replace("by owner, refused skip", "by owner when order > 5"),
+        "To ask of some, write a rule: `rule cancel for shop.cancel { ask owner when ...",
+    );
+    refused(
+        &src.replace("ensure said.words < 9", "unchecked: ok"),
+        "and this one may say anything",
+    );
+    refused(
+        &src.replace("  say \"sent {id}\"", "  call cancel(order: 1) -> gone"),
+        "a `call` says what comes back: `call cancel(...) -> gone: Text`",
+    );
+}

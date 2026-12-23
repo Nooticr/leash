@@ -3965,7 +3965,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
             return Err(Stop::Waiting);
         }
         if self.no_sleep {
-            let scope = self.snapshot();
+            let mut scope = self.snapshot();
+            // The call it is about, where the run has nothing of that name.
+            if let (Some(s), Some(args)) = (scope.as_object_mut(), context["args"].as_object()) {
+                for (n, v) in args {
+                    s.entry(n.clone()).or_insert_with(|| v.clone());
+                }
+            }
             self.host.asks(crate::testing::step_name(path), id, &scope);
         }
         self.emit(
@@ -9605,6 +9611,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         }
                     }
                 }
+                // The calls of this turn, each with what the program gives it.
+                let whole = |calls: &[crate::host::ToolCall]| -> Vec<crate::host::ToolCall> {
+                    let own = |c: &crate::host::ToolCall| match fixed.get(&c.name) {
+                        Some(own) => own_inputs(c, own),
+                        None => c.clone(),
+                    };
+                    calls.iter().map(own).collect()
+                };
                 let mut skipped: Option<String> = None;
                 let mut refused: Option<(String, String)> = None;
                 for need in &needs {
@@ -9645,11 +9659,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         Err(Held::Stop(Stop::Cancelled)) => return Err(Fault::Cancelled),
                         Err(Held::Stop(_)) => {
                             if need.refused.is_some() && !sieve.masker.active() {
-                                let whole = |c: &crate::host::ToolCall| match fixed.get(&c.name) {
-                                    Some(own) => own_inputs(c, own),
-                                    None => c.clone(),
-                                };
-                                let all: Vec<_> = reply.calls.iter().map(whole).collect();
+                                let all = whole(&reply.calls);
                                 self.ask_ahead(t, agent, a, p, &all, i, &asked, attempt);
                             }
                             return Err(Fault::Waiting);
@@ -9729,7 +9739,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         continue;
                     }
                     Err(Held::Stop(Stop::Cancelled)) => return Err(Fault::Cancelled),
-                    Err(Held::Stop(_)) => return Err(Fault::Waiting),
+                    Err(Held::Stop(_)) => {
+                        let who = Some(agent.name.as_str());
+                        let d = self.rule_decision(a, p, &key, &full, &call.args, who, t.line);
+                        let heard = d.is_some_and(|d| d["refused"].is_object());
+                        if heard && !sieve.masker.active() {
+                            let all = whole(&reply.calls);
+                            self.ask_ahead(t, agent, a, p, &all, i, &asked, attempt);
+                        }
+                        return Err(Fault::Waiting);
+                    }
                 }
                 // Told to stop: no tool is called for a run that is ending.
                 if self.halted().is_some() {
@@ -11187,6 +11206,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if let Some(ev) = self.journal.recorded(a, "rule.applied", n) {
             return Some(ev["data"].clone());
         }
+        let data = self.rule_weighed(key, full, args, agent, line)?;
+        self.emit(a, p, "rule.applied", n, data.clone());
+        Some(data)
+    }
+
+    /// The same, as it stands now, with nothing written down.
+    fn rule_weighed(
+        &mut self,
+        key: &str,
+        full: &str,
+        args: &Value,
+        agent: Option<&str>,
+        line: usize,
+    ) -> Option<Value> {
         let mut stored = match &self.board {
             Some(b) => crate::autonomy::stored(&**b),
             None => json!({}),
@@ -11240,7 +11273,6 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
         }
         data["key"] = json!(key);
-        self.emit(a, p, "rule.applied", n, data.clone());
         Some(data)
     }
 
@@ -11348,26 +11380,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 if asked == Some(role.as_str()) {
                     return Ok(None);
                 }
-                let mut ctx = context;
-                ctx["rule"] = json!(rule);
-                ctx["arm"] = d["arm"].clone();
-                let need = crate::policy_scope::Need {
-                    tag: rule.clone(),
-                    roles: vec![role],
-                    people: 1,
-                    not_starter: false,
-                    timeout: d["timeout"].as_str().map(String::from),
-                    backup: d["backup"]["to"]
-                        .as_str()
-                        .zip(d["backup"]["after"].as_str())
-                        .map(|(t, a)| (t.to_string(), a.to_string())),
-                    skip: d["skip"].as_str().map(String::from),
-                    refused: d["refused"]["skip"].as_str().map(String::from),
-                    queued: false,
-                    as_asked: false,
-                    rule: Some(rule.clone()),
-                    line: 0,
-                };
+                let ctx = rule_asks(&d, context);
+                let need = rule_need(&d, role);
                 self.need_yes(a, p, key, full, args, &ctx, "", &need)
             }
         }
@@ -14115,3 +14129,33 @@ fn whole_answer(v: &Value) -> String {
 
 /// The longest answer `whole` keeps: as much as a once-tool's `answer`.
 const WHOLE_CHARS: usize = 20_000;
+
+/// What the question of an `ask` arm says beside the call: the rule, and the
+/// arm of it that asks. `d` is what the rules decided.
+fn rule_asks(d: &Value, mut context: Value) -> Value {
+    context["rule"] = d["rule"].clone();
+    context["arm"] = d["arm"].clone();
+    context
+}
+
+/// Whom an `ask` arm asks, and what becomes of a question nobody answers.
+fn rule_need(d: &Value, role: String) -> crate::policy_scope::Need {
+    let rule = d["rule"].as_str().unwrap_or("").to_string();
+    crate::policy_scope::Need {
+        tag: rule.clone(),
+        roles: vec![role],
+        people: 1,
+        not_starter: false,
+        timeout: d["timeout"].as_str().map(String::from),
+        backup: d["backup"]["to"]
+            .as_str()
+            .zip(d["backup"]["after"].as_str())
+            .map(|(t, a)| (t.to_string(), a.to_string())),
+        skip: d["skip"].as_str().map(String::from),
+        refused: d["refused"]["skip"].as_str().map(String::from),
+        queued: false,
+        as_asked: false,
+        rule: Some(rule),
+        line: 0,
+    }
+}

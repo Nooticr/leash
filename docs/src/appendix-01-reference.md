@@ -5495,10 +5495,10 @@ main(order: Text = "A-17") {
 ```leash,fragment
 policy {
   rule <name> for <target> {
-    [always] <level> [for <tools>] when <condition> [, else <role> after <duration>] [, timeout <duration> [skip "<why>"]] [, refused skip ["<words>"]] [, queued [as asked]]
+    [always] <level> [for <tools>] when <condition> [even untrusted] [, else <role> after <duration>] [, timeout <duration> [skip "<why>"]] [, refused skip ["<words>"]] [, queued [as asked]]
     [always] <level> for <tools> ...
     ...
-    <level> otherwise ...
+    <level> otherwise [even untrusted] ...
     <role> may change it up to <level> [in one run] [for <tools>] [when <condition>] [even untrusted]
     ...
   }
@@ -5522,7 +5522,7 @@ alone. A condition reads the call's arguments by name, as a `require` does.
 | `auto` | the call is made |
 | `notify` | the call is made, and the workflow's `decide` roles are told |
 | `ask owner` | as `approve`: a person of that role says yes to this very call first; no model is called while the run waits; a no fails the task, not tried again, or, with `refused skip`, is told to the agent, which goes on |
-| `never` | the call is refused, as by a shut gate |
+| `never` | the call is refused, as by a shut gate: the task that made it fails, not tried again |
 
 The last arm is `otherwise`. A `may change` line says which role may loosen
 the rule while the program runs, how far, and for which calls; anything else
@@ -5556,9 +5556,10 @@ tools sets the tool asked about.
 
 **Untrusted text.** A rule of the program's policy that asks a person of
 every call to a tool (no arm for it looser than `ask`) is a way out for
-untrusted text, as `approve` is. A bound that lets a role loosen such calls
+untrusted text, as `approve` is; so is one whose looser arms each end with
+`even untrusted` (`auto otherwise even untrusted`), beside an arm that asks. A bound that lets a role loosen such calls
 to `auto` or `notify` is refused unless it ends with `even untrusted`; with
-it, each call that goes out on such a setting carries `untrusted: true` on
+it, each call that goes out on such a setting, or such an arm, carries `untrusted: true` on
 its `rule.applied` line, with `scope`, `set_by`, `set_at` and `version`.
 
 The strictest line wins: a rule, `approve`, a `gate` and a limit must each
@@ -5566,7 +5567,8 @@ let a call through. Answering a rule's question with `leash answer RUN ID
 approve --always [--when COND]` lets this call through and sets the rule to
 `auto` for calls like it (the same arm, and the `when`), if the person's role
 may loosen it that far; `reject --always` sets `never`. `--always run` does the
-same for the rest of this run only: it is on its journal, and sets nothing. A `propose rule`
+same for the rest of this run only: it is on its journal, and sets nothing. Either way,
+questions already open in the run about calls like it get the same answer. A `propose rule`
 step asks the roles of the `may change` lines; only a yes sets the rule.
 
 The compiler refuses a rule with no `otherwise`, an arm after it, a role not
@@ -5574,7 +5576,7 @@ in `use roles`, a condition that reads what the tool does not take, a ceiling
 of `never`, a ceiling no looser than the arms, and a ceiling that reaches the
 calls the code says `never` to; an arm or bound `for` a tool the rule does
 not speak of, `always auto`, a backup or timeout on an arm that does not ask,
-`even untrusted` on a ceiling of `ask`. In a test: `rule refunds set auto
+`even untrusted` on a ceiling or an arm of `ask`, or in a rule that asks nobody. In a test: `rule refunds set auto
 [for <scope>] [as owner] [when cents <= 10000]`, `rule refunds reset [for
 <scope>]`, `answer t with approve always`, `answer t with approve always this run`,
 and `expect rule refunds notify` (the level of the last call the rule
@@ -6974,7 +6976,7 @@ never asked for.
 | `answer q with reject "<why>"` | a no, and its reason |
 | `answer q with provide <value>` | a person provides the value |
 | `answer q with ... as <role> [who <name>]` | the same, given by a person of that role (`"Bo Lind"`, or a plain word) |
-| `answer q when <condition> with …` | answers each question `q` the condition holds for (the loop's item, `round` …); a line without a `when` leaves those to it |
+| `answer q when <condition> with …` | answers each question `q` the condition holds for (the loop's item, `round` …, and the inputs of the call it is about: `when order == 2`); a line without a `when` leaves those to it |
 | `run ...` (a second one) | a second run, on what the first left (notes, memories, sessions, queues, locks); the lines under it are about it ([Several runs in one test](ch14-01-tests.md#several-runs-in-one-test)) |
 | `later <duration>` | time goes by: a timeout or a wait comes; after the run, the board looks at its handoffs again |
 | `signal s(<value>)` | a signal arrives while the run waits; several are sent one at a time, each once the run waits again |
@@ -6982,16 +6984,16 @@ never asked for.
 | `expect done \| failed \| waiting \| cancelled \| refused` | how the run ended |
 | `expect failed "<words>"` | the run failed, for a reason that has these words |
 | `expect <condition>` | over `result`, the metrics, notes and queues; when it does not hold, the values are said |
-| `expect said "<text>"` | a `say` has this text |
+| `expect said "<text>"`, `expect !said "<text>"` | a `say` has this text, or none has |
 | `expect event <name> [in <step>]` | the journal holds this event |
 | `expect called <tool or handler>[(<input>: <value>, ...)] [then <another> ...]` | the call went out, with these inputs; `then`: one after the other |
 | `expect called <tool> <N> times`, `expect !called <tool>` | so many went out, or none; one made again because it failed is one |
 | `expect begun <workflow>[(<input>: <value>, ...)]` | a `spawn`, a signal or a `begin again` began that workflow, with these inputs |
-| `expect told <task> "text"` | the agent of that task was sent this text in its first message (what it is shown of `lessons`, a rubric's criteria) |
+| `expect told <task> "text"`, `expect !told <task> "text"` | the agent of that task was sent this text in its first message (what it is shown of `lessons`, a rubric's criteria), or was not |
 | `expect cancelled <workflow>(<which>) ["<why>"]`, `expect told <workflow>(<which>) "<text>"` | the run stopped that other one, or said this to its agents; `!` and `<N> times` as for a call |
 | `expect loaded <skill>` | the run loaded that skill (`load_skill`) |
 | `expect read <skill> "<path>"` | the run read that file of the skill (`read_skill_file`) |
-| `expect emitted <signal>` | the run said that signal, whoever listens (in a workspace, another member) |
+| `expect emitted <signal>[(<field>: <value>, ...)]` | the run said that signal, with this in it, whoever listens (in a workspace, another member) |
 | `expect notified <role> ["<words>"]` | a `notify` went to that role, with these words in it |
 | `expect event \| begun \| emitted \| notified ... <N> times`, `expect !event ...` | so many of them, or none |
 | `expect snapshot ["<name>"] [of <expr>]` | the value (`result` when no `of`) is the one kept in `snapshots/<test>[-<name>].snap`; a new or changed one fails until `leash test --snapshots accept` keeps it ([Snapshots](ch14-01-tests.md#snapshots-expect-snapshot)) |

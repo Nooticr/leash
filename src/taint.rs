@@ -394,8 +394,8 @@ fn approve_line(f: &File, full: &str) -> bool {
 pub enum RuleWay {
     /// No rule asks for every call.
     Nothing,
-    /// A rule asks a person for every call, or lets a role choose
-    /// otherwise only where its bound says `even untrusted`.
+    /// A rule asks a person for every call, or lets calls go otherwise
+    /// only where its arm, or the bound of a role, says `even untrusted`.
     Person(String),
     /// A rule would ask for every call, but a bound lets a role loosen it
     /// without saying `even untrusted`: the line, the rule, the bound.
@@ -410,8 +410,12 @@ pub fn rule_way(f: &File, full: &str) -> RuleWay {
         .filter(|r| r.agent.is_none() && r.covers(f, full))
     {
         let arms: Vec<&RuleArm> = r.arms_for(full);
-        // A call the code lets go alone carries what it carries.
-        if arms.is_empty() || arms.iter().any(|a| a.level.rank() < 2) {
+        // A call the code lets go alone carries what it carries, unless the
+        // rule says in so many words that it may.
+        if arms.is_empty()
+            || arms.iter().any(|a| a.level.rank() < 2 && !a.untrusted)
+            || arms.iter().all(|a| a.level.rank() < 2)
+        {
             continue;
         }
         let loosened = arms.iter().any(|a| !a.always && a.level != Level::Never);
@@ -432,6 +436,28 @@ pub fn rule_way(f: &File, full: &str) -> RuleWay {
         }
     }
     out
+}
+
+/// Where a rule asks a person of some calls to `full` and lets the others go:
+/// how the program says that those may go even so.
+fn some_asked(f: &File, full: &str) -> String {
+    let rules = f.autonomy_rules.iter().filter(|r| r.agent.is_none());
+    for r in rules.filter(|r| r.covers(f, full)) {
+        let arms = r.arms_for(full);
+        let loose = arms.iter().find(|a| a.level.rank() < 2 && !a.untrusted);
+        if let (Some(a), true) = (loose, arms.iter().any(|a| a.level.rank() >= 2)) {
+            let arm = format!("{} {}", a.level.word(), a.src());
+            let arm = match &a.when {
+                Some(w) if a.tools.is_empty() => format!("{} when {}", a.level.word(), w.1),
+                _ => arm,
+            };
+            return format!(
+                ". Rule `{}` asks a person of some of these calls: where that is enough, say so on the arm that lets the others go: `{arm} even untrusted`",
+                r.name
+            );
+        }
+    }
+    String::new()
 }
 
 /// A person says yes to each call: an `approve` line, or a rule that asks.
@@ -2312,10 +2338,11 @@ impl<'f> Taint<'f> {
                 self.err(
                     t.line,
                     format!(
-                        "task `{}` reads untrusted text ({why}) and is offered {names}, which {}. What a task reads can tell its agent what to call, and with what: give the tool to a task that reads nothing untrusted and hand it values the program has checked, or have a person approve each call (`approve tool_call {} by <role>` in the `policy`){undescribed}",
+                        "task `{}` reads untrusted text ({why}) and is offered {names}, which {}. What a task reads can tell its agent what to call, and with what: give the tool to a task that reads nothing untrusted and hand it values the program has checked, or have a person approve each call (`approve tool_call {} by <role>` in the `policy`){}{undescribed}",
                         t.name,
                         if loose.len() == 1 { "acts" } else { "act" },
                         first.full,
+                        some_asked(self.f, &first.full),
                     ),
                 );
             }

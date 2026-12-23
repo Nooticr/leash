@@ -611,6 +611,16 @@ A status, or words found anywhere in what the tool said, then `as` a kind
 or `as ok`. `as ok` makes what the service said the tool's answer. The
 first `fails` that matches wins.
 
+An agent whose tool fails is told that it failed, and not why: what a service
+says when it refuses is text from outside, and it goes on record for the
+people who follow the run. Where the agent could put the call right if it
+knew ("the date must be in the future"), let that answer through as an answer:
+
+```leash,fragment
+tool book(day: Text) -> Text  once post "/bookings"  "Book a table."
+  fails 422 as ok                   // the agent reads why, and books another day
+```
+
 ## A tool server: `tools`
 
 A tool on an MCP server is declared in a `tools` block:

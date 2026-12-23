@@ -1393,6 +1393,21 @@ impl<'s> Parser<'s> {
         }
     }
 
+    /// `even untrusted`, at the end of a line of a rule that lets calls go
+    /// without a person.
+    fn even_untrusted(&mut self, after: &str) -> PResult<bool> {
+        let line = self.line();
+        if !self.eat_kw("even") {
+            return Ok(false);
+        }
+        if !self.eat_kw("untrusted") {
+            return Err(format!(
+                "line {line}: `even` is followed by `untrusted`: `{after} even untrusted`"
+            ));
+        }
+        Ok(true)
+    }
+
     /// The tools a rule or one of its lines speaks of: `shop.refund`,
     /// `mail.*`, or a list `[shop.refund, mail.*]`.
     fn tool_list(&mut self) -> PResult<Vec<String>> {
@@ -1495,16 +1510,7 @@ impl<'s> Parser<'s> {
                 } else {
                     None
                 };
-                let untrusted = if self.eat_kw("even") {
-                    if !self.eat_kw("untrusted") {
-                        return Err(format!(
-                            "line {l}: `even` is followed by `untrusted`: `owner may change it up to auto even untrusted`"
-                        ));
-                    }
-                    true
-                } else {
-                    false
-                };
+                let untrusted = self.even_untrusted("owner may change it up to auto")?;
                 r.bounds.push(RuleBound {
                     role,
                     up_to,
@@ -1552,6 +1558,7 @@ impl<'s> Parser<'s> {
                     refused: None,
                     queued: false,
                     as_asked: false,
+                    untrusted: self.even_untrusted("auto otherwise")?,
                     line: l,
                 };
                 // `, else admin after 4h, timeout 20h skip "why"`: as on an
@@ -4477,13 +4484,18 @@ impl<'s> Parser<'s> {
     fn counted(&mut self) -> PResult<Option<Expectation>> {
         let none = self.is_sym("!");
         let at = usize::from(none);
+        let text = |n: usize| matches!(self.peek_n(at + n), Tok::Str(_));
+        let said = self.is_kw_at(at, "said") && text(1);
+        let told = self.is_kw_at(at, "told") && text(2);
         let named = matches!(self.peek_n(at + 1), Tok::Ident(_));
         // `cancelled account("ana")`, `told account("ana") "..."`: another run.
         let to_run = matches!(self.peek_n(at + 2), Tok::Sym("("));
         let of = ["event", "begun", "emitted", "notified"]
             .into_iter()
             .chain(["cancelled", "told"].into_iter().filter(|_| to_run))
-            .find(|w| named && self.is_kw_at(at, w));
+            .find(|w| named && self.is_kw_at(at, w))
+            .or(said.then_some("said"))
+            .or(told.then_some("told"));
         let Some(of) = of else {
             return Ok(None);
         };
@@ -4500,7 +4512,12 @@ impl<'s> Parser<'s> {
                 Expectation::Event(kind, step)
             }
             "begun" => Expectation::Begun(self.seen()?),
-            "emitted" => Expectation::Emitted(self.ident()?),
+            "emitted" => Expectation::Emitted(self.seen()?),
+            "said" => Expectation::Said(self.string()?),
+            "told" if !to_run => {
+                let task = self.ident()?;
+                Expectation::Told(task, self.string()?)
+            }
             "cancelled" | "told" => {
                 let workflow = self.ident()?;
                 let which = self.which_run(&format!("expect {of} {workflow}"))?;
@@ -5148,9 +5165,6 @@ impl<'s> Parser<'s> {
                     self.bump();
                     self.bump();
                     Expectation::NotCalled(self.seen()?)
-                } else if self.is_kw("said") && matches!(self.peek_n(1), Tok::Str(_)) {
-                    self.bump();
-                    Expectation::Said(self.string()?)
                 } else if self.is_kw("loaded") && matches!(self.peek_n(1), Tok::Ident(_)) {
                     self.bump();
                     Expectation::Loaded(self.ident()?)
@@ -5161,13 +5175,6 @@ impl<'s> Parser<'s> {
                     self.bump();
                     let skill = self.ident()?;
                     Expectation::ReadSkill(skill, self.string()?)
-                } else if self.is_kw("told")
-                    && matches!(self.peek_n(1), Tok::Ident(_))
-                    && matches!(self.peek_n(2), Tok::Str(_))
-                {
-                    self.bump();
-                    let task = self.ident()?;
-                    Expectation::Told(task, self.string()?)
                 } else if self.is_kw("rule") && matches!(self.peek_n(1), Tok::Ident(_)) {
                     self.bump();
                     let name = self.ident()?;
@@ -8404,6 +8411,17 @@ impl<'s> Parser<'s> {
                 break;
             }
         }
+        if self.is_kw("when") {
+            let who = role.as_deref().unwrap_or("owner");
+            let name = pattern
+                .rsplit('.')
+                .next()
+                .unwrap_or("")
+                .replace('*', "calls");
+            return Err(format!(
+                "line {line}: `approve` asks a person of every call. To ask of some, write a rule: `rule {name} for {pattern} {{ ask {who} when ...  auto otherwise }}`"
+            ));
+        }
         let role = match (&role, &quorum) {
             (Some(r), _) => r.clone(),
             (None, Some((_, roles))) => roles[0].clone(),
@@ -9051,6 +9069,11 @@ impl<'s> Parser<'s> {
             let args = self.named_args()?;
             self.expect_sym("->")?;
             let out_name = self.ident()?;
+            if !self.is_sym(":") {
+                return Err(format!(
+                    "line {line}: a `call` says what comes back: `call {tool}(...) -> {out_name}: Text`"
+                ));
+            }
             self.expect_sym(":")?;
             let out_type = self.ty()?;
             // What is done when it fails is no part of what it is: a run

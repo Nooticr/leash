@@ -5555,6 +5555,18 @@ fn cmd_answer(
             role,
             this_run,
         )?;
+        let others: Vec<&str> = done["also"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(serde_json::Value::as_str)
+            .collect();
+        if !others.is_empty() {
+            println!(
+                "the same is recorded for {}, open already",
+                others.join(", ")
+            );
+        }
         if this_run {
             println!(
                 "recorded: {role} answered `{answer}` to {id}, and for the rest of this run: {}. Run again with the same journal to continue.",

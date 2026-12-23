@@ -593,12 +593,12 @@ An outcome is one kind of expectation. The others read what the run left:
 | `expect called refund(cents: 4500)` | the call went out, to a tool or to a handler (a function of the application), with these inputs |
 | `expect called refund then notify_owner` | both did, the second after the first |
 | `expect called refund 2 times`, `expect !called refund` | so many did, or none. A call made again because it failed is one |
-| `expect said "sent to Ana"` | a `say` had these words |
+| `expect said "sent to Ana"`, `expect !said "sorry"` | a `say` had these words, or none did |
 | `expect failed "too many"` | the run failed, for a reason that has these words |
 | `expect event ensure.failed in answer` | the journal has that event, in that step if `in` is given |
-| `expect told answer "A-17"` | the agent of task `answer` was sent that text in its first message |
+| `expect told answer "A-17"`, `expect !told answer "4111"` | the agent of task `answer` was sent that text in its first message, or was not |
 | `expect begun celebrate` | a `spawn` or a signal began that workflow (put on record, not played); `expect begun celebrate(who: "Ana")`, with this |
-| `expect emitted order_paid` | the run said that signal |
+| `expect emitted order_paid` | the run said that signal; `expect emitted order_paid(id: "A-17")`, with this in it |
 | `expect notified owner "not charged"` | a `notify` to that role had these words (any, without them) |
 | `expect emitted order_paid 2 times`, `expect !event run.failed` | so many of them, or none: of an `event`, of what was `begun`, `emitted` or `notified` |
 | `expect loaded refunds` | the run loaded that skill |

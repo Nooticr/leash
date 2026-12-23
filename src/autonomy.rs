@@ -1338,7 +1338,10 @@ pub fn answer_always(
     if this_run {
         let done = json!({"to": summary(&[change.entry(now())])});
         j.record_answer(id, answer, Some(change.here(now())), role)?;
-        return Ok(done);
+        return Ok(with_others(
+            done,
+            also_answered(file, board, &mut j, id, answer, role),
+        ));
     }
     change.reason = format!("{answer} always, answering {id}");
     change.key = format!("answer:{journal}:{id}");
@@ -1349,7 +1352,71 @@ pub fn answer_always(
         Some(json!({"always": true, "rule": name, "version": done["version"], "to": done["to"]})),
         role,
     )?;
-    Ok(done)
+    Ok(with_others(
+        done,
+        also_answered(file, board, &mut j, id, answer, role),
+    ))
+}
+
+fn with_others(mut done: Value, others: Vec<String>) -> Value {
+    if !others.is_empty() {
+        done["also"] = json!(others);
+    }
+    done
+}
+
+/// What `always` says holds for the questions already open as it does for the
+/// calls to come: those of this run the rule asked, and would no longer ask,
+/// get the same answer. `first` is the question that was answered. The ids of
+/// the others; a call a person signs for (AP2) is never among them.
+pub fn also_answered(
+    file: &File,
+    board: &dyn Board,
+    j: &mut crate::journal::Journal,
+    first: &str,
+    answer: &str,
+    role: &str,
+) -> Vec<String> {
+    let mut kept = stored(board);
+    said_here(j, &mut kept);
+    let settled = match answer {
+        "approve" => Level::Auto,
+        _ => Level::Never,
+    };
+    let mut done = vec![];
+    for ask in j.pending() {
+        let (id, ctx) = (&ask["data"]["id"], &ask["data"]["context"]);
+        let (Some(id), Some(rule)) = (id.as_str(), ctx["rule"].as_str()) else {
+            continue;
+        };
+        let may = ask["data"]["roles"].as_array();
+        let may = may.is_some_and(|r| r.iter().any(|x| x == role));
+        if id == first || !may || !ctx["call"].is_null() {
+            continue;
+        }
+        let full = ctx["tool"].as_str().unwrap_or("");
+        let args = &ctx["args"];
+        // Where the call is made from, as it was weighed.
+        let weighed = j.of_kind("rule.applied").find(|e| {
+            let key = e["data"]["key"].as_str().unwrap_or("");
+            e["addr"] == ask["addr"] && !key.is_empty() && id.contains(&key[..8.min(key.len())])
+        });
+        let Some(d) = weighed.map(|e| e["data"].clone()) else {
+            continue;
+        };
+        let at = At {
+            agent: d["agent"].as_str(),
+            workflow: d["workflow"].as_str(),
+        };
+        let now = decide_all_at(file, full, args, &kept, at);
+        if d["rule"] == rule && now.is_some_and(|d| d.level == settled) {
+            let value = json!({"with": first});
+            if j.record_answer(id, answer, Some(value), role).is_ok() {
+                done.push(id.to_string());
+            }
+        }
+    }
+    done
 }
 
 fn arm_json(a: &crate::ast::RuleArm) -> Value {
@@ -1359,6 +1426,9 @@ fn arm_json(a: &crate::ast::RuleArm) -> Value {
     }
     if a.always {
         v["always"] = json!(true);
+    }
+    if a.untrusted {
+        v["even_untrusted"] = json!(true);
     }
     if let Some((to, after)) = &a.backup {
         v["backup"] = json!({"to": to, "after": after});
@@ -1558,6 +1628,9 @@ pub fn command(
                         Some(w) => line.push_str(&format!(" when {w}")),
                         None if a["for"].is_array() => {}
                         None => line.push_str(" otherwise"),
+                    }
+                    if a["even_untrusted"] == true {
+                        line.push_str(" even untrusted");
                     }
                     if let Some(b) = a["backup"].as_object() {
                         line.push_str(&format!(
@@ -1951,7 +2024,24 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                 }
             }
         }
+        let held = r.arms.iter().any(|a| a.level.rank() >= 2);
         for a in &r.arms {
+            let why = match a.untrusted {
+                true if a.level.rank() >= 2 => Some("is for an arm that lets calls go without a person: a person's yes already lets untrusted text through"),
+                true if !held => Some("lets some calls go beside others a person is asked about, and this rule asks nobody"),
+                _ => None,
+            };
+            if let Some(why) = why {
+                out.push((
+                    a.line,
+                    format!(
+                        "policy: rule `{}`: `{} {} even untrusted`: `even untrusted` {why}",
+                        r.name,
+                        a.level.word(),
+                        a.src()
+                    ),
+                ));
+            }
             if let Some((role, _)) = &a.backup {
                 if !role_ok(role) {
                     out.push((

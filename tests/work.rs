@@ -366,7 +366,7 @@ main(x: Text) -> Text {{
         )
     };
     let task = r#"task look -> o: Text { goal: "{x}" ensure !o.is_blank }"#;
-    let after = "it is read in the steps after that task, and not before, beside or inside it";
+    let after = "it is read in the steps after that one, and not before, beside or inside it";
     told(&format!("say work(look).log\n  {task}"), after);
     told(
         &format!("parallel {{\n {task}\n if work(look).calls.len > 0 {{ say \"x\" }}\n }}"),
@@ -378,19 +378,19 @@ main(x: Text) -> Text {{
     );
     told(
         &format!("for n in range(1, 2) {{\n {task}\n }}\n say work(look).log"),
-        "the task is in a loop, and has been done several times. Read it in the loop",
+        "it is in a loop, and has been done several times. Read it in the loop",
     );
     told(
         &format!("{task}\n say work(lok).log"),
-        "`work(lok)`: this workflow has no task `lok` (did you mean `look`?)",
+        "`work(lok)`: this workflow has no task `lok`, nor a call that gives `lok` (did you mean `look`?)",
     );
     told(
         &format!("{task}\n say work(\"look\").log"),
-        "`work` takes the name of one task: `work(triage)`",
+        "`work` takes the name of one task, or of what a `call` gives: `work(triage)`",
     );
     told(
         &format!("{task}\n say work(look).answers"),
-        "TaskWork has no field `answers` (it has: so_far, calls, log)",
+        "TaskWork has no field `answers` (it has: so_far, calls, log, failed, attempts)",
     );
     refused(
         r#"

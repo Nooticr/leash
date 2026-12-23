@@ -2053,6 +2053,9 @@ pub struct RuleArm {
     pub queued: bool,
     /// `queued as asked`: whoever approves the call may not change its inputs.
     pub as_asked: bool,
+    /// `auto otherwise even untrusted`: the calls this arm lets go without a
+    /// person may be asked for by an agent that reads text from outside.
+    pub untrusted: bool,
     pub line: usize,
 }
 
@@ -4244,8 +4247,9 @@ pub enum Expectation {
     /// A workflow begun by a `spawn` or by a signal.
     Begun(CallSeen),
     /// `expect emitted order_placed`: the run said this signal (whoever
-    /// listens, in this program or in another member of its workspace).
-    Emitted(String),
+    /// listens, in this program or in another member of its workspace);
+    /// `expect emitted order_placed(id: "A-1")`, with this in it.
+    Emitted(CallSeen),
     /// `expect notified owner "not charged"`: a `notify` to this role holds
     /// this text (any, without one).
     Notified(String, Option<String>),
@@ -4298,6 +4302,7 @@ impl Expectation {
             Expectation::Called(all) => all,
             Expectation::CalledTimes(one, _)
             | Expectation::NotCalled(one)
+            | Expectation::Emitted(one)
             | Expectation::Begun(one) => std::slice::from_ref(one),
             Expectation::Count(of, _) => of.seen(),
             _ => &[],
@@ -4309,6 +4314,7 @@ impl Expectation {
             Expectation::Called(all) => all,
             Expectation::CalledTimes(one, _)
             | Expectation::NotCalled(one)
+            | Expectation::Emitted(one)
             | Expectation::Begun(one) => std::slice::from_mut(one),
             Expectation::Count(of, _) => of.seen_mut(),
             _ => &mut [],

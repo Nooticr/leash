@@ -150,7 +150,7 @@ is tried again, since another attempt would only ask the same question.
 When an agent asks for several calls in one turn, they are asked about one at a time,
 since a no to the first ends the task, and the others with it. Under `refused skip`,
 next, a no ends nothing: their questions are then put together, and may be answered in
-any order.
+any order. It is the same for calls that a [rule](ch09-03-autonomy.md) asks about.
 
 ### A no the agent hears: `refused skip`
 

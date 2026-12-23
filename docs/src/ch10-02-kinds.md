@@ -241,6 +241,30 @@ cost: 0 model turn(s), 0 tokens in, 0 out, 0 tool call(s), 1 attempt(s) refused 
 The refused attempts are counted by kind on the `cost` line, and a step
 that failed or is being tried again says why, with its kind.
 
+A section may end the matter for its kind, `skip` included. Here a note that
+the model gets wrong twice is gone on without, while a service that is down
+still goes to the owner:
+
+```leash
+use roles { owner }
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+main(name: Text = "Ana") -> Text {
+  agent: writer
+  on fail { retry 1 notify owner "the notes have stopped" abort }
+  task note -> line: Text? {
+    goal: "A note for {name}"
+    ensure line == none || line.contains(name)
+    on fail output { retry 1 skip }
+  }
+  return line ?? "no note"
+}
+test "a note that is wrong twice" {
+  run main(name: "Ana") as owner
+  task note returns "Dear Bob" then returns "Dear Bob"
+  expect result == "no note"
+}
+```
+
 One difference in the engine's own patience, for a program with an
 `on fail quota`: a service that asks for more than 20 seconds in its
 `Retry-After` is not waited for in the process. Its failure goes straight to

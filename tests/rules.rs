@@ -1195,3 +1195,100 @@ test "three yeses" {
         );
     }
 }
+
+const SHOP: &str = r#"use roles { owner }
+agent desk { provider: openai  url: "http://127.0.0.1:1/v1"  model: "m" }
+api shop {
+  url: "http://127.0.0.1:1"
+  tool refund(order: Int, cents: Int) -> Text once post "/refund" "Refunds an order."
+}
+session chat by customer { window 10 turns  keep 30d }
+policy {
+  rule refunds for shop.refund {
+    ARMS
+    owner may change it up to auto in one run even untrusted
+  }
+}
+main(customer: Text, message: Text) -> Text {
+  agent: desk
+  task settle -> said: Text {
+    goal: "{message}"
+    reads: [chat(customer)]
+    remembers: chat(customer) { user: message, assistant: said }
+    tools: [refund]
+    ensure said.words <= 20
+  }
+  return said
+}
+"#;
+
+/// A rule that asks a person of some calls, over a tool given to an agent
+/// that reads what customers wrote.
+#[test]
+fn some_calls_go_alone_even_untrusted() {
+    let with = |arms: &str| SHOP.replace("ARMS", arms);
+    refused(
+        &with("ask owner when cents > 500  auto otherwise"),
+        "say so on the arm that lets the others go: `auto otherwise even untrusted`",
+    );
+    refused(
+        &with("ask owner when cents > 500  notify when cents > 100 even untrusted  auto otherwise"),
+        "`auto otherwise even untrusted`",
+    );
+    refused(
+        &with("notify when cents > 500 even untrusted  auto otherwise even untrusted"),
+        "this rule asks nobody",
+    );
+    refused(
+        &with("ask owner otherwise even untrusted"),
+        "a person's yes already lets untrusted text through",
+    );
+    refused(
+        &with("auto otherwise even so"),
+        "`even` is followed by `untrusted`",
+    );
+    let src = with("ask owner when cents > 500, refused skip  auto otherwise even untrusted")
+        + r#"
+test "small ones go, the others are asked about together" {
+  run main(customer: "ana", message: "Refund 1, 2, 3 and 4") as owner
+  tool refund returns "done"
+  task settle calls refund(order: 1, cents: 900) calls refund(order: 2, cents: 100) calls refund(order: 3, cents: 800) calls refund(order: 4, cents: 700) returns "Three of four."
+  answer settle with approve
+  answer settle with reject "too old"
+  answer settle with approve
+  expect result == "Three of four."
+  expect called refund 3 times
+  expect !called refund(order: 3)
+  expect event task.attempt_resumed 1 time
+}
+test "they wait side by side" {
+  run main(customer: "ana", message: "Refund 1, 2, 3 and 4") as owner
+  tool refund returns "done"
+  task settle calls refund(order: 1, cents: 900) calls refund(order: 2, cents: 100) calls refund(order: 3, cents: 800) returns "All."
+  expect waiting
+  expect event ask.waiting 2 times
+  expect !called refund
+}
+test "one yes for the rest of the run answers those that are open" {
+  run main(customer: "ana", message: "Refund 1, 2, 3 and 4") as owner
+  tool refund returns "done"
+  task settle calls refund(order: 1, cents: 900) calls refund(order: 3, cents: 800) then calls refund(order: 4, cents: 700) returns "All."
+  answer settle with approve always this run
+  expect result == "All."
+  expect called refund 3 times
+  expect event ask.waiting 2 times
+}
+test "and one no" {
+  run main(customer: "ana", message: "Refund 1, 2, 3 and 4") as owner
+  tool refund returns "done"
+  task settle calls refund(order: 1, cents: 900) calls refund(order: 3, cents: 800) returns "None."
+  answer settle with reject always this run
+  expect result == "None."
+  expect !called refund
+}
+"#;
+    let p = Program::parse(&src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    for r in p.test() {
+        assert!(r.failures.is_empty(), "{}: {:?}", r.name, r.failures);
+    }
+}

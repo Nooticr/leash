@@ -2538,6 +2538,41 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// A signal a test looks for, and what it should carry.
+    fn said_signal(&mut self, test: &str, c: &CallSeen, line: usize) {
+        let sig = &c.tool;
+        let Some(ty) = self.f.signal(sig).map(|s| s.ty.clone()) else {
+            let hint = near(sig, self.f.signals.iter().map(|s| s.name.as_str()));
+            self.err(
+                line,
+                format!("test \"{test}\": `expect emitted {sig}`: no signal of that name{hint}"),
+            );
+            return;
+        };
+        let known = vec![HashSet::from(
+            ["result", "today", "started"].map(String::from),
+        )];
+        for (n, x) in &c.args {
+            let fields: Vec<&str> = match &ty {
+                Type::Named(t) => self.f.type_decl(t).map_or(vec![], |t| {
+                    t.fields.iter().map(|(f, _)| f.as_str()).collect()
+                }),
+                _ => vec![],
+            };
+            if !fields.contains(&n.as_str()) {
+                let hint = near(n, fields.iter().copied());
+                self.err(
+                    line,
+                    format!(
+                        "test \"{test}\": signal `{sig}` carries `{}`, which has no `{n}`{hint}",
+                        crate::expr::type_name(&ty)
+                    ),
+                );
+            }
+            self.names(x, &known, &mut vec![], line);
+        }
+    }
+
     /// The calls a test looks for: each to a tool there is, by inputs it has.
     fn seen(&mut self, e: &Expectation, line: usize) {
         for c in e.seen() {
@@ -3987,11 +4022,7 @@ impl<'a> Checker<'a> {
                                     self.names(x, &known, &mut vec![], *line);
                                 }
                             }
-                            Expectation::Emitted(sig) if self.f.signal(sig).is_none() => {
-                                let hint = near(sig, self.f.signals.iter().map(|s| s.name.as_str()));
-                                self.err(*line, format!("test \"{}\": `expect emitted {sig}`: no signal of that name{hint}", t.name));
-                            }
-                            Expectation::Emitted(_) => {}
+                            Expectation::Emitted(c) => self.said_signal(&t.name, c, *line),
                             Expectation::Notified(role, _) => self.role(role, *line),
                             Expectation::Count(..) => {}
                             Expectation::Told(task, _) if !tasks.contains(task.as_str()) => {
@@ -4121,6 +4152,25 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The tools the task, or the `call`, of this name may call.
+    fn called_in(&self, name: &str) -> Vec<String> {
+        fn walk(steps: &[Step], name: &str, out: &mut Vec<String>) {
+            for s in steps {
+                match s {
+                    Step::Task(t) if t.name == name => out.extend(t.tools.iter().cloned()),
+                    Step::Call(c) if c.out_name == name => out.push(c.tool.clone()),
+                    Step::Workflow(w) => walk(&w.body.steps, name, out),
+                    _ => s.blocks().into_iter().for_each(|b| walk(b, name, out)),
+                }
+            }
+        }
+        let mut out = vec![];
+        for w in &self.f.workflows {
+            walk(&w.body.steps, name, &mut out);
+        }
+        out
+    }
+
     /// Every name a value of a test reads is one it can read there. Found
     /// only when the test is played, a name nobody declared would fail it
     /// far from where it is written, or never: a `tool` line may answer no
@@ -4156,12 +4206,18 @@ impl<'a> Checker<'a> {
             for s in &t.steps {
                 if let TestStep::Answer(n, _, _, Some(when), _) = s {
                     if let Some(mut stands) = self.stands.get(n.as_str()).cloned() {
+                        // And what the call it is about is given.
+                        let mut given = plain.clone();
+                        for tool in self.called_in(n) {
+                            let inputs = f.contract(&tool).map(|c| &c.inputs);
+                            given.extend(inputs.into_iter().flatten().map(|(n, _)| n.clone()));
+                        }
                         for (scopes, _) in &mut stands {
-                            scopes.push(plain.clone());
+                            scopes.push(given.clone());
                         }
                         self.test_reads(t, when, t.line, &stands, |_| {
                             format!(
-                                ": the `when` of an answer reads what stands where `{n}` is asked"
+                                ": the `when` of an answer reads what stands where `{n}` is asked, and the inputs of the call it is asked about"
                             )
                         });
                     }
@@ -6052,6 +6108,8 @@ impl<'a> Checker<'a> {
                     },
                     if closed {
                         " (its result is choices alone: `unchecked: ok` takes it as it comes)"
+                    } else if t.unchecked_ok {
+                        ". `unchecked: ok` takes a result as it comes where its type lists what it may be (a few texts, true or false), and this one may say anything: say what it must hold, or at least how long it may be (`ensure reply.words <= 200`)"
                     } else {
                         ""
                     }

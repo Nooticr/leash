@@ -39,9 +39,9 @@ test "texts are made by quotes, braces and +" {
 }
 ```
 
-The escapes a text knows are `\n` (a new line), `\"` (a quote), `\\` (a
-backslash), and `\{` and `\}` (braces that hold no value). Any other
-backslash, `\t` included, is refused by the compiler.
+The escapes a text knows are `\n` (a new line), `\t` (a tab), `\"` (a
+quote), `\\` (a backslash), and `\{` and `\}` (braces that hold no value).
+Any other backslash is refused by the compiler.
 
 Two texts are compared with `==` and `!=`, letter for letter, capitals
 included. They cannot be ordered: `<`, `>`, `<=` and `>=` take whole numbers

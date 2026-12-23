@@ -74,7 +74,7 @@ The four levels, from the loosest to the strictest:
 | `auto` | is made |
 | `notify` | is made, and the workflow's `decide` roles are told |
 | `ask <role>` | waits until a person of that role says yes to this very call, as with `approve`; a no fails the task, not tried again |
-| `never` | is refused, as by a shut gate |
+| `never` | is refused, as by a shut gate: the task that made it fails, not tried again |
 
 The program has no agent: the `call` step goes through the same rule an
 agent's call would. Three runs, against the test server of
@@ -374,6 +374,11 @@ test "but not for a larger one" {
 }
 ```
 
+The first test has one answer and three refunds: the second and the third go
+alone. Where several calls wait at once (three refunds of one turn of an
+agent, steps side by side), a "yes, always" also answers the questions that
+the rule would no longer ask, and nobody is asked them again.
+
 `in one run`, after the level, makes this a bound for one run only: here the owner may
 let refunds go for a run, up to 500.00 each, and may not change the rule for good. A
 `may change` line without the words covers both. The first refund waits, and the two
@@ -618,6 +623,21 @@ workflow reply() -> Text {
 
 A line that keeps to `ask` (or a rule nobody may loosen) needs nothing more,
 and `even untrusted` on such a line is refused: it says nothing.
+
+The same words go on an arm that lets calls go alone, in a rule that asks a
+person of the others. An assistant that reads customers' mail may answer most
+of it by itself, and asks about anything over 50.00:
+
+```leash,fragment
+rule refunds for shop.refund {
+  ask owner when cents > 5000
+  auto      otherwise even untrusted
+}
+```
+
+Without them the program is refused, because the mail decides which calls the
+agent makes, and nobody would see the small ones. With them the rule says that
+this is meant. A rule that asks nobody cannot say it.
 
 In a test, `rule actions set auto for send as owner` (and `for agent care`,
 `for workflow reply`, `for set mail`) sets the rule for the test's tenant

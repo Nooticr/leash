@@ -2107,6 +2107,10 @@ takes it for `approve`. If one of its `may change` lines lets a role make
 those calls `auto` or `notify`, the line must say `even untrusted`, or it is
 refused: the role's choice then stands for the person's yes, and the journal
 marks each call that goes out on it (§8, *Rules the owner can adjust*).
+A rule that asks a person of some calls only is no such way, until the arm that lets the others go says that
+they may go even so: `ask owner when cents > 5000  auto otherwise even
+untrusted`. It is the program's word, in the file for whoever reviews it, and each call that goes out on it
+is marked the same.
 
 What is not followed on purpose is *which branch was taken*: the text may
 choose among the program's own values, and the program wrote each of them.
@@ -6815,7 +6819,7 @@ for` that agent (below).
   attempt, spends none of the task's retries (`task.attempt_resumed` in the
   journal), and a later attempt that asks for a `once` call the person let
   through finds it done (`once.found`). With `refused skip` (below), the calls one turn
-  asks for are put to people together; without it they come one at a time, since a no
+  asks for are put to people together, whether an `approve` or a `rule` asks; without it they come one at a time, since a no
   to the first ends the task and the others with it. On a no the task fails there and then: nothing is sent, no
   model is called to hear it, nothing is tried again, and the failure policy
   tells who it must.
@@ -7023,7 +7027,8 @@ policy {
   the bound of the role that says it, as a setting is. A line `owner may
   change it up to auto in one run when cents <= 50000` is a bound for this
   alone: there the owner may let calls go for a run, and may not from now on.
-  A bound that does not say `in one run` covers both. `reject --always run`
+  A bound that does not say `in one run` covers both. Questions the same rule has already put in this run,
+  about calls like it, get the same answer (as they do with `always`). `reject --always run`
   refuses calls like it for the rest of the run. In a test, `answer settle
   with approve always this run [when ...]`.
 - *In a test.* `rule refunds set auto [as owner] [when cents <= 10000]` and
@@ -9364,7 +9369,8 @@ of that name. Questions open side by side (in a `parallel` loop) are taken in
 the order of the plan, item 1 before item 2, whatever order their threads
 reached them in: a test reads the same on every run. With a `when`, a line
 answers each question it holds for: it reads what stands where the question is
-asked (the loop's item, `round`, what earlier steps made), as a `task`'s does. A
+asked (the loop's item, `round`, what earlier steps made), as a `task`'s does, and the inputs of the
+call the question is about (`answer settle when order == 2 with reject "too old"`). A
 line without one leaves those questions to the line that speaks of them. One
 whose `when` held for no question fails the test.
 

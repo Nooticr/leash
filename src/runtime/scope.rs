@@ -544,8 +544,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
             };
             let same = format!("{full} {}", canonical(&call.args));
             let key = call_key(&self.run_id, a, &full, &call.args, 0);
-            let needs = ps::needs(file, who, &full);
-            let plain = matches!(&needs[..], [n] if n.refused.is_some() && !n.queued)
+            // One line of the policy asks, or its rules alone do.
+            let mut needs = ps::needs(file, who, &full);
+            let ruled = !crate::autonomy::rules_for_agent(file, &full, who).is_empty();
+            let one = match &needs[..] {
+                [n] => n.refused.is_some() && !n.queued && !ruled,
+                [] => ruled,
+                _ => false,
+            };
+            let plain = one
                 && t.tools
                     .iter()
                     .any(|x| file.full_tool(x).as_ref() == Some(&full))
@@ -560,7 +567,6 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     .iter()
                     .any(|b| b.name == call.name && b.args == call.args)
                 && expr::conform_args(&call.args, c, file).is_ok()
-                && crate::autonomy::rules_for_agent(file, &full, who).is_empty()
                 && ps::denied(file, &agent.name, &full).is_none()
                 && ps::uncapped(file, &full, &call.args, who).is_none()
                 && self.over_calls(&full, &key, &call.args).is_none()
@@ -579,6 +585,28 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let mut context = json!({"task": t.name});
             if let Some(src) = crate::made::shown(&full, &call.args) {
                 context["show"] = json!(src);
+            }
+            if ruled {
+                // What the rules say of it: a call they ask about, whose no
+                // the agent hears. The others are weighed in their turn.
+                let asks = |d: &Value| match d["level"].as_str().and_then(crate::ast::Level::parse)
+                {
+                    Some(crate::ast::Level::Ask(role))
+                        if d["refused"].is_object() && d["queued"] != true =>
+                    {
+                        Some(role)
+                    }
+                    _ => None,
+                };
+                let d = self.rule_weighed(&key, &full, &call.args, who, t.line);
+                let Some(role) = d.as_ref().and_then(asks) else {
+                    continue;
+                };
+                let Some(d) = self.rule_decision(a, p, &key, &full, &call.args, who, t.line) else {
+                    continue;
+                };
+                context = rule_asks(&d, context);
+                needs = vec![rule_need(&d, role)];
             }
             // Its answer is read when its turn comes.
             let _ = self.need_yes(a, p, &key, &full, &call.args, &context, "", &needs[0]);
