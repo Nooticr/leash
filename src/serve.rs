@@ -2031,6 +2031,37 @@ fn schedule_grace_ms() -> i64 {
         * 1000
 }
 
+/// How late a run of this schedule may begin: what it says itself (`late 12h`),
+/// or the server's grace.
+fn grace_of(s: &crate::ast::Schedule) -> i64 {
+    crate::schedule::late_ms(s).unwrap_or_else(schedule_grace_ms)
+}
+
+/// The longest of the program's: from how far back a server that starts looks.
+fn longest_grace(file: &crate::ast::File) -> i64 {
+    let all = file.workflows.iter().flat_map(|w| &w.body.schedules);
+    all.map(grace_of).max().unwrap_or(0)
+}
+
+/// The last moment after `from` and before `until`.
+fn last_moment(
+    hours: &crate::shift::Hours,
+    mut from: i64,
+    until: i64,
+) -> Option<crate::shift::Moment> {
+    const MOST: usize = 2_000;
+    let mut last = None;
+    loop {
+        let mut some = hours.following(from, until, MOST);
+        let more = some.len() == MOST;
+        last = some.pop().or(last);
+        match (&last, more) {
+            (Some(m), true) => from = m.at,
+            _ => return last,
+        }
+    }
+}
+
 /// How much longer than the grace a moment refused by the tenant's quota
 /// waits for the full window to turn: an hour, so that no hourly window loses
 /// a scheduled run.
@@ -2239,7 +2270,6 @@ fn clock_tick(
     if now < st.asks_again {
         return;
     }
-    let grace = schedule_grace_ms();
     // From the first moment that waited for the profile, where one did.
     let looked = st.waits.take().map_or(st.looked, |t| st.looked.min(t - 1));
     st.looked = now;
@@ -2279,11 +2309,7 @@ fn clock_tick(
             );
             let first = held.clone().or(known).or_else(|| hours.next(looked));
             // What the quota held back is late by no fault of its own.
-            let grace = if held.is_some() {
-                grace + QUOTA_WAIT_MS
-            } else {
-                grace
-            };
+            let grace = grace_of(s) + if held.is_some() { QUOTA_WAIT_MS } else { 0 };
             let Some(first) = first.filter(|m| m.at <= now) else {
                 st.due.insert(key, (version, hours.next(now.max(looked))));
                 continue;
@@ -2293,9 +2319,14 @@ fn clock_tick(
             // stopped) is not made up for; of several missed, the last is.
             if now - first.at > grace {
                 eprintln!(
-                    "leash: schedule of `{}`: the moment of {} is past, it is not made up for",
+                    "leash: {}schedule of `{}`: the moment of {} is past, it is not made up for{}",
+                    st.tag,
                     w.name,
-                    hours.show(first.at)
+                    hours.show(first.at),
+                    match s.late {
+                        Some(_) => "",
+                        None => " (`late 12h` in the schedule says how late its run may begin)",
+                    }
                 );
             }
             // The zone of a tenant's own shift is its day.
@@ -2322,8 +2353,7 @@ fn clock_tick(
                     ),
                 );
             }
-            let missed = hours.following((first.at - 1).max(now - grace - 1), now + 1, 2_000);
-            let last = missed.into_iter().next_back();
+            let last = last_moment(&hours, (first.at - 1).max(now - grace - 1), now + 1);
             // One held back gives way to a later one of the same schedule,
             // as moments missed for any other reason do.
             if let (Some(h), Some(l)) = (&held, &last) {
@@ -2384,7 +2414,7 @@ fn clock_tick(
                     Err(m) => {
                         if st.profile_said.as_ref() != Some(m) {
                             eprintln!(
-                                "leash: {}its profile cannot be read, so its schedules with a `when` wait up to a quarter of an hour for it, then are passed over (said once): {m}",
+                                "leash: {}its profile cannot be read, so its schedules with a `when` wait for it until it is too late to begin (said once): {m}",
                                 st.tag
                             );
                             st.profile_said = Some(m.clone());
@@ -2505,7 +2535,7 @@ fn clock_tick(
                     )
                     .map(|t| t as i64);
                     match turns {
-                        Some(t) if t <= at + QUOTA_WAIT_MS + schedule_grace_ms() => {
+                        Some(t) if t <= at + QUOTA_WAIT_MS + grace_of(s) => {
                             eprintln!(
                                 "leash: {}schedule of `{}`: {m}; the moment of {} waits until then",
                                 st.tag,
@@ -2916,7 +2946,9 @@ fn start_loops(root: &Arc<Server>, tag: &str) {
                     };
                     let from = stopped
                         .filter(|_| before.contains(&server.tenant))
-                        .map_or(now, |t| t.clamp(now - schedule_grace_ms(), now));
+                        .map_or(now, |t| {
+                            t.clamp(now - longest_grace(&server.program.file), now)
+                        });
                     ClockState::new(server, &tag, from)
                 });
                 clock_tick(server, st, &mut host, now);

@@ -7602,6 +7602,7 @@ impl<'s> Parser<'s> {
                 cond: None,
                 cond_src: String::new(),
                 spread: None,
+                late: None,
                 shift: None,
                 at_shift: false,
                 line,
@@ -7686,12 +7687,19 @@ impl<'s> Parser<'s> {
         };
         let (mut zone, mut role, mut overlap) = (None, None, false);
         let (mut inputs, mut inputs_src) = (vec![], String::new());
-        let (mut cond, mut cond_src, mut spread) = (None, String::new(), None);
+        let (mut cond, mut cond_src) = (None, String::new());
+        let (mut spread, mut late) = (None, None);
         loop {
             if self.is_kw("spread") && matches!(self.peek_n(1), Tok::Dur(_)) && spread.is_none() {
                 self.bump();
                 if let Tok::Dur(d) = self.bump() {
                     spread = Some(d);
+                }
+            } else if self.is_kw("late") && matches!(self.peek_n(1), Tok::Dur(_)) && late.is_none()
+            {
+                self.bump();
+                if let Tok::Dur(d) = self.bump() {
+                    late = Some(d);
                 }
             } else if self.is_kw("when") && cond.is_none() {
                 // `when tenant.hired.contains("care")`: the last thing a
@@ -7751,6 +7759,7 @@ impl<'s> Parser<'s> {
             cond,
             cond_src,
             spread,
+            late,
             shift,
             at_shift,
             line,

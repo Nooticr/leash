@@ -2810,6 +2810,9 @@ fn cmd_schedule(path: &str) -> Result<i32, String> {
             if let Some(d) = &s.spread {
                 println!("    (each tenant begins up to {d} after these, at its own share of it, the same each time)");
             }
+            if let Some(d) = &s.late {
+                println!("    (missed while no server ran, the last of them still begins, up to {d} late)");
+            }
             if s.shift.is_some() {
                 println!("    (at a tenant's own hours, where it set some: GET /tenants/<id>/schedules says them)");
             }

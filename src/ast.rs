@@ -2297,6 +2297,9 @@ pub struct Schedule {
     /// that is its own and never changes, so that a hundred thousand
     /// tenants do not all begin at nine o'clock sharp.
     pub spread: Option<String>,
+    /// `late 12h`: how long after its moment a run may still begin, when no
+    /// server was there at that moment. A quarter of an hour if unset.
+    pub late: Option<String>,
     /// `schedule shift pricing ...` or `... in shift pricing`: the shift it
     /// belongs to, whose hours a tenant may set (`shift.rs`).
     pub shift: Option<String>,
@@ -2364,7 +2367,12 @@ impl Schedule {
         } else {
             String::new()
         };
-        format!("{when}{zone} as {}{with}{spread}{cond}", self.role)
+        let late = self
+            .late
+            .as_ref()
+            .map(|d| format!(" late {d}"))
+            .unwrap_or_default();
+        format!("{when}{zone} as {}{with}{spread}{late}{cond}", self.role)
     }
 }
 

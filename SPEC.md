@@ -6210,8 +6210,11 @@ workflow digest(topic: Text = "the week") -> Text {
   workflow can give it different things.
 - `leash serve` is what begins them. A moment missed by a quarter of an hour at
   most (the server was being replaced, the profile a `when` reads did not
-  answer) is made up for, the last one of each schedule; an older one is not
-  (`LEASH_SCHEDULE_GRACE_SECS` sets how long, 0 for never). A server that never
+  answer) is made up for, the last one of each schedule; an older one is not, and the
+  server says so as it starts (`LEASH_SCHEDULE_GRACE_SECS` sets how long, 0 for never).
+  `late 12h`, after the role, says it for one schedule, a minute at least and 31 days at
+  most: `schedule cron "0 2 * * *" as owner late 12h` still begins the night's run at ten
+  if the server came back then. Several missed are one run, the last. A server that never
   ran on this runs folder, and a tenant made since it started, begin from now.
   The run's id is made from the workflow and the moment, so a server started
   again begins that moment once.
@@ -13366,8 +13369,9 @@ prints the command if it is not; `leash deploy` never stores credentials.
   `pick(leads, 2)`. Two values that may both be none are not
   compared with each other before one is settled.
 - **A value inside a text** holds a text of its own only on one line.
-- **Schedules** are begun by `leash serve` only, and what was due while it was
-  down is not made up for. Their time limits are looked at when a run is
+- **Schedules** are begun by `leash serve` only. Of what was due while it was down,
+  the last moment of each is made up for, and only within its `late` (a quarter of an
+  hour, if it does not say). Their time limits are looked at when a run is
   looked at: by the server every half minute, by the command line when a run
   is played again.
 - **The server's roles** are those the calling application announces; the

@@ -6218,7 +6218,7 @@ leash serve examples/org        # all members in one process: runs in runs/<memb
 ### schedule
 
 ```leash,fragment
-schedule cron "<min hour day month weekday>" [zone "<IANA zone>"] as <role> [with (<input>: <value>, ...)] [overlap allow]
+schedule cron "<min hour day month weekday>" [zone "<IANA zone>"] as <role> [with (<input>: <value>, ...)] [late <duration>] [overlap allow]
 schedule every <duration> as <role> [with (...)]
 schedule at "<YYYY-MM-DDTHH:MM>" [zone "<zone>"] as <role>
 ```
@@ -6228,8 +6228,9 @@ clock, as the role named. `cron` takes the five usual fields. `every` counts
 from the round hour in UTC. `at` happens once. `zone` is an IANA time zone:
 the program's [zone](#zone) if unset, else UTC. `with (…)` gives the run its inputs, written out; every other
 input needs a default. While the last scheduled run has not ended, the next
-moment is skipped, unless `overlap allow`. `leash schedule <program>` shows
-the next moments.
+moment is skipped, unless `overlap allow`. `late 12h` lets the last moment
+missed while no server ran begin that much after its time (a quarter of an
+hour if unset). `leash schedule <program>` shows the next moments.
 
 **Example.**
 

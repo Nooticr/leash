@@ -32,7 +32,7 @@ workflow digest(topic: Text = "the week") -> Text {
 The forms:
 
 ```leash,fragment
-schedule cron "<min hour day month weekday>" [zone "<IANA zone>"] as <role> [with (<input>: <value>, ...)] [overlap allow]
+schedule cron "<min hour day month weekday>" [zone "<IANA zone>"] as <role> [with (<input>: <value>, ...)] [late <duration>] [overlap allow]
 schedule every <duration> as <role> [with (...)]
 schedule at "<YYYY-MM-DDTHH:MM>" [zone "<zone>"] as <role>
 ```
@@ -80,8 +80,17 @@ digest   schedule every 1d as owner with (topic: "yesterday")
 These begin while `leash serve` is running on this program.
 ```
 
-As the last line says, schedules fire while `leash serve` runs, from the
-moment it starts: what fell due while it was down is not made up for. The
+As the last line says, schedules fire while `leash serve` runs. A moment that
+came while it was down is made up for if it is less than a quarter of an hour
+old, so replacing a server loses nothing. For a job that must not be lost to a
+longer stop, say how late it may still begin:
+
+```leash,fragment
+schedule cron "0 2 * * *" as owner late 12h
+```
+
+A server that comes back at ten in the morning begins the run of two o'clock.
+Where several were missed, one run begins, for the last of them. The
 run's id is made from the workflow and the moment, so a server started again
 begins a moment once.
 

@@ -54,6 +54,10 @@ test: it hears the signals they give, answers with its own, and its time runs ou
 now it stayed as it was. `leash test --coverage yes` counts what each run of a test played for its own
 workflow, where it counted only the first one's.
 
+**A schedule says how late it may begin.** `schedule cron "0 2 * * *" as owner late 12h` still begins the night's
+run when the server was down at two and came back by two in the afternoon. Without it, a quarter of an hour, as
+before; a server that passes one over now says so as it starts.
+
 **A test has another service call.** `run greet from webhook "/github" "issues" { action: "opened", ... }` plays
 the run that a webhook begins, and `webhook "/stripe" { ... }` is a call that comes while the run waits. The
 body may be a file that holds a true one.

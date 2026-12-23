@@ -212,3 +212,101 @@ fn a_moment_a_full_day_refused_is_listed_as_missed_and_said_once() {
     assert_eq!(listed(&s, "daily").len(), 1);
     assert_eq!(starts(&acme), 1, "none of them is counted");
 }
+
+/// Down for the night: what says how late it may begin still does, once and
+/// with the moment it was due, however many it missed. What does not say so
+/// is passed over.
+#[test]
+fn a_schedule_says_how_late_its_run_may_begin() {
+    let program = dir("night-program");
+    let runs = dir("night-runs");
+    let hour = 3_600_000;
+    let ago = |ms: u64| {
+        let at = chrono::DateTime::from_timestamp_millis((now() - ms) as i64).unwrap();
+        at.format("%M %H").to_string()
+    };
+    std::fs::write(
+        program.join("main.leash"),
+        format!(
+            r#"
+use roles {{ owner }}
+workflow nightly() -> Text {{
+  schedule cron "{} * * *" as owner late 12h
+  return "made"
+}}
+workflow passing() -> Text {{
+  schedule cron "{} * * *" as owner
+  return "made"
+}}
+workflow often() -> Text {{
+  schedule every 1m as owner late 1d
+  return "made"
+}}
+workflow too_old() -> Text {{
+  schedule cron "{} * * *" as owner late 2h
+  return "made"
+}}
+"#,
+            ago(3 * hour),
+            ago(3 * hour),
+            ago(3 * hour),
+        ),
+    )
+    .unwrap();
+    std::fs::write(runs.join(".clock"), (now() - 5 * hour).to_string()).unwrap();
+    let of = |name: &str| -> Vec<PathBuf> {
+        let all = std::fs::read_dir(&runs).unwrap().flatten();
+        all.map(|e| e.path())
+            .filter(|p| {
+                let file = p.file_name().unwrap().to_string_lossy().to_string();
+                file.ends_with(".jsonl") && file.contains(name)
+            })
+            .collect()
+    };
+    let s = serve(&program, &runs, 900);
+    until("the night's run begins", 30, || {
+        of("nightly").len() == 1 && !of("often").is_empty()
+    });
+    drop(s);
+    assert!(of("passing").is_empty(), "{:?}", of("passing"));
+    assert!(of("too_old").is_empty(), "{:?}", of("too_old"));
+    assert!(
+        of("often").len() <= 2,
+        "the last one only: {:?}",
+        of("often")
+    );
+    let journal = std::fs::read_to_string(&of("nightly")[0]).unwrap();
+    let first: Value = serde_json::from_str(journal.lines().next().unwrap()).unwrap();
+    assert!(
+        first.to_string().contains("late 12h"),
+        "it says by what it began: {first}"
+    );
+    // A server started again has nothing left to make up for.
+    let s = serve(&program, &runs, 900);
+    std::thread::sleep(Duration::from_secs(7));
+    drop(s);
+    assert_eq!(of("nightly").len(), 1);
+}
+
+#[test]
+fn how_late_is_between_a_minute_and_a_month() {
+    for (late, fine) in [("1m", true), ("31d", true), ("30s", false), ("40d", false)] {
+        let src = format!(
+            "use roles {{ owner }}\nworkflow w() -> Text {{\n  schedule every 1d as owner spread 1h late {late} when today != \"2020-01-01\"\n  return \"x\"\n}}\n"
+        );
+        match leash::Program::parse(&src) {
+            Ok(p) => {
+                assert!(fine, "{late}");
+                let s = &p.file.workflows[0].body.schedules[0];
+                assert_eq!(
+                    s.src(),
+                    format!("every 1d as owner spread 1h late {late} when today != \"2020-01-01\"")
+                );
+            }
+            Err(e) => {
+                let said = e.join("\n");
+                assert!(!fine && said.contains("31 days at most"), "{said}");
+            }
+        }
+    }
+}

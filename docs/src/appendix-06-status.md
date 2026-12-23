@@ -26,8 +26,9 @@ for a change made by hand.
 
 ## What it does not do yet
 
-- **Schedules fire only while `leash serve` is up.** What was due while it was
-  down is not made up for.
+- **Schedules fire only while `leash serve` is up.** Of what was due while it was
+  down, the last moment of each still begins, within the time that its
+  [`late`](ch11-03-watchers.md) allows (a quarter of an hour, if it does not say).
 - **Roles are announced, not proved.** The server checks the token (the
   operator's, or a tenant's own, which opens that tenant alone); the calling
   application says who is acting.
@@ -485,8 +486,9 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   `pick(leads, 2)`. Two values that may both be none are not
   compared with each other before one is settled.
 - **A value inside a text** holds a text of its own only on one line.
-- **Schedules** are begun by `leash serve` only, and what was due while it was
-  down is not made up for. Their time limits are looked at when a run is
+- **Schedules** are begun by `leash serve` only. Of what was due while it was down,
+  the last moment of each is made up for, and only within its `late` (a quarter of an
+  hour, if it does not say). Their time limits are looked at when a run is
   looked at: by the server every half minute, by the command line when a run
   is played again.
 - **The server's roles** are those the calling application announces; the

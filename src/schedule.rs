@@ -183,7 +183,20 @@ pub fn validate(s: &Schedule) -> Result<(), String> {
             }
         }
     }
+    if let Some(d) = &s.late {
+        let fits = late_ms(s).is_some_and(|ms| (60_000..=31 * 86_400_000).contains(&ms));
+        if !fits {
+            return Err(format!(
+                "`late {d}`: how long after its moment a run may still begin, a minute at least and 31 days at most (30m, 12h, 2d)"
+            ));
+        }
+    }
     Ok(())
+}
+
+/// How late a run of the schedule may begin, if it says so.
+pub fn late_ms(s: &Schedule) -> Option<i64> {
+    s.late.as_deref().and_then(crate::expr::duration_ms)
 }
 
 /// The first moment the schedule fires strictly after `after`, both in
