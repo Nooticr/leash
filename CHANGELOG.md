@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **What somebody waits for goes first.** The runs that events and schedules began could use up a
+  tenant's hour, and "Run now" was then refused until the next one; and a run asked for stood behind
+  every background run that waited for a place. A run begun with `POST /runs`, a run just answered,
+  and one begun by a queue marked `ahead` (new: `on ready questions as owner ahead`) now go before the
+  tenant's other waiting runs, and a quota window shorter than a day counts them without refusing
+  them. A window of a day or longer holds for them too, and the fair share between tenants is
+  unchanged. A program with `on ready … ahead` needs this version.
+- **A scheduled run the quota refused is not lost.** Its moment was gone, with a line in the log: a
+  daily run refused at nine was not made that day. It now stays due until the full window turns, when
+  that is at most an hour past the schedule's grace, and a moment that is missed after all is said.
+- **A run accepted before its tenant's key came begins when it comes.** A client's first run, asked for
+  seconds before `PUT /tenants/{id}` gave the key, was accepted and dropped: only its `.launch` file
+  stayed, which a restart did not pick up either. Such a run (asked for, or begun by a signal or a
+  schedule) is now kept as `starting`, and tried again when a key comes, at every sweep and at a
+  restart, without being counted again. After a quarter of an hour (`LEASH_BEGIN_WITHIN_SECS`) it ends
+  as failed, with why.
 - **A run that waits for its place is counted against the tenant's quota once.** The clock begins
   a batch of gathered signals at every tick until its run has written its first line, and each of
   these counted another start (`quota { runs … per hour }`) while the run waited for a place

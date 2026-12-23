@@ -92,7 +92,7 @@
 (clause
   (identifier) @keyword
   (#any-of? @keyword
-    "access" "acts" "add" "after" "against" "agent" "allow" "always" "and" "anyway" "api" "approve"
+    "access" "acts" "add" "after" "against" "agent" "ahead" "allow" "always" "and" "anyway" "api" "approve"
     "approves" "as" "ask" "asked" "at" "auto" "autonomy" "await" "back" "backoff" "because" "before" "best"
     "budget" "by" "call" "called" "calls" "cancel" "cascade" "cases" "change" "changed" "check" "choices"
     "close" "context" "cron" "decide" "defer" "deny" "disclose" "edits" "egress" "emit" "emitted" "ensure"
