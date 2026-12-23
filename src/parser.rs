@@ -1345,6 +1345,7 @@ impl<'s> Parser<'s> {
                     default: None,
                     untrusted: false,
                     labels: Default::default(),
+                    doc: None,
                 })
                 .collect();
             for (i, g) in t.guards.iter_mut().enumerate() {
@@ -2456,6 +2457,7 @@ impl<'s> Parser<'s> {
                 default: None,
                 untrusted: false,
                 labels: Default::default(),
+                doc: None,
             });
             self.eat_sym(",");
         }
@@ -2477,26 +2479,35 @@ impl<'s> Parser<'s> {
     fn params(&mut self) -> PResult<Vec<Param>> {
         let mut params = vec![];
         while !self.is_sym(")") {
-            let pname = self.binder("an input")?;
-            self.expect_sym(":")?;
-            let ty = self.ty()?;
-            let (untrusted, labels) = self.eat_marks()?;
-            let default = if self.eat_sym("=") {
-                Some(self.expr()?)
-            } else {
-                None
-            };
-            params.push(Param {
-                name: pname,
-                ty,
-                default,
-                untrusted,
-                labels,
-            });
-            self.eat_sym(",");
+            params.push(self.input()?);
         }
         self.expect_sym(")")?;
         Ok(params)
+    }
+
+    /// `depth: Int = 1`, with its comma, and what `///` says of it: before
+    /// it, or after it on its line.
+    fn input(&mut self) -> PResult<Param> {
+        let mut said = self.docs_before();
+        let name = self.binder("an input")?;
+        self.expect_sym(":")?;
+        let ty = self.ty()?;
+        let (untrusted, labels) = self.eat_marks()?;
+        let default = if self.eat_sym("=") {
+            Some(self.expr()?)
+        } else {
+            None
+        };
+        self.eat_sym(",");
+        said.extend(self.doc_after());
+        Ok(Param {
+            name,
+            ty,
+            default,
+            untrusted,
+            labels,
+            doc: (!said.is_empty()).then(|| said.join(" ")),
+        })
     }
 
     /// `writer`, `writer(company, "warm")` or `writer(company, tone: "warm")`:
@@ -5764,6 +5775,7 @@ impl<'s> Parser<'s> {
                     default: None,
                     untrusted: false,
                     labels: Default::default(),
+                    doc: None,
                 });
             }
             (Some(_), false) => {
@@ -6833,23 +6845,7 @@ impl<'s> Parser<'s> {
         let mut params = vec![];
         if self.eat_sym("(") {
             while !self.is_sym(")") {
-                let pname = self.binder("an input")?;
-                self.expect_sym(":")?;
-                let ty = self.ty()?;
-                let (untrusted, labels) = self.eat_marks()?;
-                let default = if self.eat_sym("=") {
-                    Some(self.expr()?)
-                } else {
-                    None
-                };
-                params.push(Param {
-                    name: pname,
-                    ty,
-                    default,
-                    untrusted,
-                    labels,
-                });
-                self.eat_sym(",");
+                params.push(self.input()?);
             }
             self.expect_sym(")")?;
         }
@@ -7023,23 +7019,7 @@ impl<'s> Parser<'s> {
             let open = self.pos;
             self.expect_sym("(")?;
             while !self.is_sym(")") {
-                let pname = self.binder("an input")?;
-                self.expect_sym(":")?;
-                let ty = self.ty()?;
-                let (untrusted, labels) = self.eat_marks()?;
-                let default = if self.eat_sym("=") {
-                    Some(self.expr()?)
-                } else {
-                    None
-                };
-                params.push(Param {
-                    name: pname,
-                    ty,
-                    default,
-                    untrusted,
-                    labels,
-                });
-                self.eat_sym(",");
+                params.push(self.input()?);
             }
             self.expect_sym(")")?;
             let close = self.pos;
@@ -7510,19 +7490,12 @@ impl<'s> Parser<'s> {
                         ))
                     }
                 },
-                "a2a" => match self.ident()?.as_str() {
-                    "yes" => e.a2a = true,
-                    "no" => e.a2a = false,
-                    _ => return Err(format!("line {l}: `a2a` is `yes` or `no`")),
-                },
-                "mcp" => match self.ident()?.as_str() {
-                    "yes" => e.mcp = true,
-                    "no" => e.mcp = false,
-                    _ => return Err(format!("line {l}: `mcp` is `yes` or `no`")),
-                },
+                "a2a" => e.a2a = self.yes_or_no("a2a", l)?,
+                "mcp" => e.mcp = self.yes_or_no("mcp", l)?,
+                "page" => e.page = self.yes_or_no("page", l)?,
                 other => {
                     return Err(format!(
-                        "line {l}: an endpoint takes `describe`, `key`, `open`, `limit`, `origins`, `wait`, `a2a` and `mcp`, not `{other}`"
+                        "line {l}: an endpoint takes `describe`, `key`, `open`, `limit`, `origins`, `wait`, `a2a`, `mcp` and `page`, not `{other}`"
                     ))
                 }
             }
@@ -7530,6 +7503,15 @@ impl<'s> Parser<'s> {
         }
         self.expect_sym("}")?;
         Ok(e)
+    }
+
+    fn yes_or_no(&mut self, setting: &str, l: usize) -> PResult<bool> {
+        let said = self.ident().unwrap_or_default();
+        match said.as_str() {
+            "yes" => Ok(true),
+            "no" => Ok(false),
+            _ => Err(format!("line {l}: `{setting}` is `yes` or `no`")),
+        }
     }
 
     /// `webhook "/github" from github key GITHUB_SECRET as robot { on

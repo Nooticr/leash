@@ -17,7 +17,7 @@ This section turns the refund program into one that serves two shops.
 
 ## What the program must know of each client: `tenant`
 
-*Listing 15-9: a refund desk for many shops (shops/main.leash)*
+*Listing 15-10: a refund desk for many shops (shops/main.leash)*
 
 ```leash
 use roles { owner, support }

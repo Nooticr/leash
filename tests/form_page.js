@@ -1,0 +1,243 @@
+// The page of a workflow exposed with `page: yes`, used in a browser as a
+// person uses it. Needs Node and Playwright with a Chromium:
+//
+//     node tests/form_page.js target/debug/leash [FOLDER FOR SCREENSHOTS]
+//
+// It serves a program of its own, and ends with a non-zero status at the first
+// thing the page does not do.
+"use strict";
+const assert = require("node:assert/strict");
+const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const net = require("node:net");
+const os = require("node:os");
+const path = require("node:path");
+const { chromium } = require("playwright");
+
+const [leash, shots] = process.argv.slice(2);
+const KEY = "a-members-key";
+const HOSTILE = "<img src=x onerror=\"document.title='owned'\">";
+
+const PROGRAM = `
+use roles { owner, client, clerk }
+
+type Kind = "market" | "science" | "history"
+type Source { url: Url  trust: Int }
+type Address { street: Text  city: Text  country: Text? }
+enum Way { Post(to: Text)  Mail(address: Text, copies: Int)  Nothing }
+type Report { title: Text  points: List<Text>  sources: List<Source>  cost: Money  page: Url  way: Way  kinds: List<Kind>  notes: Map<Text, Text>  limit: Money?  near: Address? }
+type State { round: Int  of: Int }
+
+workflow research(
+  /// What to look into, in a sentence or two
+  topic: Text,
+  kind: Kind,
+  depth: Int = 2,            /// how many rounds, from 1 to 5
+  fast: Bool = false,
+  words: List<Text> = ["one", "two"],
+  sources: List<Source> = [],
+  kinds: List<Kind> = [],
+  way: Way,
+  limit: Money?,
+  near: Address?,
+  notes: Map<Text, Text> = {},
+) -> Report {
+  label: "Deep research"
+  expose "/tools/research" as client { describe: "Reads the web for you"  open: yes  page: yes }
+  access { run: [owner, client]  decide: [owner, client] }
+  shows State
+  ensure depth >= 1 && depth <= 5 else "a depth from 1 to 5"
+  say "Beginning on {topic} with {words.len} word(s)"
+  show State { round: 1  of: depth }
+  ask client -> focus: Text { label: "Which years?" }
+  ask client -> to: Address { label: "Where do we send it?" }
+  ask client -> pick: Kind { label: "Is it about this?" }
+  ask client -> days: Int { label: "In how many days?" }
+  ask client -> ok: Approval { label: "Shall we go on?"  show: { focus: focus, to: to, days: days, pick: pick } }
+  wait 1s
+  return Report { title: "On {topic}", points: ["First, {focus}", "Fast: {fast}"], sources: sources, cost: 12.50 EUR, page: "https://example.com/report", way: way, kinds: kinds, notes: notes, limit: limit, near: near }
+}
+
+workflow quick(name: Text) -> Text {
+  expose "/hello" as client { key: HELLO_KEY  page: yes }
+  access { run: [owner, client]  decide: [owner, clerk] }
+  if name == "slow" { wait 60s }
+  if name == "clerk" { ask clerk -> ok: Approval { label: "Let them in?" } }
+  return "Hello {name},\\nand welcome."
+}
+`;
+
+const freePort = () => new Promise((ok) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => ok(port)); }); });
+let taken = 0;
+const shot = async (page, name) => { if (shots) await page.screenshot({ path: path.join(shots, `form-${String(++taken).padStart(2, "0")}-${name}.png`), fullPage: true }); };
+
+async function main() {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "leash-form-"));
+  fs.writeFileSync(path.join(folder, "main.leash"), PROGRAM);
+  const port = await freePort();
+  const base = `http://localhost:${port}`;
+  const server = spawn(leash, ["serve", folder, "--port", String(port), "--runs", path.join(folder, "runs")], { env: { ...process.env, HELLO_KEY: KEY, LEASH_TOKEN: "", LEASH_PUBLIC_URL: "" }, stdio: ["ignore", "ignore", "inherit"] });
+  for (let i = 0; ; i++) {
+    try { await fetch(`${base}/health`); break; } catch (e) { assert(i < 200, "the server never listened"); await new Promise((ok) => setTimeout(ok, 50)); }
+  }
+  const browser = await chromium.launch();
+  const wrong = [];
+  const open = async (given) => {
+    const page = await (await browser.newContext(given)).newPage();
+    page.setDefaultTimeout(15000);
+    page.on("pageerror", (e) => wrong.push(`${e}`));
+    page.on("console", (m) => { if (m.type() === "error" && !/status of (400|401|403|404|429)|ERR_FAILED/.test(m.text())) wrong.push(m.text()); });
+    return page;
+  };
+  const runs = () => fs.readdirSync(path.join(folder, "runs")).filter((f) => f.endsWith(".jsonl")).length;
+  try {
+    const page = await open({ viewport: { width: 900, height: 900 } });
+    // The address fills boxes, and begins nothing.
+    await page.goto(`${base}/tools/research?topic=${encodeURIComponent(HOSTILE)}&depth=9&kinds=market&kinds=history`);
+    await page.getByRole("heading", { name: "Deep research" }).waitFor();
+    assert.equal(await page.title(), "Deep research");
+    const box = (name) => page.getByLabel(name, { exact: true });
+    assert.equal(await box("Topic").inputValue(), HOSTILE);
+    assert.equal(await box("Depth").inputValue(), "9");
+    assert.equal(await box("Words").inputValue(), "one\ntwo");
+    assert.equal(await box("market").isChecked() && await box("history").isChecked() && !(await box("science").isChecked()), true);
+    await page.getByText("What to look into, in a sentence or two.").waitFor();
+    await page.getByText("How many rounds, from 1 to 5.").waitFor();
+    assert.equal(runs(), 0);
+    await shot(page, "empty");
+
+    // What must be said is asked for before anything is sent.
+    const start = page.getByRole("button", { name: "Start" });
+    await start.click();
+    assert.equal(await box("Kind").evaluate((e) => e === document.activeElement || e.matches(":invalid")), true);
+    await box("Kind").selectOption("science");
+    await page.getByLabel("Way: which").selectOption("Mail");
+    await box("Copies").fill("2");
+    await page.locator("fieldset", { hasText: "Way" }).getByLabel("Address").fill("ana@example.com");
+    await box("Limit").fill("12,5");
+    await start.click();
+    await page.getByRole("alert").getByText("Limit: which currency?").waitFor();
+    await page.getByLabel("Limit: currency").fill("eur");
+    await box("Notes").fill("no colon here");
+    await start.click();
+    await page.getByRole("alert").getByText("is written as name: value").waitFor();
+    await box("Notes").fill("who: Ana\nurl: https://a.example/x");
+    // Half an address is not one.
+    await box("City").fill("Lyon");
+    await start.click();
+    await page.getByRole("alert").getByText("Street is missing.").waitFor();
+    await box("Street").fill("1 Main Street");
+    await page.getByRole("button", { name: "Add one" }).click();
+    await box("Url").fill("https://example.com/a");
+    await box("Trust").fill("4");
+    await page.getByRole("button", { name: "Add one" }).click();
+    await page.getByRole("button", { name: "Remove" }).last().click();
+    await box("Words").fill("one\n\n  three \n");
+    await box("Fast").check();
+    assert.equal(runs(), 0);
+    await start.click();
+
+    // The run says no: why, and the form as it was left.
+    await page.getByText("It could not be done").waitFor();
+    await page.getByText("A depth from 1 to 5.", { exact: true }).waitFor();
+    await shot(page, "failed");
+    await page.getByRole("link", { name: "Change it, and start again" }).click();
+    assert.equal(await box("Limit").inputValue(), "12,5");
+    assert.equal(await box("Url").inputValue(), "https://example.com/a");
+    await box("Depth").fill("3");
+
+    // An answer that never came: sent again, it is one run and not two.
+    const before = runs();
+    let lost = 0;
+    await page.route("**/tools/research", async (route) => {
+      if (route.request().method() !== "POST" || lost++ > 0) return route.continue();
+      await route.fetch();
+      return route.abort();
+    });
+    await start.click();
+    await page.getByRole("alert").getByText("The server does not answer").waitFor();
+    await start.click();
+    await page.getByRole("heading", { name: "Which years?" }).waitFor();
+    assert.equal(runs(), before + 1);
+    await page.unroute("**/tools/research");
+    await page.getByText(`Beginning on ${HOSTILE} with 2 word(s)`).waitFor();
+    await page.locator(".result", { hasText: "Round" }).waitFor();
+    await shot(page, "asks");
+
+    // It is the same run after the page is loaded again.
+    await page.reload();
+    await box("Your answer").fill("1860 to 1900");
+    await page.getByRole("button", { name: "Send" }).click();
+    await page.getByRole("heading", { name: "Where do we send it?" }).waitFor();
+    await box("Street").fill("2 Main Street");
+    await box("City").fill("Lyon");
+    await page.getByRole("button", { name: "Send" }).click();
+    await page.getByRole("button", { name: "history" }).click();
+    await box("Your answer").fill("12");
+    await page.getByRole("button", { name: "Send" }).click();
+    await page.getByRole("heading", { name: "Shall we go on?" }).waitFor();
+    const shown = await page.locator(".ask .result").innerText();
+    for (const t of ["1860 to 1900", "2 Main Street", "Lyon", "12", "history"]) assert(shown.includes(t), `${t} is not in ${shown}`);
+    await shot(page, "approve");
+    await page.getByRole("button", { name: "Yes", exact: true }).click();
+    await page.getByText("Done", { exact: true }).waitFor();
+    const gave = await page.locator(".result").innerText();
+    for (const t of [`On ${HOSTILE}`, "First, 1860 to 1900", "Fast: true", "https://example.com/a", "12.50 EUR", "ana@example.com", "market", "Ana", "1 Main Street"]) assert(gave.includes(t), `${t} is not in ${gave}`);
+    assert.equal(await page.locator(".result img").count(), 0);
+    assert.equal(await page.locator(".result a").first().getAttribute("rel"), "noopener noreferrer");
+    await shot(page, "done");
+    await page.getByRole("link", { name: "Start another" }).click();
+    await start.waitFor();
+    await page.goto(`${base}/tools/research#nothing-like-it`);
+    await page.reload();
+    await page.getByText("There is no such run here.").waitFor();
+
+    // On a phone nothing is off to the side.
+    const phone = await open({ viewport: { width: 340, height: 700 }, colorScheme: "dark" });
+    await phone.goto(`${base}/tools/research`);
+    await phone.getByRole("button", { name: "Start" }).waitFor();
+    assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "wider than a phone");
+    await shot(phone, "phone");
+
+    // One with a key asks for it, and forgets it with the tab.
+    const locked = await open();
+    await locked.goto(`${base}/hello`);
+    await locked.getByLabel("Key").fill("a guess");
+    await locked.getByRole("button", { name: "Go on" }).click();
+    await locked.getByRole("alert").getByText("That key was not taken.").waitFor();
+    await locked.getByLabel("Key").fill(KEY);
+    await locked.getByRole("button", { name: "Go on" }).click();
+    await locked.getByRole("heading", { name: "Hello" }).waitFor();
+    await locked.getByLabel("Name").fill("Ana");
+    await locked.getByRole("button", { name: "Start" }).click();
+    await locked.getByText("Done", { exact: true }).waitFor();
+    assert.equal(await locked.locator(".result").innerText(), "Hello Ana,\nand welcome.");
+    assert(!locked.url().includes(KEY));
+    assert.equal(await locked.evaluate(() => localStorage.length), 0);
+    // What is asked of somebody else is not this person's to answer.
+    await locked.getByRole("link", { name: "Start another" }).click();
+    await locked.getByLabel("Name").fill("clerk");
+    await locked.getByRole("button", { name: "Start" }).click();
+    await locked.getByText("Waiting for somebody else").waitFor();
+    assert.equal(await locked.getByText("Let them in?").count(), 0);
+    // And one that goes on is stopped, once that is said twice.
+    await locked.getByRole("button", { name: "Stop it", exact: true }).click();
+    await locked.getByRole("button", { name: "Let it go on" }).click();
+    await locked.getByRole("button", { name: "Stop it", exact: true }).click();
+    await locked.getByRole("button", { name: "Yes, stop it" }).click();
+    await locked.getByText("Stopped", { exact: true }).waitFor();
+    await shot(locked, "stopped");
+    const next = await locked.context().newPage();
+    await next.goto(`${base}/hello`);
+    await next.getByRole("heading", { name: "This page asks for a key" }).waitFor();
+    assert.deepEqual(wrong, []);
+  } catch (e) {
+    for (const c of browser.contexts()) for (const p of c.pages()) console.error((await p.locator("body").innerText()).slice(-1200), await shot(p, "wrong") || "");
+    throw e;
+  } finally {
+    await browser.close();
+    server.kill();
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+}
+main().then(() => console.log("the form does what it says"), (e) => { console.error(e); process.exit(1); });

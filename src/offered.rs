@@ -222,6 +222,7 @@ pub fn link(file: &mut File) -> Vec<String> {
         };
         let mut inputs = vec![];
         let mut optional = vec![];
+        let mut about = vec![];
         for p in &wf.params {
             if crate::expr::holds_agent(&p.ty, file) {
                 if p.default.is_none() {
@@ -234,6 +235,9 @@ pub fn link(file: &mut File) -> Vec<String> {
             }
             if p.default.is_some() {
                 optional.push(p.name.clone());
+            }
+            if let Some(d) = &p.doc {
+                about.push((p.name.clone(), d.clone()));
             }
             inputs.push((p.name.clone(), p.ty.clone()));
         }
@@ -268,6 +272,7 @@ pub fn link(file: &mut File) -> Vec<String> {
             inputs,
             has_input: true,
             optional,
+            about,
             output: Some(wf.out_type.clone()),
             acts,
             reads: !acts,

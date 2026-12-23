@@ -483,6 +483,7 @@ impl<'s> Parser<'s> {
                     default,
                     untrusted: false,
                     labels: Default::default(),
+                    doc: None,
                 });
             }
             self.eat_sym(",");

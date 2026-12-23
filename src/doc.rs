@@ -209,6 +209,15 @@ pub fn collect(program: &Program, all: bool) -> Docs {
         for p in &w.params {
             named_in(&p.ty, &mut it.uses);
         }
+        // Those of which something is said: the signature has every input.
+        for p in w.params.iter().filter(|p| p.doc.is_some()) {
+            it.parts_title = "Inputs";
+            it.parts.push(Part {
+                head: format!("{}: {}", p.name, crate::expr::type_name(&p.ty)),
+                notes: vec![],
+                doc: p.doc.clone(),
+            });
+        }
         named_in(&w.out_type, &mut it.uses);
         for s in &w.body.schedules {
             it.facts.push(("schedule".into(), s.src()));

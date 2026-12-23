@@ -1868,7 +1868,11 @@ pub fn bare(s: &str) -> String {
 pub fn contract_schema(t: &crate::ast::ApiTool, f: &File) -> Value {
     let mut props = Map::new();
     for (name, ty) in &t.inputs {
-        props.insert(name.clone(), schema(ty, f));
+        let mut s = schema(ty, f);
+        if let Some((_, d)) = t.about.iter().find(|(n, _)| n == name) {
+            describe(&mut s, d);
+        }
+        props.insert(name.clone(), s);
     }
     let names: Vec<&String> = t
         .inputs
@@ -2312,6 +2316,22 @@ fn agent_schema(f: &File, full: bool) -> Value {
     json!({"anyOf": ways})
 }
 
+/// Says of a value what the program says of it, beside what is said of every
+/// value of its type: `Where it is read (an http(s) URL)`.
+pub fn describe(schema: &mut Value, said: &str) {
+    let Some(o) = schema.as_object_mut() else {
+        return;
+    };
+    let whole = match o.get("description").and_then(Value::as_str) {
+        Some(of) if o.contains_key("type") && !of.is_empty() => {
+            let (first, rest) = of.split_at(of.chars().next().map_or(0, char::len_utf8));
+            format!("{said} ({}{rest})", first.to_lowercase())
+        }
+        _ => said.to_string(),
+    };
+    o.insert("description".into(), Value::String(whole));
+}
+
 /// `"bug", "question"`: the texts a type may be, as a person reads them.
 pub fn one_of(choices: &[String]) -> String {
     let all: Vec<String> = choices.iter().map(|c| format!("{c:?}")).collect();
@@ -2418,8 +2438,8 @@ fn schema_named(t: &Type, f: &File, full: bool, inside: &mut Vec<String>) -> Val
                         let said = |key: &str| decl.docs.iter().find(|(d, _)| d == key).map(|(_, s)| s.clone());
                         for (n, ty) in &x.fields {
                             let mut s = schema_in(ty, f, full, inside);
-                            if let (Some(d), Some(o)) = (said(&format!("{}.{n}", x.name)), s.as_object_mut()) {
-                                o.insert("description".into(), json!(d));
+                            if let Some(d) = said(&format!("{}.{n}", x.name)) {
+                                describe(&mut s, &d);
                             }
                             props.insert(n.clone(), s);
                             if !matches!(ty, Type::Optional(_)) {
@@ -2442,8 +2462,8 @@ fn schema_named(t: &Type, f: &File, full: bool, inside: &mut Vec<String>) -> Val
                         .map(|(n, ty)| {
                             let mut s = schema_in(ty, f, full, inside);
                             let said = decl.docs.iter().find(|(d, _)| d == n);
-                            if let (Some((_, d)), Some(o)) = (said, s.as_object_mut()) {
-                                o.insert("description".into(), json!(d));
+                            if let Some((_, d)) = said {
+                                describe(&mut s, d);
                             }
                             (n.clone(), s)
                         })

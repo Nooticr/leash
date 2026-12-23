@@ -15,7 +15,7 @@ itself when the program's policy says so.
 
 ## Every run keeps its version
 
-*Listing 15-7: a refund that waits ninety days for the parcel (refunds/main.leash)*
+*Listing 15-8: a refund that waits ninety days for the parcel (refunds/main.leash)*
 
 ```leash
 use roles { owner, support }
@@ -196,7 +196,7 @@ about, not left.
 The program says, in its `policy`, what is done with waiting runs when a new
 version is deployed:
 
-*Listing 15-8: waiting runs move by themselves, and the owner is told (refunds/main.leash)*
+*Listing 15-9: waiting runs move by themselves, and the owner is told (refunds/main.leash)*
 
 ```leash
 use roles { owner, support }
@@ -266,7 +266,7 @@ Runs are moved:
   from;
 - **when `leash versions migrate` is run.**
 
-Start the server on Listing 15-8:
+Start the server on Listing 15-9:
 
 ```bash
 leash serve . --port 7744 --runs runs
@@ -304,7 +304,7 @@ type VersionDeployed {
 
 `moved` counts the runs this deployment moved, `stayed` those still on an
 earlier version, `proposed` those waiting for the owner, and `reasons` says
-why each run stayed (twenty lines at most). `tell_the_owner` in Listing 15-8
+why each run stayed (twenty lines at most). `tell_the_owner` in Listing 15-9
 listens to it. The run it began said:
 
 ```text

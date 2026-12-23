@@ -23,6 +23,11 @@ once, however busy that run is. `tell account(user) "..."` speaks to its agents,
 account(user) "..." -> stopped` stops it, and both say whether somebody was there. Tests say how the other
 runs stand: `given account("ana") running shows State { ... }`, `expect cancelled account("ana")`.
 
+**A page for people.** `page: yes` in an `expose` gives the workflow a page at its own address: a form
+for its inputs, what the run says and shows, its questions with boxes for the answers, and the result. It
+is drawn from the program, with nothing to write: a `///` comment on an input is the help beside its box.
+Callers and agents read those comments too, with each input's default.
+
 **Fixed: an item of a parallel loop could read what another had written.** With more items than
 workers, a worker's second item read the notes as its first had left them, so a result could depend
 on which worker was quicker. Every item now reads them as the loop found them.

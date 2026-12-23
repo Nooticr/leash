@@ -230,6 +230,22 @@ fn the_agent_is_offered_the_workflow_as_a_tool_with_a_schema_of_its_inputs() {
     assert_eq!(banner.schema["required"], json!(["theme"]));
 }
 
+/// What `///` says of an input is told to the agent, as of a field.
+#[test]
+fn the_agent_is_told_what_an_input_is_for() {
+    let p = accepted(&STUDIO.replace(
+        "make_banner(theme: Text,",
+        "make_banner(\n  theme: Text, /// what it is about, in a word\n ",
+    ));
+    let c = p.file.contract("workflow.make_banner").unwrap();
+    let schema = leash::expr::contract_schema(c, &p.file);
+    assert_eq!(
+        schema["properties"]["theme"]["description"], "what it is about, in a word",
+        "{schema}"
+    );
+    assert!(schema["properties"]["size"]["description"].is_null());
+}
+
 #[test]
 fn a_workflow_that_reaches_a_tool_that_acts_acts() {
     let src = STUDIO

@@ -7,7 +7,11 @@ use crate::endpoint;
 
 const HTML: &str = include_str!("page/index.html");
 const CSS: &str = include_str!("page/view.css");
-const JS: &str = include_str!("page/view.js");
+const JS: &str = concat!(include_str!("page/draw.js"), include_str!("page/view.js"));
+
+const FORM_HTML: &str = include_str!("page/form.html");
+const FORM_CSS: &str = concat!(include_str!("page/view.css"), include_str!("page/form.css"));
+const FORM_JS: &str = concat!(include_str!("page/draw.js"), include_str!("page/form.js"));
 
 /// What the page may do: run its own script and style, call its own server,
 /// and be shown in no other page (a button of it could be pressed unseen).
@@ -33,6 +37,22 @@ pub(crate) fn file(path: &str, workspace: bool) -> Option<(&'static str, String)
         "/view" => ("text/html; charset=utf-8", HTML.to_string()),
         "/view/view.css" => ("text/css; charset=utf-8", CSS.to_string()),
         "/view/view.js" => ("text/javascript; charset=utf-8", JS.to_string()),
+        _ => return None,
+    })
+}
+
+/// What a browser is given at the path of a workflow exposed with `page:
+/// yes`: the page itself, or the script and the style it asks for. It holds
+/// nothing of the program: what it shows, it asks the endpoint for.
+pub(crate) fn form(path: &str, rest: &[&str]) -> Option<(&'static str, String)> {
+    Some(match rest {
+        // Found from beside the page, whatever a proxy puts before it.
+        [] => (
+            "text/html; charset=utf-8",
+            FORM_HTML.replace("{here}", path.rsplit('/').next().unwrap_or(path)),
+        ),
+        ["page.css"] => ("text/css; charset=utf-8", FORM_CSS.to_string()),
+        ["page.js"] => ("text/javascript; charset=utf-8", FORM_JS.to_string()),
         _ => return None,
     })
 }

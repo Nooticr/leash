@@ -6828,6 +6828,7 @@ expose "<path>" as <role> {
   [wait: <duration, 1s to 10m>]
   [a2a: <yes | no>]
   [mcp: <yes | no>]
+  [page: <yes | no>]
 }
 ```
 
@@ -6840,7 +6841,9 @@ the caller's role, and stop it; nothing else leaves. With `a2a: yes` it is also
 an agent others find and call over [Agent2Agent](https://a2a-protocol.org): its
 card is at `<path>/.well-known/agent-card.json`. With `mcp: yes` it is a tool
 that an assistant is given over the [Model Context
-Protocol](https://modelcontextprotocol.io), at the server's `/mcp`. A workflow
+Protocol](https://modelcontextprotocol.io), at the server's `/mcp`. With `page: yes`
+a person who opens the path in a browser is given a form for the inputs, the run as it goes, its
+questions and its result ([A page for people](ch15-02-serving.md#a-page-for-people-page)). A workflow
 that reads context cannot be exposed.
 
 **Example.**

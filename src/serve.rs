@@ -1376,10 +1376,11 @@ fn start_member(server: &Arc<Server>, addr: &str) {
             },
             e.path,
             e.role,
-            if e.open {
-                "  (open to anyone who can reach it)"
-            } else {
-                ""
+            match (e.open, e.page) {
+                (true, true) => "  (a page in a browser, open to anyone who can reach it)",
+                (true, false) => "  (open to anyone who can reach it)",
+                (false, true) => "  (a page in a browser, which asks for the key)",
+                (false, false) => "",
             }
         );
     }
@@ -6520,7 +6521,11 @@ fn cors(e: &Expose, req: &Request) -> Vec<(&'static str, String)> {
     };
     let any = e.origins.iter().any(|o| o == "*");
     if !any && !e.origins.iter().any(|o| o == origin) {
-        return vec![];
+        // Its own page calls it too, and needs no leave to read the answer.
+        return match of_its_page(e, req) {
+            true => vec![("vary", "origin".into())],
+            false => vec![],
+        };
     }
     vec![
         (
@@ -6533,6 +6538,51 @@ fn cors(e: &Expose, req: &Request) -> Vec<(&'static str, String)> {
             "location, retry-after".into(),
         ),
     ]
+}
+
+/// Whether a call was made by the page this endpoint is (`page: yes`): the
+/// browser says it comes from the very address it was sent to, or from the one
+/// `LEASH_PUBLIC_URL` says is this server's. A site can point a name of its
+/// own at a machine that only its neighbours can reach, and is then "the same
+/// address" too. It has no key: so where there is none to have, only a name
+/// the server is known by will do, `localhost`, or an address in figures.
+fn of_its_page(e: &Expose, req: &Request) -> bool {
+    let (true, Some(origin)) = (e.page, req.headers.get("origin")) else {
+        return false;
+    };
+    let from_elsewhere = req
+        .headers
+        .get("sec-fetch-site")
+        .is_some_and(|v| v != "same-origin");
+    if from_elsewhere {
+        return false;
+    }
+    let public = std::env::var("LEASH_PUBLIC_URL").unwrap_or_default();
+    let known = public
+        .trim()
+        .split_once("://")
+        .map(|(scheme, at)| format!("{scheme}://{}", at.split('/').next().unwrap_or(at)));
+    if known.is_some_and(|k| k.eq_ignore_ascii_case(origin)) {
+        return true;
+    }
+    let Some(host) = req.headers.get("host") else {
+        return false;
+    };
+    let name = host_name(host);
+    origin
+        .split_once("://")
+        .is_some_and(|(_, at)| at.eq_ignore_ascii_case(host))
+        && (!e.open
+            || name.eq_ignore_ascii_case("localhost")
+            || name.parse::<std::net::IpAddr>().is_ok())
+}
+
+/// Whether what asks is a browser that goes to this address, and not a
+/// program that calls it: it says that it reads pages.
+fn goes_there(req: &Request) -> bool {
+    req.headers
+        .get("accept")
+        .is_some_and(|a| a.split(',').any(|t| t.trim().starts_with("text/html")))
 }
 
 /// The id of a run begun through an endpoint: it says which endpoint, and
@@ -6722,10 +6772,10 @@ fn start_exposed(
 
 /// The run as its caller sees it, once it has moved on from `running` or
 /// the wait is over.
-fn view_after(path: &str, id: &str, role: &str, wait: Duration) -> Value {
+fn view_after(file: &crate::ast::File, path: &str, id: &str, role: &str, wait: Duration) -> Value {
     let until = std::time::Instant::now() + wait;
     loop {
-        let v = endpoint::view(path, id, role)
+        let v = endpoint::view(file, path, id, role)
             .unwrap_or_else(|_| json!({"id": id, "state": "running", "asks": [], "said": []}));
         if v["state"] != "running" || std::time::Instant::now() >= until {
             return v;
@@ -6784,12 +6834,35 @@ fn exposed(
     }
     // A page that was not let in is refused whatever it sends: a browser
     // asks first only for some requests, and sends the others unasked.
-    if req.headers.contains_key("origin") && headers.is_empty() {
-        return respond(
-            stream,
-            403,
-            &json!({"error": "this origin may not call this endpoint"}),
-        );
+    if let (Some(origin), true) = (req.headers.get("origin"), headers.is_empty()) {
+        // Its own page, at a name nobody told the server of.
+        let own = e.page
+            && req
+                .headers
+                .get("sec-fetch-site")
+                .is_some_and(|v| v == "same-origin");
+        let why = match own {
+            true => format!("this server does not know that it is at {origin}: say so where it is started, `LEASH_PUBLIC_URL={origin}`"),
+            false => "this origin may not call this endpoint".to_string(),
+        };
+        return respond(stream, 403, &json!({"error": why}));
+    }
+    // A person's browser is given the page, which asks for the key itself.
+    if e.page && req.method == "GET" && (!rest.is_empty() || goes_there(req)) {
+        if rest.is_empty() && req.path.ends_with('/') {
+            let name = e.path.rsplit('/').next().unwrap_or("");
+            return respond_with(
+                stream,
+                308,
+                &json!({"at": e.path}),
+                &[("location", format!("../{name}"))],
+            );
+        }
+        if let Some((kind, text)) = crate::page::form(&e.path, rest) {
+            let mut all = crate::page::HEADERS.to_vec();
+            all.push(("vary", "accept"));
+            return respond_text(stream, 200, kind, &text, &all);
+        }
     }
     // The socket lets a browser, which cannot send a header, say its token
     // as its first message.
@@ -6855,7 +6928,7 @@ fn exposed(
                 }
                 Ok((id, new)) => {
                     let path = format!("{}/{id}.jsonl", server.runs);
-                    let v = view_after(&path, &id, &e.role, asked_wait(e, req));
+                    let v = view_after(file, &path, &id, &e.role, asked_wait(e, req));
                     headers.push(("location", format!("{}/runs/{id}", e.path)));
                     respond_with(stream, if new { 201 } else { 200 }, &v, &headers)
                 }
@@ -6863,7 +6936,7 @@ fn exposed(
         }
         ("GET", ["runs", id]) => match exposed_run(server, e, id) {
             Some(path) => {
-                let v = view_after(&path, id, &e.role, asked_wait(e, req));
+                let v = view_after(file, &path, id, &e.role, asked_wait(e, req));
                 respond_with(stream, 200, &v, &headers)
             }
             None => respond_with(stream, 404, &no_run, &headers),
@@ -6943,7 +7016,8 @@ fn exposed(
                             respond_with(stream, code, &v, &headers)
                         }
                         Err(m) => {
-                            let run = endpoint::view(&path, id, &e.role).unwrap_or(Value::Null);
+                            let run = endpoint::view(&server.program.file, &path, id, &e.role)
+                                .unwrap_or(Value::Null);
                             respond_with(
                                 stream,
                                 refusal_code(&m),
@@ -7030,7 +7104,7 @@ fn cancel_exposed(
     cancel_run(server, id, path, &e.role, reason, false)?;
     let until = std::time::Instant::now() + wait;
     loop {
-        let v = endpoint::view(path, id, &e.role)?;
+        let v = endpoint::view(&server.program.file, path, id, &e.role)?;
         if v["cancelling"] != true || std::time::Instant::now() >= until {
             return Ok(v);
         }
@@ -7121,10 +7195,17 @@ fn context_of(path: &str, id: &str) -> String {
 }
 
 /// A run as a task, once there is nothing to wait for or the wait is over.
-fn task_after(path: &str, id: &str, wf: &Workflow, e: &Expose, wait: Duration) -> (Value, Value) {
+fn task_after(
+    file: &crate::ast::File,
+    path: &str,
+    id: &str,
+    wf: &Workflow,
+    e: &Expose,
+    wait: Duration,
+) -> (Value, Value) {
     let until = std::time::Instant::now() + wait;
     let view = loop {
-        let v = endpoint::view(path, id, &e.role)
+        let v = endpoint::view(file, path, id, &e.role)
             .unwrap_or_else(|_| json!({"id": id, "state": "running", "asks": [], "said": []}));
         if a2a::at_rest(&v) || std::time::Instant::now() >= until {
             break v;
@@ -7297,7 +7378,8 @@ fn runs_listed(
             next = Some(last);
             break;
         }
-        let view = endpoint::view(&path, &id, &e.role).unwrap_or(json!({"id": id}));
+        let view =
+            endpoint::view(&server.program.file, &path, &id, &e.role).unwrap_or(json!({"id": id}));
         all.push(mcp::run_listed(e, &view, &crate::keep::stamp(at)));
         last = format!("{at}:{id}");
     }
@@ -7317,7 +7399,7 @@ fn run_read(
         .iter()
         .find_map(|(_, e)| Some((exposed_run(server, e, id)?, *e)))
         .ok_or_else(none)?;
-    let view = endpoint::view(&path, id, &e.role).map_err(|_| none())?;
+    let view = endpoint::view(&server.program.file, &path, id, &e.role).map_err(|_| none())?;
     Ok(mcp::run_read(uri, &view))
 }
 
@@ -7401,7 +7483,7 @@ fn tool_called(
     let mut put_away = false;
     let mut again = None;
     if p["inputResponses"].is_object() {
-        let view = endpoint::view(&path, &id, &e.role).unwrap_or(Value::Null);
+        let view = endpoint::view(&server.program.file, &path, &id, &e.role).unwrap_or(Value::Null);
         let asks = view["asks"].as_array().cloned().unwrap_or_default();
         for (_, said) in mcp::answers(&asks, &p["inputResponses"]) {
             match said {
@@ -7427,7 +7509,7 @@ fn tool_called(
     } else if let Some(secs) = args["wait"].as_u64().filter(|_| name == mcp::LOOK) {
         wait = wait.min(Duration::from_secs(secs));
     }
-    let view = view_after(&path, &id, &e.role, wait);
+    let view = view_after(&server.program.file, &path, &id, &e.role, wait);
     let asks = view["asks"].as_array().cloned().unwrap_or_default();
     // Its user is there to be asked: the question goes to them, and the call
     // is made again with what they say. What they put away is left open.
@@ -7546,7 +7628,7 @@ fn agent_answers(
         Method::Extended => Err(Fault::unsupported("the card is the whole of it").into()),
         Method::Get => {
             let (id, path) = mine(&p["id"])?;
-            let (_, task) = task_after(&path, &id, wf, e, Duration::ZERO);
+            let (_, task) = task_after(&server.program.file, &path, &id, wf, e, Duration::ZERO);
             Ok(Some(a2a::task_sent(call.version, task)))
         }
         Method::List => Ok(Some(tasks_listed(server, wf, e, p)?)),
@@ -7562,16 +7644,27 @@ fn agent_answers(
                 whole.min(Duration::from_secs(5)),
             )
             .map_err(|m| Fault::new(-32002, m))?;
-            let (_, task) = task_after(&path, &id, wf, e, Duration::ZERO);
+            let (_, task) = task_after(&server.program.file, &path, &id, wf, e, Duration::ZERO);
             Ok(Some(a2a::task_sent(call.version, task)))
         }
         Method::Subscribe => {
             let (id, path) = mine(&p["id"])?;
-            let v = endpoint::view(&path, &id, &e.role).unwrap_or(Value::Null);
+            let v =
+                endpoint::view(&server.program.file, &path, &id, &e.role).unwrap_or(Value::Null);
             if matches!(v["state"].as_str(), Some("done" | "failed" | "cancelled")) {
                 return Err(Fault::unsupported("the task has ended: ask for it").into());
             }
-            task_events(stream, &path, &id, wf, e, call, headers).map_err(Refused::Io)?;
+            task_events(
+                stream,
+                &server.program.file,
+                &path,
+                &id,
+                wf,
+                e,
+                call,
+                headers,
+            )
+            .map_err(Refused::Io)?;
             Ok(None)
         }
         Method::Send | Method::Stream => {
@@ -7584,7 +7677,17 @@ fn agent_answers(
                 begin_task(server, req, wf, e, m)?
             };
             if call.method == Method::Stream {
-                task_events(stream, &path, &id, wf, e, call, headers).map_err(Refused::Io)?;
+                task_events(
+                    stream,
+                    &server.program.file,
+                    &path,
+                    &id,
+                    wf,
+                    e,
+                    call,
+                    headers,
+                )
+                .map_err(Refused::Io)?;
                 return Ok(None);
             }
             let wait = if p["configuration"]["returnImmediately"] == true {
@@ -7592,7 +7695,7 @@ fn agent_answers(
             } else {
                 whole
             };
-            let (_, task) = task_after(&path, &id, wf, e, wait);
+            let (_, task) = task_after(&server.program.file, &path, &id, wf, e, wait);
             Ok(Some(a2a::sent(call.version, json!({"task": task}))))
         }
     }
@@ -7665,7 +7768,8 @@ fn answer_task(
     {
         return Err(Fault::params("the task is part of another `contextId`").into());
     }
-    let view = endpoint::view(path, id, &e.role).map_err(|m| Fault::new(-32603, m))?;
+    let view = endpoint::view(&server.program.file, path, id, &e.role)
+        .map_err(|m| Fault::new(-32603, m))?;
     if matches!(
         view["state"].as_str(),
         Some("done" | "failed" | "cancelled")
@@ -7743,7 +7847,7 @@ fn tasks_listed(
                 continue;
             }
         }
-        let the_task = || task_after(&path, &id, wf, e, Duration::ZERO).1;
+        let the_task = || task_after(&server.program.file, &path, &id, wf, e, Duration::ZERO).1;
         if let Some(s) = p["status"]
             .as_str()
             .filter(|s| *s != "TASK_STATE_UNSPECIFIED")
@@ -7793,6 +7897,7 @@ fn stream_head(headers: &[(&str, String)]) -> String {
 /// how it ends or what it asks, where the stream closes.
 fn task_events(
     mut stream: &Conn,
+    file: &crate::ast::File,
     path: &str,
     id: &str,
     wf: &Workflow,
@@ -7807,7 +7912,7 @@ fn task_events(
         stream.flush()
     };
     stream.write_all(stream_head(headers).as_bytes())?;
-    let (first, task) = task_after(path, id, wf, e, Duration::ZERO);
+    let (first, task) = task_after(file, path, id, wf, e, Duration::ZERO);
     send(stream, json!({"task": task}))?;
     if a2a::at_rest(&first) {
         return Ok(());
@@ -7817,7 +7922,7 @@ fn task_events(
     let mut idle = 0u32;
     loop {
         std::thread::sleep(Duration::from_millis(100));
-        let Ok(view) = endpoint::view(path, id, &e.role) else {
+        let Ok(view) = endpoint::view(file, path, id, &e.role) else {
             continue;
         };
         let at = moved_at(path);

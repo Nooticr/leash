@@ -73,8 +73,10 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   the program is served in, and hands it inputs and signals, nothing else: what is
   carried in a queue, a note or a lock is the board's, and stays there. A run that
   another waits for (`run`, `await`) cannot go on in a fresh one.
-- **A person's forms** are the questions of `ask`, answered in the terminal, over HTTP or by an
-  application's own page. The page `leash serve --view` shows runs, and is no place to make forms.
+- **Pages** are drawn from the program (`page: yes`, `leash serve --view`): their words are its
+  labels and comments, and there is nothing to say of their layout, their colours or a form of
+  several steps. That is a page of the application's own, over the endpoint. A person cannot send a file
+  from one: a `File` input is a path on the server.
 - **Packages** ([§1](https://github.com/nooticr/leash/blob/main/SPEC.md#1-a-program)) come from git or from a folder: there is no registry. A
   range of versions takes the highest tag in it on its own: two declarations
   of one package whose ranges take two commits are refused, not reconciled

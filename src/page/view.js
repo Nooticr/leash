@@ -1,10 +1,6 @@
 // The page of `leash serve --view yes`. It has no way in of its own: it calls
 // the owner's routes, with the token the person gives, as the role they pick.
-// What a run holds was written by models and strangers: it is only ever set as
-// text, never as markup, and the page's policy lets no other script run.
-"use strict";
 
-const $ = (id) => document.getElementById(id);
 const root = location.pathname.replace(/\/view$/, "");
 const kept = { // the token for as long as the tab is open, the rest for next time
   get token() { return sessionStorage.getItem("leash.token") || ""; },
@@ -16,27 +12,7 @@ const at = { member: "", tenant: "", roles: [], workflows: [], role: "", shown: 
 
 // ---- what is drawn ------------------------------------------------------------
 
-function el(tag, given, ...inside) {
-  const e = document.createElement(tag);
-  for (const [k, v] of Object.entries(given || {})) {
-    if (v === undefined || v === null || v === false) continue;
-    if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
-    else if (k === "class") e.className = v;
-    else e.setAttribute(k, v === true ? "" : v);
-  }
-  e.append(...inside.flat().filter((x) => x !== null && x !== undefined && x !== false));
-  return e;
-}
-/// Puts this in place of what is there.
-const fill = (e, ...inside) => e.replaceChildren(...inside.flat().filter((x) => x !== null && x !== undefined && x !== false && x !== ""));
-/// A value as a person reads it: a list of plain things is a line for each.
-function words(v) {
-  if (typeof v === "string") return v;
-  if (Array.isArray(v) && v.length && v.every((x) => x === null || typeof x !== "object")) return v.join("\n");
-  return JSON.stringify(v, null, 2);
-}
 const state = (s) => el("span", { class: "state " + s }, s);
-const many = (n, one) => `${n.toLocaleString("en")} ${one}${n === 1 ? "" : "s"}`;
 
 function long(ms) {
   if (ms === null || ms === undefined || ms < 0) return "";
@@ -71,12 +47,6 @@ function read(type, text) {
     if (like) throw new Error(`This takes a value of the type ${type}, like ${like}.`);
     return text.trim();
   }
-}
-let quiet;
-function tell(text) {
-  $("told").textContent = text;
-  clearTimeout(quiet);
-  quiet = setTimeout(() => { $("told").textContent = ""; }, 6000);
 }
 
 // ---- the server ---------------------------------------------------------------
@@ -522,7 +492,6 @@ function one(id) {
       others.length > 0 && facts(Object.fromEntries(others)), how, bad);
     return { section, again };
   }
-  const facts = (o) => el("dl", null, Object.entries(o || {}).flatMap(([k, v]) => [el("dt", null, k), el("dd", null, words(v))]));
 
   function row(addr) {
     const name = el("span", { class: "name" }), how = el("span"), took = el("span", { class: "took" }), bar = el("i");

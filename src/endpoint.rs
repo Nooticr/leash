@@ -126,11 +126,47 @@ pub fn caller_inputs<'f>(file: &'f File, wf: &'f Workflow) -> Vec<&'f Param> {
         .collect()
 }
 
+/// A default that is written as it is: one that is worked out (`today()`) is
+/// not known before a run begins.
+fn written(e: &Expr) -> Option<Value> {
+    match e {
+        Expr::Lit(v) => Some(v.clone()),
+        Expr::Str(parts) => parts
+            .iter()
+            .map(|p| match p {
+                Part::Lit(t) => Some(t.as_str()),
+                Part::Expr(_) => None,
+            })
+            .collect::<Option<String>>()
+            .map(Value::String),
+        Expr::List(all) => all
+            .iter()
+            .map(written)
+            .collect::<Option<Vec<_>>>()
+            .map(Value::Array),
+        Expr::Neg(x) => match written(x)? {
+            Value::Number(n) => n.as_i64().map(|n| json!(-n)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 pub fn inputs_schema(file: &File, wf: &Workflow) -> Value {
     let mine = caller_inputs(file, wf);
     let props: Map<String, Value> = mine
         .iter()
-        .map(|p| (p.name.clone(), crate::expr::schema(&p.ty, file)))
+        .map(|p| {
+            let mut s = crate::expr::schema(&p.ty, file);
+            if let Some(d) = &p.doc {
+                crate::expr::describe(&mut s, d);
+            }
+            let default = p.default.as_ref().and_then(written);
+            if let (Some(v), Some(o)) = (default, s.as_object_mut()) {
+                o.insert("default".into(), v);
+            }
+            (p.name.clone(), s)
+        })
         .collect();
     let required: Vec<&String> = mine
         .iter()
@@ -156,6 +192,7 @@ pub fn card(file: &File, wf: &Workflow, e: &Expose, plan: &str) -> Value {
         "contract": CONTRACT,
         "name": e.name(),
         "path": p,
+        "title": wf.body.label,
         "describe": e.describe.clone().or(wf.body.label.clone()),
         "plan": plan,
         "auth": if e.open { "none" } else { "bearer" },
@@ -177,6 +214,9 @@ pub fn card(file: &File, wf: &Workflow, e: &Expose, plan: &str) -> Value {
         card["calls"]["a2a"] = json!({"method": "POST", "path": format!("{p}/a2a"),
             "card": format!("{p}/{}", crate::a2a::CARD)});
     }
+    if e.page {
+        card["calls"]["page"] = json!({"method": "GET", "path": p, "accept": "text/html"});
+    }
     if e.mcp {
         card["calls"]["mcp"] =
             json!({"method": "POST", "path": crate::mcp::PATH, "tool": e.name()});
@@ -194,6 +234,7 @@ pub fn run_schema(output: Value) -> Value {
             "state": {"type": "string", "enum": ["running", "waiting", "done", "failed", "cancelled"]},
             "result": output,
             "error": {"type": "string", "description": "Why the run failed"},
+            "why": {"type": "string", "description": "The same in the program's own words, where the check that failed has some: for a person to read"},
             "cancelled": {"type": "object", "description": "Who stopped the run, and why", "properties": {
                 "by": {"type": "string"}, "reason": {"type": "string"}}},
             "cancelling": {"type": "boolean", "description": "Told to stop, and not stopped yet: it stops before its next step"},
@@ -205,6 +246,7 @@ pub fn run_schema(output: Value) -> Value {
                     "message": {"type": "string"},
                     "choices": {"type": "array", "items": {"type": "string"}},
                     "context": {},
+                    "schema": {"type": "object", "description": "The form of the `value` that answers it, as a JSON Schema"},
                 }}},
             "said": {"type": "array", "items": {"type": "string"}},
             "shown": {"description": "What the run says of itself now, in place of what it said before"},
@@ -339,8 +381,19 @@ pub fn caller_event(ev: &Value, role: &str) -> Option<Value> {
     })
 }
 
+/// The form of what answers a question, as a JSON Schema, for whoever draws
+/// it: a record's fields, a number, one of a few words.
+fn answer_schema(file: &File, context: &Value) -> Option<Value> {
+    let ty = crate::parser::parse_type(context["wants"].as_str()?).ok()?;
+    let known = match ty.solid() {
+        Type::Named(n) => file.type_decl(n).is_some(),
+        _ => true,
+    };
+    known.then(|| crate::expr::schema(&ty, file))
+}
+
 /// Where a run stands, as its caller sees it.
-pub fn view(journal: &str, id: &str, role: &str) -> Result<Value, String> {
+pub fn view(file: &File, journal: &str, id: &str, role: &str) -> Result<Value, String> {
     let s = crate::status(journal)?;
     let state = match s["state"].as_str().unwrap_or("running") {
         "done" => "done",
@@ -355,15 +408,28 @@ pub fn view(journal: &str, id: &str, role: &str) -> Result<Value, String> {
         .into_iter()
         .flatten()
         .filter(|a| a["roles"].as_array().is_some_and(|r| r.iter().any(|x| x == role)))
-        .map(|a| json!({"ask": a["id"], "n": a["n"].as_u64().unwrap_or(0), "message": a["message"], "choices": a["choices"], "context": a["context"]}))
+        .map(|a| {
+            let mut q = json!({"ask": a["id"], "n": a["n"].as_u64().unwrap_or(0), "message": a["message"], "choices": a["choices"], "context": a["context"]});
+            if let Some(s) = answer_schema(file, &a["context"]) {
+                q["schema"] = s;
+            }
+            q
+        })
         .collect();
-    let said: Vec<Value> = std::fs::read_to_string(journal)
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .filter(|e| e["kind"] == "said")
-        .map(|e| e["data"]["text"].clone())
-        .collect();
+    let mut said: Vec<Value> = vec![];
+    let mut held_up = String::new();
+    for l in std::fs::read_to_string(journal).unwrap_or_default().lines() {
+        let Ok(e) = serde_json::from_str::<Value>(l) else {
+            continue;
+        };
+        match e["kind"].as_str() {
+            Some("said") => said.push(e["data"]["text"].clone()),
+            Some("ensure.failed") => {
+                held_up = e["data"]["ensure"].as_str().unwrap_or("").to_string();
+            }
+            _ => {}
+        }
+    }
     let mut v = json!({
         "id": id,
         "state": state,
@@ -384,6 +450,15 @@ pub fn view(journal: &str, id: &str, role: &str) -> Result<Value, String> {
     }
     if state == "failed" {
         v["error"] = s["reason"].clone();
+        // The words the program has for it (`ensure … else "a depth from 1 to
+        // 5"`), beside the check they are of: those are for a person.
+        let reason = s["reason"].as_str().unwrap_or("");
+        let words = (!held_up.is_empty())
+            .then(|| crate::steps::else_words(reason, &held_up))
+            .flatten();
+        if let Some(words) = words {
+            v["why"] = json!(words);
+        }
     }
     if state == "cancelled" {
         v["cancelled"] = s["cancelled"].clone();

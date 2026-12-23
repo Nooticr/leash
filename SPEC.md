@@ -4847,7 +4847,10 @@ task that hands in that type: the prompt need not list the fields again. The
 same holds in an `enum`: a `///` before a shape or after it on its line says
 what the shape means, and one before or after a value the shape carries
 says what that value holds; each is the `description` of its part of the
-shape. `//` is a comment for people and is told to no one.
+shape. And before or after an input of a workflow it says what is given
+there: to the agent that has the workflow as a tool, to whoever reads the card
+of an exposed one, and beside its box on a page (`page: yes`, §12). `//` is a
+comment for people and is told to no one.
 
 ### Operators
 
@@ -11605,10 +11608,12 @@ DELETE /sdr/runs/{id}            the same
 GET  /sdr/socket                 all of it on one WebSocket
 ```
 
-**The card** gives `contract`, `name`, `describe`, `plan`, `auth` (`bearer`
-or `none`), `input` and `output` as JSON Schemas worked out from the
-workflow's inputs and its result's type, `limit`, `wait_ms` and the calls
-above. An input that holds an `Agent` is not on it: a stranger gives
+**The card** gives `contract`, `name`, `title` (its `label:`), `describe`,
+`plan`, `auth` (`bearer` or `none`), `input` and `output` as JSON Schemas
+worked out from the workflow's inputs and its result's type, `limit`,
+`wait_ms` and the calls above. An input carries what a `///` comment says of it
+(`description`) and what it is when nothing is given (`default`, where that is
+written out: one that is worked out, `today()`, is not known yet). An input that holds an `Agent` is not on it: a stranger gives
 values, not the program's workers, so such an input must have a default.
 
 **A run, as its caller sees it:**
@@ -11617,9 +11622,10 @@ values, not the program's workers, so such an input must have a default.
 { "id": "e3f9a1c2b-…", "state": "running" | "waiting" | "done" | "failed" | "cancelled",
   "result": …,                       // when done: of the type the card gives
   "error":  "…",                     // when failed
+  "why":    "…",                     // and the program's own words for it (`ensure … else "…"`), if it has some
   "cancelled":  { "by", "reason" },  // when stopped
   "cancelling": true,                // told to stop, and not there yet
-  "asks":   [{ "ask", "message", "choices", "context" }],   // open questions put to the caller's role
+  "asks":   [{ "ask", "n", "message", "choices", "context", "schema" }],   // open questions put to the caller's role
   "said":   ["Reading about the company", …],               // the workflow's own `say`
   "shown":  …,                       // what it says of itself now (`show`, §6)
   "usage":  { "model_turns", "input_tokens", "output_tokens" } }
@@ -11703,6 +11709,41 @@ on its own are not the caller's to stop.
 A client that can set headers sends `Authorization: Bearer …` with the
 handshake and needs no `auth` message. A browser cannot, hence the first
 message; it is never put in the address, where it would be logged.
+
+**As a page to people: `page: yes`.** Somebody who opens the endpoint's
+address in a browser is given a page (a request whose `Accept` names
+`text/html`; every other is given the card, as before). It is drawn from what
+the program already says, with nothing to write for it:
+
+- *A form for the inputs.* Each has a box of its type, named after the input
+  (`research_topic` is "Research topic"), with its `///` comment beside it and
+  its default already there: one of a few words is a choice, a `Bool` a tick, a
+  `Url` and a number are held to be one, a list has a line or a group of boxes
+  for each, a record a box for each field, an `enum` a choice and the boxes of
+  what was chosen, an amount its figures and its currency. A form of a value
+  the page has no box for is written as JSON. The address may fill boxes
+  (`/research?topic=tea&depth=2`) and begins nothing.
+- *The run.* The page is then at the run (its id is in the address, after
+  `#`: loaded again, or sent to somebody the endpoint lets in, it is the same
+  run). It shows what the run says (`say`), how it stands (`show`), and each
+  question put to the caller's role with the boxes for its answer. At the end
+  it gives the result, or the program's own words for why there is none and the form as it was
+  left. A run under way can be stopped.
+- *Nothing more than a caller has.* The page calls the endpoint as any client
+  does and sees what a caller sees. It holds nothing of the program itself, so
+  it is given before the key is asked for: an endpoint with a `key` has the
+  person type it in, and it is kept until the tab is closed. Whatever a run
+  gives is shown as text. A form sent again after an answer that never came
+  begins no second run.
+- *Who may call from it.* Its own pages, beside those in `origins`: a page at
+  the address in `LEASH_PUBLIC_URL`, or at the very address it was asked for. For an
+  `open: yes` endpoint the second goes for `localhost` and addresses in figures
+  only: a site could otherwise point a name of its own at a server that only its
+  visitors can reach. Behind a name, set `LEASH_PUBLIC_URL`; the refusal says so.
+
+It is for a workflow that somebody begins and answers in one sitting. A page of
+an application's own, with its words, its colours and its steps, is written
+against the endpoint, or with a client (`leash client`).
 
 **As an agent to others: `a2a: yes`.** The endpoint also speaks
 [Agent2Agent](https://a2a-protocol.org), so that an agent or an application
@@ -12521,8 +12562,10 @@ prints the command if it is not; `leash deploy` never stores credentials.
   the program is served in, and hands it inputs and signals, nothing else: what is
   carried in a queue, a note or a lock is the board's, and stays there. A run that
   another waits for (`run`, `await`) cannot go on in a fresh one.
-- **A person's forms** are the questions of `ask`, answered in the terminal, over HTTP or by an
-  application's own page. The page `leash serve --view` shows runs, and is no place to make forms.
+- **Pages** are drawn from the program (`page: yes`, `leash serve --view`): their words are its
+  labels and comments, and there is nothing to say of their layout, their colours or a form of
+  several steps. That is a page of the application's own, over the endpoint. A person cannot send a file
+  from one: a `File` input is a path on the server.
 - **Packages** (§1) come from git or from a folder: there is no registry. A
   range of versions takes the highest tag in it on its own: two declarations
   of one package whose ranges take two commits are refused, not reconciled

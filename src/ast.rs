@@ -1056,6 +1056,9 @@ pub struct Expose {
     /// `mcp: yes`: it is a tool to assistants, which call it over the Model
     /// Context Protocol at the server's `/mcp`.
     pub mcp: bool,
+    /// `page: yes`: a browser sent to its path is given a page to use it on:
+    /// a form for its inputs, what the run says and asks, and its result.
+    pub page: bool,
     pub line: usize,
 }
 
@@ -2277,6 +2280,9 @@ pub struct Param {
     /// `email: Text pii(email)`, `token: Text secret`, `note: Text untrusted
     /// spotlight datamark`: what else the program says of what comes in.
     pub labels: Labels,
+    /// What a `///` comment says of it, before it or after it on its line:
+    /// shown to whoever gives it (a form, a model, a caller's schema).
+    pub doc: Option<String>,
 }
 
 /// How untrusted text is marked in what a model reads (SPEC §3,
@@ -3510,6 +3516,7 @@ impl Variant {
                 default: None,
                 untrusted: false,
                 labels: Default::default(),
+                doc: None,
             })
             .collect()
     }
@@ -4065,6 +4072,9 @@ pub struct ApiTool {
     pub acts: bool,
     /// `reads`: the tool changes nothing, though its request is a `post`.
     pub reads: bool,
+    /// What each input is for: the `///` comments on the inputs of a
+    /// workflow offered as a tool.
+    pub about: Vec<(String, String)>,
     /// Inputs a call may leave out: those of a workflow offered as a tool
     /// that have a default. Every other input is required.
     pub optional: Vec<String>,

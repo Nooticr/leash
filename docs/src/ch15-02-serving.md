@@ -795,6 +795,77 @@ and an answer that says it back (`{"ask": "1.2", "n": 0, "answer": "approve"}`) 
 only ever answer that asking: sent late, after the run has asked again, it is a 409,
 or `{"recorded":true,"again":true}` when it is the answer already recorded.
 
+## A page for people: `page`
+
+Not every caller is a program. `page: yes` gives the endpoint a page: somebody opens its address
+in a browser, fills a form, follows the run, answers what it asks and reads what it gives.
+There is no page to write. It is drawn from the workflow:
+
+*Listing 15-5: a workflow with a page (brief/main.leash)*
+
+```leash
+use roles { owner, client }
+
+type Audience = "customers" | "colleagues" | "press"
+type Brief { title: Text, body: Text }
+
+agent writer {
+  provider: local
+  model:    hub::text::qwen_0_5b
+  on fail { notify owner "The brief was not written"  abort }
+}
+
+workflow brief(
+  /// What it is about, in a sentence or two
+  topic: Text,
+  audience: Audience = "customers",
+  words: Int = 200,              /// how long, more or less
+) -> Brief {
+  label: "Write a brief"
+  expose "/brief" as client {
+    describe: "Asks you one question, then writes it"
+    key:      BRIEF_KEY
+    page:     yes
+  }
+  access { run: [client, owner]  decide: [client, owner] }
+
+  ask client -> angle: Text { label: "What should they remember of it?" }
+  say "Writing for {audience}"
+  task write -> text: Brief {
+    by:    writer
+    reads: [topic, audience, words, angle]
+    goal:  "Write the brief, so that the angle is what stays with the reader."
+    ensure text.body.words <= words * 2 else "it is far longer than asked"
+  }
+  return text
+}
+```
+
+```bash
+BRIEF_KEY=k3y leash serve . --port 7703 --runs runs
+```
+
+At `http://localhost:7703/brief` a browser finds "Write a brief", with a box for the topic, a choice of
+three audiences and a number that already says 200. The key is asked for first, since the endpoint
+has one, and is forgotten when the tab is closed.
+
+- **The form.** Each input has a box of its type, named after it (`research_topic`
+  is "Research topic"), with its `///` comment beside it and its default filled in. Records,
+  lists and enums have the boxes they need.
+- **The run.** What it says (`say`), how it stands (`show`), and its questions to the caller's role,
+  each with boxes for its answer. Loaded again, the page is at the same run.
+- **When it fails**, the page gives the words after the `else` of the check, and the form as it was
+  left. Write them for the person who reads them: "a depth from 1 to 5".
+- **`/brief?topic=Spring%20menu`** opens the form with that box filled. A link never begins a run.
+
+A program that calls the same address is given the card, as before: a browser says that it reads pages
+(`Accept: text/html`). The page has no more rights than any caller. Its own calls are let in without an
+`origins:` line; behind a domain name, start the server with
+`LEASH_PUBLIC_URL=https://brief.example.com`, so that it knows its own page from another's.
+
+It is made for one person who begins something and sees it through. When you want your own words, colours or
+steps, write a page of your own over the same endpoint.
+
 ## An agent to others: `a2a`
 
 An assistant built with another framework does not know Leash's contract. It
@@ -802,7 +873,7 @@ may know [Agent2Agent](https://a2a-protocol.org) (A2A), the open protocol by
 which agents find and call one another. One line in the `expose` makes the
 workflow such an agent:
 
-*Listing 15-5: a workflow other agents can call (quotes/main.leash)*
+*Listing 15-6: a workflow other agents can call (quotes/main.leash)*
 
 ```leash
 use roles { owner, visitor }
@@ -874,7 +945,7 @@ it knows is *tools*, given to it over the [Model Context
 Protocol](https://modelcontextprotocol.io) (MCP). One line makes the workflow
 such a tool:
 
-*Listing 15-6: a workflow any assistant can call (quotes/main.leash)*
+*Listing 15-7: a workflow any assistant can call (quotes/main.leash)*
 
 ```leash
 use roles { owner, visitor }

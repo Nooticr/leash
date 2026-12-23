@@ -189,7 +189,9 @@ type itself refuses. Here `unit_cents: Int` refuses `"12.50"` and `12.5`,
 and the description tells the model how to avoid the refusal.
 
 `///` is for fields of a `type`, and for the shapes of an `enum` and what
-each carries ([Enums](ch07-02-enums.md)). Elsewhere, write `//`. Field descriptions
+each carries ([Enums](ch07-02-enums.md)). On an input of a workflow it says what is given
+there: to an agent that has the workflow as a tool, and beside its box on [a page for
+people](ch15-02-serving.md#a-page-for-people-page). Elsewhere, write `//`. Field descriptions
 are covered again, with records, in [Records](ch07-01-records.md).
 
 ## Summary

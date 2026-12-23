@@ -1337,6 +1337,7 @@ impl<'a> Typer<'a> {
                     default: x.default.clone(),
                     untrusted: x.untrusted,
                     labels: x.labels.clone(),
+                    doc: x.doc.clone(),
                 })
                 .collect();
             let out = put(&said.out, &me);
