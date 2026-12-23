@@ -9159,6 +9159,92 @@ eval live "tone" sample 10% {
 An `eval live` scores runs after the fact; it changes none of them, and
 no run waits for it.
 
+### Two agents on real runs: `trial`
+
+An `eval ... against` compares agents on cases somebody chose. A `trial`
+compares them on the runs customers start: a share of the runs have another
+agent in the place of one.
+
+```leash,fragment
+agent writer  { provider: anthropic  model: "claude-sonnet-5"  system: "You write letters." }
+agent shorter from writer { system: "You write letters of one line." }
+
+trial short_letters {
+  agent: writer                 // the agent of today
+  tries: shorter 20%            // in its place, in one run of five
+  by:    customer.id            // the same customer, always the same agent
+}
+```
+
+- *Which runs.* Each run draws as it begins, by a hash of the trial's name
+  and of what `by:` reads among the run's inputs: the same customer has the
+  same agent in every run. Without `by:`, or when the run has no such input
+  (or nothing in it), the run's own id is drawn. A share made larger keeps
+  the customers it had. `tries: a 10%, b 10%` tries several; what is left is
+  the agent's own.
+- *On record.* The first line of the run says which agent each trial gave
+  it. A run played again, resumed or gone on with days later has the agent
+  it began with, whatever the program says since. One whose variant is not in
+  the program any more goes on with the agent itself.
+- *What changes, and what does not.* The variant gives its model, provider,
+  `system`, persona, settings and price. The name stays the agent's: the
+  journal says `writer`, and every policy, limit, approval, gate and hook for
+  `writer` holds for the variant.
+- *What the compiler refuses.* The program is checked once more with each
+  variant in the place of its agent, every rule of the language, and what is
+  wrong then says so (``trial `short_letters`, with `shorter` in the place of
+  `writer`: ...``). Besides: an agent that does not exist, one in two trials
+  (what one gives would be put down to the other), shares that leave the
+  agent nothing, a variant that takes other inputs or holds its tasks to
+  other `ensure`, `forbid`, `fix`, `disclose` or `rules` (these are part of
+  the tasks, the same for both), a `policy for` the variant (it would hold for
+  nothing done here), and a `by:` no workflow that can be started takes.
+- *Runs that draw nothing.* A `test` and an `eval` play the program's own
+  agents. A test says another with `trial short_letters takes shorter`,
+  an eval with `leash eval --trial short_letters=shorter`, and a run started
+  by hand with `leash run ... --trial short_letters=shorter`, which is then not
+  counted. A tenant that chose a model for the agent (`choices`) is in no
+  trial of it.
+- *What each gave.* `leash trial <program> [name] [--runs DIR] [--since DATE]
+  [--format json]` reads the journals, and calls no model (here, five hundred
+  runs on two stand-in models):
+
+```
+$ leash trial .
+trial short_letters: one `customer.id`, always the same agent
+                          writer 80%       shorter 20%
+  runs                    384              116
+  subjects                360              110
+  ended done              99.5% (382/384)  100.0% (116/116)
+  right at the first try  79.9% (307/384)  95.7% (111/116)
+  refused, a run          0.25             0.05
+  cost, a run             0.000050 USD     0.000020 USD
+  tokens in / out         248 / 50         126 / 16
+  in the model            0.4 s            0.1 s
+shorter against writer
+  ended done: +0.5 points, between -1.9 and +1.8: may be chance
+  right at the first try: +15.7 points, between +9.5 and +20.8: higher, and chance alone would seldom do it
+```
+
+  A run counts when the agent had a task in it. `right at the first try` is
+  the runs in which none of its tasks was refused; `nobody said no`, where
+  people were asked, those in which nobody refused; each score of an `eval
+  live` has a line too, over the runs its judge read. What a run cost is what
+  the agent's tasks cost, with their attempts, judges and escalations.
+- *Chance.* Beside each difference is the interval it lies in 19 times in
+  20 (Agresti and Caffo's, which adds a success and a failure to each side,
+  so that a few runs are never sure). When it holds zero, the report says
+  `may be chance`. With `by:`, the runs of one customer are counted together:
+  two hundred runs of three customers are three customers, and under ten a side
+  it says `too few subjects to tell`. Averages (cost, tokens, time) are shown
+  and not tested.
+- *Other words, another trial.* When the model, the `system` or a setting of
+  one of the agents changes, the runs from before are left out and counted
+  apart; so are runs that have not ended.
+
+It ends when it is taken out of the program. The compiler then says that an
+agent nothing uses is there.
+
 ### Which steps the small model holds
 
 `leash steps <program> [--runs DIR] [--since 7d] [--workflow NAME] [--json yes]`
@@ -10880,6 +10966,7 @@ that holds it.
 |---|---|
 | `leash new <dir> [--agent anthropic\|local]` | a program to start from; with `--agent`, one that asks a model, with a test that needs none |
 | `leash check` | what the compiler refuses, every error at its line and column, with the closest name; then, as warnings, each task that can be tried again and is offered a tool that acts and is not `once` (§3, *Done once*), and each `isolated as` whose name nothing reads |
+| `leash trial <program> [name] [--runs DIR] [--since DATE] [--format json]` | what each agent of a `trial` gave on the runs that drew it, and whether more than chance tells them apart |
 | `leash reuse <program> [task] [clear [TASK]] [--runs DIR]` | the results tasks keep to be used again (`reuse: 30d`): what, from which run, until when; `clear` forgets them, and the next run asks the agent |
 | `leash once <program> [tool] [clear TOOL [VALUE]] [--runs DIR]` | what tools done `once by` an input have done, by which run, with what answer; `clear` forgets it, and the next run that asks does it again (§3) |
 | `leash analyze [--json yes] [--deny warnings]` | every error at once, and what is legal but probably not meant |
@@ -11712,8 +11799,14 @@ prints the command if it is not; `leash deploy` never stores credentials.
   else: what the agent itself wrote stays, the texts it gave its tools
   included, so one that writes long files through them can still fill its
   room. Nothing is summed up by a model. It was tried against stand-ins, with
-  the refusals the providers document, and with no real model.
-  An `against` measures an agent on the cases it is given: a model that holds
+  the refusals the providers document, and on one real model, Qwen2.5 3B with a
+  `context` of 4096: three runs of ten to fourteen turns, each of which let go
+  of old pages twice and ended with the right parcel. Without a check on it, the
+  same model once handed in a number no page held: a value copied from what
+  tools answered is held to `ensure worked_out.contains(parcel)`.
+- **A `trial`** was tried on hundreds of runs of stand-in models, and on no
+  customer.
+- **An eval's cases are not the customers.** An `against` measures an agent on the cases it is given: a model that holds
   its bars on them may not on emails unlike them (compare/care/README.md).
 - **`migrate`** refuses as soon as a played step moved or was rewritten: that
   is the rule, not a gap.

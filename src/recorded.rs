@@ -1469,6 +1469,13 @@ fn beginning(file: &File, events: &[Value], w: &mut Writer) -> Result<Vec<String
     {
         out.push(format!("clock \"{}\"", at.format("%Y-%m-%dT%H:%M:%SZ")));
     }
+    // The agent each trial gave it, where it is not the program's own.
+    for t in &file.trials {
+        let took = text(&d["trials"][&t.name]["agent"]);
+        if t.tries.iter().any(|(a, _)| a == took) {
+            out.push(format!("trial {} takes {took}", t.name));
+        }
+    }
     let mut given = |name: String, v: &Value, ty: Option<&Type>| match lit(v, ty, file, 2) {
         Ok(v) => out.push(format!("given {name} = {v}")),
         Err(m) => w.notes.push(format!("`given {name}` is left out: {m}")),

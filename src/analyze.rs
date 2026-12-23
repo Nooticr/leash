@@ -775,9 +775,9 @@ struct Item {
     to: usize,
 }
 
-const ITEMS: [&str; 18] = [
+const ITEMS: [&str; 19] = [
     "workflow", "agent", "type", "enum", "rule", "fn", "tools", "api", "db", "signal", "handlers",
-    "task", "test", "eval", "policy", "team", "use", "import",
+    "task", "test", "eval", "policy", "team", "use", "import", "trial",
 ];
 
 fn last(name: &str) -> &str {
@@ -1096,6 +1096,13 @@ fn lints(f: &ast::File, report: &mut Report) {
         ));
     }
     for d in &f.agents {
+        // One a trial tries takes the place of another.
+        if f.trials
+            .iter()
+            .any(|t| t.tries.iter().any(|(n, _)| n == &d.name))
+        {
+            continue;
+        }
         // A program's one agent does the tasks no agent is named for: it
         // is written once and works all the same.
         fn works_in(steps: &[ast::Step], name: &str) -> bool {

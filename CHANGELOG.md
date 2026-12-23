@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+**Two agents on real runs.** `trial short_letters { agent: writer  tries: shorter
+20%  by: customer.id }` gives one customer in five another agent in the place of
+`writer`, always the same one, on the first line of the run. Its policies and
+approvals hold for both, and the compiler checks the program with each.
+`leash trial <program>` says what each gave, and whether it may be chance.
+
 **A task's result is used again.** `reuse: 30d` in a task: a run that would ask its
 agent the same thing is given the result an earlier run had, with no model called.
 The same means the task's words, the model and its settings, and every value it or a

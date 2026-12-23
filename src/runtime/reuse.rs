@@ -49,7 +49,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }
                     for r in &by.agents {
                         names.push(r.name.clone());
-                        judges.extend(self.file.agent(&r.name).map(print_of));
+                        judges.extend(self.file.agent(&r.name).map(crate::reuse::print_of));
                     }
                     if let Some(r) = by.rubric.as_ref().and_then(|r| self.file.rubric(r)) {
                         for c in &r.criteria {
@@ -100,7 +100,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let checks: Vec<String> = t.ensures.iter().map(|e| e.src()).collect();
         let all = json!([
             t.def,
-            print_of(agent),
+            crate::reuse::print_of(agent),
             system,
             goal,
             read,
@@ -177,24 +177,4 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // Kept or not, the run has its result.
         let _ = crate::reuse::keep(&*board, &t.name, &key, v, (&run, by, turns), ms as u64, now);
     }
-}
-
-/// What of an agent its answers depend on.
-fn print_of(a: &AgentDecl) -> Value {
-    json!([
-        a.provider,
-        a.model,
-        a.url,
-        a.url_var,
-        a.system,
-        a.thinking,
-        a.temperature,
-        a.top_p,
-        a.seed,
-        a.stop,
-        a.max_tokens,
-        a.context,
-        a.tool_calls,
-        a.no_tools,
-    ])
 }

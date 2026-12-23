@@ -127,6 +127,10 @@ leash: a workflow language for agents
                                          turns, tokens read afresh, written to and read back from the
                                          provider's cache, tokens written, money. --turns: every turn
                                          in the order it was taken
+  leash trial  <program> [name] [--runs DIR] [--since DATE] [--format json]
+                                         a `trial` gives a share of the runs another agent: what each
+                                         gave, and whether more than chance tells them apart
+                                         (`leash run ... --trial name=agent`: this run, by hand)
   leash scores <program> [--runs DIR] [--format json]
                                          what the live scoring found: for each `eval live`, how many
                                          runs were scored and how often each criterion held. Exits 1
@@ -350,6 +354,7 @@ The NATS transport speaks TLS with `tls://host:4222`, and the server's certifica
 | `leash status <journal> [program] [--format text\|json]` | where a run stands, who is awaited, what it cost; `json`: the same as data, each step played with its `state`, `attempts`, `agent`, `model`, `turns`, tokens, `ms`, `ensures` with their verdicts, `output` (500 characters at most) and open `asks`; with the program, `graph`, the whole plan with each step's state (`done`, `running`, `waiting`, `failed`, `cancelled`, `skipped`, `not played`) |
 | `leash audit <program> <journal> [--verify] [--pubkey HEX] [--format json]` | whether the whole plan was played, and how the journal's chain of hashes stands; exits 1 on the first line edited, removed or added, 2 for a run not ended; `--verify` also exits 1 on a journal not chained, or a signature that does not verify |
 | `leash policy check <program> --against RUNS [--format json] [--settings code\|board]` | what the policy would have done to the calls of real past runs: refused, asked, notified or let through, against what happened; nothing is called |
+| `leash trial <program> [name] [--runs DIR] [--since DATE] [--format json]` | what each agent of a `trial` gave on the runs that drew it, and whether more than chance tells them apart; `leash run ... --trial name=agent` and `leash eval ... --trial name=agent` play the one named |
 | `leash score <program> [--runs DIR] [--eval NAME]` | scores the share of finished runs an `eval live` names, with its judge |
 | `leash costs <program> [--runs DIR] [--by workflow\|step\|agent\|model\|version\|tenant\|day] [--since DATE] [--until DATE] [--format text\|json\|csv]` | what runs spent across every run in DIR: per group the runs, model turns, input, output and cache-read tokens, money (each currency apart) and tool calls, most money first, with a total (read-only; no model) |
 | `leash costs <RUN.jsonl> [--turns yes] [--format text\|json\|csv]` | what one run spent, step by step, the dearest first: turns, tokens read afresh, written to and read back from the provider's cache, tokens written, money; `--turns`: every turn in order |

@@ -25,6 +25,9 @@ pub struct Options {
     pub progress: bool,
     /// In place of the agents an eval's `against` names (`--against`).
     pub against: Option<Vec<String>>,
+    /// The agents the program's trials give each run (`--trial name=agent`):
+    /// its own for those not named. An eval draws none.
+    pub trials: crate::trial::Take,
 }
 
 /// One run of one case.
@@ -85,7 +88,7 @@ fn play(
     p: &Program,
     ev: &EvalDecl,
     agent: Option<&(String, String)>,
-    shared: &crate::Shared,
+    (shared, trials): (&crate::Shared, &crate::trial::Take),
     case: &Value,
     journal: &Path,
 ) -> (Outcome, Value, f64) {
@@ -119,6 +122,7 @@ fn play(
     for _ in 0..200 {
         let r = crate::Engine::live_sharing(p, shared)
             .keep_version(false)
+            .trials(trials.clone())
             .journal(&path)
             .run(Some(&ev.workflow), &inputs, &json!({}), &ev.role);
         outcome = match r {
@@ -279,7 +283,7 @@ pub fn run(p: &Program, ev: &EvalDecl, opts: &Options) -> Result<Value, String> 
                     let case = &cases[c];
                     let journal = dir.join(format!("case{}-run{}.jsonl", c + 1, t + 1));
                     let (outcome, cost, seconds) =
-                        play(p, ev, who.as_ref(), &shared, case, &journal);
+                        play(p, ev, who.as_ref(), (&shared, &opts.trials), case, &journal);
                     let (state, reason, result) = match outcome {
                         Outcome::Done(v) => ("done", String::new(), v),
                         Outcome::Failed(m) => ("failed", m, Value::Null),

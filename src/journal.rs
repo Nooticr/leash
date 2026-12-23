@@ -1559,13 +1559,19 @@ pub fn fmt_event(ev: &Value) -> String {
     let detail = match kind.as_str() {
         // A program with no roles is run by nobody in particular.
         "run.started" => format!(
-            "{}{}  plan {}",
+            "{}{}  plan {}{}",
             s(&d["workflow"]),
             match s(&d["by"]) {
                 by if by.is_empty() => String::new(),
                 by => format!(" by {by}"),
             },
-            short(&ev["plan"], 12)
+            short(&ev["plan"], 12),
+            d["trials"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .map(|(t, took)| format!("  trial {t}: {}", s(&took["agent"])))
+                .collect::<String>()
         ),
         "run.done" => short(&d["output"], 70),
         "task.started" => format!("attempt {}  agent {}", d["attempt"], s(&d["agent"])),

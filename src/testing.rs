@@ -1245,6 +1245,16 @@ fn play<'f>(
     // Which `answer ... when` lines answered which question.
     let mut gave: Vec<(usize, String)> = vec![];
     // Where the clock stands when the run begins, if the test says.
+    // The agent each trial gives the run: the program's own, unsaid.
+    let takes = crate::trial::Take::Said(
+        test.steps
+            .iter()
+            .filter_map(|s| match s {
+                TestStep::Trial(name, agent, _) => Some((name.clone(), agent.clone())),
+                _ => None,
+            })
+            .collect(),
+    );
     let frozen: Option<u64> = test.steps.iter().find_map(|s| match s {
         TestStep::Clock(at, _) => chrono::DateTime::parse_from_rfc3339(at)
             .ok()
@@ -1380,6 +1390,7 @@ fn play<'f>(
         rt.tenant = tenant_id.clone();
         rt.profile = profile.clone();
         rt.frozen = frozen;
+        rt.trials = takes.clone();
         rt.origin = test_origin.clone();
         rt.halt_on(stopper.halt());
         rt.skew_ms = skew;

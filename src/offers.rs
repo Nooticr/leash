@@ -44,11 +44,11 @@ const STRUCT: u8 = 22;
 const EVENT: u8 = 23;
 
 /// The words that begin a declaration at the top of a file.
-const TOP: [&str; 33] = [
+const TOP: [&str; 34] = [
     "workflow", "task", "agent", "type", "enum", "fn", "trait", "impl", "rule", "tools", "api",
     "db", "handlers", "signal", "policy", "team", "test", "eval", "use", "import", "public",
     "private", "let", "skill", "rubric", "lessons", "tenant", "quota", "zone", "sandbox",
-    "package", "lock", "shift",
+    "package", "lock", "shift", "trial",
 ];
 
 /// The words that begin a line of a workflow.
@@ -60,9 +60,9 @@ const STEPS: [&str; 34] = [
 ];
 
 /// The words that begin a line of a test.
-const TESTS: [&str; 11] = [
+const TESTS: [&str; 12] = [
     "run", "given", "tool", "task", "judge", "trusted", "answer", "later", "cancel", "expect",
-    "tenant",
+    "tenant", "trial",
 ];
 
 /// What an agent is given.

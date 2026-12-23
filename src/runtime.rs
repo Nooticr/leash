@@ -1010,6 +1010,9 @@ pub struct Runtime<'a, 'h> {
     /// What its tenant chose for the program's agents, for a run that begins
     /// (`choice::kept`): said on its first line, and read from there.
     pub chosen: Value,
+    /// Which agent each `trial` gives a run that begins (`trial.rs`): said on
+    /// its first line, and read from there.
+    pub trials: crate::trial::Take,
     /// The moment the gates weigh the call in hand at, from the journal.
     call_at: Option<u64>,
     /// Whether the program has any policy of an agent's own: then each
@@ -1177,6 +1180,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             tenant: String::new(),
             profile: Value::Null,
             chosen: Value::Null,
+            trials: Default::default(),
             call_at: None,
             scoped: crate::policy_scope::scoped(file),
             spawner: None,
@@ -1443,6 +1447,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             tenant: self.tenant.clone(),
             profile: self.profile.clone(),
             chosen: self.chosen.clone(),
+            trials: self.trials.clone(),
             call_at: None,
             scoped: self.scoped,
             spawner: self.spawner.clone(),
@@ -1767,6 +1772,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
             }
         }
+        // Which agent each trial gives it.
+        let run_id = new_run_id();
+        let mut trials = serde_json::Map::new();
+        if self.fresh && queued.is_none() && !self.file.trials.is_empty() {
+            let (file, take, kept) = (self.file, self.trials.clone(), self.chosen.clone());
+            let around = std::mem::replace(&mut self.scopes, vec![scope.clone()]);
+            trials = crate::trial::settled(file, &take, &run_id, &kept, |e| self.eval(e).ok());
+            self.scopes = around;
+        }
         self.emit(
             "1",
             &wf.name,
@@ -1774,9 +1788,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
             0,
             {
                 let mut data = json!({"workflow": wf.name, "inputs": inputs, "context": context, "by": role, "decl": self.file.decl,
-                    "id": new_run_id(), "board": figures, "notes": notes, "origin": self.origin});
+                    "id": run_id, "board": figures, "notes": notes, "origin": self.origin});
                 if !shared.is_empty() {
                     data["shared"] = Value::Object(shared);
+                }
+                if !trials.is_empty() {
+                    data["trials"] = Value::Object(trials);
                 }
                 // Whose run it is, and what the program knows of them: said
                 // here, once, and read back from here whenever it is played.
@@ -3090,12 +3107,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
         decl: &'a AgentDecl,
         values: HashMap<String, Value>,
     ) -> Result<Arc<Bound>, String> {
-        let mut agent = decl.clone();
+        // The one the run's trial gives it, under its own name.
+        let agreed = decl;
+        let trials = match self.file.trials.is_empty() {
+            true => Value::Null,
+            false => self
+                .journal
+                .with(|j| j.events.first().map(|e| e["data"]["trials"].clone()))
+                .unwrap_or_default(),
+        };
+        let decl = crate::trial::stands_in(self.file, decl, &trials);
+        let mut agent = crate::trial::renamed(decl.clone(), agreed);
         // What the run's tenant chose for it, as the first line says it.
         let chosen = self.journal.with(|j| {
             j.events
                 .first()
-                .map(|e| e["data"]["agents"][&decl.name].clone())
+                .map(|e| e["data"]["agents"][&agreed.name].clone())
         });
         if let Some(own) = chosen.filter(|c| c.is_object()) {
             crate::choice::put(self.file, &mut agent, &own);

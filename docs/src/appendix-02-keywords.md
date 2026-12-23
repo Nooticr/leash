@@ -224,6 +224,7 @@ anywhere else: a value may be called `note` or `limit`.
 | `memory`, `remembers` | what the program remembers of each subject | [Memory and sessions](ch12-01-memory.md) |
 | `session` | the last turns of each conversation | [Memory and sessions](ch12-01-memory.md) |
 | `knowledge`, `knows` | text the program holds, found before a model is asked | [Knowledge](ch12-02-knowledge.md) |
+| `reuse` | a task's result, used again by later runs with the same words | [Notes and carried work](ch12-03-notes.md) |
 | `notes`, `note`, `anyway` | values kept between runs, and a write over another run's | [Notes and carried work](ch12-03-notes.md) |
 | `queue`, `add`, `defer`, `close`, `ready`, `status` | work carried between runs, and where an item stands | [Notes and carried work](ch12-03-notes.md) |
 | `owned by` | after a queue: the agent whose workflows take its items | [Notes and carried work](ch12-03-notes.md) |
@@ -250,6 +251,7 @@ anywhere else: a value may be called `note` or `limit`.
 | `cancel` | the run is told to stop | [Tests](ch14-01-tests.md) |
 | `snapshot`, `of` | after `expect`: the value is the one kept in a file of `snapshots/` | [Tests](ch14-01-tests.md#snapshots-expect-snapshot) |
 | `eval`, `cases`, `times`, `against` | measures how often real models get it right | [Evals](ch14-02-evals.md) |
+| `trial`, `tries`, `takes` | a share of the real runs with another agent, and what each gave | [Evals](ch14-02-evals.md) |
 
 ## Names the engine gives
 

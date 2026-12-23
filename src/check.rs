@@ -3338,6 +3338,25 @@ impl<'a> Checker<'a> {
             if !seen.insert(&t.name) {
                 self.err(t.line, format!("test \"{}\" is declared twice", t.name));
             }
+            let mut took: Vec<&str> = vec![];
+            for s in &t.steps {
+                let TestStep::Trial(name, agent, line) = s else {
+                    continue;
+                };
+                if took.contains(&name.as_str()) {
+                    self.err(
+                        *line,
+                        format!(
+                            "test \"{}\": trial `{name}` takes one agent for a run",
+                            t.name
+                        ),
+                    );
+                }
+                took.push(name);
+                if let Err(m) = crate::trial::takes(self.f, name, agent) {
+                    self.err(*line, format!("test \"{}\": {m}", t.name));
+                }
+            }
             // A test that names no role runs as nobody in particular, as a
             // program with no roles is run.
             if !t.role.is_empty() {

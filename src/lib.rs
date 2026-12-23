@@ -124,6 +124,7 @@ pub mod tools_lock;
 pub mod trace;
 pub mod transport;
 pub mod travel;
+pub mod trial;
 pub mod types;
 pub mod ucp;
 pub mod unchecked;
@@ -213,6 +214,19 @@ pub(crate) fn locate(err: &str, files: &[String]) -> String {
 /// Everything the compiler refuses a whole program for, each pass on a
 /// program the one before found nothing to say about.
 pub fn verify(file: &mut ast::File) -> Vec<String> {
+    let before = (!file.trials.is_empty()).then(|| file.clone());
+    let mut errs = verify_as_written(file);
+    if let (Some(before), true) = (before, errs.is_empty()) {
+        errs = trial::check(file);
+        // Each run has one or the other: the program is right with each.
+        if errs.is_empty() {
+            errs = trial::verified(&before, verify_as_written);
+        }
+    }
+    errs
+}
+
+fn verify_as_written(file: &mut ast::File) -> Vec<String> {
     // What carried work and shared notes read as, and which workflow reads
     // which shared notes.
     keep::item_types(file);
@@ -1353,6 +1367,7 @@ fn merge_read(
         merged.evals.extend(f.evals);
         merged.eval_templates.extend(f.eval_templates);
         merged.live_evals.extend(f.live_evals);
+        merged.trials.extend(f.trials);
     }
     // Each file may ask for some of the engine's own tools: one set.
     let own: Vec<ast::Endpoint> = merged.tools.iter().filter(|e| e.builtin).cloned().collect();
@@ -1533,6 +1548,7 @@ fn package_file(
     f.evals.clear();
     f.eval_templates.clear();
     f.live_evals.clear();
+    f.trials.clear();
     f.packages.clear();
     f.zone = None;
     f.shifts.clear();
@@ -2155,6 +2171,7 @@ pub struct Engine<'a> {
     who: Option<String>,
     stay_ms: Option<u64>,
     wanted: Option<&'a (dyn Fn() -> bool + Sync)>,
+    trials: trial::Take,
     frozen: Option<u64>,
     /// The tenant the run is for, and its profile when the operator already
     /// read it (the server does, before it accepts a run).
@@ -2186,6 +2203,7 @@ impl<'a> Engine<'a> {
             who: None,
             stay_ms: None,
             wanted: None,
+            trials: trial::Take::Drawn,
             frozen: None,
             tenant: None,
             profile: None,
@@ -2221,6 +2239,13 @@ impl<'a> Engine<'a> {
     /// of a policy that reads the time of day.
     pub fn clock_at(mut self, ms: u64) -> Self {
         self.frozen = Some(ms);
+        self
+    }
+
+    /// Which agent each `trial` of the program gives the run, in place of
+    /// drawing it: the program's own for those not named.
+    pub fn trials(mut self, take: trial::Take) -> Self {
+        self.trials = take;
         self
     }
 
@@ -2602,6 +2627,7 @@ impl<'a> Engine<'a> {
         rt.tenant = tenant_id;
         rt.profile = profile;
         rt.chosen = chosen;
+        rt.trials = self.trials;
         rt.frozen = self.frozen;
         if let Some(s) = self.spawner {
             rt.spawner(s);

@@ -237,8 +237,14 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   else: what the agent itself wrote stays, the texts it gave its tools
   included, so one that writes long files through them can still fill its
   room. Nothing is summed up by a model. It was tried against stand-ins, with
-  the refusals the providers document, and with no real model.
-  An `against` measures an agent on the cases it is given: a model that holds
+  the refusals the providers document, and on one real model, Qwen2.5 3B with a
+  `context` of 4096: three runs of ten to fourteen turns, each of which let go
+  of old pages twice and ended with the right parcel. Without a check on it, the
+  same model once handed in a number no page held: a value copied from what
+  tools answered is held to `ensure worked_out.contains(parcel)`.
+- **A `trial`** was tried on hundreds of runs of stand-in models, and on no
+  customer.
+- **An eval's cases are not the customers.** An `against` measures an agent on the cases it is given: a model that holds
   its bars on them may not on emails unlike them (compare/care/README.md).
 - **`migrate`** refuses as soon as a played step moved or was rewritten: that
   is the rule, not a gap.

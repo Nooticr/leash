@@ -1846,6 +1846,11 @@ impl<'s> Parser<'s> {
                 && matches!(self.peek_n(2), Tok::Str(_))
             {
                 f.live_evals.push(self.live_eval()?);
+            } else if self.is_kw("trial")
+                && matches!(self.peek_n(1), Tok::Ident(_))
+                && matches!(self.peek_n(2), Tok::Sym("{"))
+            {
+                f.trials.push(self.trial_decl()?);
             } else if self.is_kw("eval") && matches!(self.peek_n(1), Tok::Str(_)) {
                 f.evals.push(self.eval_decl()?);
             } else if self.is_kw("eval") && matches!(self.peek_n(1), Tok::Ident(_)) {
@@ -4340,6 +4345,18 @@ impl<'s> Parser<'s> {
                     None
                 };
                 t.steps.push(TestStep::Judge(n, by, v, why, !unsure));
+            } else if self.is_kw("trial") && matches!(self.peek_n(1), Tok::Ident(_)) {
+                // `trial shorter_letters takes shorter`
+                let at = self.line();
+                self.bump();
+                let name = self.ident()?;
+                if !self.eat_kw("takes") {
+                    return Err(format!(
+                        "line {at}: a test says which agent a trial gives its run: `trial {name} takes <agent>`"
+                    ));
+                }
+                let agent = self.ident()?;
+                t.steps.push(TestStep::Trial(name, agent, at));
             } else if self.eat_kw("trusted") {
                 let n = self.ident()?;
                 let since =
@@ -4675,6 +4692,75 @@ impl<'s> Parser<'s> {
         let mut ev = self.eval_body(line, &[], true)?;
         ev.name = name;
         Ok(ev)
+    }
+
+    /// `trial shorter_letters { agent: writer  tries: shorter 20%  by: customer }`
+    fn trial_decl(&mut self) -> PResult<Trial> {
+        let line = self.line();
+        self.bump();
+        let mut t = Trial {
+            name: self.ident()?,
+            agent: String::new(),
+            tries: vec![],
+            by: None,
+            by_src: None,
+            line,
+        };
+        self.expect_sym("{")?;
+        while !self.is_sym("}") {
+            let l = self.line();
+            if self.setting("agent")? {
+                if !t.agent.is_empty() {
+                    return Err(format!("line {l}: trial `{}` is of one agent", t.name));
+                }
+                t.agent = self.ident()?;
+            } else if self.setting("tries")? {
+                loop {
+                    let agent = self.ident()?;
+                    let share = match self.bump() {
+                        Tok::Int(n) => Some(n as f64),
+                        Tok::Dec(d) => d.parse::<f64>().ok(),
+                        _ => None,
+                    };
+                    match (share, self.eat_sym("%")) {
+                        (Some(n), true) if n > 0.0 && n < 100.0 => t.tries.push((agent, n)),
+                        _ => {
+                            return Err(format!(
+                                "line {l}: `tries` says the share of the runs that have the other agent, above 0% and under 100%: `tries: {agent} 20%`"
+                            ))
+                        }
+                    }
+                    if !(self.is_sym(",")
+                        && matches!(self.peek_n(1), Tok::Ident(_))
+                        && matches!(self.peek_n(2), Tok::Int(_) | Tok::Dec(_)))
+                    {
+                        break;
+                    }
+                    self.bump();
+                }
+            } else if self.setting("by")? {
+                if t.by.is_some() {
+                    return Err(format!("line {l}: trial `{}` has two `by`", t.name));
+                }
+                let (by, src) = self.expr_src()?;
+                (t.by, t.by_src) = (Some(by), Some(src));
+            } else {
+                return self.err(
+                    "a `trial` takes `agent: <the agent of today>`, `tries: <another> 20%` and `by: <an input of the run>`",
+                );
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        if t.agent.is_empty() || t.tries.is_empty() {
+            return Err(format!(
+                "line {line}: trial `{}` says no {}: `trial {} {{ agent: writer  tries: shorter 20% }}`",
+                t.name,
+                if t.agent.is_empty() { "`agent`, the one whose place another takes" } else { "`tries`, the agent tried and its share" },
+                t.name
+            ));
+        }
+        Ok(t)
     }
 
     /// `eval live "tone" sample 10% { workflow support  judge referee

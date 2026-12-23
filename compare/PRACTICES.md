@@ -50,7 +50,7 @@ worded as what they are known for.
 | Tools from MCP servers | all of them | **has, held**: contracts, `tools.lock` (a changed tool stops the run), call keys as idempotency |
 | A workflow offered as an MCP server (tools, and resources, prompts) | MCP spec; Mastra, Pydantic AI can serve agents | **has the tools**: `expose ... mcp: yes`, in the old and the new version of the protocol, with the questions to a person asked at the other end. No resources, no prompts |
 | Handoffs between agents | OpenAI Agents SDK, Semantic Kernel | **has**: agents are values, `escalate to`, remote agents (a task handed to another program), and agents of other frameworks both ways, over Agent2Agent |
-| Versioned prompts, rollout, A/B | Prompty, LangSmith hub, BAML clients | **partly**: every version runs are on is kept, `leash versions` says which runs move to a new one; variants of an agent in one line, and an `eval ... against` that sets them side by side. No split of live traffic between two |
+| Versioned prompts, rollout, A/B | Prompty, LangSmith hub, BAML clients | **has**: every version runs are on is kept, `leash versions` says which runs move to a new one; variants of an agent in one line, an `eval ... against` that sets them side by side, and a `trial` that gives a share of the real runs one of them and says what each gave |
 | Context compaction for long agent loops | Anthropic's long-running agent guidance, LangGraph summarisation | **has, by leaving out**: when the answers of its tools outgrow the model, the oldest it has read are replaced by a note, and one too long by itself is cut and says so; then up to an agent with more room. Nothing is summarised by a model |
 
 ## What matters most for a run like `care`
@@ -102,7 +102,7 @@ test of `compare/care`) and an example (`examples/desk`):
 
 ## What is left, ranked
 
-Of the ten things this list first held, eight are in the language now: a wait
+Of the ten things this list first held, nine are in the language now: a wait
 for an event, memory across runs, a workflow as an MCP server, a recorded run
 played on a new version, a declared backoff, long tool loops, a result used
 again across runs, and a check that stops the work it runs beside. What is left:
@@ -110,11 +110,9 @@ again across runs, and a check that stops the work it runs beside. What is left:
 1. **A search over prompts.** `leash learn` proposes one check at a time from
    what was refused. Trying wordings and examples of a task against an `eval`,
    and writing the winner back as a diff, is not done.
-2. **A split of live traffic between two versions**, with what each gave, to
-   choose from. An `eval ... against` compares them on cases, not on customers.
-3. **A web view** of runs. There is the terminal's tree, the server's feed and
+2. **A web view** of runs. There is the terminal's tree, the server's feed and
    the trace, which a tool that reads OpenTelemetry shows.
-4. **Resources and prompts over MCP**, beside the tools.
+3. **Resources and prompts over MCP**, beside the tools.
 
 What has not been tried on the real thing is not on this list but matters as
 much: see [Project status](../docs/src/appendix-06-status.md).

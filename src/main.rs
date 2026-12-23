@@ -134,6 +134,10 @@ const USAGE: &str = "leash: a workflow language for agents
                                          the program's `eval live` blocks: score the sample of finished
                                          runs under DIR that has not been scored yet, with the judge
                                          the eval names (the only model call; kept in a journal of its own)
+  leash trial  <program> [name] [--runs DIR] [--since DATE] [--format json]
+                                         a `trial` gives a share of the runs another agent: what each
+                                         gave, and whether more than chance tells them apart
+                                         (`leash run ... --trial name=agent`: this run, by hand)
   leash scores <program> [--runs DIR] [--format json]
                                          what the live scoring found: for each `eval live`, how many
                                          runs were scored and how often each criterion held. Exits 1
@@ -721,6 +725,9 @@ fn real_main() -> i32 {
         Some("policy") if pos.len() == 3 && pos[1] == "check" => cmd_policy_check(&pos[2], &flags),
         Some("score") if pos.len() == 2 => cmd_score(&pos[1], &flags),
         Some("scores") if pos.len() == 2 => cmd_scores(&pos[1], &flags),
+        Some("trial") if matches!(pos.len(), 2 | 3) => {
+            cmd_trial(&pos[1], pos.get(2).map(String::as_str), &flags)
+        }
         Some("costs") if pos.len() == 2 => cmd_costs(&pos[1], &flags),
         Some("steps") if pos.len() == 2 => cmd_steps(&pos[1], &flags),
         Some("calls") if pos.len() == 2 => cmd_calls(&pos[1], &flags),
@@ -3163,6 +3170,10 @@ fn cmd_eval(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> 
                 .filter(|n| !n.is_empty())
                 .collect()
         }),
+        trials: match flags.get("trial") {
+            Some(said) => leash::trial::Take::read(&program.file, said)?,
+            None => Default::default(),
+        },
     };
     let only = flags.get("eval");
     let evals: Vec<&leash::ast::EvalDecl> = program
@@ -4551,6 +4562,9 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
                 }
                 detached(&args, &journal.with_extension("log").to_string_lossy())
             });
+        if let Some(said) = flags.get("trial") {
+            engine = engine.trials(leash::trial::Take::read(&program.file, said)?);
+        }
         if let Some(o) = &origin {
             engine = engine.origin(o.clone());
         }
@@ -6161,6 +6175,52 @@ fn cmd_scores(path: &str, flags: &HashMap<String, String>) -> Result<i32, String
         Some(other) => return Err(format!("--format is `text` or `json`, not `{other}`")),
     }
     Ok(if r["met"] == true { 0 } else { 1 })
+}
+
+/// `leash trial <program> [name] [--runs DIR] [--since DATE] [--format json]`:
+/// what each agent of the program's trials gave, on the runs that drew it.
+fn cmd_trial(
+    path: &str,
+    name: Option<&str>,
+    flags: &HashMap<String, String>,
+) -> Result<i32, String> {
+    let program = load(path)?;
+    if let Some(n) = name {
+        if !program.file.trials.iter().any(|t| t.name == n) {
+            let known: Vec<&str> = program
+                .file
+                .trials
+                .iter()
+                .map(|t| t.name.as_str())
+                .collect();
+            return Err(match known.is_empty() {
+                true => "this program has no `trial`".to_string(),
+                false => format!(
+                    "there is no trial `{n}`: this program has {}",
+                    known.join(", ")
+                ),
+            });
+        }
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let since = match flags.get("since") {
+        None => None,
+        Some(v) => Some(leash::costs::moment(v, false, now).map_err(|e| format!("--since: {e}"))?),
+    };
+    let runs = flags.get("runs").map(String::as_str).unwrap_or("runs");
+    let r = leash::trial::report(&program, std::path::Path::new(runs), name, since);
+    match flags.get("format").map(String::as_str) {
+        None | Some("text") => print!("{}", leash::trial::text(&r)),
+        Some("json") => println!(
+            "{}",
+            serde_json::to_string_pretty(&r).map_err(|e| e.to_string())?
+        ),
+        Some(other) => return Err(format!("--format is `text` or `json`, not `{other}`")),
+    }
+    Ok(0)
 }
 
 /// `leash costs <program> [--runs DIR] [--by ...] [--since DATE] [--until DATE]

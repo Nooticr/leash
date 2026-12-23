@@ -6947,6 +6947,51 @@ eval live "tone" sample 10% {
 
 [SPEC §9, Live scoring](https://github.com/nooticr/leash/blob/main/SPEC.md#live-scoring-eval-live)
 
+### trial
+
+```leash,fragment
+trial <name> {
+  agent: <the agent of today>
+  tries: <another> <N>% [, <another> <N>%]
+  [by: <an input of the run, or a field of one>]
+}
+```
+
+**Meaning.** A share of the real runs have another agent in the place of one.
+Which is drawn as the run begins, by a hash of the trial's name and of what
+`by:` reads (the run's id, unsaid), and written on its first line. The agent
+keeps its name: its policies, limits and approvals hold for the variant. The
+program is checked with each variant in the agent's place. A test and an eval
+draw nothing: `trial <name> takes <agent>` in a test, `--trial name=agent` for
+`leash eval` and `leash run`. `leash trial <program>` says what each gave
+and whether more than chance tells them apart.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+agent terse from writer { system: "You answer in one sentence." }
+
+trial terse_notes {
+  agent: writer
+  tries: terse 25%
+  by:    name
+}
+
+workflow main(name: Text) -> Text {
+  agent: writer
+  note: Text = task draft {
+    goal: "One welcome sentence to {name}"
+    ensure note.contains(name)
+  }
+  return note
+}
+```
+
+[SPEC §9, Two agents on real runs](https://github.com/nooticr/leash/blob/main/SPEC.md#two-agents-on-real-runs-trial)
+
 ## Common mistakes the compiler refuses
 
 Each program below is refused by `leash check`. The compiler names the line
@@ -7519,6 +7564,7 @@ no program, `leash run` uses the current directory.
 | `leash cancel <program> <RUN.jsonl> --as ROLE [--reason TEXT] [--spawned yes]` | tells a run to stop |
 | `leash audit <program> <RUN.jsonl> [--verify] [--pubkey HEX] [--head HASH] [--format json]` | was the whole plan played? and is the journal as the run wrote it (a chain of hashes, signatures where the policy signs, and the head kept beside it in `.heads/`, or the one given with `--head`); exits 1 on the first line edited, removed or added, or on a journal cut back behind its head (`--verify`: also on a journal not chained, or signed and not checked), 2 for a run not ended |
 | `leash policy check <program> --against RUNS [--format json] [--settings code\|board]` | what the policy would have done to the calls of real past runs (refused, asked, notified, let through) against what happened; nothing is called |
+| `leash trial <program> [name] [--runs DIR] [--since DATE] [--format json]` | what each agent of a `trial` gave on the runs that drew it, and whether more than chance tells them apart |
 | `leash score <program> [--runs DIR] [--eval NAME]` | scores the share of finished runs an `eval live` names, with its judge |
 | `leash costs <program> [--runs DIR] [--by workflow\|step\|agent\|model\|version\|tenant\|day] [--since DATE] [--until DATE] [--format text\|json\|csv]` | what runs spent across every run in DIR: per group the runs, model turns, input, output and cache-read tokens, money (each currency apart) and tool calls, most money first, with a total (read-only; no model) |
 | `leash costs <RUN.jsonl> [--turns yes] [--format text\|json\|csv]` | what one run spent, step by step, the dearest first: turns, tokens read afresh, written to and read back from the provider's cache, tokens written, money; `--turns`: every turn in order |

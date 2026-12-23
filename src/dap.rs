@@ -988,6 +988,8 @@ fn run(
         // Played again after an answer: with the inputs it began with.
         let given = if first { inputs.clone() } else { json!({}) };
         let ran = crate::Engine::live(program)
+            // Played by hand: it is no customer's, and draws nothing.
+            .trials(Default::default())
             .journal(&journal)
             .debugger(hook)
             .run(Some(&wf.name), &given, &json!({}), &role)?;

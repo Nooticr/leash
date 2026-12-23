@@ -3916,9 +3916,29 @@ pub enum TestStep {
     /// person of a role: step, choice, role (the first that may, without
     /// one), who; and the `when`, as of `Answer`.
     AnswerBy(String, String, Option<String>, String, Option<Expr>),
+    /// `trial shorter_letters takes shorter`: the agent this trial gives the
+    /// run (the program's own, unsaid).
+    Trial(String, String, usize),
     /// `clock "2026-03-02T10:00:00Z"`: the moment the run's clock stands at
     /// when it begins, for a policy that reads the time of day.
     Clock(String, usize),
+}
+
+/// `trial shorter_letters { agent: writer  tries: shorter 20%  by: customer }`:
+/// a share of the real runs have another agent in the place of one
+/// (`trial.rs`).
+#[derive(Debug, Clone)]
+pub struct Trial {
+    pub name: String,
+    /// The agent that does the work today.
+    pub agent: String,
+    /// Those tried in its place, each with its share of the runs in percent.
+    pub tries: Vec<(String, f64)>,
+    /// What tells runs apart: the same one, always the same agent. Unsaid,
+    /// each run draws for itself.
+    pub by: Option<Expr>,
+    pub by_src: Option<String>,
+    pub line: usize,
 }
 
 /// A whole run played inside the language: scripted agents, scripted humans,
@@ -4145,6 +4165,7 @@ pub struct File {
     pub eval_templates: Vec<EvalTemplate>,
     /// The `eval live` blocks: scoring of runs after they finish.
     pub live_evals: Vec<LiveEval>,
+    pub trials: Vec<Trial>,
     /// `tools.lock`, read from beside the program: for each MCP tool that was
     /// locked, the fingerprint of what its server said of it that day. None:
     /// the program has no lock file.

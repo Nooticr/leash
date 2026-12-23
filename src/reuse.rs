@@ -13,7 +13,7 @@
 //! Nothing is claimed before it is worked out: two runs that ask at the same
 //! moment both ask the model, and the last one's result is kept.
 
-use crate::ast::{File, Task, Type};
+use crate::ast::{AgentDecl, File, Task, Type};
 use crate::board::Board;
 use serde_json::{json, Map, Value};
 
@@ -267,6 +267,26 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
         }
     }
     out
+}
+
+/// What of an agent its answers depend on.
+pub(crate) fn print_of(a: &AgentDecl) -> Value {
+    json!([
+        a.provider,
+        a.model,
+        a.url,
+        a.url_var,
+        a.system,
+        a.thinking,
+        a.temperature,
+        a.top_p,
+        a.seed,
+        a.stop,
+        a.max_tokens,
+        a.context,
+        a.tool_calls,
+        a.no_tools,
+    ])
 }
 
 #[cfg(test)]

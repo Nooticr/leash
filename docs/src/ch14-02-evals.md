@@ -531,6 +531,88 @@ under its `at least`. The judge's turns go in journals of their own; the
 runs are only read. The details are in the
 [reference](appendix-01-reference.md#eval-live).
 
+## Two agents on real runs: `trial`
+
+An eval tells you the shorter prompt does well on your cases. Whether it does
+well for your customers is another question, and the way to know is to give
+it to some of them:
+
+```leash
+use roles { owner }
+
+type Customer { id: Text, name: Text }
+
+agent writer {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  system:   "You write letters for a shop, warm and complete."
+}
+
+agent shorter from writer {
+  system: "You write letters for a shop, in two sentences."
+}
+
+trial short_letters {
+  agent: writer
+  tries: shorter 20%
+  by:    customer.id
+}
+
+workflow thank(customer: Customer, order: Text) -> Text {
+  agent: writer
+  task letter -> text: Text {
+    goal: "Thank {customer.name} for their order: {order}"
+    ensure text.contains(customer.name) else "name the customer"
+    ensure text.words <= 120            else "at most 120 words"
+    on fail { retry 2  notify owner "a letter was not written"  abort }
+  }
+  return text
+}
+
+test "whichever writes it, the customer is named" {
+  run thank(customer: Customer { id: "c1", name: "Ana" }, order: "a lamp") as owner
+  trial short_letters takes shorter
+  task letter returns "Dear Ana, thank you for the lamp. We hope it lights many evenings."
+  expect done
+}
+```
+
+One customer in five is now written to by `shorter`, and always by
+`shorter`: `by: customer.id` makes the draw by customer, not by run. The
+workflow has not changed, and still says `agent: writer`. So does every policy:
+what `writer` may not do, `shorter` may not either while it stands in its
+place. The compiler checks the whole program with each of the two, so a
+variant that lacks a tool the task needs is refused before a customer meets it.
+
+After some days, ask what each gave (here five hundred orders of 470
+customers, written by two stand-in models made to be refused now and then):
+
+```text
+$ leash trial . --runs runs
+trial short_letters: one `customer.id`, always the same agent
+                          writer 80%       shorter 20%
+  runs                    384              116
+  subjects                360              110
+  ended done              99.5% (382/384)  100.0% (116/116)
+  right at the first try  79.9% (307/384)  95.7% (111/116)
+  refused, a run          0.25             0.05
+  cost, a run             0.000050 USD     0.000020 USD
+  tokens in / out         248 / 50         126 / 16
+  in the model            0.4 s            0.1 s
+shorter against writer
+  ended done: +0.5 points, between -1.9 and +1.8: may be chance
+  right at the first try: +15.7 points, between +9.5 and +20.8: higher, and chance alone would seldom do it
+```
+
+Read the interval before the difference. Telling 80% from 90% takes about
+200 runs on each side; telling 80% from 82% takes about 6,000. And decide
+when to look before you begin: a report read every morning until one day it
+says `higher` will say it in the end, of two agents that are the same.
+
+To keep the winner, give its words to `writer` and take the `trial` out. An
+`eval live` beside a trial adds a line for each of its scores, so that a judge
+says whether the short letters are still kind.
+
 ## The command
 
 | | |
