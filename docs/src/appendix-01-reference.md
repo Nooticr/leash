@@ -183,6 +183,7 @@ What to notice:
 | `post` | set or add to a team metric | [post](#post) |
 | `propose rule` | a step: the run proposes a change to a rule; a person decides | [Rules the owner can adjust](#rules-the-owner-can-adjust) |
 | `previous` | what a name was in the round or item before | [previous and round](#previous-and-round) |
+| `work` | what the agent of a task did, for the steps after it | [work](#work) |
 | `private`, `public` | who may reach a declaration of a module | [Modules, public and private](#modules-public-and-private) |
 | `owned by` | after a queue: the agent whose workflows take and close its items | [queue](#queue) |
 | `at most N attempts` | after a queue: how many runs may fail on an item before it is set aside (3 if not said) | [queue](#queue) |
@@ -841,6 +842,7 @@ main {
 | `Type.from_csv(text)` | `List<Type>`: CSV rows as records, by column name |
 | `Type.from_json(text)` | `Type`: a JSON text held to the type |
 | `previous(name)` | inside a loop: see [previous and round](#previous-and-round) |
+| `work(task)` | `TaskWork`: what the agent of a task did: see [work](#work) |
 | `today`, `started` | the day (`YYYY-MM-DD`, in the program's [zone](#zone)) and the moment (UTC) the run began |
 
 **Meaning.** A program's own `fn` of the same name comes first, except for
@@ -4217,6 +4219,45 @@ main(text: Text = "Leash runs agents.", steps: List<Text> = ["Translate to Frenc
 ```
 
 [SPEC §6](https://github.com/nooticr/leash/blob/main/SPEC.md#6-order-loops-and-branches)
+
+### work
+
+```leash,fragment
+work(<task>).log
+work(<task>).calls
+work(<task>).so_far
+```
+
+**Meaning.** What the agent of a task did, read in the steps after the one the task is
+in. `log` is a text of all of it for the next agent: what it said, what it called, what was
+answered. `calls` is a `List<TaskCall>`, each with `tool`, `input`, `answer` and `ok`.
+`so_far` is the answer, or as much of it as was written when the task was stopped or its model
+failed.
+
+- A task that never began did nothing. A task of a loop is read in the loop.
+- It is as untrusted, and as private, as what the agent read.
+- It comes from the journal: a run played again reads the same.
+- In a test: `task tell takes 30s so_far "Once upon" returns "…"`.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+agent teller { provider: local  model: hub::text::qwen_0_5b }
+
+main(asks: Text = "Tell me a story.") -> Text {
+  agent: teller
+  race {
+    task tell -> story: Text { goal: "{asks}"  ensure story.words <= 900 }
+  } or {
+    wait 1m
+  }
+  return work(tell).so_far
+}
+```
+
+[SPEC §6, What the agent did](https://github.com/nooticr/leash/blob/main/SPEC.md#what-the-agent-did-worktask)
 
 ### parallel
 

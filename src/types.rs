@@ -18,6 +18,8 @@ type Scopes = Vec<HashMap<String, Ty>>;
 struct Typer<'a> {
     f: &'a File,
     errs: Vec<String>,
+    /// The workflow whose steps are being read.
+    wf: String,
     /// For each open workflow, the agent that performs its tasks that name
     /// none, when the program says which by name.
     performers: Vec<Option<String>>,
@@ -400,6 +402,7 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
     let mut t = Typer {
         f,
         errs: vec![],
+        wf: String::new(),
         performers: vec![],
         yields: vec![],
         yield_mix: vec![],
@@ -736,7 +739,7 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
                         for (_, e) in a.calls.iter().flat_map(|(_, args)| args) {
                             read(e, test.line, &mut t);
                         }
-                        for e in a.returns.iter().chain(&a.fails) {
+                        for e in a.returns.iter().chain(&a.fails).chain(&a.so_far) {
                             read(e, test.line, &mut t);
                         }
                     }
@@ -3060,6 +3063,23 @@ impl<'a> Typer<'a> {
                     .flatten(),
                 _ => None,
             },
+            // What the agent of a task did: known once the task has ended.
+            Expr::Rule(name, args) if name == crate::expr::WORK => {
+                match args.as_slice() {
+                    [Expr::Var(n)] => {
+                        let key = crate::expr::work_key(n);
+                        if !scopes.iter().any(|sc| sc.contains_key(&key)) {
+                            let why = crate::work::refused(self.f, &self.wf, n);
+                            self.err(line, why);
+                        }
+                    }
+                    _ => self.err(
+                        line,
+                        "`work` takes the name of one task: `work(triage)`".into(),
+                    ),
+                }
+                Some(crate::work::ty())
+            }
             Expr::Rule(name, args) if crate::expr::is_built_in(name) => {
                 let f = crate::math::function(name).expect("just asked");
                 for (i, a) in args.iter().enumerate() {
@@ -5420,437 +5440,451 @@ impl<'a> Typer<'a> {
 
     fn steps(&mut self, steps: &[Step], scopes: &mut Scopes, out: &Type, wf: &str) {
         for s in steps {
-            match s {
-                Step::Task(t) => {
-                    if let Some(by) = &t.by {
-                        self.agent_ref(by, scopes);
-                    }
-                    self.media_task(t, scopes);
-                    self.files_read(t, scopes);
-                    // What it reads of memory, sessions and knowledge: the
-                    // keys are read here, the names are the task's own.
-                    let kept_names = self.kept_names(t, scopes);
-                    let kept_pushed = !kept_names.is_empty();
-                    if kept_pushed {
-                        scopes.push(kept_names);
-                    }
-                    // `{checks}` and, in a `repeat`, `{rounds}`: what the
-                    // engine tells the task, as texts its goal may place.
-                    let mut said = HashMap::new();
-                    for (name, there) in [
-                        ("checks", !t.ensures.is_empty()),
-                        ("rounds", scopes.iter().any(|sc| sc.contains_key("round"))),
-                    ] {
-                        if there && !scopes.iter().any(|sc| sc.contains_key(name)) {
-                            said.insert(name.to_string(), Some(Type::Text));
-                        }
-                    }
-                    scopes.push(said);
-                    self.parts(&t.goal, scopes, t.line);
-                    scopes.pop();
-                    if let Some(sys) = &t.system {
-                        self.parts(sys, scopes, t.line);
-                    }
-                    if let Some(b) = &t.best {
-                        self.parts(&b.prompt, scopes, b.line);
-                    }
-                    if let Some(acts) = &t.on_fail {
-                        self.actions(acts, scopes, t.line);
-                    }
-                    for x in &t.fixed {
-                        let takes = self.f.contract(&x.tool);
-                        for (name, e) in &x.args {
-                            let got = self.expr(e, scopes, &mut vec![], x.line);
-                            let want = takes.and_then(|c| c.inputs.iter().find(|(n, _)| n == name));
-                            if let Some((_, want)) = want {
-                                self.member(e, &Some(want.clone()), x.line);
-                                let what = format!("`{name}`, given to `{}`,", x.tool);
-                                self.fits(&got, want, x.line, &what);
-                            }
-                        }
-                    }
-                    if let Some((example, src)) = &t.example {
-                        let got = self.expr(example, scopes, &mut vec![], t.line);
-                        self.fits(&got, &t.out_type, t.line, &format!("`example: {src}`"));
-                    }
-                    scopes.push(HashMap::from([
-                        (WORKED_OUT.to_string(), Some(Type::Text)),
-                        (t.out_name.clone(), Some(t.out_type.clone())),
-                    ]));
-                    if let Some(w) = &t.within {
-                        self.lasts(&w.how, scopes, t.line, "an attempt may take");
-                    }
-                    for (fix, src) in &t.fixes {
-                        let got = self.expr(fix, scopes, &mut vec![], t.line);
-                        // A fix on one of a few texts works on it as a text
-                        // (`out.lower.trim`, `out.map(x => x.trim)` for a
-                        // list); the choices are held after it. A text
-                        // written out is held now, and another kind of
-                        // choice is never one of these.
-                        self.member(fix, &Some(t.out_type.clone()), t.line);
-                        self.written_in(fix, &t.out_type, scopes, &[], t.line);
-                        let want = match (&got, as_text(&t.out_type)) {
-                            (Some(g), Some(text)) if !two_kinds_deep(g, &t.out_type) => text,
-                            _ => t.out_type.clone(),
-                        };
-                        self.fits(
-                            &got,
-                            &want,
-                            t.line,
-                            &format!("`fix: {src}`, which stands for `{}`,", t.out_name),
-                        );
-                    }
-                    for en in &t.ensures {
-                        self.ensure(en, scopes, t.line);
-                    }
-                    self.remembers(t, scopes);
-                    scopes.pop();
-                    if kept_pushed {
-                        scopes.pop();
-                    }
-                    bind(scopes, &t.out_name, Some(t.out_type.clone()), None);
+            self.wf = wf.to_string();
+            self.step(s, scopes, out, wf);
+            // What the agents of its tasks did is there to be read from here.
+            for (task, ..) in crate::work::tasks_of(s) {
+                if self.f.asked.contains(task) {
+                    let key = crate::expr::work_key(task);
+                    let here = scopes.last_mut().unwrap();
+                    here.insert(key, Some(crate::work::ty()));
                 }
-                Step::Workflow(w) => {
-                    let mut own = HashMap::new();
-                    for p in &w.params {
-                        if let Some(d) = &p.default {
-                            self.member(d, &Some(p.ty.clone()), w.line);
-                            let got = self.expr(d, scopes, &mut vec![], w.line);
-                            self.fits(
-                                &got,
-                                &p.ty,
-                                w.line,
-                                &format!("`{}`, an input of `{}`,", p.name, w.name),
-                            );
-                        }
-                        own.insert(p.name.clone(), Some(p.ty.clone()));
-                    }
-                    scopes.push(own);
-                    self.workflow(w, scopes);
-                    scopes.pop();
-                    if let Some(n) = &w.out_name {
-                        bind(scopes, n, Some(w.out_type.clone()), None);
+            }
+        }
+    }
+
+    fn step(&mut self, s: &Step, scopes: &mut Scopes, out: &Type, wf: &str) {
+        match s {
+            Step::Task(t) => {
+                if let Some(by) = &t.by {
+                    self.agent_ref(by, scopes);
+                }
+                self.media_task(t, scopes);
+                self.files_read(t, scopes);
+                // What it reads of memory, sessions and knowledge: the
+                // keys are read here, the names are the task's own.
+                let kept_names = self.kept_names(t, scopes);
+                let kept_pushed = !kept_names.is_empty();
+                if kept_pushed {
+                    scopes.push(kept_names);
+                }
+                // `{checks}` and, in a `repeat`, `{rounds}`: what the
+                // engine tells the task, as texts its goal may place.
+                let mut said = HashMap::new();
+                for (name, there) in [
+                    ("checks", !t.ensures.is_empty()),
+                    ("rounds", scopes.iter().any(|sc| sc.contains_key("round"))),
+                ] {
+                    if there && !scopes.iter().any(|sc| sc.contains_key(name)) {
+                        said.insert(name.to_string(), Some(Type::Text));
                     }
                 }
-                Step::Run(r) => {
-                    let target = self.f.workflow(&r.target);
-                    for (i, a) in r.args.iter().enumerate() {
-                        // What goes to an `Agent` input names an agent,
-                        // given what that agent takes.
-                        if let Some(agent) = r.agents.get(i).and_then(|x| x.as_ref()) {
-                            self.agent_ref(agent, scopes);
-                            continue;
-                        }
-                        let got = self.expr(a, scopes, &mut vec![], r.line);
-                        if let Some(p) = target.and_then(|t| t.params.get(i)) {
-                            self.member(a, &Some(p.ty.clone()), r.line);
-                            self.fits(
-                                &got,
-                                &p.ty,
-                                r.line,
-                                &format!("`{}`, given to `run {}`,", p.name, r.target),
-                            );
+                scopes.push(said);
+                self.parts(&t.goal, scopes, t.line);
+                scopes.pop();
+                if let Some(sys) = &t.system {
+                    self.parts(sys, scopes, t.line);
+                }
+                if let Some(b) = &t.best {
+                    self.parts(&b.prompt, scopes, b.line);
+                }
+                if let Some(acts) = &t.on_fail {
+                    self.actions(acts, scopes, t.line);
+                }
+                for x in &t.fixed {
+                    let takes = self.f.contract(&x.tool);
+                    for (name, e) in &x.args {
+                        let got = self.expr(e, scopes, &mut vec![], x.line);
+                        let want = takes.and_then(|c| c.inputs.iter().find(|(n, _)| n == name));
+                        if let Some((_, want)) = want {
+                            self.member(e, &Some(want.clone()), x.line);
+                            let what = format!("`{name}`, given to `{}`,", x.tool);
+                            self.fits(&got, want, x.line, &what);
                         }
                     }
-                    // A spawned run hands back its id, not its result.
-                    let made = if r.background {
-                        Some(Type::Text)
-                    } else {
-                        target.map(|t| t.out_type.clone())
+                }
+                if let Some((example, src)) = &t.example {
+                    let got = self.expr(example, scopes, &mut vec![], t.line);
+                    self.fits(&got, &t.out_type, t.line, &format!("`example: {src}`"));
+                }
+                scopes.push(HashMap::from([
+                    (WORKED_OUT.to_string(), Some(Type::Text)),
+                    (t.out_name.clone(), Some(t.out_type.clone())),
+                ]));
+                if let Some(w) = &t.within {
+                    self.lasts(&w.how, scopes, t.line, "an attempt may take");
+                }
+                for (fix, src) in &t.fixes {
+                    let got = self.expr(fix, scopes, &mut vec![], t.line);
+                    // A fix on one of a few texts works on it as a text
+                    // (`out.lower.trim`, `out.map(x => x.trim)` for a
+                    // list); the choices are held after it. A text
+                    // written out is held now, and another kind of
+                    // choice is never one of these.
+                    self.member(fix, &Some(t.out_type.clone()), t.line);
+                    self.written_in(fix, &t.out_type, scopes, &[], t.line);
+                    let want = match (&got, as_text(&t.out_type)) {
+                        (Some(g), Some(text)) if !two_kinds_deep(g, &t.out_type) => text,
+                        _ => t.out_type.clone(),
                     };
-                    bind(scopes, &r.out_name, made, None);
-                }
-                Step::Ask(a) => {
-                    if let Some(e) = &a.show {
-                        self.expr(e, scopes, &mut vec![], a.line);
-                    }
-                    if let Some((_, acts)) = &a.timeout {
-                        self.actions(acts, scopes, a.line);
-                    }
-                    bind(scopes, &a.out_name, Some(a.out_type.clone()), None);
-                }
-                Step::For(f) => {
-                    let item = match self.expr(&f.iter, scopes, &mut vec![], f.line) {
-                        Some(Type::List(inner)) => Some(*inner),
-                        // A map: each key with its value, `for (k, v) in m`.
-                        Some(Type::Map(inner)) => Some(Type::Tuple(vec![Type::Text, *inner])),
-                        Some(other) => {
-                            self.err(
-                                f.line,
-                                format!(
-                                    "`for {} in ...` goes through a list, and this is {}",
-                                    f.var,
-                                    article(&other)
-                                ),
-                            );
-                            None
-                        }
-                        None => None,
-                    };
-                    if let Some(k) = &f.first {
-                        let got = self.expr(k, scopes, &mut vec![], f.line);
-                        self.fits(&got, &Type::Int, f.line, "how many items `first` waits for");
-                    }
-                    if let Some(Width::Of(e, _)) = &f.parallel {
-                        let got = self.expr(e, scopes, &mut vec![], f.line);
-                        self.fits(
-                            &got,
-                            &Type::Int,
-                            f.line,
-                            "how many items `parallel` plays at once",
-                        );
-                    }
-                    let over_mix = self.mixed_in(&f.iter, scopes, &[]);
-                    scopes.push(if f.parallel.is_none() {
-                        carried(&f.steps)
-                    } else {
-                        HashMap::new()
-                    });
-                    bind(scopes, &f.var, item, over_mix);
-                    self.yields.push(vec![]);
-                    self.yield_mix.push(None);
-                    self.steps(&f.steps, scopes, out, wf);
-                    scopes.pop();
-                    let made = Self::yielded(self.yields.pop().unwrap_or_default())
-                        .map(|t| Type::List(Box::new(t)));
-                    let yielded_mix = self.yield_mix.pop().flatten();
-                    if let Some(b) = &f.bind {
-                        bind(scopes, b, made, yielded_mix);
-                    }
-                    // The items set aside: where each was, and why.
-                    if let Some(b) = &f.isolated {
-                        bind(scopes, b, Some(set_aside(f.isolated_kind)), None);
-                    }
-                }
-                Step::Race(r) => {
-                    self.yields.push(vec![]);
-                    self.yield_mix.push(None);
-                    for way in &r.ways {
-                        scopes.push(HashMap::new());
-                        self.steps(way, scopes, out, wf);
-                        scopes.pop();
-                    }
-                    let types = self.yields.pop().unwrap_or_default();
-                    let mix = self.yield_mix.pop().flatten();
-                    let mix = self.alike(&types, r.line, "one way of this `race`", &r.bind, mix);
-                    match &r.bind {
-                        Some(b) => bind(scopes, b, Self::yielded(types), mix),
-                        None => self.handed_on(types, mix),
-                    }
-                    if let Some(b) = &r.isolated {
-                        bind(scopes, b, Some(set_aside(r.isolated_kind)), None);
-                    }
-                }
-                Step::If(i) => {
-                    let cond = self.expr(&i.cond, scopes, &mut vec![], i.line);
-                    self.boolean(&cond, i.line, &format!("`if {}`", i.src));
-                    self.yields.push(vec![]);
-                    self.yield_mix.push(None);
-                    for (branch, when) in [(&i.then, true), (&i.els, false)] {
-                        // `if note != none { ... }`: in there, `note` is there.
-                        let known = self.known(&i.cond, when, scopes, &[]);
-                        scopes.push(known.into_iter().collect());
-                        self.steps(branch, scopes, out, wf);
-                        scopes.pop();
-                    }
-                    // `if note == none { fail "..." }`: past it, `note` is
-                    // there, since the run does not go on without it.
-                    for (branch, when) in [(&i.then, false), (&i.els, true)] {
-                        if Self::leaves(branch) {
-                            let known = self.known(&i.cond, when, scopes, &[]);
-                            if let Some(here) = scopes.last_mut() {
-                                here.extend(known);
-                            }
-                        }
-                    }
-                    let types = self.yields.pop().unwrap_or_default();
-                    let mix = self.yield_mix.pop().flatten();
-                    // Both branches must hand out the same kind of thing. An
-                    // `if` the engine wrote for a `match` is spoken of as
-                    // what was written.
-                    let what = if matches!(i.cond, Expr::Match(_, _, Some(_))) {
-                        "one arm of this `match`"
-                    } else {
-                        "one branch of this `if`"
-                    };
-                    let mix = self.alike(&types, i.line, what, &i.bind, mix);
-                    match &i.bind {
-                        Some(b) => bind(scopes, b, Self::yielded(types), mix),
-                        None => self.handed_on(types, mix),
-                    }
-                }
-                Step::Repeat(r) => {
-                    let mut round = carried(&r.steps);
-                    round.insert("round".to_string(), Some(Type::Int));
-                    scopes.push(round);
-                    self.yields.push(vec![]);
-                    self.yield_mix.push(None);
-                    self.steps(&r.steps, scopes, out, wf);
-                    let cond = self.expr(&r.until, scopes, &mut vec![], r.line);
-                    self.boolean(&cond, r.line, &format!("`until {}`", r.src));
-                    scopes.pop();
-                    let made = Self::yielded(self.yields.pop().unwrap_or_default());
-                    let yielded_mix = self.yield_mix.pop().flatten();
-                    if let Some(b) = &r.bind {
-                        bind(scopes, b, made, yielded_mix);
-                    }
-                }
-                Step::WaitSignal(w) => {
-                    let sig = self.f.signal(&w.signal).map(|s| s.ty.clone());
-                    if let Some(c) = &w.cond {
-                        let mut inner = scopes.clone();
-                        inner.push(HashMap::from([(w.out_name.clone(), sig.clone())]));
-                        let cond = self.expr(c, &inner, &mut vec![], w.line);
-                        self.boolean(&cond, w.line, &format!("`where {}`", w.cond_src));
-                    }
-                    bind(
-                        scopes,
-                        &w.out_name,
-                        sig.map(|t| Type::Optional(Box::new(t))),
-                        None,
+                    self.fits(
+                        &got,
+                        &want,
+                        t.line,
+                        &format!("`fix: {src}`, which stands for `{}`,", t.out_name),
                     );
                 }
-                Step::Follow(f) => {
-                    self.steps(&f.look, scopes, out, wf);
-                    let cond = self.expr(&f.until, scopes, &mut vec![], f.line);
-                    self.boolean(&cond, f.line, &format!("`until {}`", f.until_src));
-                    if let Some(w) = &f.wake {
-                        if let Some(c) = &w.cond {
-                            let sig = self.f.signal(&w.signal).map(|s| s.ty.clone());
-                            let mut inner = scopes.clone();
-                            inner.push(HashMap::from([(w.bind.clone(), sig)]));
-                            let cond = self.expr(c, &inner, &mut vec![], f.line);
-                            self.boolean(&cond, f.line, &format!("`where {}`", w.cond_src));
-                        }
-                    }
-                    scopes.push(HashMap::new());
-                    self.steps(&f.steps, scopes, out, wf);
+                for en in &t.ensures {
+                    self.ensure(en, scopes, t.line);
+                }
+                self.remembers(t, scopes);
+                scopes.pop();
+                if kept_pushed {
                     scopes.pop();
                 }
-                Step::Watch(w) => {
-                    self.steps(&w.look, scopes, out, wf);
-                    let item = match scopes.iter().rev().find_map(|s| s.get("seen_now")) {
-                        Some(Some(Type::List(t))) => Some((**t).clone()),
-                        _ => None,
-                    };
-                    let mut inner = scopes.clone();
-                    inner.push(HashMap::from([(w.item.clone(), item)]));
-                    self.expr(&w.key, &inner, &mut vec![], w.line);
-                    let got = self.expr(&w.value, &inner, &mut vec![], w.line);
-                    if let Some(sig) = self.f.signal(&w.signal) {
+                bind(scopes, &t.out_name, Some(t.out_type.clone()), None);
+            }
+            Step::Workflow(w) => {
+                let mut own = HashMap::new();
+                for p in &w.params {
+                    if let Some(d) = &p.default {
+                        self.member(d, &Some(p.ty.clone()), w.line);
+                        let got = self.expr(d, scopes, &mut vec![], w.line);
                         self.fits(
                             &got,
-                            &sig.ty,
+                            &p.ty,
                             w.line,
-                            &format!("what the watch emits as `{}`", w.signal),
+                            &format!("`{}`, an input of `{}`,", p.name, w.name),
                         );
                     }
-                    bind(scopes, "sent", Some(Type::Int), None);
+                    own.insert(p.name.clone(), Some(p.ty.clone()));
                 }
-                Step::Seq(list) => self.steps(list, scopes, out, wf),
-                Step::Hold(h) => self.hold(h, scopes, out, wf),
-                Step::Undo(u) => {
+                scopes.push(own);
+                self.workflow(w, scopes);
+                scopes.pop();
+                if let Some(n) = &w.out_name {
+                    bind(scopes, n, Some(w.out_type.clone()), None);
+                }
+            }
+            Step::Run(r) => {
+                let target = self.f.workflow(&r.target);
+                for (i, a) in r.args.iter().enumerate() {
+                    // What goes to an `Agent` input names an agent,
+                    // given what that agent takes.
+                    if let Some(agent) = r.agents.get(i).and_then(|x| x.as_ref()) {
+                        self.agent_ref(agent, scopes);
+                        continue;
+                    }
+                    let got = self.expr(a, scopes, &mut vec![], r.line);
+                    if let Some(p) = target.and_then(|t| t.params.get(i)) {
+                        self.member(a, &Some(p.ty.clone()), r.line);
+                        self.fits(
+                            &got,
+                            &p.ty,
+                            r.line,
+                            &format!("`{}`, given to `run {}`,", p.name, r.target),
+                        );
+                    }
+                }
+                // A spawned run hands back its id, not its result.
+                let made = if r.background {
+                    Some(Type::Text)
+                } else {
+                    target.map(|t| t.out_type.clone())
+                };
+                bind(scopes, &r.out_name, made, None);
+            }
+            Step::Ask(a) => {
+                if let Some(e) = &a.show {
+                    self.expr(e, scopes, &mut vec![], a.line);
+                }
+                if let Some((_, acts)) = &a.timeout {
+                    self.actions(acts, scopes, a.line);
+                }
+                bind(scopes, &a.out_name, Some(a.out_type.clone()), None);
+            }
+            Step::For(f) => {
+                let item = match self.expr(&f.iter, scopes, &mut vec![], f.line) {
+                    Some(Type::List(inner)) => Some(*inner),
+                    // A map: each key with its value, `for (k, v) in m`.
+                    Some(Type::Map(inner)) => Some(Type::Tuple(vec![Type::Text, *inner])),
+                    Some(other) => {
+                        self.err(
+                            f.line,
+                            format!(
+                                "`for {} in ...` goes through a list, and this is {}",
+                                f.var,
+                                article(&other)
+                            ),
+                        );
+                        None
+                    }
+                    None => None,
+                };
+                if let Some(k) = &f.first {
+                    let got = self.expr(k, scopes, &mut vec![], f.line);
+                    self.fits(&got, &Type::Int, f.line, "how many items `first` waits for");
+                }
+                if let Some(Width::Of(e, _)) = &f.parallel {
+                    let got = self.expr(e, scopes, &mut vec![], f.line);
+                    self.fits(
+                        &got,
+                        &Type::Int,
+                        f.line,
+                        "how many items `parallel` plays at once",
+                    );
+                }
+                let over_mix = self.mixed_in(&f.iter, scopes, &[]);
+                scopes.push(if f.parallel.is_none() {
+                    carried(&f.steps)
+                } else {
+                    HashMap::new()
+                });
+                bind(scopes, &f.var, item, over_mix);
+                self.yields.push(vec![]);
+                self.yield_mix.push(None);
+                self.steps(&f.steps, scopes, out, wf);
+                scopes.pop();
+                let made = Self::yielded(self.yields.pop().unwrap_or_default())
+                    .map(|t| Type::List(Box::new(t)));
+                let yielded_mix = self.yield_mix.pop().flatten();
+                if let Some(b) = &f.bind {
+                    bind(scopes, b, made, yielded_mix);
+                }
+                // The items set aside: where each was, and why.
+                if let Some(b) = &f.isolated {
+                    bind(scopes, b, Some(set_aside(f.isolated_kind)), None);
+                }
+            }
+            Step::Race(r) => {
+                self.yields.push(vec![]);
+                self.yield_mix.push(None);
+                for way in &r.ways {
                     scopes.push(HashMap::new());
-                    self.steps(&u.steps, scopes, out, wf);
+                    self.steps(way, scopes, out, wf);
                     scopes.pop();
                 }
-                Step::Made(u) => bind(scopes, &u.name, Some(Type::Text), None),
-                Step::Let(name, e, line, ty) => {
-                    let got = self.expr(e, scopes, &mut vec![], *line);
-                    let got = self.apart(name, got, *line);
-                    if let Some(t) = ty {
-                        // `[k, "zzz"]`, `ks + ["zzz"]`: what is written out
-                        // in it is held now, whatever stands beside it.
-                        self.written_in(e, t, scopes, &[], *line);
-                    }
-                    let two = if ty.is_none() {
-                        self.mixed_in(e, scopes, &[])
-                    } else {
-                        None
-                    };
-                    let got = match ty {
-                        // Held to its type when the run gets there. For one
-                        // of a few texts this is the way in from any text:
-                        // written out, it is checked now; worked out, then.
-                        Some(t) => {
-                            if let Some(g) = &got {
-                                // Through lists: `List<Kind>` from a list.
-                                // And through what may be none: `Kind?`.
-                                let (mut ig, mut it) = (g, t);
-                                loop {
-                                    match (ig, it) {
-                                        (Type::List(x), Type::List(y)) => (ig, it) = (x, y),
-                                        (_, Type::Optional(y)) if !ig.is_nothing() => {
-                                            it = y;
-                                            if let Type::Optional(x) = ig {
-                                                ig = x;
-                                            }
-                                        }
-                                        _ => break,
-                                    }
-                                }
-                                let to_few = choices_of(it).is_some();
-                                // Written out, or one of a few already: held
-                                // now, like anywhere else.
-                                if to_few && (self.lit.is_some() || choices_of(ig).is_some()) {
-                                    self.fits(&got, t, *line, &format!("`{name}`"));
-                                }
-                                let via_text = to_few
-                                    && matches!(
-                                        plain(ig),
-                                        Type::Text
-                                            | Type::Url
-                                            | Type::Audio
-                                            | Type::Image
-                                            | Type::Video
-                                            | Type::Document
-                                            | Type::Model3D
-                                            | Type::File
-                                    );
-                                if !via_text && !compatible(g, t) {
-                                    self.err(
-                                        *line,
-                                        format!(
-                                            "`{name}` is said to be {}, and is given {}",
-                                            article(t),
-                                            article(g)
-                                        ),
-                                    );
-                                }
-                            }
-                            Some(t.clone())
-                        }
-                        None => got,
-                    };
-                    bind(scopes, name, got, two);
+                let types = self.yields.pop().unwrap_or_default();
+                let mix = self.yield_mix.pop().flatten();
+                let mix = self.alike(&types, r.line, "one way of this `race`", &r.bind, mix);
+                match &r.bind {
+                    Some(b) => bind(scopes, b, Self::yielded(types), mix),
+                    None => self.handed_on(types, mix),
                 }
-                Step::Say(say) => self.parts(&say.text, scopes, say.line),
-                Step::Wait(w) => self.lasts(&w.how, scopes, w.line, "it waits"),
-                Step::Fail(text, line) => self.parts(text, scopes, *line),
-                Step::Call(c) => {
-                    if let Some(acts) = &c.on_fail {
-                        self.actions(acts, scopes, c.line);
+                if let Some(b) = &r.isolated {
+                    bind(scopes, b, Some(set_aside(r.isolated_kind)), None);
+                }
+            }
+            Step::If(i) => {
+                let cond = self.expr(&i.cond, scopes, &mut vec![], i.line);
+                self.boolean(&cond, i.line, &format!("`if {}`", i.src));
+                self.yields.push(vec![]);
+                self.yield_mix.push(None);
+                for (branch, when) in [(&i.then, true), (&i.els, false)] {
+                    // `if note != none { ... }`: in there, `note` is there.
+                    let known = self.known(&i.cond, when, scopes, &[]);
+                    scopes.push(known.into_iter().collect());
+                    self.steps(branch, scopes, out, wf);
+                    scopes.pop();
+                }
+                // `if note == none { fail "..." }`: past it, `note` is
+                // there, since the run does not go on without it.
+                for (branch, when) in [(&i.then, false), (&i.els, true)] {
+                    if Self::leaves(branch) {
+                        let known = self.known(&i.cond, when, scopes, &[]);
+                        if let Some(here) = scopes.last_mut() {
+                            here.extend(known);
+                        }
                     }
-                    if let Some(w) = &c.within {
-                        self.lasts(&w.how, scopes, c.line, "the call may take");
+                }
+                let types = self.yields.pop().unwrap_or_default();
+                let mix = self.yield_mix.pop().flatten();
+                // Both branches must hand out the same kind of thing. An
+                // `if` the engine wrote for a `match` is spoken of as
+                // what was written.
+                let what = if matches!(i.cond, Expr::Match(_, _, Some(_))) {
+                    "one arm of this `match`"
+                } else {
+                    "one branch of this `if`"
+                };
+                let mix = self.alike(&types, i.line, what, &i.bind, mix);
+                match &i.bind {
+                    Some(b) => bind(scopes, b, Self::yielded(types), mix),
+                    None => self.handed_on(types, mix),
+                }
+            }
+            Step::Repeat(r) => {
+                let mut round = carried(&r.steps);
+                round.insert("round".to_string(), Some(Type::Int));
+                scopes.push(round);
+                self.yields.push(vec![]);
+                self.yield_mix.push(None);
+                self.steps(&r.steps, scopes, out, wf);
+                let cond = self.expr(&r.until, scopes, &mut vec![], r.line);
+                self.boolean(&cond, r.line, &format!("`until {}`", r.src));
+                scopes.pop();
+                let made = Self::yielded(self.yields.pop().unwrap_or_default());
+                let yielded_mix = self.yield_mix.pop().flatten();
+                if let Some(b) = &r.bind {
+                    bind(scopes, b, made, yielded_mix);
+                }
+            }
+            Step::WaitSignal(w) => {
+                let sig = self.f.signal(&w.signal).map(|s| s.ty.clone());
+                if let Some(c) = &w.cond {
+                    let mut inner = scopes.clone();
+                    inner.push(HashMap::from([(w.out_name.clone(), sig.clone())]));
+                    let cond = self.expr(c, &inner, &mut vec![], w.line);
+                    self.boolean(&cond, w.line, &format!("`where {}`", w.cond_src));
+                }
+                bind(
+                    scopes,
+                    &w.out_name,
+                    sig.map(|t| Type::Optional(Box::new(t))),
+                    None,
+                );
+            }
+            Step::Follow(f) => {
+                self.steps(&f.look, scopes, out, wf);
+                let cond = self.expr(&f.until, scopes, &mut vec![], f.line);
+                self.boolean(&cond, f.line, &format!("`until {}`", f.until_src));
+                if let Some(w) = &f.wake {
+                    if let Some(c) = &w.cond {
+                        let sig = self.f.signal(&w.signal).map(|s| s.ty.clone());
+                        let mut inner = scopes.clone();
+                        inner.push(HashMap::from([(w.bind.clone(), sig)]));
+                        let cond = self.expr(c, &inner, &mut vec![], f.line);
+                        self.boolean(&cond, f.line, &format!("`where {}`", w.cond_src));
                     }
-                    // An api's tool says what it takes: held to it here,
-                    // not on the wire.
-                    let declared = self.f.contract(&c.tool);
-                    // What the step says it gets is what the tool says it
-                    // answers: two words for it could not both be held.
-                    if let Some(out) = declared.and_then(|t| t.output.as_ref()) {
-                        // Gone on without, its value is `none`.
-                        let read = match &c.out_type {
-                            Type::Optional(t)
-                                if c.on_fail.as_deref().is_some_and(crate::failure::skips) =>
-                            {
-                                t
+                }
+                scopes.push(HashMap::new());
+                self.steps(&f.steps, scopes, out, wf);
+                scopes.pop();
+            }
+            Step::Watch(w) => {
+                self.steps(&w.look, scopes, out, wf);
+                let item = match scopes.iter().rev().find_map(|s| s.get("seen_now")) {
+                    Some(Some(Type::List(t))) => Some((**t).clone()),
+                    _ => None,
+                };
+                let mut inner = scopes.clone();
+                inner.push(HashMap::from([(w.item.clone(), item)]));
+                self.expr(&w.key, &inner, &mut vec![], w.line);
+                let got = self.expr(&w.value, &inner, &mut vec![], w.line);
+                if let Some(sig) = self.f.signal(&w.signal) {
+                    self.fits(
+                        &got,
+                        &sig.ty,
+                        w.line,
+                        &format!("what the watch emits as `{}`", w.signal),
+                    );
+                }
+                bind(scopes, "sent", Some(Type::Int), None);
+            }
+            Step::Seq(list) => self.steps(list, scopes, out, wf),
+            Step::Hold(h) => self.hold(h, scopes, out, wf),
+            Step::Undo(u) => {
+                scopes.push(HashMap::new());
+                self.steps(&u.steps, scopes, out, wf);
+                scopes.pop();
+            }
+            Step::Made(u) => bind(scopes, &u.name, Some(Type::Text), None),
+            Step::Let(name, e, line, ty) => {
+                let got = self.expr(e, scopes, &mut vec![], *line);
+                let got = self.apart(name, got, *line);
+                if let Some(t) = ty {
+                    // `[k, "zzz"]`, `ks + ["zzz"]`: what is written out
+                    // in it is held now, whatever stands beside it.
+                    self.written_in(e, t, scopes, &[], *line);
+                }
+                let two = if ty.is_none() {
+                    self.mixed_in(e, scopes, &[])
+                } else {
+                    None
+                };
+                let got = match ty {
+                    // Held to its type when the run gets there. For one
+                    // of a few texts this is the way in from any text:
+                    // written out, it is checked now; worked out, then.
+                    Some(t) => {
+                        if let Some(g) = &got {
+                            // Through lists: `List<Kind>` from a list.
+                            // And through what may be none: `Kind?`.
+                            let (mut ig, mut it) = (g, t);
+                            loop {
+                                match (ig, it) {
+                                    (Type::List(x), Type::List(y)) => (ig, it) = (x, y),
+                                    (_, Type::Optional(y)) if !ig.is_nothing() => {
+                                        it = y;
+                                        if let Type::Optional(x) = ig {
+                                            ig = x;
+                                        }
+                                    }
+                                    _ => break,
+                                }
                             }
-                            t => t,
-                        };
-                        if out != read && out != &c.out_type {
-                            self.err(
+                            let to_few = choices_of(it).is_some();
+                            // Written out, or one of a few already: held
+                            // now, like anywhere else.
+                            if to_few && (self.lit.is_some() || choices_of(ig).is_some()) {
+                                self.fits(&got, t, *line, &format!("`{name}`"));
+                            }
+                            let via_text = to_few
+                                && matches!(
+                                    plain(ig),
+                                    Type::Text
+                                        | Type::Url
+                                        | Type::Audio
+                                        | Type::Image
+                                        | Type::Video
+                                        | Type::Document
+                                        | Type::Model3D
+                                        | Type::File
+                                );
+                            if !via_text && !compatible(g, t) {
+                                self.err(
+                                    *line,
+                                    format!(
+                                        "`{name}` is said to be {}, and is given {}",
+                                        article(t),
+                                        article(g)
+                                    ),
+                                );
+                            }
+                        }
+                        Some(t.clone())
+                    }
+                    None => got,
+                };
+                bind(scopes, name, got, two);
+            }
+            Step::Say(say) => self.parts(&say.text, scopes, say.line),
+            Step::Wait(w) => self.lasts(&w.how, scopes, w.line, "it waits"),
+            Step::Fail(text, line) => self.parts(text, scopes, *line),
+            Step::Call(c) => {
+                if let Some(acts) = &c.on_fail {
+                    self.actions(acts, scopes, c.line);
+                }
+                if let Some(w) = &c.within {
+                    self.lasts(&w.how, scopes, c.line, "the call may take");
+                }
+                // An api's tool says what it takes: held to it here,
+                // not on the wire.
+                let declared = self.f.contract(&c.tool);
+                // What the step says it gets is what the tool says it
+                // answers: two words for it could not both be held.
+                if let Some(out) = declared.and_then(|t| t.output.as_ref()) {
+                    // Gone on without, its value is `none`.
+                    let read = match &c.out_type {
+                        Type::Optional(t)
+                            if c.on_fail.as_deref().is_some_and(crate::failure::skips) =>
+                        {
+                            t
+                        }
+                        t => t,
+                    };
+                    if out != read && out != &c.out_type {
+                        self.err(
                                 c.line,
                                 format!(
                                     "`call {}` is read as {}, but the tool's contract says it answers {}",
@@ -5859,315 +5893,312 @@ impl<'a> Typer<'a> {
                                     crate::expr::type_name(out)
                                 ),
                             );
-                        }
                     }
-                    for (name, x) in &c.args {
-                        let got = self.expr(x, scopes, &mut vec![], c.line);
-                        if let Some((_, want)) =
-                            declared.and_then(|t| t.inputs.iter().find(|(n, _)| n == name))
-                        {
-                            self.member(x, &Some(want.clone()), c.line);
-                            self.fits(
-                                &got,
-                                want,
-                                c.line,
-                                &format!("`{name}`, given to `call {}`,", c.tool),
-                            );
-                        }
-                    }
-                    // A call whose every value is written out here is held to
-                    // the tool's `require`s before anything runs.
-                    if let Some(t) = declared.filter(|t| !t.guards.is_empty()) {
-                        let mut given = serde_json::Map::new();
-                        for (name, x) in &c.args {
-                            match x {
-                                Expr::Lit(v) => {
-                                    given.insert(name.clone(), v.clone());
-                                }
-                                Expr::Str(parts)
-                                    if parts.iter().all(|p| matches!(p, Part::Lit(_))) =>
-                                {
-                                    let text: String = parts
-                                        .iter()
-                                        .filter_map(|p| match p {
-                                            Part::Lit(t) => Some(t.as_str()),
-                                            _ => None,
-                                        })
-                                        .collect();
-                                    given.insert(name.clone(), serde_json::Value::String(text));
-                                }
-                                _ => {}
-                            }
-                        }
-                        if t.inputs.iter().all(|(n, _)| given.contains_key(n)) {
-                            if let Some(why) = crate::expr::guard_failure(&given, t, self.f) {
-                                self.err(
-                                    c.line,
-                                    format!("`call {}` can never be made: {why}", c.tool),
-                                );
-                            }
-                        }
-                    }
-                    bind(scopes, &c.out_name, Some(c.out_type.clone()), None);
                 }
-                Step::Emit(e) => {
-                    let got = self.expr(&e.value, scopes, &mut vec![], e.line);
-                    if let Some(sig) = self.f.signal(&e.signal) {
-                        self.member(&e.value, &Some(sig.ty.clone()), e.line);
+                for (name, x) in &c.args {
+                    let got = self.expr(x, scopes, &mut vec![], c.line);
+                    if let Some((_, want)) =
+                        declared.and_then(|t| t.inputs.iter().find(|(n, _)| n == name))
+                    {
+                        self.member(x, &Some(want.clone()), c.line);
                         self.fits(
                             &got,
-                            &sig.ty,
-                            e.line,
-                            &format!("what `emit {}` sends", e.signal),
+                            want,
+                            c.line,
+                            &format!("`{name}`, given to `call {}`,", c.tool),
                         );
                     }
                 }
-                Step::Keep(k) => {
-                    use crate::ast::{KeepOp, Until};
-                    let text = Some(Type::Text);
-                    match &k.op {
-                        KeepOp::Note {
-                            set,
-                            name,
-                            value,
-                            add,
+                // A call whose every value is written out here is held to
+                // the tool's `require`s before anything runs.
+                if let Some(t) = declared.filter(|t| !t.guards.is_empty()) {
+                    let mut given = serde_json::Map::new();
+                    for (name, x) in &c.args {
+                        match x {
+                            Expr::Lit(v) => {
+                                given.insert(name.clone(), v.clone());
+                            }
+                            Expr::Str(parts) if parts.iter().all(|p| matches!(p, Part::Lit(_))) => {
+                                let text: String = parts
+                                    .iter()
+                                    .filter_map(|p| match p {
+                                        Part::Lit(t) => Some(t.as_str()),
+                                        _ => None,
+                                    })
+                                    .collect();
+                                given.insert(name.clone(), serde_json::Value::String(text));
+                            }
+                            _ => {}
+                        }
+                    }
+                    if t.inputs.iter().all(|(n, _)| given.contains_key(n)) {
+                        if let Some(why) = crate::expr::guard_failure(&given, t, self.f) {
+                            self.err(
+                                c.line,
+                                format!("`call {}` can never be made: {why}", c.tool),
+                            );
+                        }
+                    }
+                }
+                bind(scopes, &c.out_name, Some(c.out_type.clone()), None);
+            }
+            Step::Emit(e) => {
+                let got = self.expr(&e.value, scopes, &mut vec![], e.line);
+                if let Some(sig) = self.f.signal(&e.signal) {
+                    self.member(&e.value, &Some(sig.ty.clone()), e.line);
+                    self.fits(
+                        &got,
+                        &sig.ty,
+                        e.line,
+                        &format!("what `emit {}` sends", e.signal),
+                    );
+                }
+            }
+            Step::Keep(k) => {
+                use crate::ast::{KeepOp, Until};
+                let text = Some(Type::Text);
+                match &k.op {
+                    KeepOp::Note {
+                        set,
+                        name,
+                        value,
+                        add,
+                        ..
+                    } => {
+                        let decl = self.f.note_decl(wf, set.as_deref(), name);
+                        if let Some(d) = decl {
+                            self.member(value, &Some(d.ty.clone()), k.line);
+                            let got = self.expr(value, scopes, &mut vec![], k.line);
+                            let want = match (&d.ty, add) {
+                                // `+=` on a list adds an item or a list.
+                                (Type::List(inner), true)
+                                    if got
+                                        .as_ref()
+                                        .is_some_and(|g| !matches!(g, Type::List(_))) =>
+                                {
+                                    (**inner).clone()
+                                }
+                                (t, _) => t.clone(),
+                            };
+                            self.fits(
+                                &got,
+                                &want,
+                                k.line,
+                                &format!("what is written to note `{name}`"),
+                            );
+                        }
+                    }
+                    KeepOp::Put {
+                        queue,
+                        item,
+                        reason,
+                        ..
+                    }
+                    | KeepOp::Close {
+                        queue,
+                        item,
+                        reason,
+                        ..
+                    }
+                    | KeepOp::Hand {
+                        queue,
+                        item,
+                        reason,
+                        ..
+                    } => {
+                        if let Some(q) = self.f.queue(queue) {
+                            self.member(item, &Some(q.ty.clone()), k.line);
+                            let got = self.expr(item, scopes, &mut vec![], k.line);
+                            // An item taken from the queue is an item, and
+                            // so is one taken from a queue of the same type.
+                            let item_of_same = |g: &Option<Type>| match g {
+                                Some(Type::Named(n)) => n
+                                    .strip_suffix(".item")
+                                    .and_then(|qn| self.f.queue(qn))
+                                    .is_some_and(|o| o.ty == q.ty),
+                                _ => false,
+                            };
+                            if let Some(w) = k.work() {
+                                self.work_types(w, q, scopes, k.line);
+                            }
+                            if !item_of_same(&got) {
+                                self.fits(
+                                    &got,
+                                    &q.ty,
+                                    k.line,
+                                    &format!("what `{}` is given", k.label()),
+                                );
+                            }
+                        }
+                        if let Some(r) = reason {
+                            let got = self.expr(r, scopes, &mut vec![], k.line);
+                            self.fits(&got, &Type::Text, k.line, "a reason");
+                        }
+                        if let KeepOp::Hand {
+                            notify: Some((_, m)),
                             ..
-                        } => {
-                            let decl = self.f.note_decl(wf, set.as_deref(), name);
-                            if let Some(d) = decl {
-                                self.member(value, &Some(d.ty.clone()), k.line);
-                                let got = self.expr(value, scopes, &mut vec![], k.line);
-                                let want = match (&d.ty, add) {
-                                    // `+=` on a list adds an item or a list.
-                                    (Type::List(inner), true)
-                                        if got
-                                            .as_ref()
-                                            .is_some_and(|g| !matches!(g, Type::List(_))) =>
-                                    {
-                                        (**inner).clone()
+                        } = &k.op
+                        {
+                            let got = self.expr(m, scopes, &mut vec![], k.line);
+                            self.fits(&got, &Type::Text, k.line, "what `else notify` says");
+                        }
+                        match until_of(&k.op) {
+                            Some(Until::At(e)) => {
+                                let got = self.expr(e, scopes, &mut vec![], k.line);
+                                self.fits(
+                                    &got,
+                                    &Type::Text,
+                                    k.line,
+                                    "`until`, a date or a moment written as a text,",
+                                );
+                            }
+                            Some(Until::Rule(rule, args)) => {
+                                if let Some(r) = self.f.rule(rule) {
+                                    for (p, a) in r.params.iter().zip(args) {
+                                        self.member(a, &Some(p.ty.clone()), k.line);
+                                        let got = self.expr(a, scopes, &mut vec![], k.line);
+                                        self.fits(
+                                            &got,
+                                            &p.ty,
+                                            k.line,
+                                            &format!("`{}` of rule `{rule}`", p.name),
+                                        );
                                     }
-                                    (t, _) => t.clone(),
-                                };
+                                }
+                            }
+                            _ => {}
+                        }
+                        let _ = &text;
+                    }
+                    KeepOp::Mark { queue, item, work } => {
+                        if let Some(q) = self.f.queue(queue) {
+                            self.item_fits(q, item, scopes, k.line, &k.label());
+                            self.work_types(work, q, scopes, k.line);
+                        }
+                    }
+                    KeepOp::Refuse {
+                        queue,
+                        item,
+                        reason,
+                    } => {
+                        if let Some(q) = self.f.queue(queue) {
+                            self.item_fits(q, item, scopes, k.line, &k.label());
+                        }
+                        let got = self.expr(reason, scopes, &mut vec![], k.line);
+                        self.fits(&got, &Type::Text, k.line, "a reason");
+                    }
+                    KeepOp::Count { bind: name, .. } => {
+                        bind(
+                            scopes,
+                            name,
+                            Some(Type::Named(crate::ast::FIGURES.into())),
+                            None,
+                        );
+                    }
+                    KeepOp::Propose { because, .. } => {
+                        let got = self.expr(because, scopes, &mut vec![], k.line);
+                        self.fits(&got, &Type::Text, k.line, "what a proposal says");
+                    }
+                    KeepOp::Look {
+                        queue,
+                        key,
+                        bind: name,
+                    } => {
+                        if let Some(q) = self.f.queue(queue) {
+                            let by = match &q.ty {
+                                Type::Named(base) => self
+                                    .f
+                                    .type_decl(base)
+                                    .and_then(|t| t.fields.iter().find(|(n, _)| n == &q.by))
+                                    .map(|(_, t)| t.clone()),
+                                _ => None,
+                            };
+                            let got = self.expr(key, scopes, &mut vec![], k.line);
+                            if let Some(want) = by {
                                 self.fits(
                                     &got,
                                     &want,
                                     k.line,
-                                    &format!("what is written to note `{name}`"),
+                                    &format!(
+                                        "the key `{}.status` is given (its `{}`)",
+                                        queue, q.by
+                                    ),
                                 );
                             }
                         }
-                        KeepOp::Put {
-                            queue,
-                            item,
-                            reason,
-                            ..
-                        }
-                        | KeepOp::Close {
-                            queue,
-                            item,
-                            reason,
-                            ..
-                        }
-                        | KeepOp::Hand {
-                            queue,
-                            item,
-                            reason,
-                            ..
-                        } => {
-                            if let Some(q) = self.f.queue(queue) {
-                                self.member(item, &Some(q.ty.clone()), k.line);
-                                let got = self.expr(item, scopes, &mut vec![], k.line);
-                                // An item taken from the queue is an item, and
-                                // so is one taken from a queue of the same type.
-                                let item_of_same = |g: &Option<Type>| match g {
-                                    Some(Type::Named(n)) => n
-                                        .strip_suffix(".item")
-                                        .and_then(|qn| self.f.queue(qn))
-                                        .is_some_and(|o| o.ty == q.ty),
-                                    _ => false,
-                                };
-                                if let Some(w) = k.work() {
-                                    self.work_types(w, q, scopes, k.line);
-                                }
-                                if !item_of_same(&got) {
-                                    self.fits(
-                                        &got,
-                                        &q.ty,
-                                        k.line,
-                                        &format!("what `{}` is given", k.label()),
-                                    );
-                                }
-                            }
-                            if let Some(r) = reason {
-                                let got = self.expr(r, scopes, &mut vec![], k.line);
-                                self.fits(&got, &Type::Text, k.line, "a reason");
-                            }
-                            if let KeepOp::Hand {
-                                notify: Some((_, m)),
-                                ..
-                            } = &k.op
-                            {
-                                let got = self.expr(m, scopes, &mut vec![], k.line);
-                                self.fits(&got, &Type::Text, k.line, "what `else notify` says");
-                            }
-                            match until_of(&k.op) {
-                                Some(Until::At(e)) => {
-                                    let got = self.expr(e, scopes, &mut vec![], k.line);
-                                    self.fits(
-                                        &got,
-                                        &Type::Text,
-                                        k.line,
-                                        "`until`, a date or a moment written as a text,",
-                                    );
-                                }
-                                Some(Until::Rule(rule, args)) => {
-                                    if let Some(r) = self.f.rule(rule) {
-                                        for (p, a) in r.params.iter().zip(args) {
-                                            self.member(a, &Some(p.ty.clone()), k.line);
-                                            let got = self.expr(a, scopes, &mut vec![], k.line);
-                                            self.fits(
-                                                &got,
-                                                &p.ty,
-                                                k.line,
-                                                &format!("`{}` of rule `{rule}`", p.name),
-                                            );
-                                        }
-                                    }
-                                }
-                                _ => {}
-                            }
-                            let _ = &text;
-                        }
-                        KeepOp::Mark { queue, item, work } => {
-                            if let Some(q) = self.f.queue(queue) {
-                                self.item_fits(q, item, scopes, k.line, &k.label());
-                                self.work_types(work, q, scopes, k.line);
-                            }
-                        }
-                        KeepOp::Refuse {
-                            queue,
-                            item,
-                            reason,
-                        } => {
-                            if let Some(q) = self.f.queue(queue) {
-                                self.item_fits(q, item, scopes, k.line, &k.label());
-                            }
-                            let got = self.expr(reason, scopes, &mut vec![], k.line);
-                            self.fits(&got, &Type::Text, k.line, "a reason");
-                        }
-                        KeepOp::Count { bind: name, .. } => {
-                            bind(
-                                scopes,
-                                name,
-                                Some(Type::Named(crate::ast::FIGURES.into())),
-                                None,
-                            );
-                        }
-                        KeepOp::Propose { because, .. } => {
-                            let got = self.expr(because, scopes, &mut vec![], k.line);
-                            self.fits(&got, &Type::Text, k.line, "what a proposal says");
-                        }
-                        KeepOp::Look {
-                            queue,
-                            key,
-                            bind: name,
-                        } => {
-                            if let Some(q) = self.f.queue(queue) {
-                                let by = match &q.ty {
-                                    Type::Named(base) => self
-                                        .f
-                                        .type_decl(base)
-                                        .and_then(|t| t.fields.iter().find(|(n, _)| n == &q.by))
-                                        .map(|(_, t)| t.clone()),
-                                    _ => None,
-                                };
-                                let got = self.expr(key, scopes, &mut vec![], k.line);
-                                if let Some(want) = by {
-                                    self.fits(
-                                        &got,
-                                        &want,
-                                        k.line,
-                                        &format!(
-                                            "the key `{}.status` is given (its `{}`)",
-                                            queue, q.by
-                                        ),
-                                    );
-                                }
-                            }
-                            bind(
-                                scopes,
-                                name,
-                                Some(Type::Named(crate::ast::ITEM_STATUS.into())),
-                                None,
-                            );
-                        }
-                        KeepOp::Take {
-                            queue, bind: name, ..
-                        } => {
-                            if let Some(q) = self.f.queue(queue) {
-                                bind(
-                                    scopes,
-                                    name,
-                                    Some(Type::List(Box::new(Type::Named(q.item_type())))),
-                                    None,
-                                );
-                            }
-                        }
-                    }
-                }
-                Step::Post(po) => {
-                    let got = self.expr(&po.value, scopes, &mut vec![], po.line);
-                    if let Some(m) = self.f.metric(&po.metric) {
-                        self.fits(
-                            &got,
-                            &m.ty,
-                            po.line,
-                            &format!("what is posted to `{}`", po.metric),
+                        bind(
+                            scopes,
+                            name,
+                            Some(Type::Named(crate::ast::ITEM_STATUS.into())),
+                            None,
                         );
                     }
-                }
-                Step::Parallel(list, _) => {
-                    let mut produced: Vec<(String, Ty)> = vec![];
-                    for step in list {
-                        let mut alone = scopes.clone();
-                        self.steps(std::slice::from_ref(step), &mut alone, out, wf);
-                        for (name, ty) in alone.last().unwrap() {
-                            if !scopes.last().unwrap().contains_key(name) {
-                                produced.push((name.clone(), ty.clone()));
-                            }
-                        }
-                    }
-                    scopes.last_mut().unwrap().extend(produced);
-                }
-                Step::Ensure(en, line, _, _) => {
-                    self.ensure(en, scopes, *line);
-                    // `ensure note != none`: the run does not go past it
-                    // otherwise, so past it `note` is there.
-                    if let Ensure::Expr(e, _, _) = en {
-                        let known = self.known(e, true, scopes, &[]);
-                        if let Some(here) = scopes.last_mut() {
-                            here.extend(known);
+                    KeepOp::Take {
+                        queue, bind: name, ..
+                    } => {
+                        if let Some(q) = self.f.queue(queue) {
+                            bind(
+                                scopes,
+                                name,
+                                Some(Type::List(Box::new(Type::Named(q.item_type())))),
+                                None,
+                            );
                         }
                     }
                 }
-                Step::Return(e, line) => {
-                    let got = self.expr(e, scopes, &mut vec![], *line);
-                    self.member(e, &Some(out.clone()), *line);
-                    self.fits(&got, out, *line, &format!("what `{wf}` returns"));
-                }
-                Step::Yield(e, line) => {
-                    let got = self.expr(e, scopes, &mut vec![], *line);
-                    if let Some(why) = self.mixed_in(e, scopes, &[]) {
-                        if let Some(m) = self.yield_mix.last_mut() {
-                            m.get_or_insert(why);
-                        }
-                    }
-                    if let Some(open) = self.yields.last_mut() {
-                        open.push(got);
-                    }
-                }
-                Step::Break(_) | Step::Continue(_) => {}
             }
+            Step::Post(po) => {
+                let got = self.expr(&po.value, scopes, &mut vec![], po.line);
+                if let Some(m) = self.f.metric(&po.metric) {
+                    self.fits(
+                        &got,
+                        &m.ty,
+                        po.line,
+                        &format!("what is posted to `{}`", po.metric),
+                    );
+                }
+            }
+            Step::Parallel(list, _) => {
+                let mut produced: Vec<(String, Ty)> = vec![];
+                for step in list {
+                    let mut alone = scopes.clone();
+                    self.steps(std::slice::from_ref(step), &mut alone, out, wf);
+                    for (name, ty) in alone.last().unwrap() {
+                        if !scopes.last().unwrap().contains_key(name) {
+                            produced.push((name.clone(), ty.clone()));
+                        }
+                    }
+                }
+                scopes.last_mut().unwrap().extend(produced);
+            }
+            Step::Ensure(en, line, _, _) => {
+                self.ensure(en, scopes, *line);
+                // `ensure note != none`: the run does not go past it
+                // otherwise, so past it `note` is there.
+                if let Ensure::Expr(e, _, _) = en {
+                    let known = self.known(e, true, scopes, &[]);
+                    if let Some(here) = scopes.last_mut() {
+                        here.extend(known);
+                    }
+                }
+            }
+            Step::Return(e, line) => {
+                let got = self.expr(e, scopes, &mut vec![], *line);
+                self.member(e, &Some(out.clone()), *line);
+                self.fits(&got, out, *line, &format!("what `{wf}` returns"));
+            }
+            Step::Yield(e, line) => {
+                let got = self.expr(e, scopes, &mut vec![], *line);
+                if let Some(why) = self.mixed_in(e, scopes, &[]) {
+                    if let Some(m) = self.yield_mix.last_mut() {
+                        m.get_or_insert(why);
+                    }
+                }
+                if let Some(open) = self.yields.last_mut() {
+                    open.push(got);
+                }
+            }
+            Step::Break(_) | Step::Continue(_) => {}
         }
     }
 }

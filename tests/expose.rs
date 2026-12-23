@@ -845,6 +845,7 @@ fn a_turn_asked_twice_begins_one_run() {
                 given: &given,
                 key,
                 halt: &Default::default(),
+                begun: None,
                 media: &[],
                 same: Default::default(),
             })

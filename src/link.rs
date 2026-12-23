@@ -451,9 +451,8 @@ pub fn link(file: &mut File) -> Vec<String> {
                 }
                 TestStep::Task(_, attempts, _) => {
                     for a in attempts {
-                        if let Some(e) = &mut a.returns {
-                            each(e);
-                        }
+                        let said = a.returns.iter_mut().chain(&mut a.fails);
+                        said.chain(&mut a.so_far).for_each(&each);
                     }
                 }
                 _ => {}

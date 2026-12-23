@@ -4142,6 +4142,28 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// What branches wrote in the notes is what the steps after them read,
     /// however the branches ended.
     fn steps_played(&mut self, steps: &'a [Step], addr: &str, path: &str, idx: &str) -> R<Flow> {
+        if self.file.asked.is_empty() {
+            return self.steps_noted(steps, addr, path, idx);
+        }
+        // What the agents of its tasks did is there for the steps that
+        // follow each step.
+        for s in steps {
+            let out = self.steps_noted(std::slice::from_ref(s), addr, path, idx)?;
+            for (task, num, way) in crate::work::tasks_of(s) {
+                if self.file.asked.contains(task) {
+                    let at = format!("{addr}.{num}{idx}{way}");
+                    let did = self.journal.with(|j| crate::work::of(j, &at));
+                    self.bind(&expr::work_key(task), did);
+                }
+            }
+            if !matches!(out, Flow::Next) {
+                return Ok(out);
+            }
+        }
+        Ok(Flow::Next)
+    }
+
+    fn steps_noted(&mut self, steps: &'a [Step], addr: &str, path: &str, idx: &str) -> R<Flow> {
         let mut rest = steps;
         if self.reads_notes() {
             while let Some(i) = rest.iter().position(Step::parts) {
@@ -6012,6 +6034,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 given: &Value::Null,
                 key: &key,
                 halt: &self.halt.clone(),
+                begun: None,
                 media: &[],
                 same: Default::default(),
             })
@@ -6811,11 +6834,29 @@ impl<'a, 'h> Runtime<'a, 'h> {
         scope: &Value,
     ) -> Result<(), Fault> {
         let ms = self.host.takes(&t.name, attempt, scope);
-        self.answer_after(&format!("{a}#answer{attempt}"), p, ms)
+        let at = format!("{a}#answer{attempt}");
+        // What it has written by then, for a program that reads it.
+        let so_far = match ms > 0 && self.file.asked.contains(&t.name) {
+            true => self.host.so_far(&t.name, attempt, scope),
+            false => None,
+        };
+        let there = self.answer_after(&at, p, ms, so_far.as_deref());
+        if let (Err(Fault::Kinded(..)), Some(so_far)) = (&there, so_far) {
+            let d = json!({"turn": 0, "ms": ms, "so_far": so_far});
+            self.emit(a, p, "turn.dropped", attempt, d);
+        }
+        there
     }
 
-    /// The same, for whatever answers at `at`.
-    fn answer_after(&mut self, at: &str, p: &str, ms: u64) -> Result<(), Fault> {
+    /// The same, for whatever answers at `at`; `so_far` is what it has
+    /// written while it is waited for.
+    fn answer_after(
+        &mut self,
+        at: &str,
+        p: &str,
+        ms: u64,
+        so_far: Option<&str>,
+    ) -> Result<(), Fault> {
         // Not waited for past the time the step has (`within: 2m`).
         let late = crate::quiet::allowed().filter(|most| ms > *most);
         let ms = late.unwrap_or(ms);
@@ -6835,7 +6876,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             p,
             "wait.started",
             0,
-            json!({"for": format!("{ms}ms"), "until": now + ms, "parked": true, "why": "answer", "ms": ms}),
+            match so_far {
+                None => json!({"for": format!("{ms}ms"), "until": now + ms, "parked": true, "why": "answer", "ms": ms}),
+                Some(s) => json!({"for": format!("{ms}ms"), "until": now + ms, "parked": true, "why": "answer", "ms": ms, "so_far": s}),
+            },
         );
         let begun = self.journal.recorded(at, "wait.started", 0);
         let until = begun.and_then(|e| e["data"]["until"].as_u64()).unwrap_or(0);
@@ -8389,6 +8433,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .collect();
             let owed: Vec<String> = owed.into_iter().cloned().collect();
             let began = Instant::now();
+            // What it writes is kept as it comes, where the program reads it.
+            let begun = self.file.asked.contains(&t.name).then(Default::default);
             let reply = if let Some(r) = &replayed {
                 Ok(turn_of(r))
             } else {
@@ -8411,6 +8457,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         given: given_s,
                         key: &key,
                         halt: &self.halt.clone(),
+                        begun: begun.as_ref(),
                         media: &task_media,
                         same: crate::host::Same {
                             opening: &opening,
@@ -8438,15 +8485,19 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // Another way of its race came in while the model was
                     // answering: nobody waits for it, and what it cost is
                     // known to its provider only.
-                    if self.halted().is_some() && self.halt.lost() {
+                    let lost = self.halted().is_some() && self.halt.lost();
+                    let begun: Option<crate::work::Partial> =
+                        begun.and_then(|b: Mutex<_>| b.into_inner().ok());
+                    let so_far = begun.map(|b| b.said()).unwrap_or_default();
+                    if lost || !so_far.is_empty() {
                         let ms = began.elapsed().as_millis() as i64;
-                        self.emit(
-                            a,
-                            p,
-                            "turn.dropped",
-                            attempt,
-                            json!({"turn": turn, "agent": agent.name, "ms": ms}),
-                        );
+                        let mut d = json!({"turn": turn, "agent": agent.name, "ms": ms});
+                        if !so_far.is_empty() {
+                            d["so_far"] = json!(so_far);
+                        }
+                        self.emit(a, p, "turn.dropped", attempt, d);
+                    }
+                    if lost {
                         return Err(Fault::Cancelled);
                     }
                     // Too long to read, by the provider's own count: what can

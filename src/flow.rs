@@ -117,6 +117,8 @@ impl<'f> Walk<'f> {
                 }
             }
             Expr::Agent(r) => out.push(Origin::Named(r.name.clone(), line)),
+            // The name of a task: no agent is in what it did.
+            Expr::Rule(name, _) if name == crate::expr::WORK => {}
             Expr::Rule(name, args) => {
                 if self.f.rule(name).is_none() && self.f.agent(name).is_some() {
                     out.push(Origin::Named(name.clone(), line));

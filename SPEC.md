@@ -5615,7 +5615,8 @@ yes = for reader in [a, b, c] parallel 3 first 2 {
 - **What becomes of the others.** They are told to stop as a run is (§11), and
   what follows the race begins once they have ended (`race.settled`):
   - a model's turn is let go of: the connection is closed, `turn.dropped` says
-    so, and no token of it is counted (the provider may charge what it wrote);
+    so, and no token of it is counted (the provider may charge what it wrote).
+    `work(task).so_far` is what it had written;
   - a tool call that only reads is let go of too (`tool.failed` says so); one that
     acts, or a task handed to a remote agent, is waited for, since it was done, and its
     answer is on the journal;
@@ -5653,6 +5654,44 @@ yes = for reader in [a, b, c] parallel 3 first 2 {
   a while (§9).
 - The forty-three published patterns of control flow are written with these and
   the steps above in `examples/patterns/`.
+
+### What the agent did: `work(task)`
+
+A task hands on its result. What its agent did to get there is read with
+`work(<task>)`, in the steps after the task:
+
+```
+task look -> found: Text { goal: "What went wrong? {asks}"  tools: [find_invoice]  ensure found.words <= 40 }
+task settle -> reply: Text {
+  by:   refunds
+  goal: "Billing says: {found}\n\nWhat billing did:\n{work(look).log}\n\nWrite to the customer."
+  ensure reply.words <= 60
+}
+```
+
+It is a `TaskWork`, a type the compiler makes as it makes a session's turn:
+
+| Field | What it holds |
+|---|---|
+| `so_far: Text` | the answer: whole, or as far as it had been written when the task was stopped or its model failed; empty when nothing had come |
+| `calls: List<TaskCall>` | the calls the agent made, in every attempt, in order: `tool` (`"books.find_invoice"`), `input` (what it was given, as JSON), `answer` (what the agent was told), `ok` |
+| `log: Text` | what the agent said, what it called and what was answered, in order, as a text for the next agent; an answer longer than 4,000 characters is cut there, and is whole in `calls` |
+
+- **Stopped is not lost.** When another way of a `race` comes in first, a limit on time or
+  silence ends an attempt, or a model's connection breaks, what the model had
+  written is on the journal (`turn.dropped`, its `so_far`) and in `so_far`. The
+  engine asks the model of a task whose work is read for its answer in pieces.
+  A provider that sends no pieces (`http`, `remote`) leaves nothing of a turn
+  it did not end.
+- **Where it is read.** Once the step the task is in has ended: after a `race`, a
+  `parallel`, an `if` or a `hold`, for the tasks inside it. A task that never began did
+  nothing: empty texts and an empty list. Not before the task, beside it or inside it, and a
+  task of a loop is read in the loop (`yield` what is wanted of it).
+- **It is as untrusted as what the agent read.** A tool marked `untrusted`, a page, a
+  message: if the task read it, all of `work(...)` is marked, whatever the type of the
+  task's own result. A label (`pii`, `secret`) goes with it the same way.
+- **It is read from the journal**, so a run played again reads the same. A program with a
+  function, a rule or an agent of its own named `work` keeps it.
 
 ### Computing without a bound
 
@@ -9115,7 +9154,9 @@ run waits until a `later` brings it on. It is how a test says which way of a
 `race` ends first, or that a deadline passes while a model works. Each attempt
 has its own (`takes 1m returns … then takes 5m returns …`). `tool fetch takes 5s
 returns …` says it of a tool that the program calls itself (`call`); the time an
-agent's calls take is its task's.
+agent's calls take is its task's. `task draft takes 20m so_far "Dear An" returns …` says what
+the model has written while it is waited for, and `task draft so_far "Dear An" fails "529
+overloaded"` what it had when it failed: what `work(draft).so_far` gives then.
 
 `signal` lines are sent one at a time, in the order written, each once the run waits
 again, so a `race` or a loop hears them in that order; and a run hears the signals it
@@ -12342,14 +12383,9 @@ prints the command if it is not; `leash deploy` never stores credentials.
   the program is served in, and hands it inputs and signals, nothing else: what is
   carried in a queue, a note or a lock is the board's, and stays there. A run that
   another waits for (`run`, `await`) cannot go on in a fresh one.
-- **An agent cut short** keeps the turns it ended and the calls it made; the half of a
-  sentence a model was writing when it was stopped is in the live feed, and is no
-  result.
 - **A workflow that serves one subject** for years takes what comes to it one thing at a time:
   a question asked of it waits behind the command it is playing. `leash status` answers from
   outside meanwhile.
-- **What an agent hands on** to the next is its result, never the calls it made. The next one
-  is told of them only by a field that says so.
 - **A person's forms** are the questions of `ask`, answered in the terminal, over HTTP or by an
   application's own page. The page `leash serve --view` shows runs, and is no place to make forms.
 - **Packages** (§1) come from git or from a folder: there is no registry. A

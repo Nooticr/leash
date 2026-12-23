@@ -142,7 +142,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let limit = self.limit_of(c.within.as_ref())?;
         let ms = self.host.tool_takes(&full, &args);
         let due = crate::quiet::Due::of(limit);
-        match self.answer_after(&format!("{a}#call{n}"), p, ms) {
+        match self.answer_after(&format!("{a}#call{n}"), p, ms, None) {
             Ok(()) => {}
             Err(Fault::Kinded(f, _)) => {
                 return Ok(Err(Failure::of_tool(&full, &f.reason, &[])));

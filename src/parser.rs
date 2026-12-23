@@ -48,6 +48,11 @@ pub struct Parser<'s> {
     own_money: bool,
     /// The same of `Number`.
     own_number: bool,
+    /// Whether `work(...)` is a function, a rule or an agent of the program,
+    /// and not what the agent of a task did.
+    own_work: std::cell::OnceCell<bool>,
+    /// The tasks whose work is read: `work(triage)`.
+    asked: std::cell::RefCell<std::collections::BTreeSet<String>>,
     /// Steps a step stood for more than one of (`let (a, b) = ...`): those
     /// after the first, for whoever gathers the steps.
     queued: Vec<Step>,
@@ -924,6 +929,8 @@ impl<'s> Parser<'s> {
             applied: Default::default(),
             own_money,
             own_number,
+            own_work: Default::default(),
+            asked: Default::default(),
             queued: vec![],
             out_types: vec![],
             inside: vec![],
@@ -1964,6 +1971,7 @@ impl<'s> Parser<'s> {
             });
         }
         f.applied = std::mem::take(&mut self.applied);
+        f.asked = self.asked.take();
         Ok(f)
     }
 
@@ -4657,6 +4665,19 @@ impl<'s> Parser<'s> {
                                 ))
                             }
                         };
+                    }
+                    if self.is_kw("so_far") {
+                        let at = self.pos;
+                        self.bump();
+                        a.so_far = Some(self.expr()?);
+                        // One that is neither stopped nor fails has written
+                        // it all.
+                        if a.takes.is_none() && !self.is_kw("fails") {
+                            self.pos = at;
+                            return self.stop(&format!(
+                                "`so_far` says what the model had written when it was stopped, or failed: `task {n} takes 10m so_far \"Once upon a\" returns ...`, `task {n} so_far \"Once upon a\" fails \"529 overloaded\"`"
+                            ));
+                        }
                     }
                     if self.eat_kw("returns") {
                         a.returns = Some(self.expr()?);
@@ -10379,6 +10400,19 @@ impl<'s> Parser<'s> {
             })
     }
 
+    /// Whether the program has a `work(...)` of its own.
+    fn has_own_work(&self) -> bool {
+        *self.own_work.get_or_init(|| {
+            let agent = |w: &[Token]| {
+                matches!((&w[0].tok, &w[1].tok), (Tok::Ident(k), Tok::Ident(n)) if k == "agent" && n == "work")
+            };
+            self.has_fn("work")
+                || self.is_rule("work")
+                || self.resolve.is_some_and(|r| r("work", 0).is_some())
+                || self.all_tokens().windows(2).any(agent)
+        })
+    }
+
     /// Whether `name` is declared a rule anywhere in the file being read.
     fn is_rule(&self, name: &str) -> bool {
         ELSEWHERE.with(|e| e.borrow().1.contains(name))
@@ -11827,6 +11861,13 @@ impl<'s> Parser<'s> {
                     line,
                 }));
             }
+            // What the agent of a task did: `work(triage).calls`.
+            if name == "work" && !self.has_own_work() {
+                if let [Expr::Var(task)] = args.as_slice() {
+                    self.asked.borrow_mut().insert(task.clone());
+                }
+                return Ok(Expr::Rule(crate::expr::WORK.to_string(), args));
+            }
             return Ok(Expr::Rule(name, args));
         }
         // A capitalised name followed by `{` builds a value of that type.
@@ -11952,9 +11993,11 @@ impl<'s> Parser<'s> {
                 Default::default(),
             );
             p.in_text = true;
+            p.own_work = self.has_own_work().into();
             p.deep.set(self.deep.get());
             p.in_blocks.set(self.in_blocks.get());
             let e = p.expr()?;
+            self.asked.borrow_mut().append(&mut p.asked.borrow_mut());
             self.tall.set(self.tall.get().max(p.tall.get()));
             match (p.peek(), p.after_value()) {
                 (Tok::Eof, _) => Ok(e),

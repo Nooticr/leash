@@ -432,7 +432,7 @@ pub fn reads(e: &Expr, bound: &mut Vec<String>, out: &mut Vec<String>) {
         Expr::List(items) | Expr::Tuple(items) => items.iter().for_each(|x| reads(x, bound, out)),
         Expr::Check(_, args) => args.iter().for_each(|(_, x)| reads(x, bound, out)),
         // What a round or an item before left: no name read where it stands.
-        Expr::Rule(name, _) if name == PREVIOUS => {}
+        Expr::Rule(name, _) if name == PREVIOUS || name == WORK => {}
         Expr::Rule(_, args) => args.iter().for_each(|x| reads(x, bound, out)),
         Expr::Agent(r) => r.args.iter().for_each(|x| reads(x, bound, out)),
         Expr::Struct(_, items) => {
@@ -983,6 +983,13 @@ pub(crate) fn eval_native(
         Expr::Rule(name, args) if name == PREVIOUS => match args.as_slice() {
             [Expr::Var(n)] => around.get(&previous_key(n), locals).unwrap_or(Val::Null),
             _ => return Err("`previous` takes one name".into()),
+        },
+        Expr::Rule(name, args) if name == WORK => match args.as_slice() {
+            // A task that never began did nothing.
+            [Expr::Var(n)] => around
+                .get(&work_key(n), locals)
+                .unwrap_or_else(|| Val::from(crate::work::read(&[]))),
+            _ => return Err("`work` takes the name of one task".into()),
         },
         Expr::Agent(r) => {
             let decl = file
@@ -2562,6 +2569,16 @@ pub const BUILT_IN: [&str; 3] = ["range", "min", "max"];
 /// `previous(note)`: what `note` was at the end of the round before (in a
 /// `repeat`) or of the item before (in a `for`); none the first time.
 pub const PREVIOUS: &str = "previous";
+
+/// `work(triage)`: what the agent of a task did; see `work.rs`. A program
+/// that has a function of that name has its own (the parser tells).
+pub const WORK: &str = "work of";
+
+/// The name the engine keeps `work(task)` under, once the step it is in has
+/// ended.
+pub fn work_key(task: &str) -> String {
+    format!("\u{0}work:{task}")
+}
 
 /// The name the engine keeps the value of `previous(name)` under, where
 /// the round or item that reads it stands.

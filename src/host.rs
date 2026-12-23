@@ -261,10 +261,22 @@ pub struct TurnRequest<'c> {
     pub key: &'c str,
     /// Whether the run was told to stop while this turn is waited for.
     pub halt: &'c Halt,
+    /// Where a host that hears the answer as it is written keeps it, for a
+    /// program that reads what a stopped agent had written (`work(task)`).
+    pub begun: Option<&'c Mutex<crate::work::Partial>>,
     /// Pictures that go with the first message (a judge shown media).
     pub media: &'c [Attachment],
     /// What of it the next item of the loop will be sent again.
     pub same: Same<'c>,
+}
+
+impl TurnRequest<'_> {
+    /// Keeps what a model had written, as a test says it.
+    pub fn wrote(&self, text: &str) {
+        if let Some(mut p) = self.begun.and_then(|b| b.lock().ok()) {
+            p.text = text.to_string();
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -365,6 +377,11 @@ pub trait Host: Send {
     /// milliseconds (`task draft takes 20m returns ...`).
     fn takes(&mut self, _task: &str, _attempt: u32, _scope: &Value) -> u64 {
         0
+    }
+    /// In a test: what the model has written when that time has not gone by
+    /// (`takes 20m so_far "Once upon a" returns ...`).
+    fn so_far(&mut self, _task: &str, _attempt: u32, _scope: &Value) -> Option<String> {
+        None
     }
     /// In a test: how long the next call of a tool made with these arguments
     /// takes to be answered (`tool fetch takes 5s returns ...`).

@@ -4048,6 +4048,9 @@ pub struct ScriptAttempt {
     /// `takes 20m`: when its answer comes. The run waits for it, as for a
     /// `wait` of that long: `later` moves the time.
     pub takes: Option<String>,
+    /// `so_far "Once upon a"`: what the model has written when that time has
+    /// not gone by yet, for a task that is stopped.
+    pub so_far: Option<Expr>,
     pub returns: Option<Expr>,
     /// `fails "529 overloaded"`: the model itself does not answer, and why.
     pub fails: Option<Expr>,
@@ -4402,6 +4405,8 @@ pub struct File {
     /// For each task (`name@line`), the names its `reads:` lists that are
     /// files, as the types pass found them: what its model is shown.
     pub files_read: std::collections::HashMap<String, Vec<String>>,
+    /// The tasks whose work the program reads: `work(triage)`.
+    pub asked: std::collections::BTreeSet<String>,
     /// `import "other.leash"`, relative to the importing file.
     pub imports: Vec<Import>,
     /// `use finance { invoice_paid }`: what this program, a member of a

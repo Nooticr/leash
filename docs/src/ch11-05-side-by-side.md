@@ -331,12 +331,63 @@ A race does not undo what a way has done. If two ways both charge a card, both
 may have charged it by the time one of them comes in: put the act that must
 happen once after the race.
 
+### What the one that was stopped had written
+
+A person who presses Esc has read the beginning of the answer, and the
+conversation goes on from there. `work(tell).so_far` is how far the task `tell` had got:
+
+*Listing 11-38: a story somebody stops (main.leash)*
+
+```leash
+use roles { owner }
+
+agent teller { provider: local  model: hub::text::qwen3_4b }
+
+signal esc: Text
+
+main(asks: Text = "Tell me a story.") -> Text {
+  agent: teller
+  race {
+    task tell -> story: Text { goal: "{asks}"  ensure story.words <= 900 }
+  } or {
+    wait for signal esc timeout 1h -> pressed
+  }
+  return work(tell).so_far
+}
+
+test "stopped in the middle" {
+  run main() as owner
+  task tell takes 30s so_far "Once upon a time there was" returns "never seen"
+  signal esc("enough")
+  expect result == "Once upon a time there was"
+}
+
+test "told to the end" {
+  run main() as owner
+  task tell takes 30s returns "Once upon a time there was a fox. The end."
+  later 30s
+  expect result.ends_with("The end.")
+}
+```
+
+```text
+ok    stopped in the middle  (12 events)
+ok    told to the end  (15 events)
+2 test(s), 0 failed
+```
+
+When the task ends in time, `so_far` is its whole answer. When it is stopped, or its
+model fails in the middle, it is what had come by then, and it is on the journal. A task that never
+began gives an empty text. In a test, `takes 30s so_far "…"` says what the model has written
+while it is waited for. The other fields of `work(…)` are in [What the one before
+did](ch05-03-variants.md#what-the-one-before-did-worktask).
+
 ## Enough of them: `first N`
 
 A `for` may be content with some of its items. `parallel 3 first 2` begins
 three and stops once two have yielded something:
 
-*Listing 11-38: two votes of three (votes/main.leash)*
+*Listing 11-39: two votes of three (votes/main.leash)*
 
 ```leash
 use roles { owner }
@@ -389,7 +440,7 @@ gives what it has, and the program says what that means: here, `yes.len >= 2`.
 The same rule makes a `race` with no name useful inside a loop. One of its
 ways may yield and the other not:
 
-*Listing 11-39: a week for each guest (remind/main.leash)*
+*Listing 11-40: a week for each guest (remind/main.leash)*
 
 ```leash
 use roles { owner }

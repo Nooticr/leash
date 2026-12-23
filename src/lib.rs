@@ -142,6 +142,7 @@ pub mod view;
 pub mod web;
 pub mod webhook;
 pub mod whatif;
+pub mod work;
 pub mod workspace;
 pub mod x402;
 pub mod zone;
@@ -261,6 +262,7 @@ fn verify_as_written(file: &mut ast::File) -> Vec<String> {
     }
     // The type of a turn of each session, before anything reads a type.
     let mut errs = memory::derive_types(file);
+    errs.extend(work::derive_types(file));
     // Types that take types, and the methods of each type, are in place
     // before anything reads them.
     errs.extend(generic::prepare(file));
@@ -1294,6 +1296,7 @@ fn merge_read(
         merged.knowledge.extend(knowledge);
         merged.memories.extend(f.memories);
         merged.sessions.extend(f.sessions);
+        merged.asked.extend(f.asked);
         sources.push(src.clone());
         merged.uses.extend(f.uses);
         merged.packages.extend(f.packages);

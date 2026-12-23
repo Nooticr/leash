@@ -39,6 +39,10 @@ may be worked out: `within: scene.seconds * 20s`.
 failure_reason.contains("deadlock") { retry 5 backoff 200ms jitter }`: a condition of the
 program's own, beside the kind, and waits that do not bring a thousand runs back at once.
 
+**What an agent did can be read.** `work(look).log` is what the agent of the task `look` said and
+called, for the next agent to read; `.calls` is the same for the program; `.so_far` is its answer,
+or as much of it as was written when somebody pressed stop.
+
 **Also in the language**
 
 - `return` may end a branch: `if known != none { return known.says }`.

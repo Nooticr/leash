@@ -140,6 +140,69 @@ around bound it. A task may also give an agent its own values,
 agent what an earlier task found. Naming `agents:` twice, or one agent twice
 in the list, is refused. `agent: x` is the same as `agents: [x]`.
 
+### What the one before did: `work(task)`
+
+`check` is given the draft, and nothing of how it came to be. For a note that is
+enough. A desk that takes over a customer wants to know what the last one
+looked up, or it looks it up again. `work(look)` is what the agent of the task `look`
+did:
+
+*Listing 5-28: refunds sees what billing found (desk/main.leash)*
+
+```leash
+agent billing { provider: local  model: hub::text::qwen3_4b }
+agent refunds { provider: local  model: hub::text::qwen3_4b }
+
+api books {
+  url: "https://books.example.com"
+  tool find_invoice(customer: Text) -> Text  get "/invoices/{customer}"  "The last invoices of a customer."
+}
+
+main(customer: Text = "ana", asks: Text = "I was billed twice.") -> Text {
+  agents: [billing, refunds]
+  task look -> found: Text {
+    goal:  "Say in a sentence what went wrong for {customer}: {asks}"
+    tools: [find_invoice]
+    ensure found.words <= 40
+  }
+  task settle -> reply: Text {
+    by:   refunds
+    goal: "Billing says: {found}\n\nWhat billing did:\n{work(look).log}\n\nWrite to {customer}."
+    ensure reply.contains("Ana")
+    ensure reply.words <= 60
+  }
+  return reply
+}
+
+test "refunds sees what billing found" {
+  run main()
+  tool find_invoice returns "INV-7 40.00, INV-8 40.00"
+  task look calls find_invoice(customer: "ana") returns "INV-7 was sent twice."
+  task settle returns "Dear Ana, the second invoice is cancelled."
+  expect told settle "answered INV-7 40.00, INV-8 40.00"
+  expect done
+}
+```
+
+```text
+ok    refunds sees what billing found  (16 events)
+1 test(s), 0 failed
+```
+
+It has three fields, for the steps after the task:
+
+- **`log`** is all of it as a text, for the next agent to read: what the first one said, each
+  call it made and what was answered (`called books.find_invoice with
+  {"customer":"ana"}: answered INV-7 40.00, INV-8 40.00`).
+- **`calls`** is the same calls as a list, for the program: each with its `tool`, `input`,
+  `answer` and `ok`. `work(look).calls.len > 0` asks whether it looked at all.
+- **`so_far`** is the answer, or as much of it as was written when [the task was
+  stopped](ch11-05-side-by-side.md#what-the-one-that-was-stopped-had-written).
+
+What an agent did is as untrusted as what it read. If `find_invoice` answers words somebody
+outside wrote (`untrusted`), a call that acts cannot be given `work(look).log`, as it could
+not be given the answer itself ([Text from outside](ch08-03-data.md)).
+
 ## `escalate to`: handing a failed task up
 
 A small model is cheap and fast and sometimes not good enough. The usual
@@ -151,7 +214,7 @@ of an `on fail`:
 on fail { [retry <N>]  escalate to <agent>[(<values>)]  ...  notify <role> "..."  abort }
 ```
 
-*Listing 5-28: a small model, and a big one behind it (desk/main.leash)*
+*Listing 5-29: a small model, and a big one behind it (desk/main.leash)*
 
 ```leash
 use roles { owner }
@@ -223,7 +286,7 @@ climbs to another agent, the question is asked again for that agent:
   the task has with it, its `escalate to` where it goes next, its `notify`
   who hears.
 - If the new agent says nothing, the task goes on under the policy that
-  brought it there. In Listing 5-28, `big` has no `on fail`, so the rest of
+  brought it there. In Listing 5-29, `big` has no `on fail`, so the rest of
   `small`'s plays: `big` gets as many attempts as `small` had, then the owner
   is told.
 
@@ -232,7 +295,7 @@ a tool call, or a shut gate, ends the task without climbing: a bigger model
 would not change that answer. Agents that hand a task round in a ring are
 refused:
 
-*Listing 5-29: two agents that escalate to each other*
+*Listing 5-30: two agents that escalate to each other*
 
 ```leash,fails
 use roles { owner }
@@ -265,7 +328,7 @@ workflow's names in a workflow's. `on fail` itself, with `retry`, `notify`,
 agents, a record can have one for a field, and a task or a person can choose
 one. That is how a workflow works with an agent its caller chooses.
 
-*Listing 5-30: a review by whichever agent is handed in (desk/main.leash)*
+*Listing 5-31: a review by whichever agent is handed in (desk/main.leash)*
 
 ```leash
 use roles { owner }
@@ -346,7 +409,7 @@ on the `on fail` of whatever agent it is given; the compiler then follows the
 value back through the whole program, to every agent it may be, and checks
 each:
 
-*Listing 5-31: a review that rests on its checker's on fail*
+*Listing 5-32: a review that rests on its checker's on fail*
 
 ```leash,fails
 use roles { owner }

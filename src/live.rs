@@ -842,6 +842,20 @@ impl LiveHost {
         Ok(())
     }
 
+    /// Whether an answer is asked for in pieces: somebody watches it come, a
+    /// silence is to be told from a long answer, or the program reads what
+    /// had been written when the agent is stopped.
+    fn in_pieces(&self, req: &TurnRequest) -> bool {
+        self.stream.is_some() || req.begun.is_some() || crate::quiet::limit().is_some()
+    }
+
+    /// What has come so far, kept for a program that reads it.
+    fn begun(&self, req: &TurnRequest, with: impl FnOnce(&mut crate::work::Partial)) {
+        if let Some(mut p) = req.begun.and_then(|b| b.lock().ok()) {
+            with(&mut p);
+        }
+    }
+
     fn piece(&self, req: &TurnRequest, kind: &'static str, text: &str) {
         if let (Some(sink), false) = (&self.stream, text.is_empty()) {
             sink(&crate::host::Piece {
@@ -873,6 +887,7 @@ impl LiveHost {
             match v["type"].as_str().unwrap_or("") {
                 "message_start" => {
                     begun();
+                    self.begun(req, |p| *p = Default::default());
                     for k in [
                         "input_tokens",
                         "cache_read_input_tokens",
@@ -903,6 +918,7 @@ impl LiveHost {
                             let t = d["text"].as_str().unwrap_or("");
                             let had = b["text"].as_str().unwrap_or("").to_string();
                             b["text"] = json!(had + t);
+                            self.begun(req, |p| p.text.push_str(t));
                             self.piece(req, "text", t);
                         }
                         "thinking_delta" => {
@@ -912,10 +928,13 @@ impl LiveHost {
                             self.piece(req, "thinking", t);
                         }
                         "signature_delta" => b["signature"] = d["signature"].clone(),
-                        "input_json_delta" => partial
-                            .entry(i)
-                            .or_default()
-                            .push_str(d["partial_json"].as_str().unwrap_or("")),
+                        "input_json_delta" => {
+                            let t = d["partial_json"].as_str().unwrap_or("");
+                            if b["name"] == "submit" {
+                                self.begun(req, |p| p.submitted.push_str(t));
+                            }
+                            partial.entry(i).or_default().push_str(t);
+                        }
                         _ => {}
                     }
                 }
@@ -969,6 +988,7 @@ impl LiveHost {
         let mut finish = Value::Null;
         let mut usage = json!({});
         let mut timings = Value::Null;
+        self.begun(req, |p| *p = Default::default());
         // An answer asked for as one JSON object is not words to show.
         let piece = |kind, t: &str| {
             if shown {
@@ -987,6 +1007,10 @@ impl LiveHost {
             let d = &c["delta"];
             if let Some(t) = d["content"].as_str() {
                 text.push_str(t);
+                self.begun(req, |p| match shown {
+                    true => p.text.push_str(t),
+                    false => p.submitted.push_str(t),
+                });
                 piece("text", t);
             }
             if let Some(t) = d["reasoning_content"].as_str() {
@@ -1009,6 +1033,9 @@ impl LiveHost {
                 if let Some(a) = tc["function"]["arguments"].as_str() {
                     let had = call["function"]["arguments"].as_str().unwrap_or("").to_string();
                     call["function"]["arguments"] = json!(had + a);
+                    if call["function"]["name"] == "submit" {
+                        self.begun(req, |p| p.submitted.push_str(a));
+                    }
                 }
             }
             if !c["finish_reason"].is_null() {
@@ -1414,9 +1441,7 @@ impl LiveHost {
             }
         };
         let whole = || self.post_json(&url, &headers, &body);
-        // A silence is told from a long answer by the pieces it comes in.
-        let in_pieces = self.stream.is_some() || crate::quiet::limit().is_some();
-        let v = if in_pieces {
+        let v = if self.in_pieces(req) {
             self.anthropic_streamed(req, &url, &headers, &body, &begun)?
         } else if ahead.is_some() && req.same.looped && (base == ANTHROPIC || self.stream_ahead) {
             // Others wait for this answer to begin, which only a stream
@@ -1551,7 +1576,7 @@ impl LiveHost {
             headers.push(("authorization", format!("Bearer {k}")));
         }
         let url = format!("{base}/chat/completions");
-        let v = if self.stream.is_some() || crate::quiet::limit().is_some() {
+        let v = if self.in_pieces(req) {
             self.openai_streamed(req, &url, &headers, &body, true)?
         } else {
             self.post_json(&url, &headers, &body)?
@@ -1752,10 +1777,12 @@ impl LiveHost {
             .iter()
             .any(|c| e.contains(c))
         };
-        // A silence is told from a long answer by the pieces it comes in.
-        let ask = |body: &Value| match crate::quiet::limit() {
-            Some(_) => self.openai_streamed(req, &url, &headers, body, false),
-            None => self.post_json(&url, &headers, body),
+        // A silence is told from a long answer by the pieces it comes in, and
+        // so is what had been written of one that is stopped.
+        let pieces = req.begun.is_some() || crate::quiet::limit().is_some();
+        let ask = |body: &Value| match pieces {
+            true => self.openai_streamed(req, &url, &headers, body, false),
+            false => self.post_json(&url, &headers, body),
         };
         let v = match settled {
             Some(level) => {
@@ -1782,9 +1809,9 @@ impl LiveHost {
                     // else (busy, not reached) is asked again patiently.
                     // A limit on silence asks as it always does: what fell
                     // silent is not asked again here, the program says.
-                    let asked = match crate::quiet::limit() {
-                        Some(_) => ask(&body),
-                        None => match self.post_json_once(&url, &headers, &body) {
+                    let asked = match pieces {
+                        true => ask(&body),
+                        false => match self.post_json_once(&url, &headers, &body) {
                             Err(e) if !refused(&e) => ask(&body),
                             other => other,
                         },
@@ -3308,6 +3335,7 @@ impl Host for LiveHost {
                     given: req.given,
                     key: req.key,
                     halt: req.halt,
+                    begun: req.begun,
                     media: req.media,
                     same: req.same,
                 };
@@ -3505,6 +3533,7 @@ impl Host for LiveHost {
                 given: &Value::Null,
                 key: "",
                 halt: &Default::default(),
+                begun: None,
                 media: &[],
                 same: Default::default(),
             })
@@ -3573,6 +3602,7 @@ impl Host for LiveHost {
                 given: &Value::Null,
                 key: "",
                 halt: &Default::default(),
+                begun: None,
                 media: &kit.media,
                 same: Default::default(),
             })
@@ -3635,6 +3665,7 @@ impl Host for LiveHost {
                 given: &Value::Null,
                 key: "",
                 halt: &Default::default(),
+                begun: None,
                 media: &[],
                 same: Default::default(),
             })
@@ -4246,6 +4277,7 @@ main() {{ return "x" }}"#
                             given: &Value::Null,
                             key: "k",
                             halt: &Default::default(),
+                            begun: None,
                             media: &[],
                             same: crate::host::Same {
                                 opening,

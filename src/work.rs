@@ -1,0 +1,361 @@
+//! `work(triage)`: what the agent of a task did, for the steps that follow
+//! it. Its result is what the task handed in; this is the rest: the calls
+//! it made and what they answered, and how far its answer had got when the
+//! task was stopped (another way of its `race` came in).
+//!
+//! It is read from the journal, at the place of the task, once the step the
+//! task is in has ended: a run played again reads the same.
+
+use crate::ast::{File, Step, Type, TypeDecl, Workflow};
+use crate::expr;
+use serde_json::{json, Map, Value};
+
+/// The type of `work(task)`, and of each of its `calls`.
+pub const WORK: &str = "TaskWork";
+pub const CALL: &str = "TaskCall";
+
+/// The most of one tool's answer that `log` writes out: the whole of it is
+/// in `calls`.
+const SHOWN: usize = 4_000;
+
+pub fn ty() -> Type {
+    Type::Named(WORK.to_string())
+}
+
+/// The tasks that have ended once this step has, each with what its place
+/// adds to that of the step: `[1]` in the second way of a `race`. Those of a
+/// loop are many, and those of a workflow inside this one are its own.
+pub fn tasks_of(step: &Step) -> Vec<(&str, usize, String)> {
+    fn walk<'s>(s: &'s Step, at: &str, out: &mut Vec<(&'s str, usize, String)>) {
+        match s {
+            Step::Task(t) => out.push((&t.name, t.num, at.to_string())),
+            Step::Race(r) => {
+                for (k, way) in r.ways.iter().enumerate() {
+                    let at = format!("{at}[{k}]");
+                    way.iter().for_each(|s| walk(s, &at, out));
+                }
+            }
+            Step::If(_) | Step::Parallel(..) | Step::Seq(_) | Step::Hold(_) => {
+                for b in s.blocks() {
+                    b.iter().for_each(|s| walk(s, at, out));
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = vec![];
+    walk(step, "", &mut out);
+    out
+}
+
+/// The workflow of this name, one inside another too.
+fn called<'f>(file: &'f File, name: &str) -> Option<&'f Workflow> {
+    fn find<'f>(steps: &'f [Step], name: &str) -> Option<&'f Workflow> {
+        steps.iter().find_map(|s| match s {
+            Step::Workflow(w) if w.name == name => Some(w),
+            Step::Workflow(w) => find(&w.body.steps, name),
+            _ => s.blocks().into_iter().find_map(|b| find(b, name)),
+        })
+    }
+    let mut tops = file.workflows.iter();
+    let top = tops.find(|w| w.name == name);
+    top.or_else(|| {
+        file.workflows
+            .iter()
+            .find_map(|w| find(&w.body.steps, name))
+    })
+}
+
+/// Why `work(name)` cannot be read where it stands. `steps`: those of the
+/// workflow it is in.
+pub fn refused(file: &File, workflow: &str, name: &str) -> String {
+    fn find(steps: &[Step], name: &str, looped: bool) -> Option<bool> {
+        steps.iter().find_map(|s| match s {
+            Step::Task(t) => (t.name == name).then_some(looped),
+            _ => {
+                let looped = looped || matches!(s, Step::For(_) | Step::Repeat(_));
+                s.blocks().iter().find_map(|b| find(b, name, looped))
+            }
+        })
+    }
+    let said = format!("`work({name})` is what the agent of task `{name}` did");
+    let here = called(file, workflow);
+    match here.and_then(|w| find(&w.body.steps, name, false)) {
+        Some(true) => format!(
+            "{said}: the task is in a loop, and has been done several times. Read it in the loop, after the task, and `yield` what is wanted of it"
+        ),
+        Some(false) => format!(
+            "{said}: it is read in the steps after that task, and not before, beside or inside it"
+        ),
+        None => {
+            let mut names = vec![];
+            if let Some(w) = here {
+                fn gather<'s>(steps: &'s [Step], out: &mut Vec<&'s str>) {
+                    for s in steps {
+                        if let Step::Task(t) = s {
+                            out.push(&t.name);
+                        }
+                        s.blocks().into_iter().for_each(|b| gather(b, out));
+                    }
+                }
+                gather(&w.body.steps, &mut names);
+            }
+            format!(
+                "`work({name})`: this workflow has no task `{name}`{}",
+                crate::check::near(name, names.into_iter())
+            )
+        }
+    }
+}
+
+/// The two types it is made of, once the program is whole.
+pub fn derive_types(file: &mut File) -> Vec<String> {
+    if file.asked.is_empty() {
+        return vec![];
+    }
+    let mut wrong = vec![];
+    let field = |n: &str, t: Type| (n.to_string(), t);
+    let doc = |n: &str, d: &str| (n.to_string(), d.to_string());
+    let made = [
+        (
+            WORK,
+            vec![
+                field("so_far", Type::Text),
+                field("calls", Type::List(Box::new(Type::Named(CALL.into())))),
+                field("log", Type::Text),
+            ],
+            vec![
+                doc(
+                    "so_far",
+                    "its answer: whole, or as far as it had been written when the task was stopped",
+                ),
+                doc("calls", "the calls its agent made, in order"),
+                doc(
+                    "log",
+                    "what it said, what it called and what was answered, in order, as a text",
+                ),
+            ],
+        ),
+        (
+            CALL,
+            vec![
+                field("tool", Type::Text),
+                field("input", Type::Text),
+                field("answer", Type::Text),
+                field("ok", Type::Bool),
+            ],
+            vec![
+                doc("tool", "the tool, as the policy names it: `crm.find`"),
+                doc("input", "what it was given, as JSON"),
+                doc("answer", "what the agent was answered"),
+                doc("ok", "whether the tool did what it was asked"),
+            ],
+        ),
+    ];
+    for (name, fields, docs) in made {
+        match file.types.iter().find(|t| t.name == name) {
+            Some(t) if t.line == 0 => continue,
+            Some(t) => wrong.push(format!(
+                "line {}: `{name}` is the type of what `work(...)` gives, and this program has a type of that name: choose another",
+                t.line
+            )),
+            None => file.types.push(TypeDecl {
+                name: name.to_string(),
+                params: vec![],
+                labels: vec![],
+                origin: None,
+                fields,
+                docs,
+                choices: vec![],
+                untrusted: vec![],
+                variants: vec![],
+                line: 0,
+            }),
+        }
+    }
+    wrong
+}
+
+/// What is on record of the task at `at`.
+pub fn of(j: &crate::journal::Journal, at: &str) -> Value {
+    // In a test, an answer that was still on its way when the task was
+    // stopped: its wait has no end.
+    let begun = j.at(at).rev().find(|e| e["kind"] == "task.started");
+    let attempt = begun.and_then(|e| e["data"]["attempt"].as_u64());
+    let attempt = attempt.unwrap_or(1);
+    let wait = format!("{at}#answer{attempt}");
+    let cut = j
+        .recorded(&wait, "wait.started", 0)
+        .filter(|_| j.recorded(&wait, "wait.done", 0).is_none())
+        .map(|e| json!({"kind": "turn.dropped", "data": e["data"]}));
+    read(j.at(at).chain(&cut))
+}
+
+/// What is on record of a task, from the events of its place.
+pub fn read<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
+    let mut calls: Vec<Value> = vec![];
+    // Those that wait for their answer: by tool, the first first.
+    let mut open: Vec<usize> = vec![];
+    let mut log: Vec<String> = vec![];
+    let mut so_far = String::new();
+    let mut attempt = 1;
+    let words = |v: &Value| match v {
+        Value::String(s) => s.clone(),
+        Value::Null => String::new(),
+        v => expr::text(v),
+    };
+    for e in events {
+        let d = &e["data"];
+        match e["kind"].as_str().unwrap_or("") {
+            // An attempt taken up again goes on where it was.
+            "task.started" => {
+                let n = d["attempt"].as_u64().unwrap_or(1);
+                if n > attempt {
+                    log.push(format!("(attempt {n})"));
+                    so_far.clear();
+                    attempt = n;
+                }
+            }
+            "agent.turn" => {
+                let said = d["reply"]["text"].as_str().or(d["text"].as_str());
+                let said = said.unwrap_or("").trim();
+                if !said.is_empty() {
+                    log.push(said.to_string());
+                    so_far = said.to_string();
+                }
+                for c in d["reply"]["calls"].as_array().into_iter().flatten() {
+                    if c["name"] == "submit" {
+                        so_far = handed(&c["args"]);
+                    }
+                }
+            }
+            "tool.called" => {
+                open.push(calls.len());
+                calls.push(json!({
+                    "tool": d["tool"],
+                    "input": d["args"].to_string(),
+                    "answer": "",
+                    "ok": false,
+                }));
+            }
+            "tool.returned" | "tool.denied" => {
+                let tool = d["tool"].as_str().unwrap_or("");
+                let told = ["whole", "answer", "result", "why", "reason"];
+                let told = told.iter().map(|k| &d[*k]).find(|v| !v.is_null());
+                let answer = told.map(words).unwrap_or_default();
+                let ok = d["ok"].as_bool().unwrap_or(false);
+                let at = match open.iter().position(|i| calls[*i]["tool"] == tool) {
+                    Some(n) => open.remove(n),
+                    // One that was refused before it was made.
+                    None => {
+                        calls.push(json!({"tool": tool, "input": d["args"].to_string()}));
+                        calls.len() - 1
+                    }
+                };
+                log.push(format!(
+                    "called {tool} with {}: {} {}",
+                    calls[at]["input"].as_str().unwrap_or(""),
+                    if ok { "answered" } else { "failed," },
+                    expr::short(&json!(answer), SHOWN)
+                ));
+                calls[at]["answer"] = json!(answer);
+                calls[at]["ok"] = json!(ok);
+            }
+            "turn.dropped" => {
+                let cut = d["so_far"].as_str().unwrap_or("").trim_end();
+                if !cut.is_empty() {
+                    log.push(format!("{cut} (stopped here)"));
+                    so_far = cut.to_string();
+                }
+            }
+            "task.done" | "task.reused" if !d["output"].is_null() => {
+                so_far = words(&d["output"]);
+            }
+            _ => {}
+        }
+    }
+    json!({"so_far": so_far, "calls": calls, "log": log.join("\n")})
+}
+
+/// What a task hands in, as a text: the one value it is given under its own
+/// name, or all of it.
+fn handed(args: &Value) -> String {
+    match args.as_object() {
+        Some(m) if m.len() == 1 => m.values().next().map(expr::text).unwrap_or_default(),
+        _ => args.to_string(),
+    }
+}
+
+/// What a model had sent of a turn that was cut short.
+#[derive(Debug, Default, Clone)]
+pub struct Partial {
+    /// Its words.
+    pub text: String,
+    /// What it had written of the result it was handing in, as JSON.
+    pub submitted: String,
+}
+
+impl Partial {
+    pub fn said(&self) -> String {
+        match self.submitted.trim().is_empty() {
+            // Some models think aloud first, between two marks.
+            true => match self.text.split_once("</think>") {
+                Some((_, said)) => said.trim_start().to_string(),
+                None if self.text.trim_start().starts_with("<think>") => String::new(),
+                None => self.text.clone(),
+            },
+            false => begun_text(&self.submitted).unwrap_or_else(|| self.submitted.clone()),
+        }
+    }
+}
+
+/// The text of `{"reply": "Once upon a ti`: a JSON object of one text, cut
+/// anywhere. None where its value is not a text.
+fn begun_text(cut: &str) -> Option<String> {
+    if let Ok(Value::Object(m)) = serde_json::from_str::<Value>(cut) {
+        let m: Map<String, Value> = m;
+        return Some(handed(&Value::Object(m)));
+    }
+    let rest = cut.trim_start().strip_prefix('{')?.trim_start();
+    // A server with no tool calls of its own: `{"tool": "submit", "args": {`.
+    if rest.starts_with("\"tool\"") {
+        let (_, args) = rest.split_once("\"args\"")?;
+        return begun_text(args.trim_start().strip_prefix(':')?);
+    }
+    // The name, whole.
+    let mut names = serde_json::Deserializer::from_str(rest).into_iter::<String>();
+    names.next()?.ok()?;
+    let rest = rest[names.byte_offset()..].trim_start().strip_prefix(':')?;
+    let rest = rest.trim_start().strip_prefix('"')?;
+    // As much of the value as is a text: an escape cut in two is let go of.
+    let body = rest.trim_end_matches('\n');
+    (0..=12)
+        .filter_map(|n| body.len().checked_sub(n))
+        .filter(|n| body.is_char_boundary(*n))
+        .find_map(|n| serde_json::from_str::<String>(&format!("\"{}\"", &body[..n])).ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_answer_cut_anywhere_is_read_as_far_as_it_goes() {
+        let whole = r#"{"reply": "Il était \"une\" fois\n\ud83d\ude00 fin"}"#;
+        let text = "Il était \"une\" fois\n😀 fin";
+        assert_eq!(begun_text(whole).as_deref(), Some(text));
+        let mut last = 0;
+        for n in whole.find(": \"").unwrap() + 3..whole.len() - 1 {
+            if !whole.is_char_boundary(n) {
+                continue;
+            }
+            let got = begun_text(&whole[..n]).unwrap_or_else(|| panic!("{}", &whole[..n]));
+            assert!(text.starts_with(&got), "{got:?} of {:?}", &whole[..n]);
+            assert!(got.len() >= last, "{got:?}");
+            last = got.len();
+        }
+        assert_eq!(last, text.len());
+        assert_eq!(begun_text("{\"rep"), None);
+        assert_eq!(begun_text("{\"n\": 12"), None);
+    }
+}

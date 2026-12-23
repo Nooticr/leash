@@ -525,7 +525,12 @@ pub fn each_expr(file: &mut File, f: &mut dyn FnMut(&mut Expr)) {
                                 go(e, f);
                             }
                         }
-                        for e in a.returns.iter_mut().chain(&mut a.fails) {
+                        for e in a
+                            .returns
+                            .iter_mut()
+                            .chain(&mut a.fails)
+                            .chain(&mut a.so_far)
+                        {
                             go(e, f);
                         }
                     }

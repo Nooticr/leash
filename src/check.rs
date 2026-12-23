@@ -4182,7 +4182,10 @@ impl<'a> Checker<'a> {
                             .iter()
                             .flat_map(|a| {
                                 let args = a.calls.iter().flat_map(|(_, args)| args);
-                                args.map(|(_, e)| e).chain(&a.returns).chain(&a.fails)
+                                args.map(|(_, e)| e)
+                                    .chain(&a.so_far)
+                                    .chain(&a.returns)
+                                    .chain(&a.fails)
                             })
                             .chain(when);
                         for e in given {
@@ -6883,6 +6886,8 @@ impl<'a> Checker<'a> {
                     self.err(line, why);
                 }
             }
+            // The types pass says whether it is there to be read.
+            Expr::Rule(name, _) if name == crate::expr::WORK => {}
             Expr::Rule(name, args) if crate::expr::is_built_in(name) => {
                 let f = crate::math::function(name).expect("just asked");
                 if args.len() != f.params.len() {

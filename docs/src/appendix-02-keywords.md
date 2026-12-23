@@ -167,6 +167,7 @@ anywhere else: a value may be called `note` or `limit`.
 | `cascade` | judges asked one after another | [Judges](ch06-03-judges.md) |
 | `isolated` | `for … isolated as`: a loop whose items fail alone | [Control flow](ch03-05-control-flow.md) |
 | `trip`, `never` | `for … isolated as lost trip 5`: when failures stop the loop and fail the run (never, unless said) | [Control flow](ch03-05-control-flow.md) |
+| `work` | `work(look)`: what the agent of that task did: its calls, its log, and how far its answer had got | [Several agents](ch05-03-variants.md#what-the-one-before-did-worktask) |
 | `previous`, `round` | what a name was the round before; the round's number | [Control flow](ch03-05-control-flow.md) |
 
 ### Tools and data
@@ -251,7 +252,7 @@ anywhere else: a value may be called `note` or `limit`.
 | `given` | a context value, metric or note as the run begins | [Tests](ch14-01-tests.md) |
 | `given queue … has` | items in a queue before a test's run | [Notes and carried work](ch12-03-notes.md) |
 | `given … held`, `held shared`, `held for` | another run holds a lock as the test begins | [Locks and unique ids](ch12-04-locks.md#testing) |
-| `takes` | `task draft takes 5m returns …`: how long an answer is in coming | [Side by side](ch11-05-side-by-side.md) |
+| `takes`, `so_far` | `task draft takes 5m so_far "Dear" returns …`: how long an answer is in coming, and what is written meanwhile | [Side by side](ch11-05-side-by-side.md) |
 | `when` | a line that answers only where its condition holds | [Tests](ch14-01-tests.md#a-task-in-a-loop-when) |
 | `later` | time goes by in a test | [Tests](ch14-01-tests.md) |
 | `cancel` | the run is told to stop | [Tests](ch14-01-tests.md) |

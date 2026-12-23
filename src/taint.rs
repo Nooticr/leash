@@ -1231,6 +1231,15 @@ impl<'f> Taint<'f> {
                     ty,
                 }
             }
+            // What the agent of a task did: whatever it read may be in it.
+            Expr::Rule(name, args) if name == crate::expr::WORK => {
+                let done = args.first().and_then(|a| match a {
+                    Expr::Var(n) => self.vars.get(&crate::expr::work_key(n)),
+                    _ => None,
+                });
+                done.cloned()
+                    .unwrap_or_else(|| V::clean(Some(crate::work::ty())))
+            }
             Expr::Rule(name, args) | Expr::Agent(AgentRef { name, args, .. }) => {
                 let vals: Vec<V> = args.iter().map(|a| self.ev(a, loc)).collect();
                 if self.f.rule(name).is_some() {
@@ -2339,6 +2348,23 @@ impl<'f> Taint<'f> {
         }
         if origin.is_none() {
             origin = seen;
+        }
+        if self.f.asked.contains(&t.name) {
+            let did = match &origin {
+                Some(o) => T::of(format!(
+                    "what the agent of task `{}` did, which read {o}",
+                    t.name
+                ))
+                .with(if self.private { kinds } else { 0 }, None),
+                None => T::default(),
+            };
+            self.bind(
+                &crate::expr::work_key(&t.name),
+                V {
+                    t: did,
+                    ty: Some(crate::work::ty()),
+                },
+            );
         }
         let closed = self.closed(&t.out_type, 0);
         let result = match origin {

@@ -433,6 +433,21 @@ impl TestHost<'_> {
         req.attempt as usize - 1 + *n
     }
 
+    /// What the test says of this attempt of a task.
+    fn said_of(&mut self, task: &str, attempt: u32, scope: &Value) -> Option<&ScriptAttempt> {
+        let line = |s: &TestStep| matches!(s, TestStep::Task(n, ..) if n == task);
+        let lines = self.test.steps.iter().enumerate();
+        let lines = lines.filter(|(_, s)| line(s)).filter_map(|(i, s)| match s {
+            TestStep::Task(_, _, when) => Some((i, when)),
+            _ => None,
+        });
+        let at = self.pick(lines.collect(), scope, &format!("task {task}"));
+        let TestStep::Task(_, tries, _) = &self.test.steps[at.ok()??] else {
+            return None;
+        };
+        tries.get((attempt.max(1) as usize - 1).min(tries.len().saturating_sub(1)))
+    }
+
     /// What the test says this agent does on this turn.
     fn scripted(&mut self, req: &TurnRequest) -> Result<Turn, String> {
         if let Some(tape) = &self.tape {
@@ -486,6 +501,9 @@ impl TestHost<'_> {
         }
         // The model itself did not answer.
         if let Some(e) = &script.fails {
+            if let Some(cut) = &script.so_far {
+                req.wrote(&text_in(self.file, cut, req.scope)?);
+            }
             return Err(text_in(self.file, e, req.scope)?);
         }
         let Some(e) = &script.returns else {
@@ -649,20 +667,17 @@ impl Host for TestHost<'_> {
         if let Some(tape) = &self.tape {
             return tape.lock().unwrap().takes(task);
         }
-        let line = |s: &TestStep| matches!(s, TestStep::Task(n, ..) if n == task);
-        let lines = self.test.steps.iter().enumerate();
-        let lines = lines.filter(|(_, s)| line(s)).filter_map(|(i, s)| match s {
-            TestStep::Task(_, _, when) => Some((i, when)),
-            _ => None,
-        });
-        let at = self.pick(lines.collect(), scope, &format!("task {task}"));
-        let Ok(Some(TestStep::Task(_, tries, _))) = at.map(|i| i.map(|i| &self.test.steps[i]))
-        else {
-            return 0;
-        };
-        let nth = (attempt.max(1) as usize - 1).min(tries.len().saturating_sub(1));
-        let takes = tries.get(nth).and_then(|a| a.takes.as_deref());
+        let said = self.said_of(task, attempt, scope);
+        let takes = said.and_then(|a| a.takes.as_deref());
         takes.and_then(crate::expr::duration_ms).unwrap_or(0).max(0) as u64
+    }
+
+    fn so_far(&mut self, task: &str, attempt: u32, scope: &Value) -> Option<String> {
+        if let Some(tape) = &self.tape {
+            return tape.lock().unwrap().so_far(task);
+        }
+        let e = self.said_of(task, attempt, scope)?.so_far.clone()?;
+        text_in(self.file, &e, scope).ok()
     }
 
     fn tool_takes(&mut self, full: &str, args: &Value) -> u64 {

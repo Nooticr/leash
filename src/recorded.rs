@@ -37,6 +37,8 @@ struct Try {
     calls: Vec<(String, Value)>,
     /// Its answer never came: another way of a race did first.
     lost: bool,
+    /// What it had written when it was stopped, or stopped by itself.
+    so_far: Option<String>,
     says: Says,
 }
 
@@ -94,6 +96,8 @@ pub(crate) struct Tape {
     tasks: HashMap<String, Vec<Try>>,
     /// Tasks whose every try was left behind by a race.
     lost: HashSet<String>,
+    /// What the model of a task had written when it was stopped.
+    so_far: HashMap<String, String>,
     /// By the tool's short name and its arguments.
     tools: Vec<(String, Value, Vec<Says>)>,
     /// How many times each was asked for.
@@ -230,6 +234,18 @@ impl Tape {
                             }
                         }
                     }
+                }
+                // Cut short, with something written.
+                "turn.dropped" if d["so_far"].is_string() => {
+                    let tries = tape.tasks.entry(path.clone()).or_default();
+                    if !open.get(&path).copied().unwrap_or(false) || tries.is_empty() {
+                        tries.push(Try::default());
+                        open.insert(path.clone(), true);
+                    }
+                    if let Some(now) = tries.last_mut() {
+                        now.so_far = d["so_far"].as_str().map(String::from);
+                    }
+                    tape.so_far.insert(name, text(&d["so_far"]).to_string());
                 }
                 "task.attempt_resumed" => {
                     let made = tape.tasks.get(&path).and_then(|t| t.last());
@@ -435,7 +451,9 @@ impl Tape {
                 "wait.started" if d["parked"] == true => {
                     parked.insert(addr);
                 }
-                "wait.done" if !parked.contains(&addr) => {}
+                // One slept through goes by at once in a test, but in a race
+                // with an answer that never comes.
+                "wait.done" if !raced && !parked.contains(&addr) => {}
                 "wait.done" | "signal.timeout" | "ask.timeout" | "ask.escalated"
                 | "lock.timeout" => {
                     tape.outside.push(Outside::Time {
@@ -596,7 +614,12 @@ impl Tape {
                 text: "(nothing handed in)".into(),
                 ..Default::default()
             }),
-            Says::Fails(why) => Err(why.clone()),
+            Says::Fails(why) => {
+                if let Some(cut) = &this.so_far {
+                    req.wrote(cut);
+                }
+                Err(why.clone())
+            }
             Says::Returns(v) => {
                 let out = req
                     .tools
@@ -621,6 +644,10 @@ impl Tape {
             true => 3_600_000,
             false => 0,
         }
+    }
+
+    pub(crate) fn so_far(&self, task: &str) -> Option<String> {
+        self.so_far.get(task).cloned()
     }
 
     pub(crate) fn answers_for(&self, name: &str) -> bool {
@@ -1296,6 +1323,9 @@ impl Writer<'_> {
         if t.lost {
             parts.push("takes 1h".into());
         }
+        if let Some(cut) = &t.so_far {
+            parts.push(format!("so_far {}", quoted(cut)));
+        }
         parts.extend(self.says(&t.says, ty, &format!("task `{name}`")));
         let then = if first { "" } else { "then " };
         format!("{then}{}", parts.join(" "))
@@ -1328,6 +1358,7 @@ impl Writer<'_> {
             if places.is_empty() {
                 let lost = Try {
                     lost: true,
+                    so_far: tape.so_far.get(name).cloned(),
                     says: Says::Fails("another way of the race came first".into()),
                     ..Try::default()
                 };

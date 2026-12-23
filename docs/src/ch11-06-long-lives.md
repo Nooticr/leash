@@ -13,7 +13,7 @@ nothing else.
 
 ## The form
 
-*Listing 11-40: the form of `begin again`*
+*Listing 11-41: the form of `begin again`*
 
 ```leash,fragment
 begin again(<input>: <value>, ...)
@@ -22,7 +22,7 @@ begin again(<input>: <value>, ...)
 It is the last step of a workflow, or of a branch, as `return` is. An input that is not
 named keeps the value this run has.
 
-*Listing 11-41: an account, one run after the other (main.leash)*
+*Listing 11-42: an account, one run after the other (main.leash)*
 
 ```leash
 use roles { owner }
@@ -118,7 +118,7 @@ The same shape is a schedule that a person makes while the program runs, at an h
 their own, where a `schedule` line is written in the program and is the same for
 everybody:
 
-*Listing 11-42: a reminder at the hour somebody chose (main.leash)*
+*Listing 11-43: a reminder at the hour somebody chose (main.leash)*
 
 ```leash
 use roles { owner }
@@ -147,7 +147,7 @@ ok    today at eight, then tomorrow  (8 events)
 
 ## What is refused
 
-*Listing 11-43: beginning again from inside a loop (main.leash)*
+*Listing 11-44: beginning again from inside a loop (main.leash)*
 
 ```leash,fails
 use roles { owner }
