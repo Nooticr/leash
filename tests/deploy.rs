@@ -605,6 +605,15 @@ fn the_server_moves_waiting_runs_at_start_and_says_version_deployed_once() {
     // The first start of the program here is no deployment.
     assert!(listening(&at).is_empty());
 
+    // The question is on the journal a moment before the walk that wrote it
+    // lets the run go, and a run being played is not moved.
+    for _ in 0..200 {
+        if !at.runs.join(format!("{id}.jsonl.playing")).exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+
     // The program is edited and the server started again.
     let two = serve(
         &src(AUTO, "first?", "second, reworded?", "TWO", LISTEN),
