@@ -135,6 +135,13 @@ leash: a workflow language for agents
                                          what the live scoring found: for each `eval live`, how many
                                          runs were scored and how often each criterion held. Exits 1
                                          when one is under its `at least`
+  leash tune   <program> <task|agent> --limit '2.00 USD' | --plays N [--by AGENT]
+               [--eval TITLE] [--tries 8] [--times N] [--parallel N] [--runs DIR] [--format json]
+                                         other words for a task's `goal` or an agent's `system`, tried
+                                         on half the cases of an eval: right answers as examples, and
+                                         texts AGENT writes from what went wrong. The best
+                                         is played beside today's on the other half; one that does
+                                         better there is a proposal of `leash learn`
   leash learn  <program> [list | show ID | approve ID | reject ID | apply ID]
                [--runs DIR] [--since 30d] [--min 3] [--workflow NAME] [--all-versions yes]
                [--judge AGENT] [--json yes]
@@ -359,6 +366,7 @@ The NATS transport speaks TLS with `tls://host:4222`, and the server's certifica
 | `leash costs <program> [--runs DIR] [--by workflow\|step\|agent\|model\|version\|tenant\|day] [--since DATE] [--until DATE] [--format text\|json\|csv]` | what runs spent across every run in DIR: per group the runs, model turns, input, output and cache-read tokens, money (each currency apart) and tool calls, most money first, with a total (read-only; no model) |
 | `leash costs <RUN.jsonl> [--turns yes] [--format text\|json\|csv]` | what one run spent, step by step, the dearest first: turns, tokens read afresh, written to and read back from the provider's cache, tokens written, money; `--turns`: every turn in order |
 | `leash scores <program> [--runs DIR] [--format json]` | what the live scoring found; exits 1 when a score is under its `at least` |
+| `leash tune <program> <task\|agent> --limit "2.00 USD"\|--plays N [--by AGENT] [--eval TITLE] [--tries 8] [--times N] [--parallel N] [--runs DIR] [--format json]` | other words for a task's `goal` or an agent's `system`, tried on half the cases of an eval and judged on the other half; one that does better is a proposal of `leash learn` |
 | `leash learn <program> [list\|show ID\|approve ID\|reject ID\|apply ID] [--runs DIR] [--since 30d] [--min 3] [--judge AGENT]` | what keeps being refused and one proposed change for each group (a computed `ensure`, or a criterion); nothing applies until approved (§9); reads journals, no model unless `--judge` |
 | `leash judges <program> [--runs DIR] [--since 30d] [--max-false-yes 10] [--min 5] [--check yes]` | each judge and criterion against what the owner decided: agreement, false yes, false no; flags a judge that passes what the owner rejects (§9); read-only |
 | `leash steps <program> [--runs DIR] [--since 7d] [--workflow NAME] [--all-versions yes] [--json yes]` | per task across finished runs: attempts, first-try pass rate, refusing `ensure`s, judge refusals, escalations, tokens and money per agent, and whether the small model holds it; thresholds `--holds-first-try 80`, `--holds-escalation 10`, `--hand-over-escalation 50`, `--hand-over-first-try 30`, `--min-runs 5` (§9); read-only |

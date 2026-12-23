@@ -32,23 +32,23 @@ pub struct Options {
 
 /// One run of one case.
 #[derive(Debug, Clone)]
-struct Played {
+pub(crate) struct Played {
     /// Which of the agents an `against` names played it (0 without one).
-    agent: usize,
-    case: usize,
-    time: u32,
-    state: String,
-    reason: String,
-    result: Value,
+    pub agent: usize,
+    pub case: usize,
+    pub time: u32,
+    pub state: String,
+    pub reason: String,
+    pub result: Value,
     /// Each score, held or not, and why not when it could not be read.
-    scores: Vec<(bool, String)>,
-    cost: Value,
-    seconds: f64,
-    journal: String,
+    pub scores: Vec<(bool, String)>,
+    pub cost: Value,
+    pub seconds: f64,
+    pub journal: String,
 }
 
 /// The cases of an eval, from the file it names or as written.
-fn cases(p: &Program, ev: &EvalDecl) -> Result<Vec<Value>, String> {
+pub(crate) fn cases(p: &Program, ev: &EvalDecl) -> Result<Vec<Value>, String> {
     match &ev.cases {
         EvalCases::List(e) => match crate::testing::eval_in(&p.file, e, &Value::Null)? {
             Value::Array(items) => Ok(items),
@@ -122,6 +122,7 @@ fn play(
     for _ in 0..200 {
         let r = crate::Engine::live_sharing(p, shared)
             .keep_version(false)
+            .kept_results(false)
             .trials(trials.clone())
             .journal(&path)
             .run(Some(&ev.workflow), &inputs, &json!({}), &ev.role);
@@ -235,6 +236,79 @@ fn players(
         .collect())
 }
 
+/// Plays these cases (each with which time it is), so many side by side, and
+/// scores them.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn side_by_side(
+    p: &Program,
+    ev: &EvalDecl,
+    who: Option<&(String, String)>,
+    shared: &crate::Shared,
+    opts: &Options,
+    dir: &Path,
+    cases: &[Value],
+    jobs: &[(usize, u32)],
+) -> Vec<Played> {
+    let next = AtomicUsize::new(0);
+    let done: Mutex<Vec<Played>> = Mutex::new(vec![]);
+    let width = opts.parallel.max(1).min(jobs.len());
+    std::thread::scope(|sc| {
+        for _ in 0..width {
+            sc.spawn(|| loop {
+                let k = next.fetch_add(1, Ordering::SeqCst);
+                let Some(&(c, t)) = jobs.get(k) else { break };
+                let case = &cases[c];
+                let journal = dir.join(format!("case{}-run{}.jsonl", c + 1, t + 1));
+                let (outcome, cost, seconds) =
+                    play(p, ev, who, (shared, &opts.trials), case, &journal);
+                let (state, reason, result) = match outcome {
+                    Outcome::Done(v) => ("done", String::new(), v),
+                    Outcome::Failed(m) => ("failed", m, Value::Null),
+                    Outcome::Waiting => ("waiting", String::new(), Value::Null),
+                    Outcome::Cancelled(who) => ("cancelled", who.told(), Value::Null),
+                };
+                let scores = ev
+                    .scores
+                    .iter()
+                    .map(|s| {
+                        if state == "done" {
+                            score(p, &s.cond, case, &result)
+                        } else {
+                            (false, format!("the run ended {state}"))
+                        }
+                    })
+                    .collect();
+                let played = Played {
+                    agent: 0,
+                    case: c,
+                    time: t,
+                    state: state.into(),
+                    reason,
+                    result,
+                    scores,
+                    cost,
+                    seconds,
+                    journal: journal.to_string_lossy().to_string(),
+                };
+                if opts.progress {
+                    let held = played.scores.iter().filter(|(b, _)| *b).count();
+                    eprintln!(
+                        "  {}case {} run {}: {}, {held}/{} scores held, {:.0} s",
+                        who.map(|(_, n)| format!("{n}, ")).unwrap_or_default(),
+                        c + 1,
+                        t + 1,
+                        played.state,
+                        played.scores.len(),
+                        played.seconds
+                    );
+                }
+                done.lock().unwrap().push(played);
+            });
+        }
+    });
+    done.into_inner().unwrap()
+}
+
 /// Plays one eval and says how it went: a report as JSON. An eval with
 /// `against` is played once by each of its agents, one agent after the
 /// other (a model is loaded once, used for all its runs, and let go before
@@ -272,66 +346,9 @@ pub fn run(p: &Program, ev: &EvalDecl, opts: &Options) -> Result<Value, String> 
             None => dir.clone(),
         };
         crate::private::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let next = AtomicUsize::new(0);
-        let done: Mutex<Vec<Played>> = Mutex::new(vec![]);
-        let width = opts.parallel.max(1).min(jobs.len());
-        std::thread::scope(|sc| {
-            for _ in 0..width {
-                sc.spawn(|| loop {
-                    let k = next.fetch_add(1, Ordering::SeqCst);
-                    let Some(&(c, t)) = jobs.get(k) else { break };
-                    let case = &cases[c];
-                    let journal = dir.join(format!("case{}-run{}.jsonl", c + 1, t + 1));
-                    let (outcome, cost, seconds) =
-                        play(p, ev, who.as_ref(), (&shared, &opts.trials), case, &journal);
-                    let (state, reason, result) = match outcome {
-                        Outcome::Done(v) => ("done", String::new(), v),
-                        Outcome::Failed(m) => ("failed", m, Value::Null),
-                        Outcome::Waiting => ("waiting", String::new(), Value::Null),
-                        Outcome::Cancelled(who) => ("cancelled", who.told(), Value::Null),
-                    };
-                    let scores = ev
-                        .scores
-                        .iter()
-                        .map(|s| {
-                            if state == "done" {
-                                score(p, &s.cond, case, &result)
-                            } else {
-                                (false, format!("the run ended {state}"))
-                            }
-                        })
-                        .collect();
-                    let played = Played {
-                        agent: ai,
-                        case: c,
-                        time: t,
-                        state: state.into(),
-                        reason,
-                        result,
-                        scores,
-                        cost,
-                        seconds,
-                        journal: journal.to_string_lossy().to_string(),
-                    };
-                    if opts.progress {
-                        let held = played.scores.iter().filter(|(b, _)| *b).count();
-                        eprintln!(
-                            "  {}case {} run {}: {}, {held}/{} scores held, {:.0} s",
-                            who.as_ref()
-                                .map(|(_, n)| format!("{n}, "))
-                                .unwrap_or_default(),
-                            c + 1,
-                            t + 1,
-                            played.state,
-                            played.scores.len(),
-                            played.seconds
-                        );
-                    }
-                    done.lock().unwrap().push(played);
-                });
-            }
-        });
-        all.extend(done.into_inner().unwrap());
+        let mut mine = side_by_side(p, ev, who.as_ref(), &shared, opts, &dir, &cases, &jobs);
+        mine.iter_mut().for_each(|r| r.agent = ai);
+        all.extend(mine);
         // This agent's model is let go before the next one's is loaded.
         shared.stop();
     }
@@ -369,7 +386,7 @@ pub fn run(p: &Program, ev: &EvalDecl, opts: &Options) -> Result<Value, String> 
 }
 
 /// "0.001500" in millionths.
-fn micros_of(s: &str) -> i64 {
+pub(crate) fn micros_of(s: &str) -> i64 {
     let (whole, frac) = s.split_once('.').unwrap_or((s, ""));
     let frac: String = frac.chars().chain(std::iter::repeat('0')).take(6).collect();
     whole.parse::<i64>().unwrap_or(0) * 1_000_000 + frac.parse::<i64>().unwrap_or(0)

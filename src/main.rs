@@ -153,6 +153,13 @@ const USAGE: &str = "leash: a workflow language for agents
                                          turns, tokens read afresh, written to and read back from the
                                          provider's cache, tokens written, money. --turns: every turn
                                          in the order it was taken
+  leash tune   <program> <task|agent> --limit '2.00 USD' | --plays N [--by AGENT]
+               [--eval TITLE] [--tries 8] [--times N] [--parallel N] [--runs DIR] [--format json]
+                                         other words for a task's `goal` or an agent's `system`, tried
+                                         on half the cases of an eval: right answers as examples, and
+                                         texts AGENT writes from what went wrong. The best
+                                         is played beside today's on the other half; one that does
+                                         better there is a proposal of `leash learn`
   leash learn  <program> [list | show ID | approve ID | reject ID | apply ID]
                [--runs DIR] [--since 30d] [--min 3] [--workflow NAME] [--all-versions yes]
                [--judge AGENT] [--json yes]
@@ -572,6 +579,8 @@ fn real_main() -> i32 {
                 | "steps"
                 | "calls"
                 | "learn"
+                | "tune"
+                | "trial"
                 | "judges"
                 | "schedule"
                 | "team"
@@ -733,6 +742,7 @@ fn real_main() -> i32 {
         Some("calls") if pos.len() == 2 => cmd_calls(&pos[1], &flags),
         Some("adopt") if pos.len() == 3 => cmd_adopt(&pos[1], &pos[2], &flags),
         Some("learn") if (2..=4).contains(&pos.len()) => cmd_learn(&pos[1..], &flags),
+        Some("tune") if pos.len() == 3 => cmd_tune(&pos[1], &pos[2], &flags),
         Some("judges") if pos.len() == 2 => cmd_judges(&pos[1], &flags),
         Some("serve") if pos.len() == 2 => cmd_serve(&pos[1], &flags),
         Some("shard") if pos.len() == 3 => match pos[2].parse::<u64>() {
@@ -6417,7 +6427,16 @@ fn cmd_learn(args: &[String], flags: &HashMap<String, String>) -> Result<i32, St
                         p["id"].as_str().unwrap_or(""),
                         p["status"].as_str().unwrap_or(""),
                         p["task"].as_str().unwrap_or(""),
-                        p["line"].as_str().unwrap_or("")
+                        match p["kind"] == "wording" {
+                            true => format!(
+                                "other words: {}",
+                                p["line"].as_str().unwrap_or("").replace('\n', " ")
+                            )
+                            .chars()
+                            .take(100)
+                            .collect::<String>(),
+                            false => p["line"].as_str().unwrap_or("").to_string(),
+                        }
                     );
                 }
             }
@@ -6453,6 +6472,53 @@ fn cmd_learn(args: &[String], flags: &HashMap<String, String>) -> Result<i32, St
             "`leash learn <program> [list | show ID | approve ID | reject ID | apply ID]`".into(),
         ),
     }
+}
+
+/// The words of a task or of an agent, searched against an eval.
+fn cmd_tune(path: &str, target: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+    let program = load(path)?;
+    if let Some(m) = program.missing_keys() {
+        return Err(m);
+    }
+    let number = |k: &str| -> Result<Option<usize>, String> {
+        flags
+            .get(k)
+            .map(|v| {
+                (v.parse::<usize>().ok())
+                    .filter(|n| *n >= 1)
+                    .ok_or(format!("--{k} takes a whole number, 1 or more, not `{v}`"))
+            })
+            .transpose()
+    };
+    let limit = match flags.get("limit") {
+        None => None,
+        Some(v) => {
+            let m = leash::money::Money::parse(v)
+                .map_err(|e| format!("--limit: {e} (`--limit \"2.00 USD\"`)"))?;
+            let cents = 10i64.pow(leash::money::decimals(&m.currency).unwrap_or(2));
+            Some((m.minor.saturating_mul(1_000_000) / cents, m.currency))
+        }
+    };
+    let o = leash::tune::Options {
+        by: flags.get("by").cloned(),
+        eval: flags.get("eval").cloned(),
+        limit,
+        plays: number("plays")?,
+        tries: number("tries")?.unwrap_or(8),
+        times: number("times")?.map(|n| n as u32),
+        parallel: number("parallel")?.unwrap_or(1),
+        runs: flags.get("runs").map_or("runs", String::as_str).into(),
+    };
+    let r = leash::tune::run(&program, path, target, &o, &|l| eprintln!("{l}"))?;
+    if flags.get("format").is_some_and(|f| f == "json") {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&r).map_err(|e| e.to_string())?
+        );
+    } else {
+        print!("{}", leash::tune::text(&r, path));
+    }
+    Ok(0)
 }
 
 /// How far each judge can be trusted, from what the owner decided.

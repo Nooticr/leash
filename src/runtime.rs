@@ -1013,6 +1013,8 @@ pub struct Runtime<'a, 'h> {
     /// Which agent each `trial` gives a run that begins (`trial.rs`): said on
     /// its first line, and read from there.
     pub trials: crate::trial::Take,
+    /// Whether `reuse:` looks for a kept result, and keeps one.
+    pub(crate) kept_results: bool,
     /// The moment the gates weigh the call in hand at, from the journal.
     call_at: Option<u64>,
     /// Whether the program has any policy of an agent's own: then each
@@ -1181,6 +1183,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             profile: Value::Null,
             chosen: Value::Null,
             trials: Default::default(),
+            kept_results: true,
             call_at: None,
             scoped: crate::policy_scope::scoped(file),
             spawner: None,
@@ -1448,6 +1451,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             profile: self.profile.clone(),
             chosen: self.chosen.clone(),
             trials: self.trials.clone(),
+            kept_results: self.kept_results,
             call_at: None,
             scoped: self.scoped,
             spawner: self.spawner.clone(),

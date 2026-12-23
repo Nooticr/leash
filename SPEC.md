@@ -9348,6 +9348,60 @@ they do not. It calls no model to group or to propose, and it changes nothing.
   is on the new one. The program is otherwise never touched, by `leash learn`
   or by a run.
 
+### Other words, measured: `leash tune`
+
+`leash learn` adds a check for what keeps being refused. `leash tune` looks for
+other **words** to ask with: the `goal` of a task, or the `system` of an agent,
+tried against an `eval`.
+
+```sh
+leash tune . route --by coach --limit "2.00 USD"     # the goal of the task `route`
+leash tune . sorter --by coach --plays 300           # the `system` of the agent `sorter`
+```
+
+- *Two halves.* The cases of the eval (8 at least) are parted in two, always
+  the same way, by a hash of the eval's title and of the case, with as many of
+  each right answer in both where the cases name it. Texts are chosen on one
+  half. The other is kept until the end, and only what is measured there
+  counts: a text chosen on some cases does well on those cases.
+- *What is tried*, up to `--tries` texts (8). For a `goal`, **examples** put
+  before the text there is: values of a case and the right answer to them. The
+  answer is what the case says (`score ... : result == case.kind`), when the
+  result of the run is the task's own; else that of a run that was right at the
+  first try. There are examples only where there are two kinds of answer at
+  least, and never of more than half the cases. No model is asked for them. A
+  case whose answer a text holds is not counted for it. What an example shows is a case's own
+  values, and it ends in the program's text: read it before it is applied when
+  the cases are of real people. Then, with `--by AGENT`, texts that agent
+  writes. It is told the best text so far, the checks of the task, up to six
+  runs that went wrong (the values, the answer, the score that did not hold and
+  what it read of the case, what was refused), and how each text tried did.
+- *What is kept in every text.* The values (`{customer.name}`) are all there,
+  written as they were, and no other is named: the agent is asked again until
+  they are, and the program with the new text is checked whole before a run is
+  played on it. The checks of the task are not touched, nor is anything else.
+- *Which is better.* The scores that held, over the runs; with as many, the
+  fewer answers refused on the way. A text is let go of as soon as what is
+  left to play could not make it better than the best so far.
+- *At the end* the best text and the one there is are both played on the cases
+  held back. How often chance alone would do as much is worked out from the
+  cases that differ (the sign test). When it did better there, and chance would
+  do so less than one time in five, the change is written to the log of
+  `leash learn` as a proposal, with what was measured. Else nothing is proposed,
+  and it says what it measured. The owner runs `show`, `approve`, `apply`:
+  **the program is not touched before that**.
+  Words that have changed since are not replaced: it says to measure anew.
+- *What it may spend* is said each time: `--limit "2.00 USD"`, counted from the
+  agents' `price`, or `--plays N` runs. The runs of the end are set aside from
+  the beginning, and a run is not begun when one as dear as the dearest so far
+  would pass the limit. `--parallel N` runs go side by side.
+- *What the agent of `--by` reads* is what the task's own agent was given, and
+  what the scores read of the cases. The policy holds for it: kinds of data
+  masked or denied to its model are masked or denied here.
+- The runs are played as `leash eval` plays them, with real models and real
+  tools, in `.leash/tune/`. In both, a task that says `reuse:` is done anew each
+  time: a kept result, counted five times, measures nothing.
+
 ### How far a judge can be trusted: `leash judges`
 
 `leash judges <program> [--runs DIR] [--since 30d] [--workflow NAME]
@@ -10991,6 +11045,7 @@ that holds it.
 | `leash costs <program> [--runs DIR] [--by workflow\|step\|agent\|model\|version\|tenant\|day] [--since DATE] [--until DATE] [--format text\|json\|csv]` | what runs spent across every run in DIR: per group the runs, model turns, input, output and cache-read tokens, money (each currency apart) and tool calls, most money first, with a total (read-only; no model) |
 | `leash costs <RUN.jsonl> [--turns yes] [--format text\|json\|csv]` | what one run spent, step by step, the dearest first: turns, tokens read afresh, written to and read back from the provider's cache, tokens written, money; `--turns`: every turn in order |
 | `leash score <program> [--runs DIR] [--eval NAME]`, `leash scores <program> [--runs DIR] [--format json]` | score the share of finished runs an `eval live` names, with its judge; what the scoring found (§9) |
+| `leash tune <program> <task\|agent> --limit "2.00 USD"\|--plays N [--by AGENT] [--eval TITLE] [--tries 8] [--times N] [--parallel N] [--runs DIR] [--format json]` | other words for a task's `goal` or an agent's `system`, tried on half the cases of an eval and judged on the other half; one that does better is a proposal of `leash learn` |
 | `leash learn <program> [list\|show ID\|approve ID\|reject ID\|apply ID] [--runs DIR] [--since 30d] [--min 3] [--judge AGENT]` | what keeps being refused, and one proposed change for each group: a computed `ensure`, or a criterion; nothing applies until approved (§9) |
 | `leash judges <program> [--runs DIR] [--since 30d] [--max-false-yes 10] [--min 5] [--check yes]` | each judge, and each criterion, against what the owner decided: agreement, false yes, false no; flags a judge that passes what the owner rejects (§9) |
 | `leash calls <program> [--workflow NAME] [--runs DIR] [--since 7d] [--state STATE] [--json yes]` | every workflow an agent started as a tool, across the runs under DIR: run, when, task, agent, state (running, waiting on a person, done, failed) and what it gave; `--workflow` takes its path, its name or the name the model is shown (§4, *A workflow offered as a tool*) |
@@ -11806,6 +11861,12 @@ prints the command if it is not; `leash deploy` never stores credentials.
   tools answered is held to `ensure worked_out.contains(parcel)`.
 - **A `trial`** was tried on hundreds of runs of stand-in models, and on no
   customer.
+- **`leash tune`** was tried on two small models running here, Qwen2.5 0.5B and
+  3B, on up to eighty messages written for it, and on no paid model. It searches
+  one text at a time, not those of several steps together. On the 3B and eighty
+  messages, the examples it chose held on the forty held back, in two searches
+  (34 right against 25, and 35 against 23); of the eight texts the 3B wrote
+  itself none did better than them. On the 0.5B nothing held.
 - **An eval's cases are not the customers.** An `against` measures an agent on the cases it is given: a model that holds
   its bars on them may not on emails unlike them (compare/care/README.md).
 - **`migrate`** refuses as soon as a played step moved or was rewritten: that

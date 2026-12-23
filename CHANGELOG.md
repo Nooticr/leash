@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+**Other words, measured.** `leash tune . route --by coach --limit "2.00 USD"` tries
+other texts for a task's `goal` or an agent's `system` against an `eval`: right
+answers shown as examples, and texts an agent of yours writes from what went wrong.
+They are chosen on half the cases and judged on the other half. One that does better
+there, by more than chance would often do, becomes a proposal of `leash learn`: you
+read the lines, approve them, apply them. The checks are never touched.
+
+- An `eval` no longer counts a result kept by `reuse:`: it asks the model each time.
+
 **Two agents on real runs.** `trial short_letters { agent: writer  tries: shorter
 20%  by: customer.id }` gives one customer in five another agent in the place of
 `writer`, always the same one, on the first line of the run. Its policies and

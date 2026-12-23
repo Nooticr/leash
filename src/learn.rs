@@ -870,10 +870,14 @@ fn task_ensures(program: &Program, task: &str) -> (Option<String>, Option<usize>
 pub struct Proposal {
     pub id: String,
     pub task: String,
-    /// `ensure` or `criterion`.
+    /// `ensure`, `criterion` or `wording` (`leash tune`).
     pub kind: &'static str,
-    /// The line to add, as it is written in the program.
+    /// The line to add, as it is written in the program; for a wording, the
+    /// text that takes the place of `was`.
     pub line: String,
+    /// For a wording: whose text it is (`task`, `agent`), and the text it was
+    /// measured against, as it is written in the program.
+    pub was: Option<(String, String)>,
     /// The rubric it goes into (a criterion), when the task has one.
     pub rubric: Option<String>,
     pub because: String,
@@ -884,8 +888,13 @@ pub struct Proposal {
 
 impl Proposal {
     pub fn json(&self) -> Value {
-        json!({"id": self.id, "task": self.task, "kind": self.kind, "line": self.line, "rubric": self.rubric,
-            "because": self.because, "count": self.count, "runs": self.runs, "evidence": self.evidence})
+        let mut j = json!({"id": self.id, "task": self.task, "kind": self.kind, "line": self.line, "rubric": self.rubric,
+            "because": self.because, "count": self.count, "runs": self.runs, "evidence": self.evidence});
+        if let Some((what, was)) = &self.was {
+            j["what"] = json!(what);
+            j["was"] = json!(was);
+        }
+        j
     }
 }
 
@@ -893,6 +902,30 @@ fn id_of(task: &str, line: &str) -> String {
     use sha2::{Digest, Sha256};
     let h = Sha256::digest(format!("{task}\u{0}{line}").as_bytes());
     h.iter().take(4).map(|b| format!("{b:02x}")).collect()
+}
+
+/// Other words for the `goal` of a task or the `system` of an agent, and what
+/// was measured with them.
+pub(crate) fn wording(
+    what: &str,
+    name: &str,
+    line: &str,
+    was: &str,
+    because: String,
+    runs: usize,
+) -> Proposal {
+    Proposal {
+        id: id_of(name, line),
+        task: name.to_string(),
+        kind: "wording",
+        line: line.to_string(),
+        was: Some((what.to_string(), was.to_string())),
+        rubric: None,
+        because,
+        count: runs,
+        runs,
+        evidence: vec![],
+    }
 }
 
 fn criterion_text(reason: &str) -> String {
@@ -1027,6 +1060,7 @@ fn propose(
             task: g.task.clone(),
             kind: "ensure",
             line,
+            was: None,
             rubric: None,
             because: format!(
                 "{} (\"{}\", {}x in {} run(s)); {because}",
@@ -1069,6 +1103,7 @@ fn propose(
             task: g.task.clone(),
             kind: "criterion",
             line,
+            was: None,
             rubric,
             because: format!(
                 "{} (\"{}\", {}x in {} run(s))",
@@ -1234,21 +1269,24 @@ pub fn status_of(log: &[Value], id: &str) -> &'static str {
 /// Writes what is new to the log: a proposal already on it, or one the
 /// owner rejected, is not written again.
 pub fn record(r: &Report, runs: &Path, plan: &str) -> Result<usize, String> {
-    let log = read_log(runs);
     let mut n = 0;
-    for (_, p) in &r.groups {
-        let Some(p) = p else { continue };
-        if status_of(&log, &p.id) != "new" {
-            continue;
-        }
-        let mut e = p.json();
-        e["event"] = json!("proposed");
-        e["at"] = json!(now_ms());
-        e["version"] = json!(plan);
-        append(runs, e)?;
-        n += 1;
+    for p in r.groups.iter().filter_map(|(_, p)| p.as_ref()) {
+        n += record_one(p, runs, plan)? as usize;
     }
     Ok(n)
+}
+
+/// Writes one, unless the log has it.
+pub(crate) fn record_one(p: &Proposal, runs: &Path, plan: &str) -> Result<bool, String> {
+    if status_of(&read_log(runs), &p.id) != "new" {
+        return Ok(false);
+    }
+    let mut e = p.json();
+    e["event"] = json!("proposed");
+    e["at"] = json!(now_ms());
+    e["version"] = json!(plan);
+    append(runs, e)?;
+    Ok(true)
 }
 
 /// What the log holds, one line each, proposals only.
@@ -1329,6 +1367,12 @@ fn patched(program: &Program, p: &Proposal) -> Result<(String, String, String), 
             let _ = std::fs::remove_dir_all(&probe);
             return ok.map(|_| (f.clone(), src, new));
         }
+    }
+    if let Some((what, _)) = &p.was {
+        return Err(format!(
+            "the words of {what} `{}` are no longer those this was measured against: `leash tune` measures it anew",
+            p.task
+        ));
     }
     Err(format!(
         "the program has no place for it: no task `{}`{}",
@@ -1419,6 +1463,9 @@ fn find_decl(src: &str, head: &str) -> Option<usize> {
 /// The source with the proposal's line put in, or None if this file has no
 /// place for it.
 fn insert(src: &str, p: &Proposal) -> Option<String> {
+    if let Some((what, was)) = &p.was {
+        return crate::tune::replaced(src, what, &p.task, was, &p.line);
+    }
     let (head, anchor_criterion) = match &p.rubric {
         Some(r) => (format!("rubric {r}"), true),
         None => (format!("task {}", p.task), false),
@@ -1503,11 +1550,21 @@ pub fn patch_text(program: &Program, p: &Proposal) -> Result<String, String> {
         p.id,
         at + 1
     );
+    // The lines both end with: what stands between them and `at` changed.
+    let most = a.len().min(b.len()) - at;
+    let tail = (0..most)
+        .take_while(|i| a[a.len() - 1 - i] == b[b.len() - 1 - i])
+        .count();
     for l in &b[at.saturating_sub(2)..at] {
         s.push_str(&format!(" {l}\n"));
     }
-    s.push_str(&format!("+{}\n", b[at]));
-    for l in b.iter().skip(at + 1).take(2) {
+    for l in &a[at..a.len() - tail] {
+        s.push_str(&format!("-{l}\n"));
+    }
+    for l in &b[at..b.len() - tail] {
+        s.push_str(&format!("+{l}\n"));
+    }
+    for l in b[b.len() - tail..].iter().take(2) {
         s.push_str(&format!(" {l}\n"));
     }
     Ok(s)
@@ -1522,12 +1579,16 @@ pub fn proposal(runs: &Path, id: &str) -> Option<Proposal> {
     Some(Proposal {
         id: id.to_string(),
         task: e["task"].as_str().unwrap_or("").to_string(),
-        kind: if e["kind"] == "ensure" {
-            "ensure"
-        } else {
-            "criterion"
+        kind: match e["kind"].as_str() {
+            Some("ensure") => "ensure",
+            Some("wording") => "wording",
+            _ => "criterion",
         },
         line: e["line"].as_str().unwrap_or("").to_string(),
+        was: match (e["what"].as_str(), e["was"].as_str()) {
+            (Some(what), Some(was)) => Some((what.to_string(), was.to_string())),
+            _ => None,
+        },
         rubric: e["rubric"].as_str().map(String::from),
         because: e["because"].as_str().unwrap_or("").to_string(),
         count: e["count"].as_u64().unwrap_or(0) as usize,

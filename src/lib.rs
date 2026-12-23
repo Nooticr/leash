@@ -125,6 +125,7 @@ pub mod trace;
 pub mod transport;
 pub mod travel;
 pub mod trial;
+pub mod tune;
 pub mod types;
 pub mod ucp;
 pub mod unchecked;
@@ -2172,6 +2173,7 @@ pub struct Engine<'a> {
     stay_ms: Option<u64>,
     wanted: Option<&'a (dyn Fn() -> bool + Sync)>,
     trials: trial::Take,
+    kept_results: bool,
     frozen: Option<u64>,
     /// The tenant the run is for, and its profile when the operator already
     /// read it (the server does, before it accepts a run).
@@ -2204,6 +2206,7 @@ impl<'a> Engine<'a> {
             stay_ms: None,
             wanted: None,
             trials: trial::Take::Drawn,
+            kept_results: true,
             frozen: None,
             tenant: None,
             profile: None,
@@ -2246,6 +2249,13 @@ impl<'a> Engine<'a> {
     /// drawing it: the program's own for those not named.
     pub fn trials(mut self, take: trial::Take) -> Self {
         self.trials = take;
+        self
+    }
+
+    /// `false`: a task that says `reuse:` is done again, and what it makes is
+    /// not kept: for runs that measure how often a model gets it right.
+    pub(crate) fn kept_results(mut self, on: bool) -> Self {
+        self.kept_results = on;
         self
     }
 
@@ -2628,6 +2638,7 @@ impl<'a> Engine<'a> {
         rt.profile = profile;
         rt.chosen = chosen;
         rt.trials = self.trials;
+        rt.kept_results = self.kept_results;
         rt.frozen = self.frozen;
         if let Some(s) = self.spawner {
             rt.spawner(s);

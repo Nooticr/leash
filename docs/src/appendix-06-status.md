@@ -244,6 +244,12 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   tools answered is held to `ensure worked_out.contains(parcel)`.
 - **A `trial`** was tried on hundreds of runs of stand-in models, and on no
   customer.
+- **`leash tune`** was tried on two small models running here, Qwen2.5 0.5B and
+  3B, on up to eighty messages written for it, and on no paid model. It searches
+  one text at a time, not those of several steps together. On the 3B and eighty
+  messages, the examples it chose held on the forty held back, in two searches
+  (34 right against 25, and 35 against 23); of the eight texts the 3B wrote
+  itself none did better than them. On the 0.5B nothing held.
 - **An eval's cases are not the customers.** An `against` measures an agent on the cases it is given: a model that holds
   its bars on them may not on emails unlike them (compare/care/README.md).
 - **`migrate`** refuses as soon as a played step moved or was rewritten: that

@@ -613,6 +613,138 @@ To keep the winner, give its words to `writer` and take the `trial` out. An
 `eval live` beside a trial adds a line for each of its scores, so that a judge
 says whether the short letters are still kind.
 
+## Other words, measured: `leash tune`
+
+An eval says how good a prompt is. Finding a better one is usually an
+afternoon of guesses: change a sentence, play the eval, change another.
+`leash tune` does the guessing, against the same eval, and is stricter about
+what counts as better than most of us are after the tenth try.
+
+This program sorts messages with Qwen2.5 3B, a small model that runs on the
+machine itself. Its goal is the one anybody would write first:
+
+```leash
+use roles { owner }
+
+agent sorter from coach {
+  max_tokens: 60
+}
+
+agent coach {
+  provider: local
+  model:    hub::text("Qwen/Qwen2.5-3B-Instruct-GGUF", "q4_k_m")
+  context:  8192
+  tools:    none
+  max_tokens: 500
+}
+
+workflow sort(message: Text) -> Text {
+  agent: sorter
+  task route -> team: Text {
+    goal: "Which team should answer this message: billing, technical, account or shipping? Message: {message}"
+    ensure team == "billing" || team == "technical" || team == "account" || team == "shipping" else "exactly one of: billing, technical, account, shipping"
+    on fail { retry 2  notify owner "a message was not sorted"  abort }
+  }
+  return team
+}
+
+eval "teams" {
+  cases from "cases.json"
+  run sort(message: case.message) as owner
+  score "the right team": result == case.team
+}
+```
+
+`cases.json` holds eighty messages, twenty for each team. Say which task, who
+writes other texts, and how much may be spent: a number of runs here, `--limit
+"2.00 USD"` for models that are paid for.
+
+```bash
+leash tune . route --by coach --plays 300 --tries 4
+```
+
+```text
+the `goal` of task `route`, on eval "teams": 40 run(s) to learn from, 40 held back
+  as it is     22/40 right, 0 answer(s) refused
+  4 examples   32/36 right, 0 answer(s) refused
+               Examples of this task, each with the right answer: - "Someon...
+  8 examples   30/32 right, 0 answer(s) refused
+               Examples of this task, each with the right answer: - "Someon...
+  coach        2/4 right, 0 answer(s) refused, let go of after 4 of 40: it could do no better
+               The task is to identify the correct team from a message. Her...
+  coach        0/2 right, 0 answer(s) refused, let go of after 2 of 40: it could do no better
+               Which team should answer this message: billing, technical, a...
+on the runs held back, beside the text there is:
+  as it is     23/40 right, 0 answer(s) refused, 76 tokens a run
+  the best     35/40 right, 0 answer(s) refused, 195 tokens a run
+  better on 12 case(s), worse on 0, the same on 28: chance alone would do as much 1 time in 2048
+194 run(s) played, 2 text(s) asked for
+proposal 4cdfa7ca: `leash learn . show 4cdfa7ca`, then `approve 4cdfa7ca`, then `apply 4cdfa7ca`. Nothing is changed until then.
+```
+
+The eighty cases are parted in two halves, with as many of each team in both.
+Every text is tried on the first half:
+
+- **Examples** come first, and cost no model call to write: messages of the
+  first half with their right answers, one for each team, then two. The cases a
+  text shows are not counted for it, since it holds their answers.
+- **`coach` writes** the others. It is told the best text so far, the checks
+  the model is told anyway, the runs that went wrong with what should have come
+  out, and how each text tried did. A text that loses one of the goal's values
+  is sent back; one that can no longer beat the best is let go of early.
+
+Then the best text and today's are played on the other half, which no text was
+chosen by. That is the number to believe. In an earlier try on forty of these
+messages, one of `coach`'s texts was right 20 times in 20 on the half it was
+chosen by, and 14 in 20 on the other.
+
+What did better there is a proposal, like those of [`leash
+learn`](ch06-04-learning.md#from-refusals-to-rules-leash-learn), and it says
+why:
+
+```bash
+leash learn . show 4cdfa7ca
+```
+
+```diff
+--- main.leash
++++ main.leash (proposal 4cdfa7ca)
+@@ line 18 @@
+   agent: sorter
+   task route -> team: Text {
+-    goal: "Which team should answer this message: billing, technical, account or shipping? Message: {message}"
++    goal: """
++      Examples of this task, each with the right answer:
++      - "Someone else logged in as me from another country." -> "account"
++      - "Can I pay in three parts?" -> "billing"
++      - "The vase came broken." -> "shipping"
++      - "Printing gives blank pages." -> "technical"
++      - "I left the company, please transfer ownership to Lena." -> "account"
++      - "You took 49 euros after I cancelled." -> "billing"
++      - "Can you deliver on a Saturday?" -> "shipping"
++      - "All dates show the year 1970." -> "technical"
++
++      Which team should answer this message: billing, technical, account or shipping? Message: {message}
++      """
+     ensure team == "billing" || team == "technical" || team == "account" || team == "shipping" else "exactly one of: billing, technical, account, shipping"
+     on fail { retry 2  notify owner "a message was not sorted"  abort }
+```
+
+Read it as you would a colleague's change. The examples are messages of your
+eval, so if those are real customers' words, they are about to be in your
+program. Then `approve` and `apply` it: the goal is rewritten in the file, the
+program is checked whole, and it has a new version. Nothing was changed before
+that, and the task's `ensure` lines never are.
+
+When nothing does better, it says so and proposes nothing. Nor does it when
+chance would do as much more than one time in five: on Qwen2.5 0.5B, eight
+examples were right 7 times in 20 against 5, better on four messages and worse
+on two, which two equal texts would do as soon as not. An eval of more cases is
+what tells then.
+
+To tune the `system` of an agent, name the agent: `leash tune . sorter --by
+coach --plays 300`. It takes an eval of one agent, without `against`.
+
 ## The command
 
 | | |
@@ -638,6 +770,7 @@ would let through. An eval plays the same workflows on real models, scores
 every run against cases whose answers you know, and reports how often, at
 what cost and how fast; `at least` turns that into a gate, `against` into a
 choice between models, and templates keep one eval for many models and many
-sets of cases. [Debugging](ch14-03-debugging.md) plays a test, or a run, a
+sets of cases. `leash tune` looks for a better text against an eval, and
+proposes one only if it holds on cases it was not chosen by. [Debugging](ch14-03-debugging.md) plays a test, or a run, a
 step at a time; then the next chapter, [Running](ch15-00-running.md), puts
 the program to work.

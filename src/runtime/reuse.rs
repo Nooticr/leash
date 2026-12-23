@@ -131,6 +131,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         attempt: u32,
     ) -> Option<(Value, String)> {
         self.reuse = None;
+        if !self.kept_results {
+            return None;
+        }
         let ms = expr::duration_ms(t.reuse.as_deref()?)?.max(0) as u64;
         let board = self.board.clone()?;
         let key = self.reuse_key(t, agent)?;

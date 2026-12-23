@@ -26,7 +26,7 @@ worded as what they are known for.
 |---|---|---|
 | A typed function around a prompt: inputs, a result type, the call parsed into it | BAML, DSPy signatures, Pydantic AI, Prompty | **has**: `task name(inputs) -> out: Type`, prompts in imported files with their inputs checked (§1), a result refused until it has the type and every `ensure` holds |
 | A place to try a prompt before shipping it | BAML playground, Prompty, DSPy | **has, smaller**: `leash test` (no model), `leash explain` (the prompt as sent, word for word), `eval` (real models, scored). No browser playground |
-| Prompts tuned by a machine against a metric | DSPy optimisers (MIPRO, bootstrap few-shot) | **partly**: `leash learn` reads what keeps being refused and proposes one change at a time, an `ensure` or a criterion, that the owner approves and applies; `lessons` show an agent what was refused before. Nothing searches the wording of a prompt or its examples against an `eval`, as DSPy does |
+| Prompts tuned by a machine against a metric | DSPy optimisers (MIPRO, bootstrap few-shot) | **has, smaller**: `leash tune` tries examples and texts another agent writes for a `goal` or a `system` against an `eval`, chooses on half the cases, judges on the other half, and proposes a diff the owner approves and applies. One text at a time: DSPy's optimisers also search the prompts of several steps together, which this does not. `leash learn` proposes an `ensure` or a criterion from what keeps being refused; `lessons` show an agent what was refused before |
 | Checks on what the model returns, with a retry that tells it why | Pydantic AI validators, OpenAI guardrails (output), BAML asserts | **has, and it is the point**: `ensure`, refusals fed back, `fix`, `requires`, what no check read is said (§5) |
 | Input guardrails that run beside the agent and stop it early | OpenAI Agents SDK | **has**: the ways of a `race` run side by side and the first to end stops the others, so a check can stop the work it runs beside (`examples/patterns`); typed inputs, `gate` and `policy` before the call. The check is written by the program: no kind of guardrail comes ready made for it |
 | State graph, branches, parallel fan-out, sub-workflows | LangGraph, Mastra, Semantic Kernel Process | **has**: `if`/`match`, `for ... parallel N`, `parallel {}`, `start`/`await`, nested workflows |
@@ -105,14 +105,12 @@ test of `compare/care`) and an example (`examples/desk`):
 Of the ten things this list first held, nine are in the language now: a wait
 for an event, memory across runs, a workflow as an MCP server, a recorded run
 played on a new version, a declared backoff, long tool loops, a result used
-again across runs, and a check that stops the work it runs beside. What is left:
+again across runs, a check that stops the work it runs beside, and a search over
+prompts. What is left:
 
-1. **A search over prompts.** `leash learn` proposes one check at a time from
-   what was refused. Trying wordings and examples of a task against an `eval`,
-   and writing the winner back as a diff, is not done.
-2. **A web view** of runs. There is the terminal's tree, the server's feed and
+1. **A web view** of runs. There is the terminal's tree, the server's feed and
    the trace, which a tool that reads OpenTelemetry shows.
-3. **Resources and prompts over MCP**, beside the tools.
+2. **Resources and prompts over MCP**, beside the tools.
 
 What has not been tried on the real thing is not on this list but matters as
 much: see [Project status](../docs/src/appendix-06-status.md).

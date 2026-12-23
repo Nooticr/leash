@@ -293,3 +293,25 @@ workflow main(note: Text) -> Text {{
     let said = refused(&base("", "", "Text").replace("reuse: 1d", "reuse: yes"));
     assert!(said.contains("`reuse` takes a duration"), "{said}");
 }
+
+/// An eval that plays a case three times measures the model three times: a
+/// result kept once would be counted three times.
+#[test]
+fn an_eval_asks_the_model_each_time() {
+    let (url, asked) = model();
+    let dir = scratch("eval");
+    let src = source(&url)
+        + r#"eval "kinds" {
+  cases [{ note: "a bill" }, { note: "a letter" }]
+  times 3
+  run main(note: case.note) as owner
+  score "said": result.contains("answer")
+}
+"#;
+    std::fs::write(dir.join("main.leash"), src).unwrap();
+    for played in [6, 12] {
+        let (said, ok) = leash(&dir, &["eval", "main.leash"]);
+        assert!(ok && said.contains("6/6"), "{said}");
+        assert_eq!(asked.lock().unwrap().len(), played, "{said}");
+    }
+}
