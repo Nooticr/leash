@@ -758,6 +758,9 @@ test "a note that is too long goes up to the owner" {
 - `signal s(value)` delivers a signal while the run waits for it
   ([Waiting](ch11-02-waiting.md)). Several are sent one at a time, in the order written,
   each once the run waits again. What the run emits itself, it hears without a line.
+- `webhook "/stripe" { type: "invoice.paid", ... }` is a call of another service that
+  comes while the run waits, and `run greet from webhook "/github" "issues" { ... }` is a run that
+  one begins ([in a test](ch15-02-serving.md#in-a-test-the-service-calls-too)).
 - `rule refunds set auto [as owner] [when cents <= 10000]` plays the run
   with one of the [rules the owner can adjust](ch09-03-autonomy.md) set as
   the owner would have set it.

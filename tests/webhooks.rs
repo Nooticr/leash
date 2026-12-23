@@ -733,3 +733,157 @@ workflow note(text: Text) -> Text {{
         "i.title.vouch(\"only our own staff can open an issue there\")",
     ));
 }
+
+const IN_TESTS: &str = r#"
+use roles { robot, till }
+
+type Issue { number: Int, title: Text untrusted }
+type IssueEvent { action: Text, issue: Issue }
+type Object { id: Text, amount_paid: Int }
+type Data { object: Object }
+type Paid { data: Data }
+
+signal issue_opened: Issue
+signal invoice_paid: Object
+
+webhook "/github" from github key GITHUB_WEBHOOK_SECRET as robot {
+  on "issues" e: IssueEvent where e.action == "opened" emit issue_opened(e.issue)
+}
+
+webhook "/stripe" from stripe key STRIPE_WEBHOOK_SECRET as till {
+  on "invoice.paid" p: Paid where p.data.object.amount_paid > 0 emit invoice_paid(p.data.object)
+}
+
+workflow greet(it: Issue) -> Text {
+  on signal issue_opened as robot
+  say "Issue {it.number}: {it.title}"
+  return "seen"
+}
+
+workflow order(id: Text) -> Text {
+  wait for signal invoice_paid where paid.id == id timeout 7d -> paid
+  return if paid == none { "not paid" } else { "paid {paid.amount_paid}" }
+}
+
+"#;
+
+/// A test has the service call: a run begins by it, or hears it while it waits.
+#[test]
+fn a_test_plays_the_call_of_a_service() {
+    let dir = folder(
+        "played",
+        &[
+            (
+                "main.leash",
+                &(IN_TESTS.to_string()
+                    + r#"
+test "an issue that is opened is greeted" {
+  run greet from webhook "/github" "issues" {
+    action: "opened", sender: { login: "ana" },
+    issue: { number: 7, title: "It crashes", state: "open" }
+  }
+  expect said "Issue 7: It crashes"
+}
+
+test "as GitHub sent it" {
+  run greet from webhook "/github" "issues" "calls/issue.json"
+  expect said "Issue 7: From a file"
+}
+
+test "one that is closed begins nothing" {
+  run greet from webhook "/github" "issues" { action: "closed", issue: { number: 7, title: "x" } }
+  expect refused
+}
+
+test "the order goes on once it is paid" {
+  run order(id: "in_1") as till
+  webhook "/stripe" { id: "evt_0", type: "invoice.paid", data: { object: { id: "in_1", amount_paid: 0 } } }
+  webhook "/stripe" { id: "evt_1", type: "invoice.paid", data: { object: { id: "in_2", amount_paid: 5 } } }
+  webhook "/stripe" { id: "evt_2", type: "invoice.paid", data: { object: { id: "in_1", amount_paid: 900 } } }
+  expect result == "paid 900"
+}
+"#),
+            ),
+            (
+                "calls/issue.json",
+                r#"{"action": "opened", "issue": {"number": 7, "title": "From a file"}}"#,
+            ),
+        ],
+    );
+    let p = Program::load(dir.to_str().unwrap()).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let all = p.test();
+    assert_eq!(all.len(), 4);
+    for t in all {
+        assert!(t.failures.is_empty(), "{}: {:?}", t.name, t.failures);
+    }
+}
+
+#[test]
+fn a_call_that_could_not_come_is_refused_before_the_run() {
+    for (line, why) in [
+        (
+            r#"run greet from webhook "/gitlab" "issues" { action: "x" }"#,
+            r#"no webhook at "/gitlab""#,
+        ),
+        (
+            r#"run greet from webhook "/github" { action: "opened" }"#,
+            r#"`/github` is told what happened in the header `X-GitHub-Event`"#,
+        ),
+        (
+            r#"run greet from webhook "/github" "issue" { action: "opened" }"#,
+            r#"no line of webhook "/github" hears `issue` (did you mean `issues`?)"#,
+        ),
+        (
+            r#"run order from webhook "/github" "issues" { action: "opened" }"#,
+            r#"`order` listens for no signal that webhook "/github" says (issue_opened)"#,
+        ),
+        (
+            r#"run greet from webhook "/github" "issues" { action: "opened" } as robot"#,
+            "leave the `as` out",
+        ),
+        (
+            r#"run greet from webhook "/github" "issues""#,
+            r#"there is no file "issues" in the program's folder"#,
+        ),
+        (
+            r#"run greet from webhook "/github" "issues" "../secret.json""#,
+            "in the program's folder",
+        ),
+        (
+            r#"run greet from webhook "/github" "issues" { action: opened }"#,
+            "`opened`",
+        ),
+    ] {
+        let src = format!("{IN_TESTS}test \"t\" {{\n  {line}\n}}\n");
+        refused(&src, why);
+    }
+}
+
+/// What is wrong with the call itself is said of the test that sends it.
+#[test]
+fn a_call_that_does_not_fit_fails_its_test() {
+    for (test, why) in [
+        (
+            r#"run greet from webhook "/github" "issues" { action: "opened" }"#,
+            "`issues` is not read as IssueEvent",
+        ),
+        (
+            r#"run greet from webhook "/github" "issues" { action: "closed", issue: { number: 1, title: "x" } }"#,
+            "no line's `where` holds for it",
+        ),
+        (
+            r#"run order(id: "a") as till  webhook "/stripe" { type: "invoice.payd" }"#,
+            r#"no line of webhook "/stripe" hears `invoice.payd`"#,
+        ),
+        (
+            r#"run greet(it: Issue { number: 1, title: "x" }) as robot  webhook "/stripe" { type: "invoice.paid" }"#,
+            r#"`webhook "/stripe"` was never sent"#,
+        ),
+    ] {
+        let p = accepted(&format!(
+            "{IN_TESTS}test \"t\" {{\n  {test}\n  expect result == \"seen\"\n}}\n"
+        ));
+        let said = p.test().remove(0).failures.join("\n");
+        assert!(said.contains(why), "{test}\n{said}\nnot: {why}");
+    }
+}

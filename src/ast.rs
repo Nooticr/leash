@@ -1143,6 +1143,13 @@ pub struct Heard {
     pub line: usize,
 }
 
+impl Heard {
+    /// Whether it hears events of this name.
+    pub fn names(&self, event: &str) -> bool {
+        self.events.is_empty() || self.events.iter().any(|e| e == event)
+    }
+}
+
 /// `signal signup_spike: Spike`: something that happened, with what is known
 /// about it. A workflow emits it; others begin because of it.
 #[derive(Debug, Clone)]
@@ -4520,6 +4527,9 @@ pub enum TestStep {
     /// `signal customer_replied(Reply { ... })`: while the run waits, this
     /// signal arrives from outside.
     Signal(String, Expr, usize),
+    /// `webhook "/stripe" "invoice.paid" { ... }`: while the run waits, this
+    /// call of another service arrives.
+    Webhook(HookCall),
     /// `cancel as owner "no longer needed"`: while the run waits, this role
     /// tells it to stop.
     Cancel(String, String),
@@ -4577,11 +4587,50 @@ pub struct TestDecl {
     pub role: String,
     /// `run main() as clerk who ana`: the person who starts the run.
     pub who: Option<String>,
+    /// `run greet from webhook "/github" "issues" { ... }`: the call of another
+    /// service that begins it, in the place of its inputs.
+    pub hook: Option<HookCall>,
     pub steps: Vec<TestStep>,
     pub line: usize,
     /// The runs that come after this one, each a `run` line with what is said
     /// of it: they find what the ones before them left.
     pub then: Vec<TestDecl>,
+}
+
+/// `webhook "/github" "issues" { action: "opened" }`, in a test: what another
+/// service sends to an address of the program.
+#[derive(Debug, Clone)]
+pub struct HookCall {
+    pub path: String,
+    /// What the service says happened, where it says so in a header.
+    pub event: String,
+    pub body: HookBody,
+    pub line: usize,
+}
+
+#[derive(Debug, Clone)]
+pub enum HookBody {
+    Said(Expr),
+    /// `"calls/issue.json"`: a call as it was sent, in a file beside the
+    /// program.
+    File(String),
+}
+
+impl HookCall {
+    /// What is sent, when the test says it.
+    pub fn said(&self) -> Option<&Expr> {
+        match &self.body {
+            HookBody::Said(e) => Some(e),
+            HookBody::File(_) => None,
+        }
+    }
+
+    pub fn said_mut(&mut self) -> Option<&mut Expr> {
+        match &mut self.body {
+            HookBody::Said(e) => Some(e),
+            HookBody::File(_) => None,
+        }
+    }
 }
 
 /// Where a test's `fork` goes back to, and what it changes there.
@@ -4615,6 +4664,7 @@ impl TestStep {
                 | TestStep::Always(..)
                 | TestStep::Later(..)
                 | TestStep::Signal(..)
+                | TestStep::Webhook(..)
                 | TestStep::Cancel(..)
         )
     }

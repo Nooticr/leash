@@ -11903,6 +11903,14 @@ outside. No server of yours stands between.
   issue.json` says which line hears a call and what it says, and begins nothing;
   with `--to http://localhost:7700` it signs the body with the key and sends it, as
   the service would.
+- *In a test* the service calls too. `run greet from webhook "/github" "issues" { action:
+  "opened", … }` plays the run that the call begins, with the role that listens, and
+  `webhook "/stripe" { type: "invoice.paid", … }` is a call that comes while the run waits, as
+  `signal` is. After the address comes the event, for a service that names it in a header; then
+  the body as the service sends it, or a file of the program's folder that holds one
+  (`"calls/issue.json"`). A call that begins nothing, since no line's `where` holds for it, is a run
+  `refused`; one that comes while a run waits is then heard by nobody, as on a server. An event that
+  no line names, and a body that does not fit the line's type, fail the test.
 
 A body may be 16 MiB, in JSON or as a form. The run's first line, and `leash
 status`, say which webhook and which event began it.

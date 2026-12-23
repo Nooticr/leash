@@ -312,7 +312,7 @@ fn a_line_begins_with_the_words_of_its_place() {
         test,
         [
             "run", "fork", "given", "tool", "task", "judge", "trusted", "answer", "later",
-            "cancel", "expect", "tenant", "trial"
+            "cancel", "expect", "tenant", "trial", "webhook"
         ]
     );
     // An agent.

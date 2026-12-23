@@ -437,6 +437,9 @@ pub fn link(file: &mut File) -> Vec<String> {
             for (_, value) in &mut t.args {
                 bare(value, &agents, &nothing, &mut vec![]);
             }
+            if let Some(body) = t.hook.as_mut().and_then(|h| h.said_mut()) {
+                bare(body, &agents, &nothing, &mut vec![]);
+            }
             for s in &mut t.steps {
                 let each = |e: &mut Expr| bare(e, &agents, &run_names, &mut vec![]);
                 match s {
@@ -445,6 +448,7 @@ pub fn link(file: &mut File) -> Vec<String> {
                     | TestStep::Given(_, e)
                     | TestStep::Signal(_, e, _)
                     | TestStep::Answer(_, _, Some(e), ..) => each(e),
+                    TestStep::Webhook(call) => call.said_mut().into_iter().for_each(each),
                     TestStep::Fork(fork) => fork.set.iter_mut().for_each(|(_, e)| each(e)),
                     TestStep::Expect(other, _) => {
                         for (_, e) in other.seen_mut().iter_mut().flat_map(|c| &mut c.args) {

@@ -414,6 +414,77 @@ leash webhook . /github --event issues --body issue.json
 With `--to http://localhost:7700`, the same command signs the file with the key
 and sends it to your server, as GitHub would.
 
+### In a test, the service calls too
+
+A test sends the body as the service would. `run … from webhook` plays the run that the call
+begins, and a `webhook` line is a call that comes while the run waits:
+
+*Listing 15-3c: an issue and an invoice (hooked/main.leash)*
+
+```leash
+use roles { robot, till }
+
+type Issue { number: Int, title: Text untrusted }
+type IssueEvent { action: Text, issue: Issue }
+type Object { id: Text, amount_paid: Int }
+type Data { object: Object }
+type Paid { data: Data }
+
+signal issue_opened: Issue
+signal invoice_paid: Object
+
+webhook "/github" from github key GITHUB_WEBHOOK_SECRET as robot {
+  on "issues" e: IssueEvent where e.action == "opened" emit issue_opened(e.issue)
+}
+
+webhook "/stripe" from stripe key STRIPE_WEBHOOK_SECRET as till {
+  on "invoice.paid" p: Paid where p.data.object.amount_paid > 0 emit invoice_paid(p.data.object)
+}
+
+workflow greet(it: Issue) -> Text {
+  on signal issue_opened as robot
+  say "Issue {it.number}: {it.title}"
+  return "seen"
+}
+
+workflow order(id: Text) -> Text {
+  wait for signal invoice_paid where paid.id == id timeout 7d -> paid
+  return if paid == none { "not paid" } else { "paid {paid.amount_paid}" }
+}
+
+test "an issue that is opened is greeted" {
+  run greet from webhook "/github" "issues" {
+    action: "opened", sender: { login: "ana" },
+    issue: { number: 7, title: "It crashes", state: "open" }
+  }
+  expect said "Issue 7: It crashes"
+}
+
+test "one that is closed begins nothing" {
+  run greet from webhook "/github" "issues" { action: "closed", issue: { number: 7, title: "x" } }
+  expect refused
+}
+
+test "the order goes on once it is paid" {
+  run order(id: "in_1") as till
+  webhook "/stripe" { id: "evt_0", type: "invoice.paid", data: { object: { id: "in_1", amount_paid: 0 } } }
+  webhook "/stripe" { id: "evt_2", type: "invoice.paid", data: { object: { id: "in_1", amount_paid: 900 } } }
+  expect result == "paid 900"
+}
+```
+
+```text
+ok    an issue that is opened is greeted  (5 events)
+ok    one that is closed begins nothing  (0 events)
+ok    the order goes on once it is paid  (6 events)
+3 test(s), 0 failed
+```
+
+GitHub names the event in a header, so the test names it after the address. Stripe names it in
+the call. A file that holds a true call, saved from the service's own page, does as well as one
+typed by hand: `run greet from webhook "/github" "issues" "calls/issue.json"`. The body is held to
+the type as on the server, so a field you expect and the service does not send fails the test.
+
 **The same call twice.** A service that has no answer in time calls again. The
 call has an id, which becomes the signal's: the second one is a `duplicate`, and
 begins nothing.

@@ -7005,6 +7005,8 @@ never asked for.
 | `answer q when <condition> with …` | answers each question `q` the condition holds for (the loop's item, `round` …, and the inputs of the call it is about: `when order == 2`); a line without a `when` leaves those to it |
 | `run ...` (a second one) | a second run, on what the first left (notes, memories, sessions, queues, locks); the lines under it are about it ([Several runs in one test](ch14-01-tests.md#several-runs-in-one-test)) |
 | `later <duration>` | time goes by: a timeout or a wait comes; after the run, the board looks at its handoffs again |
+| `run wf from webhook "<path>" ["<event>"] <body \| "<file>">` | the run that this call of another service begins, as the role that listens ([webhook](#webhook)); `expect refused` when it begins nothing |
+| `webhook "<path>" ["<event>"] <body \| "<file>">` | that call arrives while the run waits |
 | `signal s(<value>)` | a signal arrives while the run waits; several are sent one at a time, each once the run waits again |
 | `cancel as role ["<reason>"]` | the run is told to stop where it waits |
 | `expect done \| failed \| waiting \| cancelled \| refused` | how the run ended |

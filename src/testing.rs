@@ -1914,9 +1914,18 @@ fn play_run<'f>(
         Some(Ok(events)) => Some(events),
         None => None,
     };
-    let given = match &forked {
-        Some(events) => Ok(events[0]["data"]["inputs"].clone()),
-        None => crate::runtime::plain_inputs(file, wf, &test.args),
+    // A call that begins nothing is a run refused, as a launch is.
+    let mut unheard = None;
+    let given = match (&forked, &test.hook) {
+        (Some(events), _) => Ok(events[0]["data"]["inputs"].clone()),
+        (None, Some(call)) => {
+            let begun = crate::webhook::begins(file, &wf.name, call, crate::inbox::now_ms());
+            Ok(begun.unwrap_or_else(|m| {
+                unheard = Some(m);
+                Value::Null
+            }))
+        }
+        (None, None) => crate::runtime::plain_inputs(file, wf, &test.args),
     };
     let inputs = match given {
         Ok(Value::Object(inputs)) => inputs,
@@ -2023,6 +2032,7 @@ fn play_run<'f>(
             | TestStep::Always(..)
             | TestStep::Later(_)
             | TestStep::Signal(..)
+            | TestStep::Webhook(..)
             | TestStep::Cancel(..) => break,
             _ => {}
         }
@@ -2183,7 +2193,8 @@ fn play_run<'f>(
 
     // A launch the runtime refuses (role, inputs, context) is its own outcome:
     // it must not pass for a run that started and failed.
-    let refusal = crate::runtime::preflight(file, wf, &inputs, &context, &test.role).err();
+    let refusal = unheard
+        .or_else(|| crate::runtime::preflight(file, wf, &inputs, &context, &test.role).err());
     let mut journal =
         Journal::holding(plan, forked.unwrap_or_default()).expect("an in-memory journal");
     let mut called = vec![];
@@ -2460,31 +2471,42 @@ fn play_run<'f>(
                 // A signal arrives from outside while the run waits. The
                 // run hears it before what the script says next, as it
                 // would: two signals are two moments.
-                TestStep::Signal(name, e, _) => {
+                TestStep::Signal(..) | TestStep::Webhook(..) => {
                     if moved {
                         break;
                     }
                     used[i] = true;
                     moved = true;
-                    let sent = eval_in(file, e, &Value::Null)
-                        .and_then(|v| {
-                            crate::inbox::signal_for(
-                                file,
-                                name,
-                                &v,
-                                &crate::inbox::fresh_id(name),
-                                &test.role,
-                                crate::inbox::now_ms() + skew,
-                            )
-                        })
-                        .and_then(|s| {
+                    let now = crate::inbox::now_ms() + skew;
+                    let says = match step {
+                        TestStep::Webhook(call) => crate::webhook::played(file, call, now),
+                        TestStep::Signal(name, e, _) => eval_in(file, e, &Value::Null)
+                            .map(|v| Some((name.clone(), v, test.role.clone()))),
+                        _ => Ok(None),
+                    };
+                    let (name, v, role) = match says {
+                        Ok(Some(said)) => said,
+                        // A call that no line's `where` lets in says nothing.
+                        Ok(None) => break,
+                        Err(m) => {
+                            let what = match step {
+                                TestStep::Signal(name, ..) => format!("signal `{name}`"),
+                                _ => "webhook".to_string(),
+                            };
+                            fail(&mut report, format!("{what}: {m}"));
+                            break;
+                        }
+                    };
+                    let id = crate::inbox::fresh_id(&name);
+                    let sent =
+                        crate::inbox::signal_for(file, &name, &v, &id, &role, now).and_then(|s| {
                             use crate::inbox::Inbox;
                             inbox.put(&s)?;
                             Ok(s)
                         });
                     match sent {
                         Ok(s) => {
-                            for (w, l) in file.listeners(name) {
+                            for (w, l) in file.listeners(&name) {
                                 let skipped = l.skip.as_ref().is_some_and(|(b, c, src)| {
                                     crate::events::skips(file, b, c, src, &s.value).unwrap_or(false)
                                 });
@@ -2735,6 +2757,12 @@ fn play_run<'f>(
         if let (TestStep::Signal(name, _, _), false) = (s, used[i]) {
             report.failures.push(format!(
                 "`signal {name}` was never sent: a test sends it while the run waits, and this one was {state} first"
+            ));
+        }
+        if let (TestStep::Webhook(call), false) = (s, used[i]) {
+            report.failures.push(format!(
+                "`webhook \"{}\"` was never sent: a test sends it while the run waits, and this one was {state} first",
+                call.path
             ));
         }
         if let (TestStep::Cancel(role, _), false) = (s, used[i]) {

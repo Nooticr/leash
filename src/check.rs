@@ -2076,6 +2076,65 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// A call that a test has a service send: to an address there is, of an
+    /// event that is heard there, and for a run, of what it listens for.
+    fn hook_of_test(&mut self, t: &TestDecl, call: &HookCall) {
+        let at = format!("test \"{}\"", t.name);
+        let path = &call.path;
+        let Some(hook) = crate::webhook::find(self.f, path) else {
+            let near = near(path, self.f.webhooks.iter().map(|h| h.path.as_str()));
+            self.err(call.line, format!("{at}: no webhook at \"{path}\"{near}"));
+            return;
+        };
+        if let crate::ast::HookBody::File(file) = &call.body {
+            if let Err(why) = crate::webhook::beside(self.f, file) {
+                self.err(call.line, format!("{at}: {why}"));
+                return;
+            }
+        }
+        let events: Vec<&str> = hook
+            .lines
+            .iter()
+            .flat_map(|l| l.events.iter().map(String::as_str))
+            .collect();
+        if let Some(h) = crate::webhook::event_header(hook) {
+            if call.event.is_empty() {
+                self.err(
+                    call.line,
+                    format!("{at}: `{path}` is told what happened in the header `{h}`, and not in the call itself: name the event after the address, `webhook \"{path}\" \"{}\" {{ ... }}`", events.first().unwrap_or(&"...")),
+                );
+                return;
+            }
+        }
+        if !call.event.is_empty() && !hook.lines.iter().any(|l| l.names(&call.event)) {
+            let near = near(&call.event, events.into_iter());
+            self.err(
+                call.line,
+                format!(
+                    "{at}: no line of webhook \"{path}\" hears `{}`{near}",
+                    call.event
+                ),
+            );
+            return;
+        }
+        let begins = t.hook.as_ref().is_some_and(|h| std::ptr::eq(h, call));
+        let says: Vec<&str> = hook.lines.iter().map(|l| l.signal.as_str()).collect();
+        let hears = |s: &&str| {
+            let mut all = self.f.listeners(s).into_iter();
+            all.any(|(w, _)| w.name == t.workflow)
+        };
+        if begins && !says.iter().any(hears) {
+            self.err(
+                call.line,
+                format!(
+                    "{at}: `{}` listens for no signal that webhook \"{path}\" says ({})",
+                    t.workflow,
+                    says.join(", ")
+                ),
+            );
+        }
+    }
+
     /// A webhook is a door to another service: it says whose calls it takes,
     /// what they are signed with, and which signal each event says.
     fn webhooks(&mut self) {
@@ -3764,6 +3823,9 @@ impl<'a> Checker<'a> {
                     if let Some(why) = w.not_startable() {
                         self.err(t.line, format!("test \"{}\": {why}", t.name));
                     }
+                    if let Some(call) = &t.hook {
+                        self.hook_of_test(t, call);
+                    }
                     for (arg, value) in &t.args {
                         match w.params.iter().find(|p| &p.name == arg) {
                             None => self.err(
@@ -3893,6 +3955,7 @@ impl<'a> Checker<'a> {
                     TestStep::Signal(n, _, line) if self.f.signal(n).is_none() => {
                         self.err(*line, format!("test \"{}\": no signal `{n}`", t.name))
                     }
+                    TestStep::Webhook(call) => self.hook_of_test(t, call),
                     TestStep::Cancel(role, _) => {
                         self.role(role, t.line);
                         if let Some(w) = self.f.workflow(&t.workflow) {
@@ -4184,6 +4247,13 @@ impl<'a> Checker<'a> {
             }
             if let Some(fork) = t.fork() {
                 values.extend(fork.set.iter().map(|(_, e)| (e, fork.line)));
+            }
+            let calls = t.steps.iter().filter_map(|s| match s {
+                TestStep::Webhook(call) => Some(call),
+                _ => None,
+            });
+            for call in t.hook.iter().chain(calls) {
+                values.extend(call.said().map(|e| (e, call.line)));
             }
             for s in &t.steps {
                 if let TestStep::Answer(n, _, _, Some(when), _) = s {

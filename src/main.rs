@@ -2433,12 +2433,6 @@ fn cmd_webhook(path: &str, at: &str, flags: &HashMap<String, String>) -> Result<
         .cloned()
         .unwrap_or_else(|| leash::inbox::fresh_id("call"));
     let now = (leash::inbox::now_ms() / 1000) as i64;
-    let form = !body.trim_ascii_start().starts_with(b"{");
-    let kind = if form {
-        "application/x-www-form-urlencoded"
-    } else {
-        "application/json"
-    };
     if let Some(to) = flags.get("to") {
         let key = std::env::var(&hook.key)
             .ok()
@@ -2452,7 +2446,7 @@ fn cmd_webhook(path: &str, at: &str, flags: &HashMap<String, String>) -> Result<
         let url = format!("{}{}", to.trim_end_matches('/'), hook.path);
         let mut req = ureq::post(&url)
             .timeout(std::time::Duration::from_secs(30))
-            .set("content-type", kind);
+            .set("content-type", webhook::kind_of(&body));
         for (k, v) in webhook::sign(hook, &key, event, &id, &body, now)? {
             req = req.set(&k, &v);
         }
@@ -2464,19 +2458,7 @@ fn cmd_webhook(path: &str, at: &str, flags: &HashMap<String, String>) -> Result<
         println!("{url} answered {code} {said}");
         return Ok(if code < 300 { 0 } else { 1 });
     }
-    // Signed and read back with a key of no account: what a header says is
-    // read as it would be of a true call.
-    let key = if hook.from == "standard" {
-        "whsec_bGVhc2g="
-    } else {
-        "leash"
-    };
-    let mut headers: webhook::Headers = webhook::sign(hook, key, event, &id, &body, now)?
-        .into_iter()
-        .map(|(k, v)| (k.to_ascii_lowercase(), v))
-        .collect();
-    headers.insert("content-type".into(), kind.into());
-    let e = webhook::read(hook, &headers, &body)?;
+    let e = webhook::tried(hook, event, &id, &body, now)?;
     let what = if e.name.is_empty() {
         "a call that names no event".to_string()
     } else {

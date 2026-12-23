@@ -758,11 +758,19 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
             }
             read(e, test.line, &mut t);
         }
+        if let Some(e) = test.hook.as_ref().and_then(HookCall::said) {
+            read(e, test.line, &mut t);
+        }
         for s in &test.steps {
             match s {
                 TestStep::Fork(fork) => {
                     for (_, e) in &fork.set {
                         read(e, fork.line, &mut t);
+                    }
+                }
+                TestStep::Webhook(call) => {
+                    if let Some(e) = call.said() {
+                        read(e, call.line, &mut t);
                     }
                 }
                 TestStep::Signal(n, e, _) => {

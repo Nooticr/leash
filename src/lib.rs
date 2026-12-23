@@ -285,6 +285,7 @@ fn verify_as_written(file: &mut ast::File) -> Vec<String> {
     if errs.is_empty() {
         errs = house::apply(file);
     }
+    webhook::give_roles(file);
     if errs.is_empty() {
         errs = check::check(file);
     }

@@ -4772,6 +4772,34 @@ impl<'s> Parser<'s> {
         Ok(name)
     }
 
+    /// `webhook "/github" "issues" { action: "opened" }`, and `webhook
+    /// "/stripe" "calls/paid.json"`: what a test has a service send.
+    fn hook_call(&mut self, line: usize) -> PResult<HookCall> {
+        self.expect_kw("webhook")?;
+        let path = self.string()?;
+        let named = matches!(self.peek(), Tok::Str(_))
+            && matches!(self.peek_n(1), Tok::Str(_) | Tok::Sym("{"));
+        let event = match named {
+            true => self.string()?,
+            false => String::new(),
+        };
+        let body = match self.peek() {
+            Tok::Str(_) => HookBody::File(self.string()?),
+            Tok::Sym("{") => HookBody::Said(self.expr()?),
+            _ => {
+                return self.stop(&format!(
+                    "`webhook` in a test says what the service sends: the address, the event, then the call, or a file that holds one: `webhook \"{path}\" \"issues\" {{ action: \"opened\" }}`, `webhook \"{path}\" \"issues\" \"calls/issue.json\"`"
+                ))
+            }
+        };
+        Ok(HookCall {
+            path,
+            event,
+            body,
+            line,
+        })
+    }
+
     fn test(&mut self) -> PResult<TestDecl> {
         let line = self.line();
         self.bump();
@@ -4783,6 +4811,7 @@ impl<'s> Parser<'s> {
             args: vec![],
             role: String::new(),
             who: None,
+            hook: None,
             steps: vec![],
             line,
             then: vec![],
@@ -4821,6 +4850,7 @@ impl<'s> Parser<'s> {
                         args: vec![],
                         role: String::new(),
                         who: None,
+                        hook: None,
                         steps: given,
                         line: l,
                         then: vec![],
@@ -4837,6 +4867,16 @@ impl<'s> Parser<'s> {
                     continue;
                 }
                 t.workflow = self.ident()?;
+                if self.is_kw("from") && self.is_kw_at(1, "webhook") {
+                    self.bump();
+                    t.hook = Some(self.hook_call(l)?);
+                    if self.is_kw("as") {
+                        return self.stop(
+                            "a run that a webhook begins has the role that listens for its signal: leave the `as` out",
+                        );
+                    }
+                    continue;
+                }
                 t.args = self.named_args()?;
                 if self.eat_kw("as") {
                     t.role = self.ident()?;
@@ -5212,6 +5252,9 @@ impl<'s> Parser<'s> {
                     }
                     _ => return Err(format!("line {l}: `later` takes a duration: 30m, 49h, 2d")),
                 }
+            } else if self.is_kw("webhook") && matches!(self.peek_n(1), Tok::Str(_)) {
+                let call = self.hook_call(l)?;
+                t.steps.push(TestStep::Webhook(call));
             } else if self.is_kw("signal") && matches!(self.peek_n(1), Tok::Ident(_)) {
                 self.bump();
                 let name = self.ident()?;
