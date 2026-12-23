@@ -1057,7 +1057,16 @@ impl Journal {
             (its && e["addr"].as_str().is_some_and(|a| a.starts_with(&later))).then_some(*i)
         };
         let waits = self.by_kind.get("wait.started").into_iter().flatten();
-        let comes = waits.filter_map(comes);
+        let comes: Vec<usize> = waits.filter_map(comes).collect();
+        // Still on its way: what was played again up to there is no work,
+        // however often it was looked for.
+        let still = |i: &usize| {
+            let at = self.events[*i]["addr"].as_str().unwrap_or("");
+            self.recorded(at, "wait.done", 0).is_none()
+        };
+        if comes.last().is_some_and(still) {
+            return true;
+        }
         // A workflow it started as a tool that waits on a person waits for
         // it: what that workflow writes is under its own place.
         let asked = mine()
@@ -1071,7 +1080,7 @@ impl Journal {
             })
             .map(|(i, _)| i)
             .next_back()
-            .max(comes.filter(|i| *i > began).max());
+            .max(comes.into_iter().filter(|i| *i > began).max());
         let worked = mine()
             .filter(|(i, e)| {
                 *i > began

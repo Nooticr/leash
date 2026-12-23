@@ -361,3 +361,105 @@ fn the_command_line_goes_back_too() {
     ]);
     assert!(said.contains("c.jsonl: a new run"), "{said}");
 }
+
+const FORM: &str = r#"
+use roles { owner }
+
+workflow form(value: List<Text> = []) -> List<Text> {
+  ask owner -> name: Text { label: "What is your name?" }
+  let named = value + ["name:{name}"]
+  ask owner -> age: Text { label: "How old are you?" }
+  let aged = named + ["age:{age}"]
+  all = for n in [1, 2] {
+    let twice = n * 2
+    ask owner -> sure: Text { label: "Sure?" }
+    yield "{twice}:{sure}"
+  }
+  return aged + all
+}
+
+workflow outer(value: List<Text> = []) -> List<Text> {
+  run form(value) -> inner
+  return inner + ["outer"]
+}
+"#;
+
+/// What a workflow gathers in a `let` is changed as a step's result is: the
+/// run goes on from the point that is named, with the new value.
+#[test]
+fn a_let_is_given_another_value() {
+    let s = serve_with("lets", FORM, &[]);
+    let id = s.begin("outer", json!({"value": ["first"]}));
+    s.answer(&id, "What is your name?", json!("Ada"));
+    s.answer(&id, "How old are you?", json!("36"));
+    s.answer(&id, "Sure?", json!("yes"));
+    s.answer(&id, "Sure?", json!("no"));
+    assert_eq!(
+        s.rest(&id)["output"],
+        json!(["first", "name:Ada", "age:36", "2:yes", "4:no", "outer"])
+    );
+    let fork = |b: Value| s.fork(&id, b).1;
+
+    // Before the second question, with one more line gathered.
+    let named = json!(["first", "name:Ada", "city:Paris"]);
+    let new = fork(json!({"before": "age", "set": {"named": named}, "as": "owner"}));
+    let changed = json!([{"step": "named", "was": null}]);
+    assert_eq!(new["changed"], changed, "{new}");
+    let on = new["id"].as_str().unwrap().to_string();
+    s.answer(&on, "How old are you?", json!("37"));
+    s.answer(&on, "Sure?", json!("yes"));
+    // One of a loop's, by its number: a fork of the fork, which keeps what
+    // the first one set.
+    let b = json!({"before": "sure[1]", "set": {"twice[1]": 40}, "as": "owner"});
+    s.answer(&on, "Sure?", json!("no"));
+    s.rest(&on);
+    let third = s.forked(&on, b);
+    s.answer(&third, "Sure?", json!("maybe"));
+    assert_eq!(
+        s.rest(&third)["output"],
+        json!([
+            "first",
+            "name:Ada",
+            "city:Paris",
+            "age:37",
+            "2:yes",
+            "40:maybe",
+            "outer"
+        ])
+    );
+    // The run they came from is as it was.
+    assert_eq!(s.rest(&id)["output"][2], "age:36");
+
+    for (b, why) in [
+        (
+            json!({"set": {"named": ["x"]}}),
+            "say where the run goes on from too",
+        ),
+        (
+            json!({"before": "age", "set": {"named": "x"}}),
+            "`named` is a List<Text>",
+        ),
+        (
+            json!({"before": "age", "set": {"twice": 3}}),
+            "worked out in a loop",
+        ),
+        (
+            json!({"before": "age", "set": {"named[1]": ["x"]}}),
+            "not in a loop",
+        ),
+        (
+            json!({"before": "age", "set": {"outer/named": ["x"]}}),
+            "no step outer/named",
+        ),
+        (
+            json!({"before": "age", "set": {"nam": ["x"]}}),
+            "no step nam",
+        ),
+    ] {
+        let mut b = b;
+        b["as"] = json!("owner");
+        let said = fork(b);
+        let said = said["error"].as_str().unwrap_or("").to_string();
+        assert!(said.contains(why), "{said}\n(wanted: {why})");
+    }
+}

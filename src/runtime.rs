@@ -4369,7 +4369,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     self.refresh_figures();
                 }
                 Step::Let(name, e, _, ty) => {
-                    let v = self.ev(e)?;
+                    let v = match self.let_by_fork(name, addr, idx) {
+                        Some(v) => v,
+                        None => self.ev(e)?,
+                    };
                     // Said to be of a type: held to it here.
                     if let Some(t) = ty {
                         conform(&v, t, self.file).map_err(|m| {
@@ -6508,6 +6511,18 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         self.kept_end(saved);
         r
+    }
+
+    /// What a person put in the place of what a `let` gives when the run was
+    /// forked (`leash fork --set`): that value, held to its type then.
+    fn let_by_fork(&self, name: &str, addr: &str, idx: &str) -> Option<Value> {
+        self.journal.with(|j| {
+            j.of_kind("run.forked").rev().find_map(|e| {
+                let mut all = e["data"]["set"].as_array().into_iter().flatten();
+                all.rfind(|s| s["let"] == *name && s["addr"] == *addr && s["idx"] == *idx)
+                    .map(|s| s["now"].clone())
+            })
+        })
     }
 
     /// A result that a person put in the place of the task's when the run was
@@ -9938,7 +9953,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     if self.scoped {
                         called["agent"] = json!(agent.name);
                     }
-                    self.emit(a, p, "tool.called", attempt, called);
+                    // Not twice for a call a test has take its time.
+                    let there = format!("{a}#answer.{key}");
+                    if self.journal.recorded(&there, "wait.started", 0).is_none() {
+                        self.emit(a, p, "tool.called", attempt, called);
+                    }
                 }
                 let began = Instant::now();
                 let own = if self.host.answers_for(&full) {
@@ -9989,7 +10008,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             Err(Stop::Cancelled) => return Err(Fault::Cancelled),
                         }
                     }
-                    (None, None) => self.tool_from(a, Some(&agent.name), &full, &call.args, &key),
+                    (None, None) => {
+                        // In a test, `tool look takes 5s returns ...`.
+                        if self.no_sleep {
+                            let ms = self.host.tool_takes(&full, &call.args);
+                            self.answer_after(&format!("{a}#answer.{key}"), p, ms, None)?;
+                        }
+                        self.tool_from(a, Some(&agent.name), &full, &call.args, &key)
+                    }
                 };
                 // Of a workflow that failed, once more: a call past those on
                 // record begins it afresh.
@@ -10029,6 +10055,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // the people who follow the run, not back to the agent.
                 let mut unfit = None;
                 let mut answered_unfit = false;
+                let mut left = false;
                 let (content, is_error) = match (answered, output) {
                     (Ok(v), Some(ty)) => match self.answer_as(&full, &v, ty) {
                         Ok(v) => (expr::text(&v), false),
@@ -10061,6 +10088,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         format!("`{}` failed: {m}", call.name),
                         true,
                     ),
+                    // Left behind when the step was stopped: nothing failed.
+                    (Err(m), _) if m.contains(crate::quiet::LOST) => {
+                        left = true;
+                        (format!("`{}` was stopped before it answered.", call.name), true)
+                    }
                     (Err(m), Some(_)) => {
                         unfit = Some(m);
                         (
@@ -10134,6 +10166,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 };
                 if !tool_files.files.is_empty() {
                     returned["files"] = json!(tool_files.files);
+                }
+                if left {
+                    returned["stopped"] = json!(true);
                 }
                 if let Some(f) = &failure {
                     returned["kind"] = f.kind.name().into();

@@ -3825,24 +3825,6 @@ impl<'a> Checker<'a> {
                     TestStep::Tool(n, _, _) if !self.tools.contains(n.as_str()) => {
                         self.err(t.line, format!("test \"{}\": no tool `{n}`", t.name))
                     }
-                    // An agent's calls are part of its answer, whose time is
-                    // said as a whole.
-                    TestStep::Tool(n, says, _) if says.iter().any(|s| s.takes().is_some()) => {
-                        let by = t.steps.iter().find_map(|s| match s {
-                            TestStep::Task(task, attempts, _)
-                                if attempts.iter().any(|a| a.calls.iter().any(|(c, _)| c == n)) =>
-                            {
-                                Some(task)
-                            }
-                            _ => None,
-                        });
-                        if let Some(task) = by {
-                            self.err(
-                                t.line,
-                                format!("test \"{}\": `tool {n} takes ...` speaks of a `call` of the program: what the agent of `{task}` calls is part of its answer, `task {task} takes 5s calls {n}(...) returns ...`", t.name),
-                            );
-                        }
-                    }
                     TestStep::GivenKept(n, _, _)
                         if self.f.memory(n).is_none()
                             && self.f.session(n).is_none()

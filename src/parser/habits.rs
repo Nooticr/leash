@@ -354,6 +354,12 @@ impl Parser<'_> {
                 )
             }
             Tok::Eof | Tok::Sym("}" | ")" | "]") => return self.expected("expected a step"),
+            // `for x in xs { ... } -> all`
+            Tok::Sym("->")
+                if self.pos > 0 && matches!(self.toks[self.pos - 1].tok, Tok::Sym("}")) =>
+            {
+                return self.name_first()
+            }
             _ => return self.expected(&a_step()),
         };
         let meant: String = match w {
@@ -612,6 +618,13 @@ impl Parser<'_> {
         self.stop(&format!(
             "`{word}` stands for no value: what is made of each item is written `x => ...`, as in `xs.map(x => x + 1)`"
         ))
+    }
+
+    /// What a block hands on, given a name where a task's result has its own.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn name_first<T>(&self) -> PResult<T> {
+        self.stop("what a block hands on is named before it: `all = for x in xs { ... }`, `best = repeat up to 3 until ... { ... }`")
     }
 
     /// Where a file was to declare something and something else is there.

@@ -19,6 +19,9 @@ pub const CALL: &str = "TaskCall";
 /// in `calls`.
 const SHOWN: usize = 4_000;
 
+/// Of a call left behind when the task was stopped: nothing failed.
+const STOPPED: &str = "stopped before it answered";
+
 pub fn ty() -> Type {
     Type::Named(WORK.to_string())
 }
@@ -200,7 +203,16 @@ pub fn of(j: &crate::journal::Journal, at: &str) -> Value {
         .recorded(&wait, "wait.started", 0)
         .filter(|_| j.recorded(&wait, "wait.done", 0).is_none())
         .map(|e| json!({"kind": "turn.dropped", "data": e["data"]}));
-    read(j.at(at).chain(&cut))
+    // Or a tool its agent had called.
+    let called = j.at(at).rev().find(|e| e["kind"] == "tool.called");
+    let left = called.and_then(|e| {
+        let d = &e["data"];
+        let wait = format!("{at}#answer.{}", d["key"].as_str()?);
+        j.recorded(&wait, "wait.started", 0)?;
+        let still = j.recorded(&wait, "wait.done", 0).is_none();
+        still.then(|| json!({"kind": "tool.returned", "data": {"tool": d["tool"], "stopped": true, "result": STOPPED}}))
+    });
+    read(j.at(at).chain(&cut).chain(&left))
 }
 
 /// What is on record of a task, from the events of its place.
@@ -268,12 +280,15 @@ pub fn read<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
                         calls.len() - 1
                     }
                 };
-                log.push(format!(
-                    "called {tool} with {}: {} {}",
-                    calls[at]["input"].as_str().unwrap_or(""),
-                    if ok { "answered" } else { "failed," },
-                    expr::short(&json!(answer), SHOWN)
-                ));
+                let input = calls[at]["input"].as_str().unwrap_or("");
+                log.push(match d["stopped"].as_bool() {
+                    Some(true) => format!("called {tool} with {input}: {STOPPED}"),
+                    _ => format!(
+                        "called {tool} with {input}: {} {}",
+                        if ok { "answered" } else { "failed," },
+                        expr::short(&json!(answer), SHOWN)
+                    ),
+                });
                 calls[at]["answer"] = json!(answer);
                 calls[at]["ok"] = json!(ok);
             }

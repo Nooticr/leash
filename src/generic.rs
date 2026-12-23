@@ -769,12 +769,15 @@ pub struct Settled {
     /// values are files (`Image`, `Audio`, `Video`, `Document`, `Model3D`,
     /// `File`, or a list of them): what its model is shown.
     pub files_read: std::collections::HashMap<String, Vec<String>>,
+    /// The type of what each `let` of a workflow gives (`name@line`).
+    pub lets: std::collections::HashMap<String, Type>,
 }
 
 /// Puts in place what the types pass settled. After it, a method call is
 /// a call of an `fn`, and nothing is left numbered.
 pub fn settle(file: &mut File, mut settled: Settled) {
     file.files_read = std::mem::take(&mut settled.files_read);
+    file.lets = std::mem::take(&mut settled.lets);
     let maps = std::mem::take(&mut settled.maps);
     let numbers = std::mem::take(&mut settled.numbers);
     let json = std::mem::take(&mut settled.json);

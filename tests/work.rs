@@ -499,3 +499,103 @@ fn a_recorded_run_that_was_stopped_becomes_a_test() {
         w.text
     );
 }
+
+const LOOKS: &str = r#"
+agent teller { provider: openai model: "m" url: "URL/v1" key: WORK_KEY }
+api web {
+  url: "URL"
+  tool lookup(what: Text) -> Text  get "/lookup"  "Looks something up."
+}
+type Stop { turn: Int }
+signal esc: Stop
+main(asks: Text) -> Text {
+  agent: teller
+  race {
+    task answer -> reply: Text { goal: "Tell: {asks}" tools: [lookup] ensure !reply.is_blank }
+  } or {
+    WAY
+  }
+  return work(answer).log
+}
+"#;
+
+/// A lookup left behind when the task is stopped did not fail, and is not
+/// said to have: neither in a test, nor for real.
+#[test]
+fn a_call_under_way_when_the_task_is_stopped_is_said_to_have_been() {
+    let left = r#"called web.lookup with {"what":"rain"}: stopped before it answered"#;
+    let src = LOOKS
+        .replace("WAY", "wait for signal esc timeout 2h -> pressed")
+        .replace("URL", "http://localhost:9");
+    tested(&format!(
+        r#"{src}
+test "stopped while it looks" {{
+  run main(asks: "the weather")
+  task answer calls lookup(what: "rain") then returns "never seen"
+  tool lookup takes 20s returns "wet"
+  later 5s
+  later 5s
+  signal esc(Stop {{ turn: 1 }})
+  expect result == {left}
+  expect called lookup 1 times
+  expect event task.attempt_interrupted 0 times
+}}
+test "it answers, and the agent goes on" {{
+  run main(asks: "the weather")
+  task answer calls lookup(what: "rain") then returns "wet"
+  tool lookup takes 20s returns "it is wet"
+  later 5s
+  expect result == none
+}}
+test "in time" {{
+  run main(asks: "the weather")
+  task answer calls lookup(what: "rain") then returns "wet"
+  tool lookup takes 20s returns "it is wet"
+  later 5s
+  later 15s
+  expect result.contains("answered it is wet")
+  expect called lookup 1 times
+  expect event task.started in answer
+}}
+"#,
+        left = json!(left)
+            .to_string()
+            .replace('{', "\\{")
+            .replace('}', "\\}")
+    ));
+
+    // For real: a model that asks for it, and a service that takes its time.
+    let at = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = at.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for s in at.incoming().flatten() {
+            std::thread::spawn(move || {
+                let (path, _) = request(&s);
+                if path.starts_with("/lookup") {
+                    std::thread::sleep(Duration::from_secs(30));
+                    return;
+                }
+                let call = json!({"index": 0, "id": "a",
+                    "function": {"name": "lookup", "arguments": "{\"what\": \"rain\"}"}});
+                let said = json!({"choices": [{"delta": {"tool_calls": [call]}}]});
+                let _ = (&s).write_all(
+                    format!("HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\ndata: {said}\n\ndata: [DONE]\n\n").as_bytes(),
+                );
+            });
+        }
+    });
+    std::env::set_var("WORK_KEY", "k");
+    let src = LOOKS
+        .replace("WAY", "wait 2s")
+        .replace("URL", &format!("http://127.0.0.1:{port}"));
+    let p = program(&src);
+    let at = journal("looks");
+    let began = std::time::Instant::now();
+    let out = Engine::live(&p)
+        .journal(&at)
+        .run(None, &json!({"asks": "the weather"}), &json!({}), "owner")
+        .unwrap()
+        .outcome;
+    assert_eq!(done(out), json!(left));
+    assert!(began.elapsed() < Duration::from_secs(20));
+}

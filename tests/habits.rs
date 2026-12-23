@@ -73,6 +73,16 @@ fn a_habit_of_another_language_is_answered_with_the_form_of_this_one() {
             "§case§ = 3",
             "a name is made by `let case = ...`, once",
         ),
+        (
+            "arrow-after-a-loop",
+            "for x in [1, 2] §->§ all { yield x }",
+            "named before it: `all = for x in xs { ... }`",
+        ),
+        (
+            "arrow-after-a-block",
+            "for x in [1, 2] { yield x } §->§ all",
+            "named before it: `all = for x in xs { ... }`",
+        ),
         ("plus-is", "§n§ += 1", "`n` keeps the value it was given"),
         ("minus-is", "§n§ -= 1", "`n` keeps the value it was given"),
         ("plus-plus", "§n§++", "`n` keeps the value it was given"),

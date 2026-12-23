@@ -150,8 +150,8 @@ pub struct Back {
     /// The run as it stood before this step began: its address (`1.2`), its
     /// path (`main/draft`) or its name.
     pub before: Option<String>,
-    /// Steps that had ended, with another result; and inputs of the run,
-    /// with another value.
+    /// Steps that had ended, with another result; inputs of the run, with
+    /// another value; and `let`s, which give this one in the new run.
     pub set: Vec<(String, Value)>,
 }
 
@@ -162,7 +162,8 @@ pub struct Forked {
     pub kept: usize,
     /// Events of the run it came from left behind, to be played again.
     pub dropped: usize,
-    /// The steps and the inputs that were changed, and what each had been.
+    /// The steps, the inputs and the `let`s that were changed, and what each
+    /// had been (null for a `let`: a run keeps no record of it).
     pub changed: Vec<(String, Value)>,
 }
 
@@ -292,6 +293,11 @@ pub fn fork_if(
             }
             if let Some(why) = heard(&evs, name) {
                 return Err(why);
+            }
+            if let Some(place) = a_let(file, &evs, name, point.is_some(), value)? {
+                now.push(place);
+                changed.push((name.clone(), Value::Null));
+                continue;
             }
             if point.is_some() && evs.iter().any(|e| ends(e) && is_of(e, name)) {
                 return Err(format!(
@@ -432,6 +438,117 @@ fn input(
     let was = first["data"]["inputs"][name].take();
     first["data"]["inputs"][name] = value.clone();
     Ok(Some(was))
+}
+
+/// The place of a `let` of the run a fork gives another value, and that
+/// value, held to its type: what the runtime looks for when it gets there. A
+/// `let` leaves no record, so the point the run goes on from is said with it.
+/// `None`: no workflow the run began has a `let` of that name.
+fn a_let(
+    file: &File,
+    evs: &[Value],
+    said: &str,
+    pointed: bool,
+    value: &Value,
+) -> Result<Option<Value>, String> {
+    let (at, name) = said.rsplit_once('/').unwrap_or(("", said));
+    let (name, idx) = name.split_at(name.find('[').unwrap_or(name.len()));
+    // The last one begun that has it, as with a step.
+    let begun = (evs.iter().rev()).filter(|e| e["kind"] == "workflow.started");
+    let mut found = None;
+    for e in begun {
+        let path = e["path"].as_str().unwrap_or("");
+        let last = path.rsplit('/').next().unwrap_or("");
+        let of = last.split('[').next().unwrap_or("");
+        if !at.is_empty() && at != path && at != last {
+            continue;
+        }
+        let mut lets = vec![];
+        for w in bodies(file, of) {
+            lets_of(w, name, false, &mut lets);
+        }
+        if !lets.is_empty() {
+            found = Some((e, lets));
+            break;
+        }
+    }
+    let Some((e, lets)) = found else {
+        return Ok(None);
+    };
+    let looped = lets.iter().any(|(_, looped)| *looped);
+    if looped && idx.is_empty() {
+        return Err(format!(
+            "`{name}` is worked out in a loop, once each time: say which, `{said}[1]`, by the number `leash history` gives the steps beside it"
+        ));
+    }
+    if !looped && !idx.is_empty() {
+        return Err(format!(
+            "`{name}` is worked out once, not in a loop: name it `{}`",
+            said.strip_suffix(idx).unwrap_or(said)
+        ));
+    }
+    if !pointed {
+        return Err(format!(
+            "`{name}` is a `let`, which leaves no record of its own: say where the run goes on from too, with `--before <step>` or `--at <event>`"
+        ));
+    }
+    for (line, _) in lets {
+        let Some(ty) = file.lets.get(&format!("{name}@{line}")) else {
+            return Err(format!(
+                "what `{name}` holds is not known, so a value for it cannot be checked: say it in the program, `let {name}: Type = ...`"
+            ));
+        };
+        crate::expr::conform(value, ty, file)
+            .map_err(|why| format!("`{name}` is a {}: {why}", crate::expr::type_name(ty)))?;
+    }
+    Ok(Some(json!({
+        "let": name, "addr": e["addr"], "path": e["path"], "idx": idx, "now": value,
+    })))
+}
+
+/// The steps of the workflows of this name, one inside another included.
+fn bodies<'a>(file: &'a File, name: &str) -> Vec<&'a [Step]> {
+    fn inside<'a>(list: &'a [Step], name: &str, out: &mut Vec<&'a [Step]>) {
+        for s in list {
+            if let Step::Workflow(w) = s {
+                if w.name == name {
+                    out.push(&w.body.steps);
+                }
+                inside(&w.body.steps, name, out);
+            } else {
+                for b in s.blocks() {
+                    inside(b, name, out);
+                }
+            }
+        }
+    }
+    let mut out = vec![];
+    for w in &file.workflows {
+        if w.name == name {
+            out.push(&w.body.steps[..]);
+        }
+        inside(&w.body.steps, name, &mut out);
+    }
+    out
+}
+
+/// The `let`s of this name in the steps of one workflow: the line of each,
+/// and whether it is in a loop.
+fn lets_of(list: &[Step], name: &str, looped: bool, out: &mut Vec<(usize, bool)>) {
+    for s in list {
+        match s {
+            Step::Let(n, _, line, _) if n == name => out.push((*line, looped)),
+            // Another workflow, whose names are its own.
+            Step::Workflow(_) => {}
+            other => {
+                let looped =
+                    looped || matches!(other, Step::For(_) | Step::Repeat(_) | Step::Follow(_));
+                for b in other.blocks() {
+                    lets_of(b, name, looped, out);
+                }
+            }
+        }
+    }
 }
 
 /// The type a step hands in, found from its path in the run

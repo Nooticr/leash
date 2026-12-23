@@ -679,6 +679,10 @@ it was: the run has said "4500 cents asked back" already, and does not say it tw
   It may be written several times, and each value must be of the right type. Without
   `--before` or `--at`, the run goes on from the last thing changed, and everything after it is
   played again on the new value: "what would it have written, had the plan been this one?"
+- **`--set` changes a `let` too**, what the workflow has gathered on the way:
+  `--before age --set named='["Ada", "Paris"]'`. A `let` leaves no record of its own, so say with
+  `--before` or `--at` where the run goes on from. What the program makes from it later is made
+  from the new value.
 - **`--at N`** goes back to an event by its number, from `leash history`.
 - **What a person answered cannot be set.** A no turned into a yes would let out a call that
   nobody allowed. Go back to before the question, and somebody who may answer it answers it

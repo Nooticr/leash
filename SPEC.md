@@ -5818,6 +5818,9 @@ It is a `TaskWork`, a type the compiler makes as it makes a session's turn:
   it did not end.
 - **Of a `call` too**, by the name it gives: after `call charge(…) -> receipt: Text? { on fail
   { retry 2  skip } }`, `work(receipt).failed` is why there is no receipt.
+- **A call left behind** when the task was stopped did not fail: the log says `called
+  web.lookup with {…}: stopped before it answered`. Only a call that reads is left behind; one
+  that acts is waited for.
 - **Where it is read.** Once the step the task is in has ended: after a `race`, a
   `parallel`, an `if` or a `hold`, for the tasks inside it. A task that never began did
   nothing: empty texts and an empty list. Not before the task, beside it or inside it, and a
@@ -9495,8 +9498,9 @@ whose `when` held for no question fails the test.
 run waits until a `later` brings it on. It is how a test says which way of a
 `race` ends first, or that a deadline passes while a model works. Each attempt
 has its own (`takes 1m returns … then takes 5m returns …`). `tool fetch takes 5s
-returns …` says it of a tool that the program calls itself (`call`); the time an
-agent's calls take is its task's. `task draft takes 20m so_far "Dear An" returns …` says what
+returns …` says it of a tool, whether the program calls it (`call`) or an agent does: a task
+stopped meanwhile leaves the call under way, and `work(draft).log` says `stopped before it
+answered`. `task draft takes 20m so_far "Dear An" returns …` says what
 the model has written while it is waited for, and `task draft so_far "Dear An" fails "529
 overloaded"` what it had when it failed: what `work(draft).so_far` gives then.
 
@@ -11465,6 +11469,13 @@ journal. `leash fork` writes a new run, from one of these:
   goes on from the last thing changed: everything after it is played again, on
   the new value. With one, what lies before that point is kept as it was, but
   for what is changed.
+- **`--set NAME=JSON` of a `let`**: what a workflow has gathered so far, changed. The new
+  run gives the name this value and does not work it out, and what is made from it is
+  made from the new one. It is held to the type the compiler found for the name. A `let` leaves
+  no record of when it was, so the point is said too (`--before age --set
+  named='["Ada", "Paris"]'`). In a loop it is named with its number, as `leash history` gives
+  the steps beside it (`twice[1]`); in a workflow another one runs, the last one begun that
+  has the name is meant, or the one said (`form/named`).
 
 Played on, it does again everything after that point: what a model wrote then
 is asked again, a question answered after it is open again, a branch is

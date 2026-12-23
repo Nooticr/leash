@@ -184,7 +184,7 @@ api bank {
         ("{ }", "nothing stands between its braces"),
         (
             "{ retry 3 }",
-            "between the braces of a `call` stands how long it may take",
+            "between the braces of `call look` stands how long a call may take",
         ),
         ("{ on fail { } }", "`on fail` says nothing"),
         ("{ on fail { skip retry 2 } }", "is out of place"),

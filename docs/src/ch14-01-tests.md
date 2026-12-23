@@ -544,7 +544,7 @@ ok    one that is in time writes the letter  (16 events)
 
 `takes 20m` says that the answer comes after twenty minutes of the test's
 clock, which stands still until a `later` line moves it. No test waits for real. `tool fetch takes 5s
-returns ...` says it of a tool the program calls itself. `task draft takes 20m so_far "Welcome ab"
+returns ...` says it of a tool, called by the program or by an agent. `task draft takes 20m so_far "Welcome ab"
 returns ...` says what the model has written while it is waited for, for a program that [reads
 it](ch11-05-side-by-side.md#what-the-one-that-was-stopped-had-written).
 

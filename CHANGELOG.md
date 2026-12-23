@@ -41,6 +41,14 @@ neither what the loop goes on until nor what its rounds gave.
 **A server that stops cuts less.** In the last third of `--drain-timeout`, `leash serve` begins no
 new step, model turn or call: what is under way ends, and the next start goes on from there.
 
+**Go back with what was gathered changed.** `leash fork ... --before age --set named='[...]'` gives a
+`let` another value in the new run, held to its type: until now only an input or a step's result could be
+changed. Over HTTP too.
+
+**A test says how long an agent's tool takes.** `tool lookup takes 20s returns "wet"` holds for a call an
+agent makes, so a test can stop a task while its tool is at work. The log of the task then says `stopped
+before it answered`, for real too, where it said the tool had failed.
+
 **`Json`, for what has no type.** `call search(query: topic) -> found: Json`, then
 `found.at("results.1.id")?.text`: the answer of a service a program reads two things of, or a page it
 builds for one (`{ type: "divider", divider: {} }`), with no type to declare. It is sent as JSON, and text

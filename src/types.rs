@@ -6255,6 +6255,10 @@ impl<'a> Typer<'a> {
                     }
                     None => got,
                 };
+                if let Some(t) = &got {
+                    let key = format!("{name}@{line}");
+                    self.settled.lets.insert(key, t.clone());
+                }
                 bind(scopes, name, got, two);
             }
             Step::Say(say) => self.parts(&say.text, scopes, say.line),

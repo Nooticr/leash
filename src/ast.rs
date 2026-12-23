@@ -4720,6 +4720,10 @@ pub struct File {
     /// For each task (`name@line`), the names its `reads:` lists that are
     /// files, as the types pass found them: what its model is shown.
     pub files_read: std::collections::HashMap<String, Vec<String>>,
+    /// The type of what each `let` of a workflow gives (`name@line`), as the
+    /// types pass found it: what a fork that gives it another value holds
+    /// that value to.
+    pub lets: std::collections::HashMap<String, Type>,
     /// The tasks whose work the program reads: `work(triage)`.
     pub asked: std::collections::BTreeSet<String>,
     /// `import "other.leash"`, relative to the importing file.

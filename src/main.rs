@@ -1747,7 +1747,11 @@ fn cmd_fork(path: &str, journal: &str, flags: &HashMap<String, String>) -> Resul
         f.kept, f.dropped
     );
     for (name, was) in f.changed {
-        println!("{name} was {}", leash::expr::short(&was, 120));
+        match was.is_null() {
+            // A `let` leaves no record of what it gave.
+            true => println!("{name} is what you gave, from here on"),
+            false => println!("{name} was {}", leash::expr::short(&was, 120)),
+        }
     }
     println!("play it on with: leash run {path} --journal {to}");
     Ok(0)
