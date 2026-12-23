@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 type Asked = Arc<Mutex<Vec<(String, String)>>>;
 
 /// A service that answers with the status its path names (`/503`), `/slow`
-/// after three seconds, and keeps each request line and body.
+/// after three seconds, `/said` with the headers it was sent, and keeps each
+/// request line and body.
 fn service() -> (u16, Asked) {
     let at = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = at.local_addr().unwrap().port();
@@ -21,7 +22,7 @@ fn service() -> (u16, Asked) {
             let kept = kept.clone();
             std::thread::spawn(move || {
                 let mut r = BufReader::new(&s);
-                let (mut first, mut length) = (String::new(), 0);
+                let (mut first, mut said, mut length) = (String::new(), String::new(), 0);
                 r.read_line(&mut first).unwrap();
                 loop {
                     let mut line = String::new();
@@ -33,6 +34,7 @@ fn service() -> (u16, Asked) {
                     if line.trim().is_empty() {
                         break;
                     }
+                    said += &line;
                 }
                 let mut body = vec![0u8; length];
                 r.read_exact(&mut body).unwrap();
@@ -45,10 +47,12 @@ fn service() -> (u16, Asked) {
                 }
                 let named = path[1..].split('?').next().unwrap_or("");
                 let code: u16 = named.parse().unwrap_or(200);
+                let answer = json!(if named == "said" { &said } else { "ok" }).to_string();
                 let mut out = &s;
                 let _ = write!(
                     out,
-                    "HTTP/1.1 {code} X\r\ncontent-type: application/json\r\ncontent-length: 4\r\nconnection: close\r\n\r\n\"ok\""
+                    "HTTP/1.1 {code} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}",
+                    answer.len()
                 );
             });
         }
@@ -112,6 +116,60 @@ fn a_call_is_sent_as_often_as_the_program_says() {
         "use roles { owner }\napi rows { url: \"https://a.example\" tries: 0 tool look(n: Int) -> Text reads get \"/x\" \"Looks.\" }\nmain() { call look(n: 1) -> r: Text }",
         "from 1 (sent once, and its failure is the program's) to 20",
     );
+}
+
+/// What a service wants said in every request, beside the key.
+#[test]
+fn a_service_is_sent_the_headers_the_program_fixes() {
+    std::env::set_var("CALLS_OUT_KEY", "k-123456789");
+    std::env::set_var("CALLS_OUT_ORG", "org-7");
+    let (port, _) = service();
+    let program = |headers: &str| {
+        format!(
+            "use roles {{ owner }}\napi pages {{ url: \"http://127.0.0.1:{port}\" key: CALLS_OUT_KEY {headers}  tool look(n: Int) -> Text reads get \"/said\" \"Looks.\" }}\nmain() -> Text {{ call look(n: 1) -> r: Text return r }}\n"
+        )
+    };
+    let src = program("headers { \"Notion-Version\": \"2022-06-28\", \"X-Org\": CALLS_OUT_ORG }");
+    let Outcome::Done(got) = play(&src, json!({})) else {
+        panic!("it did not end")
+    };
+    let got = got.as_str().unwrap().to_ascii_lowercase();
+    for line in ["notion-version: 2022-06-28\r\n", "x-org: org-7\r\n"] {
+        assert!(got.contains(line), "{line:?} is not in {got}");
+    }
+    assert!(got.contains("authorization: bearer "), "{got}");
+    // A machine that lacks the variable is told before anything runs.
+    let p = Program::parse(&program("headers { \"X-Org\": CALLS_OUT_NONE }")).unwrap();
+    let needs = p.needs();
+    let need = needs.iter().find(|n| n.var == "CALLS_OUT_NONE").unwrap();
+    assert!(need.required && !need.set, "{}", need.what);
+    assert_eq!(need.what, "tools pages (its header X-Org)");
+    for (headers, why) in [
+        (
+            "header: \"Notion-Version\" \"2022-06-28\"",
+            "written `headers { \"Notion-Version\": \"...\" }`",
+        ),
+        (
+            "headers { \"Authorization\": \"Bearer x\" }",
+            "goes in `key: SERVICE_KEY`",
+        ),
+        (
+            "headers { \"Host\": \"a.example\" }",
+            "the engine writes the header \"Host\" itself",
+        ),
+        (
+            "headers { \"X-Second-Key\": \"abc\" }",
+            "a key is never written in a program",
+        ),
+        ("headers { \"A B\": \"x\" }", "is no name of a header"),
+        (
+            "headers { \"X-A\": \"x\" \"x-a\": \"y\" }",
+            "is written twice",
+        ),
+        ("headers { \"X-A\": \"{n}\" }", "the same in every request"),
+    ] {
+        refused(&program(headers), why);
+    }
 }
 
 /// A call that only reads is let go of once its race is over; one that does

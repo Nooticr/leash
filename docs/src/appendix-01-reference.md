@@ -2225,6 +2225,7 @@ main(plan: Document = "plan.pdf", site: List<Image> = [], memo: Audio = "memo.wa
 tools <name> {
   url: "<address of an MCP server>" | <VARIABLE>
   [key: <VARIABLE> | oauth { ... }]
+  [headers { "<header name>": "<text>" | <VARIABLE> ... }]
   [x402 { ... }]
   [ucp: "<address of the buyer's profile>" [mandate { ... }]]
   [use: [<tool> | <server name> as <tool> | "<server name>" as <tool>, ...]]
@@ -2354,6 +2355,7 @@ api <name> {
   [key: <VARIABLE> | oauth { token: "<sign-in address>" client: <VARIABLE> secret: <VARIABLE> [refresh: <VARIABLE>] [scopes: ["<scope>", ...]] }]
   [x402 { wallet: <VARIABLE> network: "<network>" asset: "<token>" currency: <CODE> }]
   [header: "<header name>"]
+  [headers { "<header name>": "<text>" | <VARIABLE> ... }]
   [timeout: <duration>]
   [quiet: <duration>]
   [tries: <N>]
@@ -2371,8 +2373,8 @@ api <name> {
 server. Each tool is one request. What the path names (`{email}`) goes into
 the path, percent-encoded as one segment; other inputs go in the query for
 `get` and `delete`, and in a JSON body for `post`, `put` and `patch`. The key
-is sent as `Authorization: Bearer …`, or in the header `header:` names. With
-`oauth`, the engine signs in for a token and sends that. With `x402`, it pays a
+is sent as `Authorization: Bearer …`, or in the header `header:` names. `headers` are said in every
+request beside it. With `oauth`, the engine signs in for a token and sends that. With `x402`, it pays a
 service that asks for money by the call, no more than the tool's `pay: Money`
 (see [Agents that buy](ch08-04-buying.md)). A
 JSON answer is read as the value it is. A `post`, `put`, `patch` or

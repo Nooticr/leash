@@ -3374,7 +3374,15 @@ impl<'s> Parser<'s> {
             } else if self.setting("key")? {
                 e.key = Some(self.key_name()?);
             } else if self.setting("header")? {
-                e.header = Some(self.string()?);
+                let name = self.string()?;
+                if let Tok::Str(_) = self.peek() {
+                    return Err(format!(
+                        "line {line}: `header` names the header the key goes in; one that is the same in every request is written `headers {{ \"{name}\": \"...\" }}`"
+                    ));
+                }
+                e.header = Some(name);
+            } else if self.is_kw("headers") && matches!(self.peek_n(1), Tok::Sym("{" | ":")) {
+                self.headers(&mut e)?;
             } else if self.is_kw("oauth") && matches!(self.peek_n(1), Tok::Sym("{")) {
                 self.oauth(&mut e)?;
             } else if self.is_kw("x402") && matches!(self.peek_n(1), Tok::Sym("{")) {
@@ -3407,13 +3415,89 @@ impl<'s> Parser<'s> {
                 e.apis.push(t);
             } else {
                 return Err(format!(
-                    "line {line}: an api holds `url`, `key` or `oauth {{ ... }}`, `x402 {{ ... }}`, `header`, `timeout`, `quiet`, `tries` and its `tool`s"
+                    "line {line}: an api holds `url`, `key` or `oauth {{ ... }}`, `x402 {{ ... }}`, `header`, `headers {{ ... }}`, `timeout`, `quiet`, `tries` and its `tool`s"
                 ));
             }
             self.eat_sym(",");
         }
         self.expect_sym("}")?;
         Ok(e)
+    }
+
+    /// `headers { "Notion-Version": "2022-06-28"  "X-Org": ORG_ID }`: said in
+    /// every request to the service.
+    fn headers(&mut self, e: &mut Endpoint) -> PResult<()> {
+        self.bump();
+        self.eat_sym(":");
+        self.expect_sym("{")?;
+        while !self.is_sym("}") {
+            let line = self.line();
+            let name = self.string()?;
+            let plain = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
+            if name.is_empty() || !name.chars().all(plain) {
+                return Err(format!(
+                    "line {line}: \"{name}\" is no name of a header: letters, digits and `-` (\"Notion-Version\")"
+                ));
+            }
+            let low = name.to_ascii_lowercase();
+            if e.headers.iter().any(|h| h.name.to_ascii_lowercase() == low) {
+                return Err(format!(
+                    "line {line}: the header \"{name}\" is written twice"
+                ));
+            }
+            const OURS: [&str; 14] = [
+                "accept",
+                "authorization",
+                "connection",
+                "content-length",
+                "content-type",
+                "expect",
+                "host",
+                "idempotency-key",
+                "mcp-method",
+                "mcp-name",
+                "mcp-protocol-version",
+                "mcp-session-id",
+                "payment-signature",
+                "transfer-encoding",
+            ];
+            if OURS.contains(&low.as_str()) {
+                return Err(match low.as_str() {
+                    "authorization" => format!(
+                        "line {line}: the key of a service goes in `key: SERVICE_KEY` (sent as `Authorization: Bearer`, or in the header that `header:` names), or it is signed in to with `oauth {{ ... }}`"
+                    ),
+                    _ => format!("line {line}: the engine writes the header \"{name}\" itself"),
+                });
+            }
+            self.expect_sym(":")?;
+            let line = self.line();
+            let mut h = Header {
+                name,
+                ..Default::default()
+            };
+            match self.peek().clone() {
+                Tok::Str(_) => {
+                    let text = self.string()?;
+                    if crate::net::carries_a_key(&[(&h.name, String::new())]) {
+                        return Err(format!(
+                            "line {line}: \"{}\" carries a key, and a key is never written in a program: name the variable that holds it, in capitals",
+                            h.name
+                        ));
+                    }
+                    if text.contains('{') || !text.chars().all(|c| (' '..='~').contains(&c)) {
+                        return Err(format!(
+                            "line {line}: the header \"{}\" is the same in every request: a plain text of one line, or the NAME of a variable that holds it",
+                            h.name
+                        ));
+                    }
+                    h.text = Some(text);
+                }
+                _ => h.var = Some(self.key_name()?),
+            }
+            e.headers.push(h);
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")
     }
 
     /// `SHOP_KEY` or `SHOP_KEY per tenant`.
@@ -4057,6 +4141,11 @@ impl<'s> Parser<'s> {
                 self.eat_sym(",");
                 continue;
             }
+            if self.is_kw("headers") && matches!(self.peek_n(1), Tok::Sym("{" | ":")) {
+                self.headers(&mut e)?;
+                self.eat_sym(",");
+                continue;
+            }
             if !handlers && self.is_kw("mandate") && matches!(self.peek_n(1), Tok::Sym("{")) {
                 self.mandate(&mut e)?;
                 self.eat_sym(",");
@@ -4256,7 +4345,7 @@ impl<'s> Parser<'s> {
                 "quiet" if !handlers => e.quiet = Some(self.silence()?),
                 _ => {
                     return Err(format!(
-                        "line {}: expected `url`, `ucp`, `command`, `args`, `env`, `key`, `use`, `reads`, `untrusted`, `once`, `timeout`, `quiet`, `allow`, `root` or a `tool`, not `{key}`",
+                        "line {}: expected `url`, `ucp`, `command`, `args`, `env`, `key`, `headers {{ ... }}`, `use`, `reads`, `untrusted`, `once`, `timeout`, `quiet`, `allow`, `root` or a `tool`, not `{key}`",
                         self.line()
                     ))
                 }
@@ -4281,6 +4370,12 @@ impl<'s> Parser<'s> {
         if e.command.is_none() && (!e.args.is_empty() || !e.env.is_empty()) {
             return Err(format!(
                 "line {}: `tools {}` has `args` or `env` without `command`: they are for a server started on this machine",
+                e.line, e.name
+            ));
+        }
+        if !e.headers.is_empty() && e.url.is_none() && e.url_var.is_none() {
+            return Err(format!(
+                "line {}: `tools {}` has `headers` and no `url`: they are said to a server reached at an address",
                 e.line, e.name
             ));
         }

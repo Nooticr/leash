@@ -3944,9 +3944,14 @@ impl Program {
                         required: true,
                     });
                 }
-                if let Some(var) = &e.url_var {
+                let headers = e.headers.iter().filter_map(|h| {
+                    let what = format!("its header {}", h.name);
+                    Some((what, h.var.as_ref()?))
+                });
+                let address = e.url_var.iter().map(|v| ("its address".to_string(), v));
+                for (what, var) in address.chain(headers) {
                     out.push(Need {
-                        what: format!("{kind} {} (its address)", e.name),
+                        what: format!("{kind} {} ({what})", e.name),
                         var: var.clone(),
                         set: has(var),
                         from: from(var),

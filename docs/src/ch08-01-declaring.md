@@ -38,6 +38,7 @@ api <name> {
   url: "<base address>" | <VARIABLE>
   [key: <VARIABLE>]
   [header: "<header name>"]
+  [headers { "<header name>": "<text>" | <VARIABLE> ... }]
   [timeout: <duration>]
   [quiet: <duration>]
   [tries: <N>]
@@ -54,6 +55,8 @@ api <name> {
 - `key:` is the NAME of the variable that holds the token, never the token:
   a key written in quotes is refused. The key is sent as `Authorization:
   Bearer ...`, or in the header `header:` names (`header: "X-Api-Key"`).
+- `headers { "Notion-Version": "2022-06-28" }` is what the service wants said in every
+  request, whatever the call: a text, or the NAME of a variable (`"X-Org": ORG_ID`).
 - `timeout:` is how long one call may take (60s if unset). A call with no
   answer in that time is tried again, then fails.
 - `quiet:` is how long nothing at all may come while a call is waited for. A long answer

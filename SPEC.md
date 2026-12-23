@@ -1372,7 +1372,9 @@ and the policy's gates, limits and approvals apply to it as `crm.add_note`.
 What its path names (`{email}`) goes into the path; its other inputs go in the
 query for `get` and `delete`, in a JSON body for `post`, `put` and `patch`.
 The key goes in `Authorization: Bearer`, or in the header named by `header:
-"X-Api-Key"`. The key that names the call is sent as `Idempotency-Key`. An
+"X-Api-Key"`. What a service wants said in every request beside it goes in
+`headers { "Notion-Version": "2022-06-28"  "X-Org": ORG_ID }`: a text, or the NAME of a
+variable; an MCP server's `tools` take it too. The key that names the call is sent as `Idempotency-Key`. An
 answer in JSON is read as the value it is; a refusal by the service (a 4xx, a
 5xx after it was tried again) is the tool's failure, with what it said. What kind of
 failure it is is read from its status and its words; `fails 409 as ok`, in the

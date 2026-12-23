@@ -3889,6 +3889,15 @@ pub struct X402 {
     pub line: usize,
 }
 
+/// A header that every request to a service carries: its text, or the NAME of
+/// the variable of the machine that holds it.
+#[derive(Debug, Clone, Default)]
+pub struct Header {
+    pub name: String,
+    pub text: Option<String>,
+    pub var: Option<String>,
+}
+
 /// A named set of tools or handlers and where they live.
 #[derive(Debug, Clone, Default)]
 pub struct Endpoint {
@@ -3920,6 +3929,9 @@ pub struct Endpoint {
     /// For an `api`: the header the key goes in, when it is not
     /// `Authorization: Bearer`.
     pub header: Option<String>,
+    /// `headers { "Notion-Version": "2022-06-28" }`: what every request to
+    /// the service says beside, the same each time.
+    pub headers: Vec<Header>,
     /// For an `api`: its tools, each one request. Empty for an MCP server,
     /// which describes its own.
     pub apis: Vec<ApiTool>,

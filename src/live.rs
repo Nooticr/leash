@@ -276,6 +276,12 @@ impl LiveHost {
                 .chain(&file.handler_sets)
                 .flat_map(|e| e.keys())
                 .map(str::to_string)
+                .chain(
+                    (file.tools.iter().chain(&file.handler_sets))
+                        .flat_map(|e| &e.headers)
+                        .filter(|h| crate::net::carries_a_key(&[(&h.name, String::new())]))
+                        .filter_map(|h| h.var.clone()),
+                )
                 .chain(file.agents.iter().filter_map(|a| a.key.clone()))
                 .chain(file.screens.iter().filter_map(|s| s.key.clone())),
         );
@@ -285,6 +291,11 @@ impl LiveHost {
             let mut e = e.clone();
             if let Some(var) = &e.url_var {
                 e.url = std::env::var(var).ok().filter(|v| !v.trim().is_empty());
+            }
+            for h in &mut e.headers {
+                if let Some(var) = &h.var {
+                    h.text = std::env::var(var).ok().map(|v| v.trim().to_string());
+                }
             }
             e
         };
@@ -408,7 +419,10 @@ impl LiveHost {
         let mut key_set = self.key_for(ep)?;
         let mut renewed = false;
         let mut payment: Option<String> = None;
-        crate::net::guard(&url, key_set.is_some())?;
+        let named: Vec<_> = (ep.headers.iter())
+            .map(|h| (h.name.as_str(), String::new()))
+            .collect();
+        crate::net::guard(&url, key_set.is_some() || crate::net::carries_a_key(&named))?;
         let shown = crate::net::hide(&url);
         let agent = match given {
             None => self.agent_for(&url),
@@ -433,6 +447,9 @@ impl LiveHost {
                     Some(h) => req.set(h, k),
                     None => req.set("authorization", &format!("Bearer {k}")),
                 };
+            }
+            for h in &ep.headers {
+                req = req.set(&h.name, h.text.as_deref().unwrap_or_default());
             }
             if !key.is_empty() {
                 req = req.set("idempotency-key", key);
@@ -2858,6 +2875,10 @@ impl LiveHost {
         if let Some(k) = self.key_for(ep)? {
             headers.push(("authorization", format!("Bearer {k}")));
         }
+        // Theirs, held: the sessions are written to while they are sent.
+        let fixed = ep.headers.clone();
+        headers
+            .extend((fixed.iter()).map(|h| (h.name.as_str(), h.text.clone().unwrap_or_default())));
         if !self.sessions.contains_key(set) {
             if self
                 .stands_alone(&url, &headers)
