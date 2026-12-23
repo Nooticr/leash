@@ -360,8 +360,9 @@ counted, and only a window of a day or longer refuses them. They never go before
 another tenant's turn.
 
 A scheduled run refused by a full hour is not lost: its moment stays due and
-begins once the hour turns. When the day is full it is missed, and the server's
-log says so.
+begins once the hour turns, on the next server if this one stops. When the day is
+full it is missed: its run is on the tenant's list as failed, with the reason
+`missed: ...`, and the server's log says so.
 
 A run accepted before the tenant has its key is `starting` until the key comes
 (`PUT /tenants/{id}`), then it begins. If it still cannot after a quarter of an

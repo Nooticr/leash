@@ -11,7 +11,10 @@
   unchanged. A program with `on ready … ahead` needs this version.
 - **A scheduled run the quota refused is not lost.** Its moment was gone, with a line in the log: a
   daily run refused at nine was not made that day. It now stays due until the full window turns, when
-  that is at most an hour past the schedule's grace, and a moment that is missed after all is said.
+  that is at most an hour past the schedule's grace. It is kept in the tenant's folder
+  (`.schedules.json`), so a server that stops meanwhile does not lose it. A moment that is missed
+  after all (the day is full, or no server ran in time) is on the tenant's list as a failed run,
+  `missed: ...`, with `missed: true` in its `origin`, and in the server's log.
 - **A run accepted before its tenant's key came begins when it comes.** A client's first run, asked for
   seconds before `PUT /tenants/{id}` gave the key, was accepted and dropped: only its `.launch` file
   stayed, which a restart did not pick up either. Such a run (asked for, or begun by a signal or a

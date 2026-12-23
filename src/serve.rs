@@ -1304,8 +1304,14 @@ struct ClockState {
     /// meanwhile looks from there.
     waits: Option<i64>,
     /// The moments the tenant's quota refused, each with when the full window
-    /// turns: they stay due until then.
+    /// turns: they stay due until then, for the next process too
+    /// (`keep_held`).
     refused: std::collections::HashMap<(String, usize), (i64, crate::shift::Moment)>,
+    /// The schedules of which a moment was listed as missed, each with when
+    /// the full window turns: those that follow until then are only logged.
+    told: std::collections::HashMap<(String, usize), i64>,
+    /// The two as last written.
+    held_file: String,
     /// The run each schedule last began: whether it has ended is read from
     /// that one journal, not from every journal the schedule ever made.
     previous: std::collections::HashMap<(String, usize), String>,
@@ -1347,13 +1353,16 @@ impl ClockState {
         if let Some(why) = &lock(&server.shifts).unread {
             eprintln!("leash: {tag}what it set of its shifts cannot be read, so the schedules of a shift do not run until it is set again: {why}");
         }
+        let (refused, told, held_file) = held_before(server, tag);
         ClockState {
             looked: from,
             due: Default::default(),
             soonest: None,
             asks_again: 0,
             waits: None,
-            refused: Default::default(),
+            refused,
+            told,
+            held_file,
             previous: Default::default(),
             unserved,
             when_said: Default::default(),
@@ -1405,6 +1414,148 @@ fn clock_file(runs: &str) -> std::path::PathBuf {
         format!(".clock-{i}-of-{n}")
     };
     std::path::Path::new(runs).join(name)
+}
+
+/// Where a tenant's clock keeps the moments its quota refused.
+const HELD_FILE: &str = ".schedules.json";
+
+type Held = std::collections::HashMap<(String, usize), (i64, crate::shift::Moment)>;
+
+/// What the process before this one held back for the tenant's quota, and what
+/// it told of. Each is looked at again at once: the window may have turned, or
+/// this version's quota be another.
+fn held_before(
+    server: &Arc<Server>,
+    tag: &str,
+) -> (
+    Held,
+    std::collections::HashMap<(String, usize), i64>,
+    String,
+) {
+    let (mut held, mut told) = (Held::new(), std::collections::HashMap::new());
+    let path = std::path::Path::new(&server.runs).join(HELD_FILE);
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return (held, told, String::new());
+    };
+    let v: Value = match serde_json::from_str(&text) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("leash: {tag}the scheduled moments its quota held back cannot be read, and are lost: {e}");
+            return (held, told, text);
+        }
+    };
+    // The same schedule of the same workflow, wherever it is written now.
+    let key = |m: &Value| {
+        let name = m["workflow"].as_str()?;
+        let w = server
+            .program
+            .file
+            .workflows
+            .iter()
+            .find(|w| w.name == name)?;
+        let i = w
+            .body
+            .schedules
+            .iter()
+            .position(|s| m["schedule"] == s.src())?;
+        Some((name.to_string(), i))
+    };
+    for m in v["held"].as_array().into_iter().flatten() {
+        let (Some(at), Some(run)) = (m["at"].as_i64(), m["run"].as_str()) else {
+            continue;
+        };
+        match key(m) {
+            Some(k) => {
+                let run = run.to_string();
+                held.insert(k, (0, crate::shift::Moment { at, run }));
+            }
+            None => eprintln!(
+                "leash: {tag}the scheduled moment {run}, refused by the quota, is missed: the program no longer has its schedule"
+            ),
+        }
+    }
+    for m in v["told"].as_array().into_iter().flatten() {
+        if let (Some(k), Some(until)) = (key(m), m["until"].as_i64()) {
+            told.insert(k, until);
+        }
+    }
+    (held, told, text)
+}
+
+/// Keeps them beside the tenant's runs, when they changed.
+fn keep_held(clock: &Arc<Server>, st: &mut ClockState, now: i64) {
+    st.told.retain(|_, until| *until > now);
+    let src = |(name, i): &(String, usize)| {
+        let file = &clock.program.file;
+        let w = file.workflows.iter().find(|w| &w.name == name);
+        w.and_then(|w| w.body.schedules.get(*i)).map(|s| s.src())
+    };
+    let mut held: Vec<_> = st.refused.iter().collect();
+    held.sort_by(|a, b| a.0.cmp(b.0));
+    let mut told: Vec<_> = st.told.iter().collect();
+    told.sort();
+    let text = if held.is_empty() && told.is_empty() {
+        String::new()
+    } else {
+        json!({
+            "held": held.iter().map(|(k, (_, m))| json!({"workflow": k.0, "schedule": src(k), "at": m.at, "run": m.run})).collect::<Vec<_>>(),
+            "told": told.iter().map(|(k, until)| json!({"workflow": k.0, "schedule": src(k), "until": until})).collect::<Vec<_>>(),
+        })
+        .to_string()
+    };
+    if text == st.held_file {
+        return;
+    }
+    let path = std::path::Path::new(&clock.runs).join(HELD_FILE);
+    let tmp = path.with_extension("tmp");
+    let kept = if text.is_empty() {
+        std::fs::remove_file(&path)
+    } else {
+        crate::private::write(&tmp, &text).and_then(|_| std::fs::rename(&tmp, &path))
+    };
+    if let Err(e) = kept {
+        eprintln!(
+            "leash: {}the scheduled moments its quota holds back cannot be kept: {e}",
+            st.tag
+        );
+    }
+    st.held_file = text;
+}
+
+/// A scheduled moment that will never begin, put on the tenant's record: its
+/// run is there, failed, with why, and `missed` in what began it. Nothing of
+/// it is played, and the quota does not count it. The caller may hold
+/// `shifts`, and has seen that the tenant did not skip the moment.
+fn journal_missed(
+    server: &Arc<Server>,
+    id: &str,
+    workflow: &str,
+    s: &crate::ast::Schedule,
+    mut origin: Value,
+    why: &str,
+) {
+    let file = &server.program.file;
+    let inputs = file
+        .workflows
+        .iter()
+        .find(|w| w.name == workflow)
+        .and_then(|w| crate::runtime::plain_inputs(file, w, &s.inputs).ok())
+        .unwrap_or_else(|| json!({}));
+    origin["missed"] = json!(true);
+    let path = format!("{}/{id}.jsonl", server.runs);
+    if std::path::Path::new(&path).exists() {
+        return;
+    }
+    let launch = json!({
+        "workflow": workflow, "inputs": inputs, "context": {}, "as": s.role, "origin": origin,
+        "since": crate::inbox::now_ms(), "missed": format!("missed: {why}"),
+    });
+    let tmp = format!("{}.tmp", launch_file(&path));
+    if crate::private::write(&tmp, launch.to_string()).is_ok()
+        && std::fs::rename(&tmp, launch_file(&path)).is_ok()
+    {
+        spawn_run(server, id.to_string(), None);
+    }
 }
 
 /// One tick of one tenant's clock: every scheduled workflow begins at its
@@ -1474,6 +1625,7 @@ fn clock_tick(
                 continue;
             }
             let held = st.refused.remove(&key).map(|(_, m)| m);
+            let was_held = held.is_some();
             let known = st.due.get(&key).filter(|(v, _)| *v == version);
             if held.is_none()
                 && matches!(known, Some((_, m)) if m.as_ref().is_none_or(|m| m.at > now))
@@ -1510,6 +1662,30 @@ fn clock_tick(
                     hours.show(first.at)
                 );
             }
+            // The zone of a tenant's own shift is its day.
+            let day_in = hours.own_zone.then(|| hours.zone.name().to_string());
+            let origin_of = |at: i64| {
+                let mut origin = json!({"schedule": s.src(), "at": hours.show(at)});
+                if let Some(z) = &day_in {
+                    origin["zone"] = json!(z);
+                }
+                origin
+            };
+            let late = held.as_ref().filter(|h| now - h.at > grace);
+            if let Some(h) = late.filter(|h| !lock(&clock.shifts).set.skipped.contains_key(&h.run))
+            {
+                journal_missed(
+                    clock,
+                    &h.run,
+                    &w.name,
+                    s,
+                    origin_of(h.at),
+                    &format!(
+                        "the moment of {} was refused by the quota, and nothing could begin it in time",
+                        hours.show(h.at)
+                    ),
+                );
+            }
             let missed = hours.following((first.at - 1).max(now - grace - 1), now + 1, 2_000);
             let last = missed.into_iter().next_back();
             // One held back gives way to a later one of the same schedule,
@@ -1530,8 +1706,6 @@ fn clock_tick(
             };
             let moment = lock(&clock.shifts).set.run(moment);
             let at = moment.at;
-            // The zone of a tenant's own shift is its day.
-            let day_in = hours.own_zone.then(|| hours.zone.name().to_string());
             // Begun already: before the hours were changed the same day, or
             // by the process before this one.
             let journal = std::path::Path::new(&clock.runs).join(format!("{}.jsonl", moment.run));
@@ -1576,7 +1750,11 @@ fn clock_tick(
                         // The application that serves it may be restarting:
                         // asked again until the moment is too old to begin.
                         if now - at + PROFILE_AGAIN_MS <= grace {
-                            st.due.insert(key, (version, Some(moment)));
+                            if was_held {
+                                st.refused.insert(key, (now + PROFILE_AGAIN_MS, moment));
+                            } else {
+                                st.due.insert(key, (version, Some(moment)));
+                            }
                             st.asks_again = now + PROFILE_AGAIN_MS;
                             st.waits = Some(st.waits.map_or(at, |t| t.min(at)));
                         } else {
@@ -1642,10 +1820,7 @@ fn clock_tick(
                     continue;
                 }
             }
-            let mut origin = json!({"schedule": s.src(), "at": hours.show(at)});
-            if let Some(z) = &day_in {
-                origin["zone"] = json!(z);
-            }
+            let origin = origin_of(at);
             // What the schedule gives the run, since nobody is there to.
             let inputs = match crate::runtime::plain_inputs(&clock.program.file, w, &s.inputs) {
                 Ok(inputs) => inputs,
@@ -1697,12 +1872,26 @@ fn clock_tick(
                             );
                             st.refused.insert(key, (t, held_moment));
                         }
-                        Some(_) => eprintln!(
-                            "leash: {}schedule of `{}`: the moment of {} is missed: {m}",
-                            st.tag,
-                            w.name,
-                            hours.show(at)
-                        ),
+                        Some(t) => {
+                            let when = hours.show(at);
+                            eprintln!(
+                                "leash: {}schedule of `{}`: the moment of {when} is missed: {m}",
+                                st.tag, w.name
+                            );
+                            // One line for the schedule until the window
+                            // turns: not a failed run a minute.
+                            if st.told.get(&key).is_none_or(|until| *until <= now) {
+                                journal_missed(
+                                    clock,
+                                    &id,
+                                    &w.name,
+                                    s,
+                                    origin_of(at),
+                                    &format!("the moment of {when}: {m}"),
+                                );
+                                st.told.insert(key, t);
+                            }
+                        }
                         None => eprintln!("leash: schedule of `{}`: {m}", w.name),
                     }
                 }
@@ -1718,6 +1907,7 @@ fn clock_tick(
             .min()
             .unwrap_or(i64::MAX),
     ));
+    keep_held(clock, st, now);
 }
 
 /// How far ahead a moment is looked for, to be told or skipped.
@@ -4466,6 +4656,9 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                 let l: Value =
                     serde_json::from_str(&std::fs::read_to_string(launch_file(&path)).ok()?)
                         .ok()?;
+                if let Some(why) = l["missed"].as_str() {
+                    give_up = Some(why.to_string());
+                }
                 if l["asked"] == true {
                     lock(&server.ahead).insert(id.clone());
                 }
