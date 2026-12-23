@@ -59,6 +59,17 @@ fn in_main(name: &str, step: &str, why: &str) {
 fn a_habit_of_another_language_is_answered_with_the_form_of_this_one() {
     for (name, step, why) in [
         (
+            "note-push",
+            "§note§ seen push n",
+            "a note is written with `=` or `+=`",
+        ),
+        ("note-less", "§note§ left -= 1", "`note left = left - 1`"),
+        (
+            "unwrap",
+            "let m = xs.first§!§ + 1",
+            "read with `x ?? other`, `x?.field`",
+        ),
+        (
             "while",
             "§while§ n > 0 { say \"x\" }",
             "there is no `while`: `repeat until",

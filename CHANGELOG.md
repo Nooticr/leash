@@ -49,6 +49,20 @@ changed. Over HTTP too.
 agent makes, so a test can stop a task while its tool is at work. The log of the task then says `stopped
 before it answered`, for real too, where it said the tool had failed.
 
+**Tests of workflows that speak to each other.** A run left waiting goes on beside the next runs of its
+test: it hears the signals they give, answers with its own, and its time runs out as theirs goes by. Until
+now it stayed as it was. `leash test --coverage yes` counts what each run of a test played for its own
+workflow, where it counted only the first one's.
+
+**A test goes back in a run.** `fork before write with plan = "water"`, under a `run`, plays that run again
+from there with something changed, as `leash fork` does.
+
+**A wait for a signal in a `race` needs no `timeout`** when another way ends the race, and what it gives is
+then there for certain.
+
+**`if move == Closing { ... }`** asks which shape a value is. It was read as a `Closing` being written, with
+fields. And `if note.exists { ... }` shows that `note` is there, as `note != none` does.
+
 **`Json`, for what has no type.** `call search(query: topic) -> found: Json`, then
 `found.at("results.1.id")?.text`: the answer of a service a program reads two things of, or a page it
 builds for one (`{ type: "divider", divider: {} }`), with no type to declare. It is sent as JSON, and text

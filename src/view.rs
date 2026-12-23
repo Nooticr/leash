@@ -171,7 +171,10 @@ fn steps(f: &File, list: &[Step], addr: &str, idx: &str, depth: usize) -> Vec<No
             }
             Step::WaitSignal(w) => {
                 let mut n = Node::new(format!("{addr}.{}{idx}", w.num), "wait", Kind::Wait);
-                n.note = format!("for {}, at most {}", w.signal, w.timeout);
+                n.note = match w.open {
+                    true => format!("for {}", w.signal),
+                    false => format!("for {}, at most {}", w.signal, w.timeout),
+                };
                 out.push(n);
             }
             Step::Parallel(list, _) | Step::Seq(list) => {

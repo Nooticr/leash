@@ -512,6 +512,7 @@ pub fn each_expr(file: &mut File, f: &mut dyn FnMut(&mut Expr)) {
             for s in &mut t.steps {
                 match s {
                     TestStep::Given(_, e) | TestStep::Answer(_, _, Some(e), ..) => go(e, f),
+                    TestStep::Fork(fork) => fork.set.iter_mut().for_each(|(_, e)| go(e, f)),
                     TestStep::Tool(_, says, _) => {
                         for s in says {
                             go(s.expr_mut(), f);

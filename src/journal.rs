@@ -423,7 +423,7 @@ impl Journal {
                     // An event is written whole, in one write. A line that
                     // is not one is what a crash cut, with a newline added
                     // after it by a later writer: never a recorded event.
-                    let Ok(mut ev) = serde_json::from_str::<Value>(line) else {
+                    let Ok(ev) = serde_json::from_str::<Value>(line) else {
                         j.unread += 1;
                         continue;
                     };
@@ -431,30 +431,7 @@ impl Journal {
                         j.unread += 1;
                         continue;
                     }
-                    // The order of the lines is the order of the run: an
-                    // event's number is its place in the file.
-                    j.seq += 1;
-                    ev["seq"] = json!(j.seq);
-                    if j.seq == 1 {
-                        if let Some(s) = ev["data"]["signing"].as_object() {
-                            j.declared = Some((
-                                s.get("key_env")
-                                    .and_then(|x| x.as_str())
-                                    .unwrap_or("")
-                                    .to_string(),
-                                s.get("public")
-                                    .and_then(|x| x.as_str())
-                                    .unwrap_or("")
-                                    .to_string(),
-                            ));
-                        }
-                    }
-                    if let Some(k) = ev["k"].as_str() {
-                        j.seen.insert(k.to_string());
-                        j.by_key.insert(k.to_string(), j.events.len());
-                    }
-                    j.apply(&ev);
-                    j.events.push(ev);
+                    j.read_in(ev);
                 }
             }
             j.loaded = j.events.len();
@@ -471,6 +448,37 @@ impl Journal {
             j.out = Some(f);
         }
         Ok(j)
+    }
+
+    /// The journal of a run whose events are at hand, kept in memory: played,
+    /// it goes on from the last of them.
+    pub fn holding(plan: &str, events: Vec<Value>) -> Result<Journal, String> {
+        let mut j = Journal::open(None, plan, false)?;
+        for ev in events {
+            j.read_in(ev);
+        }
+        j.loaded = j.events.len();
+        Ok(j)
+    }
+
+    /// One more event of the run, as it was recorded.
+    fn read_in(&mut self, mut ev: Value) {
+        // The order of the lines is the order of the run: an event's number
+        // is its place in the file.
+        self.seq += 1;
+        ev["seq"] = json!(self.seq);
+        if self.seq == 1 {
+            if let Some(s) = ev["data"]["signing"].as_object() {
+                let said = |k: &str| s.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+                self.declared = Some((said("key_env"), said("public")));
+            }
+        }
+        if let Some(k) = ev["k"].as_str() {
+            self.seen.insert(k.to_string());
+            self.by_key.insert(k.to_string(), self.events.len());
+        }
+        self.apply(&ev);
+        self.events.push(ev);
     }
 
     /// Opens a run to play it: one process at a time. Two walking the same

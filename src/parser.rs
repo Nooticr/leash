@@ -32,6 +32,10 @@ pub struct Parser<'s> {
     /// The hidden name of the `else if` about to be read, when the chain it
     /// belongs to has a name on its left.
     chained: Option<String>,
+    /// How many ways of a `race` the steps being read stand in.
+    racing: usize,
+    /// The value being read stands before a block: `if move == Closing { ... }`.
+    heads: bool,
     /// The full name of each name, in a module (`workflows::email`).
     resolve: Option<&'s Resolve<'s>>,
     /// What the code in each string's braces may not resolve.
@@ -940,6 +944,8 @@ impl<'s> Parser<'s> {
             named_at: None,
             uses_hub: false,
             chained: None,
+            racing: 0,
+            heads: false,
             resolve,
             str_locals,
             last_str: None,
@@ -4722,6 +4728,50 @@ impl<'s> Parser<'s> {
         Ok(true)
     }
 
+    /// `fork before write with plan = "another", tries[1] = 3`.
+    #[inline(never)]
+    fn test_fork(&mut self, line: usize) -> PResult<ForkTest> {
+        let before = match self.eat_kw("before") {
+            true => Some(self.step_named()?),
+            false => None,
+        };
+        let mut set = vec![];
+        if self.eat_kw("with") {
+            loop {
+                let name = self.step_named()?;
+                self.expect_sym("=")?;
+                set.push((name, self.expr()?));
+                if !self.eat_sym(",") {
+                    break;
+                }
+            }
+        }
+        if before.is_none() && set.is_empty() {
+            return self.err(
+                "a `fork` says where it goes back to, what it changes, or both: `fork before write with plan = \"another\"`",
+            );
+        }
+        Ok(ForkTest { before, set, line })
+    }
+
+    /// A step as a person names it: `write`, `write[1]` in a loop, or its
+    /// path in quotes, `"main/write"`.
+    fn step_named(&mut self) -> PResult<String> {
+        if let Tok::Str(_) = self.peek() {
+            return self.string();
+        }
+        let mut name = self.ident()?;
+        if self.is_sym("[") {
+            if let Tok::Int(n) = self.peek_n(1) {
+                name.push_str(&format!("[{n}]"));
+                self.bump();
+                self.bump();
+                self.expect_sym("]")?;
+            }
+        }
+        Ok(name)
+    }
+
     fn test(&mut self) -> PResult<TestDecl> {
         let line = self.line();
         self.bump();
@@ -4743,7 +4793,14 @@ impl<'s> Parser<'s> {
         let mut ran_at = 0;
         while !self.is_sym("}") {
             let l = self.line();
-            if self.eat_kw("run") {
+            let forks = self.is_kw("fork");
+            if forks && t.workflow.is_empty() {
+                return self.err(
+                    "a `fork` goes back in the run above it: `run draft(...) as owner` first, and what is said of it",
+                );
+            }
+            if forks || self.is_kw("run") {
+                self.bump();
                 if !t.workflow.is_empty() {
                     // What is `given` since the last `run` is what this one
                     // finds, and so is a rule set once nothing more
@@ -4771,6 +4828,14 @@ impl<'s> Parser<'s> {
                     before.push(std::mem::replace(&mut t, next));
                 }
                 ran_at = t.steps.len();
+                if forks {
+                    let of = before.last().expect("a run above it");
+                    (t.workflow, t.role) = (of.workflow.clone(), of.role.clone());
+                    t.who = of.who.clone();
+                    let fork = self.test_fork(l)?;
+                    t.steps.push(TestStep::Fork(fork));
+                    continue;
+                }
                 t.workflow = self.ident()?;
                 t.args = self.named_args()?;
                 if self.eat_kw("as") {
@@ -5242,7 +5307,7 @@ impl<'s> Parser<'s> {
                 t.steps.push(TestStep::Expect(e, l));
             } else {
                 return self.err(
-                    "a test takes `run`, `given`, `tool`, `task`, `judge`, `trusted`, `answer`, `later`, `clock`, `tenant`, `signal`, `cancel as`, `rule` and `expect`",
+                    "a test takes `run`, `fork`, `given`, `tool`, `task`, `judge`, `trusted`, `answer`, `later`, `clock`, `tenant`, `signal`, `cancel as`, `rule` and `expect`",
                 );
             }
         }
@@ -6399,7 +6464,7 @@ impl<'s> Parser<'s> {
     /// `if n > 10 { "many" } else { "few" }`, the `if` already read.
     fn if_expr(&mut self) -> PResult<Expr> {
         let line = self.line();
-        let cond = self.expr()?;
+        let cond = self.head(Self::expr)?;
         let then = self.block_expr("a branch of an `if`")?;
         if !self.eat_kw("else") {
             return Err(format!(
@@ -6552,7 +6617,7 @@ impl<'s> Parser<'s> {
     /// `match kind { "bug" => 2  _ => 1 }`, the `match` already read.
     fn match_expr(&mut self) -> PResult<Expr> {
         let line = self.line();
-        let of = self.expr()?;
+        let of = self.head(Self::expr)?;
         self.expect_sym("{")?;
         let mut arms = vec![];
         while !self.is_sym("}") {
@@ -6598,7 +6663,7 @@ impl<'s> Parser<'s> {
         let line = self.line();
         let start = self.pos - if bind.is_some() { 2 } else { 0 };
         self.expect_kw("match")?;
-        let (of, of_src) = self.expr_src()?;
+        let (of, of_src) = self.head(Self::expr_src)?;
         let head = self.fingerprint(start);
         self.expect_sym("{")?;
         // The value looked at, under a name no program can write.
@@ -9780,6 +9845,7 @@ impl<'s> Parser<'s> {
         } else {
             (None, String::new())
         };
+        let open = self.racing > 0 && !self.is_kw("timeout");
         let timeout = if self.eat_kw("timeout") {
             match self.bump() {
                 Tok::Dur(d) => d,
@@ -9789,6 +9855,8 @@ impl<'s> Parser<'s> {
                     ))
                 }
             }
+        } else if open {
+            "90d".to_string()
         } else {
             return Err(format!(
                 "line {line}: a wait for a signal has an end, so that the run is never left waiting for ever: `wait for signal {signal} timeout 3d -> reply`"
@@ -9808,6 +9876,7 @@ impl<'s> Parser<'s> {
             cond,
             cond_src,
             timeout,
+            open,
             out_name,
             line,
             num: next_num(n),
@@ -10607,7 +10676,7 @@ impl<'s> Parser<'s> {
         let start = self.pos - if bind.is_some() { 2 } else { 0 };
         let seq = self.next_block();
         self.expect_kw("if")?;
-        let (cond, src) = self.expr_src()?;
+        let (cond, src) = self.head(Self::expr_src)?;
         let head = self.fingerprint(start);
         let then_at = self.pos;
         let then = self.block(n)?;
@@ -10688,7 +10757,7 @@ impl<'s> Parser<'s> {
         if !self.eat_kw("until") {
             return self.no_end();
         }
-        let (until, src) = self.expr_src()?;
+        let (until, src) = self.head(Self::expr_src)?;
         let untold = self.eat_kw("untold");
         if self.is_sym("->") {
             return self.name_first();
@@ -10730,7 +10799,10 @@ impl<'s> Parser<'s> {
         let (mut ways, mut lines) = (vec![], vec![]);
         loop {
             lines.push(self.line());
-            ways.push(self.block(n)?);
+            self.racing += 1;
+            let way = self.block(n);
+            self.racing -= 1;
+            ways.push(way?);
             if self.is_kw("and") && matches!(self.peek_n(1), Tok::Sym("{")) {
                 return Err(format!(
                     "line {}: the ways of a `race` are joined by `or`, for the first of them counts: `race {{ ... }} or {{ ... }}`; `parallel {{ ... }} and {{ ... }}` waits for both",
@@ -10744,6 +10816,16 @@ impl<'s> Parser<'s> {
         if ways.len() < 2 {
             return Err(format!(
                 "line {line}: a `race` is run by two ways or more: `race {{ ... }} or {{ ... }}`"
+            ));
+        }
+        let open: Vec<_> = ways
+            .iter()
+            .filter_map(|w| w.iter().find_map(Step::waits_open))
+            .collect();
+        if open.len() == ways.len() {
+            return Err(format!(
+                "line {}: every way of this `race` waits for a signal, and none may ever come: give one of them an end, `wait for signal {} timeout 3d -> {}`",
+                open[0].line, open[0].signal, open[0].out_name
             ));
         }
         Ok(Step::Race(Race {
@@ -12381,9 +12463,42 @@ impl<'s> Parser<'s> {
         Ok(Expr::List(items))
     }
 
+    /// What stands before a block: `if move == Closing { return n }` asks which
+    /// shape it is, and does not write a `Closing` with fields.
+    fn head<T>(&mut self, read: impl FnOnce(&mut Self) -> PResult<T>) -> PResult<T> {
+        let was = std::mem::replace(&mut self.heads, true);
+        let r = read(self);
+        self.heads = was;
+        r
+    }
+
+    /// Whether the braces here are the block that the value being read stands
+    /// before, and not the fields of a value: a value would go on, or be
+    /// followed by the block.
+    fn a_block_follows(&self) -> bool {
+        let mut depth = 0;
+        let end = self.toks[self.pos..].iter().position(|t| {
+            match t.tok {
+                Tok::Sym("{") => depth += 1,
+                Tok::Sym("}") => depth -= 1,
+                _ => {}
+            }
+            depth == 0
+        });
+        let after = end.and_then(|n| self.toks.get(self.pos + n + 1));
+        !matches!(after.map(|t| &t.tok), Some(Tok::Sym(s)) if *s != "}")
+    }
+
     /// `{ ...doc, file: f, rule }`: every field of a value, then more. A field
     /// alone is also the name it is read from.
     fn fields_written(&mut self) -> PResult<Vec<StructItem>> {
+        let was = std::mem::replace(&mut self.heads, false);
+        let r = self.fields_within();
+        self.heads = was;
+        r
+    }
+
+    fn fields_within(&mut self) -> PResult<Vec<StructItem>> {
         self.bump();
         let mut items = vec![];
         while !self.is_sym("}") {
@@ -12468,7 +12583,7 @@ impl<'s> Parser<'s> {
         if name == "Map" && self.is_sym("{") {
             return self.map_written();
         }
-        if upper && self.is_sym("{") {
+        if upper && self.is_sym("{") && !(self.heads && self.a_block_follows()) {
             return Ok(Expr::Struct(name, self.fields_written()?));
         }
         Ok(Expr::Var(name))

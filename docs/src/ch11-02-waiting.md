@@ -200,7 +200,8 @@ wait for signal <signal> [where <condition>] timeout <duration> -> <name>
   and every other name is the run's: here, the workflow's input `thread`.
   Many runs may wait on `customer_replied` at once, each for its own thread.
 - `timeout 3d` is required, from 1 second to 90 days: no run is left waiting
-  for ever.
+  for ever. In a way of a `race`, which another way ends, it may be [left
+  out](#waiting-for-one-thing-or-another).
 - `-> reply` names the result, a `Reply?`: the signal's value, or `none` when
   the time ran out. The `?.` and `??` of the next line read it safely
   ([Optional values](std/optional.md)).
@@ -356,8 +357,9 @@ main.leash:6:15: `.text` is read of a Reply?, which may be none: read it with `?
 `timeout` is the one thing that can end a `wait for signal` besides its signal.
 When a run waits for whichever of several things comes first (two signals, a
 person's answer or a deadline, a tool or a word from the customer), each is a
-way of a `race`: `race { wait for signal paid … } or { wait for signal
-withdrawn … }`. The run is parked just the same, and wakes on the first. [Side by
+way of a `race`: `race { wait for signal paid -> bill … } or { wait 30d … }`. The other way is
+the end of the wait, so it needs no `timeout` of its own, and `bill` is there for certain. If
+every way waits for a signal, one of them says a `timeout`. The run is parked just the same, and wakes on the first. [Side by
 side, and whichever comes first](ch11-05-side-by-side.md) covers it.
 
 ## Signals that do not flood: `gather`, `at most`, `skip`

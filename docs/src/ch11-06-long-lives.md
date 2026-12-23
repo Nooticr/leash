@@ -240,6 +240,103 @@ The run sleeps until the hour or until Ana sends another plan, whichever comes f
 new plan begins the run again with it, so the change counts from tonight. A night that
 fails is skipped, the owner is told, and the next one is still on.
 
+## Work that takes time, while it listens
+
+A run plays its rounds one after the other. If a round spends ten minutes checking a
+payment, the next payment waits ten minutes. So the round does not check: it begins a run for the
+check, which says what it found with a signal, and goes back to listening.
+
+*Listing 11-43b: payments judged side by side, for thirty days (main.leash)*
+
+```leash
+use roles { owner }
+
+type Payment { user: Text, id: Text, cents: Int }
+type Verdict { user: Text, id: Text, cents: Int, ok: Bool }
+enum News { Asked(what: Payment)  Judged(what: Verdict)  Closing }
+
+signal asked: Payment
+signal judged: Verdict
+
+api risk {
+  url: RISK_URL
+  tool score(id: Text) -> Int get "/score/{id}" "How risky a payment is, from 0 to 100."
+}
+
+// The slow part: a run of its own for each payment, which says what it found.
+workflow judge_one(of: Payment) -> Bool {
+  call score(id: of.id) -> risk: Int
+  let ok = risk < 50
+  emit judged(Verdict { user: of.user, id: of.id, cents: of.cents, ok: ok })
+  return ok
+}
+
+// The account: it takes the next payment while the last one is being judged,
+// and closes after thirty days whatever comes.
+workflow account(user: Text, spent: Int = 0) -> Int {
+  let opened = now()
+  let closes = opened.add_hours(30 * 24)
+  total = repeat until news == Closing || round == 500 {
+    let before = previous(now_spent) ?? spent
+    news = race {
+      wait for signal asked where p.user == user -> p
+      yield Asked(p)
+    } or {
+      wait for signal judged where v.user == user -> v
+      yield Judged(v)
+    } or {
+      wait until closes
+      yield Closing
+    }
+    match news {
+      Asked(p) => { spawn judge_one(of: p) -> judging }
+      _ => {}
+    }
+    let now_spent = before + match news { Judged(v) if v.ok => v.cents  _ => 0 }
+    yield now_spent
+  }
+  return total
+}
+
+test "a second payment is taken while the first is judged" {
+  run account(user: "ana") as owner
+  signal asked(Payment { user: "ana", id: "p1", cents: 500 })
+  signal asked(Payment { user: "ana", id: "p2", cents: 700 })
+  expect waiting
+  expect begun judge_one 2 times
+
+  run judge_one(of: Payment { user: "ana", id: "p2", cents: 700 }) as owner
+  tool score returns 12
+  expect event signal.received 1 times
+
+  run judge_one(of: Payment { user: "ana", id: "p1", cents: 500 }) as owner
+  tool score returns 80
+  expect emitted judged(ok: false)
+}
+
+test "an account closes after thirty days" {
+  run account(user: "ana", spent: 700) as owner
+  signal judged(Verdict { user: "ana", id: "p3", cents: 100, ok: true })
+  later 30d
+  expect result == 800
+}
+```
+
+```text
+ok    a second payment is taken while the first is judged  (40 events)
+ok    an account closes after thirty days  (21 events)
+2 test(s), 0 failed
+```
+
+- **Only the account changes the total.** The checks run side by side, as many as there are
+  payments, and what each found comes back as one more piece of news, taken in turn. No lock is
+  needed.
+- **An end for the whole of it.** `closes` is worked out once, as the run begins, and `wait until
+  closes` is a way of every round's race: whatever comes, and however often, the run ends that day.
+  Hand it on with `begin again(...)` if the run begins again.
+- **In the test**, the account goes on [beside the runs begun after
+  it](ch14-01-tests.md#two-workflows-that-speak-to-each-other): it hears each verdict as it comes.
+
 ## What is refused
 
 *Listing 11-44: beginning again from inside a loop (main.leash)*

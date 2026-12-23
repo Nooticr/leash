@@ -828,11 +828,117 @@ FAIL  the second message is read after the first
 - There is one clock. `later 2d` between two runs lets two days go by; a `clock` line sets it
   for the run it stands under, and may not go back.
 - `given` between two runs says what changed in the meantime, and the second run finds it.
-- A run left waiting on somebody stays so when the next one begins.
+- A run left waiting on somebody goes on beside the next one, as below.
 
 It is also how to test work that is put off ([Notes and carried
 work](ch12-03-notes.md#the-last-word-replacing)): one run puts it in the queue, `later`
 brings its time, and the next run does it.
+
+### Two workflows that speak to each other
+
+An account waits for commands; a client sends one, and waits for the answer. Begin both. The
+first is left waiting, and hears what the second one says:
+
+*Listing 14-5b: an account and its client (main.leash)*
+
+```leash
+use roles { owner }
+
+type Command { account: Text, id: Text, cents: Int }
+type Answer { id: Text, balance: Int }
+
+signal command: Command
+signal answered: Answer
+
+workflow account(name: Text, balance: Int = 0) -> Int {
+  total = repeat until left || round == 500 {
+    let before = previous(now) ?? balance
+    wait for signal command where asked.account == name timeout 1d -> asked
+    let left = asked == none
+    let now = before + (asked?.cents ?? 0)
+    if asked != none { emit answered(Answer { id: asked.id, balance: now }) }
+    yield now
+  }
+  return total
+}
+
+workflow client(name: Text, cents: Int) -> Int {
+  let id = uuid()
+  emit command(Command { account: name, id: id, cents: cents })
+  wait for signal answered where got.id == id timeout 1h -> got
+  return got?.balance ?? -1
+}
+
+test "each client is answered by its own account" {
+  run account(name: "ana") as owner
+  run account(name: "bo", balance: 500) as owner
+  run client(name: "ana", cents: 30) as owner
+  expect result == 30
+  run client(name: "bo", cents: 12) as owner
+  expect result == 512
+  expect emitted answered(balance: 512)
+}
+
+test "a client whose account is not there gives up" {
+  run client(name: "ana", cents: 30) as owner
+  later 1h
+  expect result == -1
+}
+```
+
+```text
+ok    each client is answered by its own account  (33 events)
+ok    a client whose account is not there gives up  (6 events)
+2 test(s), 0 failed
+```
+
+- A run hears what is said from when it began, so the one that listens comes first.
+- `later` in a later run is time for the earlier ones too: their `timeout`s run out.
+- What an earlier run does meanwhile is found by `expect event`, `emitted`, `begun`, `notified`
+  and `told` under the run being played.
+- If an earlier run fails, the one that waits for it says so: `the run is waiting (the run of
+  `account` before it failed: ...)`.
+
+### Going back in a run
+
+`leash fork` [goes back in a run](ch15-01-runs.md#going-back-history-fork-and-trace) and plays it on from there. A
+test does the same with a `fork` line, in the run above it:
+
+*Listing 14-5c: the same draft, with another plan (main.leash)*
+
+```leash
+use roles { owner }
+
+agent writer { provider: anthropic, model: "claude-haiku-5-5" }
+
+workflow draft(topic: Text) -> Text {
+  agent: writer
+  on fail { notify owner "no draft"  abort }
+  task plan -> outline: Text { goal: "Plan a text on {topic}"  ensure outline.words <= 50 }
+  task write -> text: Text { goal: "Write it: {outline}"  ensure text.words <= 300 }
+  return text
+}
+
+test "another plan gives another text" {
+  run draft(topic: "tea") as owner
+  task plan returns "leaves"
+  task write returns "On leaves."
+  expect result == "On leaves."
+
+  fork before write with plan = "water"
+  task write when outline == "water" returns "On water."
+  expect result == "On water."
+}
+```
+
+```text
+ok    another plan gives another text  (26 events)
+1 test(s), 0 failed
+```
+
+`plan` is not asked again: the fork has it on record, with the value given here. `with` takes
+the steps, the inputs and the `let`s `leash fork --set` takes, and `before` a step's name, or its
+path in quotes. Leave `before` out and the run goes on from what was changed.
 
 ## What the checks would let through
 

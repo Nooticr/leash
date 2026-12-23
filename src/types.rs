@@ -760,6 +760,11 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         }
         for s in &test.steps {
             match s {
+                TestStep::Fork(fork) => {
+                    for (_, e) in &fork.set {
+                        read(e, fork.line, &mut t);
+                    }
+                }
                 TestStep::Signal(n, e, _) => {
                     if let Some(sig) = f.signal(n) {
                         t.mix_for(e, &sig.ty);
@@ -2142,7 +2147,7 @@ impl<'a> Typer<'a> {
 
     /// The names a condition shows not to be none, when it holds (`when`)
     /// or when it does not: `note != none`, `a != none && b != none`,
-    /// `!(note == none)`. Each with the type it then has. A field of a
+    /// `!(note == none)`, `note.exists`. Each with the type it then has. A field of a
     /// name counts too (`lead.note != none`), under the path it is read by.
     fn known(
         &mut self,
@@ -2218,6 +2223,16 @@ impl<'a> Typer<'a> {
                 all
             }
             Expr::Not(x) => self.known(x, !when, scopes, locals),
+            // `note.exists` holds of what is there and is not empty: where
+            // it does not hold, nothing is known.
+            Expr::Field(x, name) if name == "exists" && when => {
+                let there = Expr::Binary(
+                    x.clone(),
+                    "!=",
+                    Box::new(Expr::Lit(serde_json::Value::Null)),
+                );
+                self.known(&there, true, scopes, locals)
+            }
             _ => vec![],
         }
     }
@@ -6138,7 +6153,10 @@ impl<'a> Typer<'a> {
                 bind(
                     scopes,
                     &w.out_name,
-                    sig.map(|t| Type::Optional(Box::new(t))),
+                    match w.open {
+                        true => sig,
+                        false => sig.map(|t| Type::Optional(Box::new(t))),
+                    },
                     None,
                 );
             }

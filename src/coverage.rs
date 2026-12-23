@@ -119,15 +119,15 @@ pub fn at_least((covered, total): (usize, usize), min: u32) -> bool {
 pub fn of(file: &File, files: &[String], reports: &[TestReport]) -> Coverage {
     let mut covered: HashSet<Key> = HashSet::new();
     let mut ran: HashSet<String> = HashSet::new();
-    for r in reports {
-        let ix = Index::of(&r.journal);
+    for run in reports.iter().flat_map(|r| runs(&r.journal)) {
+        let ix = Index::of(run);
         let mut m = Marker {
             file,
             ix: &ix,
             covered: &mut covered,
             ran: &mut ran,
         };
-        m.roots(&r.journal);
+        m.roots(run);
     }
     let workflows = file
         .workflows
@@ -163,6 +163,14 @@ pub fn of(file: &File, files: &[String], reports: &[TestReport]) -> Coverage {
         })
         .collect();
     Coverage { workflows, files }
+}
+
+/// The journals of a test's runs, one after the other: each begins with its
+/// `run.started`, and its addresses are those of its own workflow.
+fn runs(events: &[Value]) -> impl Iterator<Item = &[Value]> {
+    events
+        .chunk_by(|_, next| next["kind"] != "run.started")
+        .filter(|run| !run.is_empty())
 }
 
 /// An address with the items of loops taken out: `1.3[2].1` is `1.3.1`.
@@ -626,6 +634,9 @@ impl<'a> Lister<'a, '_> {
                         format!("wait for signal `{}`: no signal ever came", w.signal),
                         w.line,
                     );
+                    if w.open {
+                        continue;
+                    }
                     self.push(
                         key(w, TIMEOUT),
                         true,

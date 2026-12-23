@@ -1587,6 +1587,223 @@ struct World {
     last: bool,
     /// The file of each snapshot of the test, by its line.
     snapshots: Vec<(String, usize)>,
+    /// The runs before this one that still wait.
+    asleep: Vec<Asleep>,
+    /// What the run before this one put on record.
+    above: Vec<Value>,
+}
+
+/// A run of the test that waited when the next one began. It goes on as a
+/// run of its own would: it hears the signals the later runs give, and its
+/// time runs out as theirs goes by.
+struct Asleep {
+    /// The run's own lines (`one_of`).
+    test: TestDecl,
+    journal: Journal,
+    inputs: Value,
+    context: Value,
+    origin: Value,
+    tenant: (String, Value),
+    /// What it was answered in turn, and where its attempts stand.
+    own: HashMap<String, usize>,
+    stands: Arc<Mutex<HashMap<String, Stand>>>,
+    inbox: Arc<crate::inbox::MemoryInbox>,
+    /// The moment it began: what went by since is its own `later`.
+    began: u64,
+    watched: Arc<crate::events::MemorySeen>,
+    trials: crate::trial::Take,
+    /// The signals it could hear, and where the clock stood, when it was
+    /// last played.
+    looked_at: (Vec<String>, u64),
+    outcome: Outcome,
+}
+
+/// What a run of a test that goes on beside another one shares with it.
+struct With<'a, 'f> {
+    file: &'f File,
+    plan: &'a str,
+    board: Arc<crate::board::MemoryBoard>,
+    runs: crate::runtime::others::Runs,
+    played: Arc<Mutex<Vec<usize>>>,
+    asked: Arc<Mutex<HashMap<String, usize>>>,
+    spawner: crate::runtime::Spawner<'a>,
+    holes: Arc<Mutex<Vec<crate::runtime::Hole>>>,
+    said: Arc<Mutex<Vec<Exchange>>>,
+    /// The inbox of the run being played, and the moment it began.
+    inbox: Arc<crate::inbox::MemoryInbox>,
+    began: u64,
+}
+
+/// Plays on the runs that still wait, for as long as one of them has a signal
+/// to hear or a time that has come. What no line answers is said.
+fn wake(asleep: &mut [Asleep], with: &With, skew: u64) -> Vec<String> {
+    let now = with.began + skew;
+    let mut unscripted = vec![];
+    let mut next = 0;
+    let mut still = 0;
+    while still < asleep.len() {
+        let i = next % asleep.len();
+        (next, still) = (next + 1, still + 1);
+        let others = asleep
+            .iter()
+            .enumerate()
+            .filter(|(k, _)| *k != i)
+            .map(|(_, a)| (a.inbox.clone(), a.began))
+            .chain([(with.inbox.clone(), with.began)])
+            .collect();
+        let one = &mut asleep[i];
+        if !matches!(one.outcome, Outcome::Waiting) {
+            continue;
+        }
+        let hears = crate::inbox::to_hear(&one.journal.events, &*one.inbox);
+        let news = !hears.is_empty() && hears != one.looked_at.0;
+        if !news && one.looked_at.1 == now {
+            continue;
+        }
+        one.looked_at = (hears, now);
+        still = 0;
+        let test = one.test.clone();
+        let Some(wf) = with.file.workflow(&test.workflow) else {
+            continue;
+        };
+        // What its attempts took of the script is put back for it, and taken
+        // out again for the run beside it.
+        let theirs = swap_own(&with.asked, std::mem::take(&mut one.own));
+        let mut host = TestHost {
+            file: with.file,
+            test: &test,
+            called: Arc::default(),
+            unscripted: Arc::default(),
+            said: with.said.clone(),
+            played: with.played.clone(),
+            asked: with.asked.clone(),
+            stands: one.stands.clone(),
+            open: Arc::default(),
+            tape: None,
+        };
+        let empty = Journal::open(None, with.plan, false).expect("an in-memory journal");
+        let mut journal = std::mem::replace(&mut one.journal, empty);
+        journal.rewind();
+        let mut rt = Runtime::new(with.file, &mut host, journal, vec![]);
+        rt.spawner(with.spawner.clone());
+        rt.given_runs(with.runs.clone());
+        rt.reacher(reacher(with.runs.clone()));
+        rt.board(with.board.clone());
+        rt.inbox(Arc::new(Beside {
+            own: one.inbox.clone(),
+            began: one.began,
+            others,
+        }));
+        rt.seen(one.watched.clone());
+        rt.holes = Some(with.holes.clone());
+        rt.who = test.who.clone();
+        (rt.tenant, rt.profile) = one.tenant.clone();
+        rt.frozen = Some(one.began);
+        rt.trials = one.trials.clone();
+        rt.origin = one.origin.clone();
+        rt.skew_ms = now.saturating_sub(one.began);
+        rt.no_sleep = true;
+        one.outcome = rt.launch(wf, &one.inputs, &one.context, &test.role);
+        one.journal = rt.into_journal();
+        unscripted.extend(host.unscripted.lock().unwrap().drain(..));
+        one.own = swap_own(&with.asked, theirs);
+    }
+    unscripted
+}
+
+/// The events a test's `fork` begins with.
+fn gone_back(
+    file: &File,
+    test: &TestDecl,
+    fork: &ForkTest,
+    above: &[Value],
+) -> Result<Vec<Value>, String> {
+    let mut back = crate::travel::Back {
+        before: fork.before.clone(),
+        ..Default::default()
+    };
+    for (name, e) in &fork.set {
+        let v = eval_in(file, e, &Value::Null)
+            .map_err(|m| format!("line {}: fork with `{name}`: {m}", fork.line))?;
+        back.set.push((name.clone(), v));
+    }
+    crate::travel::cut(
+        file,
+        above.to_vec(),
+        "the run above",
+        &back,
+        &test.role,
+        None,
+    )
+    .map(|(events, _)| events)
+    // It is said as the command line writes it.
+    .map_err(|m| {
+        format!(
+            "line {}: fork: {}",
+            fork.line,
+            m.replace("`--before ", "`before ")
+        )
+    })
+}
+
+/// Why a run may wait for ever: one before it, that it may have waited for,
+/// went wrong.
+fn gone_wrong(asleep: &[Asleep]) -> String {
+    let wrong = asleep.iter().filter_map(|a| match &a.outcome {
+        Outcome::Failed(m) => Some(format!(
+            "the run of `{}` before it failed: {m}",
+            a.test.workflow
+        )),
+        _ => None,
+    });
+    wrong.collect::<Vec<_>>().join("; ")
+}
+
+/// Puts a run's own share of what was answered in turn in the place of
+/// another's, which is given back.
+fn swap_own(
+    asked: &Mutex<HashMap<String, usize>>,
+    own: HashMap<String, usize>,
+) -> HashMap<String, usize> {
+    let mut all = asked.lock().unwrap();
+    let was = all.extract_if(|key, _| a_runs_own(key)).collect();
+    all.extend(own);
+    was
+}
+
+/// The inbox of a run that others of its test wait beside: what is given in
+/// it is heard by each of them, from when it began. Each run counts the time
+/// that goes by from its own beginning (`began`).
+struct Beside {
+    own: Arc<crate::inbox::MemoryInbox>,
+    began: u64,
+    others: Vec<(Arc<crate::inbox::MemoryInbox>, u64)>,
+}
+
+impl crate::inbox::Inbox for Beside {
+    fn put(&self, s: &crate::inbox::Signal) -> Result<bool, String> {
+        for (inbox, began) in &self.others {
+            let mut s = s.clone();
+            s.at = (s.at + self.began).saturating_sub(*began);
+            inbox.put(&s)?;
+        }
+        self.own.put(s)
+    }
+
+    fn list(
+        &self,
+        name: &str,
+        since: u64,
+        until: u64,
+        taken: &std::collections::HashSet<String>,
+    ) -> Result<Vec<crate::inbox::Signal>, String> {
+        self.own.list(name, since, until, taken)
+    }
+}
+
+/// What an attempt, or a candidate, took of the script is a run's own.
+fn a_runs_own(key: &str) -> bool {
+    key.ends_with("\u{0}again") || key.ends_with("\u{0}candidate")
 }
 
 /// A test, played: each of its runs in turn, on what the ones before it left.
@@ -1611,10 +1828,12 @@ fn play<'f>(
     for k in 0..=test.then.len() {
         (world.nth, world.last) = (k, k == test.then.len());
         let run = one_of(file, test, k);
-        // What an attempt, or a candidate, took of the script is a run's own.
-        let own = |key: &String| key.ends_with("\u{0}again") || key.ends_with("\u{0}candidate");
-        world.asked.lock().unwrap().retain(|key, _| !own(key));
-        world.stands.lock().unwrap().clear();
+        world
+            .asked
+            .lock()
+            .unwrap()
+            .retain(|key, _| !a_runs_own(key));
+        world.stands = Arc::default();
         let r = play_run(file, plan, &run, debug.clone(), tape.clone(), &mut world);
         let failed = !r.failures.is_empty();
         match &mut whole {
@@ -1685,7 +1904,21 @@ fn play_run<'f>(
         fail(&mut report, format!("no workflow `{}`", test.workflow));
         return report;
     };
-    let inputs = match crate::runtime::plain_inputs(file, wf, &test.args) {
+    // A `fork` begins with what the run above it had on record there, and with
+    // that run's inputs.
+    let forked = match test.fork().map(|f| gone_back(file, test, f, &world.above)) {
+        Some(Err(m)) => {
+            fail(&mut report, m);
+            return report;
+        }
+        Some(Ok(events)) => Some(events),
+        None => None,
+    };
+    let given = match &forked {
+        Some(events) => Ok(events[0]["data"]["inputs"].clone()),
+        None => crate::runtime::plain_inputs(file, wf, &test.args),
+    };
+    let inputs = match given {
         Ok(Value::Object(inputs)) => inputs,
         Ok(_) => Map::new(),
         Err(m) => {
@@ -1951,14 +2184,30 @@ fn play_run<'f>(
     // A launch the runtime refuses (role, inputs, context) is its own outcome:
     // it must not pass for a run that started and failed.
     let refusal = crate::runtime::preflight(file, wf, &inputs, &context, &test.role).err();
-    let mut journal = Journal::open(None, plan, false).expect("an in-memory journal");
+    let mut journal =
+        Journal::holding(plan, forked.unwrap_or_default()).expect("an in-memory journal");
     let mut called = vec![];
     let mut skew = 0u64;
     let mut unscripted: Vec<String> = vec![];
     let stopper = crate::host::Stopper::new();
     // Signals the test sends, and what its watchers have seen, last as long
     // as the test: each walk of the run is a look at the same inbox.
-    let inbox = Arc::new(crate::inbox::MemoryInbox::new());
+    let own_inbox = Arc::new(crate::inbox::MemoryInbox::new());
+    let inbox = Arc::new(Beside {
+        own: own_inbox.clone(),
+        began: start,
+        others: world
+            .asleep
+            .iter()
+            .map(|a| (a.inbox.clone(), a.began))
+            .collect(),
+    });
+    // What the runs before this one had on record as it began.
+    let asleep_had: Vec<usize> = world
+        .asleep
+        .iter()
+        .map(|a| a.journal.events.len())
+        .collect();
     let watched = Arc::new(crate::events::MemorySeen::new());
     let mut outcome;
     let said: Arc<Mutex<Vec<Exchange>>> = Arc::default();
@@ -1973,9 +2222,43 @@ fn play_run<'f>(
     let mut children: Vec<(crate::runtime::Spawn, Journal, Outcome)> = vec![];
     // How much was on record when a wait last looked for a signal the run
     // had given itself.
-    let mut looked_at: Option<usize> = None;
+    let mut looked_at: Option<(usize, Vec<String>)> = None;
+    // In a test a spawned run is put on record and not played: it is a
+    // run of its own, with tests of its own.
+    let seen = begun.clone();
+    let handed = queued_asked.clone();
+    let spawner: crate::runtime::Spawner = Arc::new(move |req| {
+        // A queued call is handed to a run of its own: the test plays
+        // it beside this one, and answers it with `answer queued`.
+        if req.origin["queued"].is_object() {
+            handed.lock().unwrap().push(req.clone());
+        } else {
+            let began = (req.workflow.clone(), req.inputs.clone());
+            seen.lock().unwrap().push(began);
+        }
+        Ok(())
+    });
+    let with = With {
+        file,
+        plan,
+        board: board.clone(),
+        runs: runs.clone(),
+        played: played.clone(),
+        asked: asked.clone(),
+        spawner: spawner.clone(),
+        holes: holes.clone(),
+        said: said.clone(),
+        inbox: own_inbox.clone(),
+        began: start,
+    };
     // Run, answer what the test answers, resume: as a real run would be.
     loop {
+        // The runs before this one whose time has come go on first.
+        for t in wake(&mut world.asleep, &with, skew) {
+            if !unscripted.contains(&t) {
+                unscripted.push(t);
+            }
+        }
         let mut host = TestHost {
             file,
             test,
@@ -1992,21 +2275,6 @@ fn play_run<'f>(
         if let Some(d) = &debug {
             rt.debugger(d.clone());
         }
-        // In a test a spawned run is put on record and not played: it is a
-        // run of its own, with tests of its own.
-        let seen = begun.clone();
-        let handed = queued_asked.clone();
-        let spawner: crate::runtime::Spawner = Arc::new(move |req| {
-            // A queued call is handed to a run of its own: the test plays
-            // it beside this one, and answers it with `answer queued`.
-            if req.origin["queued"].is_object() {
-                handed.lock().unwrap().push(req.clone());
-            } else {
-                let began = (req.workflow.clone(), req.inputs.clone());
-                seen.lock().unwrap().push(began);
-            }
-            Ok(())
-        });
         rt.spawner(spawner.clone());
         rt.given_runs(runs.clone());
         rt.reacher(reacher(runs.clone()));
@@ -2077,6 +2345,12 @@ fn play_run<'f>(
             child.1 = rt.into_journal();
             called.append(&mut host.called.lock().unwrap());
         }
+        // What this run gave, the ones that wait hear at once.
+        for t in wake(&mut world.asleep, &with, skew) {
+            if !unscripted.contains(&t) {
+                unscripted.push(t);
+            }
+        }
         let children_wait = children.iter().any(|c| matches!(c.2, Outcome::Waiting));
         if !matches!(outcome, Outcome::Waiting) && !children_wait {
             break;
@@ -2093,12 +2367,13 @@ fn play_run<'f>(
             j.events.iter().filter(look).count()
         };
         let on_record = news(&journal) + children.iter().map(|c| news(&c.1)).sum::<usize>();
-        let to_hear = crate::inbox::ready(&journal.events, &*inbox)
-            || children
-                .iter()
-                .any(|c| crate::inbox::ready(&c.1.events, &*inbox));
-        if to_hear && looked_at != Some(on_record) {
-            looked_at = Some(on_record);
+        let mut to_hear = crate::inbox::to_hear(&journal.events, &*inbox);
+        for c in &children {
+            to_hear.extend(crate::inbox::to_hear(&c.1.events, &*inbox));
+        }
+        let now_at = Some((on_record, to_hear));
+        if now_at.as_ref().is_some_and(|(_, ids)| !ids.is_empty()) && looked_at != now_at {
+            looked_at = now_at;
             journal.rewind();
             for child in children.iter_mut() {
                 child.1.rewind();
@@ -2377,9 +2652,18 @@ fn play_run<'f>(
     }
     // What the runs queued calls were handed to wrote, read with the run's
     // own by `expect event` and `expect emitted`.
+    // So is what the runs before this one did while it was played.
     let child_events: Vec<Value> = children
         .iter()
-        .flat_map(|c| c.1.events.iter().cloned())
+        .flat_map(|c| c.1.events.iter())
+        .chain(
+            world
+                .asleep
+                .iter()
+                .zip(&asleep_had)
+                .flat_map(|(a, had)| a.journal.events.get(*had..).unwrap_or(&[])),
+        )
+        .cloned()
         .collect();
     // Time that goes by after the run has ended (`later` lines the run
     // never waited for): a handoff whose time passes escalates.
@@ -2439,7 +2723,7 @@ fn play_run<'f>(
     let (state, result, reason) = match (&refusal, &outcome) {
         (Some(m), _) => ("refused", Value::Null, m.clone()),
         (None, Outcome::Done(v)) => ("done", v.clone(), String::new()),
-        (None, Outcome::Waiting) => ("waiting", Value::Null, String::new()),
+        (None, Outcome::Waiting) => ("waiting", Value::Null, gone_wrong(&world.asleep)),
         (None, Outcome::Failed(m)) => ("failed", Value::Null, m.clone()),
         (None, Outcome::Cancelled(who)) => ("cancelled", Value::Null, who.told()),
     };
@@ -2891,6 +3175,35 @@ fn play_run<'f>(
         };
         if let Some(m) = problem {
             report.failures.push(format!("line {line}: {m}"));
+        }
+    }
+    if !world.last {
+        world.above = journal.events.clone();
+    }
+    // One that waits as the next begins goes on beside it.
+    if !world.last && matches!(outcome, Outcome::Waiting) {
+        journal.rewind();
+        world.asleep.push(Asleep {
+            test: test.clone(),
+            journal,
+            inputs,
+            context,
+            origin: test_origin,
+            tenant: (tenant_id, profile),
+            own: swap_own(&world.asked, HashMap::new()),
+            stands: world.stands.clone(),
+            looked_at: (vec![], clock_now),
+            inbox: own_inbox,
+            began: start,
+            watched,
+            trials: takes,
+            outcome,
+        });
+    }
+    // What they played counts as played.
+    if world.last {
+        for a in &world.asleep {
+            report.journal.extend(a.journal.events.iter().cloned());
         }
     }
     report

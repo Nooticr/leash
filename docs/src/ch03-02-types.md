@@ -304,7 +304,8 @@ a-17
 - **`x != none`** asks. Inside `if order != none { ... }`, the compiler
   knows `order` is there, and reads it as a plain `Text`: `order.upper` is
   accepted. The same holds after `ensure order != none`, after
-  `if order == none { fail "..." }`, and to the right of `order != none &&`.
+  `if order == none { fail "..." }`, to the right of `order != none &&`, and where
+  `order.exists` holds, which asks that it is not empty either.
 - A `match` can take it apart too, with an arm for `none`; see
   [Control flow](ch03-05-control-flow.md#match).
 

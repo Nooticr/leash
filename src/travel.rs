@@ -256,7 +256,55 @@ pub fn fork_if(
             }
         }
     }
-    let mut evs = events(from)?;
+    let (kept, done) = cut(file, events(from)?, from, back, by, id)?;
+    let mut text = String::new();
+    for e in &kept {
+        text.push_str(&e.to_string());
+        text.push('\n');
+    }
+    // The fork is a journal of its own: chained from its first line, and
+    // signed as the run it came from was, or as the program says.
+    let source = std::fs::read_to_string(from).unwrap_or_default();
+    let signer = match crate::chain::signer_of(&source)? {
+        Some(s) => Some(s),
+        None => match file.signing_var() {
+            Some(var) => Some(crate::chain::Signer::from_env(var)?),
+            None => None,
+        },
+    };
+    if let Some(s) = &signer {
+        let mut first: Value =
+            serde_json::from_str(text.lines().next().unwrap_or("{}")).map_err(|e| e.to_string())?;
+        first["data"]["signing"] = s.declared();
+        let rest: Vec<&str> = text.lines().skip(1).collect();
+        text = format!(
+            "{first}\n{}{}",
+            rest.join("\n"),
+            if rest.is_empty() { "" } else { "\n" }
+        );
+    }
+    let (text, head) = crate::chain::reseal(&text, signer.as_ref());
+    may(&kept[0]["data"]["inputs"])?;
+    let tmp = format!("{to}.writing");
+    crate::private::write(&tmp, text).map_err(|e| format!("{to}: {e}"))?;
+    std::fs::rename(&tmp, to).map_err(|e| format!("{to}: {e}"))?;
+    if let Some(h) = head {
+        crate::chain::keep_head(to, &h, signer.as_ref())?;
+    }
+    Ok(done)
+}
+
+/// The events a fork begins with: those of a run as it stood where `back`
+/// says, with what it changes, under an id of its own. `from` is what the run
+/// is called.
+pub fn cut(
+    file: &File,
+    mut evs: Vec<Value>,
+    from: &str,
+    back: &Back,
+    by: &str,
+    id: Option<&str>,
+) -> Result<(Vec<Value>, Forked), String> {
     if evs.is_empty() || evs[0]["kind"] != "run.started" {
         return Err(format!("{from}: not a run (no `run.started` first)"));
     }
@@ -354,45 +402,12 @@ pub fn fork_if(
         "ts": stamp as u64, "plan": plan, "addr": "1", "path": kept[0]["path"],
         "kind": "run.forked", "k": format!("1|run.forked|0|{forks}"), "data": data,
     }));
-    let mut text = String::new();
-    for e in &kept {
-        text.push_str(&e.to_string());
-        text.push('\n');
-    }
-    // The fork is a journal of its own: chained from its first line, and
-    // signed as the run it came from was, or as the program says.
-    let source = std::fs::read_to_string(from).unwrap_or_default();
-    let signer = match crate::chain::signer_of(&source)? {
-        Some(s) => Some(s),
-        None => match file.signing_var() {
-            Some(var) => Some(crate::chain::Signer::from_env(var)?),
-            None => None,
-        },
-    };
-    if let Some(s) = &signer {
-        let mut first: Value =
-            serde_json::from_str(text.lines().next().unwrap_or("{}")).map_err(|e| e.to_string())?;
-        first["data"]["signing"] = s.declared();
-        let rest: Vec<&str> = text.lines().skip(1).collect();
-        text = format!(
-            "{first}\n{}{}",
-            rest.join("\n"),
-            if rest.is_empty() { "" } else { "\n" }
-        );
-    }
-    let (text, head) = crate::chain::reseal(&text, signer.as_ref());
-    may(&kept[0]["data"]["inputs"])?;
-    let tmp = format!("{to}.writing");
-    crate::private::write(&tmp, text).map_err(|e| format!("{to}: {e}"))?;
-    std::fs::rename(&tmp, to).map_err(|e| format!("{to}: {e}"))?;
-    if let Some(h) = head {
-        crate::chain::keep_head(to, &h, signer.as_ref())?;
-    }
-    Ok(Forked {
+    let done = Forked {
         kept: cut,
         dropped: total - cut,
         changed,
-    })
+    };
+    Ok((kept, done))
 }
 
 /// What a person answered, or what a signal brought, is never rewritten: the

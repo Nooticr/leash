@@ -5013,7 +5013,8 @@ always there, and the compiler holds the line between the two:
 - **`== none`** and **`!= none`** ask. Past the question, the compiler knows:
   inside `if note != none { … }`, in the `else` of `if note == none`, after
   an `if note == none { fail "…" }` or an `ensure note != none`, to the
-  right of `note != none &&` and of `note == none ||`, and through `!`,
+  right of `note != none &&` and of `note == none ||`, where `note.exists` holds
+  (there, and not empty), and through `!`,
   `note` is a plain `Text`. The same holds for a field asked about
   (`lead.note != none`) and for anything that is the same each time it is
   read: what a method gives (`leads.at(1).note != none`), what an `fn`
@@ -5778,6 +5779,10 @@ yes = for reader in [a, b, c] parallel 3 first 2 {
   ```
 
   In a `repeat`, whose every round gives a value, each way must yield.
+- **A wait for a signal in a way** may leave out its `timeout`: the other ways end it.
+  `wait for signal stop -> why` then gives a `Stop`, not a `Stop?`. If every way waited so, none
+  might ever come, and the compiler asks for a `timeout` in one of them. The longest it waits
+  is 90 days, after which that way fails.
 - **Where they are refused.** `break` and `continue` do not leave a way of a
   race, nor an item of a loop with `parallel`. `first` needs a `yield` to count.
 - **In a test** nothing takes time but what says so: the ways are played in the
@@ -6391,7 +6396,8 @@ can do both.
 
 - **Matching.** Inside `where`, the name the step gives its result (`reply`)
   is the signal's value; everything else is what the run has. The step needs
-  a `timeout` (1 second to 90 days) and the condition must be true or false.
+  a `timeout` (1 second to 90 days), unless it stands in a way of a `race`, which
+  another way ends; and the condition must be true or false.
   A signal is the run's own when its `where` holds, read when the run is
   played. So that the server does not play every waiting run for every
   signal, the engine also writes on the journal, when the wait begins, a hint
@@ -9588,7 +9594,7 @@ test "the second message is read after the first" {
 }
 ```
 
-The runs are played one after the other, in the order written, and the lines under
+The runs are begun one after the other, in the order written, and the lines under
 a `run` are about that run:
 
 - `expect` reads what stood when that run stopped, and `answer`, `signal` and
@@ -9602,7 +9608,46 @@ a `run` are about that run:
 
 There is one clock. `later` moves it, inside a run and between two; a `clock` line
 sets it for the run it stands under, and may not go back to before the end of the
-run above. A run left waiting stays so once the next begins. The test stops at
+run above.
+
+**A run left waiting goes on beside the next ones**, as it would outside a test: it hears
+the signals they give (and the test's), from when it began, answers with its own, and
+its time runs out as theirs goes by. This is how a test plays two workflows that speak to
+each other:
+
+```
+test "a client is answered by the account" {
+  run account(name: "ana") as owner
+  run client(name: "ana", amount: 30) as owner
+  expect result == 30
+}
+```
+
+Its `task`, `tool` and `judge` lines are those under its own `run`; an `answer` and a `cancel`
+speak only to the run they stand under. `expect event`, `emitted`, `begun`, `notified` and
+`told` also find what it did while that run was played. If it failed, the run that waits
+for it says so.
+
+**`fork` begins a run by going back in the one above it** (§12, "Going back"):
+
+```
+test "with another plan the text is written again" {
+  run draft(topic: "tea") as owner
+  task plan returns "leaves"
+  task write returns "green tea"
+
+  fork before write with plan = "water"
+  task write when p == "water" returns "hot water"
+  expect result == "hot water"
+}
+```
+
+`before` names a step as the command line does (`write`, `write[1]` in a loop, `"main/write"`),
+and `with` gives steps, inputs or `let`s another value, several with a comma between. Without
+`before`, it goes on from the last thing changed. What came before is on record and is not
+asked again.
+
+The test stops at
 the first run that goes wrong, and what is said is that run's. A test expects
 something at least once, in whichever of its runs.
 

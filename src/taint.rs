@@ -1802,10 +1802,10 @@ impl<'f> Taint<'f> {
                 Step::WaitSignal(w) => {
                     self.line = w.line;
                     let t = self.signals.get(&w.signal).cloned().unwrap_or_default();
-                    let ty = self
-                        .f
-                        .signal(&w.signal)
-                        .map(|s| Type::Optional(Box::new(s.ty.clone())));
+                    let ty = self.f.signal(&w.signal).map(|s| match w.open {
+                        true => s.ty.clone(),
+                        false => Type::Optional(Box::new(s.ty.clone())),
+                    });
                     self.bind(&w.out_name, V { t, ty });
                 }
                 Step::Follow(f) => {

@@ -180,12 +180,15 @@ test "the faster of two" {
   later 4s
   expect result == "slow"
 }
+test "an agent's call too" {
+  run asked(id: "7")
+  tool fetch takes 5s returns "x"
+  task look calls fetch(id: "7") returns "y"
+  later 6s
+  expect result == "y"
+}
 "#;
     plays(src);
-    refused(
-        &format!("{src}\ntest \"an agent's\" {{\n  run asked(id: \"7\")\n  tool fetch takes 5s returns \"x\"\n  task look calls fetch(id: \"7\") returns \"y\"\n  expect done\n}}\n"),
-        "`task look takes 5s calls fetch(...) returns ...`",
-    );
 }
 
 #[test]

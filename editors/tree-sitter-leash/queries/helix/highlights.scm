@@ -111,6 +111,14 @@
   (call_expression function: (identifier) @_again)
   (#eq? @_again "again")
   (#eq? @keyword.control.return "begin"))
+; `fork before write with plan = "water"`, in a test.
+(clause
+  .
+  (identifier) @keyword
+  .
+  (identifier) @_from
+  (#any-of? @_from "before" "with")
+  (#eq? @keyword "fork"))
 ; `one per user`, `shows State`, `show value`, `tell account(user) "..."`.
 (clause
   .

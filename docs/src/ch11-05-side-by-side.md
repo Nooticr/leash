@@ -350,7 +350,7 @@ main(asks: Text = "Tell me a story.") -> Text {
   race {
     task tell -> story: Text { goal: "{asks}"  ensure story.words <= 900 }
   } or {
-    wait for signal esc timeout 1h -> pressed
+    wait for signal esc -> pressed
   }
   return work(tell).so_far
 }

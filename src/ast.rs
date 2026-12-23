@@ -1333,8 +1333,11 @@ pub struct WaitSignal {
     /// the step names its result (`reply`), and the run's own values.
     pub cond: Option<Expr>,
     pub cond_src: String,
-    /// As written: `3d`. A wait for a signal always has an end.
+    /// As written: `3d`. A wait for a signal always has an end: in a way of
+    /// a `race` it may leave it to the other ways (`open`), and then fails
+    /// when the longest wait there is has gone by.
     pub timeout: String,
+    pub open: bool,
     /// The name given the value: the signal's type with `?`, none when the
     /// time ran out.
     pub out_name: String,
@@ -3246,8 +3249,16 @@ impl Step {
         }
     }
 
-    /// The number of the step in its workflow: what its address ends on.
-    /// Blocks and values have none.
+    /// The first wait for a signal among its steps that ends only when the
+    /// signal comes. A `race` has another way that ends it.
+    pub fn waits_open(&self) -> Option<&WaitSignal> {
+        match self {
+            Step::WaitSignal(w) if w.open => Some(w),
+            Step::Race(_) => None,
+            s => s.blocks().into_iter().flatten().find_map(Step::waits_open),
+        }
+    }
+
     /// Whether its steps are played in branches, side by side.
     pub fn parts(&self) -> bool {
         match self {
@@ -3257,6 +3268,8 @@ impl Step {
         }
     }
 
+    /// The number of the step in its workflow: what its address ends on.
+    /// Blocks and values have none.
     pub fn num(&self) -> Option<usize> {
         match self {
             Step::Task(t) => Some(t.num),
@@ -4433,6 +4446,9 @@ pub enum TestStep {
     /// A line that says nothing of the run being played: one of another run
     /// of the same test.
     Elsewhere,
+    /// `fork before write with plan = "another"`: the run is the one above
+    /// it, gone back in, with what is changed. The first line of its run.
+    Fork(ForkTest),
     Given(String, Expr),
     /// `given customer("42") = Profile { ... }`: what a memory (or, as a
     /// list of turns, a session) held of one subject before the run.
@@ -4558,6 +4574,14 @@ pub struct TestDecl {
     pub then: Vec<TestDecl>,
 }
 
+/// Where a test's `fork` goes back to, and what it changes there.
+#[derive(Debug, Clone)]
+pub struct ForkTest {
+    pub before: Option<String>,
+    pub set: Vec<(String, Expr)>,
+    pub line: usize,
+}
+
 impl TestStep {
     /// Whether it says how things stand before a run.
     pub fn is_given(&self) -> bool {
@@ -4601,6 +4625,14 @@ impl TestDecl {
     /// The runs of the test, in order: this one, and those after it.
     pub fn plays(&self) -> impl Iterator<Item = &TestDecl> {
         std::iter::once(self).chain(&self.then)
+    }
+
+    /// Where the run goes back in the one above it, if it is a `fork`.
+    pub fn fork(&self) -> Option<&ForkTest> {
+        self.steps.iter().find_map(|s| match s {
+            TestStep::Fork(f) => Some(f),
+            _ => None,
+        })
     }
 
     pub fn plays_mut(&mut self, each: &mut dyn FnMut(&mut TestDecl)) {

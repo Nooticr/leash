@@ -4501,6 +4501,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             follow: false,
                         },
                     )?;
+                    if got.is_none() && w.open {
+                        let why = format!("no signal `{}` came in {}", w.signal, w.timeout);
+                        return Err(Stop::Failed(why));
+                    }
                     self.bind(&w.out_name, got.unwrap_or(Value::Null));
                 }
                 Step::Follow(f) => self.follow(f, addr, path, idx)?,

@@ -985,3 +985,51 @@ test "one of this turn does" {
         assert_eq!(r.journal.iter().filter(again).count(), 0, "{}", r.name);
     }
 }
+
+/// A way that waits for a signal leaves its end to the others.
+#[test]
+fn a_wait_for_a_signal_ends_with_the_race() {
+    let src = r#"use roles { owner }
+type Stop { why: Text }
+signal stop: Stop
+signal go: Text
+workflow w(id: Text) -> Text {
+  x = race {
+    wait for signal stop where gone.why != id -> gone
+    yield "stopped: {gone.why}"
+  } or {
+    wait 2h
+    yield "in time"
+  }
+  return x
+}
+test "stopped" {
+  run w(id: "a") as owner
+  signal stop(Stop { why: "a" })
+  signal stop(Stop { why: "tired" })
+  expect result == "stopped: tired"
+}
+test "not stopped" {
+  run w(id: "a") as owner
+  later 2h
+  expect result == "in time"
+}
+"#;
+    let p = leash::Program::parse(src).unwrap();
+    for r in p.test() {
+        assert_eq!(r.failures, Vec::<String>::new(), "{}", r.name);
+    }
+    // What nobody else ends must end by itself.
+    let both = src.replace(
+        "wait 2h\n    yield \"in time\"",
+        "wait for signal go -> on\n    yield on",
+    );
+    let said = leash::Program::parse(&both).err().unwrap().join(" ");
+    assert!(
+        said.contains("line 7: every way of this `race` waits for a signal"),
+        "{said}"
+    );
+    let alone = src.replace("x = race {", "wait for signal go -> on\n  x = race {");
+    let said = leash::Program::parse(&alone).err().unwrap().join(" ");
+    assert!(said.contains("a wait for a signal has an end"), "{said}");
+}

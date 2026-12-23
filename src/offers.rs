@@ -60,9 +60,9 @@ const STEPS: [&str; 36] = [
 ];
 
 /// The words that begin a line of a test.
-const TESTS: [&str; 12] = [
-    "run", "given", "tool", "task", "judge", "trusted", "answer", "later", "cancel", "expect",
-    "tenant", "trial",
+const TESTS: [&str; 13] = [
+    "run", "fork", "given", "tool", "task", "judge", "trusted", "answer", "later", "cancel",
+    "expect", "tenant", "trial",
 ];
 
 /// What an agent is given.

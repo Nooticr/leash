@@ -97,7 +97,7 @@ pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 135] = [
+pub const EVENT_KINDS: [&str; 136] = [
     "run.shown",
     "run.looked",
     "run.stopped",
@@ -171,6 +171,7 @@ pub const EVENT_KINDS: [&str; 135] = [
     "approval.decided",
     "run.started",
     "run.done",
+    "run.forked",
     "run.failed",
     "run.cancelled",
     "run.paused",
@@ -4188,6 +4189,9 @@ impl<'a> Checker<'a> {
                 if of.is_some_and(|p| p.ty != Type::Agent) {
                     values.push((e, t.line));
                 }
+            }
+            if let Some(fork) = t.fork() {
+                values.extend(fork.set.iter().map(|(_, e)| (e, fork.line)));
             }
             for s in &t.steps {
                 if let TestStep::Answer(n, _, _, Some(when), _) = s {

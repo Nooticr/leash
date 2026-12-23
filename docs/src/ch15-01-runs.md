@@ -683,6 +683,7 @@ it was: the run has said "4500 cents asked back" already, and does not say it tw
   `--before age --set named='["Ada", "Paris"]'`. A `let` leaves no record of its own, so say with
   `--before` or `--at` where the run goes on from. What the program makes from it later is made
   from the new value.
+- **In a test**, a `fork` line [does the same](ch14-01-tests.md#going-back-in-a-run) in the run above it.
 - **`--at N`** goes back to an event by its number, from `leash history`.
 - **What a person answered cannot be set.** A no turned into a yes would let out a call that
   nobody allowed. Go back to before the question, and somebody who may answer it answers it
