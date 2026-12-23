@@ -2119,6 +2119,7 @@ pub struct Engine<'a> {
     /// read it (the server does, before it accepts a run).
     tenant: Option<String>,
     profile: Option<Value>,
+    given_up: Option<String>,
     debug: Option<std::sync::Arc<dyn runtime::Debugger + 'a>>,
 }
 
@@ -2147,6 +2148,7 @@ impl<'a> Engine<'a> {
             frozen: None,
             tenant: None,
             profile: None,
+            given_up: None,
             debug: None,
         }
     }
@@ -2171,6 +2173,13 @@ impl<'a> Engine<'a> {
     /// the engine then reads none.
     pub fn tenant_profile(mut self, profile: Value) -> Self {
         self.profile = Some(profile);
+        self
+    }
+
+    /// The run could not be begun, and is not tried again: it is written down
+    /// as begun and failed, with this reason, and nothing of it is played.
+    pub fn give_up(mut self, why: Option<String>) -> Self {
+        self.given_up = why;
         self
     }
 
@@ -2369,7 +2378,9 @@ impl<'a> Engine<'a> {
             .journal
             .as_deref()
             .is_some_and(|p| stop_word(p).is_some());
-        let refused = if told {
+        let refused = if self.given_up.is_some() {
+            self.given_up.clone()
+        } else if told {
             None
         } else {
             self.host.preflight().err()
@@ -2465,6 +2476,7 @@ impl<'a> Engine<'a> {
                     let profile = match (self.program.file.tenant.is_some(), self.profile.take()) {
                         (false, _) => Value::Null,
                         (true, Some(p)) => p,
+                        (true, None) if self.given_up.is_some() => Value::Null,
                         (true, None) => {
                             match tenant::fetch(&self.program.file, &id, &mut *self.host) {
                                 Ok(p) => p,

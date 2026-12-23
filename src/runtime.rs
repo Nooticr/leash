@@ -1652,7 +1652,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             })
             .unwrap_or_else(|| self.origin["queued"].clone());
         let queued = Some(queued).filter(|q| q.is_object());
-        if queued.is_none() {
+        // One that is only written down as failed (`refused`) is held to
+        // nothing more: its reason is the one it is given.
+        let queued_or_refused = queued.is_some() || self.refused.is_some();
+        if !queued_or_refused {
             if let Err(m) = preflight(self.file, wf, inputs, context, role) {
                 return Outcome::Failed(m);
             }
@@ -1662,7 +1665,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         let mut scope = HashMap::new();
         for p in &wf.params {
-            if queued.is_some() {
+            if queued_or_refused {
                 break;
             }
             let v = match (inputs.get(&p.name), &p.default) {

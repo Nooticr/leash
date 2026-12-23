@@ -52,6 +52,9 @@ struct Server {
     starters: Mutex<std::collections::HashMap<String, String>>,
     /// Runs a thread is working on right now.
     active: Mutex<HashSet<String>>,
+    /// Runs accepted that could not begin yet (the tenant's key had not
+    /// come), each with why: tried again at every sweep and when a key comes.
+    unbegun: Mutex<std::collections::HashMap<String, String>>,
     /// Runs somebody waits for (asked for over HTTP, answered, begun by an
     /// `ahead` listener or by such a run), until they end or wait again:
     /// they go before the tenant's others.
@@ -967,6 +970,7 @@ fn build_for(
         starters: Mutex::new(Default::default()),
         active: Mutex::new(HashSet::new()),
         ahead: Mutex::new(HashSet::new()),
+        unbegun: Mutex::new(Default::default()),
         watch: Mutex::new(HashSet::new()),
         for_locks: Mutex::new(Default::default()),
         own_ids: Mutex::new(Default::default()),
@@ -1181,6 +1185,7 @@ fn sweep_once(sweeper: &Arc<Server>, st: &mut SweepState, full_every: Duration, 
             return;
         };
         st.last_full = Some(std::time::Instant::now());
+        find_unbegun(sweeper);
         // The runs watched are looked at too: one whose journal has gone
         // (kept long enough, a tenant removed) leaves the list.
         let mut ids: Vec<String> = lock(&sweeper.watch).iter().cloned().collect();
@@ -1242,6 +1247,7 @@ fn sweep_once(sweeper: &Arc<Server>, st: &mut SweepState, full_every: Duration, 
             spawn_run(sweeper, id, None);
         }
     }
+    begin_unbegun(sweeper);
     look_at_locks(sweeper);
     let watched = lock(&sweeper.watch).len();
     crate::serve_ops::swept(st.reported, watched, full);
@@ -3321,6 +3327,8 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                         if let Err(m) = crate::tenant::set_keys(std::path::Path::new(&t.runs), &k) {
                             return respond(&stream, 400, &json!({"error": m}));
                         }
+                        // What it was asked before its key came begins now.
+                        begin_unbegun(&t);
                     }
                     respond(&stream, 200, &tenant_json(server, id))
                 }
@@ -3941,6 +3949,8 @@ fn readable(server: &Server, id: &str, req: &Request) -> Result<String, (u16, St
 /// A server that stopped mid-run left runs with no one working on them.
 /// Each is picked up where its journal ends.
 fn resume_unfinished(server: &Arc<Server>) {
+    find_unbegun(server);
+    begin_unbegun(server);
     let Ok(dir) = std::fs::read_dir(&server.runs) else {
         return;
     };
@@ -4221,6 +4231,15 @@ fn begin_as(
         spawn_run(server, id.to_string(), None);
         return Ok(false);
     }
+    // Accepted before, and waiting: for a place, or for what it could not
+    // begin without (`begin_unbegun`). It begins with what it was accepted
+    // with, and is not another start.
+    if std::path::Path::new(&launch_file(&path)).exists() {
+        if !lock(&server.unbegun).contains_key(id) {
+            spawn_run(server, id.to_string(), None);
+        }
+        return Ok(false);
+    }
     // Whose run it is: the tenant's profile, where the program asks for one
     // that is kept in a file, read now so that a tenant with none (or a
     // wrong one) is refused before there is a run; then the tenant's quota.
@@ -4280,6 +4299,7 @@ fn begin_as(
     let launch = json!({
         "workflow": workflow, "inputs": inputs, "context": context, "as": role, "origin": origin,
         "who": lock(&server.starters).get(id).cloned(), "asked": asked,
+        "since": crate::inbox::now_ms(),
     });
     if asked {
         go_ahead(server, id);
@@ -4325,6 +4345,62 @@ fn launch_file(journal: &str) -> String {
     format!("{journal}.launch")
 }
 
+/// How long a run that was accepted and cannot begin (its tenant has no key
+/// yet, its profile cannot be read) is tried again before it is given up and
+/// ends as failed, with why: a quarter of an hour (`LEASH_BEGIN_WITHIN_SECS`).
+fn begin_within_ms() -> u64 {
+    std::env::var("LEASH_BEGIN_WITHIN_SECS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(900)
+        * 1000
+}
+
+/// Since when the run of this journal has been accepted and not begun, if it
+/// is: what it was begun with is there, and no first line.
+fn accepted_since(journal: &str) -> Option<u64> {
+    if std::fs::metadata(journal).is_ok_and(|m| m.len() > 0) {
+        return None;
+    }
+    let file = launch_file(journal);
+    let l: Value = serde_json::from_str(&std::fs::read_to_string(&file).ok()?).ok()?;
+    l["since"].as_u64().or_else(|| {
+        // One kept by a version that did not write it.
+        let at = std::fs::metadata(&file).ok()?.modified().ok()?;
+        Some(at.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64)
+    })
+}
+
+/// Tries again to begin the runs that were accepted and could not.
+fn begin_unbegun(server: &Arc<Server>) {
+    if crate::serve_ops::draining() {
+        return;
+    }
+    let ids: Vec<String> = lock(&server.unbegun).keys().cloned().collect();
+    for id in ids {
+        spawn_run(server, id, None);
+    }
+}
+
+/// Finds the runs of the folder that were accepted and have no journal: a
+/// server stopped, or an older one gave them up without a word. They begin
+/// like the others that could not yet.
+fn find_unbegun(server: &Arc<Server>) {
+    for e in std::fs::read_dir(&server.runs)
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let name = e.file_name().to_string_lossy().to_string();
+        let Some(id) = name.strip_suffix(".jsonl.launch") else {
+            continue;
+        };
+        if !std::path::Path::new(&format!("{}/{id}.jsonl", server.runs)).exists() {
+            lock(&server.unbegun).entry(id.to_string()).or_default();
+        }
+    }
+}
+
 /// Four hex digits of this process's own, for the ids it makes.
 fn process_tag() -> &'static str {
     static TAG: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -4363,6 +4439,15 @@ fn walked(journal: &str, from: u64, run: &Result<crate::Run, String>) {
     crate::serve_ops::walked(journal, outcome, &written, began);
 }
 
+/// A length of time, for a reader.
+fn minutes(ms: u64) -> String {
+    match ms / 60_000 {
+        0 => format!("{} seconds", ms / 1000),
+        1 => "a minute".into(),
+        n => format!("{n} minutes"),
+    }
+}
+
 /// Works on a run until it ends or waits for a human. A resumed run reads
 /// what it was started with from its own journal.
 fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
@@ -4376,15 +4461,26 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
     let server = server.clone();
     std::thread::spawn(move || {
         let path = format!("{}/{id}.jsonl", server.runs);
+        // Accepted long ago, with no journal at all: nobody waits for it any
+        // more, and it is not begun hours late.
+        let mut give_up = (!std::path::Path::new(&path).exists())
+            .then(|| accepted_since(&path))
+            .flatten()
+            .filter(|t| crate::inbox::now_ms().saturating_sub(*t) >= begin_within_ms())
+            .map(|_| "it was accepted and could not begin in time".to_string());
         let launch = launch.or_else(|| {
-            // Accepted, and not begun before the server stopped.
-            if std::fs::metadata(&path).is_ok_and(|m| m.len() == 0) {
+            // Accepted, and not begun yet, or not before the server stopped.
+            if std::fs::metadata(&path).map_or(true, |m| m.len() == 0) {
                 let l: Value =
                     serde_json::from_str(&std::fs::read_to_string(launch_file(&path)).ok()?)
                         .ok()?;
                 if l["asked"] == true {
                     lock(&server.ahead).insert(id.clone());
                 }
+                if let Some(wf) = l["workflow"].as_str() {
+                    lock(&server.starting).insert(id.clone(), wf.to_string());
+                }
+                let _ = crate::private::create_new(&path);
                 if let Some(who) = l["who"].as_str() {
                     lock(&server.starters).insert(id.clone(), who.to_string());
                 }
@@ -4515,8 +4611,39 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                     // And, in a workspace, the other members that listen.
                     .beyond(move |sig| hand_over(&elsewhere, sig))
                     .origin(origin.clone())
+                    .give_up(give_up.clone())
                     .run(Some(&wf), &inputs, &context, &role);
                 walked(&path, written_from, &run);
+                // Refused before its first line, in either way.
+                let run = match run {
+                    Ok(r) if std::fs::metadata(&path).is_ok_and(|m| m.len() == 0) => {
+                        match r.outcome {
+                            Outcome::Failed(m) => Err(m),
+                            _ => Ok(r),
+                        }
+                    }
+                    r => r,
+                };
+                // Accepted, so it is not dropped: it is tried again, and
+                // given up only after a while, on its record.
+                if let (Err(m), None, Some(since)) = (&run, &give_up, accepted_since(&path)) {
+                    if crate::inbox::now_ms().saturating_sub(since) >= begin_within_ms() {
+                        give_up = Some(format!(
+                            "it could not begin for {}: {m}",
+                            minutes(begin_within_ms())
+                        ));
+                        continue;
+                    }
+                    // The engine leaves no empty journal of a run it refused:
+                    // this one is there, as accepted, for whoever asks.
+                    let _ = crate::private::create_new(&path);
+                    let was = lock(&server.unbegun).insert(id.clone(), m.clone());
+                    if was.as_ref() != Some(m) {
+                        eprintln!("leash: run {id}: {m} (it is accepted, and tried again)");
+                    }
+                    break;
+                }
+                lock(&server.unbegun).remove(&id);
                 if std::fs::metadata(&path).is_ok_and(|m| m.len() > 0) {
                     let _ = std::fs::remove_file(launch_file(&path));
                 }
@@ -4525,10 +4652,10 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                     Ok(_) => break,
                     Err(m) => {
                         eprintln!("leash: run {id}: {m}");
-                        // A run refused before its first line (a tenant whose
-                        // profile a tool would not give) does not exist.
-                        if std::fs::metadata(&path).is_ok_and(|m| m.len() == 0) {
+                        // One that cannot even be written down as failed.
+                        if std::fs::metadata(&path).map_or(true, |m| m.len() == 0) {
                             let _ = std::fs::remove_file(&path);
+                            let _ = std::fs::remove_file(launch_file(&path));
                             lock(&server.starting).remove(&id);
                         }
                         break;
@@ -4554,6 +4681,9 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                 }
                 return;
             }
+        }
+        if accepted_since(&path).is_none() {
+            lock(&server.unbegun).remove(&id);
         }
         let mut active = lock(&server.active);
         active.remove(&id);
