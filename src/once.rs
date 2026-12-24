@@ -22,7 +22,7 @@
 //! tool that acts and is not `once`; under `retries idempotent only` in the
 //! policy, the compiler refuses it.
 
-use crate::ast::{Action, Choice, File, Hook, Policy, Step, Task, Workflow};
+use crate::ast::{Action, Choice, File, Hook, Policy, Step, Task, Workflow, EVERY};
 use crate::board::Board;
 use crate::parts::{part, Part};
 use serde_json::{json, Map, Value};
@@ -457,9 +457,15 @@ fn walk<'f>(
                             tools.push((full, String::new()));
                         }
                     } else {
+                        let whole = name == EVERY;
+                        let (it, acts) = match whole {
+                            true => ("they only read", "they act"),
+                            false => ("it only reads", "it acts"),
+                        };
+                        let list = crate::whole::list(std::slice::from_ref(name));
                         unknown.push((
                             full,
-                            format!("tools `{set}` says nothing of it: write `reads: [{name}]` in tools `{set}` if it only reads, or `once: [{name}]` if it acts"),
+                            format!("tools `{set}` says nothing of it: write `reads: {list}` in tools `{set}` if {it}, or `once: {list}` if {acts}"),
                         ));
                     }
                 }
@@ -514,8 +520,8 @@ fn said(e: &Exposed, tools: &[(String, String)]) -> String {
     }
     for (set, names) in sets {
         how.push(format!(
-            "write `once: [{}]` in tools `{set}`",
-            names.join(", ")
+            "write `once: {}` in tools `{set}`",
+            crate::whole::list(&names)
         ));
     }
     format!(

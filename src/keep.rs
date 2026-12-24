@@ -516,6 +516,14 @@ impl Op {
 }
 
 impl Op {
+    /// What it answers and changes, where a look tells (`Board::keep_by`).
+    pub fn glance(&self, doc: &Value, now: u64) -> Option<crate::board::Glance> {
+        match self {
+            Op::Lock(l) => crate::lock::glance(doc, l, now),
+            _ => None,
+        }
+    }
+
     /// What the operation reads and changes of the section as it stands, so
     /// that one subject among many thousands costs what one subject does
     /// (`Board::keep_at`); none for an operation on all of it.

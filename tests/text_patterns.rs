@@ -144,6 +144,21 @@ workflow main(t: Text = "x") -> Bool {
     );
 }
 
+/// Patterns as they are published: a host name's label is counted up to 63.
+#[test]
+fn a_pattern_that_counts_long_parts_is_read() {
+    plays(
+        r#"
+use roles { owner }
+fn host(t: Text) -> Bool {
+  t.matches(r"^[\w](?:[\w-]{0,61}[\w])?(?:\.[\w](?:[\w-]{0,61}[\w])?)*$")
+}
+workflow main() -> Text { return "{host("a-b.example.com")} {host("-a.example")}" }
+test "hosts" { run main() as owner  expect result == "true false" }
+"#,
+    );
+}
+
 #[test]
 fn a_pattern_from_a_value_that_cannot_be_read_stops_the_run() {
     plays(

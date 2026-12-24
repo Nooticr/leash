@@ -197,8 +197,8 @@ workflow nightly(plan: Plan) -> Text {
     wait until begun.next_at(plan.hour, plan.zone)
     yield plan
   } or {
-    wait for signal plan where p.user == plan.user timeout 2d -> p
-    yield p ?? plan
+    wait for signal plan where p.user == plan.user -> p
+    yield p
   }
   if next != plan { begin again(plan: next) }   // another hour, or another zone
 
@@ -237,7 +237,8 @@ ok    she chooses another hour, and nothing is written twice  (12 events)
 2 test(s), 0 failed
 ```
 
-The run sleeps until the hour or until Ana sends another plan, whichever comes first. A
+The run sleeps until the hour or until Ana sends another plan, whichever comes first (the way that listens has no
+`timeout`: one of two days would end the sleep of a plan that comes once a month). A
 new plan begins the run again with it, so the change counts from tonight. A night that
 fails is skipped, the owner is told, and the next one is still on.
 

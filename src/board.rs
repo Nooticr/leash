@@ -8,8 +8,10 @@ use crate::parts::{self, Part};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom, Write};
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 pub trait Board: Send + Sync {
@@ -48,6 +50,17 @@ pub trait Board: Send + Sync {
     ) -> Result<Value, String> {
         self.keep(f)
     }
+    /// The same, where a look at what is kept may be enough: `glance` says
+    /// what the transaction answers and the change it makes, if any
+    /// (`parts::carry_out`), with nothing copied; or that it cannot tell.
+    fn keep_by(
+        &self,
+        _glance: &dyn Fn(&Value) -> Option<Glance>,
+        of: &dyn Fn(&Value) -> Option<Vec<Part>>,
+        f: &mut dyn FnMut(&mut Value) -> Result<Value, String>,
+    ) -> Result<Value, String> {
+        self.keep_at(of, f)
+    }
     /// What was erased is to be nowhere any more: a board that keeps its
     /// changes beside what it was writes the whole of it anew.
     fn settle(&self) -> Result<(), String> {
@@ -61,9 +74,13 @@ pub trait Board: Send + Sync {
     }
 }
 
+/// What a transaction answers, and the change it makes.
+pub type Glance = (Value, Option<Value>);
+
 /// Carries a kept operation out on a board.
 pub fn kept(board: &dyn Board, key: &str, op: &crate::keep::Op, now: u64) -> Result<Value, String> {
-    let out = board.keep_at(&|doc| op.parts(key, doc), &mut |doc| {
+    let of = |doc: &Value| op.parts(key, doc);
+    let out = board.keep_by(&|doc| op.glance(doc, now), &of, &mut |doc| {
         crate::keep::apply(doc, key, op, now)
     })?;
     if op.erases(&out) {
@@ -195,17 +212,58 @@ struct Held {
     read: u64,
     /// When it was last asked for.
     used: Instant,
-    /// Whether it is what the disk holds: not while a change is being made.
-    sure: bool,
+    /// The changes made to `doc` that the disk does not hold yet.
+    made: Vec<Value>,
+    /// Whether the log is to be folded into its board with them.
+    fold: bool,
 }
 
 /// A board as this process last held it.
-type Place = Arc<Mutex<Option<Held>>>;
+#[derive(Default)]
+struct Place {
+    /// The threads that wait for `state`: each of them is sure to have it.
+    waiting: AtomicUsize,
+    state: Mutex<State>,
+}
+
+#[derive(Default)]
+struct State {
+    held: Option<Held>,
+    group: Option<Group>,
+}
+
+/// The transactions of threads that came while another had the board: each
+/// is carried out on the board as it is held, in turn, and the last writes
+/// what they changed, once for all of them. None of them returns before that
+/// is done, and none does if it fails.
+struct Group {
+    /// The system's lock on the board, for all of them.
+    lock: std::fs::File,
+    began: Instant,
+    done: Arc<Done>,
+}
+
+/// How a group ended: `None` while it goes on.
+#[derive(Default)]
+struct Done(Mutex<Option<Result<(), String>>>, Condvar);
+
+impl Done {
+    fn wait(&self) -> Result<(), String> {
+        let going = |d: &mut Option<Result<(), String>>| d.is_none();
+        let ended = self.1.wait_while(unpoisoned(&self.0), going);
+        let ended = ended.unwrap_or_else(|e| e.into_inner());
+        ended.clone().expect("it ended")
+    }
+}
+
+/// How long a group goes on taking in others before it writes: other
+/// processes wait for the board meanwhile.
+const TOGETHER: Duration = Duration::from_millis(40);
 
 /// The boards this process has read, by path. The lock of a place is also
 /// what the threads of a process wait on, one behind the other, before the
 /// one of them that has it asks for the file's.
-static PLACES: Mutex<Option<HashMap<PathBuf, Place>>> = Mutex::new(None);
+static PLACES: Mutex<Option<HashMap<PathBuf, Arc<Place>>>> = Mutex::new(None);
 
 fn unpoisoned<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -237,7 +295,7 @@ impl Board for FileBoard {
                 return Ok(was.cloned().unwrap_or_else(|| from.clone()));
             }
             let now = moved(was, add, value, from)?;
-            self.change(h, &json!({"values": {metric: now}, "applied": key}))?;
+            h.change(json!({"values": {metric: now}, "applied": key}));
             Ok(now)
         })
     }
@@ -252,16 +310,29 @@ impl Board for FileBoard {
         of: &dyn Fn(&Value) -> Option<Vec<Part>>,
         f: &mut dyn FnMut(&mut Value) -> Result<Value, String>,
     ) -> Result<Value, String> {
+        self.keep_by(&|_| None, of, f)
+    }
+    fn keep_by(
+        &self,
+        glance: &dyn Fn(&Value) -> Option<Glance>,
+        of: &dyn Fn(&Value) -> Option<Vec<Part>>,
+        f: &mut dyn FnMut(&mut Value) -> Result<Value, String>,
+    ) -> Result<Value, String> {
         self.with(|h| {
             let kept = &h.doc["kept"];
-            let before = match of(kept) {
-                Some(parts) => parts::taken(kept, &parts),
-                None => kept.clone(),
+            let (out, change) = match glance(kept) {
+                Some(said) => said,
+                None => {
+                    let before = match of(kept) {
+                        Some(parts) => parts::taken(kept, &parts),
+                        None => kept.clone(),
+                    };
+                    let mut after = before.clone();
+                    let out = f(&mut after)?;
+                    // What only asks writes nothing.
+                    (out, parts::change(&before, &after))
+                }
             };
-            let mut after = before.clone();
-            let out = f(&mut after)?;
-            // What only asks writes nothing.
-            let change = parts::change(&before, &after);
             #[cfg(debug_assertions)]
             let should = {
                 let mut all = kept.clone();
@@ -274,7 +345,7 @@ impl Board for FileBoard {
                 all
             };
             if let Some(change) = change {
-                self.change(h, &change)?;
+                h.change(change);
             }
             #[cfg(debug_assertions)]
             if !should.is_null() {
@@ -289,9 +360,7 @@ impl Board for FileBoard {
     }
     fn settle(&self) -> Result<(), String> {
         self.with(|h| {
-            if h.log > 0 && h.read > 0 {
-                self.fold(h)?;
-            }
+            h.fold |= h.log > 0 && (h.read > 0 || !h.made.is_empty());
             Ok(())
         })
     }
@@ -304,7 +373,9 @@ impl Board for FileBoard {
 
 impl FileBoard {
     /// Carries out one transaction on the board as it stands now: one at a
-    /// time in this process, then one at a time among all of them.
+    /// time in this process, then one at a time among all of them. Those
+    /// that this process makes while the board is busy are written together
+    /// (`Group`).
     fn with<T>(&self, f: impl FnOnce(&mut Held) -> Result<T, String>) -> Result<T, String> {
         let path = std::path::absolute(&self.0).unwrap_or_else(|_| self.0.clone());
         let place = unpoisoned(&PLACES)
@@ -313,24 +384,63 @@ impl FileBoard {
             .or_default()
             .clone();
         let began = Instant::now();
-        let mut place = unpoisoned(&place);
-        let last = place.take();
-        let mut kept = None;
-        let out = self.locked(LOCK_WAIT.saturating_sub(began.elapsed()), || {
-            let mut held = self.current(last)?;
-            let done = f(&mut held);
-            kept = Some(held);
-            done
-        });
-        // A small board costs nothing to read again, and may be edited. One
-        // whose change failed half way is read again from the disk.
-        *place = kept.filter(|h| h.sure && (h.log > 0 || h.file.1 > whole_most()));
-        let size = place.as_ref().map_or(0, |h| h.file.1 + h.read);
-        drop(place);
-        if size > 0 {
-            make_room(&path, size);
+        place.waiting.fetch_add(1, Ordering::SeqCst);
+        let mut state = unpoisoned(&place.state);
+        place.waiting.fetch_sub(1, Ordering::SeqCst);
+        let mut held = match state.group.is_some() {
+            true => state.held.take().expect("a group holds its board"),
+            false => {
+                let last = state.held.take();
+                let lock = self.lock(LOCK_WAIT.saturating_sub(began.elapsed()))?;
+                state.group = Some(Group {
+                    lock,
+                    began: Instant::now(),
+                    done: Arc::default(),
+                });
+                match self.current(last) {
+                    Ok(held) => held,
+                    Err(m) => {
+                        state.group = None;
+                        return Err(m);
+                    }
+                }
+            }
+        };
+        // Others wait for what it leaves behind, even if it panics.
+        let out = catch_unwind(AssertUnwindSafe(|| f(&mut held)));
+        let group = state.group.as_ref().expect("begun above");
+        let done = group.done.clone();
+        let more = place.waiting.load(Ordering::SeqCst) > 0;
+        if more && group.began.elapsed() < TOGETHER && out.is_ok() {
+            // One of those that wait goes on from here. What this one was
+            // told holds once the changes it stands on are on the disk.
+            let sure = held.made.is_empty() && !held.fold;
+            state.held = Some(held);
+            drop(state);
+            if !sure {
+                done.wait()?;
+            }
+        } else {
+            let written = self.write(&mut held);
+            let group = state.group.take().expect("begun above");
+            let _ = group.lock.unlock();
+            *unpoisoned(&done.0) = Some(written.clone());
+            done.1.notify_all();
+            // A small board costs nothing to read again, and may be edited.
+            // One whose change failed half way is read again from the disk.
+            let keep = written.is_ok() && out.is_ok();
+            let keep = keep && (held.log > 0 || held.file.1 > whole_most());
+            let size = held.file.1 + held.read;
+            state.held = keep.then_some(held);
+            drop(state);
+            if keep {
+                make_room(&path, size);
+            }
+            if out.is_ok() {
+                written?;
+            }
         }
-        out
+        out.unwrap_or_else(|panic| resume_unwind(panic))
     }
 
     /// The board as it stands: what this process holds of it with what was
@@ -376,7 +486,8 @@ impl FileBoard {
             file,
             read: 0,
             used: Instant::now(),
-            sure: true,
+            made: vec![],
+            fold: false,
         })
     }
 
@@ -423,25 +534,24 @@ impl FileBoard {
         Ok(true)
     }
 
-    /// Makes one change, on the disk and in the board as it is held.
-    fn change(&self, held: &mut Held, change: &Value) -> Result<(), String> {
-        held.sure = false;
-        let made = self.make(held, change);
-        held.sure = made.is_ok();
-        made
-    }
-
-    fn make(&self, held: &mut Held, change: &Value) -> Result<(), String> {
-        if held.log == 0 {
-            parts::carry_out(&mut held.doc, change);
-            return self.store(held, 0);
+    /// Puts the changes made to the board as it is held on the disk.
+    fn write(&self, held: &mut Held) -> Result<(), String> {
+        let made = std::mem::take(&mut held.made);
+        let fold = std::mem::take(&mut held.fold);
+        if made.is_empty() && !fold {
+            return Ok(());
+        }
+        if held.log == 0 || fold {
+            return self.store(held, held.log);
         }
         let path = log_of(&self.0);
-        let mut line = String::new();
+        let mut lines = String::new();
         if held.read == 0 {
-            line = format!("{}\n", json!({"log": held.log}));
+            lines = format!("{}\n", json!({"log": held.log}));
         }
-        line += &format!("{change}\n");
+        for change in &made {
+            lines += &format!("{change}\n");
+        }
         let written = (|| {
             let mut file = crate::private::options()
                 .write(true)
@@ -452,7 +562,7 @@ impl FileBoard {
             file.set_len(held.read)?;
             file.seek(SeekFrom::Start(held.read))?;
             let done = file
-                .write_all(line.as_bytes())
+                .write_all(lines.as_bytes())
                 .and_then(|()| file.sync_all());
             if done.is_err() {
                 let _ = file.set_len(held.read);
@@ -465,21 +575,15 @@ impl FileBoard {
             }
         })();
         written.map_err(|e| format!("{}: {e}", path.display()))?;
-        held.read += line.len() as u64;
-        parts::carry_out(&mut held.doc, change);
+        held.read += lines.len() as u64;
         if held.read > held.file.1.max(LOG_LEAST.min(whole_most().max(1) * 4)) {
             // The change is made: a log that could not be folded is tried
             // again at the next one, and said.
-            if let Err(m) = self.fold(held) {
+            if let Err(m) = self.store(held, held.log) {
                 eprintln!("leash: {m} (the change is kept in {})", path.display());
             }
         }
         Ok(())
-    }
-
-    /// The board and its log, written as one.
-    fn fold(&self, held: &mut Held) -> Result<(), String> {
-        self.store(held, held.log)
     }
 
     /// Written whole to a file of its own, flushed, then moved into place and
@@ -513,20 +617,24 @@ impl FileBoard {
     }
 
     /// One writer at a time, by the system's own lock on `board.json.lock`
-    /// beside the board (`durable::locked`). (It used to be `board.lock`, a
+    /// beside the board (`durable::hold`). (It used to be `board.lock`, a
     /// file made and removed, taken from its holder after 20 seconds, which
     /// let a slow writer and the one that took it write at once. The new
     /// lock has another name so that an older process, which still removes
     /// `board.lock`, cannot take the lock from under two newer ones; it does
     /// not wait for them either, which is why they are upgraded together.)
-    fn locked<T>(
-        &self,
-        wait: Duration,
-        f: impl FnOnce() -> Result<T, String>,
-    ) -> Result<T, String> {
+    fn lock(&self, wait: Duration) -> Result<std::fs::File, String> {
         let mut lock = self.0.clone().into_os_string();
         lock.push(".lock");
-        crate::durable::locked(Path::new(&lock), wait, &format!("{}", self.0.display()), f)
+        crate::durable::hold(Path::new(&lock), wait, &format!("{}", self.0.display()))
+    }
+}
+
+impl Held {
+    /// Makes one change in the board as it is held.
+    fn change(&mut self, change: Value) {
+        parts::carry_out(&mut self.doc, &change);
+        self.made.push(change);
     }
 }
 
@@ -540,8 +648,8 @@ fn make_room(path: &Path, size: u64) {
         .filter(|(p, _)| p.as_path() != path)
         // One that is being used now is left alone.
         .filter_map(|(p, place)| {
-            let place = place.try_lock().ok()?;
-            let h = place.as_ref()?;
+            let state = place.state.try_lock().ok()?;
+            let h = state.held.as_ref().filter(|_| state.group.is_none())?;
             Some((h.used, h.file.1 + h.read, p.clone()))
         })
         .collect();

@@ -1833,6 +1833,55 @@ could take. A tool held to a contract is renamed the same way: `tool
 of a server has one name in the program. A `handler`'s name is the one the
 application is sent: `as` is for the tools of a server.
 
+### Every tool of a server: `use: all`
+
+A server whose tools are many, or not the same for everyone who connects, can
+be let in whole, and offered whole:
+
+```
+tools notion {
+  url: "https://mcp.notion.com/mcp"
+  key: NOTION_TOKEN per tenant
+  use: all                       // whatever it lists when a run begins
+  reads: [notion_search]
+}
+
+task ask -> answer: Text { goal: "{question}"  tools: [notion.*] … }
+```
+
+- **`use: all`** lets in every tool that the server lists. **`notion.*`** in a
+  task's `tools:` offers them; `notion.* when verified` does under a
+  condition. A set that names its tools can be offered whole too: there,
+  `books.*` is each tool of its `use:` and its contracts.
+- **The list is asked for once, as a run begins**, with the key of the run's
+  tenant, and only by a run whose workflows offer the set. It is on the run's
+  first line (`listed`), and the run keeps it to its end, whatever the server
+  lists by then: a tool that came since is the next run's. A server that does
+  not give its list fails the run before any model is asked.
+- **Its tools have names of the program**: the server's own, where what is not
+  a letter, a digit or `_` becomes `_` (`notion-search` is `notion_search`),
+  with the set's name before it where another tool of the program has the name
+  already (a second `search` is `notion_search`). The journal, the policy and the tests say that name; the
+  server is sent its own. A tool with a contract, or renamed with `as`, keeps
+  the name the program gave it.
+- **The policy holds each by its name**, as any tool: `approve tool_call
+  notion.notion_create_page by owner`, `limit tool_call notion.* to 20`. A run
+  does not begin where a line of the policy names a tool of the set that the
+  server does not list: it may have been renamed, and nobody would be asked.
+- **What it does is not known**, and is taken for the worst: each tool acts, and
+  answers text from outside. `reads:`, `untrusted:` and `once:` speak of some
+  of them by name, or of all: `reads: all`, `untrusted: all`, `once: all`. A tool
+  named in one list stands by it whatever another says of all.
+- **With a `tools.lock`** (below), a run is offered the tools that were locked.
+  One that came since stops nothing and is offered to nobody until a person
+  has read it and locked again. Without a lock, what a server adds tonight an
+  agent may call tomorrow: lock a set whose tools act.
+- **In a test**, the server has what the test speaks for: `tool create_page
+  returns "made"` is enough, for one such set in the program. With several, a
+  contract says which of them has the tool.
+- A `call` of the program's names a tool the program knows: by a contract, or
+  in one of the lists. `tools verified only` refuses a set let in whole.
+
 ### What the program says of a tool
 
 A tool on an MCP server is described by its server, and what a server says is
@@ -1960,7 +2009,7 @@ described, for the rules of the next section and for the audit (§11), by
 these lists. Each name is one of the set's own tools, by its name in the
 program (after `as`); a tool with a contract says `reads`, `untrusted` or
 `once` in it, and is not named in the lists. `untrusted:` without `reads:`
-is refused, and so is `acts:`: what does not read, acts. A tool named in
+is refused, and so is `acts:`: what does not read, acts. Each list may be `all`. A tool named in
 `once:` is one that does a thing, exactly as `once` (or `once by order`)
 says in a contract; it acts, with or without `reads:`, and is not named in
 `reads:` too.
@@ -2851,7 +2900,9 @@ tools cli { allow: [git, cargo] root: "." timeout: 30s }
 ```
 
 Each one is a tool that takes `args: List<Text>` and answers what it
-printed. It is started directly, never through a shell, so an argument is
+printed. A program whose name is none of the language's is written as it is, and called with `_` for what a name cannot have:
+`allow: [redis-cli]`, then `call redis_cli(args: ["ping"])`. Any other goes between quotes, with a name of your own where the engine's would not do:
+`allow: ["clang++" as clang]`. It is a name found on the `PATH`, never a path. It is started directly, never through a shell, so an argument is
 an argument; it runs in `root` (a folder inside the program's directory, reached through no link), with only
 `PATH`, `HOME`, `LANG`, `TERM` and `TMPDIR` of the engine's environment, the variables the set names (`env: [GH_TOKEN]`: needed to
 begin a run, and read as `[secret:GH_TOKEN]` in what is kept) and
@@ -3464,6 +3515,8 @@ A program with a lock asks each server again before a run begins or is picked
 up, and what an agent is then told of a tool is that very answer: the server
 is not asked a second time. If a tool is no longer what was locked, or was
 let in after the lock was written, nothing is played and no model is called.
+(Of a set that is `use: all`, a tool the server has added since is not let in:
+it is offered to nobody until it is locked too.)
 A new run is put on record as failed and its people are told, like for any
 failure; a run that was under way stays as it was, its people are told, and
 it is picked up once a person has read what changed and locked again. Until
@@ -3735,7 +3788,8 @@ from each event's `data` (inputs, prompts, answers, tool arguments and
 results) and becomes a mark (`[email]`); the events, their order and their
 addresses stay, so that the run still reads as the run it was. `after` is
 required: a run's result is read from its journal, and whoever began the run
-needs the time to read it. Only a run that has ended is touched; one that
+needs the time to read it. `leash serve` looks when it starts and then once an
+hour, and `leash prune` when it is run. Only a run that has ended is touched; one that
 waits for a person is read again when they answer. A run scrubbed can still
 be read, audited and forked from, with what is left. What is beside the journal
 goes the same way: the words said to its agents (`.told`) and the logs of a run
@@ -4243,7 +4297,10 @@ task reply -> answer: Text {
 - `history:` takes a list, oldest first, of records that hold what was said
   and what was answered (`user: Text`, `assistant: Text`: the turns of a
   `session` are such a list), or who says it and what (`role`, a type whose
-  choices are `"user"` and `"assistant"`, and `text: Text`). Other fields are
+  choices are `"user"` and `"assistant"`, and `text: Text`). A record of either kind may hold
+  what its agent called for it, in `calls`: a `List<TaskCall>` (`work(look).calls`), or the lines of a
+  session (`Text?`, `work(look).called`). They are sent as the calls they were (§8, *The tools of
+  earlier turns*). Other fields are
   left alone. Anything else is refused by the compiler.
 - Each is sent as a message of its side, before the task's own message, which
   holds the goal, the values and the checks as always. An empty text is no
@@ -8085,7 +8142,8 @@ policy {
   (40 calls at 09:59, 40 at 10:00) can be twice the limit. Without `per`, the
   limit is for the run, as before.
 - *A sliding window.* `per sliding hour`, `per sliding day`, `per sliding
-  week` or `per sliding 30m` (a duration of a minute or more; a month is not
+  week` or `per sliding 30m` (a duration of a second or more, where a fixed
+  slice is a minute at least; a month is not
   one length, and is refused) counts, at each call, what was counted in the
   time just before it: `limit tool_call mail.send to 40 per sliding hour`
   never lets 41 calls through in any sixty minutes. The board keeps each
@@ -8136,10 +8194,20 @@ policy {
 - *Waiting for room.* `else wait` at the end of a limit over a window has what
   does not fit wait instead of being refused: `limit turns 60 per 1m else
   wait`, `limit tool_call mail.send to 40 per hour else wait`. Nothing is
-  counted, and nothing sent, until there is room: when a fixed window ends,
-  when enough has left a sliding one (one of money is looked at again after a
-  twentieth of its length). Other branches go on meanwhile, and nobody keeps
-  a place in a line: of those that wait, which goes first is not said. The
+  sent until there is room, and other branches go on meanwhile. Under a
+  sliding window each that waits is given its moment, the first at which it
+  fits behind those that came before it: they go out in the order they came,
+  spread as the limit says, `limit tool_call crm.find to 5 per sliding 1s else
+  wait` being a service's five calls a second for all the runs of the
+  program. Its moment is a little after the window's length from those it
+  waited for (a twentieth more, 50 ms to 5 seconds). One that comes for it
+  late (the machine was busy) goes as soon as it fits, and those behind it are
+  put off by what that takes; past the window's whole length (the server was
+  down) it is given another. The moment of a run
+  that is cancelled meanwhile goes to whoever fits it. A window that is a slice of the clock
+  lets in as many as fit when it begins, in no order that is said; one of
+  money is looked at again after a twentieth of its length. So is a call under
+  several limits, where one of them is no sliding window. The
   wait is on the journal (`wait.started`, `wait.done`, with `why: "limit"` and
   the line), so a run killed in it waits what is left; past five minutes the
   run is parked as at a `wait` (§6), and `leash status` says which limit it
@@ -9596,7 +9664,7 @@ branch, a counter. Three steps do it, and call no model:
 ```
 recall customer(id) -> found                                   // Profile?: none where nobody wrote, or it was forgotten
 recall cases similar(problem) top 3 where cases.open -> near   // List<Case>: the nearest first (`recall by`, as for a task)
-recall cases where cases.owner == user top 20 -> mine          // List<Case>: the last written first; 100 when unsaid, 1000 at most
+recall cases where cases.owner == user top 20 -> mine          // List<Case>: the last written first; 100 when unsaid, 10000 at most
 recall chat(ticket) -> turns                                   // the turns of a `session`
 
 remember customer(id) { language: "de"  visits: customer.visits + 1 }   // the fields named; the others stay as they are
@@ -9605,7 +9673,8 @@ forget customer(id)
 ```
 
 - **`recall`** asks the store at that moment, each time it is reached, where a task reads back what its run has seen. What it gives is on
-  the journal (`memory.read`, or `memory.recalled` with the subjects found): a run played again reads it there.
+  the journal (`memory.read`, or `memory.recalled` with the subjects found): a run played again reads it there. Where more were held than
+  `top` lets through, `memory.recalled` says of how many (`of`), and so does the line of the run view: ask for more, or for less with a `where`.
 - **`remember`** puts the fields into the record as it stands when it is written. The memory's name between the braces is that record, or
   the blank where there is none; `name` alone is the variable of that name. A field that is worked out from it is worked out again on what
   another run left, so `visits: customer.visits + 1` counts every run, however many come at once. A field that is not, and that another run
@@ -9660,7 +9729,15 @@ for a memory. In a test, a session is given as the list of its turns
 **The tools of earlier turns: `calls`.** A turn holds what was said and what was answered. An agent asked
 "which of them was cheapest?" has only its own words of what it looked up. With `calls` in the
 braces of the session, a turn has a third field, `calls: Text?`: what the agent called for it, with what, and what
-came back, a line each (1000 characters of an answer at most, 8000 of a turn, the oldest left out first). The engine
+came back, a line each (1000 characters of an answer at most, 8000 of a turn, the oldest left out first):
+
+```
+- (2 before these are left out)
+- shop.find with {"what":"tea","most":2}: answered "Two sorts:\nmint, sage"
+- shop.price with {"of":"mint"}: failed, "no such tea"
+```
+
+What came back is written between quotes, as JSON writes a text, so that one call is one line whatever it says. The engine
 writes it when a task's `remembers` adds the turn; a step says it itself (`remember chat(id) { user: q
 assistant: a  calls: work(reply).called }`), or leaves it out. `history: chat` sends the calls of a turn as calls, each with its answer,
 in the way the provider has for them (`tool_use` and `tool_result`, `tool_calls` and the role `tool`), where the task has tools; to
@@ -11130,7 +11207,8 @@ read.
 - a tool's server name in quotes without `as` and a name of the program; one
   tool of a server given two names, or one name given two tools; `as` in a
   `handlers` set; a `reads:` or `untrusted:` that names a tool the set does
-  not have, a tool with a contract, or one tool twice; `untrusted:` without
+  not have, a tool with a contract, or one tool twice; `notion.*` of a set
+  the program does not declare, or given inputs; `untrusted:` without
   `reads:`; `acts:` in a set; the same for `once:`, a tool in both `once:`
   and `reads:`, and `once: []`; `once by` an input the contract does not
   take, and `once` twice;

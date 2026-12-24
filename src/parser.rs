@@ -4379,6 +4379,51 @@ impl<'s> Parser<'s> {
         Ok(Some(remote))
     }
 
+    /// One program of an `allow`, as (the tool, the program): `git`,
+    /// `redis-cli` (the tool `redis_cli`), `"clang++" as clang`.
+    fn machine_program(&mut self, set: &str) -> PResult<(String, String)> {
+        let line = self.line();
+        let program = match self.peek() {
+            Tok::Str(_) => self.string()?,
+            _ => {
+                let mut name = self.ident()?;
+                while self.eat_sym("-") {
+                    name.push('-');
+                    match self.peek().clone() {
+                        Tok::Int(n) => {
+                            self.bump();
+                            name.push_str(&n.to_string());
+                        }
+                        _ => name.push_str(&self.ident()?),
+                    }
+                }
+                name
+            }
+        };
+        let letter = |c: char| c.is_ascii_alphanumeric() || "-_.+".contains(c);
+        if program.is_empty()
+            || program.starts_with(['-', '.'])
+            || !program.chars().all(letter)
+            || matches!(self.peek(), Tok::Sym("/"))
+        {
+            return Err(format!(
+                "line {line}: tools `{set}`: `allow` names programs on the PATH (`git`, `redis-cli`, `\"clang++\" as clang`), not a path nor a command line: \"{program}\""
+            ));
+        }
+        let tool = match self.eat_kw("as") {
+            true => self.ident()?,
+            // One that is a name already keeps it, capitals and all.
+            false
+                if !program.contains(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                    && !program.starts_with(|c: char| c.is_ascii_digit()) =>
+            {
+                program.clone()
+            }
+            false => leash_name(&program),
+        };
+        Ok((tool, program))
+    }
+
     /// Records the server's name of a tool, once for each tool and each name.
     fn rename(e: &mut Endpoint, name: &str, remote: String, line: usize) -> PResult<()> {
         if let Some((n, _)) = e.remote.iter().find(|(n, r)| *r == remote && n != name) {
@@ -4502,11 +4547,16 @@ impl<'s> Parser<'s> {
                 // Programs of this machine: each one a tool.
                 "allow" => {
                     e.cli = true;
-                    for program in self.ident_list()? {
-                        if e.contracts.iter().any(|c| c.name == program) {
+                    self.expect_sym("[")?;
+                    while !self.is_sym("]") {
+                        let line = self.line();
+                        let (tool, program) = self.machine_program(&e.name)?;
+                        self.eat_sym(",");
+                        Self::rename(&mut e, &tool, program.clone(), line)?;
+                        if e.contracts.iter().any(|c| c.name == tool) {
                             continue;
                         }
-                        e.names.push(program.clone());
+                        e.names.push(tool.clone());
                         e.contracts.push(ApiTool {
                             describe: format!(
                                 "Run the `{program}` program on this machine, with these arguments, in the directory it is given; answers what it printed. Paths are inside that directory."
@@ -4515,10 +4565,11 @@ impl<'s> Parser<'s> {
                             has_input: true,
                             output: Some(Type::Text),
                             line: e.line,
-                            name: program,
+                            name: tool,
                             ..Default::default()
                         });
                     }
+                    self.expect_sym("]")?;
                 }
                 "root" => {
                     let r = self.string()?;
@@ -4534,9 +4585,24 @@ impl<'s> Parser<'s> {
                     e.key = Some(self.key_name()?);
                     e.key_per_tenant = self.per_tenant();
                 }
+                // `use: all`: whatever the server lists when a run begins.
+                "use" if !handlers && self.is_kw("all") => {
+                    served = true;
+                    self.ident()?;
+                    e.all = true;
+                    if !e.names.iter().any(|n| n == EVERY) {
+                        e.names.push(EVERY.into());
+                    }
+                }
+                "use" if !handlers && !self.is_sym("[") => {
+                    return self.err("the names of the server's tools, `[find, lend]`, or `all` (whatever it lists when a run begins)")
+                }
                 "use" => {
                     served = true;
                     self.expect_sym("[")?;
+                    if !handlers && self.is_sym("*") {
+                        return Err(format!("line {}: every tool the server lists is `use: all`", self.line()));
+                    }
                     while !self.is_sym("]") {
                         let line = self.line();
                         let n = match self.remote_tool(&e.name)? {
@@ -4555,7 +4621,10 @@ impl<'s> Parser<'s> {
                     self.expect_sym("]")?;
                 }
                 "reads" | "untrusted" if !handlers => {
-                    let list = self.ident_list()?;
+                    let list = match self.eat_kw("all") {
+                        true => vec![EVERY.to_string()],
+                        false => self.ident_list()?,
+                    };
                     let twice = match key.as_str() {
                         "reads" => e.reads.replace(list).is_some(),
                         _ => {
@@ -4579,15 +4648,19 @@ impl<'s> Parser<'s> {
                             e.name
                         ));
                     }
-                    // `once: [refund by order, send_reply]`
-                    self.expect_sym("[")?;
-                    while !self.is_sym("]") {
-                        let n = self.ident()?;
-                        let by = if self.eat_kw("by") { Some(self.ident()?) } else { None };
-                        e.once.push((n, by));
-                        self.eat_sym(",");
+                    // `once: [refund by order, send_reply]`, `once: all`
+                    if self.eat_kw("all") {
+                        e.once.push((EVERY.to_string(), None));
+                    } else {
+                        self.expect_sym("[")?;
+                        while !self.is_sym("]") {
+                            let n = self.ident()?;
+                            let by = if self.eat_kw("by") { Some(self.ident()?) } else { None };
+                            e.once.push((n, by));
+                            self.eat_sym(",");
+                        }
+                        self.expect_sym("]")?;
                     }
-                    self.expect_sym("]")?;
                     if e.once.is_empty() {
                         return Err(format!(
                             "line {key_line}: tools `{}`: `once: []` names no tool; leave it out",
@@ -4723,8 +4796,12 @@ impl<'s> Parser<'s> {
         let once: Vec<String> = e.once.iter().map(|(n, _)| n.clone()).collect();
         for n in &once {
             if reads.contains(n) {
+                let what = match n == EVERY {
+                    true => "says `all`".to_string(),
+                    false => format!("names `{n}`"),
+                };
                 return Err(format!(
-                    "line {short_line}: tools `{}` names `{n}` in `reads:` and in `once:`: a tool done once acts, and is not one that only reads",
+                    "line {short_line}: tools `{}` {what} in `reads:` and in `once:`: a tool done once acts, and is not one that only reads",
                     e.name
                 ));
             }
@@ -4740,12 +4817,17 @@ impl<'s> Parser<'s> {
         }
         for (key, list) in [
             ("reads", &reads),
-            ("untrusted", &e.untrusted),
+            ("untrusted", &e.untrusted.clone()),
             ("once", &once),
             ("pending", &pending),
         ] {
             let mut seen = std::collections::HashSet::new();
-            for n in list {
+            for n in list.iter().filter(|n| *n != EVERY) {
+                // Of a set that is all its server lists: named here, it is
+                // one the program speaks of.
+                if e.all && !e.names.contains(n) {
+                    e.names.push(n.clone());
+                }
                 if !e.names.contains(n) {
                     let hint = e
                         .remote
@@ -6065,7 +6147,24 @@ impl<'s> Parser<'s> {
         let (mut tools, mut fixed, mut sometimes) = (vec![], vec![], vec![]);
         while !self.is_sym("]") {
             let line = self.line();
-            let tool = self.tool_alone()?;
+            // `notion.*`: every tool of the set.
+            let every = matches!(self.peek(), Tok::Ident(_))
+                && matches!(self.peek_n(1), Tok::Sym("."))
+                && matches!(self.peek_n(2), Tok::Sym("*"));
+            let tool = match every {
+                true => {
+                    let set = self.ident()?;
+                    self.bump();
+                    self.bump();
+                    format!("{set}.{EVERY}")
+                }
+                false => self.tool_alone()?,
+            };
+            if every && self.is_sym("(") {
+                return Err(format!(
+                    "line {line}: `{tool}` is every tool of the set, and they do not take the same inputs: name the one that is given some, beside it"
+                ));
+            }
             if self.is_sym("(") {
                 let args = self.named_args()?;
                 if args.is_empty() {
@@ -7530,6 +7629,11 @@ impl<'s> Parser<'s> {
                     ));
                 }
                 apply(&name, args, &mut self.applied)
+            }
+            // What `work(...)` gives, for a value that holds it.
+            crate::work::CALL | crate::work::WORK => {
+                self.asked.borrow_mut().insert(name.clone());
+                Type::Named(name)
             }
             _ => Type::Named(name),
         })
@@ -9001,7 +9105,7 @@ impl<'s> Parser<'s> {
                         self.bump();
                         if crate::expr::duration_ms(&d).is_none_or(|ms| ms < 60_000) {
                             return Err(format!(
-                                "line {line}: a window is a minute or more: `per hour`, `per 30d`"
+                                "line {line}: a slice of the clock is a minute or more (`per hour`, `per 30d`); a shorter window is one that slides: `per sliding 10s`"
                             ));
                         }
                         if window.replace(Window::Span(d)).is_some() {
@@ -9029,9 +9133,9 @@ impl<'s> Parser<'s> {
                         self.bump();
                         let len = match self.peek().clone() {
                             Tok::Dur(d) => {
-                                if crate::expr::duration_ms(&d).is_none_or(|ms| ms < 60_000) {
+                                if crate::expr::duration_ms(&d).is_none_or(|ms| ms < 1_000) {
                                     return Err(format!(
-                                        "line {line}: a window is a minute or more: `per sliding hour`, `per sliding 30m`"
+                                        "line {line}: a sliding window is a second or more: `per sliding 1s`, `per sliding hour`, `per sliding 30m`"
                                     ));
                                 }
                                 d

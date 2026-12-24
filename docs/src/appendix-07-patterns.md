@@ -143,7 +143,7 @@ each with a test.
 | Debounce | a burst is one run, once it has been quiet for a while, on the last that came | [`one per first.doc`](ch11-07-one-for-each.md), then `repeat until next == none { wait for signal … timeout 30s -> next … }` |
 | Batch | what comes within a while is one run, given it all | [`on signal item_sold as owner gather 2m`](ch11-02-waiting.md#signals-that-do-not-flood-gather-at-most-skip): the workflow takes a `List` |
 | Rate limit on runs | so many runs an hour, what is over it in the next | `gather 2m at most 6 per hour` |
-| Throttle | so many calls a minute, the rest wait for room | [`limit tool_call office.ship to 80 per sliding 1m else wait`](appendix-01-reference.md#limits-over-time-and-by-key) in the policy, for all runs together; `per carrier(with)` counts for each |
+| Throttle | so many calls a second or a minute, the rest wait for room | [`limit tool_call office.ship to 5 per sliding 1s else wait`](appendix-01-reference.md#limits-over-time-and-by-key) in the policy, for all runs together; `per carrier(with)` counts for each |
 | Concurrency | so many at a time, of all or for each key | [`lock packers(house: Text) at most 3`](ch12-04-locks.md), and `hold packers("north") { … }` |
 | Singleton | never two at a time for the same thing | `one per payment`; for the whole workflow, `one per "drive"` |
 | Idempotency | the same event told twice does its work once | the run's id: `Idempotency-Key`, or the delivery's own; within a day, `one per` and a note of when |

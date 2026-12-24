@@ -308,3 +308,95 @@ fn back_to_one_file_and_what_is_no_board() {
     let why = board.read().unwrap_err();
     assert!(why.contains("not a board"), "{why}");
 }
+
+/// Changes that threads make while the board is busy are written together, and none of
+/// them returns before its own is on the disk.
+#[test]
+fn what_is_written_together_is_there_when_each_returns() {
+    for accounts in [1, 4000] {
+        let dir = folder(&format!("together-{accounts}"));
+        large(&dir, accounts);
+        std::thread::scope(|go| {
+            for t in 0..24 {
+                let dir = &dir;
+                go.spawn(move || {
+                    let board = FileBoard(dir.join("board.json"));
+                    for i in 0..12 {
+                        let now = add(&board, &format!("k{t}-{i}"), "u0").as_i64().unwrap();
+                        // As one finds it who knows of it by the disk alone.
+                        let there = points(&afresh(dir, 1 + t % 3), "u0").as_i64().unwrap();
+                        assert!(there >= now, "{there} on the disk, {now} said");
+                    }
+                });
+            }
+        });
+        assert_eq!(points(&afresh(&dir, 9), "u0"), 1 + 24 * 12);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// One of them that panics takes nobody with it.
+#[test]
+fn one_that_panics_leaves_the_others_theirs() {
+    let dir = folder("panics");
+    large(&dir, 3);
+    std::thread::scope(|go| {
+        for t in 0..16 {
+            let dir = &dir;
+            go.spawn(move || {
+                let board = FileBoard(dir.join("board.json"));
+                for i in 0..10 {
+                    if (t + i) % 5 == 0 {
+                        let mut falls = |_: &mut Value| -> Result<Value, String> {
+                            std::panic::resume_unwind(Box::new("on purpose"))
+                        };
+                        let falls = std::panic::AssertUnwindSafe(|| board.keep(&mut falls));
+                        assert!(std::panic::catch_unwind(falls).is_err());
+                    } else {
+                        add(&board, &format!("k{t}-{i}"), "u1");
+                    }
+                }
+            });
+        }
+    });
+    assert_eq!(points(&afresh(&dir, 1), "u1"), 1 + 16 * 8);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Where what they changed cannot be written, each of them hears of it, and the board is as
+/// it was.
+#[cfg(target_os = "linux")]
+#[test]
+fn what_cannot_be_written_never_was_for_any_of_them() {
+    let dir = folder("full");
+    let board = large(&dir, 4000);
+    // Its first change makes it a board with a log beside it.
+    add(&board, "first", "u2");
+    let log = dir.join("board.json.log");
+    let _ = std::fs::remove_file(&log);
+    std::os::unix::fs::symlink("/dev/full", &log).unwrap();
+    std::thread::scope(|go| {
+        for t in 0..12 {
+            let dir = &dir;
+            go.spawn(move || {
+                let op = Op::Write {
+                    workflow: "account(\"u2\")".into(),
+                    name: "points".into(),
+                    value: json!(1),
+                    add: true,
+                    expect: None,
+                    start: json!(0),
+                    run: "r2".into(),
+                };
+                let board = FileBoard(dir.join("board.json"));
+                let said = kept(&board, &format!("k{t}"), &op, 5);
+                assert!(said.is_err(), "{said:?}");
+            });
+        }
+    });
+    std::fs::remove_file(&log).unwrap();
+    assert_eq!(points(&board, "u2"), 2);
+    assert_eq!(add(&board, "again", "u2"), 3);
+    assert_eq!(points(&afresh(&dir, 1), "u2"), 3);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -4,7 +4,7 @@
 
 use crate::ast::{File, Type};
 use crate::host::{EarlierCall, Msg};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 /// What stands before an answer that answers nothing the model is shown:
 /// several models refuse a conversation the agent begins.
@@ -43,6 +43,16 @@ pub fn problem(ty: &Type, f: &File) -> Option<String> {
         return Some(takes.into());
     };
     let field = |n: &str| d.fields.iter().find(|(f, _)| f == n).map(|(_, t)| t);
+    // What was called then: as a session keeps it, or as `work(t)` gives it.
+    let calls = |t: &Type| match t {
+        Type::Optional(t) => matches!(**t, Type::Text) || is_calls(t),
+        t => is_text(t) || is_calls(t),
+    };
+    if field("calls").is_some_and(|t| !calls(t)) {
+        return Some(format!(
+            "what was called in a turn is a text (`calls: Text?`, as `work(t).called` gives it) or the calls themselves (`calls: List<TaskCall>`, as `work(t).calls` does), and in `{name}` it is something else"
+        ));
+    }
     if let (Some(user), Some(assistant)) = (field("user"), field("assistant")) {
         return (!is_text(user) || !is_text(assistant))
             .then(|| format!("{takes}; in `{name}` they are not both texts"));
@@ -65,6 +75,49 @@ pub fn problem(ty: &Type, f: &File) -> Option<String> {
     }
 }
 
+/// `List<TaskCall>`.
+fn is_calls(t: &Type) -> bool {
+    matches!(t, Type::List(item) if matches!(&**item, Type::Named(n) if n == crate::work::CALL))
+}
+
+/// The calls a record holds: read back, with how many before them were left
+/// out, or the words a program put in their place.
+enum Called {
+    None,
+    Read(usize, Vec<EarlierCall>),
+    Words(String),
+}
+
+fn called(v: &Value) -> Called {
+    if let Some(all) = v.as_array() {
+        let text = |c: &Value, k: &str| c[k].as_str().unwrap_or("").to_string();
+        let one = |c: &Value| EarlierCall {
+            tool: text(c, "tool"),
+            args: serde_json::from_str(&text(c, "input")).unwrap_or_else(|_| json!({})),
+            answer: text(c, "answer"),
+            failed: c["ok"] != true,
+        };
+        return match all.is_empty() {
+            true => Called::None,
+            false => Called::Read(0, all.iter().map(one).collect()),
+        };
+    }
+    match v.as_str().filter(|c| !c.trim().is_empty()) {
+        None => Called::None,
+        Some(kept) => match crate::work::calls_kept(kept) {
+            Some((left_out, calls)) => Called::Read(left_out, calls),
+            None => Called::Words(kept.to_string()),
+        },
+    }
+}
+
+fn left_out_said(n: usize) -> String {
+    match n {
+        0 => String::new(),
+        n => format!("\n\n(The first {n} of the calls you made then are left out here.)"),
+    }
+}
+
 /// The messages: what was said, in turn. Two of the same side running are
 /// one, as some models are not made to read them otherwise; what the user
 /// said last, with nothing answered, is given apart, to stand at the head of
@@ -72,13 +125,17 @@ pub fn problem(ty: &Type, f: &File) -> Option<String> {
 pub fn messages(v: &Value) -> (Vec<Msg>, Option<String>) {
     let mut said: Vec<(bool, String, Vec<EarlierCall>)> = vec![];
     let mut add = |agent: bool, v: &Value, calls: Vec<EarlierCall>| {
-        let Some(text) = v.as_str().filter(|t| !t.trim().is_empty()) else {
+        let text = v.as_str().unwrap_or("");
+        // An agent may have called without a word.
+        if text.trim().is_empty() && (calls.is_empty() || !agent) {
             return;
-        };
+        }
         match said.last_mut() {
             Some((by, all, before)) if *by == agent && before.is_empty() => {
-                all.push_str("\n\n");
-                all.push_str(text);
+                if !text.trim().is_empty() {
+                    all.push_str("\n\n");
+                    all.push_str(text);
+                }
                 *before = calls;
             }
             _ => said.push((agent, text.to_string(), calls)),
@@ -86,30 +143,45 @@ pub fn messages(v: &Value) -> (Vec<Msg>, Option<String>) {
     };
     for turn in v.as_array().into_iter().flatten() {
         match turn["role"].as_str() {
-            Some(role) => add(role == "assistant", &turn["text"], vec![]),
+            Some(role) => {
+                let agent = role == "assistant";
+                let text = turn["text"].as_str().unwrap_or("").trim_end();
+                match called(&turn["calls"]) {
+                    Called::None => add(agent, &turn["text"], vec![]),
+                    // An agent's calls came with its words, a person's with
+                    // the answer they were made for.
+                    Called::Read(left_out, calls) => {
+                        let text = match (text, agent) {
+                            ("", false) => BEFORE,
+                            (text, _) => text,
+                        };
+                        let said = format!("{text}{}", left_out_said(left_out));
+                        add(agent, &Value::String(said.trim_start().to_string()), calls)
+                    }
+                    Called::Words(calls) => {
+                        let said = format!("{text}\n\n{CALLED}\n{calls}");
+                        add(agent, &Value::String(said.trim_start().to_string()), vec![])
+                    }
+                }
+            }
             None => {
                 let user = turn["user"].as_str().unwrap_or("").trim_end();
-                let kept = turn["calls"].as_str().filter(|c| !c.trim().is_empty());
-                match (kept, kept.and_then(crate::work::calls_kept)) {
-                    (_, Some((left_out, calls))) => {
-                        let mut said = match user {
-                            "" => BEFORE.to_string(),
-                            user => user.to_string(),
+                match called(&turn["calls"]) {
+                    Called::Read(left_out, calls) => {
+                        let user = match user {
+                            "" => BEFORE,
+                            user => user,
                         };
-                        if left_out > 0 {
-                            said.push_str(&format!(
-                                "\n\n(The first {left_out} of the calls you made then are left out here.)"
-                            ));
-                        }
+                        let said = format!("{user}{}", left_out_said(left_out));
                         add(false, &Value::String(said), calls)
                     }
                     // The program's own words of them. What its tools
                     // answered came to it from that side too.
-                    (Some(calls), None) => {
+                    Called::Words(calls) => {
                         let said = format!("{user}\n\n{CALLED}\n{calls}");
                         add(false, &Value::String(said.trim_start().to_string()), vec![])
                     }
-                    (None, _) => add(false, &turn["user"], vec![]),
+                    Called::None => add(false, &turn["user"], vec![]),
                 }
                 add(true, &turn["assistant"], vec![]);
             }
@@ -178,7 +250,6 @@ pub fn opens_at(messages: &[Msg]) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     fn shown(v: Value) -> (Vec<String>, Option<String>) {
         let (all, last) = messages(&v);
@@ -207,6 +278,35 @@ mod tests {
         ]));
         assert_eq!(all, [&format!("u: {BEFORE}"), "a: Welcome."]);
         assert_eq!(last.as_deref(), Some("Hi\n\nThere?"));
+        // What the agent said and called in one turn of several.
+        let look =
+            json!([{"tool": "house.look", "input": "{\"at\":1}", "answer": "warm", "ok": true}]);
+        let (all, _) = messages(&json!([
+            {"role": "user", "text": "Is it warm?"},
+            {"role": "assistant", "text": "I look.", "calls": look},
+            {"role": "assistant", "text": "", "calls": "- house.look with {\"at\":2}: failed, \"no\""},
+            {"role": "assistant", "text": "It is."},
+        ]));
+        let calls = |m: &Msg| match m {
+            Msg::Earlier { agent, text, calls } => {
+                let calls: Vec<String> = calls
+                    .iter()
+                    .map(|c| format!("{}{}{}", c.args, c.answer, c.failed))
+                    .collect();
+                format!("{agent} {text} {}", calls.join(" "))
+            }
+            _ => unreachable!(),
+        };
+        let said: Vec<String> = all.iter().map(calls).collect();
+        assert_eq!(
+            said,
+            [
+                "false Is it warm? ",
+                "true I look. {\"at\":1}warmfalse",
+                "true  {\"at\":2}notrue",
+                "true It is. "
+            ]
+        );
         assert_eq!(shown(json!([])), (vec![], None));
         assert_eq!(shown(json!([{"user": null, "assistant": null}])).0.len(), 0);
     }

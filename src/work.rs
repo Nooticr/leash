@@ -118,7 +118,11 @@ pub fn refused(file: &File, workflow: &str, name: &str) -> String {
 
 /// The two types it is made of, once the program is whole.
 pub fn derive_types(file: &mut File) -> Vec<String> {
-    if file.asked.is_empty() {
+    // Named by the program (`calls: List<TaskCall>`), and read of no task:
+    // they may be types of its own.
+    let own = |t: &TypeDecl| [WORK, CALL].contains(&t.name.as_str()) && t.line > 0;
+    let read = file.asked.iter().any(|t| ![WORK, CALL].contains(&&**t));
+    if file.asked.is_empty() || !read && file.types.iter().any(own) {
         return vec![];
     }
     let mut wrong = vec![];

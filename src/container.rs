@@ -146,7 +146,7 @@ pub fn container(program: &Program, name: &str, port: u16) -> Container {
             notes.push(format!(
                 "`tools {}` runs programs of the machine ({}): the image holds the engine and nothing else, so add them to the Dockerfile, as root (`USER root`, `RUN apt-get update && apt-get install -y ...`, then `USER leash`).",
                 e.name,
-                e.names.join(", ")
+                e.programs().join(", ")
             ));
         }
     }

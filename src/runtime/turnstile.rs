@@ -12,8 +12,9 @@ pub(super) enum Pass {
     Go,
     /// It is refused, and why.
     No(String),
-    /// It may fit at this moment: the line that has it wait, and until when.
-    At(String, u64),
+    /// It may fit at this moment: the line that has it wait, until when, and
+    /// whether that moment was given to it alone.
+    At(String, u64, bool),
 }
 
 impl Pass {
@@ -21,11 +22,11 @@ impl Pass {
     pub(super) fn and(self, other: Pass) -> Pass {
         match (self, other) {
             (Pass::No(why), _) | (_, Pass::No(why)) => Pass::No(why),
-            (Pass::At(a, m), Pass::At(b, n)) => match m >= n {
-                true => Pass::At(a, m),
-                false => Pass::At(b, n),
+            (Pass::At(a, m, x), Pass::At(b, n, y)) => match m >= n {
+                true => Pass::At(a, m, x),
+                false => Pass::At(b, n, y),
             },
-            (Pass::At(a, m), Pass::Go) | (Pass::Go, Pass::At(a, m)) => Pass::At(a, m),
+            (Pass::At(a, m, x), Pass::Go) | (Pass::Go, Pass::At(a, m, x)) => Pass::At(a, m, x),
             (Pass::Go, Pass::Go) => Pass::Go,
         }
     }
@@ -49,10 +50,48 @@ pub(super) fn look_again(len: u64) -> u64 {
 }
 
 impl<'a, 'h> Runtime<'a, 'h> {
+    /// How long a call that waits stands behind those it waits for, beyond
+    /// the window itself. (A test's clock is never late.)
+    pub(super) fn behind(&self, waits: bool, w: &crate::ast::Window) -> Option<u64> {
+        let len = w.sliding().filter(|_| waits)?;
+        Some(match self.no_sleep {
+            true => 0,
+            false => crate::policy_scope::apart(len),
+        })
+    }
+
+    /// As `queue_up`; and where the run is told to stop meanwhile, the moment
+    /// it was given is another's.
+    pub(super) fn wait_for_room(
+        &mut self,
+        a: &str,
+        p: &str,
+        of: &str,
+        agent: Option<&str>,
+        (line, until, given): (String, u64, bool),
+    ) -> R<()> {
+        let out = self.queue_up(a, p, of, &line, until, given);
+        if let (true, Err(Stop::Cancelled), Some(b)) = (given, &out, &self.board) {
+            let ids = crate::policy_scope::counted_for(self.file, agent)
+                .into_iter()
+                .map(|c| c.id());
+            crate::policy_scope::give_back(&**b, &ids.collect::<Vec<_>>(), of);
+        }
+        out
+    }
+
     /// The run is held until `until`, when the limit `line` may have room.
     /// `of`: what waits, its key; it is told apart from its other waits by
-    /// how many there were.
-    pub(super) fn queue_up(&mut self, a: &str, p: &str, of: &str, line: &str, until: u64) -> R<()> {
+    /// how many there were. `given`: that moment is its own.
+    fn queue_up(
+        &mut self,
+        a: &str,
+        p: &str,
+        of: &str,
+        line: &str,
+        until: u64,
+        given: bool,
+    ) -> R<()> {
         let mut nth = 0u32;
         let at = loop {
             let at = format!("{a}#limit{}", key_of(&[of, &nth.to_string()]));
@@ -64,7 +103,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         self.stop_here()?;
         // Not all at the same instant: a crowd let in at once asks the board
         // all together, and most of it is turned back.
-        let spread = match self.no_sleep {
+        let spread = match self.no_sleep || given {
             true => 0,
             false => u64::from(key_of(&[of]) % 400),
         };

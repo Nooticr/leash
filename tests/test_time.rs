@@ -338,3 +338,28 @@ main() -> Text {
         "tenant Shop { share: Int = 1 }\nquota { concurrent 5  weight tenant.share }\nmain() -> Int { return 1 }",
     );
 }
+
+/// `expect waiting` above a `later` is of a run that waits for it: not of one
+/// that had ended before.
+#[test]
+fn waiting_is_said_of_a_run_that_had_not_ended() {
+    let src = r#"use roles { owner }
+workflow one() -> Text {
+  wait 2d
+  return "over"
+}
+test "over long before" { run one() as owner  later 27d  expect waiting  later 1d }
+test "over, and said below" { run one() as owner  later 27d  expect waiting  later 1d  expect result == "over" }
+test "it waits" { run one() as owner  later 1d  expect waiting  later 1d  expect done }
+"#;
+    let ran = leash::Program::parse(src).unwrap().test();
+    for r in &ran[..2] {
+        let said = r.failures.join("\n");
+        assert!(
+            said.contains("expected waiting, the run is done: it had ended before"),
+            "{}: {said}",
+            r.name
+        );
+    }
+    assert!(ran[2].failures.is_empty(), "{:?}", ran[2].failures);
+}

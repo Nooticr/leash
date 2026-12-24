@@ -4473,6 +4473,20 @@ pub struct Header {
     pub var: Option<String>,
 }
 
+/// What stands for every tool of a set whose server says which they are
+/// (`use: all`), among the names of the set.
+pub const EVERY: &str = "*";
+
+/// The set of `notion.*`, every tool of it, where a task offers it.
+/// Whether a list of a set's tools (`reads: [search]`, `reads: all`) holds one.
+pub fn speaks_of(list: &[String], name: &str) -> bool {
+    list.iter().any(|n| n == name || n == EVERY)
+}
+
+pub fn set_of_every(name: &str) -> Option<&str> {
+    name.strip_suffix(EVERY)?.strip_suffix('.')
+}
+
 /// A named set of tools or handlers and where they live.
 #[derive(Debug, Clone, Default)]
 pub struct Endpoint {
@@ -4493,6 +4507,9 @@ pub struct Endpoint {
     /// `mandate { ... }`: in a shop (`ucp`), what is bought is signed for.
     pub mandate: Option<Mandate>,
     pub names: Vec<String>,
+    /// `use: all`: whatever its server lists when a run begins. Until then
+    /// they are one tool of the set that nothing describes, `EVERY`.
+    pub all: bool,
     /// How long one call may take, as written (`30s`). 60 seconds if unset.
     pub timeout: Option<String>,
     /// `quiet: 20s`: a call from which nothing comes for that long is given
@@ -4615,6 +4632,11 @@ impl Endpoint {
             .unwrap_or(name)
     }
 
+    /// The programs of the machine an `allow` lists, by their own names.
+    pub fn programs(&self) -> Vec<&str> {
+        self.names.iter().map(|n| self.remote_name(n)).collect()
+    }
+
     /// The name the program knows a tool of the server by, if it lets it in
     /// at all: the inverse of `remote_name`.
     pub fn program_name<'a>(&'a self, remote: &'a str) -> Option<&'a str> {
@@ -4635,15 +4657,40 @@ impl Endpoint {
         if !self.names.iter().any(|n| n == name) || self.contracts.iter().any(|c| c.name == name) {
             return None;
         }
+        // `notion.*` is what any of them is.
+        if name == EVERY {
+            let any = |f: fn(&ApiTool) -> bool| self.contracts.iter().any(f);
+            let acts = !self.once.is_empty() || any(crate::taint::acts);
+            let untrusted = !self.untrusted.is_empty() || any(|t| t.untrusted);
+            return match &self.reads {
+                None if !self.once.iter().any(|(n, _)| n == EVERY) => None,
+                None => Some((true, untrusted)),
+                Some(reads) => Some((acts || !reads.iter().any(|n| n == EVERY), untrusted)),
+            };
+        }
         // A tool done once acts, whatever else the set says or does not.
-        if self.once.iter().any(|(n, _)| n == name) {
-            return Some((true, self.untrusted.iter().any(|n| n == name)));
+        if self.once_by(name).is_some() {
+            return Some((true, self.is_untrusted(name)));
         }
         let reads = self.reads.as_ref()?;
-        Some((
-            !reads.iter().any(|n| n == name),
-            self.untrusted.iter().any(|n| n == name),
-        ))
+        Some((!speaks_of(reads, name), self.is_untrusted(name)))
+    }
+
+    /// Whether its `untrusted:` names a tool, or is `all` of them.
+    pub fn is_untrusted(&self, name: &str) -> bool {
+        speaks_of(&self.untrusted, name) && self.names.iter().any(|n| n == name)
+    }
+
+    /// Whether its `once:` names a tool, and by which input. Of `once: all`,
+    /// every tool but those its `reads:` names.
+    pub fn once_by(&self, name: &str) -> Option<Option<&str>> {
+        let named = self.once.iter().find(|(n, _)| n == name);
+        let reads = |n: &str| self.reads.iter().flatten().any(|r| r == n);
+        let one = named.or_else(|| {
+            let all = self.once.iter().find(|(n, _)| n == EVERY)?;
+            (self.names.iter().any(|n| n == name) && !reads(name)).then_some(all)
+        })?;
+        Some(one.1.as_deref())
     }
 }
 
@@ -5672,12 +5719,14 @@ impl File {
     pub fn answers_from_outside(&self, full: &str) -> bool {
         let short = full.rsplit('.').next().unwrap_or(full);
         self.contract(full).is_some_and(|c| c.untrusted)
-            || self
-                .tools
-                .iter()
-                .any(|e| e.untrusted.iter().any(|n| n == short))
+            || self.tools.iter().any(|e| e.is_untrusted(short))
     }
     pub fn full_tool(&self, short: &str) -> Option<String> {
+        // `notion.*`: every tool of the set.
+        if let Some(set) = set_of_every(short) {
+            let known = self.tools.iter().any(|e| e.name == set);
+            return known.then(|| short.to_string());
+        }
         self.tools
             .iter()
             .find(|e| e.names.iter().any(|n| n == short))
@@ -5707,8 +5756,7 @@ impl File {
         self.tools
             .iter()
             .filter(|e| set.is_none_or(|s| s == e.name))
-            .find_map(|e| e.once.iter().find(|(n, _)| n == short))
-            .map(|(_, by)| by.as_deref())
+            .find_map(|e| e.once_by(short))
     }
     /// The workflow a tool of the compiler's `workflow` set starts, by the
     /// tool's full name (`workflow.make_banner`) or its own.

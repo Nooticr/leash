@@ -885,8 +885,9 @@ fn play(session: Arc<Session>, program: Arc<Program>, mode: Mode) {
                 "test \"{name}\": played with its script, no model"
             ));
             let hook: Arc<dyn Debugger> = session.clone();
-            let report =
-                crate::testing::run_test_debugged(&program.file, &program.plan, test, Some(hook));
+            let spelled = crate::whole::of_test(&program.file, test);
+            let on = spelled.as_ref().unwrap_or(&program.file);
+            let report = crate::testing::run_test_debugged(on, &program.plan, test, Some(hook));
             if report.failures.is_empty() {
                 out.say(&format!("test \"{name}\" passed"));
                 0

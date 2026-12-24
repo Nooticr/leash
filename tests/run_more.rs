@@ -407,6 +407,62 @@ workflow main() -> Text {
 }
 "#;
 
+/// A program is allowed by the name it has, which a tool's may not be.
+#[cfg(unix)]
+#[test]
+fn a_program_whose_name_is_no_name_of_the_language_is_allowed() {
+    let src = r#"
+use roles { owner }
+tools cli { allow: [sha256sum, my-tool, "tool++" as plus, tool-2] root: "." timeout: 5s }
+main -> Text {
+  on fail { notify owner "x" then abort }
+  call my_tool(args: ["a"]) -> a: Text
+  call plus(args: ["b"]) -> b: Text
+  call tool_2(args: ["c"]) -> c: Text
+  return "{a} {b} {c}"
+}
+"#;
+    let echo = "#!/bin/sh\necho \"${0##*/} $1\"\n";
+    let dir = project(
+        "program-names",
+        &[
+            ("main.leash", src),
+            ("bin/my-tool", echo),
+            ("bin/tool++", echo),
+            ("bin/tool-2", echo),
+        ],
+    );
+    for name in ["my-tool", "tool++", "tool-2"] {
+        use std::os::unix::fs::PermissionsExt;
+        let may = std::fs::Permissions::from_mode(0o755);
+        std::fs::set_permissions(format!("{dir}/bin/{name}"), may).unwrap();
+    }
+    let path = std::env::var("PATH").unwrap_or_default();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_leash"))
+        .args(["run", &dir, "--view", "lines"])
+        .env("PATH", format!("{dir}/bin:{path}"))
+        .output()
+        .unwrap();
+    let v =
+        String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    assert!(
+        v.contains("my-tool a") && v.contains("tool++ b") && v.contains("tool-2 c"),
+        "{v}"
+    );
+    for (list, why) in [
+        ("[bin/x]", "not a path nor a command line"),
+        ("[\"../x\"]", "not a path nor a command line"),
+        ("[\"rm -rf\"]", "not a path nor a command line"),
+    ] {
+        let src = src.replace(
+            "[sha256sum, my-tool",
+            &format!("{}, my-tool", &list[..list.len() - 1]),
+        );
+        let said = Program::parse(&src).err().unwrap_or_default().join("\n");
+        assert!(said.contains(why), "{list}: {said}");
+    }
+}
+
 // The programs it starts (`sh`, `sleep`) are those of a Unix machine.
 #[cfg(unix)]
 #[test]

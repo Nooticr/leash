@@ -1764,11 +1764,18 @@ impl LiveHost {
                     let id = |n: usize| crate::history::id_of(i, n);
                     let made = |(n, c): (usize, &EarlierCall)| json!({"type": "tool_use", "id": id(n), "name": crate::history::name_of(&c.tool), "input": c.args});
                     let had = |(n, c): (usize, &EarlierCall)| json!({"type": "tool_result", "tool_use_id": id(n), "content": c.answer, "is_error": c.failed});
-                    json!([
-                        {"role": crate::history::side(*agent), "content": text},
-                        {"role": "assistant", "content": calls.iter().enumerate().map(made).collect::<Vec<_>>()},
-                        {"role": "user", "content": calls.iter().enumerate().map(had).collect::<Vec<_>>()},
-                    ])
+                    let mut made: Vec<Value> = calls.iter().enumerate().map(made).collect();
+                    let had: Vec<Value> = calls.iter().enumerate().map(had).collect();
+                    let mut out = vec![];
+                    match agent {
+                        false => out.push(json!({"role": "user", "content": text})),
+                        // Its own words stand beside the calls it made.
+                        true if text.trim().is_empty() => {}
+                        true => made.insert(0, json!({"type": "text", "text": text})),
+                    }
+                    out.push(json!({"role": "assistant", "content": made}));
+                    out.push(json!({"role": "user", "content": had}));
+                    Value::Array(out)
                 }
                 Msg::User(t) if i == opens && !opening.is_empty() => json!({"role": "user", "content": [
                     {"type": "text", "text": opening},
@@ -2047,10 +2054,18 @@ impl LiveHost {
         for (i, m) in req.messages.iter().enumerate() {
             match m {
                 Msg::Earlier { agent, text, calls } => {
-                    messages.push(json!({"role": crate::history::side(*agent), "content": text}));
+                    // The words an agent said as it called go with the calls.
+                    if calls.is_empty() || !agent {
+                        messages
+                            .push(json!({"role": crate::history::side(*agent), "content": text}));
+                    }
                     if calls.is_empty() {
                         continue;
                     }
+                    let beside = match *agent && !text.trim().is_empty() {
+                        true => json!(text),
+                        false => Value::Null,
+                    };
                     // What it called to answer then, as the calls they were.
                     let id = |n: usize| crate::history::id_of(i, n);
                     let made = |(n, c): (usize, &EarlierCall)| {
@@ -2058,7 +2073,7 @@ impl LiveHost {
                         "function": {"name": crate::history::name_of(&c.tool), "arguments": c.args.to_string()}})
                     };
                     let calls = calls.iter().enumerate();
-                    messages.push(json!({"role": "assistant", "content": null,
+                    messages.push(json!({"role": "assistant", "content": beside,
                         "tool_calls": calls.clone().map(made).collect::<Vec<_>>()}));
                     messages.extend(calls.map(|(n, c)| json!({"role": "tool", "tool_call_id": id(n), "content": c.answer})));
                 }
@@ -2221,7 +2236,15 @@ impl LiveHost {
             match m {
                 Msg::Earlier { agent, text, calls } => {
                     let text = crate::history::whole(text, calls);
-                    messages.push(json!({"role": crate::history::side(*agent), "content": text}))
+                    let side = crate::history::side(*agent);
+                    // Such a model is often made to read the sides in turn.
+                    match messages.last_mut().filter(|m| m["role"] == side) {
+                        Some(before) => {
+                            let all = before["content"].as_str().unwrap_or("");
+                            before["content"] = json!(format!("{all}\n\n{text}"));
+                        }
+                        None => messages.push(json!({"role": side, "content": text})),
+                    }
                 }
                 Msg::User(t) => messages.push(json!({"role": "user", "content": t})),
                 Msg::Assistant { text, .. } => {
@@ -4017,6 +4040,34 @@ impl Host for LiveHost {
         }
     }
 
+    fn every_tool(&mut self, set: &str) -> Result<Vec<crate::whole::Named>, String> {
+        let listed = self.listed(set)?;
+        let served = crate::tools_lock::names_of(&listed);
+        let mut names = crate::whole::named(&self.file, set, &served);
+        // With a lock, all that were locked: what a server has added since,
+        // nobody has read.
+        let lock = match self.file.pin_root() {
+            Some(root) => crate::tools_lock::read(root)?,
+            None => self.file.lock.clone(),
+        };
+        if let Some(lock) = lock {
+            names.retain(|(own, _)| lock.contains_key(&format!("{set}.{own}")));
+        }
+        self.knows(set, &names);
+        self.keep(set, &listed);
+        Ok(names)
+    }
+
+    fn knows(&mut self, set: &str, names: &[crate::whole::Named]) {
+        let Some(ep) = self.tools.get_mut(set) else {
+            return;
+        };
+        if names.iter().any(|(n, _)| !ep.names.contains(n)) {
+            crate::whole::grown(ep, names);
+            self.specs.remove(set);
+        }
+    }
+
     fn tool_spec(&mut self, full: &str) -> ToolSpec {
         let (set, name) = full.split_once('.').unwrap_or(("", full));
         if !self.specs.contains_key(set) {
@@ -4062,7 +4113,7 @@ impl Host for LiveHost {
                 .and_then(crate::expr::duration_ms)
                 .map(|ms| Duration::from_millis(ms as u64))
                 .unwrap_or(Duration::from_secs(60));
-            return crate::machine::run(&dir, name, args, limit, key, ep);
+            return crate::machine::run(&dir, ep.remote_name(name), args, limit, key, ep);
         }
         // A model from the hub, fetched once.
         if self.tools.get(set).is_some_and(|e| e.hub) {

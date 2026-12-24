@@ -11,7 +11,7 @@ use crate::ast::*;
 use crate::board::Board;
 use crate::money::Money;
 use crate::parts::part;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
 /// The agent and the agents it starts from, the root first: what a
@@ -273,7 +273,7 @@ impl Window {
             "hour" => 3_600_000,
             "day" => 86_400_000,
             "week" => 7 * 86_400_000,
-            d => crate::expr::duration_ms(d).unwrap_or(3_600_000).max(60_000) as u64,
+            d => crate::expr::duration_ms(d).unwrap_or(3_600_000).max(1_000) as u64,
         })
     }
 
@@ -551,7 +551,7 @@ pub fn subject(file: &File, c: &Counted, args: &Value) -> String {
 // ---- the counters on the board ----
 
 /// What one transaction on a counter found.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Taken {
     /// Counted, or already counted (`again`).
     pub ok: bool,
@@ -560,6 +560,8 @@ pub struct Taken {
     pub again: bool,
     /// Of a sliding window that is full: the moment enough of it has gone by.
     pub room: Option<u64>,
+    /// That moment is this call's own: nobody else is let through on it.
+    pub given: bool,
 }
 
 /// One counter a call is to be counted on.
@@ -573,6 +575,17 @@ pub struct Item {
     /// A sliding window: the moment of this call. Each call is kept with
     /// its moment, and those before `start` have left the window.
     pub now: Option<u64>,
+    /// A call that does not fit waits until it does, and is given its moment
+    /// then: how much more than the window it stands behind those it waits
+    /// for, in milliseconds (`apart`).
+    pub waits: Option<u64>,
+}
+
+impl Item {
+    /// How long its sliding window is.
+    fn length(&self, now: u64) -> u64 {
+        (now + 1).saturating_sub(self.start)
+    }
 }
 
 /// The most calls a sliding counter keeps for one subject. Past it, the two
@@ -580,12 +593,120 @@ pub struct Item {
 /// higher than it was, never let more through.
 const SLID_MOST: usize = 20_000;
 
+/// A call kept by a sliding counter: its moment, what it counts for, which it
+/// is, and whether the moment is one it was given and has not come for yet.
+#[derive(Clone)]
+struct Slid {
+    at: u64,
+    add: i64,
+    call: String,
+    given: bool,
+}
+
+fn slid(w: &Value, subject: &str) -> Vec<Slid> {
+    let calls = w["subjects"][subject]["calls"].as_array();
+    let one = |c: &Value| {
+        Some(Slid {
+            at: c[0].as_u64()?,
+            add: c[1].as_i64().unwrap_or(0),
+            call: c[2].as_str().unwrap_or("").to_string(),
+            given: c[3] == true,
+        })
+    };
+    let mut calls: Vec<Slid> = calls.into_iter().flatten().filter_map(one).collect();
+    // A counter kept by an engine of before may be a little out of order.
+    calls.sort_by_key(|c| c.at);
+    calls
+}
+
+fn keep_slid(w: &mut Value, subject: &str, calls: &[Slid]) {
+    let subjects = w["subjects"].as_object_mut().expect("subjects");
+    if calls.is_empty() {
+        subjects.remove(subject);
+        return;
+    }
+    let kept = |c: &Slid| match c.given {
+        true => json!([c.at, c.add, c.call, true]),
+        false => json!([c.at, c.add, c.call]),
+    };
+    let kept: Vec<Value> = calls.iter().map(kept).collect();
+    subjects.insert(subject.to_string(), json!({"calls": kept}));
+}
+
+/// The first moment from `from` on where `add` more fits among these, in the
+/// order of their moments: as many as `most` in any stretch of `len`.
+fn first_room(calls: &[Slid], len: u64, add: i64, most: i64, from: u64) -> Option<u64> {
+    let left = most.checked_sub(add).filter(|left| *left >= 0)?;
+    let (mut lo, mut hi, mut sum) = (0, 0, 0i64);
+    let times = calls.iter().map(|c| c.at + len).filter(|t| *t > from);
+    for t in std::iter::once(from).chain(times) {
+        // Those less than a window away from it, before and after.
+        while hi < calls.len() && calls[hi].at < t + len {
+            sum = sum.saturating_add(calls[hi].add);
+            hi += 1;
+        }
+        while lo < hi && calls[lo].at + len <= t {
+            sum = sum.saturating_sub(calls[lo].add);
+            lo += 1;
+        }
+        if sum <= left {
+            return Some(t);
+        }
+    }
+    None
+}
+
+/// Those that were given a moment still to come, put off where they would no
+/// longer fit behind one that came late for its own: by as little as it
+/// takes, and each behind those it stands behind.
+fn put_off(calls: &mut [Slid], len: u64, apart: u64, most: i64, now: u64) {
+    let (mut lo, mut sum) = (0, 0i64);
+    for i in 0..calls.len() {
+        let (add, moves) = (calls[i].add, calls[i].given && calls[i].at > now);
+        let mut at = calls[i].at;
+        if moves && i > 0 {
+            at = at.max(calls[i - 1].at);
+        }
+        while lo < i {
+            if calls[lo].at + len > at {
+                // Among those before it that count when it goes, too many.
+                if !moves || sum.saturating_add(add) <= most {
+                    break;
+                }
+                at = calls[lo].at + len + apart;
+            }
+            sum = sum.saturating_sub(calls[lo].add);
+            lo += 1;
+        }
+        calls[i].at = at;
+        sum = sum.saturating_add(add);
+    }
+}
+
+/// What a sliding counter says of a call.
+struct Says {
+    /// The others it keeps, and whether this call was among them.
+    others: Vec<Slid>,
+    had: bool,
+    /// It was given this moment, or is now, coming too late for its own.
+    at: Option<u64>,
+    /// That moment is the one it had.
+    stays: bool,
+}
+
 /// Counts `add` for the call `call` on each counter, under its subject in
 /// the window that begins at its `start`, if it stays within its `most`.
 /// One transaction: two runs on one board cannot both take the last one,
 /// and a call that one limit refuses is counted by none. The same call
 /// counts once. A window that has gone by is forgotten. `hard: false` counts
 /// whatever the sum is (money is known only after the turn).
+///
+/// A call that finds sliding windows full, and waits, is given its moment
+/// (`room`, with `given`): the first at which it fits behind those already
+/// given one. It is counted there, and asks again when the moment comes: a
+/// crowd is served in the order it came, without asking all together. One
+/// that comes late goes at once if it fits among those that went, or as
+/// soon as it does, and puts off those behind it (`put_off`).
 pub fn take_all(
     board: &dyn Board,
     items: &[Item],
@@ -594,123 +715,169 @@ pub fn take_all(
 ) -> Result<Vec<Taken>, String> {
     let of = |_: &Value| Some(items.iter().map(|it| part(&["windows", &it.id])).collect());
     let out = board.keep_at(&of, &mut |doc| {
-        if !doc.is_object() {
-            *doc = json!({});
-        }
-        let all = doc
-            .as_object_mut()
-            .unwrap()
-            .entry("windows")
-            .or_insert_with(|| json!({}));
-        if !all.is_object() {
-            *all = json!({});
-        }
+        let all = windows(doc);
         let short = &call[..call.len().min(24)];
         // First what each says of this call, with nothing written.
-        let mut says = vec![];
+        let mut taken: Vec<Taken> = vec![];
+        let mut says: Vec<Says> = vec![];
         for it in items {
             let w = all
-                .as_object_mut()
-                .unwrap()
                 .entry(it.id.clone())
                 .or_insert_with(|| json!({"start": it.start, "subjects": {}}));
-            if let Some(now) = it.now {
-                // A sliding window forgets each call as it leaves, not all at once.
-                if w["sliding"] != true {
-                    *w = json!({"sliding": true, "subjects": {}});
+            let Some(now) = it.now else {
+                if w["start"].as_u64().unwrap_or(0) < it.start {
+                    *w = json!({"start": it.start, "subjects": {}});
                 }
-                let calls = w["subjects"][it.subject.as_str()]["calls"]
+                let s = &w["subjects"][it.subject.as_str()];
+                let used = s["used"].as_i64().unwrap_or(0);
+                let again = s["seen"]
                     .as_array()
-                    .cloned()
-                    .unwrap_or_default();
-                let inside: Vec<&Value> = calls
-                    .iter()
-                    .filter(|c| within(c[0].as_u64(), it.start, now))
-                    .collect();
-                let used = inside
-                    .iter()
-                    .map(|c| c[1].as_i64().unwrap_or(0))
-                    .fold(0i64, |a, b| a.saturating_add(b));
-                let again = inside.iter().any(|c| c[2] == short);
-                let ok = again || !hard || used.saturating_add(it.add) <= it.most;
-                let room = (!ok).then(|| {
-                    let len = (now + 1).saturating_sub(it.start);
-                    let mut left = used.saturating_add(it.add);
-                    inside
-                        .iter()
-                        .find(|c| {
-                            left = left.saturating_sub(c[1].as_i64().unwrap_or(0));
-                            left <= it.most
-                        })
-                        .and_then(|c| Some(c[0].as_u64()? + len))
+                    .is_some_and(|a| a.iter().any(|k| k == short));
+                taken.push(Taken {
+                    ok: again || !hard || used.saturating_add(it.add) <= it.most,
+                    used,
+                    again,
+                    ..Taken::default()
                 });
-                says.push((ok, used, again, room.flatten()));
+                says.push(Says {
+                    others: vec![],
+                    had: false,
+                    at: None,
+                    stays: false,
+                });
+                continue;
+            };
+            // A sliding window forgets each call as it leaves, not all at once.
+            if w["sliding"] != true {
+                *w = json!({"sliding": true, "subjects": {}});
+            }
+            let mut calls = slid(w, &it.subject);
+            calls.retain(|c| c.at >= it.start);
+            let inside = |c: &Slid| within(Some(c.at), it.start, now);
+            let mine = calls.iter().position(|c| c.call == short);
+            let mine = mine.filter(|i| calls[*i].given || inside(&calls[*i]));
+            let place = mine.unwrap_or(calls.len());
+            let mine = mine.map(|i| calls.remove(i));
+            let used = calls
+                .iter()
+                .filter(|c| inside(c))
+                .fold(0i64, |a, c| a.saturating_add(c.add));
+            let mut said = Taken {
+                ok: !hard || used.saturating_add(it.add) <= it.most,
+                used,
+                ..Taken::default()
+            };
+            let mut at = None;
+            let len = it.length(now);
+            match &mine {
+                // Its moment is still to come.
+                Some(c) if c.given && c.at > now => (said.ok, at) = (false, Some(c.at)),
+                // It comes for it: those that stood behind it make room.
+                Some(c) if c.given && !said.ok => {
+                    let before = calls.iter().enumerate();
+                    let before = before.filter(|(i, c)| *i < place || !c.given);
+                    let before: Vec<Slid> = before.map(|(_, c)| c.clone()).collect();
+                    let room = first_room(&before, len, it.add, it.most, now);
+                    said.ok = room == Some(now);
+                    at = room.filter(|t| *t > now);
+                }
+                Some(c) if !c.given => (said.ok, said.again) = (true, true),
+                _ => {}
+            }
+            if !said.ok && it.add <= it.most {
+                let mut left = used.saturating_add(it.add);
+                let mut inside = calls.iter().filter(|c| inside(c));
+                let leaves = inside.find(|c| {
+                    left = left.saturating_sub(c.add);
+                    left <= it.most
+                });
+                said.room = leaves.map(|c| c.at + len);
+            }
+            taken.push(said);
+            says.push(Says {
+                others: calls,
+                had: mine.is_some(),
+                at,
+                stays: at.is_some() && at == mine.map(|c| c.at),
+            });
+        }
+        let fits = taken.iter().all(|t| t.ok);
+        // It is given its moment where every limit it is under slides, and
+        // those that are full have it wait.
+        let waits = !fits
+            && items.iter().all(|it| it.now.is_some())
+            && taken
+                .iter()
+                .zip(items)
+                .all(|(t, it)| t.ok || it.waits.is_some());
+        let fresh = !says.iter().any(|s| s.at.is_some());
+        let first = match waits && fresh {
+            true => moment(items, &says),
+            false => None,
+        };
+        for ((it, t), s) in items.iter().zip(&mut taken).zip(says) {
+            let Some(now) = it.now else {
+                if fits && !t.again {
+                    let subjects = all[it.id.as_str()]["subjects"].as_object_mut();
+                    let s = subjects
+                        .expect("subjects")
+                        .entry(it.subject.clone())
+                        .or_insert_with(|| json!({"used": 0, "seen": []}));
+                    s["used"] = json!(t.used.saturating_add(it.add));
+                    let seen = s["seen"].as_array_mut().expect("seen");
+                    seen.push(json!(short));
+                    if seen.len() > 20_000 {
+                        let extra = seen.len() - 20_000;
+                        seen.drain(..extra);
+                    }
+                }
+                continue;
+            };
+            if waits && s.stays {
+                (t.room, t.given) = (s.at, true);
                 continue;
             }
-            if w["start"].as_u64().unwrap_or(0) < it.start {
-                *w = json!({"start": it.start, "subjects": {}});
-            }
-            let s = &w["subjects"][it.subject.as_str()];
-            let used = s["used"].as_i64().unwrap_or(0);
-            let again = s["seen"]
-                .as_array()
-                .is_some_and(|a| a.iter().any(|k| k == short));
-            let ok = again || !hard || used.saturating_add(it.add) <= it.most;
-            says.push((ok, used, again, None));
-        }
-        let all_ok = says.iter().all(|(ok, ..)| *ok);
-        if all_ok {
-            for (it, (_, used, again, _)) in items.iter().zip(&says) {
-                if *again {
-                    continue;
-                }
-                if let Some(now) = it.now {
-                    let subjects = all[it.id.as_str()]["subjects"]
-                        .as_object_mut()
-                        .expect("subjects");
-                    let s = subjects
-                        .entry(it.subject.clone())
-                        .or_insert_with(|| json!({"calls": []}));
-                    if !s["calls"].is_array() {
-                        s["calls"] = json!([]);
-                    }
-                    let calls = s["calls"].as_array_mut().expect("calls");
-                    calls.retain(|c| c[0].as_u64().is_some_and(|t| t >= it.start));
-                    // In the order of their moments, which says who leaves
-                    // the window first.
-                    let last = calls.last().and_then(|c| c[0].as_u64());
-                    let stamp = last
-                        .filter(|t| within(Some(*t), it.start, now))
-                        .map_or(now, |t| t.max(now));
-                    calls.push(json!([stamp, it.add, short]));
-                    while calls.len() > SLID_MOST {
-                        let first = calls.remove(0);
-                        let add = first[1].as_i64().unwrap_or(0);
-                        let next = &mut calls[0];
-                        next[1] = json!(next[1].as_i64().unwrap_or(0).saturating_add(add));
-                    }
-                    continue;
-                }
-                let subjects = all[it.id.as_str()]["subjects"]
-                    .as_object_mut()
-                    .expect("subjects");
-                let s = subjects
-                    .entry(it.subject.clone())
-                    .or_insert_with(|| json!({"used": 0, "seen": []}));
-                s["used"] = json!(used.saturating_add(it.add));
-                let seen = s["seen"].as_array_mut().expect("seen");
-                seen.push(json!(short));
-                if seen.len() > 20_000 {
-                    let extra = seen.len() - 20_000;
-                    seen.drain(..extra);
+            let at = match (fits, waits) {
+                (true, _) if t.again => continue,
+                (true, _) => Some(now),
+                // Each limit has a moment for it, and it waits for the last.
+                (_, true) => s.at.or(first).or(s.had.then_some(now)),
+                // Refused, it is not among them: nor is a moment it had.
+                (_, false) if !s.had => continue,
+                (_, false) => None,
+            };
+            let mut calls = s.others;
+            if let Some(at) = at {
+                // In the order of their moments: which says who leaves the
+                // window first.
+                let behind = calls.partition_point(|c| c.at < at || c.at == at && !c.given);
+                let behind = match s.had {
+                    true => behind,
+                    false => calls.partition_point(|c| c.at <= at),
+                };
+                let mine = Slid {
+                    at,
+                    add: it.add,
+                    call: short.to_string(),
+                    given: !fits,
+                };
+                calls.insert(behind, mine);
+                let apart = it.waits.unwrap_or(0);
+                put_off(&mut calls, it.length(now), apart, it.most, now);
+                if !fits {
+                    let at = calls.iter().find(|c| c.call == short).map(|c| c.at);
+                    (t.ok, t.room, t.given) = (false, at, true);
                 }
             }
+            while calls.len() > SLID_MOST {
+                let first = calls.remove(0);
+                calls[0].add = calls[0].add.saturating_add(first.add);
+            }
+            keep_slid(&mut all[it.id.as_str()], &it.subject, &calls);
         }
-        Ok(json!(says
+        Ok(json!(taken
             .iter()
-            .map(|(ok, used, again, room)| {
-                json!({"ok": ok, "used": used, "again": again, "room": room})
-            })
+            .map(|t| json!({"ok": t.ok, "used": t.used, "again": t.again, "room": t.room, "given": t.given}))
             .collect::<Vec<_>>()))
     })?;
     Ok(out
@@ -722,10 +889,96 @@ pub fn take_all(
                     used: t["used"].as_i64().unwrap_or(0),
                     again: t["again"] == true,
                     room: t["room"].as_u64(),
+                    given: t["given"] == true,
                 })
                 .collect()
         })
         .unwrap_or_default())
+}
+
+fn windows(doc: &mut Value) -> &mut Map<String, Value> {
+    if !doc.is_object() {
+        *doc = json!({});
+    }
+    let doc = doc.as_object_mut().expect("made one");
+    let all = doc.entry("windows").or_insert_with(|| json!({}));
+    if !all.is_object() {
+        *all = json!({});
+    }
+    all.as_object_mut().expect("made one")
+}
+
+/// The first moment at which a call fits every one of these sliding windows,
+/// `calls` being what each keeps. Two moments given one after the other are a
+/// little more than the window apart: each comes for its own a little late.
+fn moment(items: &[Item], says: &[Says]) -> Option<u64> {
+    let mut t = items.iter().filter_map(|it| it.now).max()?;
+    // Each limit may put it off once more for the others: it only goes on.
+    for _ in 0..64 {
+        let was = t;
+        for (it, says) in items.iter().zip(says) {
+            let len = it.length(it.now?) + it.waits.unwrap_or(0);
+            t = first_room(&says.others, len, it.add, it.most, t)?;
+        }
+        if t == was {
+            return Some(t);
+        }
+    }
+    None
+}
+
+/// How much later than the moment it is counted at a call may go, before the
+/// count is put right (`went_at`): half of what it stands behind others.
+pub fn lag(len: u64) -> u64 {
+    (len / 40).clamp(25, 2_500)
+}
+
+/// A call that was counted, and leaves only now: a board that took its time
+/// (a slow disk, a crowd before it) had read the clock before. It is counted
+/// where it goes, and those given a moment behind it make room.
+pub fn went_at(board: &dyn Board, items: &[Item], call: &str, now: u64) -> Result<(), String> {
+    let of = |_: &Value| Some(items.iter().map(|it| part(&["windows", &it.id])).collect());
+    let short = &call[..call.len().min(24)];
+    board.keep_at(&of, &mut |doc| {
+        for it in items {
+            let Some(then) = it.now else { continue };
+            let w = &mut doc["windows"][it.id.as_str()];
+            let mut calls = slid(w, &it.subject);
+            let Some(i) = calls.iter().position(|c| c.call == short && !c.given) else {
+                continue;
+            };
+            let mut mine = calls.remove(i);
+            mine.at = mine.at.max(now);
+            calls.insert(calls.partition_point(|c| c.at <= mine.at), mine);
+            put_off(
+                &mut calls,
+                it.length(then),
+                it.waits.unwrap_or(0),
+                it.most,
+                now,
+            );
+            keep_slid(w, &it.subject, &calls);
+        }
+        Ok(Value::Null)
+    })?;
+    Ok(())
+}
+
+/// The moment a call was given is given back: it will not come for it.
+pub fn give_back(board: &dyn Board, ids: &[String], call: &str) {
+    let of = |_: &Value| Some(ids.iter().map(|id| part(&["windows", id])).collect());
+    let short = &call[..call.len().min(24)];
+    let _ = board.keep_at(&of, &mut |doc| {
+        for id in ids {
+            let subjects = doc["windows"][id]["subjects"].as_object_mut();
+            for s in subjects.into_iter().flat_map(|s| s.values_mut()) {
+                if let Some(calls) = s["calls"].as_array_mut() {
+                    calls.retain(|c| c[3] != true || c[2] != short);
+                }
+            }
+        }
+        Ok(Value::Null)
+    });
 }
 
 /// Whether a call of that moment is in the sliding window from `start` to
@@ -736,6 +989,12 @@ pub fn take_all(
 pub(crate) fn within(t: Option<u64>, start: u64, now: u64) -> bool {
     let len = now.saturating_sub(start);
     t.is_some_and(|t| t >= start && t <= now.saturating_add(len))
+}
+
+/// How far beyond the window's own length a call that waited stands behind
+/// those it waited for: a thread wakes a little late, now and then.
+pub fn apart(len: u64) -> u64 {
+    (len / 20).clamp(50, 5_000)
 }
 
 /// As `take_all`, for one counter, over the window `w` as it stands at `at`.
@@ -750,6 +1009,7 @@ pub fn take(
     add: i64,
     most: i64,
     hard: bool,
+    waits: Option<u64>,
 ) -> Result<Taken, String> {
     let item = Item {
         id: id.to_string(),
@@ -758,6 +1018,7 @@ pub fn take(
         add,
         most,
         now: w.sliding().map(|_| at),
+        waits,
     };
     take_all(board, &[item], call, hard)?
         .into_iter()
@@ -1127,14 +1388,7 @@ pub fn show(file: &File) -> Vec<String> {
 /// and `approve` lines with a duty.
 pub fn check(f: &File) -> Vec<(usize, String)> {
     let mut out = vec![];
-    let known_tool = |pattern: &str| {
-        pattern == "leash.calc"
-            || f.tools.iter().any(|e| {
-                e.names
-                    .iter()
-                    .any(|n| tool_matches(pattern, &format!("{}.{n}", e.name)))
-            })
-    };
+    let known_tool = |pattern: &str| pattern == "leash.calc" || crate::whole::speaks_of(f, pattern);
     let role_ok = |r: &str| f.roles.iter().any(|x| x == r);
     let hint = |r: &str| crate::check::near(r, f.roles.iter().map(String::as_str));
     let agent_ok = |a: &str| f.agent(a).is_some();

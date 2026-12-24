@@ -426,6 +426,13 @@ pub trait Host: Send {
     fn preflight(&mut self) -> Result<(), String> {
         Ok(())
     }
+    /// What the server of a set says it has (`use: all`), asked as a run
+    /// begins: the program's name for each tool, and the server's.
+    fn every_tool(&mut self, set: &str) -> Result<Vec<crate::whole::Named>, String> {
+        Err(format!("nothing answers for `{set}` here"))
+    }
+    /// The tools of such a set, for the run that is about to be played.
+    fn knows(&mut self, _set: &str, _names: &[crate::whole::Named]) {}
     /// Asked before an agent's first turn at a task: whatever the agent
     /// needs in place before it can be spoken to (a model fetched, its
     /// server built and started). The time it takes is nobody's turn.

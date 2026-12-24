@@ -599,3 +599,28 @@ test "in time" {{
     assert_eq!(done(out), json!(left));
     assert!(began.elapsed() < Duration::from_secs(20));
 }
+
+/// `TaskCall` can be named where nothing reads `work(...)`: in the turns a
+/// caller sends. A program's own type of that name stays its own.
+#[test]
+fn a_program_that_only_names_the_type_has_it() {
+    tested(
+        r#"
+use roles { owner }
+type Turn { user: Text, assistant: Text, calls: List<TaskCall> }
+main(before: List<Turn>) -> Text { return before.map(t => t.calls.map(c => c.tool).join(",")).join(",") }
+test "a turn that came with its calls" {
+  run main(before: [Turn { user: "a", assistant: "b", calls: [TaskCall { tool: "shop.find", input: "{}", answer: "x", ok: true, failed: none }] }]) as owner
+  expect result == "shop.find"
+}
+"#,
+    );
+    tested(
+        r#"
+use roles { owner }
+type TaskCall { number: Text }
+main(c: TaskCall) -> Text { return c.number }
+test "its own" { run main(c: TaskCall { number: "7" }) as owner  expect result == "7" }
+"#,
+    );
+}

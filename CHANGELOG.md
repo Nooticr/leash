@@ -96,6 +96,28 @@ sends its key in a header. `oauth` takes a client with no `secret:`, for a `refr
 `leash run` asked for the key of an `api` that only another workflow calls.
 
 **The next in line for a lock is let in at once**, and not when it next looks: sixty runs that take turns at one lock are through in 2 seconds where it took nearly 7.
+However many wait: three hundred runs begun at once, each to call a service in its turn, five a second, made 91 calls in 91 seconds, and make all 300 in 62. What a thousand
+do to the board at once is written together, and what one of them asks costs the board milliseconds.
+
+**So many calls a second: `limit tool_call shop.find to 5 per sliding 1s else wait`.** A sliding window may be as short as a second. Those that wait are served in the order they
+came, each at a moment of its own, a little further apart than the window asks (a twentieth): a thousand runs begun at once make their thousand calls in 209 seconds, five at the
+most in any second. A window that is a slice of the clock (`per 1h`) stays a minute or more.
+
+**An agent is offered every tool of an MCP server: `use: all` in the set, `tools: [notion.*]` in the task.** The server is asked for its
+list as a run begins, and the run keeps it. The policy holds each tool by its name, and a run does not begin where the policy names one
+that the server no longer lists. With a `tools.lock`, a tool added since is offered to nobody until a person has read it. `reads:`,
+`untrusted:` and `once:` take `all`. `books.*` offers a set that names its tools whole, too.
+
+**What the eleventh readers met.** They judged again what the tenth had found not the same, 49 things of twelve published workflows.
+- **`expect waiting` above a `later` passed for a run that had ended.** It holds only of one that was waiting there: **a test that passed may fail now**, and it was wrong.
+- **A workflow used as a tool that fails of a service plays its caller's `on fail <kind>`**, as a tool of that service would. It was no failure of any kind.
+- **What an agent called, in a conversation of your own: `calls` in the records of `history:`.** `work(look).calls` or `work(look).called`, in records with `user` and `assistant` or with `role` and
+  `text`: the model is sent the calls it made, each with its answer. In records with `role` they were left out, and nothing said so. A program may name `TaskCall` with no `work(…)` in it.
+- `allow: [redis-cli, "clang++" as clang]`: a program of the machine whose name is none of the language's.
+- `leash run --workflow send-reminder`, and a run begun over HTTP, find `send_reminder`.
+- A pattern that counts long parts (`[\w-]{0,61}`, twice) is read, where it was "too large". `recall … top` takes up to 10,000, and says of how many.
+- In the plain view (`--view lines`), an event is one line, whatever was said in it. A run that waits names the runs it began, which go on by themselves. A run's page gives a workflow inside it its `label`.
+- `leash tools check` says which tools are new on their server. `id:` in a workflow is answered with where its name stands, and `use tools { calc }` with a tool of the engine that was not let in.
 
 **What the tenth readers met.** They wrote twelve published workflows from the book alone, and judged again what the ninth had found not the same.
 - Code an agent writes ended with its agent's turn, and went on where the engine was killed: a server that began again ran it twice, side by side. It ends with its engine.

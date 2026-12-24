@@ -2283,10 +2283,10 @@ tools <name> {
   [headers { "<header name>": "<text>" | <VARIABLE> ... }]
   [x402 { ... }]
   [ucp: "<address of the buyer's profile>" [mandate { ... }]]
-  [use: [<tool> | <server name> as <tool> | "<server name>" as <tool>, ...]]
-  [reads: [<tool>, ...]]
-  [untrusted: [<tool>, ...]]
-  [once: [<tool> [by <input>], ...]]
+  [use: all | [<tool> | <server name> as <tool> | "<server name>" as <tool>, ...]]
+  [reads: all | [<tool>, ...]]
+  [untrusted: all | [<tool>, ...]]
+  [once: all | [<tool> [by <input>], ...]]
   [timeout: <duration>]
   [quiet: <duration>]
   [tool [<server name> as] <contract>]
@@ -2312,6 +2312,15 @@ the tools named in `reads:` only read and the others act; the tools named in
 reads](#untrusted-acts-and-reads)). The tools named in `once:` do a thing
 once, as `once` says in a contract, and `by <input>` once across runs for
 each value of that input (see [once](#once)).
+
+`use: all` lets in every tool the server lists when a run begins, and
+`notion.*` in a task's `tools:` offers the set whole (that of a set that names
+its tools too). The run keeps the list it began with. A server's
+`notion-search` is `notion_search` in the program. A run does not begin where
+the policy names a tool of the set that is not listed. With a `tools.lock`, a
+tool added since is offered to nobody until it is locked. In a test the server
+has the tools the test speaks for ([Every tool of a
+server](ch08-01-declaring.md#every-tool-of-a-server-use-all)).
 
 **Example.**
 
@@ -3029,11 +3038,11 @@ test "the answer names its page" {
 ### Programs of the machine
 
 ```leash,fragment
-tools <name> { allow: [<program>, ...]  [root: "<folder>"]  [paths: any]  [env: [<VARIABLE>, ...]]  [timeout: <duration>] }
+tools <name> { allow: [<program> [as <name>], ...]  [root: "<folder>"]  [paths: any]  [env: [<VARIABLE>, ...]]  [timeout: <duration>] }
 ```
 
 **Meaning.** Each program listed is a tool that takes `args: List<Text>` and
-answers what it printed. It is started directly, never through a shell, in
+answers what it printed. `redis-cli` is called as `redis_cli`; `"clang++" as clang` gives a program a name of yours. It is started directly, never through a shell, in
 `root` (a folder inside the program's directory). Paths outside it, `..` and
 links are refused (`v1..v2`, two names, is not a path). Only `PATH`, `HOME`, `LANG`, `TERM` and `TMPDIR` of the
 environment are passed, and the variables `env` names. `paths: any` lets arguments name places outside `root`. A program that ends with an
@@ -3319,7 +3328,7 @@ task <task> { tools: [<path::of::name>, <name>(<input>: <value>), ...] ... }
 **Meaning.** A workflow named in a task's `tools:` is offered to its agent as
 a tool of its name (`make_banner`), described by its `///` lines (or its `label:`) and one sentence saying that
 calling it starts a workflow of the program, which may take a while and may
-wait for a person's approval, with
+wait for a person's approval (left out of one that is done at once and asks nobody anything), with
 its inputs as arguments (one with a default may be left out; one that holds
 an `Agent` is not an argument and needs a default) and its result as the
 answer; an input the program gives (`make_banner(theme: collection)`) is not
@@ -3498,7 +3507,7 @@ main(name: Text = "Ana") {
 | `tools: [refund(customer: order.customer)]` | the program gives that input: the agent is not told of it, and the call that is checked, asked about and sent holds it ([Declaring tools](ch08-01-declaring.md#what-the-program-gives-itself-refundcustomer-ordercustomer)) |
 | `tools: [refund when verified]` | the tool is offered only where the condition holds, read as each attempt begins; it may read `attempt` ([Under a condition](ch08-01-declaring.md#a-tool-under-a-condition-refund-when-verified)) |
 | `without: [Handoff when hops >= 2]` | shapes of an enum, or choices, the agent may not hand in here, always or under a condition ([Leaving a shape out](ch07-02-enums.md#leaving-a-shape-out-without)) |
-| `history: turns` | what was said before, sent as the messages they were: a list of records with `user` and `assistant` (a session's turns), or with `role` and `text`, oldest first ([What was said before](ch05-03-variants.md#what-was-said-before-history)) |
+| `history: turns` | what was said before, sent as the messages they were: a list of records with `user` and `assistant` (a session's turns), or with `role` and `text`, oldest first; a record's `calls` are sent as the calls they were ([What was said before](ch05-03-variants.md#what-was-said-before-history)) |
 | `reads: [x, y]` | more values for the agent to read; `customer(c.id)` reads a [memory](#memory) or a [session](#session) for one subject; an `Image` (or a list of them) is shown to a model that can see, as the picture itself |
 | `remembers: customer(c.id) { f, g: expr }` | what the task proposes to write to a [memory](#memory), kept once every `ensure` has passed |
 | `knows: [policies top 4]` | passages of a [knowledge](#knowledge) source, found by the engine before the model is asked |
@@ -6089,8 +6098,8 @@ policy {
 
 `<window>` is `hour`, `day`, `week`, `month`, or a duration: `30d`, `12h`;
 `sliding hour`, `sliding day`, `sliding week` or `sliding <duration>` for the
-time just before each call. A window is a minute at least: for so many a second, give the calls to a
-[`throttle`](#throttle).
+time just before each call. A slice of the clock is a minute at least, and a sliding window a second:
+`5 per sliding 1s else wait` is five calls a second, for all the runs together.
 
 **Meaning.** A limit over a fixed slice of time, counted for every run of the
 program together, and, with `per name(input)`, for each value of one input
@@ -6106,9 +6115,11 @@ of the call (`per customer(to)`). Without `per` it is for the run, as ever;
 | `limit turns 200 per hour` | model turns an hour |
 | `limit tool_call mail.send to 40 per sliding hour` | at most 40 in any sixty minutes: a burst at 09:59 and 10:00 is one window |
 | `limit turns 60 per 1m else wait` | at most 60 a minute: the turn after them waits for the next minute |
+| `limit tool_call crm.find to 5 per sliding 1s else wait` | five calls a second, and those after them in the order they came |
 
 With `else wait`, what does not fit waits until it does, where it is
-otherwise refused. The run is parked for a long wait, and `leash status`
+otherwise refused. Under a `sliding` window each that waits is given a moment of its own, so
+they go out in the order they came, however many wait. The run is parked for a long wait, and `leash status`
 says under which limit it waits. What can never fit (a single call over the
 whole limit) is refused at once.
 
@@ -6890,7 +6901,7 @@ forget <memory or session>(<key>)
 
 **Meaning.** Steps of a workflow that read, write and erase what a [memory](#memory) or a [session](#session) keeps, with no
 agent. `recall` looks at that moment, each time it is reached; with no key it gives the subjects the `where` holds for, the last
-written first (100 when `top` is not said, 1000 at most), or, with `similar`, the nearest in meaning. `remember` writes the fields it names on
+written first (100 when `top` is not said, 10000 at most; the journal says of how many, where some were left out), or, with `similar`, the nearest in meaning. `remember` writes the fields it names on
 the record as it stands: within the braces the memory's name is that record, and `visits: people.visits + 1` is worked out again
 on what another run has just written. Where another run has changed a field whose new value was not worked out that way, the step fails and says
 which run. `forget` leaves nothing, and needs no `erase on request`. A field takes text from outside only when it is marked `untrusted`.
@@ -7019,7 +7030,15 @@ request` and `leash memory <program>` are as for a [memory](#memory).
 
 With `calls`, a turn has a third field, `calls: Text?`: the tools its agent
 called and what they answered, a line each. The engine writes it, and
-`history: chat` sends them to the model as the calls they were, each with its answer.
+`history: chat` sends them to the model as the calls they were, each with its answer:
+
+```text
+- shop.find with {"what":"tea","most":2}: answered "Two sorts:\nmint, sage"
+- shop.price with {"of":"mint"}: failed, "no such tea"
+```
+
+An answer is written as JSON writes a text, so that a call is one line; `- (2 before these are left out)`
+heads a turn that called for more than the 8000 characters kept.
 
 With `summarized`, the turns that leave the window are kept beside it (at most
 1000, and within what a conversation may weigh) until a task reads them with

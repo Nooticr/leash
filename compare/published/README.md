@@ -290,6 +290,26 @@ A star marks a program that was read a second time; its figures are the second r
 book and the compiler of the day of the tenth, and found 31 the same, 20 the same by another road, 4 still different and none not possible. They would call one different that had
 been called the same: a service that writes *retry after 9s* in the words of its refusal, and in no header, is waited for as it says.
 
+**Judged again, in an eleventh round: what the tenth had found lacking.** Three other readers took the 49 things that had been called different, left out or not possible in
+these twelve programs, with the book and the compiler of that day. They found 24 the same, 16 the same by another road, 8 still different and one not possible. Six of the
+twelve programs then did all that their page does; six did it but for these nine things:
+
+| Still different | Since |
+|---|---|
+| A name with a hyphen is not a workflow's | the operator may write it (`--workflow send-reminder`); what the records show is `send_reminder` |
+| The runs of a server that died wait up to 30 seconds for another | the book says how to look more often |
+| How many times a call with wrong arguments is sent back cannot be set | no |
+| A trace has no address nor status of a call that went well | no |
+| What a model wrote before it was redacted stands so in the run's record | no |
+| A page to talk on asks nobody to sign in with their account of the company | no |
+| A workflow of n8n's is begun through its webhook, and not by n8n as a part of its own | no: n8n has no such call from outside |
+| Nobody hosts it for you | no |
+| Not possible: MCP over its old transport (SSE), for a client that speaks no other | no |
+
+The readers call these a little thing to those who use the originals, but for the last, which is a lot to who has such a client. They also found three faults that no list had asked for, and
+these were mended: a test that said `expect waiting` passed for a run that had ended; a failure of a service inside a workflow used as a tool was of no kind; and with 300 runs
+waiting for one lock, its turns slowed down to one a second.
+
 ## What it was worth
 
 The readers found more faults than missing words, and the worst were ones that the project's
@@ -311,7 +331,7 @@ have besides is a run that goes on after a crash, and a check before it starts.
   programs of the second round, and some of the first, were also run against servers put up
   for it on the same machine, and killed in the middle of a run.
 - **The pages are those of seven projects.** They show what these find worth showing.
-- **"Since" is our word**, but for the seventh, the eighth and the ninth round, where other readers judged it: of 68 things that had not been the same, 43 were by then, of 45, 38, and of the ninth's 55, 51.
+- **"Since" is our word**, but for the seventh, the eighth, the ninth and the tenth round, where other readers judged it: of 68 things that had not been the same, 43 were by then, of 45, 38, of the ninth's 55, 51, and of the tenth's 49, 40.
 - **What was changed in the programs since**, beside the layout (`leash fmt`): `first/openai-guardrails` sent itself a
   signal in a test, to get round a fault that is mended. `first/langchain-async-subagents` says `.vouch` three times, for texts
   that the compiler now holds to be somebody else's. `sixth/langgraph-functional-api` had a `main` that nothing used.

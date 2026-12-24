@@ -707,8 +707,15 @@ fn tools(f: &ast::File, sets: bool, out: &mut Out) {
         if sets && !e.builtin && !e.workflows {
             out.add(&e.name, MODULE, "tools");
         }
-        for t in &e.names {
+        for t in e.names.iter().filter(|n| *n != ast::EVERY) {
             out.add(t, FUNCTION, &format!("tool of {}", e.name));
+        }
+        if e.all {
+            out.add(
+                &format!("{}.*", e.name),
+                FUNCTION,
+                "every tool its server lists",
+            );
         }
     }
 }

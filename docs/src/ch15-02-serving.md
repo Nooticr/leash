@@ -863,7 +863,8 @@ LEASH_TOKEN=s3cret leash serve . --host 0.0.0.0 --runs /runs \
 - **A server that dies.** The runs it was playing are taken up by those that are
   left, from where their journals end, each by one of them. A server looks for runs
   that others have begun every 30 seconds, and a process of its own machine that is
-  gone is known to be at once: such a run stands still for half a minute. One of
+  gone is known to be at once: such a run stands still for half a minute at most
+  (`LEASH_SWEEP_SECS=5` in the server's environment looks every five seconds). One of
   another machine cannot be asked: its mark is given up once it is 15 minutes old.
   Starting the server again takes its runs up at once.
 - **On time.** A `wait`, the `timeout` of a question or a signal, a backup role:

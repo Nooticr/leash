@@ -479,9 +479,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 refused: None,
             });
         }
-        let spec = json!({"tool": full, "args": args, "key": key, "needs": needs.iter().map(need_json).collect::<Vec<_>>(),
+        let mut spec = json!({"tool": full, "args": args, "key": key, "needs": needs.iter().map(need_json).collect::<Vec<_>>(),
             "rule": rule.cloned().unwrap_or(Value::Null), "asked": asked, "agent": agent, "task": task,
             "board": bkey, "child": child, "parent": self.run_id, "untrusted": rule.is_some_and(|d| d["untrusted"] == true)});
+        if !self.listed.is_null() {
+            spec["listed"] = self.listed.clone();
+        }
         let req = Spawn {
             id: child.clone(),
             workflow: self.kept_wf.clone(),

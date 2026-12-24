@@ -570,7 +570,10 @@ impl Parser<'_> {
     #[cold]
     #[inline(never)]
     fn a_typed_name(&self, w: &str) -> String {
-        if matches!(self.peek_n(2), Tok::Str(_)) {
+        if matches!(
+            (self.peek_n(2), self.peek_n(3)),
+            (Tok::Str(_), Tok::Sym("|"))
+        ) {
             return format!(
                 "one of a few texts is a type with a name, declared at the top of a file: `type Kind = \"new\" | \"known\"`, then `{w}: Kind = task ...` or `let {w}: Kind = ...`"
             );
@@ -592,7 +595,11 @@ impl Parser<'_> {
                 "a value is named with `let`: `let {w}: {ty} = ...` (without it, `{w}: {ty} = task ...` names what a task hands in)"
             );
         }
-        format!("`{w}:` is no setting of a workflow, and no step")
+        let known = match w {
+            "id" | "name" | "fn" | "function" => ": it is known by the name after `workflow`",
+            _ => "",
+        };
+        format!("`{w}:` is no setting of a workflow, and no step{known}")
     }
 
     /// A setting of a task under the name another tool gives it.

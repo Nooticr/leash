@@ -135,7 +135,8 @@ from each event's `data` (inputs, prompts, answers, tool arguments and
 results) and becomes a mark (`[email]`); the events, their order and their
 addresses stay, so that the run still reads as the run it was. `after` is
 required: a run's result is read from its journal, and whoever began the run
-needs the time to read it. Only a run that has ended is touched; one that
+needs the time to read it. `leash serve` looks when it starts and then once an
+hour, and `leash prune` when it is run. Only a run that has ended is touched; one that
 waits for a person is read again when they answer. A run scrubbed can still
 be read, audited and forked from, with what is left. What is beside the journal
 goes the same way: the words said to its agents (`.told`) and the logs of a run

@@ -440,7 +440,9 @@ main.leash:13:24: task `answer` reads untrusted text (the answer of `care.list_t
 As everywhere, `approve tool_call care.send_reply by <role>` in the policy
 lifts the refusal: a person sees each reply before it goes.
 
-Each name in the lists is one of the set's tools, by its name in the
+Each list may be `all`: `reads: all` for a server that only answers
+questions, `untrusted: all` beside it where what it answers was written by
+others. Each name in the lists is one of the set's tools, by its name in the
 program (after `as`); a tool with a contract says `reads` or `untrusted` in
 its contract instead. `untrusted:` without `reads:` is refused, and so is
 `acts:`: what does not read, acts.

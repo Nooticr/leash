@@ -1677,7 +1677,9 @@ fn never(name: &str, choice: &str, s: &TestStep) -> String {
 }
 
 pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
-    run_test_debugged(file, plan, test, None)
+    // A set that is all its server lists has, in a test, what it speaks for.
+    let spelled = crate::whole::of_test(file, test);
+    run_test_debugged(spelled.as_ref().unwrap_or(file), plan, test, None)
 }
 
 /// A test that says how a run begins, played from the answers of a run that
@@ -2286,6 +2288,8 @@ fn play_run<'f>(
     // What a person set of the policy's rules before the run: the lines
     // written before any answer, `later`, signal or cancel.
     let mut used = vec![false; test.steps.len()];
+    // The lines that found the run waiting.
+    let mut waited: Vec<usize> = vec![];
     for (i, s) in test.steps.iter().enumerate() {
         match s {
             TestStep::RuleSet { .. } => {
@@ -2793,6 +2797,7 @@ fn play_run<'f>(
                 std::iter::repeat_n((i, s), times)
             })
             .collect();
+        let was = used.clone();
         for (i, step) in script {
             if used[i] && !picks(step) {
                 continue;
@@ -3037,6 +3042,11 @@ fn play_run<'f>(
                 }
                 _ => {}
             }
+        }
+        // (While one it began waits, the run itself may have ended.)
+        if matches!(outcome, Outcome::Waiting) {
+            let came = used.iter().zip(&was).enumerate();
+            waited.extend(came.filter(|(_, (u, w))| **u && !**w).map(|(i, _)| i));
         }
         if !moved {
             break;
@@ -3452,9 +3462,16 @@ fn play_run<'f>(
             }
             Expectation::Outcome(want) if want == state => None,
             // The run was waiting there: a line after this one moved it on.
-            Expectation::Outcome(want) if want == "waiting" && on.is_some() => None,
+            Expectation::Outcome(want)
+                if want == "waiting" && on.is_some_and(|j| waited.contains(&j)) =>
+            {
+                None
+            }
             Expectation::Outcome(want) => {
                 let mut m = format!("expected {want}, the run is {state}");
+                if want == "waiting" && on.is_some() {
+                    m.push_str(": it had ended before the line that comes after this one");
+                }
                 if !reason.is_empty() {
                     m.push_str(&format!(" ({reason})"));
                 }
@@ -3778,7 +3795,8 @@ fn play_run<'f>(
             }
         };
         if let Some(mut m) = problem {
-            if on.is_some() {
+            let stands = matches!(e, Expectation::Outcome(w) if w == "waiting");
+            if on.is_some() && !stands {
                 m.push_str(". It was judged as the run ended, after the lines below it: what an `expect` says is of the whole run (`expect waiting` alone is of where it stands)");
             }
             report.failures.push(format!("line {line}: {m}"));

@@ -250,9 +250,19 @@ test "the second desk reads what the first one said" {
 The list is oldest first. Its records say what was said and what was answered (`user`,
 `assistant`), or who says it and what (`role`, one of `"user"` and `"assistant"`, and
 `text`); they may have other fields. The turns of a [session](ch12-01-memory.md) are such a
-list, so `history: chat` is all a conversation kept by the engine needs. When a desk takes
-over, `Turn { user: text, assistant: work(look).log }` puts what the first agent looked up
-in the conversation as well.
+list, so `history: chat` is all a conversation kept by the engine needs.
+
+A record may hold what its agent called as well, in a field `calls`. Made of
+`work(look).calls`, a `List<TaskCall>`, it is sent as the calls they were, each with its
+answer: the desk that takes over reads what the first one looked up, and does not ask
+again. In a list with `role` and `text`, it stands in the records of the assistant:
+
+```leash,fragment
+type Side = "user" | "assistant"
+type Said { role: Side, text: Text, calls: List<TaskCall> }
+
+let so_far = turns.add(Said { role: "assistant", text: answer, calls: work(reply).calls })
+```
 
 Say in the goal only what is new. What stands in `history` is sent once, and on a Claude
 model the next turn reads it back at a fraction of its price.

@@ -121,6 +121,22 @@ test "neither" { run main(kind: "x") as owner  expect result == " c  3" }
     assert_eq!(played(&program), "");
 }
 
+/// As many as ten thousand at a time, and it says how many there are.
+#[test]
+fn many_are_recalled_at_once() {
+    let program = r#"
+workflow main() -> Text {
+  for i in range(1, 1200) { remember docs("d{i}") { kind: "faq"  body: "b" } }
+  recall docs top 5000 -> all
+  return "{all.len}"
+}
+test "all of them" { run main() as owner  expect result == "1200" }
+"#;
+    assert_eq!(played(program), "");
+    let said = checked("main() {\n  recall docs top 10001 -> all\n  return all.len\n}");
+    assert!(said.contains("10000"), "{said}");
+}
+
 #[test]
 fn a_conversation_is_kept_by_a_step() {
     let program = r#"

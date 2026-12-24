@@ -1554,3 +1554,54 @@ test "by run" {
         "{said}"
     );
 }
+
+/// A tool that fails ends the attempt where the policy has a section for the
+/// kind of its failure: so does a workflow that failed of it.
+#[test]
+fn a_section_for_a_kind_takes_what_failed_inside_a_workflow_used_as_a_tool() {
+    let src = r#"use roles { owner }
+agent a { provider: openai  model: "gpt-5-mini" }
+api demo { url: "https://demo.example"  tool direct(q: Text) -> Text get "/x" "Look it up." }
+
+/// Look it up, by a workflow.
+workflow wrapped(q: Text) -> Text {
+  call direct(q: q) -> r: Text
+  return r
+}
+
+workflow main(which: Text) -> Text {
+  agent: a
+  on fail transient { notify owner "it is down"  abort }
+  on fail { notify owner "failed"  abort }
+  task go -> t: Text { goal: "x"  tools: [direct, wrapped]  ensure t.exists }
+  return t
+}
+
+test "the tool itself" {
+  run main("a") as owner
+  task go calls direct(q: "x") then returns "made up"
+  tool direct fails "503 down"
+  expect failed "503"
+  expect notified owner "it is down"
+}
+
+test "a workflow that failed of it" {
+  run main("a") as owner
+  task go calls wrapped(q: "x") then returns "made up"
+  tool direct fails "503 down"
+  expect failed "503"
+  expect notified owner "it is down"
+  expect event agent.turn 1 time
+}
+
+test "one of another kind is told to the agent" {
+  run main("a") as owner
+  task go calls wrapped(q: "x") then returns "not there"
+  tool direct fails "404 no such thing"
+  expect result == "not there"
+}
+"#;
+    for r in accepted(src).test() {
+        assert!(r.failures.is_empty(), "{}: {:?}", r.name, r.failures);
+    }
+}

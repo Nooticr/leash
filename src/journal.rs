@@ -2068,9 +2068,13 @@ pub fn fmt_event(ev: &Value) -> String {
             }
         ),
         "memory.recalled" => format!(
-            "{}: {} subject(s){} ({})",
+            "{}: {} subject(s){}{} ({})",
             s(&d["memory"]),
             d["subjects"].as_array().map(|c| c.len()).unwrap_or(0),
+            match d["of"].as_u64() {
+                Some(n) => format!(" of {n}, the others left out (`top`)"),
+                None => String::new(),
+            },
             match d["query"].is_null() {
                 true => String::new(),
                 false => format!(" nearest \"{}\"", short(&d["query"], 40)),
@@ -2567,7 +2571,7 @@ pub fn fmt_event(ev: &Value) -> String {
         s(&ev["addr"]),
         short(&Value::from(name), 16),
         kind,
-        detail
+        crate::expr::one_line(&detail)
     )
 }
 

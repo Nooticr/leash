@@ -1518,8 +1518,8 @@ pub fn pattern(p: &str) -> Result<regex::Regex, String> {
         return Ok(re);
     }
     let re = regex::RegexBuilder::new(p)
-        .size_limit(1 << 20)
-        .dfa_size_limit(1 << 22)
+        .size_limit(1 << 23)
+        .dfa_size_limit(1 << 23)
         .build()
         .map_err(|e| pattern_error(p, &e))?;
     if let Ok(mut k) = kept.lock() {
@@ -1534,7 +1534,7 @@ pub fn pattern(p: &str) -> Result<regex::Regex, String> {
 /// Why a pattern cannot be read, in a line.
 pub fn pattern_error(p: &str, e: &regex::Error) -> String {
     let why = match e {
-        regex::Error::CompiledTooBig(_) => "it is too large".to_string(),
+        regex::Error::CompiledTooBig(_) => "it is too large: a class of many letters (`\\w`, `\\d`, `.` with `(?s)`) repeated many times counts each of them (`[a-z0-9-]{0,61}` is far smaller)".to_string(),
         other => other
             .to_string()
             .lines()

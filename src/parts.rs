@@ -10,11 +10,14 @@
 //!
 //! ```text
 //! { "set": [[path, value], ...], "new": [[path, empty], ...], "cut": [path, ...],
-//!   "did": [[key, answer]], "values": {metric: value}, "applied": key }
+//!   "did": [[key, answer]], "line": [[path, {"cut": [id, ...], "put": [one, ...]}]],
+//!   "values": {metric: value}, "applied": key }
 //! ```
 //!
-//! whose first four speak of what is `kept`, and the last two of the figures
-//! of the board. What is `new` is only put where there is nothing.
+//! whose first five speak of what is `kept`, and the last two of the figures
+//! of the board. What is `new` is only put where there is nothing. A `line` is
+//! a list of those that wait, each with its `id`: one that is `put` stands
+//! where it stood, or at the end.
 
 use serde_json::{json, Map, Value};
 
@@ -71,6 +74,7 @@ fn take(from: &Value, to: &mut Value, path: &[String]) {
 /// What was changed, from one value to the other; none where nothing was.
 pub fn change(before: &Value, after: &Value) -> Option<Value> {
     let (mut set, mut new, mut cut, mut did) = (vec![], vec![], vec![], vec![]);
+    let mut line = vec![];
     let none = json!({});
     let was = if before.is_null() { &none } else { before };
     if !after.is_null() {
@@ -78,11 +82,18 @@ pub fn change(before: &Value, after: &Value) -> Option<Value> {
             was,
             after,
             &mut vec![],
-            &mut [&mut set, &mut new, &mut cut, &mut did],
+            &mut [&mut set, &mut new, &mut cut, &mut did, &mut line],
         );
     }
     let mut out = Map::new();
-    for (name, all) in [("set", set), ("new", new), ("cut", cut), ("did", did)] {
+    let all = [
+        ("set", set),
+        ("new", new),
+        ("cut", cut),
+        ("did", did),
+        ("line", line),
+    ];
+    for (name, all) in all {
         if !all.is_empty() {
             out.insert(name.into(), Value::Array(all));
         }
@@ -90,8 +101,8 @@ pub fn change(before: &Value, after: &Value) -> Option<Value> {
     (!out.is_empty()).then_some(Value::Object(out))
 }
 
-fn differ(was: &Value, is: &Value, path: &mut Part, into: &mut [&mut Vec<Value>; 4]) {
-    let [set, new, cut, did] = into;
+fn differ(was: &Value, is: &Value, path: &mut Part, into: &mut [&mut Vec<Value>; 5]) {
+    let [set, new, cut, did, line] = into;
     match (was, is) {
         (Value::Object(a), Value::Object(b)) => {
             for name in a.keys().filter(|k| !b.contains_key(*k)) {
@@ -102,7 +113,7 @@ fn differ(was: &Value, is: &Value, path: &mut Part, into: &mut [&mut Vec<Value>;
             for (name, v) in b {
                 path.push(name.clone());
                 match a.get(name) {
-                    Some(w) => differ(w, v, path, &mut [set, new, cut, did]),
+                    Some(w) => differ(w, v, path, &mut [set, new, cut, did, line]),
                     // Begun, and empty: it may be there, not having been named.
                     None if *v == json!({}) || *v == json!([]) => new.push(json!([path, v])),
                     None => set.push(json!([path, v])),
@@ -117,8 +128,43 @@ fn differ(was: &Value, is: &Value, path: &mut Part, into: &mut [&mut Vec<Value>;
             did.extend(b[a.len()..].iter().cloned())
         }
         _ if was == is => {}
+        (Value::Array(a), Value::Array(b)) if *path == WAITING => match in_line(a, b) {
+            Some(change) => line.push(json!([path, change])),
+            None => set.push(json!([path, is])),
+        },
         _ => set.push(json!([path, is])),
     }
+}
+
+/// Where those that wait for a lock stand in line (`lock.rs`).
+const WAITING: [&str; 2] = ["locks", "waiting"];
+
+/// What was changed in a line; none where it is told whole: they stand in
+/// another order, or two of them have one id.
+fn in_line(a: &[Value], b: &[Value]) -> Option<Value> {
+    use std::collections::{HashMap, HashSet};
+    let id = |t: &Value| t["id"].as_str().map(String::from);
+    let was: Vec<String> = a.iter().map(id).collect::<Option<_>>()?;
+    let is: Vec<String> = b.iter().map(id).collect::<Option<_>>()?;
+    let now: HashSet<&String> = is.iter().collect();
+    let stood: HashMap<&String, &Value> = was.iter().zip(a).collect();
+    if now.len() < is.len() || stood.len() < was.len() {
+        return None;
+    }
+    // Those that stay, in the order they stood, then the new ones.
+    let stay = was.iter().filter(|i| now.contains(i));
+    let new = is.iter().filter(|i| !stood.contains_key(i));
+    if !stay.chain(new).eq(is.iter()) {
+        return None;
+    }
+    let cut: Vec<&String> = was.iter().filter(|i| !now.contains(i)).collect();
+    let put = is.iter().zip(b).filter(|(i, t)| stood.get(i) != Some(t));
+    Some(json!({"cut": cut, "put": put.map(|(_, t)| t).collect::<Vec<_>>()}))
+}
+
+/// The change that puts one in the line for the locks, or in its own place.
+pub fn put_in_line(one: &Value) -> Value {
+    json!({"line": [[WAITING, {"cut": [], "put": [one]}]]})
 }
 
 /// How many answers the store remembers having given, and how many posts.
@@ -136,7 +182,7 @@ pub fn carry_out(board: &mut Value, change: &Value) {
         add(&mut board["applied"], &change["applied"], APPLIED);
     }
     let paths = |name: &str| change[name].as_array().into_iter().flatten();
-    if ["set", "new", "cut", "did"]
+    if ["set", "new", "cut", "did", "line"]
         .iter()
         .any(|n| change[*n].is_array())
         && !board["kept"].is_object()
@@ -167,6 +213,27 @@ pub fn carry_out(board: &mut Value, change: &Value) {
             }
             if name == "set" || at.is_null() {
                 *at = one[1].clone();
+            }
+        }
+    }
+    for one in paths("line") {
+        let mut at = &mut *kept;
+        for name in one[0].as_array().into_iter().flatten() {
+            at = &mut at[name.as_str().unwrap_or("")];
+        }
+        if !at.is_array() {
+            *at = json!([]);
+        }
+        let line = at.as_array_mut().expect("a list");
+        let cut = one[1]["cut"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+        if !cut.is_empty() {
+            let cut: std::collections::HashSet<_> = cut.iter().map(Value::as_str).collect();
+            line.retain(|t| !cut.contains(&t["id"].as_str()));
+        }
+        for t in one[1]["put"].as_array().into_iter().flatten() {
+            match line.iter_mut().find(|s| s["id"] == t["id"]) {
+                Some(stands) => *stands = t.clone(),
+                None => line.push(t.clone()),
             }
         }
     }
@@ -232,6 +299,30 @@ mod tests {
         }
         assert_eq!(b["kept"], whole);
         b
+    }
+
+    /// A line is told by who left it, who changed and who came; and whole
+    /// where they stand in another order.
+    #[test]
+    fn a_line_is_told_by_who_came_and_who_left() {
+        let line = |ids: &[(&str, u64)]| {
+            let all = ids.iter().map(|(id, n)| json!({"id": id, "next": n}));
+            json!({"locks": {"held": {}, "waiting": all.collect::<Vec<_>>()}})
+        };
+        let was = line(&[("a", 1), ("b", 1), ("c", 1)]);
+        for (is, told) in [
+            (line(&[("a", 1), ("b", 5), ("c", 1)]), true),
+            (line(&[("b", 1), ("c", 1), ("d", 2), ("e", 2)]), true),
+            (line(&[]), true),
+            (line(&[("c", 1), ("a", 1), ("b", 1)]), false),
+            (line(&[("d", 1), ("a", 1), ("b", 1), ("c", 1)]), false),
+        ] {
+            let c = change(&was, &is).unwrap();
+            assert_eq!(c["line"].is_array(), told, "{c}");
+            let mut b = json!({"values": {}, "applied": [], "kept": was});
+            carry_out(&mut b, &c);
+            assert_eq!(b["kept"], is, "{c}");
+        }
     }
 
     #[test]

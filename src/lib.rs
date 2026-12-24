@@ -168,6 +168,7 @@ mod way_out;
 pub mod web;
 pub mod webhook;
 pub mod whatif;
+pub mod whole;
 mod wire;
 pub mod work;
 pub mod workspace;
@@ -922,7 +923,7 @@ fn merge_read(
                 .filter(|e| !e.builtin && !e.hub && pkg.is_none())
             {
                 if !f.public.contains(&e.name) {
-                    for t in &e.names {
+                    for t in e.names.iter().filter(|n| *n != ast::EVERY) {
                         private_tools.push((t.clone(), module.clone(), full(&e.name)));
                     }
                 }
@@ -1997,18 +1998,24 @@ impl Program {
         })
     }
 
-    /// The named workflow, or the one called `main`, or the first.
+    /// The named workflow, or the one called `main`, or the first. A name
+    /// from outside may have hyphens where the program's has `_`, as other
+    /// systems write theirs: `send-reminder` for `send_reminder`.
     pub fn workflow(&self, name: Option<&str>) -> Result<&ast::Workflow, String> {
         match name {
-            Some(n) => self.file.workflow(n).ok_or_else(|| {
-                let known: Vec<&str> = self
-                    .file
-                    .workflows
-                    .iter()
-                    .map(|w| w.name.as_str())
-                    .collect();
-                format!("no workflow `{n}`. This program has: {}", known.join(", "))
-            }),
+            Some(n) => self
+                .file
+                .workflow(n)
+                .or_else(|| self.file.workflow(&n.replace('-', "_")))
+                .ok_or_else(|| {
+                    let known: Vec<&str> = self
+                        .file
+                        .workflows
+                        .iter()
+                        .map(|w| w.name.as_str())
+                        .collect();
+                    format!("no workflow `{n}`. This program has: {}", known.join(", "))
+                }),
             // The same one a start without a name picks, for `plan`, an
             // audit and a run begun in code alike.
             None => self.startable(None),
@@ -2728,7 +2735,60 @@ impl<'a> Engine<'a> {
             &self.program.file,
             failure::FailKind::Quota,
         ));
-        let mut rt = Runtime::new(&self.program.file, &mut *self.host, journal, self.observers);
+        // The sets whose server says which tools they have (`use: all`): what
+        // this one lists now, or what the run was begun with.
+        let mut refused = refused;
+        let spelled = match whole::sets(&self.program.file).is_empty() {
+            true => None,
+            false => {
+                let listed = match &recorded {
+                    Some(d) => {
+                        let listed = whole::read(&d["listed"]);
+                        for (set, names) in &listed {
+                            self.host.knows(set, names);
+                        }
+                        listed
+                    }
+                    None if refused.is_some() => vec![],
+                    // The call a run queued is one of that run's tools.
+                    None if self.origin["queued"]["listed"].is_object() => {
+                        let listed = whole::read(&self.origin["queued"]["listed"]);
+                        for (set, names) in &listed {
+                            self.host.knows(set, names);
+                        }
+                        listed
+                    }
+                    None => {
+                        let mut listed = vec![];
+                        let reached = self.program.reached(&wf.name);
+                        for set in whole::offered(&self.program.file, &reached) {
+                            match self.host.every_tool(&set) {
+                                Ok(names) => {
+                                    self.host.knows(&set, &names);
+                                    listed.push((set, names));
+                                }
+                                Err(m) => refused = Some(format!(
+                                    "tools `{set}` (`use: all`): its server did not say which tools it has: {m}"
+                                )),
+                            }
+                        }
+                        refused = refused.or_else(|| whole::unheld(&self.program.file, &listed));
+                        listed
+                    }
+                };
+                Some((
+                    whole::told(&self.program.file, &listed),
+                    whole::said(&listed),
+                ))
+            }
+        };
+        let (file, listed) = match &spelled {
+            Some((file, listed)) => (file, listed.clone()),
+            None => (&*self.program.file, Value::Null),
+        };
+        let wf = file.workflow(&wf.name).unwrap_or(wf);
+        let mut rt = Runtime::new(file, &mut *self.host, journal, self.observers);
+        rt.listed = listed;
         rt.who = self.who.clone();
         if let Some(ms) = self.stay_ms {
             rt.stay_ms = ms;
@@ -2929,6 +2989,11 @@ pub fn answer_edited(
 ) -> Result<(), String> {
     let on = versions::on_shared(program, journal)?;
     let file = &on.as_deref().unwrap_or(program).file;
+    let spelled = match whole::sets(file).is_empty() {
+        true => None,
+        false => whole::of_run(file, Journal::existing(journal)?.events.first()),
+    };
+    let file = spelled.as_ref().unwrap_or(file);
     // The settings the rules were given, kept beside the runs.
     let beside = std::path::Path::new(journal)
         .parent()
@@ -3813,6 +3878,7 @@ fn played(events: &[Value]) -> std::collections::HashMap<String, Value> {
         if !matches!(
             kind,
             "task.started"
+                | "workflow.started"
                 | "task.attempt_failed"
                 | "agent.turn"
                 | "tool.returned"
@@ -3827,11 +3893,16 @@ fn played(events: &[Value]) -> std::collections::HashMap<String, Value> {
         ) {
             continue;
         }
+        // Of a workflow, only what people call it.
+        if kind == "workflow.started" && !d["label"].is_string() {
+            continue;
+        }
         let m = by.entry(addr.to_string()).or_insert_with(|| json!({}));
         let add = |m: &mut Value, k: &str, n: u64| {
             m[k] = json!(m[k].as_u64().unwrap_or(0) + n);
         };
         match kind {
+            "workflow.started" => m["label"] = d["label"].clone(),
             "task.started" => {
                 let n = d["attempt"]
                     .as_u64()
@@ -4291,11 +4362,8 @@ impl Program {
         named(&self.file, workflow, &mut vec![])
     }
 
-    /// What needs a key and that nothing names of what is played: an agent, a
-    /// set of tools. `workflow`: of what a run of it plays or begins; none for
-    /// a server, which may play all of them. None is left out where a run may
-    /// be handed an agent.
-    fn not_named(&self, workflow: Option<&str>) -> Vec<String> {
+    /// The workflows a run of one may play or begin, itself among them.
+    fn reached(&self, workflow: &str) -> Vec<String> {
         fn walk(f: &ast::File, steps: &[ast::Step], met: &mut Vec<String>) {
             for s in steps {
                 match s {
@@ -4320,13 +4388,22 @@ impl Program {
                 }
             }
         }
+        let mut met = vec![];
+        named(&self.file, workflow, &mut met);
+        met
+    }
+
+    /// What needs a key and that nothing names of what is played: an agent, a
+    /// set of tools. `workflow`: of what a run of it plays or begins; none for
+    /// a server, which may play all of them. None is left out where a run may
+    /// be handed an agent.
+    fn not_named(&self, workflow: Option<&str>) -> Vec<String> {
         let f = &self.file;
         // As the program is spelled out: whatever of it says the name (a
         // policy, another agent, a queue) counts as a use of it.
         let mut rest = ast::File::clone(f);
         if let Some(w) = workflow {
-            let mut met = vec![];
-            named(f, w, &mut met);
+            let met = self.reached(w);
             rest.workflows.retain(|w| met.contains(&w.name));
             if rest.workflows.is_empty() {
                 return vec![];

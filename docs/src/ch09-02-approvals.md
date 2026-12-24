@@ -651,9 +651,11 @@ crash, it counts once. A `require` holds one call; a `limit total` holds the
 run: together they say "at most 200.00 a refund, and 500.00 in all".
 
 A limit over a window may have what goes over it wait instead: `else wait`.
-It suits a service or a provider that takes so many calls a minute, for all
-your runs together: the call, or the model's turn, goes out when there is
-room, and nothing fails. The
+It suits a service or a provider that takes so many calls a minute, or a
+second, for all your runs together: the call, or the model's turn, goes out
+when there is room, and nothing fails. With `limit tool_call crm.find to 5 per
+sliding 1s else wait`, a thousand runs that ask at once are served five a
+second, in the order they came. The
 full list, with the windows and keys, is in the Reference under
 [policy](appendix-01-reference.md#policy) and
 [Limits over time and by key](appendix-01-reference.md#limits-over-time-and-by-key).

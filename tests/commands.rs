@@ -778,3 +778,63 @@ main() -> Text {
     assert!(said.contains("waiting for signal esc"), "{said}");
     assert_eq!(events(&d.join("runs/a.jsonl")).len(), before);
 }
+
+/// Every event is one line of the plain view, whatever was said in it, and a
+/// workflow is found by its name as other systems would write it.
+#[test]
+fn the_plain_view_is_a_line_for_each_event() {
+    let dir = scratch("lines");
+    std::fs::write(
+        dir.join("main.leash"),
+        r#"
+use roles { owner }
+workflow send_reminder() -> Text {
+  say "one\ntwo\r\nthree"
+  return "four\nfive"
+}
+"#,
+    )
+    .unwrap();
+    let args = ["run", ".", "--view", "lines", "--workflow", "send-reminder"];
+    let (code, said) = leash_in(&dir, &args);
+    assert_eq!(code, 0, "{said}");
+    let (events, result) = said.split_once("-- done").unwrap();
+    assert!(events.lines().all(|l| l.starts_with('#')), "{said}");
+    assert!(events.contains("one two  three"), "{said}");
+    assert!(result.contains(r#""four\nfive""#), "{said}");
+    let (code, said) = leash_in(&dir, &["run", ".", "--workflow", "send-remainder"]);
+    assert_eq!(code, 1, "{said}");
+    assert!(
+        said.contains("no workflow `send-remainder`. This program has: send_reminder"),
+        "{said}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A run that begins another and waits says that the other goes on by itself.
+#[test]
+fn a_run_that_waits_names_the_run_it_began() {
+    let dir = scratch("gone-off");
+    std::fs::write(
+        dir.join("main.leash"),
+        r#"
+use roles { owner }
+workflow other() -> Text {
+  ask owner -> ok: Approval { label: "Other?" }
+  return "x"
+}
+main() {
+  spawn other() -> began
+  ask owner -> ok: Approval { label: "Go on?" }
+}
+"#,
+    )
+    .unwrap();
+    let (code, said) = leash_in(&dir, &["run", ".", "--journal", "runs/a.jsonl"]);
+    assert_eq!(code, 2, "{said}");
+    assert!(
+        said.contains("goes on by itself, in a program of its own: `leash runs runs` shows it"),
+        "{said}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}

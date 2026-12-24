@@ -10,11 +10,18 @@
 use crate::lock::Want;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// How often one that is not the first of its process in line asks the board,
+/// in milliseconds: often enough to keep its place there (`lock::LOOKING`).
+/// The first asks for all of them, each second in the end.
+const BEHIND: u64 = 3000;
 
 /// The slots a step waits for, and whether it would share them.
 struct Waiter {
     house: String,
+    /// The step, as the board knows it.
+    id: String,
     on: Vec<(String, bool)>,
     rung: bool,
     bell: Arc<Condvar>,
@@ -46,7 +53,7 @@ pub struct Place(u64, Arc<Condvar>);
 impl Place {
     /// `house` is what the locks belong to: two programs may each have a lock
     /// of one name.
-    pub fn of(house: &str, on: &[Want]) -> Place {
+    pub fn of(house: &str, id: &str, on: &[Want]) -> Place {
         let mut l = line();
         let l = l.as_mut().expect("just made");
         let bell = Arc::new(Condvar::new());
@@ -55,6 +62,7 @@ impl Place {
             l.next,
             Waiter {
                 house: house.to_string(),
+                id: id.to_string(),
                 on: on.iter().map(|w| (w.slot.clone(), w.shared)).collect(),
                 rung: false,
                 bell: bell.clone(),
@@ -63,35 +71,87 @@ impl Place {
         Place(l.next, bell)
     }
 
-    /// Waits this long, or until it is this step's turn to ask.
-    pub fn nap(&self, long: Duration) {
-        let rung = |l: &mut Option<Line>| {
-            let me = l.as_mut().and_then(|l| l.waiting.get_mut(&self.0));
-            me.is_some_and(|w| std::mem::take(&mut w.rung))
-        };
+    /// Waits this long, or until it is this step's turn to ask. One that
+    /// stands behind another of this process waits longer, though never
+    /// longer than `most`.
+    pub fn nap(&self, long: Duration, most: Duration) {
+        let began = Instant::now();
         let mut l = line();
-        if !rung(&mut l) {
-            let waited = self.1.wait_timeout(l, long);
-            let (mut l, _) = waited.unwrap_or_else(|e| e.into_inner());
-            rung(&mut l);
+        loop {
+            let l_ = l.as_mut().expect("just made");
+            let Some(me) = l_.waiting.get_mut(&self.0) else {
+                return;
+            };
+            if std::mem::take(&mut me.rung) {
+                return;
+            }
+            let long = match l_.first(self.0) {
+                true => long,
+                false => long.max(Duration::from_millis(BEHIND)),
+            };
+            let left = long.min(most).saturating_sub(began.elapsed());
+            if left.is_zero() {
+                return;
+            }
+            l = match self.1.wait_timeout(l, left) {
+                Ok((l, _)) => l,
+                Err(e) => e.into_inner().0,
+            };
         }
+    }
+}
+
+impl Line {
+    /// Whether nobody of this process came before it for a slot it waits for.
+    fn first(&self, at: u64) -> bool {
+        let me = &self.waiting[&at];
+        let its = |x: &Waiter| {
+            let same = |o: &(String, bool)| me.on.iter().any(|m| m.0 == o.0);
+            x.house == me.house && x.on.iter().any(same)
+        };
+        !self.waiting.range(..at).any(|(_, x)| its(x))
     }
 }
 
 impl Drop for Place {
     fn drop(&mut self) {
-        if let Some(l) = line().as_mut() {
-            l.waiting.remove(&self.0);
+        let mut l = line();
+        let l = l.as_mut().expect("just made");
+        let Some(gone) = l.waiting.remove(&self.0) else {
+            return;
+        };
+        // Whoever comes first now asks more often than it did.
+        for (slot, _) in &gone.on {
+            let its = |x: &&Waiter| x.house == gone.house && x.on.iter().any(|o| o.0 == *slot);
+            if let Some(x) = l.waiting.values().find(its) {
+                x.bell.notify_one();
+            }
         }
     }
 }
 
-/// These have been let go of: the first in line for one of them is woken,
-/// and with one that would share it, those that would share it too.
-pub fn let_go(house: &str, on: &[Want]) {
+/// It is the turn of these steps: those of them that wait here ask at once.
+pub fn turn_of(house: &str, ids: &[&str]) {
     let mut l = line();
     let l = l.as_mut().expect("just made");
-    for w in on {
+    for x in l.waiting.values_mut() {
+        if x.house == house && ids.contains(&x.id.as_str()) {
+            x.rung = true;
+            x.bell.notify_one();
+        }
+    }
+}
+
+/// These have been let go of. `next` is whose turn it is, as the board says;
+/// where it does not (a server of before), the first in line for one of them
+/// is woken, and with one that would share it, those that would share it too.
+pub fn let_go(house: &str, on: &[Want], next: Option<&[&str]>) {
+    if let Some(ids) = next {
+        turn_of(house, ids);
+    }
+    let mut l = line();
+    let l = l.as_mut().expect("just made");
+    for w in on.iter().filter(|_| next.is_none()) {
         let its = |x: &Waiter| x.on.iter().find(|(slot, _)| *slot == w.slot).map(|o| o.1);
         let mut some = false;
         for x in l.waiting.values_mut().filter(|x| x.house == house) {
@@ -133,7 +193,6 @@ pub fn freed_within(long: Duration) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Instant;
 
     fn want(slot: &str, shared: bool) -> Want {
         Want {
@@ -147,12 +206,16 @@ mod tests {
     #[test]
     fn the_first_in_line_is_woken_and_those_that_share_together() {
         let house = "bell-test";
-        let of = |slot: &str, shared| Place::of(house, &[want(slot, shared)]);
+        let let_go = |house: &str, on: &[Want]| let_go(house, on, None);
+        let of = |slot: &str, shared| Place::of(house, "s", &[want(slot, shared)]);
         let (a, b) = (of("x", false), of("x", false));
-        let (other, away) = (of("y", false), Place::of("elsewhere", &[want("x", false)]));
+        let (other, away) = (
+            of("y", false),
+            Place::of("elsewhere", "s", &[want("x", false)]),
+        );
         let woken = |p: &Place| {
             let began = Instant::now();
-            p.nap(Duration::from_millis(60));
+            p.nap(Duration::from_millis(60), Duration::from_millis(60));
             began.elapsed() < Duration::from_millis(50)
         };
         let_go(house, &[want("x", false)]);
@@ -169,12 +232,37 @@ mod tests {
         std::thread::scope(|go| {
             let slept = go.spawn(|| {
                 let began = Instant::now();
-                other.nap(Duration::from_secs(20));
+                other.nap(Duration::from_secs(20), Duration::from_secs(20));
                 began.elapsed()
             });
             std::thread::sleep(Duration::from_millis(30));
             let_go(house, &[want("y", false)]);
             assert!(slept.join().unwrap() < Duration::from_secs(10));
+        });
+    }
+
+    /// The board says who is next, whatever the order they came to this
+    /// process in; and one asks for all of them.
+    #[test]
+    fn whoever_the_board_names_is_woken_and_the_first_asks_most() {
+        let house = "bell-test-2";
+        let of = |id: &str| Place::of(house, id, &[want("x", false)]);
+        let (a, b, c) = (of("a"), of("b"), of("c"));
+        let took = |p: &Place, most| {
+            let began = Instant::now();
+            p.nap(Duration::from_millis(20), Duration::from_millis(most));
+            began.elapsed().as_millis()
+        };
+        let_go(house, &[want("x", false)], Some(&["b"]));
+        assert!(took(&b, 5000) < 1000);
+        assert!(took(&a, 5000) < 1000, "it is the first, and asks soon");
+        assert!(took(&c, 300) >= 300, "it is not, and was not named");
+        // The first is gone: the next in line is the one that asks.
+        std::thread::scope(|go| {
+            let slept = go.spawn(|| took(&b, 5000));
+            std::thread::sleep(Duration::from_millis(100));
+            drop(a);
+            assert!(slept.join().unwrap() < 2000);
         });
     }
 }

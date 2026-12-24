@@ -2536,10 +2536,14 @@ impl<'f> Taint<'f> {
                     String::new()
                 } else {
                     format!(
-                        ". The program does not say what {} {}: give {} a contract that says `reads` or `acts`, or say which tools of the set only read in its `reads: [...]`",
+                        ". The program does not say what {} {}: give {} a contract that says `reads` or `acts`, or say which tools of the set only read in its `reads: [...]`{}",
                         describe.join(" and "),
                         if describe.len() == 1 { "does" } else { "do" },
                         if describe.len() == 1 { "it" } else { "them" },
+                        match describe.iter().any(|d| d.ends_with(".*`")) {
+                            true => " (`reads: all` when every one does), and offer those by name",
+                            false => "",
+                        },
                     )
                 };
                 // All it reads that is untrusted is what another of its tools

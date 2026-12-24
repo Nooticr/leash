@@ -251,7 +251,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             match self.window_take(a, p, key, full, args, agent) {
                 Pass::Go => return Ok(None),
                 Pass::No(why) => return Ok(Some(why)),
-                Pass::At(line, until) => self.queue_up(a, p, key, &line, until)?,
+                Pass::At(line, until, given) => {
+                    self.wait_for_room(a, p, key, agent, (line, until, given))?
+                }
             }
         }
     }
@@ -301,6 +303,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 add: c.adds(args),
                 most: c.most,
                 now: w.sliding().map(|_| at),
+                waits: self.behind(c.wait, w),
             })
             .collect();
         let counted: Result<Vec<ps::Taken>, String> = match &self.board {
@@ -335,16 +338,25 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         ps::Taken {
                             ok: used + it.add <= it.most,
                             used,
-                            again: false,
-                            room: None,
+                            ..ps::Taken::default()
                         }
                     })
                     .collect())
             }
         };
+        if matches!(&counted, Ok(all) if all.iter().all(|t| t.ok)) {
+            self.counted_late(&items, key, at);
+        }
+        // To the second where the window is one of seconds.
+        let fine = todo.iter().any(|(.., w)| w.length() < 60_000);
+        let how = if fine {
+            "%Y-%m-%d %H:%M:%S UTC"
+        } else {
+            "%Y-%m-%d %H:%M UTC"
+        };
         let said = |ms: u64| {
             chrono::DateTime::from_timestamp_millis(ms as i64)
-                .map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string())
+                .map(|t| t.format(how).to_string())
                 .unwrap_or_default()
         };
         // Room is waited for when nothing refuses it for good: nothing is
@@ -362,6 +374,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             Some(len) => t.room.unwrap_or(at + look_again(len)),
                             None => w.bounds(at).1,
                         },
+                        t.given,
                     ),
                     false => Pass::No(String::new()),
                 });
@@ -411,6 +424,27 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
         }
         refused.map_or(Pass::Go, Pass::No)
+    }
+
+    /// A call counted at `at`, and let go only now that the board has
+    /// answered: where that took long for the window, it is counted anew at
+    /// the moment it goes.
+    fn counted_late(&self, items: &[ps::Item], key: &str, mut at: u64) {
+        let Some(b) = self.board.as_ref().filter(|_| !self.no_sleep) else {
+            return;
+        };
+        let sliding = items.iter().filter_map(|it| Some(it.now? + 1 - it.start));
+        let Some(len) = sliding.min() else { return };
+        for _ in 0..3 {
+            let now = self.clock();
+            if now.saturating_sub(at) <= ps::lag(len) {
+                return;
+            }
+            at = now;
+            if ps::went_at(&**b, items, key, now).is_err() {
+                return;
+            }
+        }
     }
 
     /// The limits that count an agent's model turns and money, looked at
@@ -476,25 +510,48 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let at = self.clock();
                     let (start, end) = w.bounds(at);
                     let counted = match (&self.board, &c.what) {
-                        (Some(b), Counting::Turns) => {
-                            ps::take(&**b, &id, w, at, "", turn_key, 1, c.most, true)
-                                .map(|t| (t.ok, t.used, t.room))
-                        }
+                        (Some(b), Counting::Turns) => ps::take(
+                            &**b,
+                            &id,
+                            w,
+                            at,
+                            "",
+                            turn_key,
+                            1,
+                            c.most,
+                            true,
+                            self.behind(c.wait, w),
+                        )
+                        .map(|t| {
+                            if t.ok && w.sliding().is_some() {
+                                let it = ps::Item {
+                                    id: id.clone(),
+                                    start,
+                                    subject: String::new(),
+                                    add: 1,
+                                    most: c.most,
+                                    now: Some(at),
+                                    waits: self.behind(c.wait, w),
+                                };
+                                self.counted_late(&[it], turn_key, at);
+                            }
+                            (t.ok, t.used, t.room, t.given)
+                        }),
                         (Some(b), _) => {
                             let used = ps::used(&**b, &id, w, at, "");
-                            Ok((used < c.most, used, None))
+                            Ok((used < c.most, used, None, false))
                         }
-                        (None, _) => Ok((true, 0, None)),
+                        (None, _) => Ok((true, 0, None, false)),
                     };
-                    if let (true, Ok((false, _, room))) = (c.wait && c.most > 0, &counted) {
+                    if let (true, Ok((false, _, room, given))) = (c.wait && c.most > 0, &counted) {
                         let until = match w.sliding() {
                             Some(len) => room.unwrap_or(at + look_again(len)),
                             None => end,
                         };
-                        return Pass::At(c.said(), until);
+                        return Pass::At(c.said(), until, *given);
                     }
                     let (ok, used, problem) = match counted {
-                        Ok((ok, used, _)) => (ok, used, None),
+                        Ok((ok, used, ..)) => (ok, used, None),
                         Err(m) => (false, 0, Some(m)),
                     };
                     let why = match problem {
@@ -550,6 +607,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 micros,
                 0,
                 false,
+                None,
             );
         }
     }

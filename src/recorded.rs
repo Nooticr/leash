@@ -2098,13 +2098,15 @@ pub fn written(
     into: Option<&str>,
 ) -> Result<Written, String> {
     let program = Program::load(path).map_err(|e| e.join("\n"))?;
-    let file = &program.file;
     let mended = crate::tried_again::mended(events);
     let events = mended.as_deref().unwrap_or(events);
     let first = events
         .iter()
         .find(|e| e["kind"] == "run.started")
         .ok_or("the journal holds no run: it has no `run.started`")?;
+    // With the tools the run was begun with, where a server says which.
+    let spelled = crate::whole::of_run(&program.file, Some(first));
+    let file = spelled.as_ref().unwrap_or(&program.file);
     let target = match into {
         None => program.files.first().cloned().unwrap_or_default(),
         Some(want) => {
@@ -2179,7 +2181,9 @@ pub fn written(
     let Some(test) = trial.file.tests.iter().find(|t| t.name == name) else {
         return Err("the test was lost on the way".into());
     };
-    let played = crate::testing::run_recorded(&trial.file, &trial.plan, test, tape.clone());
+    let spelled = crate::whole::of_run(&trial.file, Some(first));
+    let on = spelled.as_ref().unwrap_or(&trial.file);
+    let played = crate::testing::run_recorded(on, &trial.plan, test, tape.clone());
     let mut tape = std::mem::take(&mut *tape.lock().unwrap_or_else(|e| e.into_inner()));
     // Side by side, tasks run in another order each time: said in the order
     // of the plan.

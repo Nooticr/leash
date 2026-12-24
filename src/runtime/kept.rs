@@ -268,12 +268,18 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let nth = |s: &Value| mine.get(s["key"].as_str().unwrap_or("")).copied();
                     held.sort_by_key(|s| std::cmp::Reverse((s["at"].as_u64(), nth(s))));
                 }
+                let hold = held.len();
                 held.truncate(top);
                 let subjects: Vec<Value> = held
                     .iter()
                     .map(|s| json!({"key": s["key"], "version": s["version"], "value": s["value"]}))
                     .collect();
-                json!({"memory": r.name, "top": top, "subjects": subjects})
+                let mut d = json!({"memory": r.name, "top": top, "subjects": subjects});
+                // Some were left out: it is said, and not passed over.
+                if hold > top {
+                    d["of"] = json!(hold);
+                }
+                d
             } else {
                 let decl = file.memory(&r.name).expect("checked at compile time");
                 let by = (decl.recall.as_deref().and_then(|n| file.agent(n)))

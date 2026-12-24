@@ -1177,6 +1177,9 @@ pub struct Runtime<'a, 'h> {
     pub origin: Value,
     /// Why the host will not have this run played, when it will not.
     pub refused: Option<String>,
+    /// What the servers of its `use: all` sets listed as it began, for its
+    /// first line. Null when it has none.
+    pub listed: Value,
     /// Nothing of this run was on record when it was launched.
     fresh: bool,
     /// Who started the run: a spawned run is started by the same role.
@@ -1398,6 +1401,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             origin: Value::Null,
             next_run: None,
             refused: None,
+            listed: Value::Null,
             fresh: false,
             role: String::new(),
             who: None,
@@ -1703,6 +1707,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             origin: self.origin.clone(),
             next_run: None,
             refused: None,
+            listed: self.listed.clone(),
             fresh: false,
             role: self.role.clone(),
             who: self.who.clone(),
@@ -2125,6 +2130,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
                 if !trials.is_empty() {
                     data["trials"] = Value::Object(trials);
+                }
+                // The tools it is played with, where their server says which.
+                if !self.listed.is_null() {
+                    data["listed"] = self.listed.clone();
                 }
                 // Whose run it is, and what the program knows of them: said
                 // here, once, and read back from here whenever it is played.
@@ -8501,13 +8510,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // And in what the person said before, as in the goal.
             let mut before: Vec<&mut String> = vec![];
             for m in &mut earlier {
-                if let Msg::Earlier {
-                    agent: false,
-                    text,
-                    calls,
-                } = m
-                {
-                    before.push(text);
+                if let Msg::Earlier { agent, text, calls } = m {
+                    if !*agent {
+                        before.push(text);
+                    }
                     before.extend(calls.iter_mut().map(|c| &mut c.answer));
                 }
             }
@@ -9445,17 +9451,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         return Err(Fault::Policy(why));
                     }
                     // The limits that are an agent's own, or over a window.
-                    let (line, until) = match self.agent_turn_over(a, p, &agent.name, &key) {
+                    let room = match self.agent_turn_over(a, p, &agent.name, &key) {
                         Pass::Go => {
                             self.flying.fetch_add(1, Ordering::SeqCst);
                             break;
                         }
                         Pass::No(why) => return Err(Fault::Policy(why)),
-                        Pass::At(line, until) => (line, until),
+                        Pass::At(line, until, given) => (line, until, given),
                     };
                     // Others go on meanwhile.
                     drop(till);
-                    self.queue_up(a, p, &key, &line, until)
+                    self.wait_for_room(a, p, &key, Some(&agent.name), room)
                         .map_err(|s| s.in_task(turns))?;
                 }
             }
@@ -11095,8 +11101,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 self.charge(0, ms);
                 let failure: Option<Failure> = raw_err
                     .as_ref()
-                    .filter(|_| !full.starts_with("leash.") && !full.starts_with("workflow."))
-                    .map(|m| Failure::of_tool(&full, m, &rules));
+                    .filter(|_| !full.starts_with("leash."))
+                    .and_then(|m| match full.starts_with("workflow.") {
+                        false => Some(Failure::of_tool(&full, m, &rules)),
+                        // It failed of a service it asked: that is what the
+                        // sections of the one who called it are for. Of an
+                        // answer of its own, the agent is told.
+                        true => FailKind::parse(self.kind_of_failure(m))
+                            .filter(|k| k.of_a_service())
+                            .map(|kind| Failure::of_workflow(&full, kind, m)),
+                    });
                 let tool_files = if is_error || handed_files.is_empty() {
                     crate::seen::Shown::default()
                 } else {
@@ -11156,7 +11170,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 self.emit(a, p, "tool.returned", attempt, returned);
                 if let Some(mut f) = failure {
                     // Not connected: not asked again for a while.
-                    if f.kind == FailKind::Unavailable {
+                    if f.kind == FailKind::Unavailable && !full.starts_with("workflow.") {
                         self.tool_gone(a, p, &full, &f);
                     }
                     // A kind the policy has a section for ends the attempt:
@@ -11176,7 +11190,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         } else {
                             format!("`{}` failed: {}", call.name, f.reason)
                         };
-                        if f.kind == FailKind::Validation {
+                        if f.kind == FailKind::Validation && !full.starts_with("workflow.") {
                             if let Some(c) = self.file.contract(&full) {
                                 f.reason.push_str(&format!(
                                     ". The call must fit what the tool takes: {}",

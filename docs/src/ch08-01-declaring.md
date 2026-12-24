@@ -727,6 +727,14 @@ the type of the input, and is read as each attempt begins. A text that came from
 is refused there, as in a `call`
 ([Untrusted text and acting tools](ch08-02-untrusted.md)).
 
+### A call that cannot succeed, made again
+
+An agent that calls a tool wrongly (an input it does not take, a tool it does not have) is told
+so, and asks again. One that makes the very same call four times running is not getting
+anywhere: the attempt ends there, as a failure of kind `validation`, and `on fail` says what
+comes next. A service that failed is another matter: it may be called again as often as the
+agent's `turns` allow.
+
 ### A tool under a condition: `refund when verified`
 
 A desk may look an order up for anybody, and give money back only to a customer who proved
@@ -887,6 +895,69 @@ which answer text someone outside wrote, without a contract for each:
 tools](ch08-02-untrusted.md#a-set-described-in-short-reads-and-untrusted)
 shows them.
 
+### Every tool of a server: `use: all`
+
+Some servers have fifty tools, or not the same ones for everybody who
+connects. Let them all in with `use: all`, and offer them with the set's name
+and `.*`:
+
+```leash
+use roles { owner }
+
+agent helper { provider: local  model: hub::text::qwen_0_5b }
+
+tools notion {
+  url:   "https://notion.example/mcp"
+  key:   NOTION_TOKEN
+  use:   all
+  reads: [notion_search]
+}
+
+policy {
+  approve tool_call notion.notion_create_page by owner
+}
+
+main(question: Text = "Where is the roadmap?") {
+  agent: helper
+  answer: Text = task ask {
+    goal:  "Answer from our pages, or write the page that is missing: {question}"
+    tools: [notion.*]
+    ensure answer.exists
+  }
+  return answer
+}
+
+test "a page is found, and one is made" {
+  run main()
+  tool notion_search returns "no page"
+  tool notion_create_page returns "made"
+  task ask calls notion_search(query: "roadmap") then calls notion_create_page(title: "Roadmap") then returns "There was none: I made one."
+  answer ask with approve
+  expect done
+  expect called notion_create_page(title: "Roadmap")
+}
+```
+
+- **The server is asked for its list as a run begins**, and the run keeps that
+  list to its end. What the server adds in the meantime is for the next run.
+- **Each tool has a name of the program**: `notion-search` on the server is
+  `notion_search` in the journal, the policy and the tests. If another tool of
+  the program has that name, the set's name is put before it.
+- **The policy holds each one** by its name, or all with `notion.*`. If you
+  name one and the server no longer lists it, the run does not begin: it may
+  only have been renamed, and nobody would be asked about it.
+- **The compiler takes them for the worst**: each acts, and answers text from
+  outside. Say which only read, `reads: [notion_search]`, or that they all do,
+  `reads: all`. `untrusted:` and `once:` take `all` too.
+- **In a test**, the server has the tools the test speaks for. If two sets of
+  the program are let in whole, a contract says which of them has a tool.
+
+What a server adds tonight, an agent may call tomorrow. The lock, below,
+closes that door: with it, a tool that came since is offered to nobody until
+you have read it. Lock every set whose tools act.
+
+`books.*` works for a set that names its tools, too: it is each of them.
+
 ### What a server holds: `resource`
 
 Some of what an MCP server offers is not a tool but a document: a page of a
@@ -948,7 +1019,8 @@ a fingerprint of each MCP tool as its server describes it today, written
 only after it prints what each server says, so a person reads it first.
 From then on, a run whose tools are no longer what was locked does not
 start, and a run already under way waits, `held`, until a person has read
-the change and locked again. `leash tools check <program>` says whether
+the change and locked again. A tool that a set let in whole (`use: all`) has
+gained since stops nothing: it is left out until it is locked. `leash tools check <program>` says whether
 anything has changed. An `api` and a `resource` have no entry: they are the
 program's own words.
 
@@ -1062,7 +1134,7 @@ sandbox the next time you use git there. Let the program make the commit, with
 A `tools` block with `allow` makes programs of the machine into tools:
 
 ```leash,fragment
-tools <name> { allow: [<program>, ...]  [root: "<folder>"]  [paths: any]  [env: [<VARIABLE>, ...]]  [timeout: <duration>] }
+tools <name> { allow: [<program> [as <name>], ...]  [root: "<folder>"]  [paths: any]  [env: [<VARIABLE>, ...]]  [timeout: <duration>] }
 ```
 
 Each program listed is a tool that takes `args: List<Text>` and answers what
@@ -1070,6 +1142,9 @@ it printed. It is started directly, never through a shell, so an argument is
 an argument and not a command line. It runs in `root`, a folder inside the
 program's directory; a path outside it, a `..` or a link is refused, unless the set says `paths: any`. Only
 `PATH`, `HOME`, `LANG`, `TERM` and `TMPDIR` of the environment are passed, and those you name: `env: [GH_TOKEN]`.
+A program is listed by its name on the `PATH`. One with a hyphen is called with `_`
+(`allow: [redis-cli]`, then `call redis_cli(args: ["ping"])`), and `"clang++" as clang` gives one a name of yours.
+
 This keeps mistakes inside the directory. It is not a sandbox: a program
 listed does what its options let it do, and listing `bash` gives an agent
 everything the engine can do.

@@ -320,7 +320,7 @@ pub fn check(f: &File) -> Vec<String> {
         stands: HashMap::new(),
     };
     for e in &f.tools {
-        for n in &e.names {
+        for n in e.names.iter().filter(|n| *n != EVERY) {
             if n == "submit" {
                 c.errs.push(format!("line {}: `submit` is the name agents hand their result in with: a tool cannot take it", e.line));
             }
@@ -377,7 +377,7 @@ pub fn check(f: &File) -> Vec<String> {
         c.err(line, m);
     }
     c.screens();
-    c.tests();
+    c.with_what_tests_list(|c| c.tests());
     c.schedules();
     c.exposes();
     c.routes();
@@ -536,7 +536,7 @@ pub fn check(f: &File) -> Vec<String> {
         c.workflow(w, &mut scopes, inh);
     }
     // After the workflows: a script reads what stands where its task does.
-    c.test_names();
+    c.with_what_tests_list(|c| c.test_names());
     for (line, why) in crate::deep::rings(f) {
         c.err(line, why);
     }
@@ -762,13 +762,7 @@ impl<'a> Checker<'a> {
     /// The policy speaks of tools, roles and prices that exist: a line that
     /// could never apply protects nothing and is refused.
     fn program_policy(&mut self) {
-        let known = |c: &Self, pattern: &str| {
-            c.f.tools.iter().any(|e| {
-                e.names
-                    .iter()
-                    .any(|n| tool_matches(pattern, &format!("{}.{n}", e.name)))
-            })
-        };
+        let known = |c: &Self, pattern: &str| crate::whole::speaks_of(c.f, pattern);
         // The program's gates, and those of the policy of an agent: the
         // second kind is looked at for its tools by `policy_scope::check`.
         let mut gates: Vec<(&'a Hook, usize, bool)> = self
@@ -1325,7 +1319,10 @@ impl<'a> Checker<'a> {
         // is served, and they are tested with it.
         for e in self.f.tools.iter().filter(|e| !e.builtin && !e.workflows) {
             let api = !e.apis.is_empty();
-            for name in &e.names {
+            if e.all {
+                missing.push(format!("`{}.*` is all its server lists (`use: all`), and nobody has read what that is: name the tools in `use: [...]`, each with a contract", e.name));
+            }
+            for name in e.names.iter().filter(|n| *n != EVERY) {
                 let full = format!("{}.{name}", e.name);
                 let contract = e.apis.iter().chain(&e.contracts).find(|t| &t.name == name);
                 let mut lacks = vec![];
@@ -4300,6 +4297,26 @@ impl<'a> Checker<'a> {
 
     /// A test may only script what exists: a typo in a task name would
     /// otherwise make a test pass for the wrong reason.
+    /// What reads the tests, with the tools they speak for of a set that is
+    /// all its server lists: a test's server has those.
+    fn with_what_tests_list(&mut self, f: impl FnOnce(&mut Self)) {
+        let mut added = vec![];
+        if crate::whole::sets(self.f).len() == 1 {
+            let steps = self.f.tests.iter().flat_map(|t| t.plays());
+            for s in steps.flat_map(|t| &t.steps) {
+                if let TestStep::Tool(n, _, _) = s {
+                    if self.tools.insert(n) {
+                        added.push(n.as_str());
+                    }
+                }
+            }
+        }
+        f(self);
+        for n in added {
+            self.tools.remove(n);
+        }
+    }
+
     fn tests(&mut self) {
         fn flow_names<'s>(steps: &'s [Step], out: &mut HashSet<&'s str>) {
             for s in steps {
@@ -4476,6 +4493,16 @@ impl<'a> Checker<'a> {
                             t.line,
                             format!("test \"{}\": `tool {n} returns`: `{n}` is a workflow offered as a tool, and is played, not stood in for: script its tasks as any others", t.name),
                         );
+                    }
+                    // Of a set that is all its server lists: what the test
+                    // speaks for is what the server has.
+                    TestStep::Tool(n, _, _)
+                        if !self.tools.contains(n.as_str()) && !crate::whole::sets(self.f).is_empty() =>
+                    {
+                        let sets = crate::whole::sets(self.f);
+                        if sets.len() > 1 {
+                            self.err(t.line, format!("test \"{}\": `tool {n}`: the sets {} are all their servers list (`use: all`), and nothing says which of them has `{n}`: write a contract for it in its set, `tool {n}(...) -> ...`", t.name, sets.iter().map(|s| format!("`{s}`")).collect::<Vec<_>>().join(" and ")))
+                        }
                     }
                     TestStep::Tool(n, _, _) if !self.tools.contains(n.as_str()) => {
                         self.err(t.line, format!("test \"{}\": `tool {n}`: no tool `{n}`", t.name))
@@ -5622,15 +5649,7 @@ impl<'a> Checker<'a> {
                 Hook::Gate(pattern, cond, _) => {
                     // Read at every tool call below: only what exists here.
                     self.names(cond, scopes, &mut vec![], w.line);
-                    let hit = self.f.tools.iter().any(|e| {
-                        e.names.iter().any(|n| {
-                            let full = format!("{}.{n}", e.name);
-                            match pattern.strip_suffix('*') {
-                                Some(prefix) => full.starts_with(prefix),
-                                None => *pattern == full,
-                            }
-                        })
-                    });
+                    let hit = crate::whole::speaks_of(self.f, pattern);
                     if !hit {
                         self.err(w.line, format!("gate `{pattern}` matches no declared tool (write `set.tool` or `set.*`)"));
                     }
@@ -7048,6 +7067,18 @@ impl<'a> Checker<'a> {
             );
         }
         for tool in &t.tools {
+            // `notion.*`, of a set that is all its server lists.
+            if let Some(set) = set_of_every(tool) {
+                if self.f.full_tool(tool).is_none() {
+                    let sets = self.f.tools.iter().map(|e| e.name.as_str());
+                    let hint = near(set, sets);
+                    self.err(
+                        t.line,
+                        format!("`{tool}` is every tool of the set `{set}`, and the program declares no such set (`tools {set} {{ url: \"https://…\" use: all }}`){hint}"),
+                    );
+                }
+                continue;
+            }
             if !self.tools.contains(tool.as_str()) {
                 // A workflow is offered by its path: a name that looks like
                 // one is told the workflows it could be.
@@ -7061,7 +7092,12 @@ impl<'a> Checker<'a> {
                     if tool.contains("::") {
                         format!("`{tool}` is no workflow of the program, nor a tool{hint}")
                     } else {
-                        format!("tool `{tool}` is not declared (`tools name {{ use: [{tool}] }}`){hint}")
+                        match crate::whole::sets(self.f).first() {
+                            Some(set) if hint.is_empty() => format!("tool `{tool}` is not declared. The set `{set}` is all its server lists (`use: all`): offer it whole, `{set}.*`, or say that it has this one, in its `reads: [{tool}]` or with a contract, `tool {tool}(...) -> ...`"),
+                            // One of the engine's own.
+                            _ if crate::builtin::names().contains(&tool.as_str()) => format!("tool `{tool}` is the engine's own, and is not let in: `use tools {{ {tool} }}`"),
+                            _ => format!("tool `{tool}` is not declared (`tools name {{ use: [{tool}] }}`){hint}"),
+                        }
                     },
                 );
             }

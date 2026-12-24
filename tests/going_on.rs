@@ -453,6 +453,51 @@ main(before: List<Turn>) -> Text {{
     assert_eq!(call["function"]["arguments"], r#"{"q":"lamp"}"#);
     assert_eq!(m[at]["tool_call_id"], call["id"]);
 
+    // So does a list that says who speaks: an agent's words go in one message
+    // with its calls, as its provider has them.
+    let said = json!([
+        {"role": "user", "text": "Where?", "calls": []},
+        {"role": "assistant", "text": "Let me look.", "calls": [
+            {"tool": "house.look", "input": r#"{"q":"lamp"}"#, "answer": "attic", "ok": true, "failed": null},
+            {"tool": "house.look", "input": r#"{"q":"box"}"#, "answer": "", "ok": false, "failed": "down"}]},
+        {"role": "assistant", "text": "Attic.", "calls": []}
+    ]);
+    let by_role = |provider: &str| -> Vec<Value> {
+        let (port, heard) = service(Meets::Down);
+        let src = program(provider, port).replace(
+            "type Turn { user: Text, assistant: Text, calls: Text? }",
+            "type Side = \"user\" | \"assistant\"\ntype Turn { role: Side, text: Text, calls: List<TaskCall> }",
+        );
+        let p = Program::parse(&src).unwrap_or_else(|e| panic!("{e:?}"));
+        let engine = Engine::live(&p).without_sleeping().journal(&journal());
+        let _ = engine.run(None, &json!({"before": said}), &json!({}), "owner");
+        let all = heard.lock().unwrap();
+        let (_, first) = all.iter().find(|(_, b)| b["messages"].is_array()).unwrap();
+        first["messages"].as_array().unwrap().clone()
+    };
+    let m = by_role("anthropic");
+    let roles: Vec<&str> = m.iter().filter_map(|m| m["role"].as_str()).collect();
+    assert_eq!(
+        roles,
+        ["user", "assistant", "user", "assistant", "user"],
+        "{m:?}"
+    );
+    let made = &m[1]["content"];
+    assert_eq!(made[0], json!({"type": "text", "text": "Let me look."}));
+    assert_eq!(made[1]["input"], json!({"q": "lamp"}));
+    assert_eq!(
+        (&made[1]["type"], &made[2]["type"]),
+        (&json!("tool_use"), &json!("tool_use"))
+    );
+    assert_eq!(m[2]["content"][1]["tool_use_id"], made[2]["id"]);
+    assert_eq!(m[2]["content"][1]["is_error"], true);
+    let m = by_role("openai");
+    let at = m.iter().position(|m| m["role"] == "tool").unwrap();
+    assert_eq!(m[at - 1]["content"], "Let me look.");
+    assert_eq!(m[at - 1]["tool_calls"].as_array().unwrap().len(), 2);
+    assert_eq!(m[at + 1]["tool_call_id"], m[at - 1]["tool_calls"][1]["id"]);
+    assert_eq!(m[at + 2]["content"], "Attic.");
+
     // Words of the program's own, and what was kept by an older engine, are
     // told as words.
     for old in [

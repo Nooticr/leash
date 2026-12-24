@@ -113,14 +113,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let out = self.held_steps(h, addr, path, idx);
                 // Parked inside: the run goes on later, and holds them still.
                 if !matches!(out, Err(Stop::Waiting)) {
+                    let mut next = None;
                     let gone = match &at {
                         // What was done under it is done: the run goes on,
                         // and whoever plays it says so later (`unsaid`).
                         Some(m) => Ok(m.let_go(&id, || self.clock()).err()),
-                        None => self.lock_op(None, Lop::Go { id: id.clone() }).map(|_| None),
+                        None => self.lock_op(None, Lop::Go { id: id.clone() }).map(|got| {
+                            next = Some(got["next"].clone());
+                            None
+                        }),
                     };
                     if gone.is_ok() {
-                        crate::bell::let_go(&self.house(at.as_ref()), &on);
+                        let next = next.as_ref().and_then(Value::as_array);
+                        let next: Option<Vec<&str>> =
+                            next.map(|n| n.iter().filter_map(Value::as_str).collect());
+                        crate::bell::let_go(&self.house(at.as_ref()), &on, next.as_deref());
                     }
                     match gone {
                         Ok(unsaid) => {
@@ -381,14 +388,19 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // Woken when a run of this process lets go of one: what it
                 // was told before it had its place, it asks for itself.
                 false => {
-                    let long = Duration::from_millis(nap.min(until - now));
-                    match &line {
-                        Some(place) => place.nap(long),
-                        None => {
-                            line = Some(crate::bell::Place::of(&self.house(at), on));
-                            continue;
-                        }
+                    let Some(place) = &line else {
+                        line = Some(crate::bell::Place::of(&self.house(at), id, on));
+                        continue;
+                    };
+                    // The slot is free, and another came first: it may not
+                    // have heard, where a run of another process let go.
+                    let by = got["by"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+                    let first = by.iter().find(|h| h["waits"] == true);
+                    if let Some(id) = first.and_then(|h| h["id"].as_str()) {
+                        crate::bell::turn_of(&self.house(at), &[id]);
                     }
+                    let millis = Duration::from_millis;
+                    place.nap(millis(nap), millis(until - now));
                 }
             }
             nap = (nap * 2).min(1000);

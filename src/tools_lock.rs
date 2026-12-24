@@ -86,6 +86,22 @@ pub fn fingerprint(tool: &Value) -> String {
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Whether a tool is one that a server let in whole (`use: all`) has gained
+/// since the lock: it is not offered until it is locked too, and stops
+/// nothing.
+pub fn is_new(file: &File, s: &Seen) -> bool {
+    let set = s.full.split_once('.').map(|(set, _)| set);
+    s.locked.is_none()
+        && crate::whole::sets(file).iter().any(|x| Some(*x) == set)
+        && file.contract(&s.full).is_none()
+}
+
+/// The names of the tools a server lists.
+pub fn names_of(listed: &[Value]) -> Vec<String> {
+    let names = listed.iter().filter_map(|t| t["name"].as_str());
+    names.map(String::from).collect()
+}
+
 /// Where a contract and what the server lists do not say the same thing
 /// about a tool's arguments. Types are not compared: the two are written in
 /// different languages, and the engine holds each call to the contract.
@@ -133,6 +149,27 @@ fn look_by(file: &File, lock: Option<&Lock>, host: &mut LiveHost) -> Result<Vec<
     for e in file.tools.iter().filter(|e| {
         e.apis.is_empty() && e.header.is_none() && !e.builtin && !e.workflows && !e.cli && !e.hub
     }) {
+        // `use: all`: whatever its server lists, and whatever was locked.
+        let spelled = match e.all {
+            false => None,
+            true => {
+                let listed = host.listed(&e.name).map_err(|m| {
+                    format!("tools `{}`: its server could not be asked: {m}", e.name)
+                })?;
+                let mut e = e.clone();
+                let named = crate::whole::named(file, &e.name, &names_of(&listed));
+                crate::whole::grown(&mut e, &named);
+                let locked = lock.iter().flat_map(|l| l.keys());
+                for full in locked {
+                    let own = full.strip_prefix(&format!("{}.", e.name));
+                    if let Some(own) = own.filter(|n| !e.names.iter().any(|x| x == n)) {
+                        e.names.push(own.to_string());
+                    }
+                }
+                Some(e)
+            }
+        };
+        let e = spelled.as_ref().unwrap_or(e);
         // A resource is read by its address, which the program says: nothing
         // its server says of it reaches an agent, so there is nothing to hold
         // it to.
@@ -217,6 +254,7 @@ pub fn drift(file: &File, lock: &Lock, host: &mut LiveHost) -> Result<Vec<String
     let seen = look_by(file, Some(lock), host)?;
     Ok(seen
         .iter()
+        .filter(|s| !is_new(file, s))
         .filter_map(|s| match (&s.problem, &s.locked) {
             (Some(p), Some(_)) => Some(format!("`{}`: {p}", s.full)),
             (None, Some(l)) if l != &s.sha => Some(format!(

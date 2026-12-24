@@ -62,6 +62,15 @@ impl FailKind {
         FailKind::ALL.into_iter().find(|k| k.name() == s)
     }
 
+    /// Whether it is what a service said, and not of a model's own result,
+    /// a person's no or a limit of the program.
+    pub fn of_a_service(self) -> bool {
+        !matches!(
+            self,
+            FailKind::Output | FailKind::Declined | FailKind::Other
+        )
+    }
+
     /// The names, for a message that lists them.
     pub fn names() -> String {
         FailKind::ALL
@@ -159,6 +168,14 @@ impl Failure {
             reason: msg.to_string(),
             wait_ms: retry_after_ms(msg),
             goes_on: None,
+        }
+    }
+
+    /// Of a workflow offered as a tool, whose failure has been read already.
+    pub fn of_workflow(full: &str, kind: FailKind, why: &str) -> Failure {
+        Failure {
+            kind,
+            ..Failure::of_tool(full, why, &[])
         }
     }
 

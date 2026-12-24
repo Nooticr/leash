@@ -398,10 +398,15 @@ impl Processes {
     fn start(&self, args: &Value, file: &File, key: &str) -> Result<String, String> {
         let program = args["program"].as_str().unwrap_or("").trim();
         let sets: Vec<&Endpoint> = file.tools.iter().filter(|e| e.cli).collect();
-        let Some(set) = sets.iter().find(|e| e.names.iter().any(|n| n == program)) else {
+        // By its own name, or the one its tool has (`redis_cli`).
+        let holds = |e: &&&Endpoint| {
+            let mut names = e.names.iter();
+            names.any(|n| n == program || e.remote_name(n) == program)
+        };
+        let Some(set) = sets.iter().find(holds) else {
             let listed: Vec<&str> = sets
                 .iter()
-                .flat_map(|e| e.names.iter().map(String::as_str))
+                .flat_map(|e| e.names.iter().map(|n| e.remote_name(n)))
                 .collect();
             return Err(if listed.is_empty() {
                 "the program lists no programs of the machine (`tools cli { allow: [...] }`): nothing can be started".to_string()
@@ -417,6 +422,7 @@ impl Processes {
                 "{MOST_RUNNING} processes are running already: stop one first"
             ));
         }
+        let program = set.remote_name(program);
         let dir = set_dir(file.root.as_deref(), set)?;
         let (mut cmd, mark) = crate::machine::command(&dir, program, args, key, set)?;
         let mut child = cmd

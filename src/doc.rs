@@ -9,7 +9,7 @@
 //! changes from one run to the next: no date, no absolute path, everything
 //! sorted.
 
-use crate::ast::{Repeats, Type};
+use crate::ast::{Repeats, Type, EVERY};
 use crate::{Program, FILE_SPAN};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -504,7 +504,10 @@ pub fn collect(program: &Program, all: bool) -> Docs {
                 }
             }
             tools.push(Part {
-                head: n.clone(),
+                head: match n == EVERY {
+                    true => "every tool its server lists".to_string(),
+                    false => n.clone(),
+                },
                 notes,
                 doc: None,
             });

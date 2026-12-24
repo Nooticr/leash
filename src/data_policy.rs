@@ -811,14 +811,7 @@ impl Fence {
 /// an exception to.
 pub fn check(f: &File) -> Vec<(usize, String)> {
     let mut out = vec![];
-    let known_tool = |pattern: &str| {
-        pattern == "leash.calc"
-            || f.tools.iter().any(|e| {
-                e.names
-                    .iter()
-                    .any(|n| tool_matches(pattern, &format!("{}.{n}", e.name)))
-            })
-    };
+    let known_tool = |pattern: &str| pattern == "leash.calc" || crate::whole::speaks_of(f, pattern);
     for l in &f.data_lines {
         let scope = match &l.agent {
             Some(a) => format!("the policy for {a}"),

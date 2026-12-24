@@ -1663,7 +1663,10 @@ fn cmd_tools_check(program: &str) -> Result<i32, String> {
             }
             (None, None) => {
                 bad += 1;
-                "NOT LOCKED: let in after the lock was written".to_string()
+                match leash::tools_lock::is_new(&program.file, s) {
+                    true => "NEW on its server: offered to nobody until it is locked".to_string(),
+                    false => "NOT LOCKED: let in after the lock was written".to_string(),
+                }
             }
         };
         println!("{:<28} {state}", s.full);
@@ -3099,7 +3102,9 @@ fn cmd_doctor(path: &str, flags: &HashMap<String, String>) -> Result<i32, String
             (Some(u), _) => u.clone(),
             (None, Some(v)) => format!("${v}"),
             // The folder and the commands of this machine.
-            (None, None) if e.cli => format!("commands of this machine: {}", e.names.join(", ")),
+            (None, None) if e.cli => {
+                format!("commands of this machine: {}", e.programs().join(", "))
+            }
             // Each of its tools is given the address it calls.
             (None, None) if !e.apis.is_empty() && !e.db => {
                 "no address of its own: each call is given one".to_string()
@@ -5184,6 +5189,7 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
                 if run.pending.is_empty() && parked_until(journal.as_deref()).is_some() =>
             {
                 println!("-- waiting: {}", timer_said(journal.as_deref()));
+                gone_off(journal.as_deref()).into_iter().for_each(aside);
                 Ok(2)
             }
             Outcome::Waiting if run.pending.is_empty() => {
@@ -5195,6 +5201,7 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
                 for ev in &run.pending {
                     print_ask(&ev["data"]);
                 }
+                gone_off(journal.as_deref()).into_iter().for_each(aside);
                 Ok(2)
             }
             Outcome::Failed(m) => {
@@ -5208,6 +5215,33 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
                 Ok(3)
             }
         };
+    }
+}
+
+/// The runs this one began (`spawn`) that are not over: each is played by a
+/// program of its own, which stays when this one is back at the prompt.
+fn gone_off(journal: Option<&str>) -> Option<String> {
+    let journal = journal?;
+    let dir = std::path::Path::new(journal).parent()?;
+    let mut on: Vec<String> = leash::spawned(journal).ok()?;
+    on.retain(|id| {
+        let its = leash::status(&dir.join(format!("{id}.jsonl")).to_string_lossy());
+        let state = its.ok().and_then(|s| s["state"].as_str().map(String::from));
+        !matches!(state.as_deref(), Some("done" | "failed" | "cancelled"))
+    });
+    let shown = match dir.to_string_lossy() {
+        d if d.is_empty() => ".".to_string(),
+        d => d.to_string(),
+    };
+    match &on[..] {
+        [] => None,
+        [one] => Some(format!(
+            "   the run it began, {one}, goes on by itself, in a program of its own: `leash runs {shown}` shows it, `leash cancel` stops it"
+        )),
+        all => Some(format!(
+            "   {} of the runs it began go on by themselves, each in a program of its own: `leash runs {shown}` shows them, `leash cancel` stops one",
+            all.len()
+        )),
     }
 }
 
