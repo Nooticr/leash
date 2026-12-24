@@ -73,7 +73,7 @@ workflow p24_persistent_trigger(note: Note) -> Text {
 // this run began to listen is let go by.
 workflow p23_transient_trigger(door: Text) -> Text {
   let listening = now()
-  wait for signal bell_rang where b.door == door && listening.minutes_until(b.at) >= 0 timeout 1h -> b
+  wait for signal bell_rang where b.door == door && !b.at.is_before(listening) timeout 1h -> b
   return if b == none { "nobody" } else { "opened" }
 }
 

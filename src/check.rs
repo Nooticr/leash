@@ -7451,7 +7451,7 @@ impl<'a> Checker<'a> {
                     }
                     // Work of a queue, kept over the runs, is no value.
                     if self.f.queue(n).is_some() {
-                        self.err(line, format!("`{n}` is a queue, not a value: `for x in {n}.ready` goes through what is ready, and `let f = {n}.figures()` reads how it stands (`f.open`, `f.ready`)"));
+                        self.err(line, format!("`{n}` is a queue, not a value: `for x in {n}.ready` goes through what is ready, `let f = {n}.figures()` reads how it stands (`f.open`, `f.ready`), and `let s = {n}.status(id)` how one item does (`s.state`)"));
                         return;
                     }
                     match self.no_shape(n) {
@@ -7759,6 +7759,10 @@ impl<'a> Checker<'a> {
                     // test as a list of its items.
                     _ if matches!(&**o, Expr::Var(q) if self.f.queues.iter().any(|d| &d.name == q)) => {
                         let Expr::Var(q) = &**o else { return };
+                        if method == "status" {
+                            self.err(line, format!("`{q}.status(...)` is a step of its own, which looks at the queue as it stands: `let s = {q}.status(id)`, then `s.state`; for several, `let all = for id in ids {{ let s = {q}.status(id)  yield s.state }}`"));
+                            return;
+                        }
                         self.err(
                             line,
                             format!("a queue has no `.{method}(...)`: a test reads `{q}` as a list of its items, each with its own fields and `.state`, `.reason`, `.attempts`: `{q}.filter(x => ...).first.state`, `{q}.len`"),

@@ -1,0 +1,195 @@
+//! What people wrote who had only the book, and were answered beside the
+//! point: a lambda in another language's form, the address of a web socket,
+//! a queue's `status` in the middle of an expression, a recording in which
+//! nobody speaks, a key asked for that the run does not use, a folder given
+//! and not used, a file named by its whole path, an `expect waiting` above
+//! the line that ends the wait.
+
+use leash::{Program, Value};
+use serde_json::json;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn refused(src: &str, why: &str) {
+    let said = match Program::parse(src) {
+        Ok(_) => panic!("accepted:\n{src}"),
+        Err(e) => e.join("\n"),
+    };
+    assert!(said.contains(why), "refused, but not for `{why}`:\n{said}");
+}
+
+fn failures(src: &str) -> Vec<(String, String)> {
+    let p = Program::parse(src).unwrap_or_else(|e| panic!("refused:\n{}\n{src}", e.join("\n")));
+    let of = p.test().into_iter();
+    of.map(|r| (r.name, r.failures.join("\n"))).collect()
+}
+
+fn folder(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("leash-plain-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+#[test]
+fn a_lambda_in_another_languages_form() {
+    let of = |xs: &str, l: &str| format!("main(xs: {xs}) -> List<Int> {{ return xs.map({l}) }}");
+    refused(&of("List<Int>", "(x) => x + 1"), "`x => ...`");
+    refused(&of("List<Int>", "(x: Int) => x + 1"), "says no type");
+    refused(
+        &of("List<(Int, (Int, Int))>", "(i, (a, b)) => i + a + b"),
+        "`(i, pair) => { let (a, b) = pair  a + b }`",
+    );
+    // What the last one is told to write.
+    let said = failures(
+        r#"use roles { app }
+main() -> List<Int> {
+  let xs = [(1, (2, 3))]
+  return xs.map((i, pair) => { let (a, b) = pair  i + a + b })
+}
+test "t" { run main() as app  expect result == [6] }"#,
+    );
+    assert_eq!(said, [("t".to_string(), String::new())]);
+}
+
+#[test]
+fn an_address_nothing_is_asked_at() {
+    let of = |url: &str| {
+        format!(
+            r#"api s {{ url: "{url}"  tool t() -> Text get "/x" "X." }}
+main() -> Text {{ call t() -> r: Text  return r }}"#
+        )
+    };
+    refused(&of("wss://s.example/live"), "web socket");
+    refused(&of("ftp://s.example"), "over https");
+    assert!(Program::parse(&of("https://s.example")).is_ok());
+}
+
+#[test]
+fn a_queues_status_is_a_step_of_its_own() {
+    refused(
+        r#"type C { id: Text }
+queue desk: C by id
+main(ids: List<Text>) -> Bool { return ids.any(i => desk.status(i).state == "open") }"#,
+        "`let s = desk.status(id)`",
+    );
+}
+
+#[test]
+fn a_recording_in_which_nobody_speaks_is_none() {
+    let said = failures(
+        r#"use roles { app }
+agent ear { provider: openai  model: "hears"  does: speech_to_text }
+main(rec: Audio) -> Text {
+  task hear -> words: Text? { by: ear  reads: [rec]  ensure true  on fail { retry 1 then skip } }
+  return words ?? "nobody spoke"
+}
+test "spoken"  { run main(rec: "a.wav") as app  task hear returns "hello"  expect result == "hello" }
+test "silence" { run main(rec: "a.wav") as app  task hear returns ""       expect result == "nobody spoke" }"#,
+    );
+    assert!(said.iter().all(|(_, why)| why.is_empty()), "{said:#?}");
+}
+
+/// The program of a folder, run by the command line with no key at hand.
+fn run(dir: &Path, args: &[&str]) -> (bool, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_leash"))
+        .args(["run", "main.leash"])
+        .args(args)
+        .args(["--quiet", "yes"])
+        .current_dir(dir)
+        .env_remove("ANTHROPIC_API_KEY")
+        .output()
+        .unwrap();
+    let said = [out.stdout, out.stderr].concat();
+    (
+        out.status.success(),
+        String::from_utf8_lossy(&said).into_owned(),
+    )
+}
+
+#[test]
+fn a_run_asks_for_the_keys_it_may_use() {
+    let dir = folder("keys");
+    std::fs::write(
+        dir.join("main.leash"),
+        r#"agent writer { provider: anthropic  model: "claude-haiku-5-5" }
+workflow sum(n: Int = 1) -> Int { return n + 1 }
+workflow twice(n: Int = 1) -> Int { run sum(n) -> a  return a * 2 }
+workflow greet(n: Int = 1) -> Text {
+  agent: writer
+  task hello -> r: Text { goal: "Say hello"  ensure r.words < 9 else "shorter" }
+  return r
+}
+workflow through(n: Int = 1) -> Text { run greet(n) -> r  return r }
+"#,
+    )
+    .unwrap();
+    assert_eq!(run(&dir, &["sum"]), (true, "2\n".to_string()));
+    assert_eq!(run(&dir, &["twice"]), (true, "4\n".to_string()));
+    for asks in ["greet", "through"] {
+        let (went, said) = run(&dir, &[asks]);
+        assert!(!went && said.contains("ANTHROPIC_API_KEY"), "{said}");
+    }
+    // `--runs` alone keeps the run there.
+    assert!(run(&dir, &["sum", "--runs", "kept"]).0);
+    let kept = std::fs::read_dir(dir.join("kept")).unwrap();
+    let named = kept.map(|f| f.unwrap().file_name().to_string_lossy().into_owned());
+    let journals: Vec<String> = named.filter(|n| n.ends_with(".jsonl")).collect();
+    assert!(
+        matches!(&journals[..], [one] if one.starts_with("sum-")),
+        "{journals:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_inside_the_folder_by_its_whole_path() {
+    let dir = folder("whole");
+    std::fs::write(dir.join("a.txt"), "inside").unwrap();
+    std::os::unix::fs::symlink("/etc", dir.join("out")).unwrap();
+    let read = |path: String| {
+        let args: Value = json!({ "args": [path] });
+        let time = std::time::Duration::from_secs(5);
+        leash::machine::run(&dir, "cat", &args, time, "k")
+    };
+    let of = |name: &str| dir.join(name).to_string_lossy().into_owned();
+    assert!(read(of("a.txt")).unwrap().to_string().contains("inside"));
+    // Nothing outside is reached that way, nor through a link.
+    assert!(read("/etc/hostname".into()).is_err());
+    assert!(read(of("../a.txt")).is_err());
+    assert!(read(of("out/hostname")).is_err());
+    // A folder that only begins alike is another.
+    assert!(read(format!("{}x/a.txt", dir.display())).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_expect_waiting_above_the_line_that_ends_the_wait() {
+    let said = failures(
+        r#"use roles { boss }
+main(n: Int) -> Int {
+  ask boss -> ok: Bool { label: "Go on?" }
+  if ok { return n }
+  fail "no"
+}
+test "waits, then goes" {
+  run main(n: 1) as boss
+  expect waiting
+  answer ok with provide true
+  expect done
+  expect result == 1
+}
+test "is over" { run main(n: 1) as boss  answer ok with provide true  expect waiting }
+test "too early" { run main(n: 1) as boss  expect failed  answer ok with provide true }"#,
+    );
+    assert_eq!(said[0].1, "");
+    assert!(
+        said[1].1.contains("expected waiting, the run is done"),
+        "{said:?}"
+    );
+    assert!(
+        said[2].1.contains("an `expect` says is of the whole run"),
+        "{said:?}"
+    );
+}

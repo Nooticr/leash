@@ -53,6 +53,14 @@ and a web page were cut for the program as for a model, at 64 KB to 200,000 char
 - A model server that answers whole where a stream was asked for is read. The turn was asked again until the task failed.
 - An empty text handed in for a `Text?` is `none`. It was refused, or kept as `""`.
 
+**Smaller things people met who had only the book.**
+- `leash run` asks for the keys of agents only when the workflow it plays may ask a model; `--runs DIR` alone keeps the run there.
+  It asked for every agent's, and left `--runs` aside without a word.
+- A model that hears may hand in a `Text?`: `none` when nobody speaks.
+- `tools host { root: "." }` takes the whole path of a file inside the root, as a run is given one. A link, `..` and any other are refused.
+- An `expect waiting` above an `answer`, a `later` or a `signal` says how the run stood there. It was judged at the end.
+- `check` refuses the address of a web socket for an `api`, and says how a lambda is written to who writes `(x) =>`, `(x: Int) =>` or `(i, (a, b)) =>`.
+
 **Fixed in runs that hear each other.**
 - With `one per`, a run that hands over (`begin again`) was for a moment "not there" to who asked its `status`, and a
   signal that arrived in that moment waited for the next. It is there throughout, and hears it at once.

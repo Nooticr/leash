@@ -2648,6 +2648,17 @@ impl<'s> Parser<'s> {
                     "line {line}: {what}: `url` is an address (\"https://...\"), or the NAME of a variable that holds one: \"{said}\" is neither. It is the same for every call; what differs from one to the next stands in the path of a tool (`post \"/orders/{{id}}\"`)"
                 ));
             }
+            let scheme = said.split("://").next().unwrap_or("").to_ascii_lowercase();
+            if matches!(scheme.as_str(), "ws" | "wss") {
+                return Err(format!(
+                    "line {line}: {what}: \"{said}\" is a web socket, which stays open and speaks both ways: a service is asked, and answers, over https (`url: \"https://...\"`). What speaks on a socket of its own is put behind a small server, or gives its news as signals"
+                ));
+            }
+            if !matches!(scheme.as_str(), "" | "http" | "https") {
+                return Err(format!(
+                    "line {line}: {what}: \"{said}\": a service is asked over https (`url: \"https://...\"`), not `{scheme}`"
+                ));
+            }
         }
         Ok(at)
     }
@@ -6558,6 +6569,48 @@ impl<'s> Parser<'s> {
     /// of a `match` that takes a tuple).
     fn opens_call(&self) -> bool {
         self.is_sym("(") && self.pos > 0 && self.toks[self.pos].line == self.toks[self.pos - 1].line
+    }
+
+    /// `((a, b)) => ...`, `(x: Int) => ...`: a lambda whose names are not
+    /// plain names, and what to write.
+    fn odd_lambda(&self) -> Option<String> {
+        if let (Tok::Sym("("), Tok::Ident(x), Tok::Sym(")"), Tok::Sym("=>")) =
+            (self.peek(), self.peek_n(1), self.peek_n(2), self.peek_n(3))
+        {
+            return Some(format!(
+                "a lambda given one value names it without brackets: `{x} => ...`"
+            ));
+        }
+        if !self.is_sym("(") || self.tuple_lambda_ahead() {
+            return None;
+        }
+        let (mut depth, mut k, mut inner, mut typed) = (0, 0, false, false);
+        loop {
+            match self.peek_n(k) {
+                Tok::Sym("(") => {
+                    depth += 1;
+                    inner |= depth > 1;
+                }
+                Tok::Sym(")") => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                Tok::Sym(":") => typed = true,
+                Tok::Ident(_) | Tok::Sym("," | "<" | ">" | "?") => {}
+                _ => return None,
+            }
+            k += 1;
+        }
+        if !matches!(self.peek_n(k + 1), Tok::Sym("=>")) {
+            return None;
+        }
+        Some(match (inner, typed) {
+            (_, true) => "a lambda says no type for what it is given, which is what the list holds: `x => ...`, `(a, b) => ...`".to_string(),
+            (true, _) => "a lambda takes one tuple apart, `(a, b) => ...`, and not one inside it: name it, and take it apart in a block, `(i, pair) => { let (a, b) = pair  a + b }`".to_string(),
+            _ => return None,
+        })
     }
 
     fn tuple_names(&mut self) -> PResult<(String, Vec<Option<String>>)> {
@@ -12772,6 +12825,8 @@ impl<'s> Parser<'s> {
                             "line {}: `.{name}(...)` is given its values in order, without their names: `.{name}(3)`",
                             self.line()
                         ));
+                    } else if let Some(why) = self.odd_lambda() {
+                        return self.stop(&why);
                     } else if self.tuple_lambda_ahead() {
                         // `pairs.map((lead, score) => ...)`: each item taken
                         // apart, as an arm of a `match` would.

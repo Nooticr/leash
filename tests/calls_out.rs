@@ -563,7 +563,7 @@ main(n: Int) -> Text {
     let wrong = told("given id = 3\n  expect done");
     assert!(wrong.contains("given `id`: an id is a Text"), "{wrong}");
     let wrong = told("given ids = \"x\"\n  expect done");
-    assert!(wrong.contains("nor an id the program makes"), "{wrong}");
+    assert!(wrong.contains("nor something the program makes"), "{wrong}");
 }
 
 /// Each answer of a model is a turn, whatever it asks for.

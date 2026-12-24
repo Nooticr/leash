@@ -45,6 +45,20 @@ fn through_link(dir: &Path, given: &str) -> bool {
     false
 }
 
+/// A whole path to something inside `dir`, as the path from it.
+fn inside(dir: &Path, a: &str) -> Option<String> {
+    let path = Path::new(a);
+    if !path.is_absolute() || a.contains("..") {
+        return None;
+    }
+    let whole = std::fs::canonicalize(dir).ok()?;
+    let rest = path
+        .strip_prefix(dir)
+        .or_else(|_| path.strip_prefix(&whole));
+    let rest = rest.ok()?.to_str()?;
+    (!rest.is_empty()).then(|| format!("./{rest}"))
+}
+
 /// The same, and no argument names a path through a link of `dir`.
 pub fn arguments_in(args: &Value, dir: Option<&Path>) -> Result<Vec<String>, String> {
     let list = args["args"]
@@ -55,6 +69,10 @@ pub fn arguments_in(args: &Value, dir: Option<&Path>) -> Result<Vec<String>, Str
         let Some(a) = a.as_str() else {
             return Err(format!("{a} is not a text: every argument is one"));
         };
+        // A file the run was sent is known by its whole path: one inside the
+        // directory is the same as the path from it.
+        let from_here = dir.and_then(|d| inside(d, a));
+        let a = from_here.as_deref().unwrap_or(a);
         // Every place a path can start in an argument: the argument itself,
         // after `=`, `:`, `@` or `,`, and anywhere in a cluster of
         // one-letter options (`-C..`, `-o/x`, `-uo/x`).

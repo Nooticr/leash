@@ -497,12 +497,14 @@ untrusted`, the number is taken for GitHub's own.
 
 | `from` | Who |
 |---|---|
-| `github`, `stripe`, `slack`, `shopify`, `linear` | that service. For `slack`, the event is the inner event's type, or the command typed: `on "/deploy" c: Command` |
+| `github`, `stripe`, `slack`, `shopify`, `linear` | that service. For `slack`, the event is the inner event's type, or the command typed: `on "/deploy" c: Command`; the value is the whole of what Slack posts, so a joiner is in `event.user`; the challenge Slack sends when you give it the address is answered |
 | `standard` | the many that follow [Standard Webhooks](https://www.standardwebhooks.com/) (a key that begins with `whsec_`) |
 | `from header "X-Acme-Signature"` | one that signs the body with HMAC-SHA256 in a header of its own; `event: "X-Acme-Event"` and `id: "X-Acme-Delivery"`, inside the braces, name its other two |
 
-Three things to know:
+Four things to know:
 
+- **The event's name is the service's own**, and is not checked: `on "issue.opened"` is never
+  heard, since GitHub's is `issues`. `leash webhook` with a body the service sent says which line hears it.
 - **Give the `id:`** of a service you name by its header. Without it, a call sent
   twice begins two runs.
 - **To change a secret**, set `GITHUB_WEBHOOK_SECRET_PREVIOUS` to the old one

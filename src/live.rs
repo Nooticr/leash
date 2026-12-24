@@ -1313,7 +1313,8 @@ impl LiveHost {
                 )
             }
             Kind::SpeechToText => {
-                if *wanted != crate::ast::Type::Text {
+                let text = crate::ast::Type::Text;
+                if *wanted != text && *wanted != Type::Optional(Box::new(text)) {
                     return Err(format!(
                         "it writes down what a recording says, so its task hands in a text: `-> {out}: Text`"
                     ));

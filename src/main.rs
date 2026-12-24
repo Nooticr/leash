@@ -4659,7 +4659,7 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
         .get("quiet")
         .is_some_and(|v| !matches!(v.as_str(), "no" | "false" | "off"));
     let context = json_flag(flags, "context")?;
-    if let Some(m) = program.missing_keys() {
+    if let Some(m) = program.missing_keys_of(&wf.name) {
         return Err(m);
     }
     if flags.contains_key("background") {
@@ -4690,7 +4690,7 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
         }
         // One that knows of other runs is kept beside them, where `leash
         // emit` and `leash runs` have theirs.
-        None if leash::others::knows(&program.file, wf) => {
+        None if flags.contains_key("runs") || leash::others::knows(&program.file, wf) => {
             let dir = std::path::PathBuf::from(flags.get("runs").map_or("runs", String::as_str));
             leash::private::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
             Some(fresh_journal(&dir, &wf.name)?)

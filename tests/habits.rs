@@ -522,7 +522,7 @@ fn a_value_or_a_method_by_its_name_elsewhere_is_named_as_it_is_here() {
         (
             "is-before",
             "let y = today§.isBefore§(today)",
-            "`a.days_until(b) > 0`",
+            "(did you mean `is_before`?)",
         ),
         (
             "parse-json",
@@ -530,7 +530,11 @@ fn a_value_or_a_method_by_its_name_elsewhere_is_named_as_it_is_here() {
             "`json_at(text, \"a.b\")`",
         ),
         ("root", "let y = n§.sqrt§()", "`n.to_number.sqrt`"),
-        ("by-chance", "let y = xs§.shuffle§()", "comes from a tool"),
+        (
+            "by-chance",
+            "let y = xs§.shuffle§()",
+            "`let n = random(1, xs.len)`",
+        ),
         (
             "group",
             "let y = xs§.groupBy§(x => x)",
@@ -564,7 +568,7 @@ fn a_value_or_a_method_by_its_name_elsewhere_is_named_as_it_is_here() {
         (
             "days-in-order",
             "let y = today §<§ \"2027-01-01\"",
-            "`a.days_until(b) > 0`",
+            "`a.is_before(b)`",
         ),
         (
             "new-map",

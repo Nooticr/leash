@@ -475,6 +475,9 @@ Inside a `for` loop, each item begins the count again, so a line that is
 refused once is refused once for each item; inside a `repeat`, each round
 does.
 
+For a tool, the turns are counted for each set of inputs: `tool stock returns 3 then returns 2` answers
+`stock(id: 1)` with 3, then `stock(id: 2)` with 3 too, and `stock(id: 1)` again with 2.
+
 A model can also not answer at all, and a tool can fail. `fails`, in the
 place of `returns`, says so, with the words of the failure:
 
@@ -561,7 +564,7 @@ goes on by as much and the run with it, also where two ways of a `race` only wai
 |---|---|
 | `expect done` | returned its result |
 | `expect failed` | stopped on a failure: a task out of attempts, a no to an `Approval`, an `abort` |
-| `expect waiting` | is parked: a question nobody in the test answers, a `wait` that has not come |
+| `expect waiting` | is parked: a question nobody in the test answers, a `wait` that has not come. Above a `later`, an `answer` or a `signal`, it says that the run was waiting for that line |
 | `expect cancelled` | was told to stop (`cancel as`) |
 | `expect refused` | was never begun: the role, the inputs or the context were not allowed |
 
@@ -590,6 +593,9 @@ workflow that reads the time: `started` is that moment, and `today` its
 day, in the run and in the test's `expect` lines alike.
 
 ## What an `expect` can say
+
+Every `expect` is judged once, on the whole run, wherever it stands among the lines (`expect waiting`
+above a line that moves the run on is the one that says how it stood there).
 
 An outcome is one kind of expectation. The others read what the run left:
 

@@ -594,7 +594,7 @@ main() {
 ```
 
 ```text
-main.leash:5:12: `fixes` is a queue, not a value: `for x in fixes.ready` goes through what is ready, and `let f = fixes.figures()` reads how it stands (`f.open`, `f.ready`)
+main.leash:5:12: `fixes` is a queue, not a value: `for x in fixes.ready` goes through what is ready, `let f = fixes.figures()` reads how it stands (`f.open`, `f.ready`), and `let s = fixes.status(id)` how one item does (`s.state`)
        5 |   return "{fixes.len} waiting"
          |            ^^^^^
 not checked until these are fixed: where each agent's failure goes, where text from outside goes

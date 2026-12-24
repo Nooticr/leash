@@ -277,6 +277,8 @@ pub fn call(name: &str, t: &str, args: &[Value]) -> Result<Value, String> {
             let other = text(0)?;
             Value::Bool(match (date(t, name), date(other, name)) {
                 (Ok(a), Ok(b)) => a < b,
+                (Ok(_), Err(why)) if moment(other, name).is_err() => return Err(why),
+                (Err(why), Ok(_)) if moment(t, name).is_err() => return Err(why),
                 (Err(_), Err(_)) => moment(t, name)? < moment(other, name)?,
                 _ => {
                     return Err(format!(

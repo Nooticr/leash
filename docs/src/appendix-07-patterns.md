@@ -82,7 +82,7 @@ with its own journal, its own failure and its own record.
 | 16 | Deferred Choice | yes | a `race` of two `wait for signal` |
 | 17 | Interleaved Parallel Routing | yes | `parallel { … } and { … }`, each step in a `hold` of the same lock |
 | 18 | Milestone | yes | a `race` of what may be done until then, and of the signal that ends it |
-| 23 | Transient Trigger | another way | signals are kept, so one says when it was: `listening.minutes_until(ring.at) >= 0`, with `let listening = now()` |
+| 23 | Transient Trigger | another way | signals are kept, so one says when it was: `!ring.at.is_before(listening)`, with `let listening = now()` |
 | 24 | Persistent Trigger | yes | `on signal`, `wait for signal`, or a `queue` |
 | 39 | Critical Section | yes | `hold desk { … }` |
 | 40 | Interleaved Routing | yes | a `parallel` of `hold`s of the same lock |

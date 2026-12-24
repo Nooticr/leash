@@ -611,7 +611,7 @@ main(memo: Audio = "memo.wav") {
 ```
 
 A model that hears reads the one `Audio` its task `reads:` and hands in a
-`Text`; one that speaks hands in an `Audio`, one that draws an `Image`, each a
+`Text`, or a `Text?`, which is `none` when nobody speaks in it; one that speaks hands in an `Audio`, one that draws an `Image`, each a
 file the engine writes under `out/<run>/`. They are served by whisper.cpp and
 stable-diffusion.cpp, which the engine builds as it builds llama.cpp. A hosted
 service with the same API is an `openai` agent with `does: speech_to_text`,

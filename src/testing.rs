@@ -2545,7 +2545,12 @@ fn play_run<'f>(
         // wait goes by. Not where somebody might be heard before it.
         let nobody = |j: &Journal| {
             let mut waits = crate::inbox::open_waits(&j.events).into_iter();
-            j.pending().is_empty() && !waits.any(|w| w["signal"].is_string()) && !is_awaited(j)
+            // Nor one that waits for a lock another run holds: it may let go.
+            let free = crate::lock::open_waits(&j.events).is_empty();
+            j.pending().is_empty()
+                && !waits.any(|w| w["signal"].is_string())
+                && !is_awaited(j)
+                && free
         };
         let by_itself = !world.timed
             && tape.is_none()
@@ -3087,10 +3092,24 @@ fn play_run<'f>(
         }
         scope
     };
-    for s in &test.steps {
+    for (i, s) in test.steps.iter().enumerate() {
         let TestStep::Expect(e, line) = s else {
             continue;
         };
+        // The next line that moved the run on, if this one is not the last.
+        let on = (i + 1..test.steps.len()).find(|j| {
+            let moves = matches!(
+                test.steps[*j],
+                TestStep::Later(_)
+                    | TestStep::Answer(..)
+                    | TestStep::Always(..)
+                    | TestStep::AnswerQueued(..)
+                    | TestStep::Signal(..)
+                    | TestStep::Webhook(..)
+                    | TestStep::Cancel(..)
+            );
+            moves && used[*j]
+        });
         let (e, many) = match e {
             Expectation::Count(of, n) => (&**of, Some(*n)),
             e => (e, None),
@@ -3118,6 +3137,8 @@ fn play_run<'f>(
                 None
             }
             Expectation::Outcome(want) if want == state => None,
+            // The run was waiting there: a line after this one moved it on.
+            Expectation::Outcome(want) if want == "waiting" && on.is_some() => None,
             Expectation::Outcome(want) => {
                 let mut m = format!("expected {want}, the run is {state}");
                 if !reason.is_empty() {
@@ -3413,7 +3434,10 @@ fn play_run<'f>(
                 }
             }
         };
-        if let Some(m) = problem {
+        if let Some(mut m) = problem {
+            if on.is_some() {
+                m.push_str(". It was judged as the run ended, after the lines below it: what an `expect` says is of the whole run (`expect waiting` alone is of where it stands)");
+            }
             report.failures.push(format!("line {line}: {m}"));
         }
     }

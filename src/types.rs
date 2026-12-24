@@ -5793,6 +5793,8 @@ impl<'a> Typer<'a> {
             )),
             Kind::TextToSpeech => hands_in(&Type::Audio, "a recording"),
             Kind::TextToImage => hands_in(&Type::Image, "a picture"),
+            // A recording in which nobody speaks: `Text?`, and `none`.
+            Kind::SpeechToText if t.out_type == Type::Optional(Box::new(Type::Text)) => None,
             Kind::SpeechToText => hands_in(&Type::Text, "a text"),
         };
         if let Some(why) = wrong {

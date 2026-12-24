@@ -82,7 +82,8 @@ lived = repeat until closed || full || round == 10000 {
 
 It is read once and written down, so a run played again turns at the same place. On the
 machine this was measured on, a run of 5,000 events was read in 0.2 seconds and one of
-20,000 in 1.3.
+20,000 in 1.3. It is what the events hold that counts: a run that keeps a long history in
+each `yield` is slow far sooner, so hand over at 1,000 or 2,000 events there.
 
 ## One goes, another comes
 

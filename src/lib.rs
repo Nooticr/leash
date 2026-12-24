@@ -4032,19 +4032,53 @@ impl Program {
         out
     }
 
+    /// Whether a run of this workflow may ask a model: it performs a task or
+    /// a judge's check, or something it runs or begins does.
+    fn asks_a_model(&self, workflow: &str) -> bool {
+        fn walk(f: &ast::File, steps: &[ast::Step], seen: &mut Vec<String>) -> bool {
+            use ast::{Ensure, KeepOp, Step};
+            steps.iter().any(|s| {
+                let here = match s {
+                    Step::Task(_) | Step::Watch(_) => true,
+                    Step::Ensure(Ensure::Judge(..), ..) => true,
+                    Step::Workflow(w) => walk(f, &w.body.steps, seen),
+                    Step::Run(r) => named(f, &r.target, seen),
+                    Step::Keep(k) => !matches!(&k.op, KeepOp::Stand { .. }),
+                    _ => false,
+                };
+                here || s.blocks().into_iter().any(|b| walk(f, b, seen))
+            })
+        }
+        fn named(f: &ast::File, name: &str, seen: &mut Vec<String>) -> bool {
+            if seen.iter().any(|n| n == name) {
+                return false;
+            }
+            seen.push(name.to_string());
+            f.workflow(name)
+                .is_none_or(|w| walk(f, &w.body.steps, seen))
+        }
+        named(&self.file, workflow, &mut vec![])
+    }
+
     /// The keys that are named and missing, as one message, or nothing.
     pub fn missing_keys(&self) -> Option<String> {
-        let missing: Vec<String> = self
-            .needs()
+        self.missing(true)
+    }
+
+    /// The same for a run of one workflow: one that asks no model needs no
+    /// agent's key.
+    pub fn missing_keys_of(&self, workflow: &str) -> Option<String> {
+        self.missing(self.asks_a_model(workflow))
+    }
+
+    fn missing(&self, agents: bool) -> Option<String> {
+        let mut needs = self.needs();
+        needs.retain(|n| n.required && !n.set && (agents || !n.what.starts_with("agent ")));
+        let missing: Vec<String> = needs
             .iter()
-            .filter(|n| n.required && !n.set)
             .map(|n| format!("  {} needs the variable {}", n.what, n.var))
             .collect();
-        let first = self
-            .needs()
-            .iter()
-            .find(|n| n.required && !n.set)
-            .map(|n| n.var.clone());
+        let first = needs.first().map(|n| n.var.clone());
         (!missing.is_empty()).then(|| {
             // Where the line goes: beside the program, which is not always
             // where the command is typed.

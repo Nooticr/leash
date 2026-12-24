@@ -304,13 +304,13 @@ a tool that is a plain HTTP request; tools are the subject of
 |---|---|
 | `label: "..."` | The name shown to people. Fixed text. |
 | `by: <agent>` | The agent that does this task, instead of the workflow's first. `by: clerk("Sud")` gives it inputs. |
-| `tools: [a, b]` | The tools the agent is offered for this task, and no others; `[]` for none. Without `tools:`, a task is offered `calc` alone. `refund(customer: order.customer)` gives an input itself, and [the agent does not see it](ch08-01-declaring.md#what-the-program-gives-itself-refundcustomer-ordercustomer). |
+| `tools: [a, b]` | The tools the agent is offered for this task, and no others; `[]` for none. `calc`, the engine's calculator, is offered beside them, named or not, except to a small model on this machine, a `remote` agent, and an agent whose policy denies `leash.calc`. `refund(customer: order.customer)` gives an input itself, and [the agent does not see it](ch08-01-declaring.md#what-the-program-gives-itself-refundcustomer-ordercustomer). |
 | `answer: [calc]` | Tools whose answer may be the result: when `calc` answers a value that would pass the type and every `ensure`, it is handed in, as if the agent had. A small model that works a sum out and then loses its place is done all the same. The task's checks must then all be computed. |
 | `system: "..."` | Added to the system prompt, after the agent's and the workflows'. |
 | `fix: <expression>` | Applied by the engine to the result before it is checked, in turn when there are several. A fix gives a value of the same type and calls no tool. It does what trimming, cutting and lowering can do; it does not make a wrong answer right. |
 | `example: <value>` | One result of the right form, shown as a form and not as the answer. Small models follow one example better than a paragraph; give one that could not be the answer. |
 | `requires: [t]` | Tools the agent must have called, and been answered by, before it may hand in. The agent is not offered the hand-in until then. |
-| `reads: [x]` | More values for the agent to read. By default it reads only what its goal, its system text and its checks name. |
+| `reads: [x]` | More values for the agent to read. By default it reads only what its goal, its system text and its checks name. A value is read whole: a goal that says `{client.city}` sends all of `client`. To send the city alone, name it first: `let city = client.city`, then `{city}`; `expect !told task "..."` in a test holds what must not leave to it. |
 | `autonomy: ask` | A person is asked before this task runs; see [Autonomy rules](ch09-03-autonomy.md). |
 | `empty: ok` | An empty text is a result. Otherwise a text with nothing in it is refused, or is `none` where the result is a `Text?`. |
 
