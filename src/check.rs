@@ -157,7 +157,7 @@ fn events_like(kind: &str) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 156] = [
+pub const EVENT_KINDS: [&str; 160] = [
     "tool.resent",
     "run.shown",
     "run.looked",
@@ -208,6 +208,8 @@ pub const EVENT_KINDS: [&str; 156] = [
     "events.counted",
     "random.drawn",
     "turn.given",
+    "least.given",
+    "worked.counted",
     "run.named",
     "version.read",
     "env.read",
@@ -235,6 +237,7 @@ pub const EVENT_KINDS: [&str; 156] = [
     "repeat.round",
     "ask.timeout",
     "ask.escalated",
+    "ask.moved",
     "approval.skipped",
     "approval.queued",
     "approval.edited",
@@ -292,6 +295,7 @@ pub const EVENT_KINDS: [&str; 156] = [
     "loop.tripped",
     "loop.enough",
     "loop.grew",
+    "loop.closed",
     "branch.begun",
     "branch.skipped",
     "branch.stopped",
@@ -524,7 +528,9 @@ pub fn check(f: &File) -> Vec<String> {
             }
             // A default is a plain value: it cannot read what does not exist yet.
             if let Some(d) = &p.default {
+                let before = c.errs.len();
                 c.names(d, &vec![], &mut vec![], w.line);
+                c.a_default_reads(before, &p.name, &w.params);
             }
         }
         c.handed = w
@@ -3223,13 +3229,13 @@ impl<'a> Checker<'a> {
     fn seen(&mut self, e: &Expectation, line: usize) {
         for c in e.seen() {
             let name = c.tool.as_str();
-            // A function of the application: that it was called is all that
-            // is known of it.
+            // A function of the application: when it was called is known,
+            // and not with what.
             if self.f.handlers.contains(&c.tool) {
-                if !c.args.is_empty() || !matches!(e, Expectation::Called(all) if all.len() == 1) {
+                if !c.args.is_empty() {
                     self.err(
                         line,
-                        format!("`{name}` is a function of the application: `expect called {name}` is all a test can say of it"),
+                        format!("`{name}` is a function of the application, and the run gives it no inputs: `expect called {name}`"),
                     );
                 }
                 continue;
@@ -3429,7 +3435,14 @@ impl<'a> Checker<'a> {
                 .chain(scopes.iter().flatten().map(String::as_str))
                 .collect();
             let hint = near(&r.name, known.into_iter());
-            self.err(r.line, format!("{what} `{}` is not declared{hint}", r.name));
+            let why = match self.later(&r.name, r.line) {
+                Some(line) => format!(
+                    "`agent: {0}`: who works here is settled before the first step, and `{0}` is worked out by one (line {line}): give it to each task that is to use it, `by: {0}`",
+                    r.name
+                ),
+                None => format!("{what} `{}` is not declared{hint}", r.name),
+            };
+            self.err(r.line, why);
         } else if !r.args.is_empty() {
             self.err(
                 r.line,
@@ -3439,6 +3452,24 @@ impl<'a> Checker<'a> {
                 ),
             );
         }
+    }
+
+    /// The line of the step that works out this value, in the workflow whose
+    /// `agent:` names it at `line`.
+    fn later(&self, name: &str, line: usize) -> Option<usize> {
+        fn of(steps: &[Step], name: &str) -> Option<usize> {
+            steps.iter().find_map(|s| match s {
+                Step::Let(n, _, line, _) if n == name => Some(*line),
+                Step::Made(m) if m.name == name => Some(m.line),
+                Step::Hold(h) if h.who.as_deref() == Some(name) => Some(h.line),
+                s => s.blocks().into_iter().find_map(|b| of(b, name)),
+            })
+        }
+        self.f
+            .workflows
+            .iter()
+            .filter(|w| w.body.agents.iter().any(|a| a.line == line))
+            .find_map(|w| of(&w.body.steps, name))
     }
 
     /// An agent named alone in an expression has what it needs: a workflow
@@ -3695,6 +3726,52 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `early: yes`: a question put as its workflow begins has nothing to
+    /// read but what the workflow is given, and no clock before its turn.
+    fn early_asks(&mut self, name: &str, body: &'a crate::ast::Body) {
+        let mut made = HashSet::new();
+        Self::bound_names(&body.steps, &mut made);
+        made.extend(body.notes.iter().map(|n| n.name.clone()));
+        for s in &body.steps {
+            if !matches!(s, Step::Workflow(_)) {
+                s.blocks().into_iter().for_each(|b| self.no_early(b));
+            }
+            let Step::Ask(a) = s else { continue };
+            if !a.early {
+                continue;
+            }
+            let named = a.named().filter_map(|(_, p)| p.who.as_ref());
+            for e in named.chain(&a.show).chain(a.press.exprs()) {
+                let mut read = vec![];
+                crate::expr::reads(e, &mut vec![], &mut read);
+                if let Some(n) = read.iter().find(|n| made.contains(*n)) {
+                    self.err(a.line, format!("`early: yes` puts `{}` as `{name}` begins, and it reads `{n}`, which is not known yet then: an early question reads what the workflow is given", a.out_name));
+                }
+            }
+            let clock = a.timeout.is_some()
+                || a.backup.is_some()
+                || a.release.is_some()
+                || a.suspend.is_some()
+                || !a.moves.is_empty();
+            if clock {
+                self.err(a.line, format!("`{}` is put before its turn (`early: yes`), so no time runs out on it: leave out its `timeout`, `else ... after`, `pass to`, `release` and `suspend`, or `early`", a.out_name));
+            }
+        }
+    }
+
+    fn no_early(&mut self, steps: &'a [Step]) {
+        for s in steps {
+            match s {
+                Step::Ask(a) if a.early => self.err(a.line, format!("`early: yes` puts a question as its workflow begins, and whether `{}` is asked at all is not known then: it stands among the steps of the workflow itself, in no block of it", a.out_name)),
+                Step::Workflow(_) => continue,
+                _ => {}
+            }
+            for b in s.blocks() {
+                self.no_early(b);
+            }
+        }
+    }
+
     /// Every name the steps of a workflow give a value to, however deep.
     fn bound_names(steps: &[Step], out: &mut HashSet<String>) {
         for s in steps {
@@ -3946,7 +4023,9 @@ impl<'a> Checker<'a> {
                     );
                 }
                 if let Some(d) = &p.default {
+                    let before = self.errs.len();
                     self.names(d, &vec![], &mut vec![], a.line);
+                    self.a_default_reads(before, &p.name, &a.params);
                 }
             }
             // Its text reads its inputs and the imported texts: an agent is
@@ -4300,6 +4379,10 @@ impl<'a> Checker<'a> {
                 if !self.f.texts.iter().any(|t| &t.name == name) {
                     let hint = near(name, self.f.texts.iter().map(|t| t.name.as_str()));
                     self.err(a.line, format!("agent `{}`: `system: {name}` names no imported text (`import \"file.md\" as {name}`){hint}", a.name));
+                }
+                let of = self.f.texts.iter().find(|t| &t.name == name);
+                if let Some(ty) = of.and_then(|t| t.ty.as_ref()) {
+                    self.err(a.line, format!("agent `{}`: `system: {name}` takes a text, and `{name}` is imported as a {}: `system: \"... {{{name}}}\"` writes it out in one", a.name, crate::expr::type_name(ty)));
                 }
             }
             // What the agent says it holds and cannot do must agree with
@@ -5239,6 +5322,23 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The default of one input that reads another, said as that.
+    fn a_default_reads(&mut self, before: usize, input: &str, all: &[Param]) {
+        for e in &mut self.errs[before..] {
+            let Some((head, _)) = e.split_once("` is read before anything produces it") else {
+                continue;
+            };
+            let Some((at, name)) = head.rsplit_once('`') else {
+                continue;
+            };
+            if all.iter().any(|p| p.name == name) {
+                *e = format!(
+                    "{at}`{input}` has a default that reads `{name}`, another input: a default is worked out before any is given. Write `{input}: Text?`, and in the first step `let said = {input} ?? ...`"
+                );
+            }
+        }
+    }
+
     /// A `where` over a signal reads it by the name that stands after `->`,
     /// further on in the line: said where another was not found.
     fn the_signal_is(&mut self, before: usize, name: &str, how: &str) {
@@ -5758,19 +5858,31 @@ impl<'a> Checker<'a> {
     }
 
     fn workflow_body(&mut self, w: &'a Workflow, scopes: &mut Scopes, mut inh: Inherited<'a>) {
+        self.early_asks(&w.name, &w.body);
         let b = &w.body;
         self.ty(&w.out_type, w.line);
         if let Some(acc) = &b.access {
-            for r in acc.run.iter().chain(&acc.watch).chain(&acc.decide) {
+            let own = acc.own.iter().flat_map(|(_, roles)| roles);
+            for r in (acc.run.iter().chain(&acc.watch))
+                .chain(&acc.decide)
+                .chain(own)
+            {
                 self.role(r, acc.line);
             }
             // A nested workflow can narrow who may act, never widen it.
             if let Some(parent) = inh.access {
-                for (key, mine, theirs) in [
+                let none = vec![];
+                let own = |a: &'a Access, k: &str| a.own(k).map(<[String]>::to_vec);
+                let owned = Access::OWN.map(|k| (k, own(acc, k), own(parent, k)));
+                let named = [
                     ("run", &acc.run, &parent.run),
                     ("watch", &acc.watch, &parent.watch),
                     ("decide", &acc.decide, &parent.decide),
-                ] {
+                ];
+                let own = owned.iter().map(|(k, a, b)| {
+                    (*k, a.as_ref().unwrap_or(&none), b.as_ref().unwrap_or(&none))
+                });
+                for (key, mine, theirs) in named.into_iter().chain(own) {
                     if let Some(extra) = mine
                         .iter()
                         .find(|r| !theirs.is_empty() && !theirs.contains(r))
@@ -6140,6 +6252,9 @@ impl<'a> Checker<'a> {
             self.names(c, &inner, &mut vec![], m.line);
             self.the_signal_is(before, &f.var, "as an item of the loop is");
         }
+        if let Some(MoreUntil::Holds(c, _)) = &m.until {
+            self.names(c, scopes, &mut vec![], m.line);
+        }
     }
 
     fn hold(&mut self, h: &'a Hold, scopes: &mut Scopes, inh: &Inherited<'a>) {
@@ -6437,13 +6552,14 @@ impl<'a> Checker<'a> {
                             self.err(a.line, format!("`ask {} ... else {b}`: the backup is another role than the one asked first", a.role));
                         }
                     }
+                    for m in &a.moves {
+                        self.role(&m.role, a.line);
+                    }
+                    for e in a.press.exprs() {
+                        self.names(e, scopes, &mut vec![], a.line);
+                    }
                     self.ty(&a.out_type, a.line);
-                    for e in a
-                        .people
-                        .iter()
-                        .filter_map(|p| p.who.as_ref())
-                        .chain(&a.show)
-                    {
+                    for e in a.named().filter_map(|(_, p)| p.who.as_ref()).chain(&a.show) {
                         self.names(e, scopes, &mut vec![], a.line);
                     }
                     if !a.ensures.is_empty() {
@@ -6552,12 +6668,19 @@ impl<'a> Checker<'a> {
                     crate::expr::reads(&w.cond, &mut vec![], &mut reads);
                     let kept = reads.iter().any(|n| crate::until::changes(self.f, n));
                     if !kept && w.looks.is_empty() {
+                        // `wait until today >= f.day`: a day is waited for.
+                        let clock = reads
+                            .iter()
+                            .any(|n| matches!(n.split('.').next(), Some("today" | "clock")));
                         self.err(
                             w.line,
-                            format!(
+                            if clock { format!(
+                                "`wait until {}`: a day or a moment is waited for by naming it, with no `timeout`: `wait until f.day`, `wait until f.day.add_days(-2)`",
+                                w.cond_src
+                            ) } else { format!(
                                 "`wait until {}`: nothing it reads changes while the run waits. What does: the team's figures (`margin`), a note (`desk.free`), a queue (`fixes.status(id).state`). `follow get_loan(id: id) -> loan: Loan every 10m for 2d until loan.margin < 85` looks again at what a service says, and `wait for signal ...` hears what is told",
                                 w.cond_src
-                            ),
+                            ) },
                         );
                     }
                     if let Some(b) = &w.out_name {
@@ -8141,6 +8264,8 @@ impl<'a> Checker<'a> {
         let steps = [
             ("env", "let bucket = env(\"CLAIMS_BUCKET\")"),
             ("in_turn", "let who = in_turn(team)"),
+            ("least_busy", "let who = least_busy(team)"),
+            ("worked", "let all = worked(team)"),
             ("now", "let at = now()"),
             ("random", "let n = random(1, 6)"),
             ("uuid", "let id = uuid()"),
@@ -8977,11 +9102,8 @@ impl<'a> Checker<'a> {
                     .collect(),
                 "see how it stands",
             ),
-            KeepOp::Tell { .. } if acc.decide.is_empty() => {
-                (acc.run.iter().collect(), "speak to its agents")
-            }
-            KeepOp::Tell { .. } => (acc.decide.iter().collect(), "speak to its agents"),
-            _ => (acc.run.iter().chain(&acc.decide).collect(), "stop it"),
+            KeepOp::Tell { .. } => (acc.who("tell"), "speak to its agents"),
+            _ => (acc.who("cancel"), "stop it"),
         };
         if who.is_empty() {
             return;

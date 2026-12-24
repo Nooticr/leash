@@ -482,6 +482,11 @@ pub trait Host: Send {
     fn id_given(&mut self, _name: &str) -> Option<Value> {
         None
     }
+    /// The same of what is a list as a whole (`given all = [PersonWork
+    /// {...}]`).
+    fn given_whole(&mut self, _name: &str) -> Option<Value> {
+        None
+    }
     /// What a variable of the machine holds, for `let name = env("VAR")`,
     /// or what the program puts in its place. A test does not read the
     /// machine: what `given name = "..."` says, or the variable's own name.

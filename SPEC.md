@@ -6094,7 +6094,9 @@ replies = for t in tickets {
   steps are not played and not owed, and what it yielded before stays. The
   loop goes on with the next item.
 - **`break`** ends the item there too, and no later item is begun. The loop
-  gives what was yielded up to then, in the order of the list.
+  gives what was yielded up to then, in the order of the list. (A `repeat`
+  with a name gives the last value yielded: left by a `break` before any round
+  yielded, it has none to give, and the step fails.)
 - **In a `repeat`**, a round left by `continue` has not done its work, so
   its condition is not read: it counts as not met, and the next round begins
   (after the last one allowed, the workflow fails as for any round). A round
@@ -6554,6 +6556,10 @@ settled = for c in claims and each signal claim where c.accident == id parallel 
   the next `wait for signal`. An empty list with nothing waiting ends at once.
 - `loop.grew` is written for each. A run picked up plays the same items.
 - It needs `parallel`, and has neither `first` nor `trip`.
+- **`until once`**, after the `where`, goes with the `once` that follows the loop: as soon as that has what it asks for,
+  no signal is an item any more, and those under way go on. **`until yard.closed`** is a condition, asked each time a signal would
+  be taken, of the notes, on the board and in the run, as they stand then (a note in the `where` is the one the loop began with).
+  `loop.closed` is written once, and a run picked up goes by it. A signal that is not taken is there for the next `wait for signal`.
 
 ### Not waiting: `start`, `await` and `spawn`
 
@@ -7507,8 +7513,13 @@ access {
   run:    [owner, admin]            // who may start it
   watch:  [owner, admin, member]    // who may follow it
   decide: [owner]                   // who answers questions
+  cancel: [owner]                   // and, where it differs from `run`:
+  pass:   [admin]                   // see below
 }
 ```
+
+`access` may say apart who may `cancel`, `pause`, `tell` and `fork` a run (else, whoever may run the workflow), who may `pass` a question on to
+another person (else, whoever has it in hand), and who sees, on their worklist, the questions that are `offered` to others and those `taken` by others (else, nobody).
 
 `autonomy: notify` and `autonomy: ask` need someone to tell or ask: a
 workflow (or a task) that says either, with no `access { decide: [...] }` in
@@ -8430,13 +8441,17 @@ two alike: a role, a name, in whose hands it is, and what waits for whom.
 ```
 ask clerk(case.handler) -> filed: Approval { label: "Does the receipt match?" }
 ask clerk(not work(filed).who, not starter) -> second: Approval { label: "Pay it?"  else manager after 1d }
-queue fixes: Fix by store for clerk, manager at most 2 taken
+ask clerk -> word: Text { label: "What do they say?"  priority high  due in 2d  release after 2h  pass to manager("mia") after 1d  suspend up to 5d }
+ask clerk -> visa: Text { label: "What does a visa need?"  show: trip.to  early: yes }
+queue fixes: Fix by store for clerk seen by manager at most 2 taken
+import "staff.json" as staff: List<Staff>
+people: staff
 add fixes f "found" due in 2d else emit late(f) then emit mended(f)
 ```
 
 - *Whom a question is for.* The brackets after the role name people of it: texts, or lists of them, worked out by the run as it
-  asks, and written on `ask.waiting` (`people`). The name of the role itself, or `none`, is anyone of the role; an empty text or an empty list
-  fails the step. `not <person>` and `not starter` leave people out, whatever role they come as. Once `else <role> after` has put the
+  asks, and written on `ask.waiting` (`people`). The name of the role itself is anyone of the role; an empty text or an empty list
+  fails the step, and a name that may be none is refused by the compiler (`case.handler ?? "clerk"`); a `not` that is none leaves nobody out. `not <person>` and `not starter` leave people out, whatever role they come as. Once `else <role> after` has put the
   question to another role, whoever has that role may answer, but not those left out. A name that untrusted text gives is refused by
   the compiler: who decides is not a stranger's to say.
 - *A name.* It is what the token, the application or `--who` says; two are the same whatever the case of their letters. A name equal to the role
@@ -8444,12 +8459,24 @@ add fixes f "found" due in 2d else emit late(f) then emit mended(f)
   theirs, and so is any answer where the one left out gave none (a run begun with no name, `not starter`): neither can be told apart from the other.
 - *Who answered.* `work(filed)` of an answered question is an `AskAnswer`: `who` (the role, where no name was given), `role`, `at` (a moment),
   `reason` (a `Text?`) and `asked`, how often it was put.
-- *In whose hands.* An open question is taken by one person (`claim`), passed on to another whom it is for (`pass`), given back (`release`, by
-  who has it or by anybody else it is for) and written about (`note`). While somebody has it, nobody else answers it. These are lines of the journal
-  (`ask.claimed`, `ask.passed`, `ask.released`, `ask.noted`), end nothing and stop no clock.
+- *In whose hands.* An open question is taken by one person (`claim`), passed on (`pass`, to anybody a `not` does not leave out, named in the brackets or not), given back (`release`, by
+  who has it or by anybody else it is for) and written about (`note`). `begin` says that they are at it, and takes it; `draft` keeps half an answer with it, of any shape,
+  for whoever has it next; `share` lets another person note, draft and answer it too. While somebody has it, nobody else answers it, but those it is shared with. These are
+  lines of the journal (`ask.claimed`, `ask.begun`, `ask.passed`, `ask.released`, `ask.noted`, `ask.drafted`, `ask.shared`), end nothing and stop no clock.
+- *What time does.* `else R after D` puts it to another role as well (`ask.escalated`). `pass to R(names) after D` makes it theirs and nobody else's, in whoever's hands it was
+  (`ask.moved`); there may be several, each later than the one before. `release after D` gives it back to all it is for, so long after it was taken (`ask.released`, with `after`).
+  All but the last count from when it was put. `suspend up to D` lets whoever has it stop that time (`suspend`, `resume`: `ask.suspended`, `ask.resumed`), for no longer than `D`
+  in all, whether they resume it or not; `timeout` waits too. A server acts at the moment; so does `leash run`, and `leash tick`, when it is played next.
+- *Before its turn.* A question with `early: yes` is put as its workflow begins, before the first step, and may be answered from then on; the step takes the answer when the run
+  comes to it. Its `context` has `early: true`. The compiler refuses one that reads what a step or a note gives, that has a `timeout`, `else`, `pass to`, `release` or `suspend`, or that
+  stands in a block (`if`, `for`, `parallel`...). Where the workflow ends without coming to it, it is withdrawn.
+- *Who the people are.* `import "f.json" as n: T` is a value of the type `T`, held to it by the compiler, and part of the program. `people: n`, or `people: f()` with a function that takes
+  nothing, once in a program, names a list of records with a `name` and a `role` or `roles`. A name of a person that is on no such list, or not for the role it is given for, is then refused: by the
+  compiler where it is written out, by a run where it is worked out (the step fails), and by `leash` and the server (`403`) in an answer, a `pass`, a `take`, or as who begins a run.
+- *One case, one person.* `person: R(<person>, ...)`, a setting of a workflow, is whom every question to the role `R` in it is for, unless the question names somebody.
 - *An answer given twice.* The same answer from the same person is answered as the first was (`"again": true`). From another it is a `409`: the
   one on record is somebody else's.
-- *A queue people work.* `for <roles>` lets people of those roles `take`, `pass`, `release`, `note` and `close` its items, each under a name. The limit
+- *A queue people work.* `for <roles>` lets people of those roles `take`, `begin`, `pass`, `share`, `release`, `note`, `draft` and `close` its items, each under a name. `seen by <roles>`: these see them too, and no other role does. The limit
   `at most N taken` counts theirs too. `evidence` given by hand is held to the queue's type. An item is in one pair of hands, a run's or a person's.
   What a person took is not a run's to close, mark, hand on or refuse, and neither is what was taken away from it (released while it held it):
   its step fails, and says who has it. An operator closes what a run holds only once it is released.
@@ -8457,13 +8484,17 @@ add fixes f "found" due in 2d else emit late(f) then emit mended(f)
   terms it was handed over with have passed, when it is closed, by whoever. The value is worked out where the item is put, and kept with it. A server
   (or `leash tick`) says it, as any signal is said: it begins listeners, and wakes runs that wait.
 - *What waits for a person.* `leash worklist <program> --as ROLE --who NAME` and `GET /worklist?as=&who=` list the open questions of every run
-  and the items of the queues people work, but for what is in another's hands and what is not for them.
+  and the items of the queues people work, but for what is in another's hands and what is not for them (or, where `access` or `seen by` lets them see it, with `yours: false`). What is late comes first, then
+  the higher `priority`, what is due sooner, what was put first; `sort` is `pressing` (that), `priority`, `due`, `oldest` or `newest`. `workflow`, `run`, `queue`, `state` (`offered`, `taken`) and
+  `limit` keep a part of it. A word that is none of these is refused.
+- *The next one.* `leash next` and `POST /worklist/next` take the same words, and put the first that nobody has in the hands of who asks. Two who ask at once get two.
 
 | | Command line | Server | In a test |
 |---|---|---|---|
-| a question | `leash answer RUN ASK claim\|release\|pass NAME\|note WORDS --as ROLE --who NAME` | `POST /runs/{id}/answers` `{"ask", "answer": "claim\|release\|pass\|note", "to"?, "note"?, "as", "who"}` | `answer filed with claim as clerk who ana` |
-| an item | `leash carried <program> <queue> take\|release\|pass\|note\|close … --as ROLE --who NAME [--evidence JSON]` | `POST /carried/{queue}/{id}/take\|release\|pass\|note\|close` `{"as", "who", "to"?, "note"?, "evidence"?, "reason"?, "outcome"?: "done\|blocked"}` | `take fixes "A-1" as clerk who ana` |
+| a question | `leash answer RUN ASK claim\|begin\|release\|pass NAME\|share NAME\|note WORDS\|draft JSON\|suspend\|resume --as ROLE --who NAME` | `POST /runs/{id}/answers` `{"ask", "answer": "claim\|begin\|release\|pass\|share\|note\|draft\|suspend\|resume", "to"?, "note"?, "value"?, "as", "who"}` | `answer filed with claim as clerk who ana` |
+| an item | `leash carried <program> <queue> take\|begin\|release\|pass\|share\|note\|draft\|close … --as ROLE --who NAME [--evidence JSON]` | `POST /carried/{queue}/{id}/take\|begin\|release\|pass\|share\|note\|draft\|close` `{"as", "who", "to"?, "note"?, "value"?, "evidence"?, "reason"?, "outcome"?: "done\|blocked"}` | `take fixes "A-1" as clerk who ana` |
 | what waits | `leash worklist <program>` | `GET /worklist` | |
+| the next | `leash next <program> --as ROLE --who NAME` | `POST /worklist/next` `{"as", "who"}` | |
 
 ### Data in flight: `mask`, `deny`, `allow`
 
@@ -9670,7 +9701,14 @@ says what it is; a number the step could not draw fails the test. `let who = ran
 `let who = in_turn(team)` gives the one of a list whose last turn is longest ago, over all the runs of the program: one that has had none first, in
 the order of the list. The turns are kept on the board, for each such step of the program and each tenant, and what was given is on the journal
 (`turn.given`), so a run killed and played again gives nobody a second turn. The items are texts, numbers, agents or a type of a few texts. Both
-fail the workflow where the list is empty. In a test, each `run` goes on from the one before, and `given who = "ana"` says who it is, one of the list. The same line says whom `hold desk(one of team) -> who` gives; where that one is held by another run, the step waits for it.
+fail the workflow where the list is empty.
+
+`let who = least_busy(team)` gives the one of a list of people (names, or records with a `name`: it gives the record) who has the fewest questions and items open over all the runs of the program: a question put to one
+person alone, or taken by them, or passed on to them; an item in their hands. Of two with as many, the one who was given something longest ago, then the first of the list. `let all = worked(team)` gives
+a `PersonWork { who: Text, open: Int, done: Int, minutes: Int, last: Text?, steps: Map<Int> }` for each: `steps` counts what they answered, by workflow and question (`"claim.paid"`), and closed, by queue. Both are read from a tally on the board, which only a
+program that says either word keeps, from its first run on, and what they gave is on the journal (`least.given`, `worked.counted`). One whom `least_busy` just gave counts as having one more for a minute, or until they are asked.
+
+In a test, each `run` goes on from the one before, and `given who = "ana"` says who it is, one of the list. The same line says whom `hold desk(one of team) -> who` gives; where that one is held by another run, the step waits for it.
 
 `let me = run_id()` is the name of the run itself: the id a server gave it (`POST /runs`
 answers it, `status`, `cancel` and `tell` take it), or its journal's (`run.named`). It is what an outside system is

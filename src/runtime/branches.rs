@@ -619,6 +619,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
             return;
         }
         b.asked = Some(Instant::now());
+        match self.worker(&mut *host).closed(c, f, at, b) {
+            Ok(false) => {}
+            Ok(true) => return self.worker(&mut *host).takes_no_more(c, at),
+            Err(Stop::Failed(why)) => {
+                let lane = c.count();
+                return self.worker(&mut *host).fails(c, at, b, lane, why);
+            }
+            Err(_) => return,
+        }
         let mut w = self.worker(&mut *host);
         let p = format!("{}/{}{}", at.path, f.var, at.idx);
         loop {
@@ -646,6 +655,94 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 _ => return,
             }
         }
+    }
+
+    /// Whether the loop takes no more items: `until` said so before, or says
+    /// so of how things stand now.
+    fn closed(&mut self, c: &Contest, f: &'a For, at: &Place, b: &mut Board) -> R<bool> {
+        let Some(until) = f.more.as_ref().and_then(|m| m.until.as_ref()) else {
+            return Ok(false);
+        };
+        let own = at.own();
+        let seq = c.seq as u32;
+        if self.journal.recorded(&own, "loop.closed", seq).is_some() {
+            return Ok(true);
+        }
+        let (holds, src) = match until {
+            MoreUntil::Once => {
+                let Some((one, count)) = self.counter else {
+                    return Ok(false);
+                };
+                (
+                    self.has_enough(one, count, c, at, b)?,
+                    format!("once {}", one.items_src()),
+                )
+            }
+            MoreUntil::Holds(e, src) => {
+                let fail = |m: String| Stop::Failed(format!("`until {src}`: {m}"));
+                self.refresh_figures();
+                for (full, n) in &self.notes_anew().map_err(fail)? {
+                    let (set, name) = match full.split_once('.') {
+                        Some((set, name)) => (Some(set), name),
+                        None => (None, full.as_str()),
+                    };
+                    self.hold_note(set, name, n["value"].clone());
+                }
+                (self.ev(e)? == Value::Bool(true), src.clone())
+            }
+        };
+        if holds {
+            let d = json!({"seq": c.seq, "def": c.def, "over": f.var, "until": src, "count": c.count()});
+            self.emit(&own, at.path, "loop.closed", seq, d);
+        }
+        Ok(holds)
+    }
+
+    /// Whether what `once` asks of this loop holds, of the items that came in.
+    fn has_enough(
+        &mut self,
+        one: &'a Branch,
+        count: usize,
+        c: &Contest,
+        at: &Place,
+        b: &mut Board,
+    ) -> R<bool> {
+        let After::Items { n, src, name, when } = &one.after else {
+            return Ok(false);
+        };
+        let own = at.own();
+        // One that ended in an earlier play of the run counts once it is back.
+        let on_record = self.journal.with(|j| {
+            let its = |e: &&Value| e["addr"] == own.as_str() && e["data"]["seq"] == c.seq;
+            j.of_kind("item.ended").filter(its).count()
+        });
+        let came: Vec<Vec<Value>> = {
+            let all = self.tally();
+            let tally = all.get(&(own.clone(), c.seq));
+            let came = tally.into_iter().flat_map(|t| t.came.iter());
+            let in_order = came.enumerate().take_while(|(i, (nth, _))| i == *nth);
+            in_order.map(|(_, (_, (_, out)))| out.clone()).collect()
+        };
+        if came.len() < on_record && !b.at_rest() {
+            return Err(Stop::Waiting);
+        }
+        if !when {
+            return Ok(came.len() >= count);
+        }
+        let Some(name) = name else { return Ok(false) };
+        while !b.such.1 && b.such.0 < came.len() {
+            let so_far: Vec<Value> = came[..=b.such.0].iter().flatten().cloned().collect();
+            self.scopes
+                .push(HashMap::from([(name.clone(), Value::Array(so_far))]));
+            let holds = self.ev(n);
+            self.scopes.pop();
+            b.such = match holds {
+                Ok(v) => (b.such.0 + 1, v == Value::Bool(true)),
+                Err(Stop::Failed(why)) => return Err(Stop::Failed(format!("`once {src}`: {why}"))),
+                Err(other) => return Err(other),
+            };
+        }
+        Ok(b.such.1)
     }
 
     /// The loop is over: what it waited for is waited for no more.

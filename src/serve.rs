@@ -4494,40 +4494,9 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
         }
         // What waits for people: the questions that are open, and the items
         // of the queues people work.
-        ("GET", ["worklist"]) => {
-            let of = |k| query_value(&req.query, k).map(|v| decoded(&v.replace('+', " ")));
-            let (role, who) = (of("as"), of("who"));
-            let whose = crate::people::Whose {
-                role: role.as_deref(),
-                who: who.as_deref(),
-            };
-            let mut questions = vec![];
-            let all = std::fs::read_dir(&server.runs).into_iter().flatten();
-            let mut ids: Vec<String> = all
-                .flatten()
-                .filter_map(|e| Some(e.file_name().to_str()?.strip_suffix(".jsonl")?.to_string()))
-                .collect();
-            ids.sort();
-            for id in ids {
-                let Ok(path) = readable(server, &id, &req) else {
-                    continue;
-                };
-                for mut q in crate::people::asked(&path, &whose) {
-                    q["run"] = json!(id);
-                    questions.push(q);
-                }
-            }
-            let board =
-                crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
-            match crate::people::to_work(file, &board, &whose) {
-                Ok(items) => respond(
-                    &stream,
-                    200,
-                    &json!({"questions": questions, "items": items}),
-                ),
-                Err(m) => respond(&stream, 500, &json!({"error": m})),
-            }
-        }
+        ("GET", ["worklist"]) => worklist(server, &stream, &req, false),
+        // The first of it, and theirs from now on.
+        ("POST", ["worklist", "next"]) => worklist(server, &stream, &req, true),
         (_, ["locks", ..]) => {
             let board =
                 crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
@@ -4992,11 +4961,24 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                 b["answer"].as_str().unwrap_or(""),
                 b["as"].as_str().unwrap_or(""),
             );
+            let file = &server.program.file;
+            if let Err(m) = crate::staff::says(file, role, b["who"].as_str().unwrap_or("")) {
+                return respond(&stream, 403, &json!({"error": m}));
+            }
             // What is done with a question besides answering it.
             if crate::people::HANDS.contains(&answer) {
+                let to = b["to"].as_str().map(|to| crate::staff::known(file, "", to));
+                if let Some(Err(m)) = to {
+                    return respond(&stream, 400, &json!({"error": m}));
+                }
                 let me = crate::people::Person::new(role, b["who"].as_str());
-                let (to, note) = (b["to"].as_str(), b["note"].as_str());
-                return match crate::hand(&path, ask, answer, &me, to, note) {
+                let with = crate::people::Doing {
+                    to: b["to"].as_str(),
+                    note: b["note"].as_str(),
+                    value: b.get("value"),
+                    at: None,
+                };
+                return match crate::hand(&path, ask, answer, &me, &with) {
                     Ok(()) => respond(&stream, 200, &json!({"recorded": true})),
                     Err(m) => respond(&stream, 400, &json!({"error": m})),
                 };
@@ -5935,6 +5917,59 @@ fn readable(server: &Server, id: &str, req: &Request) -> Result<String, (u16, St
     Ok(path)
 }
 
+/// `GET /worklist?as=&who=...` and `POST /worklist/next` `{as, who, ...}`.
+fn worklist(server: &Arc<Server>, stream: &Conn, req: &Request, next: bool) -> std::io::Result<()> {
+    let file = &server.program.file;
+    let said: Vec<(String, String)> = match req.body.as_object() {
+        Some(b) if next => (b.iter())
+            .map(|(k, v)| (k.clone(), crate::expr::text(v)))
+            .collect(),
+        _ => (req.query.split('&').filter(|kv| !kv.is_empty()))
+            .map(|kv| kv.split_once('=').unwrap_or((kv, "")))
+            .map(|(k, v)| (k.to_string(), decoded(&v.replace('+', " "))))
+            .filter(|(k, _)| k != "tenant" && k != "token")
+            .collect(),
+    };
+    let look = match crate::worklist::Look::of(file, &said) {
+        Ok(look) => look,
+        Err(m) => return respond(stream, 400, &json!({"error": m})),
+    };
+    if let (true, Some(role)) = (next, &look.role) {
+        let who = look.who.as_deref().unwrap_or("");
+        if let Err(m) = crate::staff::says(file, role, who) {
+            return respond(stream, 403, &json!({"error": m}));
+        }
+    }
+    let all = std::fs::read_dir(&server.runs).into_iter().flatten();
+    let mut ids: Vec<String> = all
+        .flatten()
+        .filter_map(|e| Some(e.file_name().to_str()?.strip_suffix(".jsonl")?.to_string()))
+        .collect();
+    ids.sort();
+    // Whoever is asked sees the question, whether they may watch the rest of
+    // the run or not.
+    let may = |id: String| {
+        let path = match readable(server, &id, req) {
+            Ok(path) => Some(path),
+            Err((403, _)) if look.role.is_some() => journal_path(server, &id),
+            Err(_) => None,
+        };
+        path.map(|p| (id, p))
+    };
+    let runs: Vec<(String, String)> = ids.into_iter().filter_map(may).collect();
+    let board = crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
+    let answer = match next {
+        false => {
+            crate::worklist::waiting(file, &board, &runs, &look).map(crate::worklist::as_lists)
+        }
+        true => crate::worklist::next(file, &board, &runs, &look).map(|n| json!({ "next": n })),
+    };
+    match answer {
+        Ok(v) => respond(stream, 200, &v),
+        Err(m) => respond(stream, 400, &json!({"error": m})),
+    }
+}
+
 /// A server that stopped mid-run left runs with no one working on them.
 /// Each is picked up where its journal ends.
 fn resume_unfinished(server: &Arc<Server>) {
@@ -6026,6 +6061,15 @@ fn start(server: &Arc<Server>, stream: &Conn, req: &Request) -> std::io::Result<
     } else {
         b["context"].clone()
     };
+    // Whoever begins it, where they are said to be somebody.
+    if let Some(who) = b["who"]
+        .as_str()
+        .filter(|w| !w.trim().is_empty() && *w != role)
+    {
+        if let Err(m) = crate::staff::known(&server.program.file, &role, who) {
+            return respond(stream, 403, &json!({"error": m}));
+        }
+    }
     // Refused here, while the caller is still listening, not inside the run.
     if let Err(m) = crate::runtime::may_begin(
         &server.program.file,
@@ -6697,6 +6741,8 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
         if let Some((wf, inputs, context, role, origin)) = launch {
             // The signals it was last played for.
             let mut heard = vec![];
+            // And the answers that no step had read when it was last played.
+            let mut unread: Vec<String> = vec![];
             loop {
                 // A `spawn` step begins another run on this same server.
                 let again = server.clone();
@@ -6884,6 +6930,14 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                 // The same for the word to stop: left while the run walked
                 // to where it waits, it is heard on the next walk.
                 if open < waiting_on || crate::cancelling(&path) || let_go(&path) {
+                    continue;
+                }
+                // One that landed after its own step was looked at, and
+                // before the others beside it were, is known to this walk
+                // and read by nobody: it is played once more for it.
+                let left = crate::answers_unread(&path);
+                if !left.is_empty() && left != unread {
+                    unread = left;
                     continue;
                 }
                 active.remove(&id);

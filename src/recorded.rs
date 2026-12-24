@@ -516,6 +516,7 @@ impl Tape {
                 // A loop that was given more items is over: no time went by.
                 "signal.timeout" if d["over"] == true => {}
                 "wait.done" | "signal.timeout" | "ask.timeout" | "ask.escalated"
+                | "ask.moved"
                 | "lock.timeout" | "until.timeout" => {
                     tape.outside.push(Outside::Time {
                         key: text(&e["k"]).to_string(),
@@ -1799,6 +1800,7 @@ fn beginning(file: &File, events: &[Value], w: &mut Writer) -> Result<Vec<String
                 "uuid.made"
                     | "random.drawn"
                     | "turn.given"
+                    | "least.given"
                     | "run.named"
                     | "version.read"
                     | "env.read"
@@ -2174,7 +2176,7 @@ fn ordered(events: &[Value]) -> bool {
         let some = e["data"]["after"].as_array().map(Vec::len);
         match text(&e["kind"]) {
             "branch.begun" => some.map(|n| n as u64 + 1) < e["data"]["of"].as_u64(),
-            kind => kind == "loop.grew" || kind == "branch.stopped",
+            kind => ["loop.grew", "loop.closed", "branch.stopped"].contains(&kind),
         }
     })
 }

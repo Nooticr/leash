@@ -7,6 +7,8 @@ A fenced block in docs/src/**/*.md is checked by its info string:
     ```leash,fails      a whole program the compiler must refuse; the block
                         that follows it, ```text, holds the refusal as printed
     ```leash,fragment   part of a program, shown for its shape: not checked
+    ```leash,with=a.json  a whole program that reads a file beside it, which
+                        the block before it holds
 
     python3 docs/check-listings.py [LEASH] [FILE.md ...]
 """
@@ -42,6 +44,8 @@ for f in files:
         checked += 1
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "main.leash").write_text(body + "\n")
+            for beside in (x[5:] for x in kind if x.startswith("with=")):
+                (Path(d) / beside).write_text(bs[k - 1][2] + "\n")
             r = subprocess.run([leash, "check", d], capture_output=True, text=True)
         said = (r.stdout + r.stderr).replace(d + "/", "").replace(d, ".")
         where = f"{f.relative_to(ROOT)}:{line}"

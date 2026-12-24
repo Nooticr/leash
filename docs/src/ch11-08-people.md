@@ -13,11 +13,14 @@ ask <role>(not <person>, not starter, ...) -> <name>: <Type> { ... } // anyone o
 ```
 
 A person is a text, their name, or a list of names; it may be worked out by the run: `case.handler`, `team.on_duty`.
-`starter` is whoever began the run. The role itself, given as the name, is anyone of that role, and so
-is `none`: an input `handler: Text = "clerk"` leaves the choice to whoever begins the run.
+`starter` is whoever began the run. The role itself, given as the name, is anyone of that role:
+an input `handler: Text = "clerk"` leaves the choice to whoever begins the run. A name that may be `none` is not
+asked for by accident: the compiler wants to know who is asked then, `ask clerk(case.handler ?? "clerk")`.
 
 Who answered is read with `work`, as [what a task did](ch05-03-variants.md#what-the-one-before-did-worktask) is: `work(filed).who`, `.role`, `.at`,
-`.reason` (what they said with a no) and `.asked`, how often the question was put.
+`.reason` (what they said with a no) and `.asked`, how often the question was put. Of a question taken back before
+anybody answered (another way of its `race` came in), `.who` is who had it in hand, and an empty text where nobody had:
+`not work(first).who` then leaves nobody out.
 
 *Listing 11-49: two clerks look at an expense, and neither is who spent it (main.leash)*
 
@@ -125,29 +128,196 @@ noted on 1.1
 | | What it does | Who |
 |---|---|---|
 | `claim` | takes it in hand | anyone it is for, while nobody has it |
-| `pass NAME` | puts it in the hands of another, whom it must be for | who has it |
+| `begin` | says that they are at it now, and takes it in hand | anyone it is for, while nobody else has it |
+| `draft JSON` | keeps half an answer with it: whoever has it next finds it there | who has it, and who helps |
+| `share NAME` | somebody helps: they may note, draft and answer it too | who has it |
+| `pass NAME` | puts it in the hands of another of the role, named in the question or not: whoever is away hands on what was theirs. One whom a `not` leaves out is refused | who has it |
 | `release` | gives it back to all it is for | who has it, or another it is for: somebody falls ill |
 | `note "..."` | writes a line on it, for whoever comes next | anyone it is for |
+| `suspend`, `resume` | its time stands still, where the question says [`suspend up to`](#what-time-does-to-it) | who has it |
 
-None of them ends the question, and its `timeout` and `else` go on as before. Each is on record with its hour and its
-person. Over HTTP they are answers too: `POST /runs/{id}/answers` with `{"ask": "1.1", "answer": "claim", "as": "clerk",
-"who": "ana"}`, and `to` or `note` beside it. In a test they stand where an answer does, as in the third test above; `refused` at the end of a line says
+None of them ends the question. Each is on record with its hour and its person. Over HTTP they are answers too: `POST /runs/{id}/answers` with `{"ask": "1.1", "answer": "claim", "as": "clerk",
+"who": "ana"}`, with `to`, `note` or `value` (a draft) beside it. In a test they stand where an answer does, as in the third test above; `refused` at the end of a line says
 that the person is not let.
+
+## What time does to it
+
+A question may be left lying. What happens then is written in it:
+
+| Line | What it does |
+|---|---|
+| `else manager after 1d` | the managers are asked too, and the clerks still are |
+| `pass to manager("mia") after 1d` | it is Mia's now, and nobody else's, in whoever's hands it was. Several may follow one another, each later than the one before |
+| `release after 2h` | whoever took it and has not answered two hours after has it no more: it is anyone's again |
+| `timeout 4d then abort` | nobody is to answer it any more |
+| `suspend up to 5d` | whoever has it may let its time stand still while they wait for something, for five days in all |
+
+*Listing 11-51: a question that does not wait for one person (main.leash)*
+
+```leash
+use roles { owner, clerk, manager }
+
+workflow refund(order: Text) -> Text {
+  ask clerk -> word: Text {
+    label: "What does the customer say?"
+    show: order
+    release after 2h
+    pass to manager("mia") after 1d
+    suspend up to 5d
+    timeout 4d then abort
+  }
+  return "{word}, says {work(word).who}"
+}
+
+test "taken, and let lie" {
+  run refund(order: "A-1") as owner
+  answer word with claim as clerk who ana
+  answer word with draft "it was bro" as clerk who ana
+  later 2h
+  answer word with provide "it was broken" as clerk who bo
+  expect result == "it was broken, says bo"
+}
+
+test "after a day it is Mia's alone" {
+  run refund(order: "A-1") as owner
+  later 1d
+  answer word with provide "x" as clerk who ana refused "manager"
+  answer word with provide "it came late" as manager who mia
+  expect result == "it came late, says mia"
+}
+
+test "Ana waits for the customer, and the clock with her" {
+  run refund(order: "A-1") as owner
+  later 20h
+  answer word with suspend as clerk who ana
+  later 3d
+  answer word with resume as clerk who ana
+  answer word with provide "in time" as clerk who ana
+  expect result == "in time, says ana"
+}
+```
+
+```text
+ok    taken, and let lie  (10 events)
+ok    after a day it is Mia's alone  (8 events)
+ok    Ana waits for the customer, and the clock with her  (9 events)
+3 test(s), 0 failed
+```
+
+All of them count from when the question was put, `release` from when it was taken. Whoever a `not` rules out stays ruled
+out when it is passed on.
+
+## Before its turn
+
+Some work can be done ahead. A trip needs a visa once it is paid for, and what the visa asks for can be looked up on any
+quiet morning. `early: yes` puts a question as its workflow begins. Whoever has time answers it, and when the run comes
+to the step the answer is there:
+
+```leash,fragment
+ask owner -> budget: Bool { label: "Is there money for it?"  show: trip.days }
+if !budget { return "no money" }
+ask clerk -> visa: Text { label: "What does a visa need?"  show: trip.to  early: yes }
+```
+
+It is on the worklist with `"early": true`. Where the run ends without coming to it, it is asked no more. So early, there
+is nothing to read but what the workflow is given, and no clock: the compiler refuses an early question that shows what
+another step makes, one with a `timeout`, and one inside an `if` or a loop, which might never be asked.
 
 ## What waits for me
 
 ```bash
 $ leash worklist . --as clerk --who ana
-Does the receipt match?  (clerk, not cy)
-    runs/expense-20261224-190137.jsonl 1.1 since 2026-12-24 19:01:37Z, in the hands of ana
+Does the receipt match?  (clerk, not dee)
+    runs/expense-20261224-234925-2.jsonl 1.1 since 2026-12-24 23:49:25Z, in the hands of ana
     ana: asked cy for the ticket
-$ leash worklist . --as clerk --who bo
-nothing waits
+Does the receipt match?  (clerk, not cy)
+    runs/expense-20261224-234925.jsonl 1.1 since 2026-12-24 23:49:25Z
+$ leash next . --as clerk --who bo
+Does the receipt match?  (clerk, not cy)
+    runs/expense-20261224-234925.jsonl 1.1 since 2026-12-24 23:49:25Z, in the hands of bo
 ```
 
-It goes through every run of the folder, and through the queues that people work. `GET /worklist?as=clerk&who=ana`
-gives the same to an application, as `{"questions": [...], "items": [...]}`. What is in somebody's hands is on their list
-and on no other; without `--who`, it is all that waits for the role.
+It goes through every run of the folder, and through the queues that people work. What is in somebody's hands is on their
+list and on no other; without `--who`, it is all that waits for the role.
+
+- **What presses comes first.** A question says how much it presses as an item of a queue does, `priority high` and `due in 2d`
+  (or `due by case.day`). What is late comes first, then the higher priority, what is due sooner, and what has waited longest.
+  `--sort priority`, `due`, `oldest` or `newest` puts them in another order.
+- **A part of it**: `--workflow claim`, `--run runs/a.jsonl`, `--queue fixes`, `--state offered` (nobody has it) or `taken`, and `--limit 20`.
+- **`leash next` hands out the first**: the most pressing that nobody has, theirs from then on. A person who does one piece of
+  work after another asks for nothing else.
+
+`GET /worklist?as=clerk&who=ana&sort=due&limit=20` gives the same to an application, as `{"questions": [...], "items": [...]}`, and
+`POST /worklist/next` with `{"as": "clerk", "who": "ana"}` hands out the first.
+
+## Who sees it, and who may meddle
+
+`access` says who may begin a workflow (`run`) and look at its runs (`watch`). The rest may be said apart, each a list of roles:
+
+| Line of `access` | Who | Not said |
+|---|---|---|
+| `cancel`, `pause`, `tell`, `fork` | may stop a run, hold it up, speak to its agents, begin again from a point of it | whoever may run it |
+| `pass` | may hand a question on to another person | who has it |
+| `offered` | sees the questions nobody has taken, though they are not theirs to answer | whom each is for |
+| `taken` | sees those in somebody's hands, and whose | who has it |
+
+```leash,fragment
+queue fixes: Fix by store for clerk seen by manager
+
+workflow claim(case: Text) -> Text {
+  access { run: [clerk]  cancel: [manager]  pass: [manager]  offered: [manager]  taken: [manager] }
+```
+
+A manager then has the clerks' open questions on their own worklist, with `"yours": false`: they see them and do not
+answer them. `seen by manager` does the same for the items of a queue; any other role is told that it is not for them.
+
+## Who the people are
+
+Leash keeps no list of your staff. It reads yours. A JSON file is imported as a value of a type, and `people:` says that these
+are the people of this program:
+
+```json
+[
+  {"name": "ana", "role": "clerk", "can": ["French"], "under": "mo"},
+  {"name": "bo", "role": "clerk", "can": ["French", "boats"], "under": "mo"},
+  {"name": "mo", "role": "manager", "can": [], "under": null}
+]
+```
+
+*Listing 11-52: whoever reads the language, and then their manager (main.leash)*
+
+```leash,with=staff.json
+use roles { owner, clerk, manager }
+
+type Staff { name: Text, role: Text, can: List<Text>, under: Text? }
+import "staff.json" as staff: List<Staff>
+people: staff
+
+workflow letter(text: Text, language: Text) -> Text {
+  let able = staff.filter(p => p.can.contains(language))
+  if able.is_empty { return "nobody reads {language}" }
+  ask clerk(able.map(p => p.name)) -> read: Text { label: "What does it say?"  show: text }
+  let boss = staff.find(p => p.name == work(read).who)?.under ?? "mo"
+  ask manager(boss) -> fine: Bool { label: "Is this right?"  show: read }
+  return "{read}: {fine}"
+}
+
+test "who can read it, and whom they work for" {
+  run letter(text: "Bonjour", language: "French") as owner
+  answer read with provide "Hello" as clerk who frde refused "nobody called `frde`"
+  answer read with provide "Hello" as clerk who ana
+  answer fine with provide true as manager who mo
+  expect result == "Hello: true"
+}
+```
+
+The type is yours: a `name` and a `role` (or `roles`, a list), and whatever else you know of them. The file is held to it
+when the program is checked. From then on a name that is on no list is noticed wherever it is given: in the program and its
+tests by the compiler, in an answer, a `pass` or a `--who` when it is made. `people: staff()` takes the list from a function.
+Where the staff changes by the hour, leave `people:` out and read the list with a `call`.
+
+One case, one person, is a line too: `person: clerk(handler)`, in a workflow, makes every question it puts to a clerk the
+handler's, unless the question names somebody.
 
 ## A queue that people work
 
@@ -207,8 +377,8 @@ ok    passed on, and it cannot be done  (9 events)
 2 test(s), 0 failed
 ```
 
-- `for clerk, manager` lets people of these roles `take`, `pass`, `release`, `note` and `close` its items, and puts them on their
-  worklist. `at most 2 taken` counts what people hold as well as what runs hold.
+- `for clerk, manager` lets people of these roles `take`, `begin`, `pass`, `share`, `release`, `note`, `draft` and `close` its items, and
+  puts them on their worklist. `at most 2 taken` counts what people hold as well as what runs hold.
 - `else emit overdue(f)` says the signal once, if the item is still open when it is due: a workflow that listens begins, and a run
   that waits for it goes on.
 - `then emit mended(f)` says it once the item is closed, whoever closes it, a person or a run. So the run that asked for
@@ -218,7 +388,7 @@ ok    passed on, and it cannot be done  (9 events)
 $ leash run . broken store=north problem=door --as shop --runs runs --quiet
 $ leash worklist . --as clerk --who ana --runs runs
 north of fixes: {"store":"north","problem":"door"}
-    ready, due 2026-12-26 19:01:47Z
+    ready, high, due 2026-12-26 19:01:47Z
 $ leash carried . fixes take north --as clerk --who ana --runs runs
 `north` of `fixes`: take done
 $ leash carried . fixes close north done "new hinge" --evidence '{"photo":"door.jpg","minutes":20}' \
@@ -228,18 +398,22 @@ $ leash tick . --runs runs
 woke the run waiting for it: runs/broken-20261224-190147.jsonl
 ```
 
-`leash serve` does what `leash tick` does here, at once. Its routes are `POST /carried/fixes/north/take`, `/pass`, `/note`,
-`/release` and `/close`, with `as` and `who` in the body, and `to`, `note`, `evidence`, `reason` and `outcome` (`"done"` or `"blocked"`) where they are meant.
+`leash serve` does what `leash tick` does here, at once. Its routes are `POST /carried/fixes/north/take`, `/begin`, `/pass`,
+`/share`, `/note`, `/draft`, `/release` and `/close`, with `as` and `who` in the body, and `to`, `note`, `value`, `evidence`, `reason` and `outcome`
+(`"done"` or `"blocked"`) where they are meant. A field that is not meant is refused by its name.
 
 An item is held by one at a time, a run or a person. When a person releases an item that a run has taken, that run can no longer
 close it: its step fails and says who has it now, instead of writing over what they did.
 
 ## Summary
 
-- Which person, when several could: whoever has room, or each in turn, is in [Who does the work](ch12-05-who.md).
+- Which person, when several could: whoever has room, has the least to do, or each in turn, is in [Who does the work](ch12-05-who.md).
 - `ask clerk(name)` is for one person, `ask clerk(not first.who, not starter)` for anyone but these; `work(x).who` says who answered.
-- `claim`, `pass`, `release` and `note` say in whose hands an open question is, and what was found out meanwhile.
-- `leash worklist` and `GET /worklist` show a person what waits for them, over every run and queue.
+- `claim`, `pass`, `release`, `draft`, `share` and `note` say in whose hands an open question is, and what was found out meanwhile.
+- `release after`, `pass to ... after` and `suspend up to` say what time does to it; `early: yes` lets it be answered before its turn.
+- `leash worklist` and `GET /worklist` show a person what waits for them, over every run and queue, the most pressing first; `leash next` hands out the first.
+- `access` says apart who may stop a run, pass its questions on and see them; `queue ... seen by` who sees its items.
+- `import "staff.json" as staff: List<Staff>` and `people: staff` make the names a program gives the names of its people.
 - `queue ... for clerk` lets people work the items of a queue beside runs; `then emit` tells the program that one is closed.
 
 The next chapter, [What outlives a run](ch12-00-outlive.md), turns to what a program

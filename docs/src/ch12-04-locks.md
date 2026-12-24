@@ -114,10 +114,16 @@ hold account(id) {
 say "{owed} cents"        // the lock is free again
 ```
 
+Two branches of the same run keep each other out as two runs do, and so do two
+items of a loop played side by side: `parallel { hold desk { … } } and { hold
+desk { … } }` plays one block, then the other, in whichever order they come to it.
+
 ## When it cannot be had
 
 A `hold` waits an hour, unless `within` says how long. Then the step fails,
-and says who holds the lock. Where there is something else to do, an `else`
+and says who holds the lock. So a block that waits for a person or a signal while it holds
+says how long the others are to be patient, `within 3d`: with the hour it has
+by itself, a branch or a run beside it fails at noon because someone is at lunch. Where there is something else to do, an `else`
 says what. `within 0s` does not wait at all:
 
 *Listing 12-22: a deployment that steps aside (main.leash)*

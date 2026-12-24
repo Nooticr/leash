@@ -17,7 +17,7 @@ A workflow is named by the numbers it is for: `p16_deferred_choice`,
 leash test examples/patterns
 ```
 
-The tables below are ours: 39 of the forty-three are called *yes*, written as they are described, and 4 *another
+The tables below are ours: 40 of the forty-three are called *yes*, written as they are described, and 3 *another
 way*, where the work comes out the same but the program is not a drawing of the pattern. Leash has blocks and no arrows, so
 a pattern that leads from anywhere to anywhere becomes a loop.
 
@@ -72,7 +72,7 @@ the others are stopped (29, 32, 35: `race` and `first`), or they go on and are f
 | 15 | Multiple Instances without a Priori Run-Time Knowledge | yes | `for w in witnesses and each signal came_forward parallel 10 { … }`; or a `queue`, which holds nobody twice, worked off in rounds |
 | 26 | Cancel Multiple Instance Activity | yes | the loop is a branch, and another says `stop` |
 | 27 | Complete Multiple Instance Activity | yes | a `race` with a deadline in each item: those that ended are kept |
-| 36 | Dynamic Partial Join for Multiple Instances | another way | 15, with `once so_far.len >= 3 && … as so_far { … }`: the condition is read after each. Items that come once it holds are played too, where the pattern takes no more |
+| 36 | Dynamic Partial Join for Multiple Instances | yes | 15, with `until once` and `once so_far.len >= 3 && … as so_far { … }`: the condition is read after each, and no more are taken in once it holds |
 | 41 | Thread Merge | yes | the end of the loop |
 | 42 | Thread Split | yes | `for … parallel` |
 

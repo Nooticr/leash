@@ -1716,7 +1716,7 @@ impl Journal {
                 .any(|e| e["kind"] == "ask.waiting" && e["data"]["id"] == id && behind.holds(e))
             {
                 return Err(format!(
-                    "nothing is waiting under `{id}`: the run went on without it (another way of its `race` came in first, or a step beside it failed), and the question was withdrawn"
+                    "nothing is waiting under `{id}`: the run went on without it, and the question was withdrawn: another way of its `race` came in first, the block it is in ended (`first`, `while`, `once`, `stop`), or a step beside it failed"
                 ));
             }
             let open: Vec<&str> = pending
@@ -1831,39 +1831,52 @@ impl Journal {
         Ok(())
     }
 
+    /// The workflow this is a run of.
+    pub fn workflow_name(&self) -> Option<&str> {
+        self.events.first()?["data"]["workflow"].as_str()
+    }
+
     /// The asks nobody has answered yet.
     pub fn pending(&self) -> Vec<Value> {
+        self.pending_of(|_| true)
+    }
+
+    /// A question put before its turn (`early: yes`), whose workflow ended
+    /// without coming to it.
+    fn never_came_to(&self, ask: &Value) -> bool {
+        let of = ask["addr"].as_str().and_then(|a| a.rsplit_once('.'));
+        let over = |at: &str| {
+            let ends = ["workflow.done", "workflow.failed"];
+            ends.iter().any(|k| self.recorded(at, k, 0).is_some())
+        };
+        ask["data"]["context"]["early"] == true && of.is_some_and(|(at, _)| over(at))
+    }
+
+    /// Those of them that were put at one of these places.
+    pub fn pending_of(&self, of: impl Fn(&str) -> bool) -> Vec<Value> {
         // A run that has ended asks nothing more, whatever was open when it did.
         if self.over().is_some() {
             return vec![];
         }
+        let open = |e: &&Value| {
+            let d = &e["data"];
+            of(e["addr"].as_str().unwrap_or(""))
+                && d["n"].as_u64().unwrap_or(0) as usize
+                    >= self.answer_count(d["id"].as_str().unwrap_or(""))
+        };
+        if !self.of_kind("ask.waiting").any(|e| open(&e)) {
+            return vec![];
+        }
+        // What was done with each since it was put, gone through once however
+        // many are open.
+        let hands = crate::people::hands(self);
         // What the losers of a race asked is asked no more.
         let behind = self.behind();
         self.of_kind("ask.waiting")
-            .filter(|e| !behind.holds(e))
-            .filter(|e| {
-                let d = &e["data"];
-                d["n"].as_u64().unwrap_or(0) as usize
-                    >= self.answer_count(d["id"].as_str().unwrap_or(""))
-            })
+            .filter(open)
+            .filter(|e| !behind.holds(e) && !self.never_came_to(e))
             .cloned()
             .map(|mut e| {
-                // Gone to a backup (`else admin after 4h`): that role may
-                // answer it too, and the question says so.
-                let id = e["data"]["id"].clone();
-                for b in self
-                    .events
-                    .iter()
-                    .filter(|x| x["kind"] == "ask.escalated" && x["data"]["id"] == id)
-                {
-                    let to = b["data"]["to"].clone();
-                    if let Some(roles) = e["data"]["roles"].as_array_mut() {
-                        if !roles.contains(&to) {
-                            roles.push(to.clone());
-                        }
-                    }
-                    e["data"]["backup"] = to;
-                }
                 // Asked again, because what was answered was not a value of
                 // the type it asks for: it says why.
                 let why = self
@@ -1877,7 +1890,7 @@ impl Journal {
                 if let Some(why) = why {
                     e["data"]["not_taken"] = why;
                 }
-                crate::people::in_hand(self, &mut e);
+                crate::people::in_hand(&hands, &mut e);
                 e
             })
             .collect()
@@ -1890,6 +1903,12 @@ fn stopped(e: &Value) -> crate::host::Stopped {
         by: e["data"]["by"].as_str().unwrap_or("").to_string(),
         reason: e["data"]["reason"].as_str().unwrap_or("").to_string(),
     }
+}
+
+/// Which attempt of its step an event is of, counted from 0: its key says.
+pub fn try_of(ev: &Value) -> u32 {
+    let of = ev["k"].as_str().and_then(|k| k.rsplit('|').nth(1));
+    of.and_then(|n| n.parse().ok()).unwrap_or(0)
 }
 
 /// An event with the keys that were taken out of it as it was written, where
@@ -2314,10 +2333,13 @@ pub fn fmt_event(ev: &Value) -> String {
         "lock.released" => locks(d),
         "uuid.made" | "now.read" | "run.named" | "env.read" => s(&d["value"]),
         "version.read" => s(&d["value"]).chars().take(12).collect(),
-        "events.counted" | "random.drawn" | "turn.given" => match &d["value"] {
-            Value::String(s) => s.clone(),
-            v => v.to_string(),
-        },
+        "events.counted" | "random.drawn" | "turn.given" | "least.given" | "worked.counted" => {
+            match &d["value"] {
+                Value::String(s) => s.clone(),
+                Value::Array(all) => format!("of {}", all.len()),
+                v => v.to_string(),
+            }
+        }
         "mandate.signed" => format!(
             "{} for checkout {}: {}",
             s(&d["total"]),
@@ -2554,6 +2576,23 @@ pub fn fmt_event(ev: &Value) -> String {
             s(&d["after"]),
             s(&d["to"])
         ),
+        "ask.moved" => format!(
+            "no answer after {}: {} to answer now{}",
+            s(&d["after"]),
+            match d["only"].as_array().is_some_and(|o| !o.is_empty()) {
+                true => format!("{}'s, as {},", list(&d["only"]), s(&d["to"])),
+                false => format!("{}'s", s(&d["to"])),
+            },
+            match d["held"].as_str() {
+                Some(who) => format!(", and no longer in the hands of {who}"),
+                None => String::new(),
+            }
+        ),
+        "ask.released" if d["after"].is_string() => format!(
+            "no answer from {} {} after they took it: given back to all it is for",
+            s(&d["from"]),
+            s(&d["after"])
+        ),
         "approval.skipped" if d["refused"] == true => {
             format!("{} not called: {}", s(&d["tool"]), s(&d["why"]))
         }
@@ -2732,6 +2771,7 @@ pub fn fmt_event(ev: &Value) -> String {
         "hook.fired" => format!("{}: log {}", s(&d["hook"]), s(&d["log"])),
         "loop.expanded" => format!("{} x {}", d["count"], s(&d["over"])),
         "loop.grew" => format!("one more {}: {} now", s(&d["over"]), d["count"]),
+        "loop.closed" => format!("no more {}: {}", s(&d["over"]), s(&d["until"])),
         "branch.begun" | "branch.skipped" | "branch.stopped" | "branch.settled"
         | "branch.ended" => branch_told(ev),
         "item.came" => format!(

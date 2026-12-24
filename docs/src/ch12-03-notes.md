@@ -233,7 +233,7 @@ $ leash notes . desk --runs runs
 desk
   last_run         = 2026-12-14   (version 2, written 2026-12-14 19:52:10Z by 1a2761cd220-c66-0)
   runs             = 10   (version 3, written 2026-12-14 19:52:10Z by a person)
-  seen               (not written yet: it is what the program says it starts as)
+  seen             = []   (not written yet: what the program says it starts as)
 ```
 
 On a server: `GET /notes/{workflow}`, `PUT /notes/{workflow}/{name}` and

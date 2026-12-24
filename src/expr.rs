@@ -2868,6 +2868,11 @@ pub fn work_key(task: &str) -> String {
     format!("\u{0}work:{task}")
 }
 
+/// Whether a name is one of these.
+pub fn is_work_key(name: &str) -> bool {
+    name.starts_with("\u{0}work:")
+}
+
 /// The name the engine keeps the value of `previous(name)` under, where
 /// the round or item that reads it stands.
 pub fn previous_key(name: &str) -> String {

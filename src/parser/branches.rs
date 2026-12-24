@@ -283,6 +283,15 @@ impl Parser<'_> {
                 return self
                     .stop("`once` says how many items have come in: `once 2 as early { ... }`");
             }
+            if let Step::For(f) = &lp {
+                let until = f.more.as_ref().and_then(|m| Some((m.until.as_ref()?, m)));
+                if let Some((MoreUntil::Once, m)) = until {
+                    return Err(format!(
+                        "line {}: `and each signal {} until once` takes more items until the `once` after the loop has what it asks for, and there is none: `}} once 2 as early {{ ... }}`. Until something else holds: `until yard.closed`",
+                        m.line, m.signal
+                    ));
+                }
+            }
             return Ok(lp);
         }
         let line = self.line();
@@ -379,10 +388,22 @@ impl Parser<'_> {
             }
             false => (None, String::new()),
         };
+        let until = match self.eat_kw("until") {
+            true if self.is_kw("once") => {
+                self.bump();
+                Some(MoreUntil::Once)
+            }
+            true => {
+                let (e, src) = self.head(Self::expr_src)?;
+                Some(MoreUntil::Holds(e, src))
+            }
+            false => None,
+        };
         Ok(Some(More {
             signal,
             cond,
             cond_src,
+            until,
             line,
             num: next_num(n),
             def: self.fingerprint(start),

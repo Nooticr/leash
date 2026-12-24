@@ -590,6 +590,8 @@ main() {
   and report after news if n > 1 { let r = 2 }
   for c in cs and each signal claim where c.case == id parallel 5 { say c }
   once 2 { say "two" }
+  for c in cs and each signal claim until once parallel 5 { say c }
+  for c in cs and each signal claim until done parallel 5 { say c }
 }
 
 --------------------------------------------------------------------------------
@@ -644,4 +646,29 @@ main() {
           (clause
             (identifier)
             (string
-              (string_content))))))))
+              (string_content)))))
+      (clause
+        (for_expression
+          (identifier)
+          (identifier)
+          (for_more
+            (identifier))
+          (identifier)
+          (integer)
+          (block
+            (clause
+              (identifier)
+              (identifier)))))
+      (clause
+        (for_expression
+          (identifier)
+          (identifier)
+          (for_more
+            (identifier)
+            (identifier))
+          (identifier)
+          (integer)
+          (block
+            (clause
+              (identifier)
+              (identifier))))))))

@@ -221,7 +221,7 @@ pub fn events(file: &File, evs: &[Value], from: &str) -> Result<Again, String> {
             "task.failed" | "task.escalated" | "task.backoff" | "budget.exceeded" if is(a) => {
                 continue
             }
-            "ask.timeout" | "ask.waiting" | "ask.escalated" | "signal.waiting"
+            "ask.timeout" | "ask.waiting" | "ask.escalated" | "ask.moved" | "signal.waiting"
             | "signal.timeout" | "until.waiting" | "until.timeout" | "lock.waiting"
             | "lock.timeout"
                 if is(a) =>

@@ -346,6 +346,9 @@ fn declarations(file: &File) -> u32 {
     for t in &file.texts {
         all.push_str(&format!("text {} {:?}\n", t.name, t.content));
     }
+    if let Some(p) = &file.people {
+        all.push_str(&format!("people {}\n", p.from));
+    }
     // Only where there are skills, so a program with none reads as it did:
     // what each is called, what the agent is told of it and what its files hold.
     for s in &file.skills {
@@ -1167,13 +1170,13 @@ pub fn prove(
             ),
             // What gave a value, or did something.
             "call.done" | "uuid.made" | "now.read" | "events.counted" | "random.drawn"
-            | "turn.given" | "run.named" | "version.read" | "env.read" | "note.written"
-            | "queue.put" | "queue.closed" | "queue.taken" | "queue.looked" | "queue.marked"
-            | "queue.handed" | "queue.refused" | "queue.counted" | "memory.recalled"
-            | "memory.read" | "memory.written" | "memory.forgotten" | "rule.proposed"
-            | "run.shown" | "run.looked" | "run.stopped" | "run.spoken" | "metric.posted"
-            | "signal.emitted" | "signal.received" | "signal.timeout" | "follow.done"
-            | "watch.done" | "undo.ready" | "branch.stopped"
+            | "turn.given" | "least.given" | "worked.counted" | "run.named" | "version.read"
+            | "env.read" | "note.written" | "queue.put" | "queue.closed" | "queue.taken"
+            | "queue.looked" | "queue.marked" | "queue.handed" | "queue.refused"
+            | "queue.counted" | "memory.recalled" | "memory.read" | "memory.written"
+            | "memory.forgotten" | "rule.proposed" | "run.shown" | "run.looked" | "run.stopped"
+            | "run.spoken" | "metric.posted" | "signal.emitted" | "signal.received"
+            | "signal.timeout" | "follow.done" | "watch.done" | "undo.ready" | "branch.stopped"
                 if d["def"].is_u64() =>
             {
                 let at = open_loops(addr);

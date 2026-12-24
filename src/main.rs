@@ -108,9 +108,13 @@ const USAGE: &str = "leash: a workflow language for agents
                                          `approve --always`: yes, and from now on calls like it go
                                          alone (`reject --always`: never), as far as the rule lets;
                                          `--always run`: for the rest of this run only
-  leash answer <RUN.jsonl> <ask-id> <claim|pass NAME|release|note WORDS> --as ROLE --who NAME
+  leash answer <RUN.jsonl> <ask-id> <claim|begin|pass NAME|release|note WORDS|draft JSON
+                |share NAME|suspend|resume> --as ROLE --who NAME
                                          what a person does with a question besides answering it:
-                                         `claim`: nobody else answers it then; `pass`: to somebody
+                                         `claim`: nobody else answers it then; `begin`: they are at
+                                         it; `pass`: to somebody; `draft`: half an answer, kept
+                                         with it; `share`: with somebody who helps; `suspend`: its
+                                         time stands still, where it says `suspend up to`
   leash cancel <program> <RUN.jsonl> --as ROLE [--reason TEXT] [--spawned yes]
   leash cancel <program> --workflow NAME --as ROLE [--reason TEXT] [--runs DIR] [--spawned yes]
                                          stop a run, or every run of a workflow that has not
@@ -351,13 +355,19 @@ const USAGE: &str = "leash: a workflow language for agents
   leash carried <program> [queue [state]] [--runs DIR] [--figures]
                                          work carried to later runs; `queue add JSON [replacing] [until DATE]`,
                                          `queue release|ready|drop ID`, `queue close ID done|blocked [why]`;
-                                         on a queue that is `for` people also `queue take ID`,
-                                         `queue pass ID NAME` and `queue note ID WORDS`, each with
-                                         --as ROLE --who NAME (and `close` with --evidence JSON);
+                                         on a queue that is `for` people also `queue take|begin ID`,
+                                         `queue pass|share ID NAME`, `queue note ID WORDS` and
+                                         `queue draft ID JSON`, each with --as ROLE --who NAME (and
+                                         `close` with --evidence JSON);
                                          `--figures`: time to take and close, reopened, overdue, approvals
-  leash worklist <program> [--as ROLE] [--who NAME] [--runs DIR] [--json yes]
+  leash worklist <program> [--as ROLE] [--who NAME] [--workflow NAME] [--run RUN.jsonl] [--queue NAME]
+                [--state offered|taken] [--sort pressing|priority|due|oldest|newest] [--limit N]
+                [--runs DIR] [--json yes]
                                          what waits for people: the open questions of every run, and
-                                         the items of the queues people work
+                                         the items of the queues people work, the most pressing first
+  leash next   <program> --as ROLE --who NAME [--workflow NAME] [--run RUN.jsonl] [--queue NAME]
+                [--sort ...] [--runs DIR] [--json yes]
+                                         the first of them that nobody has, theirs from now on
   leash locks  <program> [release NAME [KEY]] [--runs DIR] [--transport URL]
                                          the locks runs hold (`hold`) and wait for, since when; `release`
                                          lets go of one whose run died and will not be played again
@@ -796,7 +806,8 @@ fn real_main() -> i32 {
             cmd_hand(&pos[1], &pos[2], &pos[3], &pos[4..].join(" "), &flags)
         }
         Some("answer") if pos.len() == 4 => cmd_answer(&pos[1], &pos[2], &pos[3], &flags),
-        Some("worklist") if pos.len() == 2 => cmd_worklist(&pos[1], &flags),
+        Some("worklist") if pos.len() == 2 => cmd_worklist(&pos[1], &flags, false),
+        Some("next") if pos.len() == 2 => cmd_worklist(&pos[1], &flags, true),
         Some("cancel") if pos.len() == 3 => cmd_cancel(&pos[1], Some(&pos[2]), &flags),
         Some("cancel") if pos.len() == 2 => cmd_cancel(&pos[1], None, &flags),
         Some(word @ ("pause" | "resume")) if pos.len() == 2 || pos.len() == 3 => {
@@ -5099,6 +5110,9 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
             };
             engine = engine.stream(sink);
         }
+        if let Some(who) = flags.get("who") {
+            leash::staff::known(&program.file, role, who)?;
+        }
         let screen = view.clone().map(leash::view::Screen::start);
         let run = engine.starter(flags.get("who").map(String::as_str)).run(
             Some(&wf.name),
@@ -5853,8 +5867,19 @@ fn print_ask(d: &Value) {
         d["id"].as_str().unwrap_or(""),
         strs(&d["roles"], ", "),
         d["message"].as_str().unwrap_or(""),
-        strs(&d["choices"], " | ")
+        said_to(d, " | ")
     );
+}
+
+/// What a question is answered with. One that wants a value may be declined
+/// too.
+fn said_to(d: &Value, sep: &str) -> String {
+    let mut all = strs(&d["choices"], sep);
+    if d["context"]["declines"] == true {
+        all.push_str(sep);
+        all.push_str("reject");
+    }
+    all
 }
 
 /// `--value` as it was typed: JSON, or the bare text where the question takes
@@ -5961,6 +5986,34 @@ fn unseen() -> Option<String> {
     None
 }
 
+/// Somebody who does something in a run says who they are, and is one of the
+/// people of its program, where it says who those are. Read from the program
+/// named, or from this directory's when the run is one of its own.
+fn one_of_its_people(
+    path: &str,
+    flags: &HashMap<String, String>,
+    role: &str,
+    to: Option<&str>,
+) -> Result<(), String> {
+    let program = match flags.get("program") {
+        Some(p) => load(p)?,
+        None => match leash::Program::load(".") {
+            Ok(p) if p.file.people.is_some() => p,
+            _ => return Ok(()),
+        },
+    };
+    let own = leash::journal::Journal::existing(path)?;
+    let own = own.workflow_name().and_then(|n| program.file.workflow(n));
+    if own.is_none() {
+        return Ok(());
+    }
+    let who = flags.get("who").map_or("", String::as_str);
+    leash::staff::says(&program.file, role, who)?;
+    to.map_or(Ok(()), |to| {
+        leash::staff::known(&program.file, "", to).map(|_| ())
+    })
+}
+
 /// `leash answer RUN ASK claim|pass NAME|release|note WORDS`: what a person
 /// does with a question besides answering it.
 fn cmd_hand(
@@ -5976,42 +6029,54 @@ fn cmd_hand(
         .ok_or("--as ROLE is required: whose question is it?")?;
     let me = leash::people::Person::new(role, flags.get("who").map(String::as_str));
     let words = Some(words.trim()).filter(|w| !w.is_empty());
-    let (to, note) = match what {
-        "pass" => (words, None),
-        "note" => (None, words),
+    let half = match (what, words) {
+        ("draft", Some(w)) => Some(given_value(path, id, w).unwrap_or_else(|_| w.into())),
+        _ => None,
+    };
+    let mut with = leash::people::Doing {
+        value: half.as_ref(),
+        ..Default::default()
+    };
+    match what {
+        "pass" | "share" => with.to = words,
+        "note" => with.note = words,
+        "draft" => {}
         _ if words.is_some() => {
             return Err(format!(
                 "`{what}` stands alone: what is said with it is noted, `leash answer {path} {id} note \"...\"`"
             ))
         }
-        _ => (None, None),
+        _ => {}
     };
-    leash::hand(path, id, what, &me, to, note)?;
+    one_of_its_people(path, flags, role, with.to)?;
+    leash::hand(path, id, what, &me, &with)?;
     let done = match what {
         "claim" => format!("{} has {id} in hand", me.who),
-        "pass" => format!("{id} is passed on to {}", to.unwrap_or("")),
+        "begin" => format!("{} has begun {id}", me.who),
+        "pass" => format!("{id} is passed on to {}", words.unwrap_or("")),
+        "share" => format!("{} helps with {id}", words.unwrap_or("")),
         "release" => format!("{id} is given back"),
+        "draft" => format!("kept with {id}: the draft of an answer"),
+        "suspend" => format!("the time of {id} stands still"),
+        "resume" => format!("the time of {id} goes on"),
         _ => format!("noted on {id}"),
     };
     println!("{done}");
     Ok(0)
 }
 
-/// `leash worklist`: what waits for people, in every run and queue.
-fn cmd_worklist(program: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+/// `leash worklist`: what waits for people, in every run and queue; `leash
+/// next`: the first of it, and theirs from now on.
+fn cmd_worklist(program: &str, flags: &HashMap<String, String>, next: bool) -> Result<i32, String> {
+    use leash::worklist;
     let program = load(program)?;
     let dir = flags.get("runs").map_or("runs", String::as_str);
     let dir = std::path::Path::new(dir);
-    let whose = leash::people::Whose {
-        role: flags.get("as").map(String::as_str),
-        who: flags.get("who").map(String::as_str),
-    };
-    if let Some(r) = whose.role {
-        let roles = &program.file.roles;
-        if !roles.iter().any(|x| x == r) {
-            return Err(format!("no role `{r}`: {}", roles.join(", ")));
-        }
-    }
+    let said: Vec<(String, String)> = worklist::WORDS
+        .iter()
+        .filter_map(|w| Some((w.to_string(), flags.get(*w)?.clone())))
+        .collect();
+    let look = worklist::Look::of(&program.file, &said)?;
     let mut journals: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
@@ -6020,77 +6085,32 @@ fn cmd_worklist(program: &str, flags: &HashMap<String, String>) -> Result<i32, S
         .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
         .collect();
     journals.sort();
-    let mut questions = vec![];
-    for j in journals {
-        for mut q in leash::people::asked(&j.to_string_lossy(), &whose) {
-            q["run"] = serde_json::json!(j.display().to_string());
-            questions.push(q);
-        }
-    }
+    // Named by its journal, as every command that takes a run does.
+    let runs: Vec<(String, String)> = journals
+        .iter()
+        .map(|j| (j.display().to_string(), j.display().to_string()))
+        .collect();
     let board = leash::board::FileBoard(dir.join("board.json"));
-    let items = leash::people::to_work(&program.file, &board, &whose)?;
-    if flag_on(flags, "json") {
-        println!(
-            "{}",
-            serde_json::json!({"questions": questions, "items": items})
-        );
+    let json = flag_on(flags, "json");
+    if next {
+        let one = worklist::next(&program.file, &board, &runs, &look)?;
+        match (&one, json) {
+            (_, true) => println!("{}", serde_json::json!({ "next": one })),
+            (Some(v), _) => println!("{}", worklist::shown(v)),
+            (None, _) => println!("nothing is offered"),
+        }
         return Ok(0);
     }
-    if questions.is_empty() && items.is_empty() {
+    let all = worklist::waiting(&program.file, &board, &runs, &look)?;
+    if json {
+        println!("{}", worklist::as_lists(all));
+        return Ok(0);
+    }
+    if all.is_empty() {
         println!("nothing waits");
-        return Ok(0);
     }
-    let text = |v: &serde_json::Value| v.as_str().unwrap_or("").to_string();
-    let list = |v: &serde_json::Value| {
-        let all = v.as_array().into_iter().flatten();
-        all.map(text).collect::<Vec<_>>().join(", ")
-    };
-    for q in &questions {
-        let (only, not) = (list(&q["for"]), list(&q["not"]));
-        let mut of = list(&q["roles"]);
-        for (word, names) in [("", only), ("not ", not)] {
-            if !names.is_empty() {
-                of.push_str(&format!(", {word}{names}"));
-            }
-        }
-        let held = &q["claimed"]["who"];
-        println!("{}  ({of})", text(&q["message"]));
-        println!(
-            "    {} {} since {}{}",
-            text(&q["run"]),
-            text(&q["ask"]),
-            text(&q["since"]),
-            match held.as_str() {
-                Some(who) => format!(", in the hands of {who}"),
-                None => String::new(),
-            }
-        );
-        for n in q["notes"].as_array().into_iter().flatten() {
-            println!("    {}: {}", text(&n["who"]), text(&n["note"]));
-        }
-    }
-    for i in &items {
-        println!(
-            "{} of {}: {}",
-            text(&i["id"]),
-            text(&i["queue"]),
-            leash::expr::short(&i["value"], 100)
-        );
-        println!(
-            "    {}{}{}",
-            match i["in_hand"]["who"].as_str() {
-                Some(who) => format!("in the hands of {who}"),
-                None => text(&i["state"]),
-            },
-            match i["due"].as_str() {
-                Some(d) => format!(", due {d}"),
-                None => String::new(),
-            },
-            match i["assignee"].as_str().filter(|a| !a.is_empty()) {
-                Some(a) => format!(", assigned to {a}"),
-                None => String::new(),
-            }
-        );
+    for v in &all {
+        println!("{}", worklist::shown(v));
     }
     Ok(0)
 }
@@ -6105,15 +6125,16 @@ fn cmd_answer(
     let role = flags
         .get("as")
         .ok_or("--as ROLE is required: who is answering?")?;
+    one_of_its_people(path, flags, role, None)?;
     let value = match flags.get("value") {
         Some(v) => Some(given_value(path, id, v)?),
         // `reject --reason "too early"`: why, on record with the no.
         None => match flags.get("reason") {
             Some(why) if answer == "reject" => Some(serde_json::json!(why)),
             Some(_) => {
-                return Err(
-                    "`--reason` goes with `reject`: it says why the answer is no".to_string(),
-                )
+                return Err(format!(
+                    "`--reason` goes with `reject`: it says why the answer is no. What is said beside `{answer}` is a note on the question: `leash answer {path} {id} note \"...\" --as {role} --who NAME`"
+                ))
             }
             None => None,
         },
@@ -6888,7 +6909,7 @@ fn status_tree(path: &str, program: Option<&str>, watch: bool) -> Result<Option<
                 "\x1b[35m⏸\x1b[0m {}  \x1b[2manswer with:\x1b[0m leash answer {path} {} <{}> --as {}",
                 q["id"].as_str().unwrap_or(""),
                 q["id"].as_str().unwrap_or(""),
-                strs(&q["choices"], "|"),
+                said_to(&q, "|"),
                 q["roles"][0].as_str().unwrap_or("ROLE")
             );
         }

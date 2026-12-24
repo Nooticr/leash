@@ -745,8 +745,9 @@ the collector asks for.
 | `POST /runs` | `{workflow, inputs, context, as}`: begins a run, answers its id |
 | `GET /runs/{id}?as=role` | the state, every step, the open questions, the cost |
 | `GET /runs/{id}/events?as=role` | the live feed (server-sent events) |
-| `POST /runs/{id}/answers` | `{ask, answer, value, reason, edits, as, who, always, when}`; `answer` may be `claim`, `pass` (with `to`), `release` or `note` (with `note`) |
+| `POST /runs/{id}/answers` | `{ask, answer, value, reason, edits, as, who, always, when}`; `answer` may be what a person [does with a question](ch11-08-people.md#in-whose-hands-it-is) besides answering it: `claim`, `begin`, `pass` and `share` (with `to`), `release`, `note` (with `note`), `draft` (with `value`), `suspend`, `resume` |
 | `POST /runs/{id}/cancel` | `{as, reason, spawned}`; `DELETE /runs/{id}` does the same |
+| `POST /runs/cancel` | `{workflow, as, reason, spawned}`: every run of a workflow that has not ended |
 | `POST /runs/{id}/pause`, `/resume` | `{as, reason}`: the run does nothing new until it is resumed |
 | `POST /pause`, `POST /resume` | `{as, reason, workflow}`: every run of a workflow, or of the program |
 | `GET /pause` | what is paused: by whom, why, since when |
@@ -754,18 +755,28 @@ the collector asks for.
 | `GET /runs/{id}/history?as=role` | the points of the run worth going back to |
 | `POST /runs/{id}/fork` | `{before or at, set, as}`: a new run from that point; `{failed: true, as}`: one that goes on from what failed |
 | `POST /runs/{id}/migrate` | `{as, dry_run}`: carries a parked run to the newest version |
-| `GET /worklist?as=&who=` | [what waits for a person](ch11-08-people.md#what-waits-for-me): the open questions of every run, the items of the queues people work |
+| `GET /worklist?as=&who=` | [what waits for a person](ch11-08-people.md#what-waits-for-me): the open questions of every run, the items of the queues people work; `workflow`, `run`, `queue`, `state`, `sort` and `limit` too |
+| `POST /worklist/next` | `{as, who}`, and the same words: the first of them that nobody has, theirs from now on |
 | `GET /carried`, `/carried/{queue}?state=`, `/carried/figures` | the queues, the items of one, the [work figures](ch12-03-notes.md#work-figures-figures) |
-| `POST /carried/{queue}`, `/carried/{queue}/{id}/take`, `/pass`, `/note`, `/release`, `/ready`, `/close` | [hands on a queue](ch12-03-notes.md#hands-on-the-queue): `{as, who}`, and `to`, `note`, `evidence`, `reason`, `outcome` (`done` or `blocked`); `DELETE` drops |
+| `POST /carried/{queue}`, `/carried/{queue}/{id}/take`, `/begin`, `/pass`, `/share`, `/note`, `/draft`, `/release`, `/ready`, `/close` | [hands on a queue](ch12-03-notes.md#hands-on-the-queue): `{as, who}`, and `to`, `note`, `value`, `evidence`, `reason`, `outcome` (`done` or `blocked`); `DELETE` drops |
+| `GET /notes/{workflow}`, `PUT /notes/{workflow}/{name}`, `DELETE /notes/{workflow}[/{name}]` | the [notes](ch12-03-notes.md) of a workflow |
+| `GET /memory`, `GET`, `DELETE /memory/{name}/{subject}` | what a [memory](ch12-01-memory.md) holds of somebody |
+| `GET /once`, `DELETE /once/{tool}[/{value}]` | what is done [once by](ch08-01-declaring.md#done-once-across-attempts-and-across-runs) an input |
+| `GET /follows` | the [watches](ch11-03-watchers.md) under way |
 | `GET /locks` | the locks held and waited for: by which run, since when |
 | `POST /locks/{name}/release` | `{key}`: lets go of one whose run is gone |
 | `GET /versions` | the versions kept, the runs on each, which can be pruned |
 | `GET /rules`, `POST /rules/{name}` | the rules the owner can adjust |
-| `GET /tenants`, `GET /tenants/{id}` | the tenants, their runs and quotas |
+| `GET /agents`, `PUT /agents` | what each agent is set to, and the settings of a machine or a tenant |
+| `GET /shifts`, `PUT /shifts`, `POST /schedules/skip` | the hours of the [shifts](ch15-04-tenants.md), and a scheduled run that is to be left out |
+| `GET /tenants`, `GET /tenants/{id}`, `PUT /tenants/{id}` | the tenants, their runs and quotas; one put in place |
 | `/tenants/{id}/...` | any route above, for that tenant |
 | `GET /transport` | for a member on NATS: what it publishes, hears, took and refused |
 | `GET /view` | the page to look at runs, with `--view yes` |
 | `POST /<path>` | a [`webhook`](#what-another-service-says-webhook) or an [`expose`](#a-door-for-others-expose) of the program, held to its own key |
+| `/<path>/runs/{id}`, and under it `/events`, `/answers`, `/cancel`, `/pass`, `/files/{name}` | a run begun through an `expose`, for whoever may see it |
+| `GET /<path>/openapi.json`, `POST /<path>/a2a` | what an `expose` takes and gives, and the same door for [another agent](#an-agent-to-others-a2a) |
+| `GET /org`, `GET /members`, `/members/{name}/...` | for an [organisation](ch13-02-workspaces.md) served whole: its programs, and any route of one of them |
 | `GET /health`, `GET /ready` | the probes, without a token |
 | `GET /metrics` | Prometheus metrics, with the token unless `--metrics open` |
 

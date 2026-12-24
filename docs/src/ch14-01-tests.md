@@ -779,7 +779,7 @@ test "a note that is too long goes up to the owner" {
 - `given id = "t-1"` says what `let id = uuid()` gives, so that the test can name it
   (`expect called charge(key: "t-1")`). A list, `["a", "b"]`, is for the ones made one after the other,
   as in a loop. With no such line the id is the engine's, the same each time. It is the same for
-  `random(1, 6)` (`given n = 4`, a number it could draw), for `random(team)`, `in_turn(team)` and `hold desk(one of team) -> who` (`given who = "ana"`, one of the list), for `run_id()`, `run_version()` and `env("NAME")`. An id, a number or a run's id that
+  `random(1, 6)` (`given n = 4`, a number it could draw), for `random(team)`, `in_turn(team)`, `least_busy(team)` and `hold desk(one of team) -> who` (`given who = "ana"`, one of the list), for `run_id()`, `run_version()` and `env("NAME")`. An id, a number or a run's id that
   no step made fails the test: it speaks of another way through the program than the one that was played.
 - What a run does side by side (the items of a `for … parallel`, the branches of a `parallel`) a test plays one after the other, in the
   order written, so that it comes out the same each time.

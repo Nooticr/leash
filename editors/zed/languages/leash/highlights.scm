@@ -174,7 +174,7 @@
     "task" "teaches" "team" "tenant" "test" "then" "timeout" "to" "tokens" "tool" "tool_call" "tools"
     "total" "trial" "trusted" "turns" "type" "unlimited" "unsure" "untrusted" "urgent" "verified" "wait" "wake" "watch" "webhook"
     "where" "with" "within" "without" "workflow" "workspace" "zone"
-    "mark" "hand" "refuse" "helped" "priority" "due" "assign" "stage" "next" "evidence" "comment" "taken" "attempts" "received"
+    "mark" "hand" "refuse" "helped" "seen" "suspend" "priority" "due" "assign" "stage" "next" "evidence" "comment" "taken" "attempts" "received"
     "web_search" "sandbox" "delegates" "makes" "package"))
 (clause
   (identifier) @constant
@@ -194,7 +194,7 @@
   (identifier) @keyword.repeat
   (#any-of? @keyword.repeat "parallel" "first" "limit" "isolated" "as" "it" "comes" "until"))
 (for_more
-  ["and" "each" "signal" "where"] @keyword.repeat)
+  ["and" "each" "signal" "where" "until" "once"] @keyword.repeat)
 ((identifier) @variable.special
   (#any-of? @variable.special "result" "today" "now" "case" "round" "previous" "failure" "source"))
 

@@ -1943,7 +1943,7 @@ impl<'f> Taint<'f> {
                 }
                 Step::Run(r) => self.run(r),
                 Step::Ask(a) => {
-                    for p in &a.people {
+                    for (role, p) in a.named() {
                         let Some(e) = &p.who else { continue };
                         let v = self.ev(e, &mut vec![]);
                         if let Some(o) = self.whole(&v).origin() {
@@ -1951,7 +1951,7 @@ impl<'f> Taint<'f> {
                                 a.line,
                                 format!(
                                     "`ask {}({})`: who is asked is named by untrusted text ({o}), and text someone outside the program wrote must not choose who decides: pick the name among the program's own, or say why it is safe with `.vouch(\"...\")`",
-                                    a.role, p.src
+                                    role, p.src
                                 ),
                             );
                         }

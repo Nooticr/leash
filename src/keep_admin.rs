@@ -64,13 +64,24 @@ pub fn notes(file: &File, board: &dyn Board, only: Option<&str>) -> Result<Value
         let mut list = serde_json::Map::new();
         for n in decls {
             let h = held.get(&n.name);
+            // Not written yet: what a run that reads it is given.
+            let start = || {
+                let env = crate::expr::Env {
+                    file,
+                    globals: &Default::default(),
+                    scopes: &[],
+                    agents: &[],
+                };
+                let v = crate::expr::eval(&n.default, &env, &[], &mut crate::host::NoHost);
+                v.unwrap_or(Value::Null)
+            };
             list.insert(
                 n.name.clone(),
                 json!({
                     "type": crate::expr::type_name(&n.ty),
                     "declared": true,
                     "kept": h.is_some(),
-                    "value": h.map(|h| h["value"].clone()).unwrap_or(Value::Null),
+                    "value": h.map(|h| h["value"].clone()).unwrap_or_else(start),
                     "version": h.map(|h| h["version"].clone()).unwrap_or(json!(0)),
                     "at": h.and_then(|h| h["at"].as_u64()).map(show),
                     "by": h.map(|h| h["by"].clone()),
@@ -160,13 +171,20 @@ fn item_json(i: &Value, owner: &str) -> Value {
         None => Value::Null,
     };
     let aside = crate::keep::is_aside(i);
+    // In a person's hands before its day, it says the day still.
+    let until = match &i["until"] {
+        Value::Null => &i["not_before"],
+        until => until,
+    };
     json!({"id": i["id"], "state": if aside { json!("aside") } else { i["state"].clone() }, "value": i["value"], "attempts": i["attempts"],
-        "reason": i["reason"], "until": until_text(&i["until"]), "taken_by": i["taken_by"], "by": i["by"],
+        "reason": i["reason"], "until": until_text(until), "taken_by": i["taken_by"], "by": i["by"],
         "in_hand": match i["person"].is_object() {
             true => json!({"by": i["person"]["by"], "who": i["person"]["who"], "from": i["person"]["from"],
-                "at": i["person"]["at"].as_u64().map(show)}),
+                "at": i["person"]["at"].as_u64().map(show), "begun": i["person"]["begun"].as_u64().map(show),
+                "with": i["person"]["with"]}),
             false => Value::Null,
         },
+        "draft": i["draft"],
         "priority": i["priority"].as_str().unwrap_or("normal"),
         "due": i["due"].as_u64().map(show), "overdue": crate::keep::overdue(i, now()),
         "assignee": assignee, "responsible": if assignee.is_empty() { owner } else { assignee },
@@ -424,6 +442,8 @@ pub struct Hand<'a> {
     pub said: &'a str,
     pub blocked: bool,
     pub evidence: Option<&'a Value>,
+    /// What there is of the work so far.
+    pub draft: Option<&'a Value>,
 }
 
 /// What a person may do with an item: what an operator may (`release`,
@@ -464,8 +484,11 @@ pub fn act_at(
     if what == "note" && said.is_empty() {
         return Err("`note` says something: `note`".into());
     }
-    if what == "pass" && hand.to.trim().is_empty() {
-        return Err("`pass` says to whom: `to`".into());
+    if ["pass", "share"].contains(&what) && hand.to.trim().is_empty() {
+        return Err(format!("`{what}` says to whom: `to`"));
+    }
+    if what == "draft" && hand.draft.is_none_or(Value::is_null) {
+        return Err("`draft` keeps what there is of the work: `value`".into());
     }
     let evidence = match hand.evidence {
         None => json!({}),
@@ -495,7 +518,11 @@ pub fn act_at(
         {
             return Err(format!("say who you are (`who`): `{what}` is a person's"));
         }
-    } else if ["take", "pass", "note"].contains(&what) {
+        crate::staff::says(file, hand.role, who)?;
+        if ["pass", "share"].contains(&what) {
+            crate::staff::known(file, "", hand.to)?;
+        }
+    } else if theirs && !["release", "close"].contains(&what) {
         return Err(format!(
             "`{queue}` is worked by the program alone: a queue whose items people take themselves says so, `queue {queue}: {} by {} for {}`",
             crate::expr::type_name(&q.ty),
@@ -516,6 +543,8 @@ pub fn act_at(
             done: !hand.blocked,
             work: evidence,
             wip: q.wip.map(|w| w as usize),
+            draft: hand.draft.cloned().unwrap_or_default(),
+            counted: file.asked.contains(crate::staff::WORKED),
         })
     } else {
         let who = match who {
@@ -613,6 +642,12 @@ pub fn add(
     )
 }
 
+fn may_look(file: &File, queue: &str, query: &str) -> bool {
+    let role = crate::serve::query_value(query, "as").unwrap_or("");
+    file.queue(queue)
+        .is_none_or(|q| q.seen.is_empty() || q.people.iter().chain(&q.seen).any(|r| r == role))
+}
+
 fn failed(m: String) -> (u16, Value) {
     (400, json!({"error": m}))
 }
@@ -651,6 +686,13 @@ pub fn route(
         ("GET", ["carried", "figures"]) if file.queue("figures").is_none() => {
             ok(figures(file, board, runs))
         }
+        // `seen by manager`: those, and who works its items; nobody else.
+        ("GET", ["carried", q]) if !may_look(file, q, query) => {
+            let q = file.queue(q).expect("a queue that says who sees it");
+            let who = q.people.iter().chain(&q.seen).map(String::as_str);
+            let who = who.collect::<Vec<_>>().join(", ");
+            (403, json!({"error": format!("the items of `{}` are seen by {who}: say as whom you look (`?as=`)", q.name)}))
+        }
         ("GET", ["carried", q]) => {
             let state = crate::serve::query_value(query, "state");
             ok(items(file, board, q, state).map(|i| json!({"items": i})))
@@ -670,11 +712,25 @@ pub fn route(
                     .into(),
             ),
         },
-        (
-            "POST",
-            ["carried", q, id, what @ ("take" | "pass" | "release" | "close" | "note" | "ready")],
-        ) => {
+        ("POST", ["carried", q, id, what])
+            if *what == "ready" || crate::people::ON_ITEM.contains(what) =>
+        {
             let of = |k: &str| body[k].as_str().unwrap_or("");
+            let takes: &[&str] = match *what {
+                "pass" => &["to", "reason"],
+                "share" => &["to"],
+                "note" => &["note"],
+                "draft" => &["value"],
+                "close" => &["outcome", "reason", "evidence"],
+                "ready" => &[],
+                _ => &["reason"],
+            };
+            // Said, and not dropped: what else is asked for is not done.
+            let known = |k: &&String| takes.contains(&k.as_str()) || *k == "as" || *k == "who";
+            if let Some(k) = body.as_object().into_iter().flatten().map(|(k, _)| k).find(|k| !known(k)) {
+                let all: Vec<String> = ["as", "who"].iter().chain(takes).map(|k| format!("`{k}`")).collect();
+                return failed(format!("`{what}` takes {}, not `{k}`", all.join(", ")));
+            }
             let blocked = match body["outcome"].as_str() {
                 None | Some("done") => false,
                 Some("blocked") => true,
@@ -688,6 +744,7 @@ pub fn route(
                 said: of(said),
                 blocked,
                 evidence: body.get("evidence").filter(|e| !e.is_null()),
+                draft: body.get("value"),
             };
             ok(act(file, board, q, id, what, &hand))
         }
@@ -910,9 +967,7 @@ fn print_notes(file: &File, n: &Value) {
                     }
                 );
             } else {
-                println!(
-                    "  {name:<16}   (not written yet: it is what the program says it starts as)"
-                );
+                println!("  {name:<16} = {value}   (not written yet: what the program says it starts as)");
             }
         }
     }
@@ -947,7 +1002,8 @@ pub fn notes_command(file: &File, board: &dyn Board, args: &[String]) -> Result<
 }
 
 /// `leash carried <program> [queue [state] | queue add JSON [replacing] [until DATE] |
-/// queue take|release|ready|drop ID | queue pass ID NAME | queue note ID WORDS |
+/// queue take|begin|release|ready|drop ID | queue pass|share ID NAME |
+/// queue note ID WORDS | queue draft ID JSON |
 /// queue close ID done|blocked [reason]]`, `by` the one who does it.
 pub fn carried_command(
     file: &File,
@@ -987,7 +1043,7 @@ pub fn carried_command(
             }
         }
         // (`ready` is a state as well as a word about one item, which names it.)
-        [q] | [q, _] if args.len() == 1 || !matches!(args[1].as_str(), "add" | "take" | "pass" | "note" | "release" | "drop" | "close") => {
+        [q] | [q, _] if args.len() == 1 || args[1] != "add" && args[1] != "drop" && !crate::people::ON_ITEM.contains(&args[1].as_str()) => {
             let state = args.get(1).map(String::as_str);
             if let Some(o) = file.queue(q).and_then(|d| d.owner.as_ref()) {
                 println!("owned by {o}: only the workflows it works in take or close these");
@@ -1043,6 +1099,9 @@ pub fn carried_command(
                         "    found again since: {}",
                         crate::expr::short(&i["newer"], 100)
                     );
+                }
+                if i["draft"].is_object() {
+                    println!("    draft by {}: {}", i["draft"]["who"].as_str().unwrap_or(""), crate::expr::short(&i["draft"]["value"], 100));
                 }
                 for (k, label) in [("stage", "stage"), ("next", "next")] {
                     if let Some(v) = i[k].as_str().filter(|v| !v.is_empty()) {
@@ -1112,15 +1171,17 @@ pub fn carried_command(
             )?;
             println!("{}", r);
         }
-        [q, what, id] if matches!(what.as_str(), "take" | "release" | "ready" | "drop") => {
+        [q, what, id] if matches!(what.as_str(), "take" | "begin" | "release" | "ready" | "drop") => {
             act(file, board, q, id, what, by)?;
             println!("`{id}` of `{q}`: {what} done");
         }
-        [q, what, id, words @ ..] if matches!(what.as_str(), "pass" | "note") && !words.is_empty() => {
+        [q, what, id, words @ ..] if matches!(what.as_str(), "pass" | "note" | "draft" | "share") && !words.is_empty() => {
             let words = words.join(" ");
-            let hand = match what == "pass" {
-                true => Hand { to: &words, ..*by },
-                false => Hand { said: &words, ..*by },
+            let value = serde_json::from_str(&words).unwrap_or_else(|_| json!(words));
+            let hand = match what.as_str() {
+                "pass" | "share" => Hand { to: &words, ..*by },
+                "draft" => Hand { draft: Some(&value), ..*by },
+                _ => Hand { said: &words, ..*by },
             };
             act(file, board, q, id, what, &hand)?;
             println!("`{id}` of `{q}`: {what} done");
@@ -1135,7 +1196,7 @@ pub fn carried_command(
             act(file, board, q, id, "close", &hand)?;
             println!("`{id}` of `{q}` is {how}");
         }
-        _ => return Err("usage: leash carried <program> [--figures | queue [state|overdue|aside] | queue add JSON [replacing] [until DATE] | queue take|release|ready|drop ID | queue pass ID NAME | queue note ID WORDS | queue close ID done|blocked [reason]] [--as ROLE --who NAME]".into()),
+        _ => return Err("usage: leash carried <program> [--figures | queue [state|overdue|aside] | queue add JSON [replacing] [until DATE] | queue take|begin|release|ready|drop ID | queue pass|share ID NAME | queue note ID WORDS | queue draft ID JSON | queue close ID done|blocked [reason]] [--as ROLE --who NAME]".into()),
     }
     Ok(0)
 }

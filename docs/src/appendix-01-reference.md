@@ -228,6 +228,8 @@ What to notice:
 | `use` | declare roles, context values, the engine's tools | [use roles and use context](#use-roles-and-use-context), [use tools](#use-tools) |
 | `uuid()` | an id nobody else has, the same when the run is played again | [uuid()](#uuid) |
 | `in_turn(list)` | the one of a list whose turn it is, over all the runs | [in_turn()](#in_turn) |
+| `least_busy(list)` | the one of a list of people who has the least open | [least_busy()](#least_busy) |
+| `worked(list)` | what each of these people has open and has done | [worked()](#worked) |
 | `random(a, b)`, `random(list)` | a whole number drawn between two, or one of a list; the same when the run is played again | [random()](#random) |
 | `run_id()` | the name of the run itself | [run_id()](#run_id) |
 | `run_version()` | the version of the program that the run is of | [run_version()](#run_version) |
@@ -413,6 +415,7 @@ main {
 import "<file>.leash"
 import "<file>" as <name>
 import "<file>" as <name>(<input>: <type>, ...)
+import "<file>.json" as <name>: <type>
 ```
 
 **Meaning.** A `.leash` file under the program's directory is read without
@@ -424,6 +427,9 @@ With inputs, the file is a template: inside it, `{input}` is one of the
 inputs, and `\{` writes a brace. The compiler refuses an input the file never
 reads, and a name the file reads that is not an input. `name(a, b)` is then a
 text, written wherever a text goes.
+
+With a type, the file is JSON and the name is a value of that type: `import "staff.json" as staff: List<Staff>`. What the file holds is held to the
+type by the compiler. It is part of the program: a run goes on with what the file held as it began.
 
 An import stays inside the program's directory.
 
@@ -3203,6 +3209,7 @@ system: "<system text>"
 autonomy: <auto | notify | ask>
 budget { credits: <number>  time: <duration> }
 access { run: [<role>, ...]  watch: [<role>, ...]  decide: [<role>, ...] }
+person: <role>(<person>, ...)
 schedule ...
 expose ...
 route ...
@@ -3221,6 +3228,7 @@ usually come first.
 | `autonomy:` | see [autonomy](#autonomy) |
 | `budget { credits: N  time: D }` | model turns (credits) and time spent in turns and calls, for this workflow |
 | `access { … }` | see [access](#access) |
+| `person: clerk(handler)` | every question to a `clerk` in it is for this person, unless the question names somebody ([Who the people are](ch11-08-people.md#who-the-people-are)) |
 | `schedule`, `expose`, `route`, `notes`, `on signal`, `on ready` | see their own entries |
 
 A task's system prompt is its agent's, then each workflow's around it
@@ -4263,8 +4271,12 @@ ask <role>[(<person>, ... | not <person>, not starter, ...)] -> <name>: <type> {
   [show: <value>]
   [ensure <condition> [else "<what it must be>"]] ...
   [teaches: <task>]
-  [else <role> after <duration>]
+  [priority <urgent | high | normal | low>]  [due <date> | due in <duration>]
+  [else <role> after <duration, a minute or more>]
+  [pass to <role>[(<person>, ...)] after <duration>] ...
+  [release after <duration>]  [suspend up to <duration>]
   [timeout <duration> then <notify ... | abort>]
+  [early: yes]
 }
 ```
 
@@ -4282,13 +4294,18 @@ that role too. `teaches: describe` keeps what the person
 says of `show` (a no, or a text of their own in its place) as an example for
 the task `describe`, which must `learn` from a [lessons](#lessons) store.
 
-- `ask clerk(case.handler)` is for that person of the role (a text, or a list of names; the role itself, or `none`, is
-  anyone of it); `ask clerk(not work(first).who, not starter)` for anyone but these. A name that untrusted text gives is
+- `ask clerk(case.handler)` is for that person of the role (a text, or a list of names; the role itself is
+  anyone of it, and a name that may be none says who is asked then, `?? "clerk"`); `ask clerk(not work(first).who, not starter)` for anyone but these. A name that untrusted text gives is
   refused. Once `else` has put it to another role, anyone of that role may answer, but those a `not` leaves out.
 - `work(<name>)` reads the answer: `.who`, `.role`, `.at`, `.reason`, `.asked`.
-- An open question is taken in hand (`claim`), passed on (`pass`), given back (`release`) and written about (`note`), by
-  `leash answer`, `POST /runs/{id}/answers` and, in a test, `answer <name> with claim as <role> who <person>`. While one person
-  has it, no other answers it. `leash worklist` and `GET /worklist` list what waits for a person.
+- An open question is taken in hand (`claim`, `begin`), passed on (`pass`), given back (`release`), written about (`note`), half answered (`draft`)
+  and shared with somebody who helps (`share`), by `leash answer`, `POST /runs/{id}/answers` and, in a test, `answer <name> with claim as <role>
+  who <person>`. While one person has it, no other answers it, but those it is shared with. `leash worklist` and `GET /worklist` list what waits for a
+  person, by `priority` and `due`; `leash next` and `POST /worklist/next` hand out the first.
+- `pass to manager("mia") after 1d` makes it theirs and nobody else's; several are in the order of time. `release after 2h` counts from when it was
+  taken. `suspend up to 5d` lets whoever has it stop its time (`suspend`, `resume`), for so long in all: `else`, `pass to` and `timeout` wait too.
+- `early: yes` puts it as its workflow begins, and it may be answered before its turn. It reads what the workflow is given and nothing a step makes, has no
+  `timeout`, `else`, `pass to`, `release` or `suspend`, and stands in no `if` and no loop ([Before its turn](ch11-08-people.md#before-its-turn)).
 
 **Example.**
 
@@ -4394,7 +4411,7 @@ main {
   yield <value>
 }
 [<name> =] for <item> in <list> parallel <N> { ... } once <count | condition> [as <early>] { <steps> }
-[<name> =] for <item> in <list> and each signal <signal> [where <condition>] parallel <N> { ... }
+[<name> =] for <item> in <list> and each signal <signal> [where <condition>] [until once | until <condition>] parallel <N> { ... }
 [<name> =] for <item> in <answer>[.sentences | .lines | .paragraphs] as it comes { ... }
 for (<a>, <b>) in <list of tuples> { ... }
 ```
@@ -4411,7 +4428,9 @@ yields, in the order of the list, whatever order they finish in.
   those still under way. `early` is what they yielded, in the order they came, for this block alone. A condition that
   reads it, `once early.sum >= 100 as early`, is asked each time an item comes in.
 - `and each signal claim where c.case == id`: each signal that fits is one item more. The loop ends when no item is
-  under way and none has come. With `parallel`; without `first` and `trip`.
+  under way and none has come. With `parallel`; without `first` and `trip`. `until once`: none is taken any more when the
+  `once` after the loop has what it asks for. `until yard.closed`: none is taken once this holds, of the notes as they
+  stand when it would be; the `where` reads them as they stood when the loop began.
 - Without `isolated`, a failure stops the loop and the run: no new item is begun, and those under way end where they are, before their next step.
 - `isolated as lost`: an item that fails is set aside; the others go on.
   The loop gives what the others yielded, and `lost` is a
@@ -4525,7 +4544,9 @@ early, most often from an `if` or a `match` inside it.
   what it yielded before stays. The loop goes on with the next item. In a
   `repeat`, the round's condition is not read: it counts as not met.
 - `break`: the item ends there, and no later item (or round) is begun. The
-  loop gives what was yielded up to then.
+  loop gives what was yielded up to then. A `repeat` with a name gives the
+  last value yielded: one left by a `break` before any round yielded has none
+  to give, and fails there. Yield first, then `break`.
 - The journal says where: `item.skipped` for a `continue`, `loop.broke` for
   a `break`. A run played again leaves the loop at the same item, and
   `leash audit` does not owe the steps after it.
@@ -4975,7 +4996,9 @@ workflow desk() -> Text {
 **Meaning.** Plays the block while this run holds every [lock](#lock) named,
 and lets go as it ends, whichever way it ends. It waits until they are free,
 an hour or as long as `within` says (`within 0s`: not at all); not had in
-time, the `else` is played, or the step fails and says who holds them.
+time, the `else` is played, or the step fails and says who holds them. Two
+branches of one `parallel`, or two items of a loop played side by side, keep
+each other out like two runs do.
 `shared` holds a lock with others who hold it `shared`. Several are taken
 together, or none is. A name the block makes is read after it, unless there
 is an `else`; with a name of its own, a `hold` is what its blocks `yield`. A
@@ -5082,6 +5105,59 @@ use roles { owner, clerk }
 
 workflow check(id: Text, team: List<Text>) -> Text {
   let who = in_turn(team)
+  ask clerk(who) -> fine: Bool { label: "In order?"  show: id }
+  return "{who}: {fine}"
+}
+```
+
+[SPEC §8, A name nobody else has](https://github.com/nooticr/leash/blob/main/SPEC.md#a-name-nobody-else-has-uuid)
+
+### least_busy()
+
+```leash,fragment
+let <name> = least_busy(<List>)
+```
+
+**Meaning.** The one of a list of people who has the fewest questions and items open, over all the runs of the program: of two who have as many, the
+one who was given something longest ago, then the first of the list. The list is of names, or of records with a `name`. What counts is what is
+theirs: a question put to them alone, taken by them or passed on to them, and an item of a queue in their hands. A step of its own, on the
+journal (`least.given`). An empty list fails the workflow. In a test, each `run` goes on from the one before, and `given who = "ana"` says who it is.
+
+**Example.**
+
+```leash
+use roles { owner, clerk }
+
+workflow check(id: Text, team: List<Text>) -> Text {
+  let who = least_busy(team)
+  ask clerk(who) -> fine: Bool { label: "In order?"  show: id }
+  return "{who}: {fine}"
+}
+```
+
+[SPEC §8, A name nobody else has](https://github.com/nooticr/leash/blob/main/SPEC.md#a-name-nobody-else-has-uuid)
+
+### worked()
+
+```leash,fragment
+let <name> = worked(<List>)
+```
+
+**Meaning.** What each of these people has open and has done, over all the runs of the program: a `List<PersonWork>`, in the order of the list. A
+`PersonWork` has `who`, `open` and `done` (how many questions and items), `minutes` (how long they had what they did in hand, in all),
+`last` (a `Text?`, the moment of the latest) and `steps`, a `Map<Int>` of how often they did each: `"claim.paid"` is the question `paid` of the workflow `claim`,
+`"fixes"` an item of that queue. It is counted from the first run of a program that says `worked` or `least_busy`; nothing done before is.
+A step of its own, on the journal (`worked.counted`). In a test, `given team = [PersonWork { ... }]` says it.
+
+**Example.**
+
+```leash
+use roles { owner, clerk }
+
+workflow check(id: Text, team: List<Text>) -> Text {
+  let all = worked(team)
+  let first = all.sort_by(p => 0 - (p.steps.get("check.fine") ?? 0))
+  let who = first.map(p => p.who).first() ?? "clerk"
   ask clerk(who) -> fine: Bool { label: "In order?"  show: id }
   return "{who}: {fine}"
 }
@@ -5813,6 +5889,8 @@ access {
   run:    [<role>, ...]
   watch:  [<role>, ...]
   decide: [<role>, ...]
+  [cancel: [...]] [pause: [...]] [tell: [...]] [fork: [...]]
+  [pass: [...]] [offered: [...]] [taken: [...]]
 }
 ```
 
@@ -5822,6 +5900,11 @@ told what is notified, speak to its agents. An `ask` step names whom it asks its
 may run the workflow, unless `--as` says who. A nested workflow may narrow
 its parent's access, never widen it. A workflow that runs another cannot be
 started by a role the other does not allow.
+
+The rest is said where it differs. `cancel`, `pause`, `tell` and `fork`: who may stop a run, hold it up, speak to its agents and
+begin again from a point of it, instead of those who may run it. `pass`: who hands a question on, instead of whoever has it.
+`offered` and `taken`: who sees, on their [worklist](ch11-08-people.md#who-sees-it-and-who-may-meddle), the questions nobody has taken, and those in
+somebody's hands, beside those they are for.
 
 **Example.**
 
@@ -6868,7 +6951,7 @@ workflow weekly() -> Text {
 ### queue
 
 ```leash,fragment
-queue <name>: <record type> by <field> [owned by <agent>] [helped by <agent>, ...] [for <role>, ...]
+queue <name>: <record type> by <field> [owned by <agent>] [helped by <agent>, ...] [for <role>, ...] [seen by <role>, ...]
     [at most <N> taken] [at most <N> attempts] [evidence <type>]
 ```
 
@@ -6879,9 +6962,9 @@ Items are put, taken and closed with the [queue steps](#queue-steps-add-defer-cl
 `owned by reviews`: only the workflows run by that agent take, close or begin
 on its items; any workflow hands work over with `add` and `defer`, and reads
 where an item stands with `q.status(key)`. `helped by care`: workflows of
-`care` may add evidence and a comment with `mark`. `for clerk, manager`: people of these roles take, pass on,
-release, note and close its items by hand, each under their name, and find them on their
-[worklist](ch11-08-people.md#a-queue-that-people-work). `at most 2 taken`: no more
+`care` may add evidence and a comment with `mark`. `for clerk, manager`: people of these roles take, begin, pass on, share,
+release, note, draft and close its items by hand, each under their name, and find them on their
+[worklist](ch11-08-people.md#a-queue-that-people-work). `seen by manager`: these roles see them there too, and nobody else but the `for` roles does. `at most 2 taken`: no more
 than two items held at once. An item whose run failed waits before it is
 ready again (five minutes, then four times longer each time, six hours at
 most) and comes after those that have not failed; after three failed runs, or

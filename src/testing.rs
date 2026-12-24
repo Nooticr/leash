@@ -235,11 +235,11 @@ fn runs_begun(
 /// Whether a `given` of this name says what a step makes (`let id = uuid()`),
 /// and not what a note or a figure of the team holds.
 fn made_by_a_step(file: &File, wf: &Workflow, name: &str) -> bool {
-    use crate::ast::Making::{Chance, Id, Run, Turn, Version};
+    use crate::ast::Making::{Chance, Id, Least, Run, Turn, Version, Worked};
     file.metric(name).is_none()
         && !wf.body.notes.iter().any(|n| n.name == name)
         && match crate::memory::made(file, name) {
-            Some(u) => matches!(u.what, Id | Chance | Turn | Run | Version),
+            Some(u) => matches!(u.what, Id | Chance | Turn | Least | Worked | Run | Version),
             None => crate::memory::given_by(file, name).is_some(),
         }
 }
@@ -258,13 +258,13 @@ fn calls_seen(file: &File, e: &Expectation, events: &[Value], scope: &Value) -> 
     let mut keys = std::collections::HashSet::new();
     let sent = events.iter().filter_map(|ev| match &ev["kind"] {
         k if k == "tool.called" && ev["data"]["by"] != "ensure" => Some(&ev["data"]),
+        k if k == "handler.called" => Some(&ev["data"]),
         _ => on_its_way(events, ev),
     });
     let call = |d: &'_ Value| -> (String, Value) {
-        (
-            d["tool"].as_str().unwrap_or("").to_string(),
-            d["args"].clone(),
-        )
+        // (A function of the application is given nothing the run says.)
+        let name = d["tool"].as_str().or(d["handler"].as_str());
+        (name.unwrap_or("").to_string(), d["args"].clone())
     };
     let tries: Vec<(String, Value)> = sent.clone().map(call).collect();
     let made: Vec<(String, Value)> = sent
@@ -429,11 +429,7 @@ pub(crate) fn eval_with(
         .agents
         .iter()
         .map(|a| (a.name.clone(), Value::String(a.name.clone())))
-        .chain(
-            file.texts
-                .iter()
-                .map(|t| (t.name.clone(), Value::String(t.content.clone()))),
-        )
+        .chain(file.texts.iter().map(|t| (t.name.clone(), t.value.clone())))
         .collect();
     let scopes = [scope];
     let env = Env {
@@ -828,19 +824,20 @@ fn by_hand(
     h: &crate::ast::ItemHand,
     now: u64,
 ) -> Result<Value, String> {
-    let text = |e: &Expr| eval_in(file, e, &Value::Null).map(|v| crate::expr::text(&v));
-    let said = h.said.as_ref().map(text).transpose()?.unwrap_or_default();
-    let evidence = h.evidence.as_ref();
-    let evidence = evidence
-        .map(|e| eval_in(file, e, &Value::Null))
-        .transpose()?;
+    let of = |e: &Expr| eval_in(file, e, &Value::Null);
+    let text = |e: &Expr| of(e).map(|v| crate::expr::text(&v));
+    let words = h.said.as_ref().map(of).transpose()?;
+    let said = words.as_ref().map(crate::expr::text).unwrap_or_default();
+    let evidence = h.evidence.as_ref().map(of).transpose()?;
+    let to = ["pass", "share"].contains(&h.what.as_str());
     let hand = crate::keep_admin::Hand {
         role: h.by.role.as_deref().unwrap_or(""),
         who: &h.by.who,
-        to: if h.what == "pass" { &said } else { "" },
-        said: if h.what == "pass" { "" } else { &said },
+        to: if to { &said } else { "" },
+        said: if to { "" } else { &said },
         blocked: h.blocked,
         evidence: evidence.as_ref(),
+        draft: words.as_ref(),
     };
     crate::keep_admin::act_at(file, board, &h.queue, &text(&h.id)?, &h.what, &hand, now)
 }
@@ -1101,6 +1098,16 @@ impl Host for TestHost<'_> {
             v if *n == 1 => Some(v),
             _ => None,
         }
+    }
+
+    fn given_whole(&mut self, name: &str) -> Option<Value> {
+        let said = self.test.steps.iter().find_map(|s| match s {
+            TestStep::Given(n, e) if n == name => eval_in(self.file, e, &Value::Null).ok(),
+            _ => None,
+        })?;
+        let mut asked = self.asked.lock().unwrap();
+        *asked.entry(format!("given\u{0}{name}")).or_default() += 1;
+        Some(said)
     }
 
     fn tool_was_late(&mut self, full: &str, args: &Value) {
@@ -1599,6 +1606,7 @@ fn given_run(
         from: if after.is_some() { from } else { 0 },
         after: None,
         begun: w.body.one_per.is_some(),
+        at_work: !over && g.state != "waiting",
     })
 }
 
@@ -1614,8 +1622,7 @@ fn reacher(runs: crate::runtime::others::Runs) -> crate::others::Reacher<'static
             .find(|g| g.workflow == ask.workflow && g.stands["run"] == ask.run.as_str());
         let Some(one) = one else { return Ok(false) };
         if ask.tell.is_some() {
-            // One that waits has no agent at work.
-            return Ok(one.stands["state"] != "waiting");
+            return Ok(one.at_work);
         }
         let s = &mut one.stands;
         (s["state"], s["alive"], s["error"]) =
@@ -2482,7 +2489,9 @@ fn play_run<'f>(
                         // One of a list may be anything: that it is one of
                         // them is looked at when the step is reached.
                         let any = match made {
-                            Some(u) => u.of_list().is_some(),
+                            Some(u) => {
+                                u.of_list().is_some() || u.what == crate::ast::Making::Worked
+                            }
                             None => crate::memory::given_by(file, name).is_some(),
                         };
                         let fits = |v: &&Value| match drawn {
@@ -2614,11 +2623,21 @@ fn play_run<'f>(
     let frozen = frozen.or(world.clock);
     // What each queue holds before the run, as earlier runs left it.
     let start = frozen.unwrap_or_else(crate::inbox::now_ms);
-    for s in &test.steps {
-        if let TestStep::GivenQueue(q, e, line) = s {
-            if let Err(m) = given_queue(file, &*board, q, e, start) {
-                fail(&mut report, format!("line {line}: given queue {q}: {m}"));
+    // And what people had done with them.
+    for (i, s) in test.steps.iter().enumerate() {
+        match s {
+            TestStep::GivenQueue(q, e, line) => {
+                if let Err(m) = given_queue(file, &*board, q, e, start) {
+                    fail(&mut report, format!("line {line}: given queue {q}: {m}"));
+                }
             }
+            TestStep::ItemHand(h) if h.early => {
+                used[i] = true;
+                if let Err(m) = as_expected(Some(&h.by), by_hand(file, &*board, h, start)) {
+                    fail(&mut report, format!("{} {}: {m}", h.what, h.queue));
+                }
+            }
+            _ => {}
         }
     }
     // The runs of other workflows, as this one finds them.
@@ -3351,15 +3370,37 @@ fn play_run<'f>(
                         .as_ref()
                         .map(|b| b.who.as_str())
                         .filter(|w| !w.is_empty());
+                    // One of the program's people, where it says who they are.
+                    let one = match by {
+                        Some(_) => crate::staff::says(file, role, who.unwrap_or("")),
+                        None => Ok(()),
+                    };
                     let done = match crate::people::HANDS.contains(&choice.as_str()) {
+                        _ if one.is_err() => one,
                         true => {
                             let words = value.as_ref().and_then(Value::as_str);
-                            let (to, note) = match choice.as_str() {
-                                "pass" => (words, None),
-                                _ => (None, words),
+                            let mut with = crate::people::Doing {
+                                at: Some(frozen.unwrap_or_else(crate::inbox::now_ms) + skew),
+                                ..Default::default()
                             };
+                            match choice.as_str() {
+                                "pass" | "share" => with.to = words,
+                                "draft" => with.value = value.as_ref(),
+                                _ => with.note = words,
+                            }
                             let me = crate::people::Person::new(role, who);
-                            journal.record_hand(&id, choice, &me, to, note)
+                            let to = with.to.map(|to| crate::staff::known(file, "", to));
+                            match to.transpose() {
+                                Ok(_) => {
+                                    let done = journal.record_hand(&id, choice, &me, &with);
+                                    let open = journal.pending();
+                                    let its = open.iter().find(|q| q["data"]["id"] == *id);
+                                    let at = with.at.unwrap_or(0);
+                                    crate::staff::moved(&*board, its, at);
+                                    done
+                                }
+                                Err(m) => Err(m),
+                            }
                         }
                         false => {
                             let done = journal.record_answer_as(&id, choice, value, role, who);

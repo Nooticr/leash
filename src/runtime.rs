@@ -591,56 +591,62 @@ pub fn not_for_role(why: &str) -> bool {
 }
 
 /// Who may tell a run to stop: whoever began it, whoever may run its
-/// workflow, whoever decides in it. A workflow that says nothing of who
-/// runs it or decides in it is stopped by anyone who can reach it.
+/// workflow, whoever decides in it, or whom it names (`access { cancel: … }`),
+/// and then nobody else. A workflow that says nothing of who runs it or
+/// decides in it is stopped by anyone who can reach it.
 pub fn may_cancel(wf: &Workflow, role: &str, began: &str) -> Result<(), String> {
+    may_stop(wf, "cancel", role, began)
+}
+
+/// The same for `cancel`, or `pause`: to hold it, and let it go on.
+pub fn may_stop(wf: &Workflow, what: &str, role: &str, began: &str) -> Result<(), String> {
     let Some(acc) = &wf.body.access else {
         return Ok(());
     };
-    if acc.run.is_empty() && acc.decide.is_empty() {
+    let own = acc.own(what).is_some();
+    let who = acc.who(what);
+    let theirs = !own && !role.is_empty() && role == began;
+    if who.is_empty() && !own || theirs || who.iter().any(|r| *r == role) {
         return Ok(());
     }
-    if (!role.is_empty() && role == began) || acc.run.iter().chain(&acc.decide).any(|r| r == role) {
-        return Ok(());
-    }
-    let mut who: Vec<&str> = vec![];
-    for r in acc.run.iter().chain(&acc.decide) {
-        if !who.contains(&r.as_str()) {
-            who.push(r);
-        }
-    }
+    let who = who.iter().map(|r| r.as_str()).collect::<Vec<_>>();
     Err(format!(
-        "role `{role}` may not stop `{}`: that is for whoever began the run, runs the workflow or decides in it ({})",
+        "role `{role}` may not {} `{}`: that is for {}",
+        if what == "cancel" { "stop" } else { "pause" },
         wf.name,
-        who.join(", ")
+        match own {
+            true => who.join(", "),
+            false => format!(
+                "whoever began the run, runs the workflow or decides in it ({})",
+                who.join(", ")
+            ),
+        }
     ))
 }
 
 /// Whether `role` may say something to the agents of a run of `wf`: a role
-/// that decides in it, or one that runs it where nobody is said to decide.
-/// Not whoever began it: what a visitor writes is not the program's own word,
-/// and an agent that acts is kept from it.
+/// that decides in it, or one that runs it where nobody is said to decide,
+/// or whom it names (`access { tell: … }`). Not whoever began it: what a
+/// visitor writes is not the program's own word, and an agent that acts is
+/// kept from it.
 pub fn may_tell(wf: &Workflow, role: &str) -> Result<(), String> {
     let Some(acc) = &wf.body.access else {
         return Ok(());
     };
-    let who = if acc.decide.is_empty() {
-        &acc.run
-    } else {
-        &acc.decide
-    };
-    if who.is_empty() || who.iter().any(|r| r == role) {
+    let own = acc.own("tell").is_some();
+    let who = acc.who("tell");
+    if who.is_empty() && !own || who.iter().any(|r| *r == role) {
         return Ok(());
     }
+    let who = who.iter().map(|r| r.as_str()).collect::<Vec<_>>();
     Err(format!(
-        "role `{role}` may not speak to the agents of `{}`: that is for whoever {} it ({})",
+        "role `{role}` may not speak to the agents of `{}`: that is for {}",
         wf.name,
-        if acc.decide.is_empty() {
-            "runs"
-        } else {
-            "decides in"
-        },
-        who.join(", ")
+        match (own, acc.decide.is_empty()) {
+            (true, _) => who.join(", "),
+            (_, true) => format!("whoever runs it ({})", who.join(", ")),
+            _ => format!("whoever decides in it ({})", who.join(", ")),
+        }
     ))
 }
 
@@ -652,20 +658,16 @@ pub fn may_fork(wf: &Workflow, role: &str, changes: bool) -> Result<(), String> 
     let Some(acc) = &wf.body.access else {
         return Ok(());
     };
-    let who: Vec<&String> = match changes && !acc.decide.is_empty() {
+    let own = acc.own("fork").is_some();
+    let who: Vec<&String> = match changes && !acc.decide.is_empty() && !own {
         true => acc.decide.iter().collect(),
-        false => acc.run.iter().chain(&acc.decide).collect(),
+        false => acc.who("fork"),
     };
-    if acc.run.is_empty() && acc.decide.is_empty() || who.iter().any(|r| *r == role) {
+    let anyone = !own && acc.run.is_empty() && acc.decide.is_empty();
+    if anyone || who.iter().any(|r| *r == role) {
         return Ok(());
     }
-    let mut each: Vec<&str> = vec![];
-    for r in &who {
-        if !each.contains(&r.as_str()) {
-            each.push(r);
-        }
-    }
-    let who = each;
+    let who: Vec<&str> = who.iter().map(|r| r.as_str()).collect();
     Err(format!(
         "role `{role}` may not go back in a run of `{}`{}: that is for {}",
         wf.name,
@@ -796,7 +798,7 @@ pub fn plain_inputs(file: &File, wf: &Workflow, given: &[(String, Expr)]) -> Res
     let globals: HashMap<String, Value> = file
         .texts
         .iter()
-        .map(|t| (t.name.clone(), Value::String(t.content.clone())))
+        .map(|t| (t.name.clone(), t.value.clone()))
         .collect();
     let env = Env {
         file,
@@ -1338,6 +1340,9 @@ pub struct Runtime<'a, 'h> {
     beside: bool,
     /// The items that have come in of loops that somebody counts (`once 2`).
     counted: Arc<Mutex<branches::Counted>>,
+    /// The branch that begins once so many items of the loop played here have
+    /// come in, and how many.
+    counter: Option<(&'a Branch, usize)>,
     /// The debugger told of each step, if one is attached, and the levels
     /// the run is inside, as it shows them (kept only for it).
     debug: Option<Arc<dyn Debugger + 'a>>,
@@ -1372,7 +1377,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             globals: file
                 .texts
                 .iter()
-                .map(|t| (t.name.clone(), Value::String(t.content.clone())))
+                .map(|t| (t.name.clone(), t.value.clone()))
                 .collect(),
             scopes: vec![],
             item_at: None,
@@ -1472,6 +1477,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             racing: false,
             beside: false,
             counted: Default::default(),
+            counter: None,
             debug: None,
             frames: vec![],
         }
@@ -1544,41 +1550,68 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
     /// A question nobody answered for as long as its `else <role> after`
     /// says is put to that role as well: on record (`ask.escalated`), once.
-    fn escalate_asks(&mut self) {
+    /// Looked at by the step that put it, for its own.
+    fn escalate_asks(&mut self, a: &str) {
+        use crate::people::ByTime;
         let now = self.clock();
-        for ask in self.journal.pending() {
-            let d = &ask["data"];
-            let b = &d["context"]["backup"];
-            let (Some(to), Some(after)) = (b["to"].as_str(), b["after"].as_str()) else {
-                continue;
-            };
-            if d["backup"].is_string() {
-                continue;
+        let own = |j: &Journal| j.pending_of(|at| at.starts_with(a));
+        // Each changes whose it is, and with it what time does next.
+        while let Some((ask, at, what)) = self.journal.with(|j| {
+            own(j).into_iter().find_map(|q| {
+                let (at, what) = crate::people::by_time(&q).into_iter().next()?;
+                (at <= now).then_some((q, at, what))
+            })
+        }) {
+            let (d, context) = (&ask["data"], &ask["data"]["context"]);
+            let of = |k: &str| ask[k].as_str().unwrap_or("").to_string();
+            let id = d["id"].as_str().unwrap_or("");
+            let had = &d["claimed"]["who"];
+            match what {
+                ByTime::Backup => {
+                    let b = &context["backup"];
+                    let said =
+                        json!({"id": id, "to": b["to"], "after": b["after"], "from": d["roles"]});
+                    let key = key_of(&[id, "backup"]);
+                    self.emit_new(&of("addr"), &of("path"), "ask.escalated", key, said);
+                }
+                ByTime::Pass(i) => {
+                    let m = &context["moves"][i];
+                    let said = json!({"id": id, "to": m["to"], "only": m["only"], "after": m["after"],
+                        "from": d["roles"], "held": had});
+                    let key = key_of(&[id, "pass", &i.to_string()]);
+                    self.emit_new(&of("addr"), &of("path"), "ask.moved", key, said);
+                }
+                ByTime::Release => {
+                    let said = json!({"id": id, "n": d["n"], "by": "", "who": "", "at": at,
+                        "after": context["release"], "from": had});
+                    let key = key_of(&[id, "release", &d["claimed"]["at"].to_string()]);
+                    self.emit_new(&of("addr"), &of("path"), "ask.released", key, said);
+                }
             }
-            let since = d["at"].as_u64().or(ask["ts"].as_u64()).unwrap_or(u64::MAX);
-            let limit = expr::duration_ms(after).unwrap_or(i64::MAX).max(0) as u64;
-            if now.saturating_sub(since) < limit {
-                continue;
+            if let (true, Some(board)) = (context["counted"].is_u64(), &self.board) {
+                let open = self.journal.with(|j| own(j));
+                let now_its = open.iter().find(|q| q["data"]["id"] == id);
+                crate::staff::moved(&**board, now_its, now);
             }
-            let id = d["id"].as_str().unwrap_or("").to_string();
-            let (addr, path) = (
-                ask["addr"].as_str().unwrap_or("").to_string(),
-                ask["path"].as_str().unwrap_or("").to_string(),
-            );
-            self.emit_new(
-                &addr,
-                &path,
-                "ask.escalated",
-                key_of(&[&id, "backup"]),
-                json!({"id": id, "to": to, "after": after, "from": d["roles"]}),
-            );
         }
+    }
+
+    /// Whether an open question has been open for so long, by the run's
+    /// clock.
+    fn open_so_long(&self, id: &str, ms: u64) -> bool {
+        let now = self.clock();
+        self.journal.with(|j| {
+            let open = j.pending_of(|_| true);
+            let ask = open.iter().rev().find(|q| q["data"]["id"] == id);
+            let at = ask.and_then(|q| crate::people::open_for(q, ms));
+            at.is_some_and(|at| at <= now)
+        })
     }
 
     /// A question of the policy left unanswered past its `timeout` is a no:
     /// a run does not wait on a person for ever.
     fn expire_approvals(&mut self, a: &str) {
-        self.escalate_asks();
+        self.escalate_asks(a);
         for ap in self.journal.approvals(a) {
             // The same rule that named who is asked: the first that speaks
             // of this tool, with a time limit or without one.
@@ -1597,8 +1630,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     })
                     .flatten(),
             };
-            let waited = self.clock().saturating_sub(ap.at);
-            if ap.answer.is_none() && limit.is_some_and(|l| waited >= l as u64) {
+            let limit = limit.filter(|_| ap.answer.is_none());
+            if limit.is_some_and(|l| self.open_so_long(&ap.id, l.max(0) as u64)) {
                 self.journal.time_out(&ap.id);
             }
         }
@@ -1788,6 +1821,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             racing: self.racing,
             beside: self.beside,
             counted: self.counted.clone(),
+            counter: self.counter,
             debug: self.debug.clone(),
             frames: self.frames.clone(),
         }
@@ -1809,6 +1843,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if matches!(out, Outcome::Waiting) {
             self.say_paused(wf, false);
         }
+        self.uncount_withdrawn(!matches!(out, Outcome::Waiting));
         // A run that is over lets go of the work it took and did not close:
         // the next run finds it ready, one attempt older. A run played again
         // from a journal that has ended holds nothing, and writes nothing.
@@ -2581,8 +2616,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if !matches!(stop, Stop::Cancelled) {
             return Err(stop);
         }
-        if self.no_sleep && self.halt.lost() {
-            self.let_finish(a, p);
+        match self.no_sleep {
+            true if self.halt.lost() => self.let_finish(a, p),
+            true => {}
+            false => self.cut_off(a, p),
         }
         let called: Vec<(u32, Value)> = self.journal.with(|j| {
             let over: HashSet<&str> = j
@@ -2593,7 +2630,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let calls = j.at(a).filter(|e| e["kind"] == "workflow.called");
             calls
                 .filter(|e| !over.contains(e["data"]["child"].as_str().unwrap_or("")))
-                .map(|e| (e["n"].as_u64().unwrap_or(0) as u32, e["data"].clone()))
+                .map(|e| (crate::journal::try_of(e), e["data"].clone()))
                 .collect()
         });
         for (attempt, d) in called {
@@ -2613,6 +2650,78 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
         }
         Err(stop)
+    }
+
+    /// The calls this step had sent when the process died, and whose answer
+    /// never came, now that the step is over (another way won its race, the
+    /// run was cancelled): what was done outside is to be known. A tool that
+    /// does its thing once is asked again under the call's own key, and says
+    /// what it did; of any other it is put on record that nobody knows.
+    pub(super) fn cut_off(&mut self, a: &str, p: &str) {
+        let (sent, agent) = self.journal.with(|j| {
+            let mut sent: Vec<(u32, Value)> = vec![];
+            for e in j.at(a).filter(|e| e["data"]["by"].is_null()) {
+                match e["kind"].as_str() {
+                    Some("tool.called") => {
+                        let data = crate::journal::as_it_was(e)["data"].clone();
+                        sent.push((crate::journal::try_of(e), data));
+                    }
+                    Some("tool.returned") => {
+                        let of = sent
+                            .iter()
+                            .position(|(_, d)| d["tool"] == e["data"]["tool"]);
+                        of.map(|i| sent.remove(i));
+                    }
+                    _ => {}
+                }
+            }
+            let task = j.at(a).rev().find(|e| e["kind"] == "task.started");
+            let agent = task.and_then(|e| e["data"]["agent"].as_str().map(String::from));
+            (sent, agent)
+        });
+        for (n, call) in sent {
+            let (full, args) = (call["tool"].as_str().unwrap_or(""), &call["args"]);
+            let ours = full.starts_with("leash.") || crate::made::is(full);
+            if ours
+                || self.file.offered_workflow(full).is_some()
+                || !self.file.contract(full).is_none_or(crate::taint::acts)
+            {
+                continue;
+            }
+            let agent = call["agent"].as_str().or(agent.as_deref());
+            let key = call["key"].as_str().unwrap_or("");
+            let fence = crate::data_policy::Fence::new(self.file, None, self.host.live());
+            let pin = match self.file.is_once(full) && !key.is_empty() {
+                true => fence.call(self.file, agent, full, args).ok(),
+                false => None,
+            };
+            let d = match pin {
+                None => {
+                    let why = "the process ended before it answered, and the step it is of is over: nobody knows whether it was done";
+                    json!({"tool": full, "ok": false, "key": key, "result": why, "doubt": true})
+                }
+                Some(_pin) => {
+                    let said = self.tool_from(a, agent, full, args, key);
+                    if let Some(Some(by)) = self.file.once_of(full) {
+                        if let Some(value) = crate::once::value_text(&args[by]) {
+                            let text = said.as_ref().map(expr::text);
+                            let of = match &text {
+                                Ok(t) => Ok((t.as_str(), true)),
+                                Err(m) => Err(m.as_str()),
+                            };
+                            self.once_settle(full, &value, of);
+                        }
+                    }
+                    let (ok, shown) = match said {
+                        Ok(v) => (true, expr::short(&v, 400)),
+                        Err(m) => (false, m),
+                    };
+                    json!({"tool": full, "ok": ok, "key": key, "result": shown})
+                }
+            };
+            self.journal.with(|j| j.write_past(a, n));
+            self.emit(a, p, "tool.returned", n, d);
+        }
     }
 
     /// In a test, the calls that an agent has out when its way lost the race:
@@ -3226,6 +3335,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let work_v = self.work_value(q, work)?;
                 let why = self.reason_of(reason.as_ref())?;
                 let now = self.clock();
+                // With its own queue forgotten it would be open in both, and
+                // done twice.
+                let same =
+                    |o: &&crate::ast::QueueDecl| o.name != *queue && o.ty == q.ty && o.by == q.by;
+                let others = self.file.queues.iter().filter(same);
+                for o in others.filter(|_| from.is_none()) {
+                    let at = crate::until::status(o, &id, &*board, now).map_err(&fail)?;
+                    let state = at["state"].as_str().unwrap_or("none");
+                    if ["ready", "deferred", "taken"].contains(&state) {
+                        return Err(fail(format!(
+                            "`{id}` is open in `{0}` too: `hand {0} ... to {queue}` closes it there (`add {queue} ...` puts a second one beside it)",
+                            o.name
+                        )));
+                    }
+                }
                 let after = |d: &Option<String>| {
                     d.as_deref()
                         .and_then(expr::duration_ms)
@@ -3469,6 +3593,40 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// What a step says of an item as work, worked out: `{priority, due
     /// (ms), assignee, stage, next, evidence, comment}`, only what it says.
     fn work_value(&mut self, q: &crate::ast::QueueDecl, w: &crate::ast::Work) -> R<Value> {
+        let mut out = self.pressing(w)?;
+        for (k, e) in [
+            ("assignee", &w.assign),
+            ("stage", &w.stage),
+            ("next", &w.next),
+            ("comment", &w.comment),
+        ] {
+            if let Some(e) = e {
+                let v = self.ev(e)?;
+                out.insert(k.into(), json!(expr::text(&v)));
+            }
+        }
+        if let Some(e) = &w.evidence {
+            let v = self.ev(e)?;
+            let want = q.evidence.clone().unwrap_or(crate::ast::Type::Text);
+            conform(&v, &want, self.file).map_err(|m| {
+                Stop::Failed(format!(
+                    "the evidence is not a {}: {m}",
+                    expr::type_name(&want)
+                ))
+            })?;
+            out.insert("evidence".into(), v);
+        }
+        if let Some(l) = &w.late {
+            out.insert("late".into(), self.late_value(l)?);
+        }
+        if let Some(said) = &w.then {
+            out.insert("then".into(), self.said_later(said)?);
+        }
+        Ok(Value::Object(out))
+    }
+
+    /// `{priority, due (ms)}`, of an item or a question: only what it says.
+    fn pressing(&mut self, w: &crate::ast::Work) -> R<serde_json::Map<String, Value>> {
         let mut out = serde_json::Map::new();
         if let Some(p) = &w.priority {
             let v = self.ev(p)?;
@@ -3504,35 +3662,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             None => {}
         }
-        for (k, e) in [
-            ("assignee", &w.assign),
-            ("stage", &w.stage),
-            ("next", &w.next),
-            ("comment", &w.comment),
-        ] {
-            if let Some(e) = e {
-                let v = self.ev(e)?;
-                out.insert(k.into(), json!(expr::text(&v)));
-            }
-        }
-        if let Some(e) = &w.evidence {
-            let v = self.ev(e)?;
-            let want = q.evidence.clone().unwrap_or(crate::ast::Type::Text);
-            conform(&v, &want, self.file).map_err(|m| {
-                Stop::Failed(format!(
-                    "the evidence is not a {}: {m}",
-                    expr::type_name(&want)
-                ))
-            })?;
-            out.insert("evidence".into(), v);
-        }
-        if let Some(l) = &w.late {
-            out.insert("late".into(), self.late_value(l)?);
-        }
-        if let Some(said) = &w.then {
-            out.insert("then".into(), self.said_later(said)?);
-        }
-        Ok(Value::Object(out))
+        Ok(out)
     }
 
     /// What is to happen once a time passes, worked out now: who is told and
@@ -4491,7 +4621,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         let played = match self.undone(addr) {
             Some(why) => Err(why),
-            None => self.steps(&b.steps, addr, path, ""),
+            None => match self.ask_early(&b.steps, addr, path) {
+                Ok(()) => self.steps(&b.steps, addr, path, ""),
+                Err(stop) => Err(stop),
+            },
         };
         let result = played.and_then(|flow| {
             // Told to stop during its last step: the run has not ended, and
@@ -15166,28 +15299,80 @@ impl<'a, 'h> Runtime<'a, 'h> {
     }
 
     /// A step a human performs: it has its place in the order like any other.
-    fn ask_step(&mut self, s: &'a AskStep, addr: &str, path: &str, idx: &str) -> R<()> {
-        let a = format!("{addr}.{}{idx}", s.num);
-        let p = format!("{path}/{}{idx}", s.out_name);
-        let label = s.label.clone().unwrap_or_else(|| s.out_name.clone());
+    /// The questions of a workflow that are put as it begins (`early: yes`),
+    /// for whoever wants to answer them before their turn.
+    fn ask_early(&mut self, steps: &'a [Step], addr: &str, path: &str) -> R<()> {
+        for s in steps {
+            let Step::Ask(s) = s else { continue };
+            if !s.early {
+                continue;
+            }
+            let a = format!("{addr}.{}", s.num);
+            let p = format!("{path}/{}", s.out_name);
+            if self.journal.answer(&a, 0).is_some() {
+                continue;
+            }
+            let context = self.question(s, &a, &p)?;
+            match self.put(s, &a, &p, 0, context) {
+                Ok(_) | Err(Stop::Waiting) => {}
+                Err(stop) => return Err(stop),
+            }
+        }
+        Ok(())
+    }
+
+    fn put(&mut self, s: &AskStep, a: &str, p: &str, n: u32, context: Value) -> R<Value> {
+        let label = s.label.as_ref().unwrap_or(&s.out_name);
+        let choices: &[&str] = match s.out_type == Type::Approval {
+            true => &["approve", "reject"],
+            false => &["provide"],
+        };
+        let after = s.timeout.as_ref().map(|(after, _)| after.as_str());
+        let of = std::slice::from_ref(&s.role);
+        self.ask(a, a, p, n, of, label, choices, context, after)
+    }
+
+    /// What goes with a question: what it shows, whom it is for, what time
+    /// does to it, and what an answer may be.
+    fn question(&mut self, s: &'a AskStep, a: &str, p: &str) -> R<Value> {
         let show = match &s.show {
             Some(e) => self.ev(e)?,
             None => Value::Null,
         };
         let approval = s.out_type == Type::Approval;
-        let choices: &[&str] = if approval {
-            &["approve", "reject"]
-        } else {
-            &["provide"]
-        };
-        let mut context = match &s.backup {
-            Some((to, after)) => json!({"show": show, "backup": {"to": to, "after": after}}),
-            None => json!({"show": show}),
-        };
+        let mut context = json!({"show": show});
+        if s.early {
+            context["early"] = json!(true);
+        }
+        let of = self.journal.with(|j| j.workflow_name().map(String::from));
+        let access = of.and_then(|w| self.file.workflow(&w)?.body.access.as_ref());
+        if let Some(who) = access.and_then(|a| a.own("pass")) {
+            context["pass"] = json!(who);
+        }
+        if let Some((to, after)) = &s.backup {
+            context["backup"] = json!({"to": to, "after": after});
+        }
+        let whom = |m: String| Stop::Failed(format!("{p}: {m}"));
         if !s.people.is_empty() {
-            context["people"] = self
-                .asked_of(s)
-                .map_err(|m| Stop::Failed(format!("{p}: {m}")))?;
+            context["people"] = self.asked_of(&s.role, &s.people).map_err(whom)?;
+        }
+        for m in &s.moves {
+            let whose = self.asked_of(&m.role, &m.people).map_err(whom)?;
+            let one = json!({"to": m.role, "after": m.after, "only": whose["only"]});
+            match context["moves"].as_array_mut() {
+                Some(all) => all.push(one),
+                None => context["moves"] = json!([one]),
+            }
+        }
+        for (k, long) in [("release", &s.release), ("suspend", &s.suspend)] {
+            if let Some(long) = long {
+                context[k] = json!(long);
+            }
+        }
+        if !s.press.is_empty() {
+            for (k, v) in self.pressing(&s.press)? {
+                context[k] = v;
+            }
         }
         // What a `provide` answer may be, for a host that draws the question (nooticr-server's
         // Inbox): one of a type's texts, or any text. Other types are said by neither.
@@ -15224,26 +15409,47 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if !must.is_empty() {
             context["must"] = json!(must);
         }
+        if self.counts_people() {
+            let first = key_of(&[a]);
+            let counted = match self.journal.recorded(a, "ask.waiting", first) {
+                Some(put) => put["data"]["context"]["counted"].clone(),
+                None if self.halted().is_some() => Value::Null,
+                None => {
+                    let ask = json!({"data": {"context": context}});
+                    let who = crate::staff::whose(&ask);
+                    let op = crate::staff::Sop::Asked { who };
+                    let made = self.count_people(&format!("{a}:asked"), op);
+                    made.map_err(whom)?["n"].clone()
+                }
+            };
+            if !counted.is_null() {
+                context["counted"] = counted;
+            }
+        }
+        Ok(context)
+    }
+
+    fn ask_step(&mut self, s: &'a AskStep, addr: &str, path: &str, idx: &str) -> R<()> {
+        let a = format!("{addr}.{}{idx}", s.num);
+        let p = format!("{path}/{}{idx}", s.out_name);
+        // Put as the workflow began, and nobody has answered it yet.
+        if s.early && self.journal.answer(&a, 0).is_none() {
+            self.stop_here()?;
+            return Err(Stop::Waiting);
+        }
+        let approval = s.out_type == Type::Approval;
+        let mut context = self.question(s, &a, &p)?;
+        let show = context["show"].clone();
+        let optional = matches!(s.out_type, Type::Optional(_));
         let mut asked = 0;
         loop {
-            let ans = self.ask(
-                &a,
-                &a,
-                &p,
-                asked,
-                std::slice::from_ref(&s.role),
-                &label,
-                choices,
-                context.clone(),
-                s.timeout.as_ref().map(|(after, _)| after.as_str()),
-            );
-            self.escalate_asks();
+            let ans = self.put(s, &a, &p, asked, context.clone());
+            self.escalate_asks(&a);
             // Still unanswered after its `timeout`: what the step says to do
             // then happens once, whenever the run is next looked at.
             if let (Err(Stop::Waiting), Some((after, acts))) = (&ans, &s.timeout) {
-                let since = self.journal.waiting_since(&a).unwrap_or(u64::MAX);
                 let limit = expr::duration_ms(after).unwrap_or(i64::MAX) as u64;
-                if self.clock().saturating_sub(since) >= limit {
+                if self.open_so_long(&a, limit) {
                     self.emit(
                         &a,
                         &p,
@@ -15259,6 +15465,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             let ans = ans?;
             asked += 1;
+            let over = self.journal.recorded(&a, "ask.done", 0).is_some()
+                || self.journal.recorded(&a, "ask.rejected", 0).is_some();
+            if let (Some(n), false) = (context["counted"].as_u64(), over) {
+                let who = crate::people::Person::of(&ans).who.to_string();
+                let of = path.rsplit('/').next().unwrap_or(path);
+                let of = of.split('[').next().unwrap_or(of);
+                let step = format!("{of}.{}", s.out_name);
+                let op = crate::staff::Sop::Ended { n, who, step };
+                self.count_people(&format!("{a}:ended"), op)
+                    .map_err(|m| Stop::Failed(format!("{p}: {m}")))?;
+            }
             let value = if approval {
                 if ans["answer"] != "approve" {
                     // What the owner refused is an example for the task
@@ -15346,15 +15563,58 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
     }
 
+    /// Whether the program asks how much its people have open, or have done.
+    fn counts_people(&self) -> bool {
+        self.file.asked.contains(crate::staff::WORKED) && self.board.is_some()
+    }
+
+    pub(super) fn count_people(&self, step: &str, op: crate::staff::Sop) -> Result<Value, String> {
+        let Some(board) = &self.board else {
+            return Err(
+                "how much each person has is kept between runs on a board, and there is none here"
+                    .into(),
+            );
+        };
+        let key = match self.run_id.as_str() {
+            "" => String::new(),
+            run => format!("{run}:{step}"),
+        };
+        let op = crate::keep::Op::Staff(op);
+        crate::board::kept(&**board, &key, &op, self.clock())
+    }
+
+    /// The questions of this run that nobody is to answer any more, though
+    /// nobody did: they are off the hands of those they were asked of.
+    pub(super) fn uncount_withdrawn(&self, over: bool) {
+        if !self.counts_people() {
+            return;
+        }
+        let all: Vec<u64> = self.journal.with(|j| {
+            let asked = j.of_kind("ask.waiting");
+            let n = |e: &Value| e["data"]["context"]["counted"].as_u64();
+            let mut all: Vec<u64> = asked.filter_map(n).collect();
+            let left = ["race.won", "block.left", "branch.stopped", "loop.enough"];
+            if !over && left.iter().all(|k| j.of_kind(k).next().is_none()) {
+                return vec![];
+            }
+            let open: Vec<u64> = j.pending().iter().filter_map(n).collect();
+            all.retain(|n| over || !open.contains(n));
+            all
+        });
+        if !all.is_empty() {
+            let _ = self.count_people("", crate::staff::Sop::Gone { all });
+        }
+    }
+
     /// The people a question is for, by name: `{"only": ["ana"], "not":
     /// [{"by": role, "who": name, "why": ...}]}`.
-    fn asked_of(&mut self, s: &'a AskStep) -> Result<Value, String> {
+    fn asked_of(&mut self, of: &str, people: &'a [crate::ast::AskedOf]) -> Result<Value, String> {
         let began = self.journal.with(|j| j.began());
         // Without a name the person is the role, which is any of its people.
         let role = |n: &str| self.file.roles.iter().any(|r| r == n);
         let (mut only, mut not) = (vec![], vec![]);
         let mut anyone = false;
-        for p in &s.people {
+        for p in people {
             let Some(e) = &p.who else {
                 let first = crate::people::Person::of(&began);
                 match p.not {
@@ -15374,7 +15634,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 continue;
             };
             let v = self.eval(e).map_err(|m| format!("`{}`: {m}", p.src))?;
+            // `not work(first).who`, where nobody answered `first` nor had
+            // it in hand: there is nobody to leave out.
+            let on_record = matches!(e, Expr::Field(of, f)
+                if f == "who" && matches!(&**of, Expr::Var(n) if expr::is_work_key(n)));
+            if p.not && on_record && v == json!("") {
+                continue;
+            }
             let named = crate::people::names(&v).map_err(|m| format!("`{}`: {m}", p.src))?;
+            if named.is_none() && !p.not {
+                return Err(format!("`{}` is none: it names nobody to ask", p.src));
+            }
             for n in named.iter().flatten() {
                 match (p.not, role(n)) {
                     (true, true) => {
@@ -15384,10 +15654,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         json!({"by": "", "who": n, "why": format!("is named in `{}`", p.src)}),
                     ),
                     (false, true) => anyone = true,
-                    (false, false) => only.push(json!(n)),
+                    (false, false) => {
+                        let n = crate::staff::known(self.file, of, n)
+                            .map_err(|m| format!("`{}`: {m}", p.src))?;
+                        only.push(json!(n))
+                    }
                 }
             }
-            anyone |= !p.not && named.is_none();
         }
         if anyone {
             only.clear();

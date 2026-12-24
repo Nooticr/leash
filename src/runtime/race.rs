@@ -55,6 +55,7 @@ const IDLE: &[&str] = &[
     "loop.expanded",
     "loop.enough",
     "loop.grew",
+    "loop.closed",
     "loop.broke",
     "block.left",
     "branch.begun",
@@ -213,9 +214,26 @@ pub(super) struct Board {
     left: Option<(usize, Value)>,
     /// At their end, and by a signal: when it came. See `in_turn`.
     arrived: HashMap<usize, Moment>,
+    heard: Heard,
     aside: Vec<(usize, String, &'static str)>,
     pub end: Option<End>,
     words: Vec<Word>,
+}
+
+/// What brought each lane as far as it is, as the journal says up to this
+/// line: when the last signal it heard came, or the last answer to a question
+/// of its own, and whether it has done anything but hear and wait.
+#[derive(Default)]
+struct Heard {
+    upto: usize,
+    by: HashMap<usize, (Option<Moment>, bool)>,
+}
+
+impl Heard {
+    fn of(&self, lane: usize) -> (Option<&Moment>, bool) {
+        let it = self.by.get(&lane);
+        it.map_or((None, false), |(m, worked)| (m.as_ref(), *worked))
+    }
 }
 
 impl Board {
@@ -269,18 +287,25 @@ impl Place<'_> {
     pub(super) fn own(&self) -> String {
         format!("{}{}", self.addr, self.idx)
     }
-    /// Whether an address is one of `lane`'s: a step of it, or a block (an
-    /// `if`, a loop), which is written at the place of the lane itself.
     pub(super) fn shown(&self) -> Value {
         self.steps.shown()
     }
 
+    /// Whether an address is one of `lane`'s.
     pub(super) fn of(&self, lane: usize, addr: &str) -> bool {
-        let own = format!("{}[{lane}]", self.own());
-        self.steps.lane(addr) == Some(lane)
-            || addr
-                .strip_prefix(&own)
-                .is_some_and(|r| r.is_empty() || r.starts_with('['))
+        self.lane(addr) == Some(lane)
+    }
+
+    /// The lane an address is of: a step of it, or a block (an `if`, a
+    /// loop), which is written at the place of the lane itself.
+    fn lane(&self, addr: &str) -> Option<usize> {
+        self.steps.lane(addr).or_else(|| {
+            let rest = addr.strip_prefix(self.addr)?.strip_prefix(self.idx)?;
+            let (n, rest) = rest.strip_prefix('[')?.split_once(']')?;
+            (rest.is_empty() || rest.starts_with('['))
+                .then(|| n.parse().ok())
+                .flatten()
+        })
     }
 }
 
@@ -366,11 +391,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         match self.ev(e)?.as_i64() {
             Some(n) if n >= 1 => Ok(Some(n as usize)),
+            // Counted from a list that turned out empty: nothing is begun.
+            Some(0) if self.over_nothing(f)? => Ok(None),
             _ => Err(Stop::Failed(format!(
                 "`for {} in ... first {}`: it is a count of items, 1 or more",
                 f.var, f.first_src
             ))),
         }
+    }
+
+    /// Whether the list a loop goes through has nothing in it.
+    fn over_nothing(&mut self, f: &'a For) -> R<bool> {
+        Ok(match self.ev(&f.iter)? {
+            Value::Array(l) => l.is_empty(),
+            Value::Object(m) => m.is_empty(),
+            _ => false,
+        })
     }
 
     /// How many items of a loop are played side by side: what it says, or
@@ -381,6 +417,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Some(Width::Fixed(n)) => Ok(Some(*n)),
             Some(Width::Of(e, src)) => match self.ev(e)?.as_i64() {
                 Some(n) if n >= 1 => Ok(Some(n)),
+                Some(0) if self.over_nothing(f)? => Ok(Some(1)),
                 got => Err(Stop::Failed(format!(
                     "`for {} in ... parallel {src}`: it is a count of items, 1 or more, not {}",
                     f.var,
@@ -727,7 +764,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
     fn moments(&self, at: &Place) -> Vec<(usize, u64)> {
         self.journal.with(|j| {
             let mut open = vec![];
-            for e in &j.events {
+            let kinds = ["wait.started", "signal.waiting", "until.waiting"];
+            for e in kinds.into_iter().flat_map(|k| j.of_kind(k)) {
                 let over: &[&str] = match e["kind"].as_str() {
                     Some("wait.started") => &["wait.done"],
                     Some("signal.waiting") => &["signal.received", "signal.timeout"],
@@ -775,16 +813,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let now = self.clock();
         self.journal.with(|j| {
             let its = |e: &&Value| at.steps.lane(e["addr"].as_str().unwrap_or("")) == Some(lane);
-            let answers = |e: &&Value| e["kind"] == "ask.answered";
-            let asks: Vec<Value> = j.pending();
-            let asks: Vec<&Value> = asks.iter().filter(its).collect();
-            let late = |e: &&&Value| {
-                let limit = e["data"]["timeout"].as_str().and_then(expr::duration_ms);
-                let since = j.waiting_since(e["data"]["id"].as_str().unwrap_or(""));
-                matches!((limit, since), (Some(l), Some(s)) if s.saturating_add(l.max(0) as u64) <= now)
-            };
+            let asks: Vec<Value> = j.pending_of(|a| at.steps.lane(a) == Some(lane));
+            let late = |e: &&Value| crate::people::next_change(e, false).is_some_and(|t| t <= now);
             News {
-                answers: j.events.iter().filter(answers).filter(its).count(),
+                answers: j.of_kind("ask.answered").filter(its).count(),
                 due: due + asks.iter().filter(late).count(),
                 open: !asks
                     .iter()
@@ -835,6 +867,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         self.scopes.push(scope);
         self.yields.push(vec![]);
+        if let Of::Branches(list, counts) = c.of {
+            let next = list.get(lane + 1);
+            let next = next.filter(|b| matches!(b.after, After::Items { .. }));
+            self.counter = next.map(|b| (b, counts[lane + 1].unwrap_or(usize::MAX)));
+        }
         let idx = format!("{}[{lane}]", at.idx);
         let r = match c.of {
             Of::Items(f, held) => {
@@ -959,27 +996,32 @@ impl<'a, 'h> Runtime<'a, 'h> {
         mut b: MutexGuard<'b, Board>,
         bell: &Condvar,
     ) -> MutexGuard<'b, Board> {
-        let (Some(mine), false) = self.what_it_heard(at, lane) else {
+        self.read_on(at, &mut b.heard);
+        let (Some(mine), false) = b.heard.of(lane) else {
             return b;
         };
+        let mine = mine.clone();
+        // A signal that comes while this one is held back came after its own.
+        let comes = self.hear_yet(at);
         b.arrived.insert(lane, mine.clone());
         let began = Instant::now();
         let mut asked: HashSet<usize> = HashSet::new();
         while b.end.is_none() && began.elapsed() < IN_TURN {
+            self.read_on(at, &mut b.heard);
             // One that has yet to look, or is at it. One that does something
             // else since what it heard is a race like any other.
             let busy = b.under_way.iter().filter(|l| **l != lane);
             let mut hold = busy.into_iter().any(|l| match b.arrived.get(l) {
                 Some(its) => *its < mine,
-                None => !self.what_it_heard(at, *l).1,
+                None => !b.heard.of(*l).1,
             });
             hold |= b.ready.iter().any(|l| *l != lane);
             // One that waits, and has not looked since.
             for i in 0..b.waiting.len() {
                 let l = b.waiting[i].0;
-                let had = self.what_it_heard(at, l).0;
-                let before = had.is_some_and(|m| m < mine) || self.hears_before(at, l, &mine);
-                if asked.contains(&l) || !before {
+                let earlier = |m: Option<&Moment>| m.is_some_and(|m| *m < mine);
+                let before = earlier(b.heard.of(l).0) || earlier(comes.get(&l));
+                if !before || asked.contains(&l) {
                     continue;
                 }
                 asked.insert(l);
@@ -1010,44 +1052,54 @@ impl<'a, 'h> Runtime<'a, 'h> {
         })
     }
 
-    /// When the last signal a lane heard came, or the last answer to a
-    /// question of its own, and whether it has done anything but hear and wait.
-    fn what_it_heard(&self, at: &Place, lane: usize) -> (Option<Moment>, bool) {
+    /// The lines written since it was last read.
+    fn read_on(&self, at: &Place, heard: &mut Heard) {
         self.journal.with(|j| {
-            let (mut last, mut worked) = (None, false);
-            for (i, e) in j.events.iter().enumerate() {
+            for (i, e) in j.events.iter().enumerate().skip(heard.upto) {
                 let addr = e["addr"].as_str().unwrap_or("");
-                if !at.of(lane, addr) {
+                let Some(lane) = at.lane(addr) else {
                     continue;
-                }
+                };
+                let (last, worked) = heard.by.entry(lane).or_default();
                 let kind = e["kind"].as_str().unwrap_or("");
                 // Answers are written as they are given, in that order.
                 if kind == "ask.answered" {
-                    last = Some((e["ts"].as_u64().unwrap_or(0), i as u64, addr.to_string()));
+                    *last = Some((e["ts"].as_u64().unwrap_or(0), i as u64, addr.to_string()));
                 }
                 if kind == "signal.received" {
                     let d = &e["data"];
-                    last = d["id"].as_str().map(|id| {
+                    *last = d["id"].as_str().map(|id| {
                         let n = d["n"].as_u64().unwrap_or(0);
                         (d["at"].as_u64().unwrap_or(0), n, id.to_string())
                     });
                 }
-                worked |= !IDLE.contains(&kind);
+                *worked |= !IDLE.contains(&kind);
             }
-            (last, worked)
+            heard.upto = j.events.len();
         })
     }
 
-    /// Whether the inbox holds a signal that this lane waits for, and that
-    /// came before this moment.
-    fn hears_before(&self, at: &Place, lane: usize, moment: &Moment) -> bool {
+    /// The first signal the inbox holds for each lane that waits for one, and
+    /// has not heard it.
+    fn hear_yet(&self, at: &Place) -> HashMap<usize, Moment> {
+        let mut first: HashMap<usize, Moment> = HashMap::new();
         let Some(inbox) = &self.inbox else {
-            return false;
+            return first;
         };
-        let heard = self
-            .journal
-            .with(|j| crate::inbox::heard_by(&j.events, &**inbox, |a| at.of(lane, a)));
-        heard.iter().any(|m| m < moment)
+        let all = self.journal.with(|j| {
+            let any = j.of_kind("signal.waiting").next().is_some();
+            any.then(|| crate::inbox::heard_at(&j.events, &**inbox, |a| at.lane(a).is_some()))
+        });
+        for (addr, moment) in all.into_iter().flatten() {
+            let Some(lane) = at.lane(&addr) else {
+                continue;
+            };
+            let had = first.entry(lane).or_insert_with(|| moment.clone());
+            if moment < *had {
+                *had = moment;
+            }
+        }
+        first
     }
 
     /// One worker: takes a lane that may be played, plays it as far as it
@@ -1202,6 +1254,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // is told to stop has all of them stop.
             let waits = matches!(r, Err(Stop::Waiting));
             if let (Some(of), None, None) = (&c.stops, &b.end, self.halted()) {
+                // In a test, a call that does something and is still out: it
+                // is let finish, as a real one would be.
+                let waits = waits || of.told(lane) && w.still_out(|a| at.of(lane, a));
                 if waits && of.told(lane) {
                     let soon = Instant::now() + Duration::from_millis(LOOK_MS.0);
                     if !told {

@@ -37,6 +37,7 @@ Every listing is checked by `python3 docs/check-listings.py` (it runs
 | ` ```leash ` | a whole program; `leash check` must accept it |
 | ` ```leash,fails ` | a whole program the compiler must refuse; the next block, ` ```text `, holds the refusal exactly as printed |
 | ` ```leash,fragment ` | a part of a program or a syntax form; not checked |
+| ` ```leash,with=staff.json ` | a whole program that reads a file beside it, which the fenced block just before it holds |
 | ` ```bash ` / ` ```text ` | a command / its output, copied from a real run |
 
 A listing is numbered and named in an italic line just above it, as Rust

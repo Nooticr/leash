@@ -234,10 +234,8 @@ impl<'a> Runtime<'a, '_> {
                 let Some(l) = lane(&addr(&e)) else { continue };
                 let f = all.entry(l).or_default();
                 f.told = true;
-                let limit = e["data"]["timeout"].as_str().and_then(expr::duration_ms);
-                let since = j.waiting_since(e["data"]["id"].as_str().unwrap_or(""));
-                if let (Some(limit), Some(since)) = (limit, since) {
-                    moment(f, since.saturating_add(limit.max(0) as u64));
+                if let Some(t) = crate::people::next_change(&e, false) {
+                    moment(f, t);
                 }
             }
             let waits: &[(&str, &[&str])] = &[

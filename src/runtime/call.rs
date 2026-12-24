@@ -48,6 +48,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let once = self.call_once(c, &a, &p, n);
                     // Let go of because another way of its race came in: it
                     // did not fail, it was stopped.
+                    // (In a test, one that does something is let finish first,
+                    // and whatever is around it winds up then.)
+                    let out = matches!(once, Err(Stop::Waiting))
+                        && self.still_out(|at| at == format!("{a}#call{n}"));
+                    if out {
+                        return Err(Stop::Waiting);
+                    }
                     if !matches!(once, Ok(Ok(_))) && self.halted().is_some() && self.halt.lost() {
                         return Err(Stop::Cancelled);
                     }
@@ -163,6 +170,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Err(Stop::Cancelled) if lost => {}
             Err(Stop::Cancelled) if out => {
                 self.emit(&at, p, "wait.done", 0, json!({"why": "answer"}));
+            }
+            Err(Stop::Cancelled) => {
+                if !self.no_sleep {
+                    self.cut_off(a, p);
+                }
+                return Err(Stop::Cancelled);
             }
             stop => stop?,
         }

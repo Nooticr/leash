@@ -6,8 +6,10 @@ people](ch11-08-people.md)). This page is about choosing among several:
 
 | The next one goes to | Written |
 |---|---|
-| whoever has room, the least busy first | `hold desk(one of team) -> who { … }` |
+| whoever has room, first the one who holds the fewest | `hold desk(one of team) -> who { … }` |
 | each in turn, across all the runs | `let who = in_turn(team)` |
+| the person with the least to do | `let who = least_busy(team)` |
+| the person who has done this most often | `worked(team)` |
 | one drawn by chance | `let who = random(team)` |
 | one who can do it | `team.filter(a => a.can.contains("French"))` |
 | the one who did the first part | `let who = work(sort).by ?? junior` |
@@ -57,8 +59,10 @@ test "nobody has two at once" {
 }
 ```
 
-- The one with the least in hand is taken: of two who have the same, the one
-  who has waited longest for something to do; then the first of the list.
+- The one who holds this lock the fewest times is taken: of two who hold it
+  as often, the one who has waited longest for something to do; then the first
+  of the list. What they do outside a `hold` of this lock is not seen, so take
+  it around all that is to count.
 - When everybody is busy, the run waits for the first who is free, whoever
   that is, an hour or as long as `within` says. Those who came before it are
   served before it.
@@ -71,7 +75,9 @@ test "nobody has two at once" {
 
 For people, the block holds the question: `hold desk(one of clerks) -> who {
 ask clerk(who) -> … }`. Two questions each, and the third waits until
-somebody has answered one.
+somebody has answered one. The lock stays with whom it was taken for: a question
+that is [passed on](ch11-08-people.md#in-whose-hands-it-is) counts for the one
+who passed it on until it is answered.
 
 ## Each in turn: `in_turn`
 
@@ -116,6 +122,48 @@ program keeps turns of its own.
 
 `random(team)` draws one instead. Like `random(1, 6)`, it is drawn once, and
 the same when the run is played again.
+
+## The least to do, and the most practice: `least_busy`, `worked`
+
+A person has questions open from many runs, and items of queues in their hands. Leash counts them for a program that asks:
+
+*Listing 12-33: a claim goes to whoever has the least open (main.leash)*
+
+```leash
+use roles { owner, clerk }
+
+workflow claim(id: Text, team: List<Text>) -> Text {
+  let who = least_busy(team)
+  ask clerk(who) -> fine: Bool { label: "Is this claim in order?"  show: id }
+  return "{who}: {fine}"
+}
+
+workflow practised(id: Text, team: List<Text>) -> Text {
+  let all = worked(team)
+  let by_practice = all.sort_by(p => 0 - (p.steps.get("claim.fine") ?? 0))
+  let who = by_practice.map(p => p.who).first() ?? "clerk"
+  ask clerk(who) -> sure: Bool { label: "A hard one. Is it in order?"  show: id }
+  return "{who}: {sure}"
+}
+
+test "Ana has one open, and Ben none" {
+  run claim(id: "C-1", team: ["ana", "ben"]) as owner
+  expect waiting
+  run claim(id: "C-2", team: ["ana", "ben"]) as owner
+  answer fine with provide true as clerk who ben
+  expect result == "ben: true"
+  run practised(id: "C-3", team: ["ana", "ben"]) as owner
+  answer sure with provide false as clerk who ben
+  expect result == "ben: false"
+}
+```
+
+- `least_busy(team)` gives the one with the fewest open: what was put to them alone, what they took, what was passed on to them, and the items
+  they hold. Of two with as many, it is the one who was given something longest ago.
+- `worked(team)` gives a record for each: `open`, `done`, `minutes`, `last`, and `steps`, how often they did each step (`"claim.fine"`, or the name of a
+  queue).
+- The list is of names, or of records with a `name`: `least_busy(staff.filter(p => p.can.contains("French")))` gives one of them, whole.
+- It is counted from the first run of a program that says either word. What was done before is not known.
 
 ## Whoever can: `can`
 
@@ -169,9 +217,9 @@ in fact good at it, which is for an [eval](ch14-02-evals.md) to say.
 When a model does the choosing (`task route -> next: Agent { … }`), it is told
 of each agent what it can do.
 
-What *people* can do is in no program: it changes when somebody joins or takes
-a course. Keep it as a list of records, from an input, a file or your staff
-system, and filter that: `staff.filter(p => p.can.contains(language)).map(p =>
+What *people* can do is a list of records, which changes when somebody joins or takes
+a course: from a [file of your staff](ch11-08-people.md#who-the-people-are), an input or a `call` to your staff
+system. Filter that: `staff.filter(p => p.can.contains(language) && p.years > 10).map(p =>
 p.name)`.
 
 ## The one who did the first part: `work(task).by`
@@ -220,6 +268,7 @@ the answer in its place. Of a question, `work(answer).who` is who answered it.
 
 - `hold desk(one of team) -> who { … }` gives the work to whoever has room, and waits when nobody has.
 - `in_turn(team)` goes round, over all the runs; `random(team)` draws.
+- `least_busy(team)` is the person with the fewest questions and items open; `worked(team)` says what each has open and has done.
 - `can: ["French"]` says what an agent is good for; `a.can` and `a.name` read it.
 - `work(task).by` is the agent that did a task.
 - An agent that is handed out by any of these must have an `on fail`, or the task or its workflow must: the compiler [follows each of them](ch05-03-variants.md#the-compiler-follows-agent-values).

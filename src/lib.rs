@@ -141,6 +141,7 @@ pub mod signed;
 pub mod skills;
 pub mod snapshot;
 pub mod stackless;
+pub mod staff;
 pub mod stdio;
 pub mod steps;
 mod tables;
@@ -175,6 +176,7 @@ pub mod whatif;
 pub mod whole;
 mod wire;
 pub mod work;
+pub mod worklist;
 pub mod workspace;
 pub mod x402;
 pub mod xml;
@@ -287,6 +289,7 @@ fn verify_as_written(file: &mut ast::File) -> Vec<String> {
     // The type of a turn of each session, before anything reads a type.
     let mut errs = memory::derive_types(file);
     errs.extend(work::derive_types(file));
+    errs.extend(staff::derive_types(file));
     errs.extend(endpoint::derive_types(file));
     errs.extend(others::derive_types(file));
     // Types that take types, and the methods of each type, are in place
@@ -328,6 +331,10 @@ fn verify_as_written(file: &mut ast::File) -> Vec<String> {
     // have their types.
     if errs.is_empty() {
         errs = taint::analyze(file);
+    }
+    // Who its people are, in a program that is right but for their names.
+    if errs.is_empty() {
+        errs = staff::settle(file);
     }
     errs
 }
@@ -1284,9 +1291,21 @@ fn merge_read(
                     let content = std::fs::read_to_string(&target)
                         .map_err(|e| vec![format!("{at}: import: {}: {e}", target.display())])?;
                     text_sources.push(content.clone());
+                    let content = content.trim_end().to_string();
+                    let value = match &import.ty {
+                        None => Value::String(content.clone()),
+                        Some(_) => serde_json::from_str(&content).map_err(|e| {
+                            vec![format!(
+                                "{at}: import: {}: it is given a type, and is no JSON: {e}",
+                                target.display()
+                            )]
+                        })?,
+                    };
                     merged.texts.push(ast::TextFile {
                         name: name.clone(),
-                        content: content.trim_end().to_string(),
+                        content,
+                        ty: import.ty.clone(),
+                        value,
                         line: import.line,
                     });
                 }
@@ -1403,6 +1422,15 @@ fn merge_read(
                 )]);
             }
             merged.zone = Some((z, line));
+        }
+        if let Some(p) = f.people {
+            if merged.people.is_some() {
+                return Err(vec![format!(
+                    "line {}: a program says once who its people are (`people: ...`): two of its files do",
+                    p.line
+                )]);
+            }
+            merged.people = Some(p);
         }
         if f.team.is_some() {
             if merged.team.is_some() {
@@ -1608,6 +1636,7 @@ fn package_file(
     f.trials.clear();
     f.packages.clear();
     f.zone = None;
+    f.people = None;
     f.shifts.clear();
     f.webhooks.clear();
     f.sandbox = None;
@@ -2964,15 +2993,29 @@ pub fn hand(
     id: &str,
     what: &str,
     me: &people::Person,
-    to: Option<&str>,
-    note: Option<&str>,
+    with: &people::Doing,
 ) -> Result<(), String> {
     let _turn = journal::take_turn(journal)?;
     let mut j = Journal::existing_for_writing(journal)?;
     if j.events.is_empty() {
         return Err(format!("{journal}: no run in this journal"));
     }
-    j.record_hand(id, what, me, to, note)
+    j.record_hand(id, what, me, with)?;
+    let open = j.pending();
+    let asked = open.iter().find(|q| q["data"]["id"] == id);
+    if asked.is_some_and(|q| q["data"]["context"]["counted"].is_u64()) {
+        let board = board::FileBoard(beside_run(journal).join("board.json"));
+        staff::moved(&board, asked, crate::inbox::now_ms());
+    }
+    Ok(())
+}
+
+/// The folder a run's journal stands in.
+fn beside_run(journal: &str) -> std::path::PathBuf {
+    let of = std::path::Path::new(journal).parent();
+    of.filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."))
+        .to_path_buf()
 }
 
 /// As `answer_as`, with the program at hand: what is provided is held to the
@@ -3204,9 +3247,10 @@ pub fn resume_run(program: &Program, journal: &str, role: &str) -> Result<Value,
     status(journal)
 }
 
-/// Whether `role` may pause or resume a workflow: whoever may stop it.
+/// Whether `role` may pause or resume a workflow: whoever may stop it, or whom it
+/// names (`access { pause: … }`).
 fn may_hold(wf: &ast::Workflow, role: &str, began: &str) -> Result<(), String> {
-    runtime::may_cancel(wf, role, began).map_err(|m| m.replace("may not stop", "may not pause"))
+    runtime::may_stop(wf, "pause", role, began)
 }
 
 /// The folder and the name of a run that `role` may pause.
@@ -3381,23 +3425,10 @@ pub fn spawned(journal: &str) -> Result<Vec<String>, String> {
 }
 
 /// When time does something to an open question: its limit passes, or the one
-/// after which somebody else is asked too. None when it never does, or has.
+/// after which somebody else is asked. None when it never does, or has.
 fn question_due(events: &[Value], ask: &Value) -> Option<u64> {
-    let d = &ask["data"];
-    let since = d["at"].as_u64().or(ask["ts"].as_u64())?;
-    let ms = |v: &Value| expr::duration_ms(v.as_str()?).and_then(|ms| u64::try_from(ms).ok());
-    let context = &d["context"];
-    let said = |kind: &str| {
-        let of = |e: &&Value| e["kind"] == kind && e["addr"] == ask["addr"];
-        events.iter().rev().find(of).is_some()
-    };
-    let limit = ms(&d["timeout"]).filter(|_| !said("ask.timeout"));
-    let backup = ms(&context["backup"]["after"]).filter(|_| !d["backup"].is_string());
-    [limit, context["timeout_ms"].as_u64(), backup]
-        .into_iter()
-        .flatten()
-        .min()
-        .map(|ms| since.saturating_add(ms))
+    let over = |e: &Value| e["kind"] == "ask.timeout" && e["addr"] == ask["addr"];
+    people::next_change(ask, events.iter().rev().any(over))
 }
 
 /// Where a run stands, from its journal alone: its state, every step reached
@@ -4768,6 +4799,27 @@ pub fn signal_from_outside(
 /// journal: it should be played now, not when its time comes.
 pub fn signal_ready(journal: &str) -> bool {
     !signals_to_hear(journal).is_empty()
+}
+
+/// The questions of a run that were answered, and whose step has said nothing
+/// since: nobody has read the answer yet, as far as the journal tells.
+pub fn answers_unread(journal: &str) -> Vec<String> {
+    let Ok(j) = Journal::existing(journal) else {
+        return vec![];
+    };
+    let mut left: Vec<(&str, &str)> = vec![];
+    let answered = |e: &Value| e["kind"] == "ask.answered";
+    let first = j.events.iter().position(answered).unwrap_or(j.events.len());
+    for e in &j.events[first..] {
+        let addr = e["addr"].as_str().unwrap_or("");
+        let kind = e["kind"].as_str().unwrap_or("");
+        if answered(e) {
+            left.push((addr, e["data"]["id"].as_str().unwrap_or("")));
+        } else if !people::KINDS.contains(&kind) {
+            left.retain(|(a, _)| *a != addr);
+        }
+    }
+    left.into_iter().map(|(_, id)| id.to_string()).collect()
 }
 
 /// Which signals those are: a run played for them that still waits has

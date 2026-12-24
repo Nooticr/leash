@@ -565,7 +565,41 @@ pub struct Access {
     pub run: Vec<String>,
     pub watch: Vec<String>,
     pub decide: Vec<String>,
+    /// One of `Access::OWN`, where it is said by itself: `cancel: [manager]`.
+    pub own: Vec<(String, Vec<String>)>,
     pub line: usize,
+}
+
+impl Access {
+    /// What a workflow may leave to some roles by itself. Unsaid, stopping a
+    /// run, holding it, going back in it and speaking to its agents are for
+    /// those who run it or decide in it.
+    pub const OWN: [&'static str; 7] = [
+        "cancel", "pause", "tell", "fork", "pass", "offered", "taken",
+    ];
+
+    pub fn own(&self, what: &str) -> Option<&[String]> {
+        let said = self.own.iter().find(|(w, _)| w == what);
+        said.map(|(_, roles)| roles.as_slice())
+    }
+
+    /// The roles that may `cancel`, `pause`, `tell` or `fork`, each once:
+    /// none where anyone may.
+    pub fn who(&self, what: &str) -> Vec<&String> {
+        let mut out: Vec<&String> = vec![];
+        let all: Vec<&String> = match (self.own(what), what) {
+            (Some(own), _) => own.iter().collect(),
+            (None, "tell") if !self.decide.is_empty() => self.decide.iter().collect(),
+            (None, "tell") => self.run.iter().collect(),
+            _ => self.run.iter().chain(&self.decide).collect(),
+        };
+        for r in all {
+            if !out.contains(&r) {
+                out.push(r);
+            }
+        }
+        out
+    }
 }
 
 /// `writer`, or `writer(company, "warm")`: an agent, and what it is given.
@@ -732,8 +766,11 @@ impl Step {
             Step::Workflow(w) => out.extend(w.params.iter_mut().filter_map(|p| p.default.as_mut())),
             Step::Run(r) => out.extend(r.args.iter_mut()),
             Step::Ask(a) => {
-                out.extend(a.people.iter_mut().filter_map(|p| p.who.as_mut()));
+                let later = a.moves.iter_mut().flat_map(|m| &mut m.people);
+                let named = a.people.iter_mut().chain(later);
+                out.extend(named.filter_map(|p| p.who.as_mut()));
                 out.extend(a.show.iter_mut());
+                out.extend(a.press.exprs_mut());
                 for (e, _) in &mut a.ensures {
                     e.exprs_mut(&mut out);
                 }
@@ -747,7 +784,12 @@ impl Step {
                 if let Some(Width::Of(e, _)) = &mut f.parallel {
                     out.push(e);
                 }
-                out.extend(f.more.iter_mut().flat_map(|m| m.cond.iter_mut()));
+                for m in f.more.iter_mut() {
+                    out.extend(m.cond.iter_mut());
+                    if let Some(MoreUntil::Holds(e, _)) = &mut m.until {
+                        out.push(e);
+                    }
+                }
             }
             Step::If(i) => out.push(&mut i.cond),
             Step::Repeat(r) => {
@@ -1838,6 +1880,9 @@ pub struct QueueDecl {
     /// `for clerk, manager`: the people who may take, pass on, note on and
     /// close its items themselves.
     pub people: Vec<String>,
+    /// `seen by manager`: beside those, who may look at its items. Nobody
+    /// else may, where it says so.
+    pub seen: Vec<String>,
     pub line: usize,
 }
 
@@ -3396,6 +3441,21 @@ pub struct AskStep {
     /// `else admin after 4h`: unanswered that long, the question is put to
     /// this role as well, on record, once.
     pub backup: Option<(String, String)>,
+    /// `pass to manager after 1d`: unanswered that long, it is these people's
+    /// to answer and nobody else's, in whoever's hands it was. In the order
+    /// of time.
+    pub moves: Vec<AskMove>,
+    /// `release after 2h`: whoever took it and has not answered so long after
+    /// has it no more.
+    pub release: Option<String>,
+    /// `suspend up to 5d`: whoever has it may have its time stand still, for
+    /// no longer than that in all.
+    pub suspend: Option<String>,
+    /// `early: yes`: put as its workflow begins, and answered from then on,
+    /// though the run comes to it later.
+    pub early: bool,
+    /// `priority high`, `due in 2d`: where it stands on a worklist.
+    pub press: Work,
     /// `teaches: describe`: what the person says of `show` is kept as an
     /// example for the task of that name (its `learns` store).
     pub teaches: Option<(String, usize)>,
@@ -3405,6 +3465,23 @@ pub struct AskStep {
     pub line: usize,
     pub num: usize,
     pub def: u32,
+}
+
+/// `pass to manager(case.lead) after 1d`, in a question.
+#[derive(Debug, Clone)]
+pub struct AskMove {
+    pub role: String,
+    pub people: Vec<AskedOf>,
+    pub after: String,
+}
+
+impl AskStep {
+    /// Everyone it names, whenever it is theirs.
+    pub fn named(&self) -> impl Iterator<Item = (&str, &AskedOf)> {
+        let first = self.people.iter().map(|p| (self.role.as_str(), p));
+        let later = self.moves.iter();
+        first.chain(later.flat_map(|m| m.people.iter().map(|p| (m.role.as_str(), p))))
+    }
 }
 
 /// What a person does with an item of a queue, in a test.
@@ -3419,6 +3496,8 @@ pub struct ItemHand {
     pub blocked: bool,
     pub evidence: Option<Expr>,
     pub by: By,
+    /// Written above the first `run` of its test: done before it begins.
+    pub early: bool,
     pub line: usize,
 }
 
@@ -3531,9 +3610,21 @@ pub struct More {
     pub signal: String,
     pub cond: Option<Expr>,
     pub cond_src: String,
+    pub until: Option<MoreUntil>,
     pub line: usize,
     pub num: usize,
     pub def: u32,
+}
+
+/// When a loop that takes in items as they come takes no more of them.
+#[derive(Debug, Clone)]
+pub enum MoreUntil {
+    /// `until once`: as soon as the `once` that follows the loop has what it
+    /// asks for.
+    Once,
+    /// `until yard.closed`: as soon as this holds, of the notes as they stand
+    /// when the next would be taken.
+    Holds(Expr, String),
 }
 
 /// `parallel` with branches that say when they begin, or whether they do.
@@ -3624,6 +3715,15 @@ pub enum After {
 }
 
 impl Branch {
+    /// `early.sum >= 100` of a branch that begins once the items of the loop
+    /// before it are such.
+    pub fn items_src(&self) -> &str {
+        match &self.after {
+            After::Items { src, .. } => src,
+            _ => "",
+        }
+    }
+
     /// Whether it begins later than the block, or perhaps not at all.
     pub fn waits(&self) -> bool {
         !matches!(self.after, After::Start) || self.cond.is_some()
@@ -3871,6 +3971,10 @@ pub enum Making {
     /// `in_turn(team)`: one of a list, the one this step gave longest ago,
     /// all runs together.
     Turn,
+    /// `least_busy(team)`: one of a list, the one who has the least open now.
+    Least,
+    /// `worked(team)`: how much each of a list has open, and has done.
+    Worked,
     /// `run_id()`: the name the run goes by, as in `/runs/ID`.
     Run,
     /// `run_version()`: the plan of the program the run is of.
@@ -3887,6 +3991,8 @@ impl Making {
             Making::Length => "events",
             Making::Chance => "random",
             Making::Turn => "in_turn",
+            Making::Least => "least_busy",
+            Making::Worked => "worked",
             Making::Run => "run_id",
             Making::Version => "run_version",
             Making::Setting => "env",
@@ -3900,6 +4006,8 @@ impl Making {
             Making::Length => "events.counted",
             Making::Chance => "random.drawn",
             Making::Turn => "turn.given",
+            Making::Least => "least.given",
+            Making::Worked => "worked.counted",
             Making::Run => "run.named",
             Making::Version => "version.read",
             Making::Setting => "env.read",
@@ -3909,6 +4017,10 @@ impl Making {
     pub fn ty(self) -> Type {
         match self {
             Making::Length | Making::Chance => Type::Int,
+            Making::Worked => {
+                let one = Type::Named(crate::staff::WORKED.to_string());
+                Type::List(Box::new(one))
+            }
             _ => Type::Text,
         }
     }
@@ -3931,7 +4043,9 @@ impl Made {
     /// The list it gives one of.
     pub fn of_list(&self) -> Option<&Expr> {
         match self.what {
-            Making::Chance | Making::Turn if self.args.len() == 1 => self.args.first(),
+            Making::Chance | Making::Turn | Making::Least if self.args.len() == 1 => {
+                self.args.first()
+            }
             _ => None,
         }
     }
@@ -4488,6 +4602,7 @@ impl Variant {
 pub struct Import {
     pub path: String,
     pub alias: Option<String>,
+    pub ty: Option<Type>,
     pub line: usize,
 }
 
@@ -4561,6 +4676,28 @@ pub struct LeftOut {
 pub struct TextFile {
     pub name: String,
     pub content: String,
+    /// `import "staff.json" as staff: List<Staff>`: a value of this type, and
+    /// not its words.
+    pub ty: Option<Type>,
+    pub value: serde_json::Value,
+    pub line: usize,
+}
+
+impl TextFile {
+    pub fn ty(&self) -> Type {
+        self.ty.clone().unwrap_or(Type::Text)
+    }
+}
+
+/// `people: staff`: who the people of a program are, by name, and the roles
+/// of each.
+#[derive(Debug, Clone, Default)]
+pub struct People {
+    /// An imported list, or a function that takes nothing and gives one
+    /// (`staff()`).
+    pub from: String,
+    pub call: bool,
+    pub all: Vec<(String, Vec<String>)>,
     pub line: usize,
 }
 
@@ -5748,6 +5885,8 @@ pub struct File {
     /// types pass found them. A run asks for the key of the one it takes.
     pub agents_chosen: std::collections::BTreeSet<String>,
     /// The tasks whose work the program reads: `work(triage)`.
+    ///
+    /// And `PersonWork`, where it asks how much each person has done.
     pub asked: std::collections::BTreeSet<String>,
     /// `import "other.leash"`, relative to the importing file.
     pub imports: Vec<Import>,
@@ -5818,6 +5957,8 @@ pub struct File {
     /// its day (`today`) in, unless its tenant's profile names one; UTC if
     /// unsaid. With the line it is written on.
     pub zone: Option<(String, usize)>,
+    /// `people: staff`
+    pub people: Option<People>,
     /// `quota { runs 60 per hour  concurrent 3  weight 2 }`: what one tenant
     /// may use of the server, and its share among them.
     pub quota: Option<QuotaDecl>,

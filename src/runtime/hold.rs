@@ -626,10 +626,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             ))
                         })?)
                     }
-                    Making::Chance | Making::Turn if u.of_list().is_some() => {
-                        self.one_of_list(u, &a)?
-                    }
-                    Making::Turn => unreachable!("in_turn is given one list"),
+                    _ if u.of_list().is_some() => self.one_of_list(u, &a)?,
+                    Making::Turn | Making::Least => unreachable!("it is given one list"),
+                    Making::Worked => match self.host.given_whole(&u.name) {
+                        Some(said) => said,
+                        None => self.worked(u)?,
+                    },
                     Making::Chance => {
                         let mut ends = [0i64; 2];
                         for (end, e) in ends.iter_mut().zip(&u.args) {
@@ -677,6 +679,28 @@ impl<'a, 'h> Runtime<'a, 'h> {
         Ok(())
     }
 
+    /// `worked(team)`: how much each of them has open, and has done.
+    fn worked(&mut self, u: &'a Made) -> R<Value> {
+        let fail = |m: String| Stop::Failed(format!("`let {} = worked(...)`: {m}", u.name));
+        let all = match u.args.first() {
+            Some(e) => self.eval(e).map_err(Stop::Failed)?,
+            None => Value::Null,
+        };
+        let among = Self::names_of(all.as_array().map_or(&[][..], Vec::as_slice)).map_err(fail)?;
+        self.uncount_withdrawn(false);
+        self.count_people("", crate::staff::Sop::Worked { among })
+            .map_err(fail)
+    }
+
+    fn names_of(all: &[Value]) -> Result<Vec<String>, String> {
+        let one = |v: &Value| {
+            crate::staff::name_of(v)
+                .map(String::from)
+                .ok_or_else(|| format!("one of them has no name: {}", expr::short(v, 80)))
+        };
+        all.iter().map(one).collect()
+    }
+
     /// One of a list: drawn, or the one this step gave longest ago.
     fn one_of_list(&mut self, u: &'a Made, a: &str) -> R<Value> {
         let word = u.what.word();
@@ -712,6 +736,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // is told what it was told then.
                 let key = format!("{}:{a}", self.run_id);
                 let out = crate::board::kept(&*board, &key, &op, self.clock()).map_err(fail)?;
+                out["nth"].as_u64().unwrap_or(0) as usize
+            }
+            (Making::Least, _) => {
+                let among = Self::names_of(&all).map_err(fail)?;
+                self.uncount_withdrawn(false);
+                let op = crate::staff::Sop::Least { among };
+                let out = self.count_people(&format!("{a}:given"), op).map_err(fail)?;
                 out["nth"].as_u64().unwrap_or(0) as usize
             }
             (Making::Turn, None) => {

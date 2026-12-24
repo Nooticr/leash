@@ -604,10 +604,15 @@ fn until(url: &str, state: &str) -> Value {
 struct Served {
     child: std::process::Child,
     url: String,
+    said: PathBuf,
 }
 
 impl Drop for Served {
     fn drop(&mut self) {
+        if std::thread::panicking() {
+            let said = std::fs::read_to_string(&self.said).unwrap_or_default();
+            eprintln!("the server ({:?}) said: {said}", self.child.try_wait());
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
@@ -616,6 +621,7 @@ impl Drop for Served {
 fn serve(src: &str, dir: &Path) -> Served {
     std::fs::write(dir.join("main.leash"), src).unwrap();
     let port = support_port::free_port();
+    let said = dir.join("server.err");
     let child = std::process::Command::new(env!("CARGO_BIN_EXE_leash"))
         .arg("serve")
         .arg(dir.join("main.leash"))
@@ -624,12 +630,13 @@ fn serve(src: &str, dir: &Path) -> Served {
         .env_remove("LEASH_TOKEN")
         .env("LEASH_SWEEP_SECS", "1")
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stderr(std::fs::File::create(&said).unwrap())
         .spawn()
         .unwrap();
     let served = Served {
         child,
         url: format!("http://127.0.0.1:{port}"),
+        said,
     };
     let began = Instant::now();
     while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {

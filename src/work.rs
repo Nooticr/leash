@@ -164,8 +164,11 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
     // they may be types of its own.
     let ours = [WORK, CALL, ANSWER];
     let own = |t: &TypeDecl| ours.contains(&t.name.as_str()) && t.line > 0;
-    let read = file.asked.iter().any(|t| !ours.contains(&&**t));
-    if file.asked.is_empty() || !read && file.types.iter().any(own) {
+    let theirs = |t: &&String| **t != crate::staff::WORKED;
+    let mut asked = file.asked.iter().filter(theirs).peekable();
+    let none = asked.peek().is_none();
+    let read = asked.any(|t| !ours.contains(&&**t));
+    if none || !read && file.types.iter().any(own) {
         return vec![];
     }
     let mut wrong = vec![];
@@ -241,19 +244,31 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
                 field("asked", Type::Int),
             ],
             vec![
-                doc("who", "who answered it, by name; their role where they gave none"),
-                doc("role", "the role they answered as"),
-                doc("at", "when, as a moment: 2027-01-04T09:00:00Z"),
+                doc("who", "who answered it, by name; their role where they gave none. Of one taken back unanswered, who had it in hand; empty where nobody had"),
+                doc("role", "their role"),
+                doc("at", "when, as a moment: 2027-01-04T09:00:00Z; empty where nobody answered"),
                 doc("reason", "the words they gave with a no; none without"),
                 doc("asked", "how many times it was asked: again where the answer did not hold"),
             ],
         ),
     ];
+    wrong.extend(declare(file, made.into(), "work(...)"));
+    wrong
+}
+
+/// A type the program reads and does not write, unless it has it by now.
+#[allow(clippy::type_complexity)]
+pub fn declare(
+    file: &mut File,
+    made: Vec<(&str, Vec<(String, Type)>, Vec<(String, String)>)>,
+    what: &str,
+) -> Vec<String> {
+    let mut wrong = vec![];
     for (name, fields, docs) in made {
         match file.types.iter().find(|t| t.name == name) {
             Some(t) if t.line == 0 => continue,
             Some(t) => wrong.push(format!(
-                "line {}: `{name}` is the type of what `work(...)` gives, and this program has a type of that name: choose another",
+                "line {}: `{name}` is the type of what `{what}` gives, and this program has a type of that name: choose another",
                 t.line
             )),
             None => file.types.push(TypeDecl {
@@ -273,16 +288,26 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
     wrong
 }
 
-/// What is on record of the question at `at`: its last answer.
+/// What is on record of the question at `at`: its last answer; of one taken
+/// back before anybody gave one, who had it in hand.
 pub fn answer(j: &crate::journal::Journal, at: &str) -> Value {
     let given: Vec<&Value> = j.at(at).filter(|e| e["kind"] == "ask.answered").collect();
     let none = Value::Null;
     let last = given.last().copied().unwrap_or(&none);
     let d = &last["data"];
+    let mut open = match last.is_null() {
+        true => j.at(at).rev().find(|e| e["kind"] == "ask.waiting").cloned(),
+        false => None,
+    };
+    let had = open.as_mut().map(|q| {
+        crate::people::in_hand(&crate::people::hands(j), q);
+        q["data"]["claimed"].take()
+    });
+    let whose = had.as_ref().unwrap_or(d);
     let at = last["ts"].as_u64().unwrap_or(0);
     json!({
-        "who": crate::people::Person::of(d).name(),
-        "role": d["by"].as_str().unwrap_or(""),
+        "who": crate::people::Person::of(whose).name(),
+        "role": whose["by"].as_str().unwrap_or(""),
         "at": match at {
             0 => String::new(),
             at => crate::keep::stamp(at),

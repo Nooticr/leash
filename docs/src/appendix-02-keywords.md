@@ -208,7 +208,7 @@ anywhere else: a value may be called `note` or `limit`.
 | `starter` | `not starter`: the person who started the run may not approve | [Approvals and gates](ch09-02-approvals.md) |
 | `queued`, `as asked` | the call is put to its approver by a run of its own; `queued as asked`: they may not change its inputs | [Approvals and gates](ch09-02-approvals.md) |
 | `not` | in the brackets of an `ask`: these people may not answer it | [Work given to people](ch11-08-people.md) |
-| `claim`, `pass`, `release`, `note` | what a person does with an open question, or with an item of a queue, besides ending it | [Work given to people](ch11-08-people.md#in-whose-hands-it-is) |
+| `claim`, `begin`, `pass`, `release`, `note`, `draft`, `share`, `suspend`, `resume` | what a person does with an open question, or with an item of a queue, besides ending it | [Work given to people](ch11-08-people.md#in-whose-hands-it-is) |
 | `edits` | in a test, `answer queued … with approve edits (…)`: the inputs an approver changed | [Approvals and gates](ch09-02-approvals.md) |
 | `else … after` | `else admin after 4h`: a backup role for a question nobody answered | [Approvals and gates](ch09-02-approvals.md) |
 | `skip`, `fail` | after `timeout`: an unanswered call is let go with a reason, or is a no | [Approvals and gates](ch09-02-approvals.md) |
@@ -296,7 +296,7 @@ the places listed.
 | `tenant` | the profile of the client business the run is for | in a program that declares tenants |
 | `received` | the signals that began the run: `id`, `at`, `by`, `priority` | in a workflow that listens for a signal ([Waiting](ch11-02-waiting.md)) |
 
-`uuid()`, `random(a, b)`, `random(list)`, `in_turn(list)`, `run_id()`, `run_version()`, `env("NAME")` and `now()` are steps, written `let id = uuid()` and `let at = now()`:
+`uuid()`, `random(a, b)`, `random(list)`, `in_turn(list)`, `least_busy(list)`, `worked(list)`, `run_id()`, `run_version()`, `env("NAME")` and `now()` are steps, written `let id = uuid()` and `let at = now()`:
 what they give is written on the run's journal, and is the same when the run is
 played again ([Locks and unique ids](ch12-04-locks.md), [Who does the work](ch12-05-who.md), [Side by
 side](ch11-05-side-by-side.md#what-time-it-is-now)).

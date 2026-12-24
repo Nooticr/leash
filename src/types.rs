@@ -510,7 +510,7 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
                     .into_iter()
                     .map(|n| (n, Some(Type::Bool))),
             );
-            globals.extend(f.texts.iter().map(|x| (x.name.clone(), Some(Type::Text))));
+            globals.extend(f.texts.iter().map(|x| (x.name.clone(), Some(x.ty()))));
             globals.extend(f.team.iter().flat_map(|t| {
                 t.metrics
                     .iter()
@@ -599,7 +599,7 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         let mut scope: HashMap<String, Ty> = f
             .texts
             .iter()
-            .map(|x| (x.name.clone(), Some(Type::Text)))
+            .map(|x| (x.name.clone(), Some(x.ty())))
             .collect();
         let mut scopes: Scopes = vec![scope.clone()];
         for p in &a.params {
@@ -648,7 +648,7 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
             let mut scope: HashMap<String, Ty> = f
                 .texts
                 .iter()
-                .map(|x| (x.name.clone(), Some(Type::Text)))
+                .map(|x| (x.name.clone(), Some(x.ty())))
                 .collect();
             scope.insert(l.bind.clone(), Some(l.ty.clone()));
             let scopes: Scopes = vec![scope];
@@ -674,7 +674,7 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         let scope: HashMap<String, Ty> = f
             .texts
             .iter()
-            .map(|x| (x.name.clone(), Some(Type::Text)))
+            .map(|x| (x.name.clone(), Some(x.ty())))
             .collect();
         let scopes: Scopes = vec![scope];
         for n in &set.notes {
@@ -729,7 +729,7 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         ITEM.with(|i| i.set(if recording() { w.line } else { 0 }));
         let mut globals: HashMap<String, Ty> =
             f.context.iter().map(|c| (c.clone(), None)).collect();
-        globals.extend(f.texts.iter().map(|x| (x.name.clone(), Some(Type::Text))));
+        globals.extend(f.texts.iter().map(|x| (x.name.clone(), Some(x.ty()))));
         globals.insert("today".into(), Some(Type::Text));
         globals.insert("started".into(), Some(Type::Text));
         if let Some(t) = &f.tenant {
@@ -1914,26 +1914,7 @@ impl<'a> Typer<'a> {
         scopes: &Scopes,
         line: usize,
     ) {
-        if let Some(p) = &w.priority {
-            let want = Type::Named(crate::ast::PRIORITY.into());
-            self.member(p, &Some(want.clone()), line);
-            let got = self.expr(p, scopes, &mut vec![], line);
-            self.fits(
-                &got,
-                &want,
-                line,
-                "`priority`, one of urgent, high, normal, low,",
-            );
-        }
-        if let Some(crate::ast::Due::At(e)) = &w.due {
-            let got = self.expr(e, scopes, &mut vec![], line);
-            self.fits(
-                &got,
-                &Type::Text,
-                line,
-                "`due`, a date or a moment written as a text,",
-            );
-        }
+        self.pressing(w, scopes, line);
         // `assign ops`, a word: an agent, or a role of the people.
         if let (true, Some(Expr::Lit(n))) = (w.assign_word, &w.assign) {
             let n = n.as_str().unwrap_or("");
@@ -1969,6 +1950,30 @@ impl<'a> Typer<'a> {
                 &want,
                 line,
                 &format!("the evidence of an item of `{}`", q.name),
+            );
+        }
+    }
+
+    /// How pressing it is said to be, of an item or a question.
+    fn pressing(&mut self, w: &crate::ast::Work, scopes: &Scopes, line: usize) {
+        if let Some(p) = &w.priority {
+            let want = Type::Named(crate::ast::PRIORITY.into());
+            self.member(p, &Some(want.clone()), line);
+            let got = self.expr(p, scopes, &mut vec![], line);
+            self.fits(
+                &got,
+                &want,
+                line,
+                "`priority`, one of urgent, high, normal, low,",
+            );
+        }
+        if let Some(crate::ast::Due::At(e)) = &w.due {
+            let got = self.expr(e, scopes, &mut vec![], line);
+            self.fits(
+                &got,
+                &Type::Text,
+                line,
+                "`due`, a date or a moment written as a text,",
             );
         }
     }
@@ -2014,6 +2019,37 @@ impl<'a> Typer<'a> {
             k.line,
             &format!("what says which run of `{workflow}` is meant ({of})"),
         );
+    }
+
+    /// What `worked` and `least_busy` are given: the names of people, or
+    /// records that have one.
+    fn people_listed(&mut self, got: &Ty, word: &str, line: usize) {
+        let Some(t) = got else { return };
+        let named = |n: &str| {
+            let of = self.f.type_decl(n);
+            of.is_some_and(|d| {
+                d.fields
+                    .iter()
+                    .any(|(k, t)| k == "name" && *t == Type::Text)
+            })
+        };
+        let fits = match t {
+            Type::List(of) => match &**of {
+                Type::Text => true,
+                Type::Named(n) => named(n),
+                other => other.is_hole(),
+            },
+            other => other.is_hole(),
+        };
+        if !fits {
+            self.err(
+                line,
+                format!(
+                    "`{word}` takes a list of people: their names, or records that have a `name`; this is {}",
+                    article(t)
+                ),
+            );
+        }
     }
 
     fn fits(&mut self, got: &Ty, want: &Type, line: usize, what: &str) {
@@ -6576,9 +6612,21 @@ impl<'a> Typer<'a> {
                 if let Some(places) = self.stands.get_mut(&a.out_name) {
                     places.insert(a as *const _ as usize, scopes.clone());
                 }
-                for p in &a.people {
+                self.pressing(&a.press, scopes, a.line);
+                for (role, p) in a.named() {
                     let Some(e) = &p.who else { continue };
                     let got = self.expr(e, scopes, &mut vec![], a.line);
+                    // Nobody named would be anybody of the role: that is said.
+                    if let (false, Some(Type::Optional(_))) = (p.not, &got) {
+                        self.err(
+                            a.line,
+                            format!(
+                                "`{0}` may be none, and then nobody is named: say who is asked instead, `{0} ?? \"{1}\"` for anyone who is `{1}`, or a person's name",
+                                p.src, role
+                            ),
+                        );
+                        continue;
+                    }
                     let bare = |t: &Type| match t {
                         Type::Optional(t) => (**t).clone(),
                         t => t.clone(),
@@ -6672,6 +6720,10 @@ impl<'a> Typer<'a> {
                         inner.push(HashMap::from([(f.var.clone(), sig)]));
                         let cond = self.expr(c, &inner, &mut vec![], m.line);
                         self.boolean(&cond, m.line, &format!("`where {}`", m.cond_src));
+                    }
+                    if let Some(MoreUntil::Holds(c, src)) = &m.until {
+                        let cond = self.expr(c, scopes, &mut vec![], m.line);
+                        self.boolean(&cond, m.line, &format!("`until {src}`"));
                     }
                 }
                 let over_mix = self.mixed_in(&f.iter, scopes, &[]);
@@ -6878,6 +6930,9 @@ impl<'a> Typer<'a> {
             Step::Made(u) => {
                 if let Some(list) = u.of_list() {
                     let got = self.expr(list, scopes, &mut vec![], u.line);
+                    if u.what == Making::Least {
+                        self.people_listed(&got, u.what.word(), u.line);
+                    }
                     let ty = match &got {
                         Some(Type::List(i)) => Some((**i).clone()),
                         Some(t) if !t.is_hole() => {
@@ -6898,6 +6953,10 @@ impl<'a> Typer<'a> {
                     };
                     bind(scopes, &u.name, ty, None);
                     return;
+                }
+                if let (Making::Worked, Some(e)) = (u.what, u.args.first()) {
+                    let got = self.expr(e, scopes, &mut vec![], u.line);
+                    self.people_listed(&got, u.what.word(), u.line);
                 }
                 let ends = match u.what {
                     Making::Chance => &u.args[..],
@@ -7182,6 +7241,20 @@ impl<'a> Typer<'a> {
                             };
                             if let Some(w) = k.work() {
                                 self.work_types(w, q, scopes, k.line);
+                            }
+                            // Handed on with its own queue forgotten, it
+                            // would stay open there too.
+                            if let (KeepOp::Hand { from: None, .. }, Some(Type::Named(n))) =
+                                (&k.op, &got)
+                            {
+                                if let Some(own) = n.strip_suffix(".item").filter(|o| o != queue) {
+                                    self.err(
+                                        k.line,
+                                        format!(
+                                            "`hand ... to {queue}`: this is an item of `{own}`, and would be open in both: `hand {own} ... to {queue}` closes it there"
+                                        ),
+                                    );
+                                }
                             }
                             if !item_of_same(&got) {
                                 self.fits(

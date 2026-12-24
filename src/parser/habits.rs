@@ -10,6 +10,23 @@
 use super::*;
 use crate::fault;
 
+/// The first words of the other steps, which do something with what is kept.
+pub(super) const KEPT: [&str; 14] = [
+    "note", "add", "defer", "mark", "close", "hand", "refuse", "recall", "remember", "forget",
+    "tell", "cancel", "propose", "notify",
+];
+
+/// `timeout 1d then release`: what a question does when nobody answered.
+pub(super) fn nobody_answered(word: &str, after: &str) -> String {
+    let more = match word {
+        "release" => format!(". Given back by whoever took it and let it lie: `release after {after}`, a line of its own"),
+        "else" | "escalate" | "ask" | "pass" => format!(". Asked of others as well: `else manager after {after}`; of others instead: `pass to manager after {after}`"),
+        "skip" | "return" | "retry" | "wait" => ". To go on without an answer: `race { ask ... } or { wait 2h }`".to_string(),
+        _ => String::new(),
+    };
+    format!("a question that nobody answers in time tells people, ends the run, or both: `timeout {after} then notify owner \"...\"`, `timeout {after} then abort`{more}")
+}
+
 /// The first words of the steps, for one that is a letter or two away.
 pub(super) const STEPS: [&str; 28] = [
     "task", "call", "let", "say", "run", "ask", "for", "if", "match", "repeat", "parallel",
@@ -535,6 +552,12 @@ impl Parser<'_> {
                 ),
                 _ => "`call` is written `call tool(input: value) -> name: Type`".into(),
             },
+            "cancel" | "tell" if matches!(next, Tok::Ident(_)) => {
+                let Tok::Ident(of) = next else { unreachable!() };
+                format!(
+                    "`{w}` says which run of `{of}`, by what its `one per` names: `{w} {of}(id) \"...\"`"
+                )
+            }
             "recall" => "`recall` says what it looks for, and names it: `recall cases where cases.open top 20 -> found`, `recall cases(id) -> one`, or `recall cases top 100 -> last`".into(),
             "agent" | "by" if matches!((next, self.peek_n(2)), (Tok::Sym(":"), Tok::Ident(k)) if matches!(k.as_str(), "match" | "if")) => AN_AGENT_CHOSEN.into(),
             "fail" => "`fail` says why, in quotes: `fail \"nothing to send\"`, or `fail \"{why}\"` for a value".into(),
@@ -553,6 +576,16 @@ impl Parser<'_> {
                 Tok::Sym(".") => format!(
                     "a value is not a step: `say` writes it, and `let name = {w}...` names what it gives"
                 ),
+                Tok::Ident(item)
+                    if w == "add"
+                        && matches!(self.peek_n(2), Tok::Ident(t) if t == "to")
+                        && matches!(self.peek_n(3), Tok::Ident(q) if self.is_queue(q)) =>
+                {
+                    let Tok::Ident(q) = self.peek_n(3) else {
+                        unreachable!()
+                    };
+                    format!("the queue comes first, then the item: `add {q} {item}`")
+                }
                 Tok::Ident(q)
                     if ["add", "defer", "mark", "close", "hand", "refuse"].contains(&w)
                         && matches!(self.peek_n(2), Tok::Ident(_)) =>

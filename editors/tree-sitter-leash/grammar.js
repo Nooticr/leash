@@ -482,6 +482,7 @@ module.exports = grammar({
       'signal',
       field('signal', $._name),
       optional(seq('where', field('condition', $._expression))),
+      optional(seq('until', field('until', choice('once', $._expression)))),
     ),
 
     // `for f in fixes.ready limit 20 isolated as failed { ... }`,

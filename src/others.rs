@@ -280,7 +280,13 @@ fn as_told(s: &Value, id: &str, shown: Value) -> Value {
 
 /// The same of a run whose journal is held in memory (a test's).
 pub(crate) fn stand_in_memory(j: &crate::journal::Journal, id: &str) -> Option<Value> {
-    let s = crate::standing(j, "").ok()?;
+    let mut s = crate::standing(j, "").ok()?;
+    // An answer that takes its time (`takes 5m`) is an agent at work, and no
+    // wait of the run.
+    let asks = s["pending"].as_array().is_some_and(|p| !p.is_empty());
+    if s["state"] == "waiting" && !asks && !crate::tell::at_work(&j.events).is_empty() {
+        s["state"] = json!("running");
+    }
     Some(as_told(&s, id, s["shown"].clone()))
 }
 

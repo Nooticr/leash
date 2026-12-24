@@ -248,13 +248,13 @@ leash run . --journal run.jsonl --view lines
 
 ```text
 -- waiting for a human
-   1.1  owner: How should the welcome note sound?  [provide]
+   1.1  owner: How should the welcome note sound?  [provide | reject]
 recorded: owner answered `provide` to 1.1. Run again with the same journal to continue.
 -- resuming: 4 event(s) already in the journal
 #5    1.1           wanted           output.rejected     Changes.tone: expected a Tone, one of "warm", "formal", got loud
 #6    1.1           wanted           ask.waiting         owner: How should the welcome note sound?  [provide]
 -- waiting for a human
-   1.1  owner: How should the welcome note sound?  [provide]
+   1.1  owner: How should the welcome note sound?  [provide | reject]
 ```
 
 In a second run, the owner gives a right value, the run goes on to the
@@ -271,7 +271,7 @@ leash run . --journal run.jsonl --view lines
 
 ```text
 -- waiting for a human
-   1.1  owner: How should the welcome note sound?  [provide]
+   1.1  owner: How should the welcome note sound?  [provide | reject]
 recorded: owner answered `provide` to 1.1. Run again with the same journal to continue.
 -- resuming: 4 event(s) already in the journal
 #5    1.1           wanted           ask.done            

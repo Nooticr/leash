@@ -103,9 +103,9 @@ workflow p27_those_who_did(case: Text, names: List<Text>) -> List<Text> {
 
 // 36. Dynamic partial join: more may be asked while the others are, and how
 // many are needed is only known as they come in: it is looked at after each. Here
-// it is settled once three in a row have said yes.
+// it is settled once three in a row have said yes, and nobody more is asked then.
 workflow p36_enough_as_they_come(names: List<Witness>) -> Int {
-  let all = for w in names and each signal came_forward parallel 10 {
+  let all = for w in names and each signal came_forward until once parallel 10 {
     call check(name: w.name) -> ok: Bool
     yield ok
   } once so_far.len >= 3 && so_far.take_last(3).all(ok => ok) as so_far {
@@ -202,6 +202,7 @@ test "36. Enough as they come: a no at first, and one more is asked" {
   expect called notify 1 times
   later 1h
   expect waiting
+  signal came_forward(Witness { name: "too late" })
   later 1h
   expect result == 5
 }

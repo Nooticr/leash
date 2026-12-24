@@ -643,7 +643,7 @@ fn globals_of(file: &File, first: &Value) -> HashMap<String, Value> {
     let mut g: HashMap<String, Value> = file
         .texts
         .iter()
-        .map(|t| (t.name.clone(), Value::String(t.content.clone())))
+        .map(|t| (t.name.clone(), t.value.clone()))
         .collect();
     let d = &first["data"];
     for name in &file.context {

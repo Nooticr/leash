@@ -338,7 +338,19 @@ pub fn bound_names(steps: &[Step], out: &mut HashSet<String>) {
 fn bare(e: &mut Expr, agents: &HashSet<String>, bound: &HashSet<String>, locals: &mut Vec<String>) {
     if let Expr::Var(n) = e {
         if agents.contains(n) && !bound.contains(n) && !locals.contains(n) {
-            *e = Expr::Rule(n.clone(), vec![]);
+            // One called like a function of the language, `max`, is the agent
+            // here all the same: a function is called, `max(a, b)`.
+            *e = match crate::expr::is_built_in(n) {
+                true => Expr::Agent(AgentRef {
+                    name: n.clone(),
+                    args: vec![],
+                    names: vec![],
+                    handed: false,
+                    path: vec![],
+                    line: 0,
+                }),
+                false => Expr::Rule(n.clone(), vec![]),
+            };
         }
         return;
     }

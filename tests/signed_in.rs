@@ -706,11 +706,17 @@ fn keys_change_and_a_place_that_is_down_is_no_ones_fault() {
     let (code, v) = ask("GET", &format!("{}/me/1", s.url), &old.signs(&claims), None);
     assert_eq!(code, 503, "{v}");
     assert!(v.as_str().unwrap().contains("does not answer"), "{v}");
-    let said = std::fs::read_to_string(s.dir.join("err.txt")).unwrap();
-    assert!(
-        said.contains("where callers sign in, cannot be read"),
-        "{said}"
-    );
+    // Said by the server on its own as it starts, which may be after a caller
+    // was answered.
+    let began = std::time::Instant::now();
+    loop {
+        let said = std::fs::read_to_string(s.dir.join("err.txt")).unwrap();
+        if said.contains("where callers sign in, cannot be read") {
+            break;
+        }
+        assert!(began.elapsed().as_secs() < 20, "{said}");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
 }
 
 #[test]

@@ -28,6 +28,8 @@ pub struct Given {
     pub after: Option<u64>,
     /// Whether a `spawn` has been given it already.
     pub begun: bool,
+    /// Whether an agent is at work in it, who hears a word.
+    pub at_work: bool,
 }
 
 /// How long a run told to stop is waited for by the one that takes its place,
@@ -83,8 +85,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let Some(one) = all.runs.iter_mut().rev().find(own) else {
             return;
         };
-        if let Some(s) = self.journal.with(|j| others::stand_in_memory(j, &id)) {
-            (one.stands, one.from) = (s, 0);
+        let (stands, at_work) = self.journal.with(|j| {
+            (
+                others::stand_in_memory(j, &id),
+                !crate::tell::at_work(&j.events).is_empty(),
+            )
+        });
+        if let Some(s) = stands {
+            (one.stands, one.from, one.at_work) = (s, 0, at_work);
         }
     }
 
@@ -133,6 +141,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             from: 0,
             after: None,
             begun: true,
+            at_work: true,
         });
         id.to_string()
     }

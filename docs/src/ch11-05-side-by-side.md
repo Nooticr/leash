@@ -715,6 +715,22 @@ Each signal that fits is one more item, played beside the others, up to five at 
 loop ends when none is under way: a claim that comes after that is not one of its items, and is there for
 whichever step waits for it next.
 
+`until` says when the loop takes no more, however many are still under way. `until once` goes with the
+`once` that follows the loop: when it has what it asks for, the items are those there are.
+
+```leash,fragment
+moved = for s in first and each signal more where s.rig == id until once parallel 50 {
+  ask clerk -> there: Text { label: "Ship it"  show: s.what }
+  yield s.what
+} once early.len >= enough as early {
+  notify owner "invoice {early.join("+")}"
+}
+```
+
+`until yard.closed` goes by a condition instead. It is asked before each signal is taken, of the
+[notes](ch12-03-notes.md) as they stand then, so any item of the loop, a step beside it or another run can close it.
+(A `where` says which signals are meant. A note it reads is the one the loop began with.)
+
 ### A deadline for each item
 
 The same rule makes a `race` with no name useful inside a loop. One of its

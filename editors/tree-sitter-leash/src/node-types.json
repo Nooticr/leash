@@ -1142,6 +1142,20 @@
             "named": true
           }
         ]
+      },
+      "until": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "_expression",
+            "named": true
+          },
+          {
+            "type": "once",
+            "named": false
+          }
+        ]
       }
     }
   },
@@ -2577,6 +2591,10 @@
     "named": true
   },
   {
+    "type": "once",
+    "named": false
+  },
+  {
     "type": "percentage",
     "named": true
   },
@@ -2631,6 +2649,10 @@
   {
     "type": "type_identifier",
     "named": true
+  },
+  {
+    "type": "until",
+    "named": false
   },
   {
     "type": "where",

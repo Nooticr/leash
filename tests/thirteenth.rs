@@ -336,7 +336,10 @@ main() -> Text {
     let dir = folder("withdrawn", src);
     let on = ["--journal", "r.jsonl", "--as", "owner"];
     leash(&dir, &[&["run", "main.leash"], &on[..]].concat());
-    let id = events(&dir.join("r.jsonl"), "ask.waiting")[0]["data"]["id"].clone();
+    // The two ways ask in no order.
+    let asked = events(&dir.join("r.jsonl"), "ask.waiting");
+    let first = asked.iter().find(|e| e["data"]["roles"][0] == "clerk");
+    let id = first.unwrap()["data"]["id"].clone();
     let yes = ["provide", "--value", "\"x\"", "--as", "clerk"];
     let o = leash(
         &dir,
@@ -985,7 +988,7 @@ fn a_mistake_is_told_the_form_that_was_meant() {
     );
     of(
         "ask clerk -> x: Approval { label: \"a\"  timeout 2h then skip }",
-        "To go on without an answer, `race { ask ... } or { wait 2h }`",
+        "To go on without an answer: `race { ask ... } or { wait 2h }`",
     );
     of(
         "ask clerk -> x: Approval { label: \"a\"  else manager after 6s timeout 1d then abort }",

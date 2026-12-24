@@ -163,10 +163,21 @@ no later step of theirs begins.
   close it, and an operator no longer closes one that a run holds (`release` it first). In a test an item says `by` whom it was last held.
 - **A test says that somebody is not let**: `answer pay with approve as finance who dana refused "began this run"`.
 
+- **Time takes it from one and gives it to another**: `release after 2h` gives back what somebody took and let lie, `pass to manager("mia") after 1d` makes it hers alone,
+  and `suspend up to 5d` lets whoever has it stop its clock.
+- **Half an answer is kept with it** (`draft`), whoever has it says they are at it (`begin`), and somebody may help (`share`). The items of a queue have the same hands.
+- **It may be answered before its turn**: `early: yes`.
+- **The list is in the order of what presses**: a question says `priority high  due in 2d`, as an item does. `leash worklist` takes `--sort`, `--state`, `--queue`, `--workflow`, `--run` and `--limit`,
+  and `leash next` (`POST /worklist/next`) hands out the first.
+- **Who may meddle is said apart**: `access { cancel: [manager]  pause: …  tell: …  fork: …  pass: …  offered: …  taken: … }`, and `queue fixes: … seen by manager`.
+- **The people are your own list**: `import "staff.json" as staff: List<Staff>` reads a JSON file as a value of a type, held to it at `leash check`, and `people: staff` makes a name that is on no list
+  an error, in the program, in a test and in an answer. `person: clerk(handler)` gives every question of a workflow to one of them.
+
 **One of several does the work.** The program could only name who does it. Now ([Who does the work](docs/src/ch12-05-who.md)):
 - **Whoever has room**: `hold desk(one of team) -> who { … }` takes the lock of the one who has the least in hand, and waits for the first who is free where nobody
   is. It holds over every run and server; agents and people alike. A lock's key may be an `Agent`.
 - **Each in turn**: `let who = in_turn(team)`, over all the runs. **One drawn**: `let who = random(team)`. A run that is killed goes on with the one it had.
+- **Whoever has the least to do**: `let who = least_busy(team)`, over the questions and items each has open in all the runs. **Whoever has done it most often**: `worked(team)` says what each has open, has done, and at which step.
 - **Whoever can**: `can: ["French", "contracts"]` on an agent, read as `a.can` (and `a.name`). A model that chooses among the agents is told it.
 - **Whoever did the first part**: `work(sort).by`, the agent that did a task, the one it was handed up to if it was.
 - **In a test, what stands side by side is played one after the other**, in the order written: the items of a `for … parallel`, the branches of a `parallel`. A test whose
@@ -179,7 +190,7 @@ no later step of theirs begins.
 - **A branch has a name, and another begins `after` it**: `parallel news { … } and size { … } and report after news, size { … }`. `after 2 of a, b, c` begins once two
   have ended, and the third goes on. `and contacts after size if long { … }` is left out where the `if` does not hold: what it would have made is `none`, and the types say so.
 - **`for r in reviewers parallel 5 { … } once 2 as early { … }`** goes on with the first two while the others are finished (`first 2` stops them). A condition will do too: `once early.sum >= 100 as early`.
-- **`for c in claims and each signal claim where c.case == id parallel 5 { … }`**: a loop takes items that come while others are under way.
+- **`for c in claims and each signal claim where c.case == id parallel 5 { … }`**: a loop takes items that come while others are under way. With `until once`, or `until yard.closed`, it takes no more from then on.
 - **`stop news, size`** ends other branches, and the rest goes on: their questions are withdrawn, their locks let go of, their workflows play `undo` and `on cancel`, and what
   they would have made is `none`. **`and watch while news, size { … }`** is a branch that goes on only for as long as those do. Neither needs a `timeout` for what it waits for.
 - **`return` ends the workflow from inside a loop, a `parallel`, a `race` or a `hold`**, where it was refused. What is under way beside it is stopped as the ways of a race that lost are.

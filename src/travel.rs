@@ -51,6 +51,7 @@ const POINTS: &[&str] = &[
     "loop.broke",
     "loop.enough",
     "loop.grew",
+    "loop.closed",
     "block.left",
     "branch.begun",
     "branch.skipped",
