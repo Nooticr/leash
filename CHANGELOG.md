@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+### Upgrading from 2.8.0
+
+**Upgrade if any of these is so**, and until then do as is said. The entries below have each in full.
+
+| In 2.8.0 | Until you upgrade |
+|---|---|
+| A caller of an `expose`d workflow that takes a file, or whose agents see a caller's text and can see pictures, can have any file of the server read, `.env` included | do not expose such a workflow |
+| An agent with a `url:` of another company and no `key:` is asked with your `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`; one that `does: embedding` at a `url:` held in a variable sends its texts and key to `api.openai.com` | name its `key:`, write the address between quotes, and change the key that was sent |
+| At a door open to anyone, a stranger makes tenants, each with a fresh `limit` | do not open one in a program with tenants |
+| `not starter` and `quorum` are passed by giving no name (very likely) | give each person's name (`who`) |
+| The reason of a failed untrusted service reaches agents that can act, as clean text | do not hand a `lost` reason to one |
+
+**What was begun goes on.** Runs that 2.8.0 left waiting for a person, a signal or a lock, its notes, its lines for a lock and its journals are read
+as they are: tried with a server of 2.8.0 that was stopped and one of this version begun on its folder.
+
+**Most programs play as they did.** Of the 64 programs with tests published with 2.8.0, 58 pass unchanged, and of the 87 such listings in its book, 84.
+What stopped the others, and what else a program may meet:
+
+- *In a program.* `?.` and `??` on what an earlier line shows is there are refused, as they were on what is never `none`: take them out. Names in `use roles { … }` stand
+  apart by a comma. A `lost` reason of an untrusted tool is refused where a tool acts on it. An agent asked at an address of its own names its `key:`, where that address wants one.
+- *In a test.* Say what a tool answers when a scripted task calls it (`tool search returns …`): it was passed over. A call is written with the inputs the tool has. A second answer
+  (`then returns …`) or a `judge` line that is never asked for fails the test: take it out. So does a run that fails with no line saying so: `expect failed "…"`. A
+  shape the program does not have is asked for again in the same attempt: `expect event output.rejected`, where it was `task.attempt_failed`.
+- *In a client.* A caller sends a file and never names one. A wrong answer to a question is a `400`, where it was recorded and the question asked again. A tenant nobody
+  made is a `404`: make it with `PUT /tenants/{id}`. A program with several workflows and no `main` asks which to begin.
+- *In what a model is sent.* A judge reads its agent's own `system`; a retried task is told what it already did; an answer that is only words, or too long, is
+  asked for in other words. Play your `eval`s again before you change a version that people rely on.
+
+### What is new
+
 **Security: a caller of an exposed workflow could have any file of the server read.** Where an
 `expose`d workflow had an input of a file type (`Image`, `Audio`, `Video`, `Document`, `Model3D`, `File`),
 or asked its caller for one, a caller could give the path of any file the server can read, its `.env`
