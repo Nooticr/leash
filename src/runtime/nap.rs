@@ -22,6 +22,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
         )
     }
 
+    /// How long a signal is waited for, worked out once: a run played again
+    /// waits until the moment it wrote down.
+    pub(super) fn heard_for(&mut self, w: &WaitSignal, a: &str) -> R<(u64, String)> {
+        if self.journal.recorded(a, "signal.waiting", 0).is_some() {
+            return Ok((0, w.timeout.clone()));
+        }
+        let takes = "a signal is waited for up to 10 years (3650d)";
+        self.lasts(&w.long, &w.timeout, "timeout", MOST_MS, takes)
+    }
+
     /// `within: 2m`, `quiet: 20s`: how long an attempt or a try may take, and
     /// may say nothing, worked out as it begins.
     pub(super) fn limits_of(&mut self, w: Option<&Within>, q: Option<&Within>) -> R<Limits> {

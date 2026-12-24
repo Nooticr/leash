@@ -385,7 +385,7 @@ impl Walker<'_> {
                 Step::Let(..) | Step::Fail(..) => {}
                 Step::Say(say) => {
                     let a = format!("{addr}.{}{idx}", say.num);
-                    if let Some(pos) = self.step(&a, "say", "said", after) {
+                    if let Some(pos) = self.step(&a, say.word(), say.event(), after) {
                         after = pos;
                     }
                 }

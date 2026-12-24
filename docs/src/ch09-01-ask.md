@@ -380,29 +380,30 @@ ok    nobody answers  (5 events)
 ## Telling someone: `notify`
 
 `notify <role> "<message>"` tells the people of a role, and does not wait
-for them. The message may read any value of the workflow. It is an *action*,
-written where something happens: after a `timeout ... then`, in an `on fail`,
-or in a hook such as `after workflow { notify owner "Finished" }`. It is not
-a step on its own:
+for them. The message may read any value of the workflow. It is a step, and
+also an *action*, written where something happens: after a `timeout ... then`,
+in an `on fail`, or in a hook such as `after workflow { notify owner
+"Finished" }`:
 
-*Listing 9-6: `notify` written as a step*
+*Listing 9-6: telling the owner, and going on*
 
-```leash,fails
+```leash
 use roles { owner }
-main {
-  notify owner "Done"
+
+main(order: Text = "A-17") {
+  notify owner "Order {order} is on its way"
+  return order
+}
+
+test "the owner is told" {
+  run main() as owner
+  expect notified owner "A-17 is on its way"
+  expect result == "A-17"
 }
 ```
 
-```text
-main.leash:3:3: `notify` is no step, but an action of a hook or an `on fail`: `say` tells whoever follows the run, `ask` asks a person
-       3 |   notify owner "Done"
-         |   ^^^^^^
-not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
-1 error(s): nothing was run
-```
-
-A step that speaks is `say`, a line for whoever follows the run, or `ask`.
+`say` is for whoever follows the run, `notify` for the people of a role, and
+`ask` waits for their answer.
 A notification is an event of the run, `notify.sent`, on the journal and on
 the server's feed, where the application that serves the people of a role
 picks it up.

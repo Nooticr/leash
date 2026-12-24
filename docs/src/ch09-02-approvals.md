@@ -641,13 +641,19 @@ A limit caps what a run, or every run together, may do:
 | `limit total shop.refund.cents to 50000` | the sum of one `Int` input over a run's calls |
 | `limit tool_call mail.send to 3 per day per customer(to)` | per window, and per value of one input |
 | `limit tool_call mail.send to 40 per sliding hour` | in any sixty minutes, not per clock hour |
+| `limit turns 60 per 1m else wait` | per window; the one too many waits for the next window |
 | `limit turns 300`, `limit tokens input 200000` | model turns, tokens per run |
 | `limit money "2.00" USD`, `limit money "20.00" USD per day` | money per run, per day for all runs; every agent needs a `price` |
 
 A limit reached is refused like a shut gate: `gate.blocked`, and the task
 fails without a retry. A call is counted by its key: made again after a
 crash, it counts once. A `require` holds one call; a `limit total` holds the
-run: together they say "at most 200.00 a refund, and 500.00 in all". The
+run: together they say "at most 200.00 a refund, and 500.00 in all".
+
+A limit over a window may have what goes over it wait instead: `else wait`.
+It suits a service or a provider that takes so many calls a minute, for all
+your runs together: the call, or the model's turn, goes out when there is
+room, and nothing fails. The
 full list, with the windows and keys, is in the Reference under
 [policy](appendix-01-reference.md#policy) and
 [Limits over time and by key](appendix-01-reference.md#limits-over-time-and-by-key).

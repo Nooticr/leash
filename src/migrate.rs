@@ -469,7 +469,7 @@ fn places(file: &File, steps: &[Step], addr: &str, idx: &str, out: &mut Places) 
             Step::Say(say) => {
                 out.insert(
                     format!("{addr}.{}{idx}", say.num),
-                    ("say".to_string(), say.def),
+                    (say.word().to_string(), say.def),
                 );
             }
             Step::Wait(w) => {

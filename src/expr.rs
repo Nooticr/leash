@@ -2648,6 +2648,24 @@ pub(crate) fn named(e: &Expr) -> Option<String> {
     }
 }
 
+/// `result.name ?? "nobody"`, with its brackets: a value and what stands in
+/// for it.
+fn named_or(e: &Expr) -> Option<String> {
+    let Expr::Binary(l, "??", r) = e else {
+        return None;
+    };
+    let other = match &**r {
+        Expr::Lit(v) => v.to_string(),
+        Expr::Str(parts) => match parts.as_slice() {
+            [] => "\"\"".into(),
+            [Part::Lit(t)] => format!("{t:?}"),
+            _ => return None,
+        },
+        r => named(r)?,
+    };
+    Some(format!("({} ?? {other})", named(l)?))
+}
+
 /// The sides of the comparisons in a condition that did not hold: the ones
 /// that are measured, not written. `words <= 4` alone does not tell a model
 /// that cannot count that it wrote five.
@@ -2672,7 +2690,7 @@ pub fn measurable(e: &Expr, out: &mut Vec<(String, Expr)>) {
             }
             "==" | "!=" | "<" | "<=" | ">" | ">=" => {
                 for side in [l, r] {
-                    if let Some(name) = named(side) {
+                    if let Some(name) = named(side).or_else(|| named_or(side)) {
                         if !out.iter().any(|(n, _)| *n == name) {
                             out.push((name, (**side).clone()));
                         }

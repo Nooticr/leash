@@ -99,14 +99,16 @@ Five steps need no agent:
 | `call tool(name: value) -> out: Type` | the engine calls a tool itself, with no model in between; what the tool answers is held to the type. With `{ on fail { … } }` after it, it is made again when the tool fails (§7) |
 | `say "text {x}"` | a line for whoever follows the run; on record, said once |
 | `wait 30s` | nothing happens for that long; a run killed while it waits waits only what is left. Past an hour (up to 10 years) the run is parked until its moment (§6). `wait n * 1m` and `wait until day` wait what the run works out |
+| `notify owner "text {x}"` | tells a role something, and waits for nobody; on record (`notify.sent`), told once |
 | `fail "reason"` | the workflow stops there, failed, for that reason |
 
 `return value` ends the workflow with its result: as its last step, or
 sooner, from inside an `if` or a `match` (§6). `undo { … }` says how what was
 just done is put right, should the workflow fail or be stopped later (§6).
 
-`notify` is not a step: it is an action of a hook or an `on fail` (§7). A
-step that tells someone is a `say`, or an `ask` that waits for them.
+`say` is for whoever follows the run, `notify` for the people of a role, and
+an `ask` waits for them. `notify` is also an action of a hook or an `on fail`
+(§7); it reaches people the same way wherever it is written.
 
 A program is a directory with an entry file, `main.leash`. (Several programs
 that work towards one goal live in a *workspace*, a folder with a
@@ -2718,7 +2720,8 @@ Each one is a tool that takes `args: List<Text>` and answers what it
 printed. It is started directly, never through a shell, so an argument is
 an argument; it runs in `root` (a folder inside the program's directory, reached through no link), with only
 `PATH`, `HOME`, `LANG`, `TERM` and `TMPDIR` of the engine's environment and
-the call's key in `LEASH_CALL_KEY` and a mark of its own in `LEASH_CALL`; an argument holding a `..`, or a path
+the call's key in `LEASH_CALL_KEY` and a mark of its own in `LEASH_CALL`; an argument that climbs with `..`
+(two names with `..` between them, as in `git log v1..v2`, are not a path), or a path
 from `/` or `~` (also after `=`, `:`, `@`, `,` or anywhere in a cluster of
 one-letter options such as `-uo/x`), or one that goes through a link, is
 refused (a web address, `http://` or `https://`, is not a path: `curl
@@ -6161,7 +6164,8 @@ spawn archive(note) -> child       // a run of its own; this one does not wait
   a `parallel` of the workflow and of what follows it, so it is on the plan,
   in the journal and in the audit like any other step. A `start` with no
   `await` in the same block does not compile: nothing begun is left behind.
-  What is started last is awaited first, and the result cannot be read before
+  Awaits that follow each other are in any order; before anything else is done,
+  what is started last is awaited first. The result cannot be read before
   its `await`.
 - **`spawn`** begins a run *in the background*: a separate run, with its own
   id, journal and audit, started as the same role. This run records
@@ -6555,6 +6559,8 @@ signal customer_replied: Reply
 task write_to_customer -> note: Text { … }
 wait for signal customer_replied where reply.thread == tid timeout 3d -> reply
 // `reply` is a Reply, or none when the three days went by
+
+wait for signal customer_replied timeout days * 1d -> later   // a time the run works out
 ```
 
 The run is parked on its journal, as for `wait 3d`: no process holds it. A
@@ -6565,7 +6571,8 @@ can do both.
 - **Matching.** Inside `where`, the name the step gives its result (`reply`)
   is the signal's value; everything else is what the run has. The step needs
   a `timeout` (1 second to 10 years), unless it stands in a way of a `race`, which
-  another way ends; and the condition must be true or false.
+  another way ends; and the condition must be true or false. The timeout may be worked
+  out (`timeout days * 1d`), once, when the wait begins: a value that is no such time fails the step.
   A signal is the run's own when its `where` holds, read when the run is
   played. So that the server does not play every waiting run for every
   signal, the engine also writes on the journal, when the wait begins, a hint
@@ -7841,9 +7848,28 @@ policy {
   over, so a window of money can be passed by the turns under way. If the
   board cannot be read or written, the call is refused rather than let through
   uncounted.
+- *Waiting for room.* `else wait` at the end of a limit over a window has what
+  does not fit wait instead of being refused: `limit turns 60 per 1m else
+  wait`, `limit tool_call mail.send to 40 per hour else wait`. Nothing is
+  counted, and nothing sent, until there is room: when a fixed window ends,
+  when enough has left a sliding one (one of money is looked at again after a
+  twentieth of its length). Other branches go on meanwhile, and nobody keeps
+  a place in a line: of those that wait, which goes first is not said. The
+  wait is on the journal (`wait.started`, `wait.done`, with `why: "limit"` and
+  the line), so a run killed in it waits what is left; past five minutes the
+  run is parked as at a `wait` (§6), and `leash status` says which limit it
+  waits for (`waits_room` in its JSON). It counts in the task's `timeout` as
+  any time does. What can never fit is refused at once: one call over the
+  whole of a `limit total`, a limit of 0, a counter that cannot be read. So is
+  a call that another limit, without `else wait`, refuses. `else wait` changes
+  what is done at the limit and not what is counted: adding it goes on with
+  the same counter. A limit over the whole run has no next window, and is
+  refused with it by `leash check`; so is a tenant's `quota`.
 - *Tests* play windows on the clock a `clock "2026-03-02T10:00:00Z"` line sets
   (§9), the same for every run of the test; it is also the moment the run
-  began, `started`, and its day, `today` (in the run's `zone`, §6).
+  began, `started`, and its day, `today` (in the run's `zone`, §6). A wait for
+  room goes by at once, and moves the clock, unless the test says itself how
+  time goes by (`later`).
 
 ### Separation of duties: who may say yes
 
@@ -10925,8 +10951,16 @@ model turn at a time.
    holds, a `check` or a `judge` among them leaving the matter open. In any
    doubt it is not taken, and the agent is asked to call `submit`, as for any
    answer with no call: that costs a turn, and a remark taken for a result
-   would cost the run. Once taken it is a result like another: `fix`, the
+   would cost the run. It is told then that what it writes next with no call is
+   taken as the result, word for word, and so it is, short or not, once every tool
+   the task requires has answered. An answer that is, whole, the JSON of the task's record or
+   list (in a code block or not) is taken the first time; a number, a yes or no
+   or a choice the second. Once taken it is a result like another: `fix`, the
    checks and each `should` apply to it.
+   **On its last turn** (`max_turns`, 12 where nothing is said) an agent is told
+   so, after what its tools answered: to hand in the result from what it has, to
+   call nothing more, and to say in it what it could not find out. It is not told
+   where a tool the task requires has yet to answer, nor in a task with `answer: [tool]`.
    The engine compares the output with its type (a
    text with nothing in it is not a result, whatever the checks say, and
    neither is the task said again: §5), then evaluates each `ensure`. All that fails is reported at once, with what was
@@ -12254,7 +12288,7 @@ workflow main(goal: Text, seller: Text = "Atelier Nord") -> Outreach {
     key:      SDR_KEY                        // or  open: yes
     limit:    30 per hour                    // runs one caller may begin
     origins:  ["https://app.example.com"]    // pages that may call; or  any
-    wait:     20s                            // how long a call may be held
+    wait:     20s                            // how long a call that asks to be held (?wait=N) may be
     a2a:      yes                            // an agent to others too (Agent2Agent)
     mcp:      yes                            // a tool to assistants too (Model Context Protocol)
     page:     yes                            // a page of its own, for people
@@ -12651,13 +12685,14 @@ that holds it.
 ### A workflow at a plain address: `route`
 
 ```
-workflow show_ticket(id: Text) -> HttpReply {
+workflow show_ticket(id: Text, browser: Text?) -> HttpReply {
   route get "/tickets/{id}" as visitor {
     open:     yes                            // or  key: VARIABLE
     limit:    60 per minute
     origins:  ["https://app.example.com"]    // pages that may call; or  any
     wait:     20s                            // 0s to 10m: how long a request is held
     reply:    html                           // json (when unsaid), html or text
+    headers:  { browser: "User-Agent" }      // an input read from a header of the request
     describe: "One ticket, as a page"
   }
   route post "/shops/{id}/orders" as till { key: TILL_KEY  body: order }
@@ -12688,6 +12723,10 @@ missing without a default, or not of its type, is a 400 that says which and why,
 no run is begun. An empty field of a form is a field left out. A field no input
 is named after is passed over. One given twice with two values, in the path and in the body, is a 400.
 A JSON object is read as one even where the request calls it a form, as `curl -d '{...}'` does.
+`headers: { browser: "User-Agent" }` reads the input `browser` from that header and from nowhere
+else: a form or a query cannot say it. It is a text, a number, a yes or no or one of a few words; one that is
+missing is a 400, unless the input has a default or may be none. A caller writes what they like in a header: it is
+untrusted text, and says nothing of who they are. `Authorization` and `Cookie` are refused: they hold a key, and an input is on the run's record.
 `body: order` hands the whole body to that one input: a `Json` takes any JSON,
 a `Text` the body as it was sent, a record the fields it has, the others left out.
 Text a caller sends is untrusted, as an exposed workflow's is.

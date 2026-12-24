@@ -874,7 +874,9 @@ workflow refund_request(order: Text, cents: Int) -> Text {
   two must be said: a door nobody decided on is not opened.
 - **`limit: 10 per hour`**: runs one caller (one address) may begin; over
   it, `429` with `Retry-After`.
-- **`wait: 20s`**: how long a call may be held waiting for the run to move.
+- **`wait: 20s`**: how long a call may be held waiting for the run to move, if
+  it asks to be: `?wait=20` in its address, or a header `Prefer: wait=20`. One
+  that does not ask is answered at once.
 - `origins: ["https://app.example.com"]` lets pages of those origins call it
   from a browser.
 
@@ -1154,7 +1156,9 @@ and may say `limit:`, `origins:` and `wait:`.
 (`?lang=fr`) or from the body: a form as a browser sends it, or a JSON object, whatever the request calls it. Each is read as
 the type of its input, so `count=four` for an `Int` is a 400 that says so, and no run is begun. A field
 the workflow has no input for is passed over: links come with `utm_source`, forms with the name of
-their button. Where the whole body is one value, say which input takes it: `body: payment`. An
+their button. Where the whole body is one value, say which input takes it: `body: payment`. What
+only a header of the request says is read from it: `headers: { browser: "User-Agent" }` gives the input `browser`
+(it is what the caller wrote, and no proof of who they are). An
 input of type `Json` takes any JSON, a `Text` takes the body as it was sent, and a record takes the fields it has.
 
 **What it answers.** `reply: json` (when nothing is said), `html` or `text` says how the result is

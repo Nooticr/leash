@@ -2496,6 +2496,30 @@ impl<'a> Checker<'a> {
                     Some(_) => {}
                 }
             }
+            for (name, header) in &r.headers {
+                let p = input(name);
+                let why = if p.is_none() {
+                    format!("names no input of `{}` ({})", w.name, takes())
+                } else if said.contains(&name.as_str()) {
+                    "is given already: in the path, or by another header".to_string()
+                } else if r.body.as_ref() == Some(name) {
+                    "is the whole body already".to_string()
+                } else if !crate::endpoint::header_name(header) {
+                    "is no name of a header: letters, digits and `-`, as in \"User-Agent\""
+                        .to_string()
+                } else if crate::endpoint::holds_a_key(header) {
+                    "holds a key, and an input is on the record of the run: `key: VARIABLE` holds callers to one".to_string()
+                } else if p.is_some_and(|p| !crate::endpoint::in_an_address(p.ty.solid(), self.f)) {
+                    "is one line of text: the input is a text, a number, a yes or no, or one of a few words".to_string()
+                } else {
+                    said.push(name);
+                    continue;
+                };
+                self.err(
+                    line,
+                    format!("{what}: `headers: {{ {name}: \"{header}\" }}` {why}"),
+                );
+            }
             for p in &w.params {
                 if crate::sent::holds_a_file(&p.ty, self.f) && p.default.is_none() {
                     self.err(
@@ -5600,7 +5624,12 @@ impl<'a> Checker<'a> {
                     self.names(e, scopes, &mut vec![], *line);
                     self.bind(scopes, name, *line);
                 }
-                Step::Say(say) => self.parts(&say.text, scopes, say.line),
+                Step::Say(say) => {
+                    if let Some(role) = &say.to {
+                        self.role(role, say.line);
+                    }
+                    self.parts(&say.text, scopes, say.line)
+                }
                 Step::Wait(w) => {
                     if let Some(e) = w.how.value() {
                         self.names(e, scopes, &mut vec![], w.line);
@@ -5616,6 +5645,9 @@ impl<'a> Checker<'a> {
                                 w.signal
                             ),
                         );
+                    }
+                    if let Some(e) = w.long.value() {
+                        self.names(e, scopes, &mut vec![], w.line);
                     }
                     if let Some(c) = &w.cond {
                         // The condition reads the signal under the name the
@@ -5766,7 +5798,14 @@ impl<'a> Checker<'a> {
                         for (name, _) in &t.inputs {
                             if !c.args.iter().any(|(n, _)| n == name) && !t.optional.contains(name)
                             {
-                                self.err(c.line, format!("`call {}` needs `{name}`", c.tool));
+                                let ty = t.inputs.iter().find(|(n, _)| n == name);
+                                let none = match ty {
+                                    Some((_, Type::Optional(_))) => {
+                                        format!(" (`{name}: none` where there is none)")
+                                    }
+                                    _ => String::new(),
+                                };
+                                self.err(c.line, format!("`call {}` needs `{name}`{none}", c.tool));
                             }
                         }
                         for (name, _) in &c.args {
@@ -7477,6 +7516,11 @@ impl<'a> Checker<'a> {
                         .map(String::as_str)
                         .chain(locals.iter().map(String::as_str))
                         .collect();
+                    // How a run of it does is read in a step of its own.
+                    if self.f.workflow(n).is_some() {
+                        self.err(line, format!("`{n}` is a workflow, not a value: `run {n}(...) -> x` plays it, and how a run of it does is read in a step of its own, `let s = {n}.status(id)`, then `s.alive`"));
+                        return;
+                    }
                     let mut hint = habits::value(n).unwrap_or_else(|| near(n, known.into_iter()));
                     // An agent, as a value, is written with its brackets.
                     if self.f.agent(n).is_some() {
@@ -7801,6 +7845,8 @@ impl<'a> Checker<'a> {
                             format!("a queue has no `.{method}(...)`: a test reads `{q}` as a list of its items, each with its own fields and `.state`, `.reason`, `.attempts`: `{q}.filter(x => ...).first.state`, `{q}.len`"),
                         )
                     }
+                    // Said of its name.
+                    _ if matches!(&**o, Expr::Var(w) if self.f.workflow(w).is_some()) => {}
                     _ if matches!(method.as_str(), "first" | "last") => {
                         let several = if method == "last" { "take_last" } else { "take" };
                         self.err(

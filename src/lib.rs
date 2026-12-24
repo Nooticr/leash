@@ -3374,6 +3374,16 @@ pub(crate) fn standing(j: &Journal, journal: &str) -> Result<Value, String> {
     };
     let waited = over("wait.done");
     let followed = over("follow.done");
+    // Held until a limit has room (`else wait`): under which, until when.
+    let waits_room: Vec<Value> = match run {
+        "done" | "failed" | "cancelled" => vec![],
+        _ => j
+            .of_kind("wait.started")
+            .filter(|e| e["data"]["limit"].is_string() && !behind.holds(e))
+            .filter(|e| !waited.contains(e["addr"].as_str().unwrap_or("")))
+            .map(|e| json!({"limit": e["data"]["limit"], "until": e["data"]["until"]}))
+            .collect(),
+    };
     // A long `wait` parks the run on the journal: it waits for a moment, not
     // for a person. The earliest such moment still ahead is when it goes on.
     let wakes_at = j
@@ -3602,7 +3612,7 @@ pub(crate) fn standing(j: &Journal, journal: &str) -> Result<Value, String> {
         "origin": j.events[0]["data"]["origin"],
         // Lines of the file that are not events: none, or what a crash cut.
         "unread_lines": j.unread,
-        "pending": pending, "wakes_at": wakes_at, "waits_for": waits_for, "waits_lock": waits_lock,
+        "pending": pending, "wakes_at": wakes_at, "waits_for": waits_for, "waits_lock": waits_lock, "waits_room": waits_room,
         "follows": follows, "output": output, "reason": reason,
         "cancelled": cancelled, "cancelling": cancelling, "paused": paused,
         "at_work": at_work, "told": tell::shown(journal, &j.events),

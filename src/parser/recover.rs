@@ -116,7 +116,10 @@ fn all(
         // and it is said of a line above that, or where the item ends.
         let explained = holes
             .iter()
-            .any(|h| within(h) && (closes || line <= h.line || toks[at].start <= h.span.0));
+            .any(|h| within(h) && (closes || line <= h.line || toks[at].start <= h.span.0))
+            // The `start` it awaits, or the `call` it is of, may be what was
+            // taken out.
+            || (!holes.is_empty() && (e.contains(AWAITS_NONE) || e.contains(CALLS_NONE)));
         // Nothing begins with a text or a sign: it is what is left of a line
         // that was taken out. So is what follows a block closed too soon.
         let rest = at == from

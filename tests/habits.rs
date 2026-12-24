@@ -114,8 +114,8 @@ fn a_habit_of_another_language_is_answered_with_the_form_of_this_one() {
         ("assert", "§assert§ n > 0", "`ensure n > 0 else"),
         (
             "notify",
-            "§notify§ owner \"x\"",
-            "`say` tells whoever follows the run",
+            "§notify§(\"x\")",
+            "`notify owner \"The order is out\"`",
         ),
         ("retry", "§retry§ 2", "an action of an `on fail"),
         (

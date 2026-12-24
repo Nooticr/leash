@@ -476,7 +476,7 @@ impl<'s> Parser<'s> {
                     let n = self.int()?;
                     let tail = self.limit_tail(l)?;
                     match tail {
-                        (Some(w), false, None, None) => q.runs.push((w, n)),
+                        (Some(w), false, None, None, false) => q.runs.push((w, n)),
                         _ => {
                             return Err(format!(
                                 "line {l}: `runs N per hour|day|week|month|30d`: the runs a tenant may begin in a window"

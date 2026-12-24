@@ -245,7 +245,9 @@ main(company: Text = "Nord") {
 main.leash:6:3: `start enrich(...) -> job` is never awaited before the block hands something out: write `await job -> name` first
 ```
 
-With several jobs, what is started last is awaited first.
+With several jobs, write the awaits one after the other, in any order. Where
+something else is done between two awaits, what is started last is awaited
+first.
 
 ## `spawn`: a run of its own
 

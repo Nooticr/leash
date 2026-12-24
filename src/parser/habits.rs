@@ -460,7 +460,7 @@ impl Parser<'_> {
             "say" if matches!(next, Tok::Sym("(")) => {
                 "`say` takes no brackets: `say \"...\"`".into()
             }
-            "notify" => "`notify` is no step, but an action of a hook or an `on fail`: `say` tells whoever follows the run, `ask` asks a person".into(),
+            "notify" => "`notify` names a role, and what it is told in quotes: `notify owner \"The order is out\"`".into(),
             "retry" | "abort" | "escalate" | "backoff" => {
                 format!("`{w}` is no step, but an action of an `on fail {{ ... }}`")
             }

@@ -400,6 +400,11 @@ fn an_endpoint_answers_over_http() {
             "has no input `nope`",
         ),
         (json!({"inputs": [1]}), "`inputs` is an object"),
+        // Sent bare, as another service would take them: told where they go.
+        (
+            json!({"item": "x"}),
+            "They are sent under `inputs`: {\"inputs\": {name: value}}",
+        ),
     ] {
         let (code, v, _) = call("POST", &format!("{base}/quote"), &[], Some(body));
         assert_eq!(code, 400, "{v}");

@@ -7459,8 +7459,8 @@ fn routed(
     if req.method == "HEAD" {
         return respond_with(stream, 204, &Value::Null, &headers);
     }
-    let kind = req.headers.get("content-type").map_or("", String::as_str);
-    let inputs = match endpoint::route_inputs(file, wf, r, given, &req.query, kind, &req.raw) {
+    let got = endpoint::route_inputs(file, wf, r, given, &req.query, &req.headers, &req.raw);
+    let inputs = match got {
         Ok(v) => v,
         Err(m) => return reply_no(stream, 400, how, &m, &headers),
     };
@@ -7671,9 +7671,14 @@ fn exposed(
                 req.token.as_deref(),
                 Value::Null,
             ) {
-                Err((code, m, retry)) => {
+                Err((code, mut m, retry)) => {
                     if let Some(secs) = retry {
                         headers.push(("retry-after", secs.to_string()));
+                    }
+                    // The inputs sent bare, as many an API takes them.
+                    let bare = req.body.as_object().filter(|b| !b.contains_key("inputs"));
+                    if code == 400 && bare.is_some_and(|b| !b.is_empty()) {
+                        m.push_str(". They are sent under `inputs`: {\"inputs\": {name: value}}");
                     }
                     respond_with(stream, code, &json!({"error": m}), &headers)
                 }

@@ -163,6 +163,10 @@ fn why(s: &Value) -> String {
             if let Some(l) = first("waits_lock") {
                 return format!("for a lock, {}", crate::lock::who(&l["by"]));
             }
+            if let Some(w) = first("waits_room") {
+                let line = w["limit"].as_str().unwrap_or("");
+                return format!("for room under `{line}`, until {}", hour(&w["until"]));
+            }
             if let Some(w) = first("waits_for") {
                 if let Some(signal) = w["signal"].as_str() {
                     let until = match crate::inbox::looked_at(s, &w) {

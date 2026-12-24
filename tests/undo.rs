@@ -352,6 +352,12 @@ fn a_run_killed_while_it_undoes() {
     let mut child = run(&d, "Oslo").spawn().unwrap();
     until(&d, "undo.begun");
     until(&d, "cancel_flight");
+    // Written down before it is sent: the desk has it a moment later.
+    let began = Instant::now();
+    while calls.lock().unwrap().len() < 4 {
+        assert!(began.elapsed() < Duration::from_secs(20), "never sent");
+        std::thread::sleep(Duration::from_millis(5));
+    }
     child.kill().unwrap();
     child.wait().unwrap();
     assert!(!std::fs::read_to_string(d.join("r.jsonl"))

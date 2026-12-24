@@ -273,15 +273,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
         key: &str,
         full: &str,
         asked: &Value,
-    ) -> Result<Value, String> {
+    ) -> R<Result<Value, String>> {
         let refused =
             |why: &str| format!("the call as edited by who approved it was not made: {why}");
         if let Some(ev) = self.journal.recorded(a, "approval.edited", 0) {
             let d = &ev["data"];
-            return match d["ok"] == true {
+            return Ok(match d["ok"] == true {
                 true => Ok(d["args"].clone()),
                 false => Err(refused(d["why"].as_str().unwrap_or(""))),
-            };
+            });
         }
         let said = self.journal.with(|j| {
             j.of_kind("ask.answered")
@@ -289,7 +289,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .map(|e| e["data"].clone())
         });
         let Some(said) = said else {
-            return Ok(asked.clone());
+            return Ok(Ok(asked.clone()));
         };
         let by = said["by"].as_str().unwrap_or("");
         let stored = match &self.board {
@@ -319,7 +319,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // own: a limit on what an input adds up to must see the new sum.
             let agent = spec["agent"].as_str().map(String::from);
             let counted = format!("edited~{key}");
-            if let Some(why) = self.limits_say(a, p, &counted, full, args, agent.as_deref()) {
+            if let Some(why) = self.limits_say(a, p, &counted, full, args, agent.as_deref())? {
                 now = Err(why);
             }
         }
@@ -338,7 +338,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
         }
         self.emit(a, p, "approval.edited", 0, data);
-        now.map_err(|why| refused(&why))
+        Ok(now.map_err(|why| refused(&why)))
     }
 
     /// The run that waits for this call to be approved, if this run, or an
@@ -600,7 +600,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         self.stop_here()?;
         let asked = args;
-        let args = match self.as_let_through(a, &p, spec, &key, &full, &asked) {
+        let args = match self.as_let_through(a, &p, spec, &key, &full, &asked)? {
             Ok(args) => args,
             Err(why) => return self.decide_queued(a, &p, spec, "failed", json!(why)),
         };

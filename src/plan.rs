@@ -474,10 +474,13 @@ fn steps(
             Step::Let(..) | Step::Fail(..) => {}
             Step::Say(say) => out.push(Node::new(
                 at(say.num),
+                say.word(),
                 "say",
-                "say",
-                "say     ",
-                String::new(),
+                match say.to {
+                    Some(_) => "notify  ",
+                    None => "say     ",
+                },
+                say.to.clone().unwrap_or_default(),
                 depth,
                 say.line,
             )),

@@ -654,7 +654,7 @@ impl Tape {
         }
         match &this.says {
             Says::Nothing => Ok(Turn {
-                text: "(nothing handed in)".into(),
+                text: String::new(),
                 ..Default::default()
             }),
             Says::Fails(why) => {

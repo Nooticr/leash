@@ -89,6 +89,16 @@ workflow named(word: Text) -> HttpReply {
   return HttpReply { status: 200  body: word }
 }
 
+workflow whose(browser: Text?, times: Int = 1, lang: Text) -> Text {
+  route get "/whose" as visitor {
+    open: yes  reply: text  limit: 1000 per minute
+    headers: { browser: "X-Client", times: "X-Times", lang: "Accept-Language" }
+  }
+  route post "/whose" as visitor { open: yes  reply: text  limit: 1000 per minute  headers: { browser: "X-Browser" } }
+  access { run: [visitor, owner]  decide: [owner] }
+  return "{browser ?? "none"} {times} {lang}"
+}
+
 workflow slow(what: Text) -> Text {
   route post "/slow" as visitor { open: yes  body: what  wait: 0s  limit: 1000 per minute }
   access { run: [visitor, owner]  decide: [owner] }
@@ -404,6 +414,48 @@ fn one_that_does_not_wait_is_told_it_was_taken() {
     assert_eq!((s.code, s.json()), (202, json!({"state": "accepted"})));
 }
 
+/// An input read from a header is read from nowhere else.
+#[test]
+fn a_header_is_an_input_where_the_route_says_so() {
+    let lang = ("accept-language", "fr");
+    let of = |method: &str, path: &str, headers: &[(&str, &str)], body: Option<&str>| {
+        let s = ask(method, path, headers, body);
+        (s.code, s.text)
+    };
+    let all = [("x-client", "curl/8 (x)"), ("x-times", "3"), lang];
+    assert_eq!(
+        of("GET", "/whose", &all, None),
+        (200, "curl/8 (x) 3 fr".into())
+    );
+    // Not said, it is none, its default, or a 400.
+    assert_eq!(
+        of("GET", "/whose", &[lang], None),
+        (200, "none 1 fr".into())
+    );
+    let (code, text) = of("GET", "/whose", &[], None);
+    assert_eq!(code, 400);
+    assert!(
+        text.contains("the header `Accept-Language` is missing"),
+        "{text}"
+    );
+    let (code, text) = of("GET", "/whose", &[lang, ("X-Times", "many")], None);
+    assert_eq!(code, 400);
+    assert!(
+        text.contains("the header `X-Times`: `many` is not a whole number"),
+        "{text}"
+    );
+    // Said in the query or the body, it is passed over.
+    let s = of("GET", "/whose?browser=mine&times=9", &[lang], None);
+    assert_eq!(s, (200, "none 1 fr".into()));
+    let body = Some(r#"{"browser": "mine", "lang": "de", "times": 2}"#);
+    assert_eq!(of("POST", "/whose", &[], body), (200, "none 2 de".into()));
+    let mine = [("x-browser", "theirs")];
+    assert_eq!(
+        of("POST", "/whose", &mine, body),
+        (200, "theirs 2 de".into())
+    );
+}
+
 #[test]
 fn what_the_compiler_refuses_of_a_route() {
     let with = |inputs: &str, out: &str, route: &str| {
@@ -436,6 +488,42 @@ fn what_the_compiler_refuses_of_a_route() {
             "Text",
             r#"route get "/x/{id}" as visitor { a2a: yes }"#,
             "not `a2a`",
+        ),
+        (
+            "id: Text",
+            "Text",
+            r#"route get "/x" as visitor { open: yes  headers: { no: "User-Agent" } }"#,
+            "names no input of `shown`",
+        ),
+        (
+            "id: Text",
+            "Text",
+            r#"route get "/x/{id}" as visitor { open: yes  headers: { id: "User-Agent" } }"#,
+            "is given already",
+        ),
+        (
+            "id: Text",
+            "Text",
+            r#"route get "/x" as visitor { open: yes  headers: { id: "Authorization" } }"#,
+            "holds a key, and an input is on the record of the run",
+        ),
+        (
+            "id: Text",
+            "Text",
+            r#"route get "/x" as visitor { open: yes  headers: { id: "User Agent" } }"#,
+            "is no name of a header",
+        ),
+        (
+            "id: Order",
+            "Text",
+            r#"route get "/x" as visitor { open: yes  headers: { id: "User-Agent" } }"#,
+            "is one line of text",
+        ),
+        (
+            "id: Text",
+            "Text",
+            r#"route get "/x" as visitor { open: yes  headers: { id: User } }"#,
+            "its name in quotes",
         ),
         (
             "id: Text",

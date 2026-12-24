@@ -431,14 +431,14 @@ fn arguments_that_are_not_json_are_asked_for_again() {
     assert_eq!(asked.lock().unwrap().len(), 1);
     let heard = heard.lock().unwrap();
     for (turn, tool) in [(1, "add"), (3, "submit")] {
-        let last = heard[turn]["messages"].as_array().unwrap().last().unwrap();
-        let told = last["content"].as_str().unwrap();
-        assert!(
-            told.starts_with(&format!(
-                "`{tool}` was not called: its arguments are not JSON ("
-            )) && told.contains("as one JSON object"),
-            "{told}"
-        );
+        let all = heard[turn]["messages"].as_array().unwrap();
+        let why = format!("`{tool}` was not called: its arguments are not JSON (");
+        let told = |m: &Value| {
+            let said = m["content"].as_str().unwrap_or("");
+            said.starts_with(&why) && said.contains("as one JSON object")
+        };
+        // (On the last of its turns it is told that, too, after this.)
+        assert!(all.iter().rev().take(2).any(told), "{all:?}");
     }
 }
 

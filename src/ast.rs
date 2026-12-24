@@ -749,7 +749,10 @@ impl Step {
             Step::Say(s) => parts_mut(&mut s.text, &mut out),
             Step::Fail(parts, _) => parts_mut(parts, &mut out),
             Step::Emit(e) => out.push(&mut e.value),
-            Step::WaitSignal(w) => out.extend(w.cond.iter_mut()),
+            Step::WaitSignal(w) => {
+                out.extend(w.long.value_mut());
+                out.extend(w.cond.iter_mut());
+            }
             Step::Follow(f) => {
                 out.push(&mut f.until);
                 if let Some(w) = &mut f.wake {
@@ -1170,6 +1173,9 @@ pub struct Route {
     pub reply: Reply,
     /// `body: order`: the input that is the whole body of the request.
     pub body: Option<String>,
+    /// `headers: { browser: "User-Agent" }`: an input, and the header of the
+    /// request it is read from.
+    pub headers: Vec<(String, String)>,
 }
 
 impl Route {
@@ -1358,10 +1364,31 @@ impl Calls {
 
 #[derive(Debug, Clone)]
 pub struct Say {
+    /// `notify owner "..."`: the role it is for. A `say` is for whoever
+    /// follows the run.
+    pub to: Option<String>,
     pub text: Vec<Part>,
     pub line: usize,
     pub num: usize,
     pub def: u32,
+}
+
+impl Say {
+    /// The word it is written with.
+    pub fn word(&self) -> &'static str {
+        match self.to {
+            Some(_) => "notify",
+            None => "say",
+        }
+    }
+
+    /// What it leaves on the journal.
+    pub fn event(&self) -> &'static str {
+        match self.to {
+            Some(_) => "notify.sent",
+            None => "said",
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -1441,6 +1468,8 @@ pub struct WaitSignal {
     /// a `race` it may leave it to the other ways (`open`), and then fails
     /// when the longest wait there is has gone by.
     pub timeout: String,
+    /// `timeout days * 1d`: worked out as the wait begins.
+    pub long: Lasts,
     pub open: bool,
     /// The name given the value: the signal's type with `?`, none when the
     /// time ran out.
@@ -2021,6 +2050,9 @@ pub struct Counted {
     pub key: Option<(String, Expr, String)>,
     /// `for support`, or the agent of the `policy for` block it is in.
     pub agent: Option<String>,
+    /// `else wait`: what does not fit waits until it does, where a limit
+    /// refuses it otherwise.
+    pub wait: bool,
     pub line: usize,
 }
 
@@ -3548,7 +3580,7 @@ impl Step {
             Step::Let(name, ..) => format!("let {name}"),
             Step::Fail(..) => "fail".into(),
             Step::Call(c) => format!("call {} -> {}", c.tool, c.out_name),
-            Step::Say(_) => "say".into(),
+            Step::Say(s) => s.word().into(),
             Step::Wait(w) => format!("wait {}", w.time),
             Step::Emit(e) => format!("emit {}", e.signal),
             Step::WaitSignal(w) => format!("wait for signal {}", w.signal),

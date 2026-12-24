@@ -307,7 +307,22 @@ fn field_of(
     v.map_err(|m| format!("`{name}`: {m}"))
 }
 
-/// The inputs a request to a route gives: those in its path, then those of
+/// Whether it may be the name of a header.
+pub fn header_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// Whether a header is where a caller shows who they are.
+pub fn holds_a_key(name: &str) -> bool {
+    ["authorization", "proxy-authorization", "cookie"]
+        .iter()
+        .any(|k| name.eq_ignore_ascii_case(k))
+}
+
+/// The inputs a request to a route gives: those in its headers and its path, then those of
 /// its query, then those of its body (a JSON object, or a form), or its whole
 /// body as one input.
 pub fn route_inputs(
@@ -316,10 +331,10 @@ pub fn route_inputs(
     r: &Route,
     path: &[(&str, String)],
     query: &str,
-    kind: &str,
+    headers: &HashMap<String, String>,
     raw: &[u8],
 ) -> Result<Value, String> {
-    let mut given = said_of(file, wf, r, path, query, kind, raw)?;
+    let mut given = said_of(file, wf, r, path, query, headers, raw)?;
     // What a request says nothing of is none, where the input may be.
     for p in caller_inputs(file, wf) {
         if matches!(p.ty, Type::Optional(_)) && p.default.is_none() && given.get(&p.name).is_none()
@@ -336,12 +351,29 @@ fn said_of(
     r: &Route,
     path: &[(&str, String)],
     query: &str,
-    kind: &str,
+    headers: &HashMap<String, String>,
     raw: &[u8],
 ) -> Result<Value, String> {
     let mine = caller_inputs(file, wf);
-    let input = |name: &str| mine.iter().find(|p| p.name == name);
     let mut out = Map::new();
+    // Read from a header, an input is read from nowhere else.
+    for (name, header) in &r.headers {
+        let Some(p) = mine.iter().find(|p| p.name == *name) else {
+            continue;
+        };
+        match headers.get(&header.to_ascii_lowercase()) {
+            Some(text) => {
+                let v = from_text(text.trim(), &p.ty, file)
+                    .map_err(|m| format!("the header `{header}`: {m}"))?;
+                out.insert(name.clone(), v);
+            }
+            None if p.default.is_some() || matches!(p.ty, Type::Optional(_)) => {}
+            None => return Err(format!("the header `{header}` is missing")),
+        }
+    }
+    let from_header = |name: &str| r.headers.iter().any(|(n, _)| n == name);
+    let input = |name: &str| mine.iter().find(|p| p.name == name && !from_header(name));
+    let kind = headers.get("content-type").map_or("", String::as_str);
     for (name, text) in path {
         if let Some(p) = input(name) {
             let v = from_text(text, &p.ty, file).map_err(|m| format!("`{name}`: {m}"))?;

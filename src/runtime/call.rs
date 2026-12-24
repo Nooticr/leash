@@ -314,7 +314,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
         };
         let key = moment.clone();
-        if let Some(why) = self.limits_say(a, p, &key, &full, &args, None) {
+        if let Some(why) = self.limits_say(a, p, &key, &full, &args, None)? {
             self.emit(
                 a,
                 p,

@@ -612,7 +612,7 @@ impl<'a> Lister<'a, '_> {
                 Step::Call(c) => {
                     self.push(key(c, STEP), false, format!("call `{}`", c.tool), c.line)
                 }
-                Step::Say(x) => self.push(key(x, STEP), false, "say".into(), x.line),
+                Step::Say(x) => self.push(key(x, STEP), false, x.word().into(), x.line),
                 Step::Wait(x) => self.push(key(x, STEP), false, format!("wait {}", x.time), x.line),
                 Step::Emit(x) => {
                     self.push(key(x, STEP), false, format!("emit `{}`", x.signal), x.line)

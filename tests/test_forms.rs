@@ -1160,3 +1160,59 @@ fn a_file_is_read_whole() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Telling the people of a role is a step of its own, told once.
+#[test]
+fn notify_is_a_step() {
+    plays(
+        r#"use roles { owner, clerk }
+main(order: Text = "A-17") -> Text {
+  notify owner "Order {order} is on its way"
+  return order
+}
+test "told" { run main() as owner  expect notified owner "A-17 is on its way"  expect result == "A-17" }"#,
+    );
+    let wrong = r#"use roles { owner, clerk }
+main() -> Text { notify owner "one"  return "x" }
+test "told" { run main() as owner  expect notified clerk "one" }"#;
+    assert_ne!(told(wrong)[0].1, "");
+    refused(
+        "use roles { owner }\nmain() -> Text { notify nobody \"one\"  return \"x\" }\n",
+        "nobody",
+    );
+}
+
+/// How long a signal is waited for may be worked out; one that is no such
+/// time fails the step, in words.
+#[test]
+fn a_signal_is_waited_for_as_long_as_the_run_works_out() {
+    plays(
+        r#"use roles { owner }
+signal go: Text
+main(days: Int = 2) -> Text {
+  let from = now()
+  wait for signal go timeout days * 1d -> g
+  let to = now()
+  return "{g ?? "none"} after {from.minutes_until(to)}"
+}
+test "two days" { run main() as owner  later 2d  expect result == "none after 2880" }
+test "it comes" { run main() as owner  later 1d  signal go("yes")  expect result == "yes after 1440" }
+test "too far" { run main(days: 5000) as owner  expect failed "10 years" }"#,
+    );
+}
+
+/// What an earlier mistake took away is not reported a second time.
+#[test]
+fn one_mistake_is_told_once() {
+    let errs = |src: &str| Program::parse(src).err().unwrap_or_default();
+    let src = r#"use roles { owner }
+workflow w(n: Int) -> Int { return n }
+main() -> Int {
+  start run w(n: 1) -> first
+  await first -> one
+  return one
+}"#;
+    let all = errs(src);
+    assert_eq!(all.len(), 1, "{}", all.join("\n"));
+    assert!(all[0].contains("start w("), "{}", all[0]);
+}

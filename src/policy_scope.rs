@@ -402,7 +402,7 @@ impl Counted {
             Counting::Money(c, text) => format!("limit money \"{text}\" {c}"),
         };
         format!(
-            "{head}{}{}{}",
+            "{head}{}{}{}{}",
             self.window
                 .as_ref()
                 .map(|w| format!(" per {}", w.word()))
@@ -414,7 +414,8 @@ impl Counted {
             self.agent
                 .as_ref()
                 .map(|a| format!(" for {a}"))
-                .unwrap_or_default()
+                .unwrap_or_default(),
+            if self.wait { " else wait" } else { "" }
         )
     }
 
@@ -557,6 +558,8 @@ pub struct Taken {
     /// What the count stood at before this call.
     pub used: i64,
     pub again: bool,
+    /// Of a sliding window that is full: the moment enough of it has gone by.
+    pub room: Option<u64>,
 }
 
 /// One counter a call is to be counted on.
@@ -630,7 +633,18 @@ pub fn take_all(
                     .fold(0i64, |a, b| a.saturating_add(b));
                 let again = inside.iter().any(|c| c[2] == short);
                 let ok = again || !hard || used.saturating_add(it.add) <= it.most;
-                says.push((ok, used, again));
+                let room = (!ok).then(|| {
+                    let len = (now + 1).saturating_sub(it.start);
+                    let mut left = used.saturating_add(it.add);
+                    inside
+                        .iter()
+                        .find(|c| {
+                            left = left.saturating_sub(c[1].as_i64().unwrap_or(0));
+                            left <= it.most
+                        })
+                        .and_then(|c| Some(c[0].as_u64()? + len))
+                });
+                says.push((ok, used, again, room.flatten()));
                 continue;
             }
             if w["start"].as_u64().unwrap_or(0) < it.start {
@@ -642,11 +656,11 @@ pub fn take_all(
                 .as_array()
                 .is_some_and(|a| a.iter().any(|k| k == short));
             let ok = again || !hard || used.saturating_add(it.add) <= it.most;
-            says.push((ok, used, again));
+            says.push((ok, used, again, None));
         }
-        let all_ok = says.iter().all(|(ok, _, _)| *ok);
+        let all_ok = says.iter().all(|(ok, ..)| *ok);
         if all_ok {
-            for (it, (_, used, again)) in items.iter().zip(&says) {
+            for (it, (_, used, again, _)) in items.iter().zip(&says) {
                 if *again {
                     continue;
                 }
@@ -688,7 +702,9 @@ pub fn take_all(
         }
         Ok(json!(says
             .iter()
-            .map(|(ok, used, again)| json!({"ok": ok, "used": used, "again": again}))
+            .map(|(ok, used, again, room)| {
+                json!({"ok": ok, "used": used, "again": again, "room": room})
+            })
             .collect::<Vec<_>>()))
     })?;
     Ok(out
@@ -699,6 +715,7 @@ pub fn take_all(
                     ok: t["ok"] == true,
                     used: t["used"].as_i64().unwrap_or(0),
                     again: t["again"] == true,
+                    room: t["room"].as_u64(),
                 })
                 .collect()
         })

@@ -657,7 +657,7 @@ impl TestHost<'_> {
                 ));
             }
             return Ok(Turn {
-                text: "(nothing handed in)".into(),
+                text: String::new(),
                 ..Default::default()
             });
         };

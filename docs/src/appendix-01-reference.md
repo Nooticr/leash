@@ -114,7 +114,7 @@ What to notice:
 | `delegates` | a task setting: the agents a task its agent makes may be given to | [Task settings](#task-settings), [Tasks and workflows an agent makes](#tasks-and-workflows-an-agent-makes) |
 | `defer` | put an item in a queue, ready later | [Queue steps](#queue-steps-add-defer-close) |
 | `disclose` | words the engine puts at the end of every text of an agent | [House rules](#house-rules) |
-| `else` | the other branch; the words of an `ensure` or a `require` | [if](#if), [ensure](#ensure) |
+| `else` | the other branch; the words of an `ensure` or a `require`; `else wait` after a limit | [if](#if), [ensure](#ensure), [Limits over time and by key](#limits-over-time-and-by-key) |
 | `emit` | say that a signal happened | [emit](#emit) |
 | `evidence` | what proves a work item done; after a queue, its type | [Work items](#work-items-mark-hand-refuse) |
 | `ensure` | a condition the result must meet | [ensure](#ensure) |
@@ -160,7 +160,7 @@ What to notice:
 | `moderation` | where the engine's `moderate` tool asks | [moderation and injection_scan](#moderation-and-injection_scan) |
 | `note` | write a value kept for the next run | [note](#note) |
 | `notes` | declare the values a workflow keeps between runs; at the top, under a name, notes every workflow shares | [notes](#notes) |
-| `notify` | tell a role (an action of a hook or `on fail`) | [Hook actions](#hook-actions) |
+| `notify` | tell the people of a role, and go on; also an action of a hook or `on fail` | [notify](#notify), [Hook actions](#hook-actions) |
 | `on fail` | what happens when a task fails | [on fail](#on-fail) |
 | `on error`, `on finalize`, `on cancel` | hooks at the end of a workflow | [on error, on finalize, on cancel](#on-error-on-finalize-on-cancel) |
 | `on event` | a hook on the run's events | [on event](#on-event) |
@@ -1594,7 +1594,7 @@ main(name: Text = "Ana") {
 | `tools:` | `none` | a model that cannot call tools: it is asked for its result directly |
 | `skills:` | `[name, ...]`, or `none` | the skills the agent may load (see [skill](#skill)); in an agent written `from` another, they add to the base's |
 | `context:` | a number | tokens the model holds; a task that cannot fit is not sent, and a conversation that grows past it [makes room](ch05-01-declaring.md#a-conversation-that-grows-long) |
-| `max_tokens:`, `max_turns:` | a number | the reply's limit; model turns in one attempt |
+| `max_tokens:`, `max_turns:` | a number | the reply's limit; model turns in one attempt (12 where nothing is said; on the last, the agent is told to hand in what it has) |
 | `temperature:`, `top_p:` | `0.2`, `0.9` (three decimals at most) | sent to the provider; [see Model settings](#model-settings) |
 | `stop:`, `seed:` | `["END"]`, `7` | words that end the reply; a seed, for providers that take one |
 | `rules:` | `[maison, rgpd]` | the [house rules](#house-rules) sets this agent holds its tasks to |
@@ -3000,7 +3000,7 @@ tools <name> { allow: [<program>, ...]  [root: "<folder>"]  [timeout: <duration>
 **Meaning.** Each program listed is a tool that takes `args: List<Text>` and
 answers what it printed. It is started directly, never through a shell, in
 `root` (a folder inside the program's directory). Paths outside it, `..` and
-links are refused. Only `PATH`, `HOME`, `LANG`, `TERM` and `TMPDIR` of the
+links are refused (`v1..v2`, two names, is not a path). Only `PATH`, `HOME`, `LANG`, `TERM` and `TMPDIR` of the
 environment are passed. A set with `allow` has no `url`, `use` or `tool`.
 This keeps mistakes inside the directory; it is not a sandbox.
 `start_process` runs a listed program that keeps running (a dev server);
@@ -3827,6 +3827,30 @@ main(n: Int = 3) {
 
 [SPEC §1](https://github.com/nooticr/leash/blob/main/SPEC.md#1-a-program)
 
+### notify
+
+```leash,fragment
+notify <role> "<text with {values}>"
+```
+
+**Meaning.** Tells the people of a role something, and goes on: nobody has to
+answer. It is on record and told once, however often the run is played. It is
+also an action of a hook and of an `on fail` ([Hook actions](#hook-actions)).
+A test expects it with `expect notified owner "<text>"`.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+main(order: Text = "A-17") {
+  notify owner "Order {order} is on its way"
+  return order
+}
+```
+
+[SPEC §1](https://github.com/nooticr/leash/blob/main/SPEC.md#1-a-program)
+
 ### call
 
 ```leash,fragment
@@ -3931,8 +3955,9 @@ await <job> -> <name>
 **Meaning.** `start` begins a workflow inside this run; the steps written
 before its `await` go on at the same time. `await` waits for it and binds its
 result. It is a `parallel` of the two, on the plan like any step. A `start`
-with no `await` in the same block is refused; what is started last is awaited
-first; the result cannot be read before its `await`.
+with no `await` in the same block is refused. Awaits that follow each other
+are in any order; before anything else is done, what is started last is
+awaited first. The result cannot be read before its `await`.
 
 **Example.**
 
@@ -4613,7 +4638,8 @@ wait for signal <signal> [where <condition>] timeout <duration> -> <name>
 
 **Meaning.** The run is parked until a signal of that name arrives whose
 value makes the condition true (inside `where`, `<name>` is the signal's
-value), or until the timeout (1 second to 10 years). `<name>` is then the
+value), or until the timeout (1 second to 10 years; it may be worked out:
+`timeout days * 1d`). `<name>` is then the
 signal's value, or `none` when the time ran out. A signal is taken by a run
 once, however often the run is played. Signals come from `emit`, `leash emit`
 or `POST /signals`.
@@ -5935,6 +5961,7 @@ policy {
   limit total <set>.<tool>.<input> to <N> per <window> [per <name>(<input>)]
   limit money "<amount>" <CURRENCY> per <window> [for <agent>]
   limit turns <N> per <window>
+  <a limit per window> else wait
 }
 ```
 
@@ -5955,6 +5982,12 @@ of the call (`per customer(to)`). Without `per` it is for the run, as ever;
 | `limit money "300.00" USD per month for support` | what `support` (and the agents that start from it) spends; each needs a `price` |
 | `limit turns 200 per hour` | model turns an hour |
 | `limit tool_call mail.send to 40 per sliding hour` | at most 40 in any sixty minutes: a burst at 09:59 and 10:00 is one window |
+| `limit turns 60 per 1m else wait` | at most 60 a minute: the turn after them waits for the next minute |
+
+With `else wait`, what does not fit waits until it does, where it is
+otherwise refused. The run is parked for a long wait, and `leash status`
+says under which limit it waits. What can never fit (a single call over the
+whole limit) is refused at once.
 
 An hour begins on the hour, a day at 00:00 UTC, a week on Monday, a month on
 the first; `30d` blocks are counted from 1970-01-01; a sliding window keeps each call
@@ -7113,6 +7146,7 @@ route <get | post | put | patch | delete> "<path, with {inputs}>" as <role> {
   [wait: <duration, 0s to 10m>]
   [reply: <json | html | text>]
   [body: <input>]
+  [headers: { <input>: "<Header-Name>", ... }]
   [describe: "<what it does>"]
 }
 ```
@@ -7122,7 +7156,8 @@ serve`. A request begins a run, and what the workflow returns is the answer: JSO
 or the `Text` of a page. A workflow that returns `HttpReply { status: Int, body: Text, location: Text? }`, a
 type the program has once it has a route, says the status itself. The
 inputs come from the path, then the query, then a form or a JSON body; one not of its type is a 400,
-and begins nothing. `body: order` gives the whole body to one input. A run
+and begins nothing. `body: order` gives the whole body to one input, and `headers: { browser: "User-Agent" }`
+reads an input from a header of the request, and from nowhere else (not `Authorization` nor `Cookie`). A run
 that failed is a 500 with the words of the check's `else`; one not done after
 `wait` is a 202. No script runs in a page. The body is at most 1 MB, with
 no files. A workflow may have several routes.
@@ -7746,26 +7781,6 @@ main.leash:7:3: `on fail` is played in this order: `retry`, then `escalate to`, 
 ```
 
 Fix: `on fail { retry 2  notify owner "failed"  abort }`.
-
-### notify used as a step
-
-`notify` is an action of a hook or an `on fail`, not a step. A step that
-tells someone is `say` (for whoever follows the run) or an `ask`.
-
-```leash,fails
-use roles { owner }
-
-main {
-  notify owner "Done"
-}
-```
-
-```text
-main.leash:4:3: `notify` is no step, but an action of a hook or an `on fail`: `say` tells whoever follows the run, `ask` asks a person
-       4 |   notify owner "Done"
-```
-
-Fix: `after workflow { notify owner "Done" }`.
 
 ### A field that does not exist
 

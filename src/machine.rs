@@ -45,6 +45,18 @@ fn through_link(dir: &Path, given: &str) -> bool {
     false
 }
 
+/// Whether a `..` in it may name the folder above. Between two names it is a
+/// range (`main..HEAD`, `v1...v2`) and names none.
+fn climbs(a: &str) -> bool {
+    a.match_indices("..").any(|(i, _)| {
+        let after = a[i..].trim_start_matches('.').chars().next();
+        let before = a[..i].trim_end_matches('.').chars().next_back();
+        let name = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric());
+        // `-C..`, `-C../x`: an option and its value, written together.
+        !(name(after) && before.is_some_and(|c| c.is_alphanumeric() || "^~}".contains(c)))
+    })
+}
+
 /// A whole path to something inside `dir`, as the path from it.
 fn inside(dir: &Path, a: &str) -> Option<String> {
     let path = Path::new(a);
@@ -94,11 +106,10 @@ pub fn arguments_in(args: &Value, dir: Option<&Path>) -> Result<Vec<String>, Str
         if a.starts_with('-') && !a.starts_with("--") {
             starts.extend(a.char_indices().skip(1).map(|(i, _)| &a[i..]));
         }
-        let outside = a.contains("..")
-            || a.contains('\0')
-            || starts
-                .iter()
-                .any(|s| s.starts_with('/') || s.starts_with('~') || s.starts_with('\\'));
+        // `/* a remark */ SELECT 1` is a query, and no path.
+        let rooted =
+            |s: &&str| s.starts_with(['~', '\\']) || (s.starts_with('/') && !s.starts_with("/* "));
+        let outside = climbs(a) || a.contains('\0') || starts.iter().any(rooted);
         if outside {
             return Err(format!(
                 "`{a}` reaches outside the directory these programs run in: use paths inside it, without `..`"
@@ -380,5 +391,34 @@ mod tests {
         assert!(!ok("http://example.org/../x"));
         assert!(!ok("--output=/etc/x"));
         assert!(!ok("/etc/passwd"));
+    }
+
+    /// Two dots between two names are a range, of versions; dots that climb
+    /// out of a folder are refused wherever they stand.
+    #[test]
+    fn a_range_of_versions_is_not_a_path() {
+        let ok = |a: &str| arguments(&json!({"args": [a]})).is_ok();
+        for a in [
+            "main..HEAD",
+            "v1.0...v2.0",
+            "/* a remark */ SELECT 1",
+            "a..b",
+        ] {
+            assert!(ok(a), "{a}");
+        }
+        for a in [
+            "..",
+            "../up",
+            "x/..",
+            "x/../y",
+            "-C..",
+            "-C../x",
+            "--out=..",
+            "a..b/../c",
+            "..b",
+            "a..",
+        ] {
+            assert!(!ok(a), "{a}");
+        }
     }
 }

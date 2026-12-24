@@ -151,7 +151,7 @@ the provider's or the model's own default stands.
 | `stop:` | `["###"]` | Words that end the reply. |
 | `seed:` | `7` | A seed, for providers that take one. |
 | `max_tokens:` | a number | The longest reply. |
-| `max_turns:` | a number | Model turns in one attempt at a task (a turn that calls a tool and then answers is two). |
+| `max_turns:` | a number | Model turns in one attempt at a task (a turn that calls a tool and then answers is two); 12 where nothing is said. On its last turn the agent is told to hand in what it has. |
 
 **What the model can hold and do.**
 

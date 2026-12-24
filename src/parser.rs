@@ -10,6 +10,11 @@ mod sandbox;
 
 pub use recover::parse_whole;
 
+/// What is said of an `await` and of `calls` when what they are of is not
+/// there.
+const AWAITS_NONE: &str = "`await` with nothing started";
+const CALLS_NONE: &str = "`calls` is what every `call` of this workflow does, and it has none";
+
 pub type PResult<T> = Result<T, String>;
 
 pub struct Parser<'s> {
@@ -896,12 +901,18 @@ fn next_num(n: &mut usize) -> usize {
     *n
 }
 
-/// What a limit is counted over: its window, per run, its key and its agent.
+/// What only a route has, of the settings between its braces: how it replies,
+/// the input its body is, and those read from headers.
+type RouteOwn = (Reply, Option<String>, Vec<(String, String)>);
+
+/// What a limit is counted over: its window, per run, its key and its agent;
+/// and whether what goes over it waits.
 type LimitScope = (
     Option<Window>,
     bool,
     Option<(String, Expr, String)>,
     Option<String>,
+    bool,
 );
 
 /// The kinds a failure section is for, with its line, and its actions.
@@ -7964,9 +7975,9 @@ impl<'s> Parser<'s> {
         };
         let named = format!("{} {path}", method.to_uppercase());
         r.method = method;
-        let mut own = (Reply::Json, None);
+        let mut own = RouteOwn::default();
         r.door = self.door("route", named, line, Some(&mut own))?;
-        (r.reply, r.body) = own;
+        (r.reply, r.body, r.headers) = own;
         // Its own page may post a form back to it.
         r.door.page = r.reply == Reply::Html;
         Ok(r)
@@ -7979,7 +7990,7 @@ impl<'s> Parser<'s> {
         word: &str,
         path: String,
         line: usize,
-        mut route: Option<&mut (Reply, Option<String>)>,
+        mut route: Option<&mut RouteOwn>,
     ) -> PResult<Expose> {
         let mut e = Expose {
             path,
@@ -8072,9 +8083,26 @@ impl<'s> Parser<'s> {
                     let name = self.ident()?;
                     route.iter_mut().for_each(|r| r.1 = Some(name.clone()));
                 }
+                "headers" if route.is_some() => {
+                    self.expect_sym("{")?;
+                    while !self.is_sym("}") {
+                        let l = self.line();
+                        let name = self.ident()?;
+                        self.expect_sym(":")?;
+                        let Tok::Str(_) = self.peek() else {
+                            return Err(format!(
+                                "line {l}: `headers` says from which header an input is read, its name in quotes: `headers: {{ {name}: \"User-Agent\" }}`"
+                            ));
+                        };
+                        let header = self.string()?;
+                        route.iter_mut().for_each(|r| r.2.push((name.clone(), header.clone())));
+                        self.eat_sym(",");
+                    }
+                    self.expect_sym("}")?;
+                }
                 other if route.is_some() => {
                     return Err(format!(
-                        "line {l}: a route takes `describe`, `key`, `open`, `limit`, `origins`, `wait`, `reply` and `body`, not `{other}`"
+                        "line {l}: a route takes `describe`, `key`, `open`, `limit`, `origins`, `wait`, `reply`, `body` and `headers`, not `{other}`"
                     ))
                 }
                 "a2a" => e.a2a = self.yes_or_no("a2a", l)?,
@@ -8526,7 +8554,7 @@ impl<'s> Parser<'s> {
         if let Some(calls) = &b.calls {
             if !calls.give(&mut b.steps) {
                 return Err(format!(
-                    "line {}: `calls` is what every `call` of this workflow does, and it has none (a tool an agent calls is given its time where it is declared, `within`, and a task tried again by its `on fail`)",
+                    "line {}: {CALLS_NONE} (a tool an agent calls is given its time where it is declared, `within`, and a task tried again by its `on fail`)",
                     calls.line
                 ));
             }
@@ -8627,6 +8655,7 @@ impl<'s> Parser<'s> {
         bool,
         Option<(String, Expr, String)>,
         Option<String>,
+        bool,
     )> {
         let (mut window, mut run, mut key, mut agent) = (None, false, None, None);
         loop {
@@ -8713,19 +8742,35 @@ impl<'s> Parser<'s> {
                 break;
             }
         }
-        Ok((window, run, key, agent))
+        // `limit turns 60 per 1m else wait`
+        let wait = self.is_kw("else");
+        if wait {
+            self.bump();
+            if !self.eat_kw("wait") {
+                return Err(format!(
+                    "line {line}: what goes over a limit is refused, or waits for room: `limit turns 60 per 1m else wait`"
+                ));
+            }
+            if window.is_none() {
+                return Err(format!(
+                    "line {line}: `else wait` waits for the next window, and this limit is over the whole run: say `per hour`, or another window, before it"
+                ));
+            }
+        }
+        Ok((window, run, key, agent, wait))
     }
 
     /// A limit of the policy, after `limit`: the plain ones as ever, and
     /// those over a window, a key or an agent.
     fn limit_line(&mut self, line: usize, scope: Option<&str>) -> PResult<Policy> {
-        let counted = |what: Counting, most: i64, (window, _run, key, agent): LimitScope| {
+        let counted = |what: Counting, most: i64, (window, _run, key, agent, wait): LimitScope| {
             Policy::Counted(Box::new(Counted {
                 what,
                 most,
                 window,
                 key,
                 agent: agent.or(scope.map(String::from)),
+                wait,
                 line,
             }))
         };
@@ -8812,7 +8857,7 @@ impl<'s> Parser<'s> {
             let plain = tail.3.is_none() && scope.is_none();
             match (&tail.0, plain) {
                 (None, true) => return Ok(Policy::LimitMoney(micros, currency, text, false, line)),
-                (Some(Window::Day), true) => {
+                (Some(Window::Day), true) if !tail.4 => {
                     return Ok(Policy::LimitMoney(micros, currency, text, true, line))
                 }
                 _ => {}
@@ -9603,8 +9648,11 @@ impl<'s> Parser<'s> {
             && matches!(self.peek_n(2), Tok::Sym("=") | Tok::Sym(":"))
         {
             self.step_let(n, line)
-        } else if self.is_kw("say")
-            && !matches!(self.peek_n(1), Tok::Sym("=" | ":" | "." | "(" | "->"))
+        } else if (self.is_kw("say")
+            && !matches!(self.peek_n(1), Tok::Sym("=" | ":" | "." | "(" | "->")))
+            || (self.is_kw("notify")
+                && matches!(self.peek_n(1), Tok::Ident(_))
+                && matches!(self.peek_n(2), Tok::Str(_)))
         {
             self.step_say(n, line)
         } else if self.is_kw("wait")
@@ -9678,7 +9726,7 @@ impl<'s> Parser<'s> {
             self.step_start(n, line)
         } else if self.is_kw("await") && matches!(self.peek_n(1), Tok::Ident(_)) {
             Err(format!(
-                "line {line}: `await` with nothing started: `start name(...) -> job` comes first, in the same block"
+                "line {line}: {AWAITS_NONE}: `start name(...) -> job` comes first, in the same block"
             ))
         } else if self.is_kw("ask") {
             let mut a = self.ask_step()?;
@@ -9952,7 +10000,16 @@ impl<'s> Parser<'s> {
     #[inline(never)]
     fn step_say(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
         let start = self.pos;
-        self.bump();
+        let to = match self.is_kw("notify") {
+            true => {
+                self.bump();
+                Some(self.ident()?)
+            }
+            false => {
+                self.bump();
+                None
+            }
+        };
         // A text with values written into it, or any value. A text
         // followed on its line by a method or an operator (`say
         // "x".upper`, `say "a" + b`) is the start of a value.
@@ -9968,6 +10025,7 @@ impl<'s> Parser<'s> {
             vec![Part::Expr(self.expr()?)]
         };
         Ok(Step::Say(Say {
+            to,
             text,
             line,
             num: next_num(n),
@@ -10391,27 +10449,19 @@ impl<'s> Parser<'s> {
             (None, String::new())
         };
         let open = self.racing > 0 && !self.is_kw("timeout");
-        let timeout = if self.eat_kw("timeout") {
-            match self.bump() {
-                Tok::Dur(d) => d,
-                _ => {
-                    return Err(format!(
-                        "line {line}: `timeout` takes a duration: `timeout 3d`"
-                    ))
-                }
-            }
+        let (long, timeout) = if self.eat_kw("timeout") {
+            let from = self.toks[self.pos].start;
+            let takes = "from 1s to 10 years (30s, 5m, 1h, 3d)";
+            let long = self.lasts("timeout", line, 1_000..=PARKED_MS, takes)?;
+            let said = self.src[from..self.toks[self.pos - 1].end].to_string();
+            (long, said)
         } else if open {
-            crate::inbox::NO_END.to_string()
+            (Lasts::Fixed, crate::inbox::NO_END.to_string())
         } else {
             return Err(format!(
                 "line {line}: a wait for a signal has an end, so that the run is never left waiting for ever: `wait for signal {signal} timeout 3d -> reply`"
             ));
         };
-        if !crate::expr::duration_ms(&timeout).is_some_and(|ms| (1_000..=PARKED_MS).contains(&ms)) {
-            return Err(format!(
-                "line {line}: `timeout` takes from 1s to 10 years (30s, 5m, 1h, 3d)"
-            ));
-        }
         self.expect_sym("->")?;
         let out_name = self.ident()?;
         Ok(Step::WaitSignal(WaitSignal {
@@ -10419,6 +10469,7 @@ impl<'s> Parser<'s> {
             cond,
             cond_src,
             timeout,
+            long,
             open,
             out_name,
             line,
@@ -10986,6 +11037,13 @@ impl<'s> Parser<'s> {
         // it. It is a `parallel` of the two, so nothing new can be lost:
         // a start with no await does not compile.
         self.bump();
+        if let (Tok::Ident(run), Tok::Ident(wf)) = (self.peek(), self.peek_n(1)) {
+            if run == "run" {
+                return self.stop(&format!(
+                    "`start` begins a workflow by its name: `start {wf}(...) -> job`, and `await job -> name` takes what it gives"
+                ));
+            }
+        }
         let target = self.ident()?;
         let (args, names) = self.given(&target)?;
         self.expect_sym("->")?;
@@ -11000,11 +11058,12 @@ impl<'s> Parser<'s> {
             }
             if self.is_kw("await") && matches!(self.peek_n(1), Tok::Ident(_)) {
                 let at = self.line();
+                self.awaited_first(&job);
                 self.bump();
                 let name = self.ident()?;
                 if name != job {
                     return Err(format!(
-                        "line {at}: `await {name}`: `{job}` was started after it and is still open; what is started last is awaited first"
+                        "line {at}: `await {name}`: `{job}` was started after it and is still open: awaits that follow each other are in any order, and before anything else is done, what is started last is awaited first"
                     ));
                 }
                 break;
@@ -11034,6 +11093,28 @@ impl<'s> Parser<'s> {
             deeper: false,
         });
         Ok(Step::Parallel(vec![run, Step::Seq(between)], line))
+    }
+
+    /// `await first -> a  await second -> b`: awaits that follow each other
+    /// all wait for the same thing, that all of it is done. The one for `job`
+    /// is read first, wherever it stands among them.
+    fn awaited_first(&mut self, job: &str) {
+        let word = |i: usize| match self.toks.get(i).map(|t| &t.tok) {
+            Some(Tok::Ident(w)) => Some(w.as_str()),
+            _ => None,
+        };
+        let mut at = self.pos;
+        while word(at) == Some("await")
+            && word(at + 1).is_some()
+            && matches!(self.toks.get(at + 2), Some(t) if t.tok == Tok::Sym("->"))
+            && word(at + 3).is_some()
+        {
+            if word(at + 1) == Some(job) {
+                self.toks[self.pos..at + 4].rotate_right(4);
+                return;
+            }
+            at += 4;
+        }
     }
 
     /// `begin again(state: next)`: the run ends, and another of the same

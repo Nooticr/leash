@@ -2033,10 +2033,25 @@ impl<'a> Typer<'a> {
                 return;
             }
             if !compatible(g, want) {
+                // What stands in a queue carries the queue's own fields.
+                let item = match (g, plain(want)) {
+                    (Type::Named(i), Type::Named(w))
+                        if i.strip_suffix(".item").is_some_and(|q| {
+                            self.f
+                                .queue(q)
+                                .is_some_and(|q| q.ty == Type::Named(w.clone()))
+                        }) =>
+                    {
+                        format!(
+                            ": the {w} alone is `{w} {{ ...item }}`, for an `item` of the queue"
+                        )
+                    }
+                    _ => String::new(),
+                };
                 self.err(
                     line,
                     format!(
-                        "{what} is {}, where {} is expected",
+                        "{what} is {}, where {} is expected{item}",
                         article(g),
                         article(want)
                     ),
@@ -6432,6 +6447,7 @@ impl<'a> Typer<'a> {
                 }
             }
             Step::WaitSignal(w) => {
+                self.lasts(&w.long, scopes, w.line, "it is waited for");
                 let sig = self.f.signal(&w.signal).map(|s| s.ty.clone());
                 if let Some(c) = &w.cond {
                     let mut inner = scopes.clone();

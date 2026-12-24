@@ -202,7 +202,8 @@ wait for signal <signal> [where <condition>] timeout <duration> -> <name>
   Many runs may wait on `customer_replied` at once, each for its own thread.
 - `timeout 3d` is required, from 1 second to 10 years: no run is left waiting
   for ever. In a way of a `race`, which another way ends, it may be [left
-  out](#waiting-for-one-thing-or-another).
+  out](#waiting-for-one-thing-or-another). The run may work it out, from an
+  input for example: `timeout days * 1d`.
 - `-> reply` names the result, a `Reply?`: the signal's value, or `none` when
   the time ran out. The `?.` and `??` of the next line read it safely
   ([Optional values](std/optional.md)).

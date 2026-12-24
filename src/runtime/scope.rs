@@ -9,6 +9,7 @@
 //! read once (`limit.window`), and a person's answer is the journal's
 //! (`ask.answered`). A run played again reads none of them live.
 
+use super::turnstile::{look_again, Pass};
 use super::*;
 use crate::policy_scope as ps;
 
@@ -236,16 +237,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
         full: &str,
         args: &Value,
         agent: Option<&str>,
-    ) -> Option<String> {
+    ) -> R<Option<String>> {
         if let Some(why) =
             ps::uncapped(self.file, full, args, agent).or_else(|| self.over_calls(full, key, args))
         {
-            return Some(why);
+            return Ok(Some(why));
         }
         if let Some(why) = self.counted_over_run(full, key, args, agent) {
-            return Some(why);
+            return Ok(Some(why));
         }
-        self.window_take(a, p, key, full, args, agent)
+        loop {
+            match self.window_take(a, p, key, full, args, agent) {
+                Pass::Go => return Ok(None),
+                Pass::No(why) => return Ok(Some(why)),
+                Pass::At(line, until) => self.queue_up(a, p, key, &line, until)?,
+            }
+        }
     }
 
     /// The limits over a window: counted on the board, this call among them
@@ -259,7 +266,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         full: &str,
         args: &Value,
         agent: Option<&str>,
-    ) -> Option<String> {
+    ) -> Pass {
         let file: &'a File = self.file;
         // What has been decided already is read back; the rest is counted
         // together, in one transaction, so a call that one limit refuses is
@@ -276,12 +283,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 if ev["data"]["ok"] == true {
                     continue;
                 }
-                return Some(ev["data"]["why"].as_str().unwrap_or("").to_string());
+                return Pass::No(ev["data"]["why"].as_str().unwrap_or("").to_string());
             }
             todo.push((c, id, n, w));
         }
         if todo.is_empty() {
-            return None;
+            return Pass::Go;
         }
         let at = self.clock();
         let items: Vec<ps::Item> = todo
@@ -328,6 +335,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             ok: used + it.add <= it.most,
                             used,
                             again: false,
+                            room: None,
                         }
                     })
                     .collect())
@@ -338,6 +346,29 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string())
                 .unwrap_or_default()
         };
+        // Room is waited for when nothing refuses it for good: nothing is
+        // counted, and nothing decided, until it is there.
+        let mut later = Pass::Go;
+        if let Ok(all) = &counted {
+            for (i, (c, _, _, w)) in todo.iter().enumerate() {
+                let Some(t) = all.get(i).filter(|t| !t.ok) else {
+                    continue;
+                };
+                later = later.and(match c.wait && items[i].add <= c.most {
+                    true => Pass::At(
+                        c.said(),
+                        match w.sliding() {
+                            Some(len) => t.room.unwrap_or(at + look_again(len)),
+                            None => w.bounds(at).1,
+                        },
+                    ),
+                    false => Pass::No(String::new()),
+                });
+            }
+        }
+        if matches!(later, Pass::At(..)) {
+            return later;
+        }
         let mut refused: Option<String> = None;
         for (i, (c, id, n, w)) in todo.iter().enumerate() {
             let it = &items[i];
@@ -378,7 +409,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 refused = Some(why);
             }
         }
-        refused
+        refused.map_or(Pass::Go, Pass::No)
     }
 
     /// The limits that count an agent's model turns and money, looked at
@@ -391,7 +422,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         p: &str,
         agent: &str,
         turn_key: &str,
-    ) -> Option<String> {
+    ) -> Pass {
         let file: &'a File = self.file;
         for c in ps::counted_for(file, Some(agent)) {
             if !matches!(c.what, Counting::Turns | Counting::Money(..)) {
@@ -430,14 +461,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     };
                     if over {
                         let _ = used;
-                        return Some(format!("the policy allows {}", Self::limit_said(c)));
+                        return Pass::No(format!("the policy allows {}", Self::limit_said(c)));
                     }
                 }
                 Some(w) => {
                     let n = key_of(&[turn_key, "limit.window", &id]);
                     if let Some(ev) = self.journal.recorded(a, "limit.window", n) {
                         if ev["data"]["ok"] != true {
-                            return Some(ev["data"]["why"].as_str().unwrap_or("").to_string());
+                            return Pass::No(ev["data"]["why"].as_str().unwrap_or("").to_string());
                         }
                         continue;
                     }
@@ -446,16 +477,23 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let counted = match (&self.board, &c.what) {
                         (Some(b), Counting::Turns) => {
                             ps::take(&**b, &id, w, at, "", turn_key, 1, c.most, true)
-                                .map(|t| (t.ok, t.used))
+                                .map(|t| (t.ok, t.used, t.room))
                         }
                         (Some(b), _) => {
                             let used = ps::used(&**b, &id, w, at, "");
-                            Ok((used < c.most, used))
+                            Ok((used < c.most, used, None))
                         }
-                        (None, _) => Ok((true, 0)),
+                        (None, _) => Ok((true, 0, None)),
                     };
+                    if let (true, Ok((false, _, room))) = (c.wait && c.most > 0, &counted) {
+                        let until = match w.sliding() {
+                            Some(len) => room.unwrap_or(at + look_again(len)),
+                            None => end,
+                        };
+                        return Pass::At(c.said(), until);
+                    }
                     let (ok, used, problem) = match counted {
-                        Ok((ok, used)) => (ok, used, None),
+                        Ok((ok, used, _)) => (ok, used, None),
                         Err(m) => (false, 0, Some(m)),
                     };
                     let why = match problem {
@@ -475,12 +513,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }
                     self.emit(a, p, "limit.window", n, data);
                     if !ok {
-                        return Some(why);
+                        return Pass::No(why);
                     }
                 }
             }
         }
-        None
+        Pass::Go
     }
 
     /// What a model turn cost, added to the windows of the limits on money

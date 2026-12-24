@@ -5334,11 +5334,24 @@ test "what was started is there after its await" {
   start sub("x") -> j1
   start sub("y") -> j2
   await j1 -> s1
+  say "one of them is back"
   await j2 -> s2
   ensure s1.exists
   return s1"#,
         ) + SUB_INT),
         "what is started last is awaited first",
+    );
+    // One after the other, they are in any order.
+    accepted(
+        &(program(
+            r#"
+  start sub("x") -> j1
+  start sub("y") -> j2
+  await j1 -> s1
+  await j2 -> s2
+  ensure s1.exists
+  return "{s1}""#,
+        ) + SUB_INT),
     );
 }
 

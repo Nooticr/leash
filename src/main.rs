@@ -5134,6 +5134,19 @@ fn waiting_for_lock_said(w: &Value) -> String {
     )
 }
 
+/// What a run held until a limit has room says: which limit, until when.
+fn waiting_for_room_said(w: &Value) -> String {
+    let until = w["until"]
+        .as_i64()
+        .and_then(chrono::DateTime::from_timestamp_millis)
+        .map(|t| t.format("%Y-%m-%d %H:%M:%S UTC").to_string())
+        .unwrap_or_default();
+    format!(
+        "waiting for room under `{}` until {until}",
+        w["limit"].as_str().unwrap_or("")
+    )
+}
+
 fn timer_said(journal: Option<&str>) -> String {
     let status = journal
         .and_then(|j| leash::status(j).ok())
@@ -5143,6 +5156,13 @@ fn timer_said(journal: Option<&str>) -> String {
         return format!(
             "{}; `leash serve` goes on with it as soon as it is let go of, or play it again with `leash run <program> --journal {}`",
             waiting_for_lock_said(w),
+            journal.unwrap_or("RUN.jsonl")
+        );
+    }
+    if let Some(w) = status["waits_room"].as_array().and_then(|w| w.first()) {
+        return format!(
+            "{}; `leash serve` goes on with it then, or play it again with `leash run <program> --journal {}`",
+            waiting_for_room_said(w),
             journal.unwrap_or("RUN.jsonl")
         );
     }
@@ -6343,6 +6363,9 @@ fn print_waits(s: &Value) {
     }
     for w in s["waits_lock"].as_array().into_iter().flatten() {
         println!("{}", waiting_for_lock_said(w));
+    }
+    for w in s["waits_room"].as_array().into_iter().flatten() {
+        println!("{}", waiting_for_room_said(w));
     }
     for f in s["follows"].as_array().into_iter().flatten() {
         let wake = f["wake"]

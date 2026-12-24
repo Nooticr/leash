@@ -33,6 +33,8 @@ mod race;
 mod reuse;
 mod room;
 mod rubric;
+mod turnstile;
+use turnstile::Pass;
 mod undo;
 
 pub enum Stop {
@@ -4525,18 +4527,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Step::Say(say) => {
                     let a = format!("{addr}.{}{idx}", say.num);
                     // Said once: a run played again does not repeat itself.
-                    if self.journal.recorded(&a, "said", 0).is_none() {
+                    if self.journal.recorded(&a, say.event(), 0).is_none() {
                         self.stop_here()?;
+                        let word = say.word();
                         let text = self
-                            .text_of(&say.text, "this `say`")
+                            .text_of(&say.text, &format!("this `{word}`"))
                             .map_err(Stop::Failed)?;
-                        self.emit(
-                            &a,
-                            &format!("{path}/say{idx}"),
-                            "said",
-                            0,
-                            json!({"text": text, "def": say.def}),
-                        );
+                        let data = match &say.to {
+                            Some(to) => json!({"to": to, "message": text, "def": say.def}),
+                            None => json!({"text": text, "def": say.def}),
+                        };
+                        self.emit(&a, &format!("{path}/{word}{idx}"), say.event(), 0, data);
                     }
                 }
                 Step::Wait(w) => {
@@ -4625,6 +4626,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Step::WaitSignal(w) => {
                     let a = format!("{addr}.{}{idx}", w.num);
                     let p = format!("{path}/{}{idx}", w.out_name);
+                    let (within_ms, long) = self.heard_for(w, &a)?;
                     let got = self.await_signal(
                         &a,
                         &p,
@@ -4633,8 +4635,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             signal: Some(&w.signal),
                             bind: &w.out_name,
                             cond: w.cond.as_ref(),
-                            within_ms: expr::duration_ms(&w.timeout).unwrap_or(0) as u64,
-                            for_text: &w.timeout,
+                            within_ms,
+                            for_text: &long,
                             def: w.def,
                             follow: false,
                         },
@@ -8889,6 +8891,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let mut room = room::Room::default();
         // The words of people it has read, by their place among the run's.
         let mut heard: Vec<u64> = vec![];
+        // The turn before which it was asked for its result, in words that
+        // say what it writes is taken as it.
+        let mut asked_for: Option<u32> = None;
         let mut next = 0u32;
         while next < max_turns {
             let turn = next;
@@ -8916,6 +8921,26 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 heard.push(n);
                 // Two messages of the same side running are more than some
                 // models are made to read.
+                match messages.last_mut() {
+                    Some(Msg::User(last)) => last.push_str(&format!("\n\n{said}")),
+                    _ => messages.push(Msg::User(said)),
+                }
+            }
+            // On its last turn it is told so: what it has found is worth
+            // more than one more look nobody reads. Not where a tool has to
+            // answer first, nor where the result is a tool's own answer.
+            if turn > 0
+                && turn + 1 == max_turns
+                && asked_for != Some(turn)
+                && self.picking.kept.is_none()
+                && t.answer_from.is_empty()
+                && t.requires.iter().all(|r| answered_by.contains(r))
+            {
+                asked_for = Some(turn);
+                let said = match in_words {
+                    true => in_its_words(LAST_TURN),
+                    false => LAST_TURN.to_string(),
+                };
                 match messages.last_mut() {
                     Some(Msg::User(last)) => last.push_str(&format!("\n\n{said}")),
                     _ => messages.push(Msg::User(said)),
@@ -9073,16 +9098,26 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if replayed.is_none() {
                 // Looking and taking are one gesture: two tasks side by side
                 // cannot both take the last turn the policy allows.
-                let _till = self.till.clone();
-                let _till = _till.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(why) = self.over_limit() {
-                    return Err(Fault::Policy(why));
+                loop {
+                    let till = self.till.clone();
+                    let till = till.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(why) = self.over_limit() {
+                        return Err(Fault::Policy(why));
+                    }
+                    // The limits that are an agent's own, or over a window.
+                    let (line, until) = match self.agent_turn_over(a, p, &agent.name, &key) {
+                        Pass::Go => {
+                            self.flying.fetch_add(1, Ordering::SeqCst);
+                            break;
+                        }
+                        Pass::No(why) => return Err(Fault::Policy(why)),
+                        Pass::At(line, until) => (line, until),
+                    };
+                    // Others go on meanwhile.
+                    drop(till);
+                    self.queue_up(a, p, &key, &line, until)
+                        .map_err(|s| s.in_task(turns))?;
                 }
-                // The limits that are an agent's own, or over a window.
-                if let Some(why) = self.agent_turn_over(a, p, &agent.name, &key) {
-                    return Err(Fault::Policy(why));
-                }
-                self.flying.fetch_add(1, Ordering::SeqCst);
             }
             if replayed.is_none() {
                 if let Err(why) = self.reserve() {
@@ -9363,7 +9398,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 && self.picking.kept.is_none()
                 && made_up.is_empty()
             {
-                self.written_out(t, agent, &sieve.masker.restore(&reply.text))
+                let said = sieve.masker.restore(&reply.text);
+                match asked_for == Some(turn) {
+                    true => self.in_place_of_submit(t, &said),
+                    false => self
+                        .written_out(t, agent, &said)
+                        .or_else(|| self.as_its_json(t, &said)),
+                }
             } else {
                 None
             };
@@ -9379,7 +9420,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 failed_last = None;
                 stuck = 0;
                 messages.push(Msg::User(if owed.is_empty() {
-                    "Call `submit` with the result, or a tool you need first.".into()
+                    let call = "Call `submit` with the result, or a tool you need first.";
+                    if shaped {
+                        call.into()
+                    } else {
+                        asked_for = Some(turn + 1);
+                        match self.a_text(&t.out_type) {
+                            Some(_) => format!("{call} What you write next with no call is taken as the result, word for word."),
+                            None => call.into(),
+                        }
+                    }
                 } else {
                     format!(
                         "Call `{}` now: this task is done with it.",
@@ -9996,8 +10046,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // the work, and a small model asking once more must not lose
                 // it. It is told once; asked again, or with no call of its own
                 // to stand on, the attempt fails as a shut gate does.
-                if let Some(why) = self.limits_say(a, p, &key, &full, &call.args, Some(&agent.name))
-                {
+                let over = self
+                    .limits_say(a, p, &key, &full, &call.args, Some(&agent.name))
+                    .map_err(|s| s.in_task(turns))?;
+                if let Some(why) = over {
                     self.emit(
                         a,
                         p,
@@ -13404,14 +13456,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// that only a model can answer is not asked here: were its answer no,
     /// an attempt would be lost for what may never have been handed in.
     fn written_out(&mut self, t: &'a Task, agent: &AgentDecl, said: &str) -> Option<Value> {
-        let field = match &t.out_type {
-            Type::Text => None,
-            Type::Named(n) => match self.file.type_decl(n)?.fields.as_slice() {
-                [(name, Type::Text)] => Some(name.clone()),
-                _ => return None,
-            },
-            _ => return None,
-        };
+        let field = self.a_text(&t.out_type)?;
         let text = finished_text(said, &t.out_name)?;
         let v = match field {
             Some(f) => json!({f: text}),
@@ -13441,6 +13486,68 @@ impl<'a, 'h> Runtime<'a, 'h> {
         });
         self.scopes.pop();
         ok.then_some(v)
+    }
+
+    /// Whether a type is a text (`Some(None)`), or a record of one text and
+    /// the name of its field.
+    fn a_text(&self, t: &Type) -> Option<Option<String>> {
+        match t {
+            Type::Text => Some(None),
+            Type::Named(n) => match self.file.type_decl(n)?.fields.as_slice() {
+                [(name, Type::Text)] => Some(Some(name.clone())),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// An answer that is, whole, the JSON of the task's record or list, with
+    /// no call to hand it in: nobody writes one of the very type by accident.
+    fn as_its_json(&self, t: &Task, said: &str) -> Option<Value> {
+        let v = whole_json(said).filter(|v| v.is_object() || v.is_array())?;
+        let fits = |v: &Value| conform(v, &t.out_type, self.file).is_ok();
+        // Under its name, or bare. What fits anything says nothing of what
+        // it is, and nor does an empty one.
+        if holds_anything(&t.out_type) {
+            return None;
+        }
+        let named = v.as_object().filter(|o| o.len() == 1);
+        let named = named.and_then(|o| o.get(&t.out_name)).cloned();
+        let empty = |v: &Value| *v == json!({}) || *v == json!([]);
+        named
+            .into_iter()
+            .chain([v])
+            .find(|v| (v.is_object() || v.is_array()) && !empty(v) && fits(v))
+    }
+
+    /// What an agent wrote where it had been told that it hands its result
+    /// in so: the result, if it is of the type at all. Held to every check
+    /// then, as one handed in with `submit`.
+    fn in_place_of_submit(&self, t: &Task, said: &str) -> Option<Value> {
+        let text = said.trim();
+        // A call written out in words, or one that is only announced.
+        if text.is_empty()
+            || ["<invoke", "<parameter", "`submit`"]
+                .iter()
+                .any(|x| text.contains(x))
+        {
+            return None;
+        }
+        let json = whole_json(text);
+        let named = json
+            .as_ref()
+            .and_then(Value::as_object)
+            .filter(|o| o.len() == 1)
+            .and_then(|o| o.get(&t.out_name))
+            .cloned();
+        let as_text = match self.a_text(&t.out_type) {
+            Some(Some(field)) => json!({field: text}),
+            _ => Value::from(text),
+        };
+        [named, json, Some(as_text)]
+            .into_iter()
+            .flatten()
+            .find(|v| conform(v, &t.out_type, self.file).is_ok())
     }
 
     /// Whether `v`, handed in, would be the task's result: its type, and
@@ -14370,6 +14477,29 @@ fn nothing_said(t: &Task, v: Value) -> Value {
     match &t.out_type {
         Type::Optional(inner) if !t.allow_empty && is_text(inner) && blank(&v) => Value::Null,
         _ => v,
+    }
+}
+
+/// What an agent is told as its last turn begins.
+const LAST_TURN: &str = "This is your last turn: hand in the result with `submit` now, from what you have, and call no other tool. What you could not find out, say so in it: make nothing up.";
+
+/// A text that is the JSON of one value and nothing else, in a code block or
+/// not.
+fn whole_json(said: &str) -> Option<Value> {
+    let text = said.trim();
+    let inside = text
+        .strip_prefix("```json")
+        .or_else(|| text.strip_prefix("```"))
+        .and_then(|x| x.strip_suffix("```"));
+    serde_json::from_str(inside.unwrap_or(text).trim()).ok()
+}
+
+/// Whether every JSON value is of the type.
+fn holds_anything(t: &Type) -> bool {
+    match t {
+        Type::Json => true,
+        Type::Optional(inner) | Type::List(inner) => holds_anything(inner),
+        _ => false,
     }
 }
 

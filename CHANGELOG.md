@@ -67,6 +67,20 @@ its name alone (`Accept`), also by a model.
 **What is given up is closed.** The losing way of a `race` and a step past its `within` close their connections, so a model stops writing
 what nobody reads. `within` holds `fetch_page` and `web_search` too. An address a caller gave that is refused fails at once: it was tried six times.
 
+**A limit may have what goes over it wait: `limit turns 60 per 1m else wait`.** A model's turn or a call that does not fit the
+window goes out when there is room, counted for all runs together, and nothing fails. The wait is on the journal, a long one parks
+the run, and `leash status` says under which limit it waits. What can never fit is refused at once, as before.
+
+**An agent hands in what it has on its last turn.** It is told that it is the last, and to say what it could not find out. Before, an
+agent that went on looking until its `max_turns` lost all it had found. One that answers in words and never calls `submit` is
+told that its next words are taken as the result, and they are: it was asked again until its turns were gone. An answer that
+is the JSON of the result is taken at once. **This changes what a model is sent** on those turns, and on no other.
+
+**`notify owner "..."` is a step**, told once, and no longer only an action of a hook or an `on fail`.
+
+**A `route` reads the headers of a request**: `headers: { browser: "User-Agent" }` gives the input `browser`. `Authorization` and
+`Cookie`, which hold a key, are refused. A call of an `expose` that sends its inputs bare is told that they go under `inputs`.
+
 **Tests that passed and should not have.**
 - `task t returns "a" then returns "b"` fails the test if `"b"` was never asked for.
 - A task whose words are sent as written (`prompt:`), and that calls tools, says what it answers after them. It passed with nothing handed in.
@@ -87,6 +101,9 @@ workflow that is `one per` account was played twice at once for one account, and
 - A wait with no `timeout` is no longer shown as one until 2036: `leash runs` and `leash status` give the moment the run goes on.
 - `leash fork` prints the command that plays the fork as the role that began the run. `leash doctor` no longer says that an `api` with no address, or the
   commands of this machine, are for tests only.
+- `wait for signal go timeout days * 1d` waits for as long as the run works out.
+- Awaits that follow each other may be written in any order.
+- A program of `tools cli { allow: [git] }` may be given `main..HEAD` or `v1...v2`: two dots between names are not a path.
 - Clearer refusals of `fn f() -> Int = { let … }`, `let x: T = race { … }`, `model: A_VARIABLE`, a typed `let` in an `fn`, a style sheet's braces in a text, and
   a record taken apart as a tuple.
 
