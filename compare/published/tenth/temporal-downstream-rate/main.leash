@@ -1,0 +1,103 @@
+// Many runs call one service that takes five calls a second: the calls that do not fit wait their turn.
+
+use roles { app, operator }
+
+/// The service that has a limit.
+api downstream {
+  url:     DOWNSTREAM_URL
+  timeout: 30s          // from the moment the call leaves
+  tries:   1            // each attempt is one request, and waits its turn like any other
+  tool call_api(input: Text) -> Text post "/call" "Ask the downstream service."
+}
+
+/// The pace of the calls to the service, for every run on this folder of runs.
+notes pace {
+  per_second: Int  = 5                          // the operator sets it: `leash notes . pace set per_second 10`
+  last:       Text = "1970-01-01T00:00:00Z"     // when the last call was let go
+}
+
+/// What the operator watches, on the server's /metrics page and with `leash team`.
+team {
+  goal: "Every call goes out, and not too fast for the service"
+  metric calls_waiting: Int = 0     // how many wait for their turn now
+  metric waited_ms:     Int = 0     // how long the last one waited for it
+  target calls_waiting <= 50
+}
+
+/// Held while a call waits for its turn: those behind it wait here, in the order they came.
+lock turn
+
+policy { limit rounds unlimited }
+
+fn pause(failures: Int) -> Int = 2.pow(failures.min(7)).min(100)
+
+workflow my_workflow(input: Text) -> Text {
+  expose "/my-workflow" as app { key: APP_KEY }
+  access { run: [app, operator]  decide: [operator] }
+  answer = repeat until got != none {
+    if round > 1 { wait pause(round - 2) * 1s }
+    let asked = now("ms")
+    post calls_waiting += 1
+    hold turn within 365d {
+      let here = now("ms")
+      let gap = 1000 / pace.per_second.clamp(1, 1000)   // never none, whatever the operator wrote
+      let due = pace.last.add_ms(gap)
+      let early = here.ms_until(due)
+      if early > 0 { wait early * 1ms }
+      note pace.last = if early > 0 - gap { due } else { here }   // a turn taken a little late is made up for
+    }
+    let gone = now("ms")
+    post calls_waiting += 0 - 1
+    post waited_ms = asked.ms_until(gone)
+    call call_api(input: input) -> got: Text? { on fail { skip } }
+    yield got
+  }
+  return answer ?? ""
+}
+
+test "one call, one answer" {
+  run my_workflow(input: "hello") as app
+  tool call_api returns "HELLO"
+  expect result == "HELLO"
+  expect called call_api(input: "hello") 1 time
+}
+
+test "the service fails twice: the call is made again, later each time, and each attempt takes its turn" {
+  run my_workflow(input: "hello") as app
+  tool call_api fails "HTTP 503: busy" then fails "HTTP 422: no" then returns "HELLO"
+  later 10s
+  expect result == "HELLO"
+  expect called call_api 3 times
+  expect event lock.taken 3 times
+}
+
+test "a call that comes too soon after the last waits a fifth of a second from it" {
+  clock "2027-03-01T10:00:00Z"
+  given pace.last = "2027-03-01T10:00:00.100Z"
+  run my_workflow(input: "hello") as app
+  tool call_api returns "HELLO"
+  later 1s
+  expect event wait.started
+  expect pace.last == "2027-03-01T10:00:00.300Z"
+  expect calls_waiting == 0
+  expect result == "HELLO"
+}
+
+test "the operator slows it to one a second while it runs" {
+  clock "2027-03-01T10:00:00Z"
+  given pace.last = "2027-03-01T10:00:00.100Z"
+  given pace.per_second = 1
+  run my_workflow(input: "hello") as app
+  tool call_api returns "HELLO"
+  later 2s
+  expect pace.last == "2027-03-01T10:00:01.100Z"
+}
+
+test "while another call takes its turn, this one waits, and is not refused" {
+  given turn held for 5m
+  run my_workflow(input: "hello") as app
+  tool call_api returns "HELLO"
+  later 10m
+  expect event lock.waiting
+  expect result == "HELLO"
+}

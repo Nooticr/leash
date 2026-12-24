@@ -220,6 +220,8 @@ know; the methods below know the calendar and the time zones:
 | `a.is_before(b)` | whether `a` comes first, of two moments (whatever zone each is written in) or of two dates |
 | `m.day_in(zone)`, `m.time_in(zone)` | the date, and the hour as `HH:MM`, at that moment in an IANA time zone (`"Europe/Paris"`) |
 | `m.next_at("02:00", zone)` | the next moment, after `m`, at which a clock there says so |
+| `m.next_cron("0 */2 * * *", zone)` | the next moment, after `m`, that a cron of five fields lets through, on the clocks there |
+| `t.is_cron` | whether a text is such a cron, and some day fits it: `0 0 31 2 *` is none |
 | `day.moment_at("09:00", zone)` | from a date: the moment that day at which a clock there says so |
 
 ```leash

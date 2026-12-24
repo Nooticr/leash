@@ -313,10 +313,7 @@ fn kept(mut v: Value, ms: u64) -> Value {
 
 /// What a workflow is for, in the words of its endpoint or its own.
 fn what(w: &Workflow, e: &Expose) -> String {
-    e.describe
-        .clone()
-        .or(w.body.label.clone())
-        .unwrap_or_else(|| format!("Runs the workflow `{}`", w.name))
+    crate::endpoint::described(w, e).unwrap_or_else(|| format!("Runs the workflow `{}`", w.name))
 }
 
 /// The tools of a server: the workflows a caller may run, in the program's
@@ -845,6 +842,24 @@ pub fn repeating(of: &[(String, Vec<String>)], args: &Value) -> Vec<(String, Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tool_is_described_by_what_stands_above_its_workflow() {
+        let said = |label: &str, describe: &str, above: &str| {
+            let src = format!(
+                "use roles {{ client }}\n{above}workflow price(of: Text) -> Text {{ {label}\n  expose \"/price\" as client {{ {describe}\n key: K  mcp: yes }}\n  return of\n}}\n"
+            );
+            let p = crate::Program::parse(&src).unwrap();
+            let open = crate::endpoint::all(&p.file);
+            listed(&p.file, &open)["tools"][0]["description"].clone()
+        };
+        let (label, describe) = ("label: \"Prices\"", "describe: \"A price\"");
+        let above = "/// Prices a lamp.\n";
+        assert_eq!(said(label, describe, above), "A price");
+        assert_eq!(said(label, "", above), "Prices a lamp.");
+        assert_eq!(said(label, "", ""), "Prices");
+        assert_eq!(said("", "", ""), "Runs the workflow `price`");
+    }
 
     #[test]
     fn a_header_carries_any_text_and_gives_it_back() {

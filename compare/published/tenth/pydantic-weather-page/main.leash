@@ -1,0 +1,126 @@
+// The weather agent of Pydantic AI: two tools, called in turn, and a page to talk on.
+
+use roles { owner, visitor }
+
+agent forecaster {
+  provider: openai
+  model:    "gpt-6.1-terra"
+  key:      OPENAI_API_KEY
+  max_turns: 50
+  system:   "Be concise, reply with one sentence."
+}
+
+type LatLng { lat: Number, lng: Number }
+type Weather { temperature: Text, description: Text }
+type Turn { user: Text, assistant: Text, calls: Text? }
+type ToolUse { id: Text, title: Text, parameters: Json, output: Json? }
+
+api demo {
+  url: "https://demo-endpoints.pydantic.workers.dev"
+  tries: 1
+  tool latlng(location: Text) -> LatLng                 get "/latlng"  "The place of a location, on the globe."
+  tool number(min: Int, max: Int) -> Text               get "/number"  "A number between two others."
+  tool weather_words(lat: Number, lng: Number) -> Text  get "/weather" "The weather at a place, in words."
+}
+
+/// Get the latitude and longitude of a location.
+workflow get_lat_lng(
+  location_description: Text,   /// A description of a location.
+  shown: Bool = false,
+) -> LatLng {
+  let id = uuid()
+  if shown { say tool_call: ToolUse { id: id, title: "Geocoding API", parameters: { location_description: location_description }, output: none } }
+  call latlng(location: location_description) -> place: LatLng
+  if shown { say tool_return: ToolUse { id: id, title: "Geocoding API", parameters: { location_description: location_description }, output: { lat: place.lat, lng: place.lng } } }
+  return place
+}
+
+/// Get the weather at a location.
+workflow get_weather(
+  lat: Number,   /// Latitude of the location.
+  lng: Number,   /// Longitude of the location.
+  shown: Bool = false,
+) -> Weather {
+  let id = uuid()
+  if shown { say tool_call: ToolUse { id: id, title: "Weather API", parameters: { lat: lat, lng: lng }, output: none } }
+  parallel {
+    call number(min: 10, max: 30) -> degrees: Text
+    call weather_words(lat: lat, lng: lng) -> words: Text
+  }
+  let found = Weather { temperature: "{degrees} °C", description: words }
+  if shown { say tool_return: ToolUse { id: id, title: "Weather API", parameters: { lat: lat, lng: lng }, output: { temperature: found.temperature, description: found.description } } }
+  return found
+}
+
+// From the command line: one question, one answer.
+main(question: Text = "What is the weather like in London and in Wiltshire?") {
+  agent: forecaster
+  on fail { notify owner "The weather agent did not answer: {failure_reason}"  abort }
+  task reply -> answer: Text {
+    prompt: "{question}"
+    tools:  [get_lat_lng, get_weather]
+    ensure answer.exists
+  }
+  ensure work(reply).calls.all(c => c.ok) else "a weather service failed"
+  say "Response: {answer}"
+}
+
+import "chat.js" as chat_js
+import "page.html" as page_html
+
+workflow chat_page() -> Text {
+  route get "/" as visitor { open: yes  reply: html  scripts: [chat_js] }
+  access { run: [visitor, owner]  decide: [owner] }
+  return page_html
+}
+
+type Said { answer: Text, calls: Text }
+
+workflow chat(question: Text, before: List<Turn> = []) -> Said {
+  route post "/api/chat" as visitor { open: yes  streams: [reply] }
+  access { run: [visitor, owner]  decide: [owner] }
+  agent: forecaster
+  on fail { notify owner "The weather agent did not answer: {failure_reason}"  abort }
+  task reply -> answer: Text {
+    prompt:  "{question}"
+    history: before
+    tools:   [get_lat_lng(shown: true), get_weather(shown: true)]
+    ensure answer.exists
+  }
+  ensure work(reply).calls.all(c => c.ok) else "a weather service failed"
+  return Said { answer: answer, calls: work(reply).log }
+}
+
+test "two places, one sentence" {
+  run main() as owner
+  task reply
+    calls get_lat_lng(location_description: "London") calls get_lat_lng(location_description: "Wiltshire")
+    then calls get_weather(lat: 51.5, lng: -0.1) calls get_weather(lat: 51.3, lng: -1.9)
+    then returns "It is 21 °C and sunny in London, and 14 °C with rain in Wiltshire."
+  tool latlng when location == "London" returns LatLng { lat: 51.5, lng: -0.1 }
+  tool latlng returns LatLng { lat: 51.3, lng: -1.9 }
+  tool number returns "21"
+  tool weather_words when lat == 51.5 returns "Sunny"
+  tool weather_words returns "Rain"
+  expect said "Response: It is 21 °C and sunny in London, and 14 °C with rain in Wiltshire."
+  expect called latlng 2 times
+  expect called number(min: 10, max: 30) 2 times
+  expect called weather_words(lat: 51.3, lng: -1.9)
+}
+
+test "a service that is broken ends the run" {
+  run main() as owner
+  task reply
+    calls get_lat_lng(location_description: "London")
+    then returns "I could not find London."
+  tool latlng fails "500 broken"
+  expect failed "a weather service failed"
+}
+
+test "a second question knows the first one" {
+  run chat(question: "And tomorrow?", before: [Turn { user: "London?", assistant: "Sunny, 21 °C.", calls: "called get_weather: 21 °C" }]) as visitor
+  task reply returns "I only know the weather of now."
+  expect told reply "Sunny, 21 °C."
+  expect told reply "called get_weather"
+  expect result.answer == "I only know the weather of now."
+}

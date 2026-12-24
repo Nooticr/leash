@@ -937,7 +937,7 @@ fn front_request(front: &Arc<Front>, stream: Conn, mut req: Request) -> std::io:
                     list.push(json!({"member": n, "name": e.name(),
                         "path": format!("/members/{n}{}", e.path),
                         "auth": if e.open { "none" } else { "bearer" },
-                        "describe": e.describe.clone().or(w.body.label.clone())}));
+                        "describe": endpoint::described(w, e)}));
                 }
             }
         }
@@ -4170,7 +4170,7 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
             .filter(|(_, e)| allowed(server, e, req.token.as_deref()))
             .map(|(w, e)| {
                 json!({"name": e.name(), "path": e.path, "auth": if e.open { "none" } else { "bearer" },
-                    "describe": e.describe.clone().or(w.body.label.clone())})
+                    "describe": endpoint::described(w, e)})
             })
             .collect();
         return respond(

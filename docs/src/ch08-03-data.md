@@ -30,6 +30,10 @@ tool find(id: Text) -> Customer pii get "/customers/{id}" "Find a customer."
   phone, card, iban, ssn)` names the kinds.
 - `secret` says the value holds a secret.
 - They go on a field of a type, on an input, or on a tool's answer.
+- They say where a value may go, and not what the record of the run keeps: the [journal](ch15-01-runs.md) holds a value marked
+  `secret` as it is, since a run that goes on after a stop needs it. Only the values of the machine's keys, and of a tenant's, are written
+  there as `[secret:NAME]`. Keep the journals of such a program where you would keep the secret, and not for longer than you need
+  (`keep journals 7d`).
 
 The compiler follows them through `let`, `fn`, task results and loops. What
 a value is made from carries what it holds. A value that can only be one of

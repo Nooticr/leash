@@ -1,0 +1,110 @@
+// Batch iterator: one page of records per run, and `begin again` with the next offset, so that the
+// record of each run stays short however many records there are.
+use roles { owner }
+
+policy { limit rounds unlimited }            // as many pages as there are, however quick
+
+fn page_size() -> Int = 300
+
+type Record { id: Int, name: Text }
+
+api source {
+  url:     SOURCE_URL
+  tries:   1                                 // what is tried again is said below, once
+  timeout: 10s
+  tool fetch_page(offset: Int, limit: Int) -> List<Record> reads get "/records?offset={offset}&limit={limit}" "One page of the records."
+}
+
+api downstream {
+  url:     DOWNSTREAM_URL
+  tries:   1
+  timeout: 10s
+  tool process_record(record: Record) -> Text post "/process" body record "Processes one record. It may be sent the same one twice."
+}
+
+// The whole chain, for whoever waits for its result: a run that waits costs nothing, and hears the last page.
+type Total { batch: Text, processed: Int }
+signal finished: Total
+
+workflow run_batch(offset: Int = 0, side_by_side: Int = 1) -> Int {
+  let batch = uuid()
+  spawn batch_iterator(offset: offset, batch: batch, side_by_side: side_by_side)
+  total = repeat until heard != none {
+    wait for signal finished where t.batch == batch timeout 30d -> t
+    let heard = t?.processed
+    yield heard
+  }
+  return total ?? 0
+}
+
+type Progress { offset: Int, processed: Int }
+
+workflow batch_iterator(offset: Int = 0, total_processed: Int = 0, batch: Text = "", side_by_side: Int = 1) -> Int {
+  shows Progress
+  show Progress { offset, processed: total_processed }
+
+  call fetch_page(offset: offset, limit: page_size()) -> page: List<Record> {
+    on fail { retry unlimited backoff 1s up to 100s }
+  }
+  for record in page parallel side_by_side {
+    call process_record(record: record) -> done: Text {
+      on fail { retry unlimited backoff 1s up to 100s }
+    }
+  }
+  let now_processed = total_processed + page.len
+  say "Processed page at offset {offset} ({page.len} records, running total: {now_processed})"
+
+  if page.len == page_size() { begin again(offset: offset + page_size(), total_processed: now_processed) }
+  if batch != "" { emit finished(Total { batch, processed: now_processed }) }
+  return now_processed
+}
+
+// ---- Tests -------------------------------------------------------------------------------------
+
+test "a full page hands over to a run with the next offset" {
+  run batch_iterator() as owner
+  tool fetch_page returns range(1, 300).map(n => Record { id: n, name: "r{n}" })
+  tool process_record returns "ok"
+  expect called fetch_page(offset: 0, limit: 300)
+  expect called process_record 300 times
+  expect said "Processed page at offset 0 (300 records, running total: 300)"
+  expect begun batch_iterator(offset: 300, total_processed: 300)
+}
+
+test "a short page is the last" {
+  run batch_iterator(offset: 600, total_processed: 600) as owner
+  tool fetch_page returns [Record { id: 601, name: "a" }, Record { id: 602, name: "b" }]
+  tool process_record returns "ok"
+  expect called process_record(record: Record { id: 601, name: "a" }) then process_record(record: Record { id: 602, name: "b" })
+  expect result == 602
+  expect !begun batch_iterator
+}
+
+test "an exact multiple ends on an empty page, and no data ends with 0" {
+  run batch_iterator(offset: 300, total_processed: 300) as owner
+  tool fetch_page returns []
+  expect result == 300
+  run batch_iterator() as owner
+  tool fetch_page returns []
+  expect result == 0
+  expect !called process_record
+}
+
+test "what fails is tried again by itself, and nothing else is done twice" {
+  run batch_iterator() as owner
+  tool fetch_page fails "HTTP 503: busy" then returns [Record { id: 1, name: "a" }, Record { id: 2, name: "b" }, Record { id: 3, name: "c" }]
+  tool process_record returns "ok" then fails "HTTP 400: no" then fails "timed out" then returns "ok"
+  later 1h
+  expect result == 3
+  expect called fetch_page 1 times             // a call made again after it failed is one call
+  expect called process_record 3 times
+}
+
+test "whoever waits for the whole batch is given its total" {
+  given batch = "b1"
+  run run_batch() as owner
+  signal finished(Total { batch: "another", processed: 5 })
+  signal finished(Total { batch: "b1", processed: 1204 })
+  expect begun batch_iterator(offset: 0, batch: "b1")
+  expect result == 1204
+}

@@ -510,9 +510,11 @@ function one(id) {
     };
     return { li: el("li", null, d), set(s, from, to) {
       step = s;
-      const parts = s.path.split("/");
-      // `seen[0]` is the first item of a loop.
-      fill(name, parts.slice(1).join(" / ").replace(/\[(\d+)\]/g, (_, n) => ` ${Number(n) + 1}`), el("span", { class: "by" }, [s.agent, s.attempts > 1 && `${s.attempts} tries`].filter(Boolean).map((x, i) => (i ? ", " : " ") + x).join("")));
+      // `seen[0]` is the first item of a loop. A step with a `label` goes by it.
+      const parts = s.path.split("/").slice(1).map((x) => x.replace(/\[(\d+)\]/g, (_, n) => ` ${Number(n) + 1}`));
+      if (s.label) parts[parts.length - 1] = s.label;
+      name.title = s.label ? s.path : "";
+      fill(name, parts.join(" / "), el("span", { class: "by" }, [s.agent, s.attempts > 1 && `${s.attempts} tries`].filter(Boolean).map((x, i) => (i ? ", " : " ") + x).join("")));
       how.replaceChildren(state(s.state));
       // What went wrong is what a person came for.
       if (s.state === "failed" && was !== "failed") d.open = true;

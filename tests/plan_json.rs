@@ -275,6 +275,36 @@ fn status_as_json_says_what_each_step_did() {
     assert_eq!(ok["asks"][0]["roles"], json!(["owner"]));
 }
 
+/// A program calls a step by its name; people read its `label`.
+#[test]
+fn a_step_says_what_people_call_it() {
+    let src = r#"
+use roles { owner }
+agent writer { provider: anthropic  model: "claude-haiku-5-5" }
+main {
+  agent: writer
+  on fail { notify owner "no note"  abort }
+  task clean -> note: Text { label: "Clean the data"  goal: "Tidy it"  ensure note.len > 0 }
+}
+"#;
+    let dir = std::env::temp_dir().join(format!("leash-status-json-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let j = dir.join("label.jsonl").to_string_lossy().to_string();
+    let _ = std::fs::remove_file(&j);
+    let p = Program::parse(src).unwrap();
+    Engine::new(&p, Writer)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    let s = leash::status(&j).unwrap();
+    let step = |path: &str| {
+        let steps = s["steps"].as_array().unwrap();
+        steps.iter().find(|x| x["path"] == path).unwrap().clone()
+    };
+    assert_eq!(step("main/clean")["label"], "Clean the data");
+    assert!(step("main").get("label").is_none());
+}
+
 #[test]
 fn status_as_json_with_its_program_draws_the_whole_plan() {
     let j = welcome_run("graph.jsonl");

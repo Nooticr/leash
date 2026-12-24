@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Weather Assistant</title>
+<style>
+body { font-family: sans-serif; max-width: 50rem; margin: auto }
+header { display: flex; justify-content: center; align-items: center; gap: 2rem; padding: 1rem; background: #222; color: #fff }
+#chat { border: 1px solid #ccc; min-height: 20rem; padding: 1rem }
+.user { text-align: right } .tool { border: 1px solid #ddd; padding: .5rem; white-space: pre-wrap }
+</style>
+<header>
+  <img src="https://pydantic.dev/docs/ai/img/logo-white.svg" style="max-width: 200px; height: auto" alt="">
+  <div><h1>Weather Assistant</h1><h3>This assistant answer your weather questions.</h3></div>
+</header>
+<section aria-label="Packing Assistant"><p>Packing Assistant</p>
+  <div id="chat"></div>
+  <p id="examples"><button type="button" class="example">What is the weather like in Miami?</button>
+  <button type="button" class="example">What is the weather like in London?</button></p>
+</section>
+<form id="ask"><input id="prompt" autocomplete="off" size="60" placeholder="What is the weather like in New York City?"></form>
+</html>

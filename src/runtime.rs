@@ -8138,6 +8138,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // A task that makes candidates begins once, with its first.
         if self.picking.cand <= 1 {
             let mut said = json!({"attempt": attempt, "agent": agent.name, "model": agent.model, "system": system, "goal": as_written, "tools": task_tools});
+            if let Some(l) = &t.label {
+                said["label"] = json!(l);
+            }
             if !fixed.is_empty() {
                 said["fixed"] = json!(fixed);
             }

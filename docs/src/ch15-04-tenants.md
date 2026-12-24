@@ -345,7 +345,7 @@ is accepted, kept, and waits until one of the tenant's own runs ends, the
 other tenants' runs going by it meanwhile. A burst (a dozen mails at once,
 six hires) is played a few at a time, and the caller does not have to send it
 again. A run parked until a person answers, a signal comes, a
-[lock](ch12-04-locks.md) is free or a `wait` of more than an hour is over is not
+[lock](ch12-04-locks.md) is free or a `wait` of more than five seconds is over is not
 being played, and does not count. With `runs 2 per hour`, the third run of the hour for Acme:
 
 ```text
@@ -591,7 +591,8 @@ tools nooticr {
 }
 ```
 
-An `api` takes `per tenant` after its `key:` in the same way.
+An `api` takes `per tenant` after its `key:` in the same way. A server that has tenants and a default one, which the operator's own
+schedules and calls run as, asks for `NOOTICR_TOKEN` too as it starts.
 
 The token comes with the tenant: `PUT /tenants/acme` with `{"keys":
 {"NOOTICR_TOKEN": "nk_..."}}` keeps it in Acme's folder (never shown back,

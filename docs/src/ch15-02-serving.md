@@ -71,7 +71,7 @@ leash: serving 2 workflow(s) on http://127.0.0.1:7700  plan 96105fc3e128  runs i
 - **`--max-runs N`** plays at most N runs at once, the others waiting in a
   fair queue ([Tenants](ch15-04-tenants.md)); a run parked until a person
   answers, a signal comes, a [lock](ch12-04-locks.md) is free or a `wait` of
-  more than an hour is over is not one of the N; **`--stream yes`** sends the
+  more than five seconds is over is not one of the N; **`--stream yes`** sends the
   models' words on the live feed as they are written; **`--transport`**
   connects a member of a workspace to the others
   ([NATS and several machines](ch16-02-nats.md)).

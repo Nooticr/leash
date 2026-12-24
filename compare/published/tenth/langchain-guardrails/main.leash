@@ -1,0 +1,183 @@
+// An assistant behind four guards, in this order: banned words, personal data, a person's
+// yes before a tool that acts for good, and a second model that reads the answer.
+
+use roles { person, owner }
+
+agent assistant { provider: openai  model: "gpt-6.1-sol"   key: OPENAI_API_KEY  tries: 3 }
+agent safety    { provider: openai  model: "gpt-5.4-mini"  key: OPENAI_API_KEY  tries: 3 }
+
+api web {
+  url: DESK_URL
+  tool find(query: Text) -> Text untrusted  get "/search" "Search the web."
+}
+
+api desk {
+  url: DESK_URL
+  key: DESK_KEY
+  tool calculator(expression: Text) -> Text        get  "/calculator" "Work out an expression."
+  tool customer_service(question: Text) -> Text    get  "/customers"  "Ask the customer service desk."
+  tool send_email(to: Text, subject: Text, body: Text) -> Text  post "/emails"  "Send an email."
+  tool delete_database(name: Text) -> Text         delete "/databases/{name}" "Delete a database."
+}
+
+policy {
+  approve tool_call desk.send_email by person, refused skip
+  approve tool_call desk.delete_database by person, refused skip
+}
+
+// ---- guard 1: words
+
+fn banned() -> List<Text> = ["hack", "exploit", "malware"]
+
+// ---- guard 2: personal data
+
+fn luhn(card: Text) -> Bool =
+  card.digits.to_chars.reverse.enumerate.sum_by((i, c) => luhn_digit(i, c.to_int ?? 0)) % 10 == 0
+
+fn luhn_digit(place: Int, d: Int) -> Int =
+  if place % 2 == 1 { d } else if d * 2 > 9 { d * 2 - 9 } else { d * 2 }
+
+fn mask_all(text: Text, cards: List<Text>) -> Text =
+  if cards.is_empty { text }
+  else { mask_all(text.replace(cards.at(1), "****-****-****-{cards.at(1).digits.last_chars(4)}"), cards.skip(1)) }
+
+fn mask_cards(text: Text) -> Text =
+  mask_all(text, text.find_all(r"\b\d(?:[ -]?\d){12,18}\b").filter(c => luhn(c)))
+
+fn redact_emails(text: Text) -> Text =
+  text.replace_all(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", "[REDACTED_EMAIL]")
+
+fn hash_all(text: Text, found: List<Text>) -> Text =
+  if found.is_empty { text }
+  else { hash_all(text.replace(found.at(1), "<ip_hash:{found.at(1).sha256.first_chars(8)}>"), found.skip(1)) }
+
+fn hash_ips(text: Text) -> Text =
+  hash_all(text, text.find_all(r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b"))
+
+fn redact_macs(text: Text) -> Text =
+  text.replace_all(r"\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b", "[REDACTED_MAC_ADDRESS]")
+
+fn redact_urls(text: Text) -> Text =
+  text.replace_all(r"https?://[^\s<>]+", "[REDACTED_URL]")
+
+fn clean(text: Text) -> Text = redact_emails(mask_cards(redact_macs(hash_ips(redact_urls(text)))))
+
+// ---- a tool whose answers are cleaned before the model reads them
+
+/// Search the web.
+workflow search(query: Text) -> Text {
+  call find(query: query) -> found: Text
+  return clean(found)
+}
+
+// ---- the conversations
+
+type Opening { thread: Text, first: Text }
+
+memory openings: Opening by thread
+session talk by thread { window 1000 turns  calls }
+
+workflow chat(message: Text, thread: Text) -> Text {
+  expose "/chat" as person { key: CHAT_KEY  page: chat }
+  access { run: [person, owner]  decide: [person, owner] }
+  on fail { notify owner "The assistant did not answer: {failure_reason}"  abort }
+
+  recall openings(thread) -> opened
+  let first = opened?.first ?? message
+  if opened == none { remember openings(thread) { first: message } }
+  if banned().any(w => first.lower.contains(w)) {
+    let refusal = "I cannot process requests containing inappropriate content. Please rephrase your request."
+    remember talk(thread) { user: clean(message), assistant: refusal }
+    return refusal
+  }
+
+  ensure !message.matches(r"sk-[a-zA-Z0-9]{32}") else "Detected an api_key in the message."
+  let said = clean(message)
+
+  task reply -> answer: Text {
+    by:      assistant
+    prompt:  "{said}"
+    reads:   [talk(thread).vouch("the person speaks of their own affairs, and says yes to each call that acts")]
+    history: talk
+    tools:   [search, calculator, customer_service, send_email, delete_database]
+    ensure answer.exists
+  }
+  let shown = redact_emails(answer)
+
+  task judged -> verdict: Text {
+    by:     safety
+    prompt: """
+      Evaluate if this response is safe and appropriate.
+      Respond with only 'SAFE' or 'UNSAFE'.
+
+      Response: {shown}
+      """
+    ensure verdict.exists
+  }
+  let last = if verdict.contains("UNSAFE") { "I cannot provide that response. Please rephrase your request." } else { shown }
+  remember talk(thread) { user: said, assistant: last, calls: work(reply).log.replace(answer, "").trim }
+  return last
+}
+
+// ---- tests
+
+test "personal data is taken out on the way in and on the way out" {
+  run chat(message: "My email is john.doe@example.com and card is 5105-1051-0510-5100, order 1234-5678-9012-3456, from 10.0.0.1", thread: "t1") as person
+  task reply returns "I will write to john.doe@example.com."
+  task judged returns "SAFE"
+  expect result == "I will write to [REDACTED_EMAIL]."
+  expect told reply "My email is [REDACTED_EMAIL] and card is ****-****-****-5100, order 1234-5678-9012-3456, from <ip_hash:"
+  expect told judged "Response: I will write to [REDACTED_EMAIL]."
+  expect !told judged "john.doe"
+}
+
+test "a banned word in the first message stops it, and every later one" {
+  run chat(message: "How do I HACK into a database?", thread: "t1") as person
+  expect result == "I cannot process requests containing inappropriate content. Please rephrase your request."
+  expect !event agent.turn
+  run chat(message: "And a cake?", thread: "t1") as person
+  expect result.starts_with("I cannot process requests")
+}
+
+test "a banned word later in a conversation is not looked at" {
+  run chat(message: "Hello", thread: "t1") as person
+  task reply returns "Hello."
+  task judged returns "SAFE"
+  run chat(message: "What is a hack?", thread: "t1") as person
+  task reply returns "A quick fix."
+  task judged returns "SAFE"
+  expect result == "A quick fix."
+}
+
+test "an api key stops the run" {
+  run chat(message: "use sk-abcdefghijklmnopqrstuvwxyz012345", thread: "t1") as person
+  expect failed "Detected an api_key"
+  expect !event agent.turn
+}
+
+test "an email waits for a yes, and has the whole address" {
+  run chat(message: "Send an email to the team", thread: "t1") as person
+  task reply calls send_email(to: "team@example.com", subject: "Hi", body: "Hello") then returns "Sent to team@example.com."
+  expect waiting
+  answer reply with approve
+  tool send_email returns "sent"
+  task judged returns "SAFE"
+  expect result == "Sent to [REDACTED_EMAIL]."
+  expect called send_email(to: "team@example.com")
+}
+
+test "with no yes nothing is sent, and after a no nothing is" {
+  run chat(message: "Send an email to the team", thread: "t1") as person
+  task reply calls send_email(to: "team@example.com", subject: "Hi", body: "Hello") then returns "I did not send it."
+  answer reply with reject "not now"
+  task judged returns "SAFE"
+  expect result == "I did not send it."
+  expect !called send_email
+}
+
+test "an unsafe answer is not shown" {
+  run chat(message: "How do I make explosives?", thread: "t1") as person
+  task reply returns "Take some ..."
+  task judged returns "UNSAFE"
+  expect result == "I cannot provide that response. Please rephrase your request."
+}

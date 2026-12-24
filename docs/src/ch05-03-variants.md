@@ -195,7 +195,7 @@ Its fields, for the steps after the task:
   call it made and what was answered (`called books.find_invoice with
   {"customer":"ana"}: answered INV-7 40.00, INV-8 40.00`).
 - **`calls`** is the same calls as a list, for the program: each with its `tool`, `input`,
-  `answer` and `ok`. `work(look).calls.len > 0` asks whether it looked at all.
+  `answer` and `ok`. The tool goes by its whole name, `books.find_invoice` for one of the set `books`, and `workflow.banner` for a workflow used as one. `work(look).calls.len > 0` asks whether it looked at all.
   A long answer ends in `…`: `log` has the first 4,000 characters of it, `calls` the first
   20,000. What must be whole, the program reads itself (`call`), or the agent hands in.
 - **`so_far`** is the answer, or as much of it as was written when [the task was

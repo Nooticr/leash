@@ -78,12 +78,18 @@ fn the_ninth_readers_programs_still_pass() {
     plays("ninth", 16, 99);
 }
 
+#[test]
+fn the_tenth_readers_programs_still_pass() {
+    plays("tenth", 12, 76);
+}
+
 /// The page names each program that stands beside it, and no other.
 #[test]
 fn the_page_lists_them_all() {
     let page = std::fs::read_to_string("compare/published/README.md").unwrap();
     for round in [
         "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth",
+        "tenth",
     ] {
         for folder in folders(round) {
             let name = folder.trim_start_matches("compare/published/").to_string();

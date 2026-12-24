@@ -1,0 +1,85 @@
+// Send a reminder at the time the event says.
+
+use roles { owner, app }
+
+type User { email: Text }
+type Reminder { user: User, message: Text }
+type Scheduled { user: User, message: Text, ts: Int? }   // ts: milliseconds since the Unix epoch
+type Sent { id: Text }
+
+signal reminder_scheduled: Scheduled
+
+api email {
+  url: EMAIL_URL
+  key: EMAIL_KEY
+  tool send_email(to: Text, subject: Text, body: Text) -> Sent once post "/send" "Send one email."
+}
+
+fn moment(ts: Int) -> Text = "1970-01-01T00:00:00Z".add_seconds(ts / 1000).add_ms(ts % 1000)
+
+/// Takes the event as the application sends it: { name, data, ts }
+workflow receive(name: Text, data: Reminder, ts: Int? = none) -> HttpReply {
+  route post "/events" as app { key: EVENT_KEY }
+  access { run: [app] decide: [owner] }
+  if name != "notifications/reminder.scheduled" {
+    return HttpReply { status: 404  body: { error: "nobody listens to {name}" }.to_json }
+  }
+  emit reminder_scheduled(Scheduled { user: data.user, message: data.message, ts: ts })
+  return HttpReply { status: 200  body: { ok: true }.to_json }
+}
+
+workflow send_reminder(event: Scheduled) -> Sent {
+  on signal reminder_scheduled as app
+  label: "send-reminder"
+  access { run: [app] decide: [owner] }
+  if event.ts != none { wait until moment(event.ts) }
+  call send_email(to: event.user.email, subject: "Reminder for your upcoming event", body: event.message) -> sent: Sent
+  return sent
+}
+
+/// A run that is waiting for a matching event: it goes on at once, whatever the event's ts.
+workflow first_reminder(email: Text) -> Text {
+  access { run: [app] decide: [owner] }
+  wait for signal reminder_scheduled where e.user.email == email timeout 7d -> e
+  return e?.message ?? "none"
+}
+
+test "sent at its time" {
+  clock "2027-01-01T10:00:00Z"
+  run send_reminder(event: Scheduled { user: { email: "johnny.utah@fbi.gov" }, message: "Don't forget to catch the wave at 3pm", ts: 1798804800000 }) as app
+  tool send_email returns { id: "em_1" }
+  expect waiting
+  later 2h
+  expect called send_email(to: "johnny.utah@fbi.gov", subject: "Reminder for your upcoming event", body: "Don't forget to catch the wave at 3pm") 1 time
+  expect result.id == "em_1"
+}
+
+test "not before its time" {
+  clock "2027-01-01T10:00:00Z"
+  run send_reminder(event: Scheduled { user: { email: "a@b.c" }, message: "hi", ts: 1798804800000 }) as app
+  later 119m
+  expect waiting
+  expect !called send_email
+}
+
+test "no ts: at once" {
+  run send_reminder(event: Scheduled { user: { email: "a@b.c" }, message: "hi" }) as app
+  tool send_email returns { id: "em_2" }
+  expect result.id == "em_2"
+}
+
+test "the email service refuses" {
+  run send_reminder(event: Scheduled { user: { email: "nobody" }, message: "hi" }) as app
+  tool send_email fails "422 not an address"
+  expect failed "not an address"
+}
+
+test "a run that waits for the event goes on at once, whatever its ts" {
+  clock "2027-01-01T10:00:00Z"
+  run first_reminder(email: "a@b.c") as app
+  run receive(name: "notifications/reminder.scheduled", data: { user: { email: "a@b.c" }, message: "hi" }, ts: 1798804800000) as app
+  expect result.status == 200
+  expect emitted reminder_scheduled(ts: 1798804800000)
+  expect begun send_reminder
+  expect event signal.received
+}

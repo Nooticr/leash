@@ -38,6 +38,8 @@ pub const NAMES: &[&str] = &[
     "time_in",
     "moment_at",
     "next_at",
+    "is_cron",
+    "next_cron",
 ];
 
 const MONTHS: [&str; 12] = [
@@ -339,6 +341,20 @@ pub fn call(name: &str, t: &str, args: &[Value]) -> Result<Value, String> {
                 day = day.succ_opt().ok_or_else(far)?;
             }
         }
+        // One that no day ever fits (`0 0 31 2 *`) is a cron of nothing.
+        "is_cron" => Value::Bool(
+            crate::schedule::cron(t)
+                .is_ok_and(|c| crate::schedule::next_of(&c, chrono_tz::Tz::UTC, 0).is_some()),
+        ),
+        "next_cron" => {
+            let now = moment(t, name)?;
+            let when = text(0)?;
+            let c = crate::schedule::cron(when).map_err(|m| format!("`.next_cron`: {m}"))?;
+            let z = zone(text(1)?, name)?;
+            let at = crate::schedule::next_of(&c, z, now.timestamp_millis())
+                .ok_or_else(|| format!("`.next_cron`: no day fits `{when}`"))?;
+            stamp(Utc.timestamp_millis_opt(at).single().ok_or_else(far)?)
+        }
         _ => return Err(format!("a text has no `.{name}`")),
     })
 }
@@ -465,6 +481,44 @@ mod tests {
             ("09:00", "Paris"),
         ] {
             assert!(call("next_at", "2027-01-01T00:00:00Z", &[json!(h), json!(z)]).is_err());
+        }
+    }
+
+    #[test]
+    fn the_next_moment_of_a_cron_somebody_wrote() {
+        let next = |m: &str, c: &str, z: &str| ask("next_cron", m, &[json!(c), json!(z)]);
+        let m = "2027-01-01T23:30:00Z";
+        assert_eq!(next(m, "0 */2 * * *", "UTC"), "2027-01-02T00:00:00Z");
+        // The first of the month, at nine in Paris.
+        assert_eq!(next(m, "0 9 1 * *", "Europe/Paris"), "2027-02-01T08:00:00Z");
+        // Strictly after: the moment itself is not its own next.
+        let at = "2027-02-01T08:00:00Z";
+        assert_eq!(
+            next(at, "0 9 1 * *", "Europe/Paris"),
+            "2027-03-01T08:00:00Z"
+        );
+        // The hour the clocks skip in Paris is not there that night.
+        let march = "2027-03-27T12:00:00Z";
+        assert_eq!(
+            next(march, "30 2 * * *", "Europe/Paris"),
+            "2027-03-29T00:30:00Z"
+        );
+        for (c, yes) in [
+            ("*/15 9-17 * * mon-fri", true),
+            ("0 0 29 2 *", true),
+            ("0 0 31 2 *", false),
+            ("every day", false),
+            ("61 * * * *", false),
+            ("", false),
+        ] {
+            assert_eq!(ask("is_cron", c, &[]), json!(yes), "{c}");
+        }
+        for (c, z) in [
+            ("0 9 * *", "UTC"),
+            ("0 0 31 2 *", "UTC"),
+            ("0 9 * * *", "Paris"),
+        ] {
+            assert!(call("next_cron", m, &[json!(c), json!(z)]).is_err(), "{c}");
         }
     }
 

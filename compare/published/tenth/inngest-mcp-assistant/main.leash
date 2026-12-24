@@ -1,0 +1,234 @@
+// MCP assistant: an agent that works in each person's own Notion, over Notion's MCP server.
+//
+// Each person is a tenant: a person's token is a key of their tenant and of no other, and so are
+// their conversation and what is known of their sign-in.
+//
+//   the application says `task_assigned` -> assign (the program's own tenant)
+//                                            -> assistant (the person's tenant)
+//   the browser comes back               -> callback -> signed_in (the person's tenant)
+
+use roles { owner, app, person }
+
+type Assigned { user: Text, text: Text }
+signal task_assigned: Assigned
+
+agent claude {
+  provider: anthropic
+  model:    "claude-opus-5-6"
+  key:      ANTHROPIC_API_KEY
+  system:   "You do tasks in the person's Notion workspace."
+}
+
+// ---- The services ------------------------------------------------------------------------------
+
+tools notion {
+  url: NOTION_MCP_URL                        // https://mcp.notion.com/mcp
+  key: NOTION_TOKEN per tenant               // the person's own: not in the program, a journal or a prompt
+  use: ["notion-search" as notion_search, "notion-fetch" as notion_fetch,
+    "notion-create-pages" as notion_create_pages, "notion-update-page" as notion_update_page]
+  reads: [notion_search, notion_fetch]
+  once:  [notion_create_pages, notion_update_page]
+}
+
+api chat {
+  url: CHAT_URL                              // https://chat.acme.test/api
+  key: CHAT_TOKEN
+  tool send(user: Text, text: Text) -> Text once post "/users/{user}/messages" "Sends a person a message."
+}
+
+tools cli {
+  allow: [python3]
+  root:  "scripts"
+  env:   [NOTION_MCP_URL, NOTION_AUTH_URL, NOTION_REDIRECT_URL, NOTION_STORE, LEASH_URL, LEASH_TOKEN]
+}
+
+// This server itself: a run of one tenant begins one of another by its address.
+type Begun { id: Text }
+type Seen { state: Text, output: Json?, reason: Text? }
+
+api here {
+  url: LEASH_URL
+  key: LEASH_TOKEN
+  tool begin_for(tenant: Text, start: Json) -> Begun post "/tenants/{tenant}/runs" body start "Begins a run of a person's."
+  tool look_at(tenant: Text, id: Text) -> Seen reads get "/tenants/{tenant}/runs/{id}?as=owner" "How a run of a person's stands."
+}
+
+// ---- What is kept of a person, in their tenant -------------------------------------------------
+
+notes account { states: List<Text> = [] }    // of the links sent and not used yet
+
+session talk by user { window 20 turns  keep 90d  erase on request }
+
+lock thread(user: Text)
+
+// A person's tenant: the name of a tenant has only small letters, digits, `-` and `_`.
+fn seat(user: Text) -> Text = "p-{user.sha256.first_chars(40)}"
+
+// ---- A task for a person -----------------------------------------------------------------------
+
+workflow assign(it: Assigned) -> Text {
+  on signal task_assigned as app
+  access { run: [app, owner]  decide: [owner] }
+
+  let start = { workflow: "assistant", inputs: { user: it.user, text: it.text }, as: "app" }
+  call begin_for(tenant: seat(it.user), start: start) -> run: Begun
+  follow look_at(tenant: seat(it.user), id: run.id) -> seen: Seen every 2s for 1h
+  until ["done", "failed", "cancelled"].contains(seen.state)
+  ensure seen.state == "done" else "the task was not done"
+  return seen.output?.text ?? ""
+}
+
+workflow assistant(user: Text, text: Text, reply: Bool = false) -> Text {
+  access { run: [app, owner]  decide: [owner] }
+  agent: claude
+
+  said = hold thread(user) {
+    call python3(args: ["signin.py", "fresh", seat(user)]) -> account_is: Text
+    done = if account_is.trim == "ok" {
+      task work -> answer: Text {
+        prompt:    text
+        history:   talk
+        reads:     [talk(user).vouch("the person's own conversation, in their own workspace")]
+        remembers: talk(user) { user: text, assistant: answer }
+        tools:     [notion_search, notion_fetch, notion_create_pages, notion_update_page,
+          send(user: user) when reply]
+        ensure answer.exists
+      }
+      yield answer
+    } else {
+      run send_link(user)
+      let told = "I sent {user} a link to connect Notion. Send the task again once they have."
+      remember talk(user) { user: text, assistant: told }
+      yield told
+    }
+    yield done
+  }
+  return said
+}
+
+workflow send_link(user: Text) -> Text {
+  access { run: [app, owner] }
+  let once_only = uuid()
+  let state = "{seat(user)}.{once_only}"
+  call python3(args: ["signin.py", "link", state]) -> link: Text
+  note account.states += state
+  call send(user: user, text: "Sign in to notion: {link.trim}") {
+    on fail transient { retry 3 backoff 2s }
+  }
+  return "sent"
+}
+
+// ---- The person comes back from Notion ---------------------------------------------------------
+
+fn page(words: Text) -> Text = "<!doctype html><title>Notion</title><p>{words.escape_html}</p>"
+
+// The address Notion knows is one for everybody: the state says whose it is.
+workflow callback(code: Text = "", state: Text = "", error: Text = "") -> HttpReply {
+  route get "/api/mcp/callback" as person { open: yes  reply: html  limit: 60 per minute }
+  access { run: [person, owner]  decide: [owner] }
+  if error != "" || code == "" || !state.starts_with("p-") {
+    return HttpReply { status: 400  body: page("You are not signed in. Ask for a new link by sending the task again.") }
+  }
+  let tenant = state.split(".").first ?? ""
+  return HttpReply { status: 303  body: ""  location: "/tenants/{tenant.url_encoded}/api/mcp/signed-in?code={code.url_encoded}&state={state.url_encoded}" }
+}
+
+workflow signed_in(code: Text, state: Text) -> HttpReply {
+  route get "/api/mcp/signed-in" as person { open: yes  reply: html  limit: 60 per minute }
+  access { run: [person, owner]  decide: [owner] }
+  if !account.states.contains(state) {
+    return HttpReply { status: 400  body: page("This link was used already, or is not yours. Ask for a new one.") }
+  }
+  call python3(args: ["signin.py", "keep", state.split(".").first ?? "", state, code]) -> kept: Text
+  note account.states = [] anyway
+  return HttpReply { status: 200  body: page("You are signed in to Notion. Send the task again.") }
+}
+
+// ---- Disconnecting one person ------------------------------------------------------------------
+
+workflow disconnect(user: Text) -> Text {
+  access { run: [app, owner] }
+  call python3(args: ["signin.py", "drop", seat(user)]) -> gone: Text
+  return gone.trim
+}
+
+// ---- Tests -------------------------------------------------------------------------------------
+
+test "a task of somebody who is signed in is done with their Notion" {
+  tool python3 when args.contains("fresh") returns "ok"
+  run assistant(user: "maya", text: "What's in my Notion roadmap page?") as app
+  task work calls notion_search(query: "roadmap") then calls notion_fetch(id: "p1")
+    then returns "Your roadmap has three items: search, export and billing."
+  tool notion_search returns "p1: Roadmap"
+  tool notion_fetch returns "Search. Export. Billing."
+  expect result == "Your roadmap has three items: search, export and billing."
+  expect !called send
+}
+
+test "somebody who never signed in is sent the link, and the model is not asked" {
+  run assistant(user: "maya", text: "What's in my Notion roadmap page?") as app
+  tool python3 when args.contains("fresh") returns "none"
+  tool python3 when args.contains("link") returns "https://mcp.notion.com/authorize?state=x\n"
+  tool send returns "ok"
+  expect called send(user: "maya", text: "Sign in to notion: https://mcp.notion.com/authorize?state=x") 1 time
+  expect result == "I sent maya a link to connect Notion. Send the task again once they have."
+  expect !event task.started
+}
+
+test "the chat is down for a moment: the link is made once and arrives once" {
+  run assistant(user: "maya", text: "What's in my roadmap?") as app
+  tool python3 when args.contains("fresh") returns "none"
+  tool python3 when args.contains("link") returns "https://mcp.notion.com/authorize?state=x"
+  tool send fails "HTTP 500: down" then returns "ok"
+  expect done
+  expect called python3 2 times
+}
+
+test "she signs in, sends the task again, and the first try is remembered" {
+  given once_only = "one"
+  run assistant(user: "maya", text: "What's in my roadmap?") as app
+  tool python3 when args.contains("fresh") returns "none"
+  tool python3 when args.contains("link") returns "https://mcp.notion.com/authorize?state=x"
+  tool send returns "ok"
+  expect result.starts_with("I sent maya a link")
+
+  run signed_in(code: "c-1", state: "{seat("maya")}.one") as person
+  tool python3 returns "kept"
+  expect result.status == 200
+  expect called python3(args: ["signin.py", "keep", seat("maya"), "{seat("maya")}.one", "c-1"])
+
+  run assistant(user: "maya", text: "What's in my roadmap?") as app
+  tool python3 when args.contains("fresh") returns "ok"
+  task work when talk.len == 1 returns "Three items."
+  expect result == "Three items."
+}
+
+test "a link that is not the last one sent signs nobody in" {
+  given account.states = ["{seat("maya")}.two"]
+  run signed_in(code: "c-1", state: "{seat("maya")}.one") as person
+  expect result.status == 400
+  expect !called python3
+}
+
+test "Notion sends everybody back to one address, and each goes to their own tenant" {
+  run callback(code: "c 1", state: "{seat("maya")}.one") as person
+  expect result.status == 303
+  expect result.location == "/tenants/{seat("maya")}/api/mcp/signed-in?code=c%201&state={seat("maya")}.one"
+}
+
+test "the application hears one event and one answer" {
+  run assign(it: { user: "maya", text: "What's in my roadmap?" }) as app
+  tool begin_for returns { id: "r1" }
+  tool look_at returns { state: "running", output: none, reason: none } then returns { state: "done", output: "Three items.", reason: none }
+  later 10s
+  expect result == "Three items."
+  expect called begin_for(tenant: seat("maya"))
+}
+
+test "asked to reply in the chat, the agent writes to the person of the task and to nobody else" {
+  run assistant(user: "maya", text: "What's in my roadmap? Tell me in the chat.", reply: true) as app
+  tool python3 when args.contains("fresh") returns "ok"
+  task work calls send(text: "Three items.") returns "Told in the chat."
+  tool send returns "ok"
+  expect called send(user: "maya", text: "Three items.")
+}

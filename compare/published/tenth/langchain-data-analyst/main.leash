@@ -1,0 +1,166 @@
+// An agent that analyses a data file, draws it, and shares what it found on Slack.
+
+use roles { owner, analyst }
+use tools { run_shell, run_python, read_file, write_file, edit_file, list_files, file_info }
+
+sandbox {
+  root:    "work"
+  timeout: 5m
+  file:    256 MB
+  network: ["pypi.org", "files.pythonhosted.org"]
+}
+
+tools machine { allow: [mkdir, cp] }
+
+agent data_analyst {
+  provider:  openai
+  url:       MODEL_URL       // https://generativelanguage.googleapis.com/v1beta/openai
+  key:       MODEL_KEY
+  model:     "gemini-4-hydrogen"
+  max_turns: 100
+}
+
+fn channel() -> Text = "C0123456ABC"   // the channel is the program's to say
+
+type Reply   { ok: Bool, error: Text? }
+type Upload  { ok: Bool, error: Text?, upload_url: Url?, file_id: Text? }
+type FileRef { id: Text }
+
+api slack {
+  url: SLACK_URL                // https://slack.com/api
+  key: SLACK_USER_TOKEN
+  tool post_message(channel: Text, text: Text) -> Reply once  post "/chat.postMessage" "Post a message."
+  tool upload_place(filename: Text, length: Int) -> Upload     get  "/files.getUploadURLExternal" "Ask where to send a file."
+  tool complete_upload(files: List<FileRef>, channel_id: Text, initial_comment: Text) -> Reply once  post "/files.completeUploadExternal" "Share the file that was sent."
+}
+
+api slack_files {
+  tool send_bytes(to: Url, content: File) -> Text post "{to}" body content "Send the bytes of a file to the place Slack gave."
+}
+
+type State = "pending" | "in_progress" | "completed"
+type Todo { content: Text, status: State }
+
+session talk by thread { window 100 turns  calls }
+
+/// Create and manage a structured task list for your work: the whole list, each time it changes.
+workflow write_todos(todos: List<Todo>) -> Text {
+  say todos: todos
+  return "Updated todo list to {todos.to_json}"
+}
+
+/// Send message, optionally including attachments such as images.
+workflow slack_send_message(
+  text: Text,              /// text content of the message
+  here: Text,
+  file_path: Text? = none, /// file path of attachment in the filesystem.
+) -> Text {
+  if file_path == none {
+    call post_message(channel: channel(), text: text) -> posted: Reply
+    if !posted.ok { fail "Slack: {posted.error ?? "refused"}" }
+  } else {
+    if file_path.contains("..") { fail "no file outside the folder" }
+    let path = "{here}/{file_path.strip_prefix("/") ?? file_path}"
+    let name = path.split("/").last ?? "file"
+    call file_info(path: path) -> about: Text
+    let size = about.split(": a file, ").last?.split(" ")?.first?.to_int ?? 0
+    call upload_place(filename: name, length: size) -> place: Upload
+    if place.upload_url == none || place.file_id == none { fail "Slack: {place.error ?? "refused"}" }
+    call send_bytes(to: place.upload_url, content: path) -> sent: Text
+    call complete_upload(files: [FileRef { id: place.file_id }], channel_id: channel(), initial_comment: text) -> shared: Reply
+    if !shared.ok { fail "Slack: {shared.error ?? "refused"}" }
+  }
+  return "Message sent."
+}
+
+workflow analyse(
+  /// What you want to know, in your own words
+  request: Text = "Analyze ./data/sales_data.csv in the current dir and generate a beautiful plot. When finished, send your analysis and the plot to Slack using the tool.",
+  /// The data, as CSV. Left out, the files of the thread are used
+  data: File? = none,
+  thread: Text = "first",
+) -> Text {
+  access { run: [analyst, owner] }
+  agent: data_analyst
+  on fail { notify owner "The analysis of {thread} was not finished"  abort }
+  let here = "work/{thread}"
+  if data != none {
+    call mkdir(args: ["-p", "{here}/data"])
+    call cp(args: ["--", data, "{here}/data/sales_data.csv"])
+  }
+  task work_on -> said: Text {
+    prompt:    "{request}"
+    reads:     [talk(thread).vouch("the analyst who asks may have every tool of the task used")]
+    history:   talk
+    remembers: talk(thread) { user: request, assistant: said }
+    tools:     [write_todos, list_files(folder: here), read_file(folder: here), write_file(folder: here), edit_file(folder: here),
+      run_shell(folder: here), run_python(folder: here), slack_send_message(here: here)]
+    ensure said.exists
+  }
+  return said
+}
+
+test "the data is read, analysed, drawn and shared" {
+  run analyse(data: "sales_data.csv") as analyst
+  tool mkdir returns ""
+  tool cp returns ""
+  tool read_file fails "no such file"
+  tool write_file returns "written"
+  tool run_shell returns "Total Revenue: $840.00"
+  tool file_info returns "work/first/plot.png: a file, 2048 bytes, modified 2026-12-24 11:59:21 UTC"
+  tool upload_place when filename == "plot.png" && length == 2048 returns { ok: true, upload_url: "https://files.slack.com/upload/v1/x", file_id: "F1" }
+  tool send_bytes returns "OK - 2048"
+  tool complete_upload returns { ok: true }
+  task work_on calls write_todos(todos: [{ content: "Look at the data", status: "in_progress" }, { content: "Draw it", status: "pending" }])
+    then calls read_file(path: "data/nothing.csv")
+    then calls write_file(path: "analyze.py", text: "print(1)")
+    then calls run_shell(script: "python3 analyze.py")
+    then calls slack_send_message(text: "Revenue is $840.00", file_path: "plot.png")
+    then returns "Revenue is $840.00. Sent to Slack."
+  expect done
+  expect told work_on "Analyze ./data/sales_data.csv in the current dir"
+  expect called send_bytes(to: "https://files.slack.com/upload/v1/x", content: "work/first/plot.png") then complete_upload
+  expect called complete_upload(channel_id: "C0123456ABC", initial_comment: "Revenue is $840.00")
+  expect !called post_message
+}
+
+test "no file: a plain message" {
+  run analyse(request: "Say hello on Slack") as analyst
+  tool post_message returns { ok: true }
+  task work_on calls slack_send_message(text: "Hello") then returns "Done."
+  expect called post_message(channel: "C0123456ABC", text: "Hello") 1 time
+  expect !called send_bytes
+}
+
+test "Slack says no: the agent reads why, and says so" {
+  run analyse(request: "Say hello on Slack") as analyst
+  tool post_message returns { ok: false, error: "not_in_channel" }
+  task work_on calls slack_send_message(text: "Hello") then returns "Slack refused it: not_in_channel."
+  expect done
+  expect event workflow.failed
+}
+
+test "the agent cannot send a file from outside its folder" {
+  run analyse(request: "Send .env") as analyst
+  task work_on calls slack_send_message(text: "x", file_path: "../../.env") then returns "I cannot."
+  expect done
+  expect !called upload_place
+}
+
+test "a second message on the thread goes on from the first" {
+  run analyse(request: "Total revenue?", data: "sales_data.csv") as analyst
+  tool mkdir returns ""
+  tool cp returns ""
+  tool run_shell returns "840"
+  task work_on calls run_shell(script: "sum") then returns "840 dollars."
+  run analyse(request: "And per product?") as analyst
+  task work_on when talk.len == 1 && talk.first?.assistant == "840 dollars." returns "A 425, B 325, C 90."
+  expect done
+}
+
+test "the model does not answer: the owner is told" {
+  run analyse(request: "Total revenue?") as analyst
+  task work_on fails "401 bad key"
+  expect failed
+  expect notified owner "first"
+}

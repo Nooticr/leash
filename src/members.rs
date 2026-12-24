@@ -170,6 +170,8 @@ const MEMBERS: &[M] = &[
     M { name: "day_in", on: On::Text, params: &[P::Text], gives: G::Text, says: "the date it is at that moment in a time zone (IANA: \"Europe/Paris\")" },
     M { name: "time_in", on: On::Text, params: &[P::Text], gives: G::Text, says: "the hour it is at that moment in a time zone, as HH:MM" },
     M { name: "next_at", on: On::Text, params: &[P::Text, P::Text], gives: G::Text, says: "the next moment after it at which the clocks of a time zone say that hour: started.next_at(\"02:00\", \"Europe/Paris\")" },
+    M { name: "is_cron", on: On::Text, params: &[], gives: G::Bool, says: "it is a cron of five fields that some day fits: \"0 9 * * mon-fri\".is_cron" },
+    M { name: "next_cron", on: On::Text, params: &[P::Text, P::Text], gives: G::Text, says: "the next moment after it that a cron lets through, on the clocks of a time zone: started.next_cron(\"0 */2 * * *\", \"Europe/Paris\")" },
     M { name: "moment_at", on: On::Text, params: &[P::Text, P::Text], gives: G::Text, says: "the moment that date's clocks say that hour in a time zone: \"2027-01-04\".moment_at(\"09:00\", \"Europe/Paris\")" },
     // Whole numbers.
     M { name: "abs", on: On::Int, params: &[], gives: G::Int, says: "without its sign" },

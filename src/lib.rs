@@ -3838,7 +3838,7 @@ fn played(events: &[Value]) -> std::collections::HashMap<String, Value> {
                     .unwrap_or(1)
                     .max(m["attempts"].as_u64().unwrap_or(0));
                 m["attempts"] = json!(n);
-                for k in ["agent", "model"] {
+                for k in ["agent", "model", "label"] {
                     if d[k].is_string() {
                         m[k] = d[k].clone();
                     }

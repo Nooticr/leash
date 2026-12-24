@@ -75,6 +75,10 @@ pub(crate) fn fits_question(context: &Value, given: &Value) -> Result<(), String
     };
     match fits {
         true => Ok(()),
+        // A text is shown as one: "3" is not the number 3.
+        false if given.is_string() => Err(format!(
+            "the question wants {wants}, and was given the text \"{said}\""
+        )),
         false => Err(format!("the question wants {wants}, and was given {said}")),
     }
 }

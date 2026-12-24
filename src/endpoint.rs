@@ -697,6 +697,16 @@ fn written(e: &Expr) -> Option<Value> {
     }
 }
 
+/// What a workflow at an address is said to do, wherever it is listed for
+/// those who call it: its `describe:`, or the `///` lines above it, or its
+/// `label:`.
+pub fn described(w: &Workflow, e: &Expose) -> Option<String> {
+    e.describe
+        .clone()
+        .or_else(|| w.doc.clone())
+        .or_else(|| w.body.label.clone())
+}
+
 pub fn inputs_schema(file: &File, wf: &Workflow, e: &Expose) -> Value {
     let mine = caller_inputs(file, wf, e);
     let props: Map<String, Value> = mine
@@ -738,7 +748,7 @@ pub fn card(file: &File, wf: &Workflow, e: &Expose, plan: &str) -> Value {
         "name": e.name(),
         "path": p,
         "title": wf.body.label,
-        "describe": e.describe.clone().or(wf.body.label.clone()),
+        "describe": described(wf, e),
         "plan": plan,
         "auth": if e.open { "none" } else { "bearer" },
         "input": inputs_schema(file, wf, e),
@@ -901,7 +911,7 @@ pub fn openapi(file: &File, wf: &Workflow, e: &Expose, plan: &str) -> Value {
         "info": {
             "title": name,
             "version": plan.chars().take(12).collect::<String>(),
-            "description": e.describe.clone().or(wf.body.label.clone()).unwrap_or_default(),
+            "description": described(wf, e).unwrap_or_default(),
             "x-leash-contract": CONTRACT,
         },
         "paths": {

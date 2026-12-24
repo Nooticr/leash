@@ -901,7 +901,7 @@ A method with nothing to give may be written with or without `()`:
 | `.to_iban`, `.iban_country`, `.iban_printed` | IBANs |
 | `.add_days(n)`, `.days_until(other)`, `.weekday` | on a date `YYYY-MM-DD` |
 | `.add_months(n)`, `.add_years(n)`, `.add_workdays(n)`, `.workdays_until(other)`, `.is_weekend`, `.month_start`, `.month_end`, `.week_start`, `.year_of`, `.month_of`, `.day_of`, `.iso_week`, `.moment_at("09:00", zone)`, `.formatted(pattern)` | on a date `YYYY-MM-DD` ([Time](std/time.md)) |
-| `.is_moment`, `.add_minutes(n)`, `.add_hours(n)`, `.minutes_until(other)`, `.seconds_until(other)`, `.is_before(other)`, `.day_in(zone)`, `.time_in(zone)`, `.next_at("02:00", zone)` | on a moment `2027-01-01T23:30:00Z`, as `started` is |
+| `.is_moment`, `.add_minutes(n)`, `.add_hours(n)`, `.minutes_until(other)`, `.seconds_until(other)`, `.is_before(other)`, `.day_in(zone)`, `.time_in(zone)`, `.next_at("02:00", zone)`, `.next_cron("0 */2 * * *", zone)` (`.is_cron`: whether a text is one) | on a moment `2027-01-01T23:30:00Z`, as `started` is |
 | `.to_upper`, `.to_lower` | `Text` |
 | `.paragraphs`, `.sentences`, `.headings`, `.section(title)`, `.pieces(n)` | see [Large texts](#large-texts) |
 | `.matches(p)` | `Bool`: a pattern (a regular expression) is found in it |
@@ -6089,7 +6089,8 @@ policy {
 
 `<window>` is `hour`, `day`, `week`, `month`, or a duration: `30d`, `12h`;
 `sliding hour`, `sliding day`, `sliding week` or `sliding <duration>` for the
-time just before each call.
+time just before each call. A window is a minute at least: for so many a second, give the calls to a
+[`throttle`](#throttle).
 
 **Meaning.** A limit over a fixed slice of time, counted for every run of the
 program together, and, with `per name(input)`, for each value of one input
@@ -7288,7 +7289,8 @@ questions and its result ([A page for people](ch15-02-serving.md#a-page-for-peop
 one to talk on: a message begins a run ([A page to talk on](ch15-02-serving.md#a-page-to-talk-on-page-chat)). `streams` names
 the tasks whose words the caller is sent while they are written, before their checks have read
 them ([The answer as it is written](ch15-02-serving.md#the-answer-as-it-is-written-streams)). A workflow
-that reads context cannot be exposed.
+that reads context cannot be exposed. `describe:` is what callers are told it does, in every one of these lists; where it is left out, the `///` lines
+above the workflow are, or its `label:`.
 
 **Example.**
 

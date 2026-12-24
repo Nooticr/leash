@@ -84,6 +84,11 @@ answer of a tool now stands between quotes (`answered "40"`). **A test that look
 **A service that takes the fields of a form: `post "/payment_intents" as form "…"`**, for Stripe, Twilio and those like them. What is inside another value is `metadata[order]=A-1`; a list
 is its name once for each, or, with `as form[]`, `tags[]=a`. `{+path}` keeps the slashes of a path in an `api` too (`get "/repos/{repo}/contents/{+path}"`).
 
+**A rhythm that somebody chose: `begun.next_cron("0 9 1 * *", "Europe/Paris")`** is the next moment that a cron lets through, and `.is_cron` says whether a text is one. A
+`schedule` is written in the program; this one may be kept for each person.
+
+**The `label:` of a task is what the page of a run calls it**, and it is on the step in `leash status --format json` and `GET /runs/{id}`.
+
 **Webhooks of GitLab and Telegram: `webhook "/bot" from telegram key TG_SECRET as robot { on "message" u: Update … }`**, and `from token "X-Acme-Token"` for any service that signs nothing and
 sends its key in a header. `oauth` takes a client with no `secret:`, for a `refresh:` token that a public client was given.
 
@@ -102,6 +107,9 @@ sends its key in a header. `oauth` takes a client with no `secret:`, for a `refr
 - `work(charge).called` of a `call` that waited for a person counted it twice, and it is a `Text?`: none where nothing was called, so **a program that reads it as a text says what it takes
   then** (`work(reply).called ?? ""`). A moment before 1970, and `add_ms` of many years, are read as what they are.
 - A workflow offered as a tool that is done at once, with no task, no question and no wait, is no longer said to *take a while and wait for a person*.
+- The `///` lines above an exposed workflow are what an MCP client, another agent and the list of endpoints are told it does, where it has no `describe:`. The page for people said
+  so already. **What stands there is read by callers.**
+- A question given a text where it wants a number says so: `was given the text "3"`, and not `was given 3`.
 - **Clearer answers to what a newcomer writes**: `expose` or `schedule` outside a workflow, `enum Kind = "a" | "b"`, `by: match …`, `timeout: 24h` on a question, `on signal x when …`,
   `recall news all`, `oauth { token: MY_TOKEN }`, `memory news { … }`, `on fail { retry 2 backoff 1s }`. Each names what to write.
 

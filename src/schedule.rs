@@ -213,6 +213,34 @@ pub fn late_ms(s: &Schedule) -> Option<i64> {
     s.late.as_deref().and_then(crate::expr::duration_ms)
 }
 
+/// The first moment after `after` that the five fields of a cron text let
+/// through, as the clocks of `tz` say. None when there is none in five years.
+pub(crate) fn next_of(c: &Cron, tz: Tz, after: i64) -> Option<i64> {
+    let start = Utc.timestamp_millis_opt(after).single()?.with_timezone(&tz);
+    let mut day = start.date_naive();
+    // Five years covers a 29 February.
+    for _ in 0..(366 * 5) {
+        if c.day(day) {
+            for h in &c.hours {
+                for m in &c.minutes {
+                    let local = day.and_hms_opt(*h, *m, 0)?;
+                    // A time the clocks skip does not happen; one
+                    // they repeat happens the first time.
+                    let at = match tz.from_local_datetime(&local) {
+                        LocalResult::Single(t) | LocalResult::Ambiguous(t, _) => t,
+                        LocalResult::None => continue,
+                    };
+                    if at.timestamp_millis() > after {
+                        return Some(at.timestamp_millis());
+                    }
+                }
+            }
+        }
+        day = day.succ_opt()?;
+    }
+    None
+}
+
 /// The first moment the schedule fires strictly after `after`, both in
 /// milliseconds since 1970. None when it never will again.
 pub fn next_after(s: &Schedule, after: i64) -> Option<i64> {
@@ -225,32 +253,7 @@ pub fn next_after(s: &Schedule, after: i64) -> Option<i64> {
         When::At(t) => moment(t, tz).ok().filter(|m| *m > after),
         // Its moment is the server's, not the clock's.
         When::Start => None,
-        When::Cron(text) => {
-            let c = cron(text).ok()?;
-            let start = Utc.timestamp_millis_opt(after).single()?.with_timezone(&tz);
-            let mut day = start.date_naive();
-            // Five years covers a 29 February.
-            for _ in 0..(366 * 5) {
-                if c.day(day) {
-                    for h in &c.hours {
-                        for m in &c.minutes {
-                            let local = day.and_hms_opt(*h, *m, 0)?;
-                            // A time the clocks skip does not happen; one
-                            // they repeat happens the first time.
-                            let at = match tz.from_local_datetime(&local) {
-                                LocalResult::Single(t) | LocalResult::Ambiguous(t, _) => t,
-                                LocalResult::None => continue,
-                            };
-                            if at.timestamp_millis() > after {
-                                return Some(at.timestamp_millis());
-                            }
-                        }
-                    }
-                }
-                day += Duration::days(1);
-            }
-            None
-        }
+        When::Cron(text) => next_of(&cron(text).ok()?, tz, after),
     }
 }
 

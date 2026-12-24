@@ -49,6 +49,7 @@ workflow care(customer: Text) -> Text {
   ask finance -> note: Text { label: "Which account?" }
   task write -> letter: Text {
     by: writer
+    label: "The letter"
     goal: "Write to {customer}. {note}"
     ensure letter.contains("Dear") else "it begins as a letter does"
     on fail { retry 1  notify owner "no letter" }
@@ -169,8 +170,8 @@ async function main() {
     await page.getByRole("heading", { name: "Result" }).waitFor();
     assert.equal(await page.locator(".result").innerText(), LETTER);
     assert.equal(await page.title(), "care: done");
-    await step(page, "write").locator("summary").first().click();
-    await step(page, "write").getByText("Held: letter.contains(\"Dear\")").waitFor();
+    await step(page, "The letter").locator("summary").first().click();
+    await step(page, "The letter").getByText("Held: letter.contains(\"Dear\")").waitFor();
     await step(page, "ok").locator("summary").first().click();
     await step(page, "ok").getByText("Maya Ortiz answered approve").waitFor();
     assert.equal(await page.locator("main img, main script, dd b").count(), 0, "a text became markup");
@@ -192,8 +193,8 @@ async function main() {
     await page.getByRole("textbox", { name: "Which account?" }).fill("none");
     await page.getByRole("button", { name: "Send" }).click();
     await page.getByRole("heading", { name: "Why it failed" }).waitFor();
-    await step(page, "write").getByText("Try 2 failed").waitFor();
-    assert.match(await step(page, "write").innerText(), /writer, 2 tries/);
+    await step(page, "The letter").getByText("Try 2 failed").waitFor();
+    assert.match(await step(page, "The letter").innerText(), /writer, 2 tries/);
     await shot(page, "failed");
 
     // Tools with no agent between are steps too; so is the one that failed.
@@ -237,7 +238,7 @@ async function main() {
     await page.getByText("This takes a value of the type Int, like 42.").waitFor();
     await days.fill("\"3\"");
     await page.getByRole("button", { name: "Send" }).click();
-    await page.getByText("The last answer, \"3\", did not fit.").waitFor();
+    await page.getByText("the question wants Int, and was given the text \"3\"").waitFor();
     await shot(page, "asked-again");
     await days.fill("3");
     await page.getByRole("button", { name: "Send" }).click();

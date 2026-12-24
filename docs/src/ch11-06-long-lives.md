@@ -241,6 +241,48 @@ The run sleeps until the hour or until Ana sends another plan, whichever comes f
 new plan begins the run again with it, so the change counts from tonight. A night that
 fails is skipped, the owner is told, and the next one is still on.
 
+An hour is not the only rhythm somebody may want: every two hours, the first of the month, the weekdays at noon. A
+[`schedule`](ch11-03-watchers.md#starting-on-the-clock-schedule) says such a thing with a cron, and it is written in the program. Where each person has their own, it is
+a text like another: `rhythm.is_cron` says whether it is one, and `m.next_cron(rhythm, zone)` is the next moment that it lets through:
+
+*Listing 11-43c: at a rhythm each person writes (main.leash)*
+
+```leash
+use roles { owner, app }
+
+type Rhythm { user: Text, cron: Text, zone: Text }
+
+signal rhythm: Rhythm
+
+workflow remind(rhythm: Rhythm) -> Text {
+  require rhythm.cron.is_cron else "`{rhythm.cron}` is no cron: five fields, as in 0 9 * * mon-fri"
+  on signal rhythm as app
+  one per rhythm.user
+  let begun = now()
+  wait until begun.next_cron(rhythm.cron, rhythm.zone)
+  notify owner "It is time, {rhythm.user}"
+  begin again(rhythm: rhythm)
+}
+
+test "on the first of the month, at nine in Paris" {
+  run remind(rhythm: Rhythm { user: "ana", cron: "0 9 1 * *", zone: "Europe/Paris" }) as app
+  clock "2027-01-10T20:00:00Z"
+  later 22d
+  expect notified owner "It is time, ana"
+}
+
+test "words are no rhythm" {
+  run remind(rhythm: Rhythm { user: "ana", cron: "every month", zone: "Europe/Paris" }) as app
+  expect refused "is no cron"
+}
+```
+
+```text
+ok    on the first of the month, at nine in Paris  (9 events)
+ok    words are no rhythm  (0 events)
+2 test(s), 0 failed
+```
+
 ## Work that takes time, while it listens
 
 A run plays its rounds one after the other. If a round spends ten minutes checking a

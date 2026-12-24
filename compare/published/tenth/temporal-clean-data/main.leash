@@ -1,0 +1,161 @@
+// Raw business data in, a clean list of businesses out, through OpenAI's Responses API and its
+// structured outputs. An answer that is not as it should be is thrown away and the same request is
+// made again: three times at most. (natural/ holds the same with an agent and a task: shorter, but
+// it speaks chat completions, and says more to the model.)
+
+use roles { app }
+
+type Business {
+  name:     Text?,
+  email:    Text?,
+  phone:    Text?,
+  address:  Text?,
+  website:  Text?,
+  industry: Text?,
+}
+
+type BusinessList { businesses: List<Business> }
+
+api openai {
+  url:     "https://api.openai.com/v1"
+  key:     OPENAI_API_KEY
+  timeout: 300s
+  tries:   1
+  tool respond(request: Json) -> Json reads  post "/responses" body request "Asks a model."
+}
+
+fn rules() -> Text = """
+  Extract and clean business data with these specific rules:
+
+  1. BUSINESS NAME: Extract the main business name, normalize capitalization (Title Case for proper nouns)
+  2. EMAIL: 
+     - Extract only ONE primary email address
+     - If multiple emails, choose the one marked as "primary" or the first valid one
+     - Validate format (must have @ and valid domain with .)
+     - Set to null if invalid (e.g., "bob@email", "NONE PROVIDED")
+  3. PHONE:
+     - Convert to E.164 format (+1 prefix for US numbers, add if not provided)
+     - Convert letters to numbers where appropriate (e.g., "1-800-FLOWERS" → "+18003569377")
+     - Set to null if cannot be converted to valid E.164 format
+     - Examples: "(555) 123-4567" → "+15551234567", "555 234 5678 ext 349i" → null (invalid), "5551234567" → "+15551234567"
+  4. ADDRESS:
+     - Provide complete, standardized address
+     - Set to null if vague/incomplete (e.g., "north end of main st", "unknown", "[PRIVATE]")
+  5. WEBSITE:
+     - Standardize to https:// format
+     - Remove "www." prefix, add https:// if missing
+     - Set to null if broken/invalid (e.g., "broken-link.com/404", "down for maintenance")
+  6. INDUSTRY:
+     - Use clear, professional industry categories
+     - Normalize similar terms (e.g., "fix cars and trucks" → "Automotive Repair")
+
+  Return null for any field that cannot be reliably extracted or validated.
+  """
+
+// ---- the shape asked for, as a JSON schema
+
+fn field(description: Text, example: Text) -> Json =
+  { anyOf: [{ type: "string" }, { type: "null" }], description: description, example: example }
+
+fn email_field() -> Json = {
+  anyOf: [{ type: "string", format: "email" }, { type: "null" }],
+  description: "Primary business email address", example: "info@acmecorp.com",
+}
+
+fn shape() -> Json = {
+  type: "object", additionalProperties: false, required: ["businesses"],
+  properties: { businesses: { type: "array", items: {
+        type: "object", additionalProperties: false,
+        required: ["name", "email", "phone", "address", "website", "industry"],
+        properties: {
+          name:     field("The business name", "Acme Corporation"),
+          email:    email_field(),
+          phone:    field("Primary business phone number in E.164 format", "+12025550173"),
+          address:  field("Business mailing address", "123 Business Park Dr, Suite 100, New York, NY 10001"),
+          website:  field("Business website URL", "https://www.acmecorp.com"),
+          industry: field("Business industry or sector", "Technology"),
+        },
+      } } },
+}
+
+// ---- what an answer must be
+
+fn stripped(t: Text?) -> Text? = if (t ?? "").is_blank { none } else { t?.trim }
+
+// Every field is named, so that the caller finds all six, `null` where there is nothing.
+fn tidy(b: Business) -> Business = Business {
+  name: stripped(b.name), email: b.email, phone: stripped(b.phone),
+  address: b.address, website: b.website, industry: b.industry,
+}
+
+fn words_of(answer: Json) -> Text =
+  (answer.at("output")?.items ?? [])
+  .flat_map(o => o.at("content")?.items ?? [])
+  .filter_map(c => c.at("text")?.text)
+  .join("")
+
+// One request, whatever the model, the shape and the tools: its words, or the calls it asks for.
+workflow invoke_model(model: Text, instructions: Text, input: Text, format: Json? = none, tools: Json? = none) -> Text {
+  let plain: Json = { model: model, instructions: instructions, input: input }
+  let shaped = if format == none { plain } else { plain.with("text.format", format) }
+  let whole = if tools == none { shaped } else { shaped.with("tools", tools) }
+  call respond(request: whole) -> answer: Json
+  return words_of(answer)
+}
+
+workflow ask_model(data: Text) -> BusinessList {
+  label: "Clean data"
+  run invoke_model(model: "gpt-4o", instructions: rules(), input: data,
+    format: { type: "json_schema", name: "BusinessList", strict: true, schema: shape() }) -> words
+  let raw = BusinessList.from_json(words)
+  let out = BusinessList { businesses: raw.businesses.map(b => tidy(b)) }
+  ensure out.businesses.all(b => b.email == none || b.email.is_email) else "value is not a valid email address"
+  ensure out.businesses.all(b => b.phone == none || b.phone.matches(r"^\+[1-9]\d{9,15}$"))
+    else "Phone number must be in E.164 format (e.g., +12025550173)"
+  return out
+}
+
+workflow clean_data(data: Text) -> BusinessList {
+  expose "/clean" as app { key: APP_KEY  describe: "Cleans raw business data" }
+  tried = repeat up to 3 until got != none || round == 3 {
+    if round == 2 { wait 1s }
+    if round == 3 { wait 2s }
+    run ask_model(data) -> got { on fail { skip } }
+    let why = work(got).failed
+    yield { got: got, why: why }
+  }
+  if tried.got == none { fail "The data was not cleaned: {tried.why}" }
+  return tried.got
+}
+
+// ---- tests
+
+fn said(words: Text) -> Json = { output: [{ type: "message", content: [{ type: "output_text", text: words }] }] }
+
+test "a list comes out clean" {
+  run clean_data(data: "  ACME corp, (555) 123-4567 , bob@email") as app
+  tool respond returns said("{ \"businesses\": [{ \"name\": \" Acme Corp \", \"phone\": \"+15551234567 \", \"email\": null }, { \"name\": \"\", \"phone\": \"  \" }] }")
+  expect result == BusinessList { businesses: [Business { name: "Acme Corp", phone: "+15551234567" }, Business {}] }
+  expect called respond 1 time
+}
+
+test "a wrong phone, then no JSON, then a good answer" {
+  run clean_data(data: "x") as app
+  tool respond returns said("{ \"businesses\": [{ \"phone\": \"555-1234\" }] }")
+    then returns said("Sorry") then returns said("{ \"businesses\": [] }")
+  expect result == BusinessList { businesses: [] }
+  expect called respond 3 times
+}
+
+test "three failures are the end" {
+  run clean_data(data: "x") as app
+  tool respond fails "500 down" then fails "429 slow" then returns said("{ \"businesses\": [{ \"email\": \"bob@email\" }] }")
+  expect failed "value is not a valid email address"
+  expect called respond 3 times
+}
+
+test "with no shape asked, the words are the answer" {
+  run invoke_model(model: "gpt-4o", instructions: "Be brief.", input: "Hello", tools: [{ type: "web_search" }]) as app
+  tool respond when request.at("tools.1.type")?.text == "web_search" && request.at("text") == none returns said("Hi.")
+  expect result == "Hi."
+}

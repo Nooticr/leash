@@ -1,0 +1,137 @@
+// Medical triage: a coordinator that consults a specialist, and a senior doctor where the case asks for it.
+// A demonstration, as the original is: nobody is treated on what it says.
+use roles { owner }
+
+agent triage_agent {
+  provider: openai  model: "gpt-5"  key: OPENAI_API_KEY
+  system: """
+    You coordinate medical triage. Consult the specialist the complaint belongs to. Where the case is critical, or the
+    report leaves it unclear, consult the senior doctor as well. Then put together what they said.
+    """
+}
+agent general_practitioner { provider: openai  model: "gpt-5"  key: OPENAI_API_KEY  system: "You are a general practitioner." }
+agent cardiologist { provider: openai  model: "gpt-5"  key: OPENAI_API_KEY  system: "You are a cardiologist." }
+agent neurologist { provider: openai  model: "gpt-5"  key: OPENAI_API_KEY  system: "You are a neurologist." }
+agent senior_doctor {
+  provider: openai  model: "gpt-5"  key: OPENAI_API_KEY
+  system: "You are a senior doctor. You take the cases that are critical or unclear, and plan the treatment."
+}
+
+type Specialty = "general" | "cardiology" | "neurology"
+type Severity = "low" | "moderate" | "critical"
+
+type MedicalReport { specialty: Specialty, diagnosis: Text, severity: Severity, needs_escalation: Bool, notes: Text }
+type TreatmentPlan { diagnosis: Text, treatment: Text, urgency: Severity, follow_up: Text }
+type TriageFinalOutput { report: MedicalReport, plan: TreatmentPlan?, summary: Text }
+
+workflow examine(specialty: Specialty, complaint: Text, doctor: Agent) -> MedicalReport {
+  agent: doctor
+  on fail { retry 2  notify owner "No report from the {specialty} specialist"  abort }
+  task examine_it -> report: MedicalReport {
+    goal: "Examine this complaint, and write your report: {complaint}"
+    ensure report.specialty == specialty
+    ensure report.diagnosis.exists
+    ensure report.severity != "critical" || report.needs_escalation else "a critical case goes to the senior doctor"
+  }
+  return report
+}
+
+/// Asks a specialist about the complaint: `general`, `cardiology` or `neurology`. Answers a medical report.
+workflow consult_specialist(specialty: Specialty, complaint: Text) -> MedicalReport {
+  let doctor = match specialty {
+    "general"    => general_practitioner
+    "cardiology" => cardiologist
+    "neurology"  => neurologist
+  }
+  run examine(specialty, complaint, doctor) -> report
+  return report
+}
+
+/// Takes a critical or unclear case to the senior doctor, with what the specialist found. Answers a treatment plan.
+workflow consult_senior_doctor(complaint: Text, findings: Text) -> TreatmentPlan {
+  agent: senior_doctor
+  task plan_treatment -> plan: TreatmentPlan {
+    goal: "Complaint: {complaint}\nWhat the specialist found: {findings}\nPlan the treatment."
+    ensure plan.treatment.exists
+  }
+  return plan
+}
+
+main(complaint: Text = "Tightness in the chest for an hour, going to the left arm, with sweating.") -> TriageFinalOutput {
+  agent: triage_agent
+  task triage -> out: TriageFinalOutput {
+    goal:  "A patient says: {complaint}"
+    tools: [consult_specialist(complaint: complaint), consult_senior_doctor(complaint: complaint)]
+    ensure !out.report.needs_escalation || out.plan != none else "the senior doctor's plan, where the report asks for one"
+  }
+  // What it hands in was asked for, and not made up: the engine knows which consultations took place.
+  let asked = work(triage).calls.filter(c => c.ok).map(c => c.tool)
+  ensure asked.contains("workflow.consult_specialist") else "no specialist was consulted"
+  ensure out.plan == none || asked.contains("workflow.consult_senior_doctor") else "the plan is not the senior doctor's"
+  return out
+}
+
+// ---- Tests -------------------------------------------------------------------------------------
+
+test "a chest pain goes to the cardiologist, then to the senior doctor" {
+  run main()
+  task triage calls consult_specialist(specialty: "cardiology") then calls consult_senior_doctor(findings: "Likely infarction") returns TriageFinalOutput {
+    report: MedicalReport { specialty: "cardiology", diagnosis: "Likely infarction", severity: "critical", needs_escalation: true, notes: "" }
+    plan: TreatmentPlan { diagnosis: "Infarction", treatment: "Call an ambulance", urgency: "critical", follow_up: "Coronary care" }
+    summary: "An emergency."
+  }
+  task examine_it returns MedicalReport { specialty: "cardiology", diagnosis: "Likely infarction", severity: "critical", needs_escalation: true, notes: "" }
+  task plan_treatment returns TreatmentPlan { diagnosis: "Infarction", treatment: "Call an ambulance", urgency: "critical", follow_up: "Coronary care" }
+  expect result.plan != none
+  expect told examine_it "You are a cardiologist."
+  expect begun consult_senior_doctor
+}
+
+test "a cold stays with the general practitioner" {
+  run main(complaint: "A runny nose since yesterday.")
+  task triage calls consult_specialist(specialty: "general") returns TriageFinalOutput {
+    report: MedicalReport { specialty: "general", diagnosis: "A cold", severity: "low", needs_escalation: false, notes: "" }
+    summary: "Rest."
+  }
+  task examine_it returns MedicalReport { specialty: "general", diagnosis: "A cold", severity: "low", needs_escalation: false, notes: "" }
+  expect told examine_it "You are a general practitioner."
+  expect result.plan == none
+  expect !begun consult_senior_doctor
+}
+
+test "a report that asks for the senior doctor is not handed in without their plan" {
+  run main()
+  task triage calls consult_specialist(specialty: "neurology") returns TriageFinalOutput {
+    report: MedicalReport { specialty: "neurology", diagnosis: "Unclear", severity: "moderate", needs_escalation: true, notes: "" }
+    summary: "Wait and see."
+  } then calls consult_senior_doctor(findings: "Unclear") returns TriageFinalOutput {
+    report: MedicalReport { specialty: "neurology", diagnosis: "Unclear", severity: "moderate", needs_escalation: true, notes: "" }
+    plan: TreatmentPlan { diagnosis: "Migraine", treatment: "A scan first", urgency: "moderate", follow_up: "In a week" }
+    summary: "A scan, then a week."
+  }
+  task examine_it returns MedicalReport { specialty: "neurology", diagnosis: "Unclear", severity: "moderate", needs_escalation: true, notes: "" }
+  task plan_treatment returns TreatmentPlan { diagnosis: "Migraine", treatment: "A scan first", urgency: "moderate", follow_up: "In a week" }
+  expect result.plan?.diagnosis == "Migraine"
+}
+
+test "a plan nobody made is refused" {
+  run main()
+  task triage calls consult_specialist(specialty: "cardiology") returns TriageFinalOutput {
+    report: MedicalReport { specialty: "cardiology", diagnosis: "Angina", severity: "critical", needs_escalation: true, notes: "" }
+    plan: TreatmentPlan { diagnosis: "Angina", treatment: "Aspirin", urgency: "critical", follow_up: "" }
+    summary: "Made up."
+  }
+  task examine_it returns MedicalReport { specialty: "cardiology", diagnosis: "Angina", severity: "critical", needs_escalation: true, notes: "" }
+  expect failed "the plan is not the senior doctor's"
+}
+
+test "the specialist's model is down: the coordinator is told, and nothing is handed in as if it had answered" {
+  run main()
+  task examine_it fails "no answer"
+  task triage calls consult_specialist(specialty: "cardiology") returns TriageFinalOutput {
+    report: MedicalReport { specialty: "cardiology", diagnosis: "Angina", severity: "low", needs_escalation: false, notes: "" }
+    summary: "Made up."
+  }
+  expect failed "no specialist was consulted"
+  expect notified owner "No report from the cardiology specialist"
+}

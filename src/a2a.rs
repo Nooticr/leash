@@ -531,11 +531,7 @@ fn takes(file: &File, wf: &Workflow, e: &Expose) -> String {
 /// versions. `base` is the address the caller reached the server at.
 pub fn card(file: &File, wf: &Workflow, e: &Expose, plan: &str, base: &str) -> Value {
     let url = format!("{base}{}/a2a", e.path);
-    let what = e
-        .describe
-        .clone()
-        .or(wf.body.label.clone())
-        .unwrap_or_else(|| in_words(e));
+    let what = crate::endpoint::described(wf, e).unwrap_or_else(|| in_words(e));
     let answers = if is_text(&wf.out_type) {
         "text/plain"
     } else {
