@@ -1097,6 +1097,9 @@ A page needs three rules to show them well:
 2. **`taken_back`**: the checks refused that answer. Take it off the screen; another begins.
 3. **`step` with `state: "done"`**: its `result` is the answer. Show that in place of the pieces.
 
+The same feed has what the workflow shows and says. `show value` is `event: shown`, with the `value`; `say progress:
+{ at: 2, of: 5 }` is `event: progress`, and a page listens for that name alone.
+
 A task whose result is a record sends `partial` instead of `token`: the whole record, as far as it has come.
 
 > **The checks have not read these words.** They read an answer once it is whole. If something must
@@ -1175,6 +1178,79 @@ A program that calls the same address is given the card, as before: a browser sa
 
 It is made for one person who begins something and sees it through. When you want your own words, colours or
 steps, write a page of your own over the same endpoint.
+
+## A chat page you have already: `ag_ui`
+
+Some front ends are made to talk to any agent: they draw the conversation, the state beside it and the buttons,
+and need an agent that speaks their protocol. For [AG-UI](https://docs.ag-ui.com), which CopilotKit and others
+speak, that is one line:
+
+*Listing 15-5e: a cook in a chat page (cook/main.leash)*
+
+```leash
+use roles { owner, guest }
+
+type Who = "user" | "assistant"
+type Turn { role: Who, text: Text }
+type Dish { name: Text, serves: Int, steps: List<Text> }
+
+agent cook {
+  provider: local
+  model:    hub::text::qwen_0_5b
+  on fail { notify owner "The cook did not answer"  abort }
+}
+
+workflow chat(said: Text, before: List<Turn> = [], state: Dish? = none) -> Text {
+  expose "/chat" as guest {
+    open:    yes
+    limit:   60 per hour
+    origins: ["https://app.example.com"]
+    ag_ui:   yes
+    streams: answer
+  }
+  access { run: [guest, owner]  decide: [guest, owner] }
+  shows Dish
+
+  task plan -> dish: Dish {
+    by:    cook
+    reads: [state]
+    goal:  "Write or change the recipe as asked: {said}"
+    ensure dish.serves > 0
+  }
+  show dish
+
+  ask guest -> keep: Approval { label: "Keep this recipe?"  show: dish }
+  say kept: { name: dish.name }
+
+  task answer -> words: Text {
+    by:      cook
+    history: before
+    goal:    "Say in one sentence what changed: {said}"
+    ensure words != ""
+  }
+  return words
+}
+```
+
+The page is given the endpoint's address (`new HttpAgent({ url: "https://desk.example.com/chat" })`), and each part
+of the program is a part of the page:
+
+- **What the person writes** goes in `said`, the first `Text` input. What was said before goes in the input that is a list
+  of turns, and what the page holds of the recipe in the one named `state`.
+- **`show`** is the page's state. Each one takes the place of the one before.
+- **`streams`** names the tasks whose words are the messages of the chat.
+- **`say kept: …`** is an event of the page's own, with a value: draw what you like with it.
+- **`ask`** is a question the page puts to the person. It is given the JSON Schema of the answer, so it can draw the
+  buttons or the form. The run waits, as long as it takes, and goes on when the answer comes.
+
+A page has **tools of its own** too: to change a colour, or read where the person is. Give an `ask` the name of the tool as
+its `label`, and the page does it instead of asking the person:
+
+```leash,fragment
+ask guest -> done: Bool { label: "set_colour"  show: { colour: "green" } }
+```
+
+An ordinary caller of `/chat` is answered as before. What the agent's own tools do is not sent.
 
 ## Pages and calls of your own: `route`
 

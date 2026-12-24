@@ -754,6 +754,10 @@ pub fn card(file: &File, wf: &Workflow, e: &Expose, plan: &str) -> Value {
         card["calls"]["a2a"] = json!({"method": "POST", "path": format!("{p}/a2a"),
             "card": format!("{p}/{}", crate::a2a::CARD)});
     }
+    if e.ag_ui {
+        card["calls"]["ag_ui"] =
+            json!({"method": "POST", "path": p, "accept": "text/event-stream"});
+    }
     if e.page {
         card["calls"]["page"] = json!({"method": "GET", "path": p, "accept": "text/html"});
     }
@@ -960,7 +964,20 @@ pub fn caller_event(
             .to_string()
     };
     Some(match ev["kind"].as_str()? {
-        "said" => json!({"type": "said", "text": d["text"]}),
+        "said" if d["name"].is_null() => json!({"type": "said", "text": d["text"]}),
+        "run.shown" | "said" => {
+            let mut v = json!({"shown": d["value"]});
+            addressed(file, Some(workflow), e, id, &mut v);
+            let mut shown = match d["name"].as_str() {
+                Some(name) => json!({"type": "said", "name": name}),
+                None => json!({"type": "shown"}),
+            };
+            shown["value"] = v["shown"].take();
+            if v["files"].is_array() {
+                shown["files"] = v["files"].take();
+            }
+            shown
+        }
         "task.started" => json!({"type": "step", "step": step(), "state": "started"}),
         "task.done" => json!({"type": "step", "step": step(), "state": "done"}),
         "ask.waiting" => {
@@ -1141,7 +1158,8 @@ fn as_it_stands(
             continue;
         };
         match e["kind"].as_str() {
-            Some("said") => said.push(e["data"]["text"].clone()),
+            // Told under a name, it is for a program that follows the run.
+            Some("said") if e["data"]["name"].is_null() => said.push(e["data"]["text"].clone()),
             Some("fail.given") => {
                 given.push(e["data"]["reason"].as_str().unwrap_or("").to_string());
             }

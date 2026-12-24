@@ -3557,6 +3557,25 @@ impl<'a, 'h> Runtime<'a, 'h> {
         Ok(s)
     }
 
+    /// What a `say` or a `notify` puts on record.
+    #[inline(never)]
+    fn told_by(&mut self, say: &crate::ast::Say) -> Result<Value, String> {
+        let what = format!("this `{}`", say.word());
+        if let Some((name, e)) = say.value() {
+            let v = self
+                .eval(e)
+                .map_err(|m| format!("{what} holds a value that cannot be worked out: {m}"))?;
+            return Ok(
+                json!({"name": name, "value": v, "text": crate::expr::text(&v), "def": say.def}),
+            );
+        }
+        let text = self.text_of(&say.text, &what)?;
+        Ok(match &say.to {
+            Some(to) => json!({"to": to, "message": text, "def": say.def}),
+            None => json!({"text": text, "def": say.def}),
+        })
+    }
+
     /// Text shown to people about a failure. A name it cannot read shows as
     /// `{?}`, because a hook's message is read at every level it is
     /// inherited by. Nothing a model is asked is worded this way.
@@ -4618,13 +4637,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     if self.journal.recorded(&a, say.event(), 0).is_none() {
                         self.stop_here()?;
                         let word = say.word();
-                        let text = self
-                            .text_of(&say.text, &format!("this `{word}`"))
-                            .map_err(Stop::Failed)?;
-                        let data = match &say.to {
-                            Some(to) => json!({"to": to, "message": text, "def": say.def}),
-                            None => json!({"text": text, "def": say.def}),
-                        };
+                        let data = self.told_by(say).map_err(Stop::Failed)?;
                         self.emit(&a, &format!("{path}/{word}{idx}"), say.event(), 0, data);
                     }
                 }

@@ -2123,7 +2123,10 @@ pub fn fmt_event(ev: &Value) -> String {
                 _ => String::new(),
             }
         ),
-        "said" => s(&d["text"]),
+        "said" => match d["name"].as_str() {
+            Some(name) => format!("{name}: {}", s(&d["text"])),
+            None => s(&d["text"]),
+        },
         "wait.started" => match s(&d["for"]) {
             up_to if up_to.starts_with("until ") => up_to,
             long => format!("for {long}"),

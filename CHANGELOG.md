@@ -40,6 +40,14 @@ that takes a file, nor one whose agents are shown a caller's text and can see pi
 - `POST /desk` with `Accept: text/event-stream` begins the run and is answered with its events: one request, not two.
 - A page of an allowed origin may send headers of its own to an endpoint.
 
+**A chat page written for AG-UI talks to a workflow: `expose "/chat" as guest { … ag_ui: yes }`.** CopilotKit, and any front end that speaks the
+[Agent User Interaction protocol](https://docs.ag-ui.com), is given the endpoint's address. What the person writes, what was said before and the page's state
+are the workflow's inputs; the words of the tasks in `streams` are the messages, `show` is the state, and an `ask` is a question the page draws, or a tool of the page's
+that it calls. Tried with the protocol's own client, `@ag-ui/client` 1.0.7.
+
+**A value under a name, for a program that follows the run: `say progress: { at: 2, of: 5 }`.** A caller is sent an event of that name. What a workflow shows (`show`) is
+sent as it changes too, as `shown`: before, a caller had to ask for the run again to see it.
+
 **So does whoever calls an address of your own: `route post "/api/chat" as visitor { … streams: answer  reply: text }`.**
 The body is the words, as they are written: what a page reads with `fetch` alone. An answer that a check refuses after it has begun, or a
 run that fails, breaks the body off without its end, so nobody takes half an answer for a whole one. With `reply: json` the caller is sent
@@ -73,6 +81,8 @@ pieces over several lines, and no agent could follow it. A row is one line now, 
 **`schedule at start as owner`: a run each time a server starts**, to tell a service the address it is to call.
 
 **`leash serve … --says yes`: what the runs `say`, in the server's log too**, each line with the id of its run.
+
+**`leash run --stream yes` on a terminal shows the last answer once**, not as it came and then again as the result. In a pipe the output is as before.
 
 **Debounce, batch, throttle, singleton, idempotency: where each is in Leash.** A table in *Workflow patterns*, for whoever knows them by those names,
 and `examples/patterns/bursts.leash`, with a test of each.

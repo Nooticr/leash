@@ -13,6 +13,35 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{Read, Seek};
 
+/// What the events of a run are named: a value told under a name (`say plan:
+/// value`) is an event of that name, and takes none of these.
+pub const EVENTS: [&str; 16] = [
+    "started",
+    "said",
+    "step",
+    "ask",
+    "answered",
+    "waiting",
+    "shown",
+    "token",
+    "partial",
+    "taken_back",
+    "done",
+    "failed",
+    "cancelled",
+    "message",
+    "error",
+    "open",
+];
+
+/// The name of an event as it is sent.
+pub fn event_name(ev: &Value) -> &str {
+    match (ev["type"].as_str(), ev["name"].as_str()) {
+        (Some("said"), Some(name)) => name,
+        (kind, _) => kind.unwrap_or("event"),
+    }
+}
+
 /// How often a feed looks for more while words are written, and otherwise.
 pub const QUICK: std::time::Duration = std::time::Duration::from_millis(40);
 pub const SLOW: std::time::Duration = std::time::Duration::from_millis(200);

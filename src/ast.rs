@@ -1153,6 +1153,9 @@ pub struct Expose {
     /// `a2a: yes`: it is an agent to others too, which find its card and
     /// speak Agent2Agent to it.
     pub a2a: bool,
+    /// `ag_ui: yes`: a page written for the Agent User Interaction protocol
+    /// (CopilotKit and others) talks to it, at its own path.
+    pub ag_ui: bool,
     /// `mcp: yes`: it is a tool to assistants, which call it over the Model
     /// Context Protocol at the server's `/mcp`.
     pub mcp: bool,
@@ -1478,6 +1481,9 @@ pub struct Say {
     /// `notify owner "..."`: the role it is for. A `say` is for whoever
     /// follows the run.
     pub to: Option<String>,
+    /// `say plan: value`: the name a value is told under, for a program that
+    /// follows the run.
+    pub name: Option<String>,
     pub text: Vec<Part>,
     pub line: usize,
     pub num: usize,
@@ -1485,6 +1491,14 @@ pub struct Say {
 }
 
 impl Say {
+    /// The value told under a name.
+    pub fn value(&self) -> Option<(&str, &Expr)> {
+        match (&self.name, self.text.as_slice()) {
+            (Some(name), [Part::Expr(e)]) => Some((name, e)),
+            _ => None,
+        }
+    }
+
     /// The word it is written with.
     pub fn word(&self) -> &'static str {
         match self.to {

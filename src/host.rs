@@ -386,6 +386,13 @@ pub type Sink = std::sync::Arc<dyn Fn(&Piece) + Send + Sync>;
 /// so that the next event printed starts on a line of its own.
 pub static LINE_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Ends the line a streamed piece left open.
+pub fn end_line() {
+    if LINE_OPEN.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        eprintln!();
+    }
+}
+
 pub trait Host: Send {
     /// Whether what a model writes is heard while it writes it
     /// (`TurnRequest::begun`): a loop `as it comes` begins then.

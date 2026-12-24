@@ -272,6 +272,9 @@ a run resumed after a crash does not say it twice. With `--quiet yes` these
 lines are all `leash run` prints besides the result, and a workflow served
 over HTTP gives them to its caller as `said`.
 
+When the reader is a program, give the value a name: `say progress: { at: 2, of: 5 }`. A page that
+follows the run is sent an event named `progress` with that value, and has no text to take apart.
+
 **`return`** ends the workflow and hands its result to whoever started it.
 Its value must have the workflow's type. It may also end a branch, when there is nothing
 left to do:

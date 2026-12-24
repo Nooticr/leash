@@ -8093,6 +8093,9 @@ fn exposed(
             &endpoint::openapi(file, wf, e, &server.program.plan),
             &headers,
         ),
+        ("POST", []) if e.ag_ui && crate::ag_ui::is(&req.body) => {
+            to_page(server, stream, req, wf, e, headers)
+        }
         ("POST", []) => {
             if req.garbled || !(req.body.is_object() || req.body.is_null()) {
                 return respond_with(
@@ -8848,6 +8851,181 @@ fn tool_answers(
     answer_exposed(server, path, id, e, said)
 }
 
+/// A page written for the Agent User Interaction protocol (`ag_ui: yes`)
+/// says something to the workflow, or answers what a run asked, and is told
+/// what comes of it as it comes.
+fn to_page(
+    server: &Arc<Server>,
+    mut stream: &Conn,
+    req: &Request,
+    wf: &Workflow,
+    e: &Expose,
+    mut headers: Vec<(&'static str, String)>,
+) -> std::io::Result<()> {
+    use crate::ag_ui::{self, Told};
+    let file = &server.program.file;
+    let begun = match ag_ui::answers(&req.body) {
+        Err(m) => Err((400, m, None)),
+        Ok(Some((id, said))) => match exposed_run(server, e, &id) {
+            None => Err((404, "no such run".to_string(), None)),
+            Some(path) => page_answers(server, req, e, &id, &path, &said)
+                .map(|after| (id, path, after))
+                .map_err(|m| (400, m, None)),
+        },
+        Ok(None) => ag_ui::inputs(file, wf, e, &req.body)
+            .map_err(|m| (400, m, None))
+            .and_then(|inputs| {
+                let of = |k: &str| req.body[k].as_str().unwrap_or("").to_string();
+                let (thread, run) = (of("threadId"), of("runId"));
+                // Sent again, a run of the page's is the same run.
+                let key = (!run.is_empty()).then(|| {
+                    use sha2::{Digest, Sha256};
+                    let name = Sha256::digest(json!([thread, run]).to_string().as_bytes());
+                    format!("ag-ui:{name:x}")
+                });
+                start_exposed(
+                    server,
+                    wf,
+                    e,
+                    &inputs,
+                    key.as_deref(),
+                    &caller(req),
+                    req.token.as_deref(),
+                    json!({"ag_ui": {"thread": thread, "run": run}}),
+                )
+            })
+            .map(|(id, _)| {
+                let path = format!("{}/{id}.jsonl", server.runs);
+                (id, path, 0)
+            }),
+    };
+    let send = |mut stream: &Conn, all: Vec<Value>| -> std::io::Result<()> {
+        for one in all {
+            write!(stream, "data: {one}\n\n")?;
+        }
+        stream.flush()
+    };
+    let (id, path, after) = match begun {
+        Ok(b) => b,
+        // What the page sent cannot be taken: the protocol says so in the
+        // run it asked for. Who may not ask, or asks too often, is told so
+        // before there is one.
+        Err((400 | 404 | 409, why, _)) => {
+            let mut told = Told::new(&req.body, "");
+            stream.write_all(stream_head(&headers).as_bytes())?;
+            send(stream, vec![told.begins()])?;
+            return send(stream, told.fails(&why, "refused"));
+        }
+        Err((code, why, retry)) => {
+            if let Some(secs) = retry {
+                headers.push(("retry-after", secs.to_string()));
+            }
+            return respond_with(stream, code, &json!({"error": why}), &headers);
+        }
+    };
+    headers.push(("location", format!("{}/runs/{id}", e.at())));
+    let mut told = Told::new(&req.body, &id);
+    let mut feed = crate::aloud::Feed::new(file, (wf, e), &path, &id, after);
+    stream.write_all(stream_head(&headers).as_bytes())?;
+    send(stream, vec![told.begins()])?;
+    let mut spoke = std::time::Instant::now();
+    let mut looked = spoke;
+    loop {
+        let all = feed.more();
+        let asked = all.iter().any(|(_, ev)| ev["type"] == "ask");
+        for (_, ev) in &all {
+            send(stream, told.event(ev))?;
+            spoke = std::time::Instant::now();
+        }
+        if told.over {
+            return Ok(());
+        }
+        // Where it waits for its caller, the page's run is over: the answer
+        // begins the next.
+        if asked || looked.elapsed() > Duration::from_millis(500) {
+            looked = std::time::Instant::now();
+            let view = endpoint::view(file, &path, &id, e).unwrap_or_default();
+            if view["state"] == "waiting" && a2a::at_rest(&view) {
+                for (_, ev) in feed.more() {
+                    send(stream, told.event(&ev))?;
+                }
+                if !told.over {
+                    let asks = view["asks"].as_array().cloned().unwrap_or_default();
+                    send(stream, told.asks(&asks))?;
+                }
+                return Ok(());
+            }
+        }
+        if spoke.elapsed() > Duration::from_secs(10) {
+            write!(stream, ": waiting\n\n")?;
+            stream.flush()?;
+            spoke = std::time::Instant::now();
+        }
+        std::thread::sleep(feed.pace());
+    }
+}
+
+/// What a page answers is put on the run's record. The events up to where it
+/// was asked were sent before: how many they are.
+fn page_answers(
+    server: &Arc<Server>,
+    req: &Request,
+    e: &Expose,
+    id: &str,
+    path: &str,
+    said: &[crate::ag_ui::Said],
+) -> Result<usize, String> {
+    use crate::ag_ui::{answer, How, Told};
+    let view = endpoint::view(&server.program.file, path, id, e)?;
+    let open = view["asks"].as_array().cloned().unwrap_or_default();
+    if let Some(left) = Told::new(&req.body, id).unanswered(&open, said) {
+        return Err(format!(
+            "all that is asked is answered at once, and nothing is said of: {left}"
+        ));
+    }
+    let asked_at = |s: &crate::ag_ui::Said| {
+        let lines = std::fs::read_to_string(path).unwrap_or_default();
+        let is = |l: &str| {
+            serde_json::from_str::<Value>(l).is_ok_and(|l| {
+                l["kind"] == "ask.waiting"
+                    && l["data"]["id"] == s.ask.as_str()
+                    && l["data"]["n"].as_u64().unwrap_or(0) == s.n
+            })
+        };
+        let all = lines.lines().filter(|l| !l.trim().is_empty());
+        all.enumerate()
+            .filter(|(_, l)| is(l))
+            .last()
+            .map(|(i, _)| i + 1)
+    };
+    let mut after = 0;
+    for s in said {
+        let Some(at) = asked_at(s) else {
+            return Err("no such question was asked".into());
+        };
+        after = after.max(at);
+        let is = |a: &&Value| a["ask"] == s.ask.as_str() && a["n"].as_u64().unwrap_or(0) == s.n;
+        let Some(ask) = open.iter().find(is) else {
+            // Sent again, an answer is the one that was given.
+            if answered_before(path, &s.ask).is_some() {
+                continue;
+            }
+            return Err("the question is not open any more".into());
+        };
+        let Some(b) = answer(ask, &s.how) else {
+            let why = match s.how {
+                How::Leaves => "the person left the question",
+                _ => "the question was not answered",
+            };
+            cancel_exposed(server, path, id, e, why, Duration::ZERO)?;
+            return Ok(after);
+        };
+        let b = taken(server, path, e, &b)?;
+        answer_exposed(server, path, id, e, &b)?;
+    }
+    Ok(after)
+}
+
 /// A call to a workflow as an agent (`a2a: yes`): Agent2Agent, over JSON-RPC.
 fn agent(
     server: &Arc<Server>,
@@ -9393,7 +9571,7 @@ fn events_as_they_come(
             spoke = std::time::Instant::now();
         }
         for (n, shown) in all {
-            let kind = shown["type"].as_str().unwrap_or("event");
+            let kind = crate::aloud::event_name(&shown);
             if let Some(n) = n {
                 writeln!(stream, "id: {n}")?;
             }

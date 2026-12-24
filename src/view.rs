@@ -736,7 +736,10 @@ impl View {
                     one_line(&s(&d["message"]))
                 ),
             )),
-            "said" => self.said.push(s(&d["text"])),
+            "said" => self.said.push(match d["name"].as_str() {
+                Some(name) => format!("{name}: {}", s(&d["text"])),
+                None => s(&d["text"]),
+            }),
             _ => {}
         }
     }

@@ -2844,6 +2844,17 @@ fn cmd_team(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> 
     Ok(if s["met"] == true { 0 } else { 2 })
 }
 
+/// Whether the result is what the last answer streamed has just shown, on the
+/// terminal the result would be printed on.
+fn there_already(on_screen: &std::sync::Mutex<String>, result: &Value) -> bool {
+    use std::io::IsTerminal;
+    let shown = on_screen.lock().unwrap_or_else(|e| e.into_inner());
+    let same = result
+        .as_str()
+        .is_some_and(|t| !t.trim().is_empty() && t.trim() == shown.trim());
+    same && std::io::stdout().is_terminal() && std::io::stderr().is_terminal()
+}
+
 /// When each scheduled workflow begins next. `leash serve` is what begins them.
 fn cmd_schedule(path: &str) -> Result<i32, String> {
     let program = load(path)?;
@@ -4968,6 +4979,8 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
         if let Some(t) = &tenant {
             engine = engine.tenant(t);
         }
+        // What the last answer streamed to the terminal has shown.
+        let on_screen: std::sync::Arc<std::sync::Mutex<String>> = Default::default();
         // `--stream yes`: the models' answers as they come, on the error output
         // so that what the run prints stays as it was; `--stream thinking`
         // shows their thinking too. Beside a journal, the pieces are also kept
@@ -4987,13 +5000,22 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
                 })
             } else {
                 let last = std::sync::Mutex::new(String::new());
+                let on_screen = on_screen.clone();
                 std::sync::Arc::new(move |p: &leash::host::Piece| {
                     use std::io::Write;
                     if p.kind == "part" || (p.kind == "thinking" && !thinking) {
                         return;
                     }
                     let mut last = last.lock().unwrap();
-                    let at = format!("{}#{}:{}", p.path, p.attempt, p.kind);
+                    let at = format!("{}#{}.{}:{}", p.path, p.attempt, p.turn, p.kind);
+                    let mut shown = on_screen.lock().unwrap_or_else(|e| e.into_inner());
+                    if *last != at {
+                        shown.clear();
+                    }
+                    if p.kind == "text" {
+                        shown.push_str(&p.text);
+                    }
+                    drop(shown);
                     let mut err = std::io::stderr().lock();
                     if *last != at {
                         let head = match p.kind {
@@ -5038,6 +5060,8 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
             }
         }
         let run = run?;
+        // What a streamed answer left open: what follows has its own line.
+        leash::host::end_line();
         // A signal that arrived while it walked to where it waits is taken
         // now: nobody else is going to play it.
         if let (Outcome::Waiting, true, Some(j)) =
@@ -5117,6 +5141,13 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
                         "-- done: run {} goes on in its place",
                         folder.join(format!("{id}.jsonl")).display()
                     )),
+                    // The last answer, streamed to this same terminal, is
+                    // the result: it is there already, and is not said twice.
+                    None if there_already(&on_screen, &v) => {
+                        if !quiet {
+                            println!("-- done: the answer above");
+                        }
+                    }
                     None if quiet => println!("{shown}"),
                     None => println!("-- done\n{shown}"),
                 }

@@ -108,7 +108,10 @@ sooner, from inside an `if` or a `match` (§6). `undo { … }` says how what was
 just done is put right, should the workflow fail or be stopped later (§6).
 
 `say` is for whoever follows the run, `notify` for the people of a role, and
-an `ask` waits for them. `notify` is also an action of a hook or an `on fail`
+an `ask` waits for them. `say progress: { at: 2, of: 5 }` tells a *program* that
+follows the run a value under a name: to a caller it is an event of that name (§12).
+It is no line for people, so the `said` of a run's view leaves it out, and the
+names of the events every run has (`step`, `done`, …) are refused. `notify` is also an action of a hook or an `on fail`
 (§7); it reaches people the same way wherever it is written.
 
 A program is a directory with an entry file, `main.leash`. (Several programs
@@ -12604,7 +12607,7 @@ events polls with it.
 
 **Streaming.** `leash run --stream yes` asks the models for their answers
 as they come. At a terminal the last lines of each are shown in the tree,
-under the step that writes them; with `--view lines`, or where the output is
+under the step that writes them, and an answer shown so is not printed again as the result; with `--view lines`, or where the output is
 no terminal, each piece is printed on the error output, under the step
 that asked (`--stream thinking` shows their thinking too, where the model
 says it). Beside a journal the pieces are also kept in `<journal>.stream`,
@@ -12621,8 +12624,10 @@ other (below). Streamed: Anthropic's API and servers that speak OpenAI's,
 with tools of their own; of a model that answers in JSON for want of them,
 a result that is a text; the models that hear, speak and draw answer whole.
 
-**Events** (`text/event-stream`): `said`, `step` (a task began or ended, by
-name), `ask`, `answered`, `waiting`, `done`, `failed`, `cancelled`. Each has an `id`;
+**Events** (`text/event-stream`): `said`, `shown` (what the workflow's `show` gave, its `value`),
+`step` (a task began or ended, by name), `ask`, `answered`, `waiting`, `done`, `failed`,
+`cancelled`, and one of each name the workflow says a value under (`say progress: …` is
+`event: progress`, its data `{"type": "said", "name": "progress", "value": …}`). Each has an `id`;
 `Last-Event-ID: N`, or `?after=N` in the address, takes the feed up from where a reader lost it. The feed
 ends when the run does. A `POST` that says `Accept: text/event-stream` begins
 the run and is answered with its feed, the first event of which is `started`,
@@ -12786,6 +12791,40 @@ POST /sdr/a2a                           JSON-RPC: SendMessage, SendStreamingMess
 - *Versions.* 1.0, and 0.3 for those who still speak it (`message/send`,
   `tasks/get`, …). Over JSON-RPC only; it calls nobody back (push
   notifications) and signs no card.
+
+**To a page written for agents: `ag_ui: yes`.** A front end that speaks the
+[Agent User Interaction protocol](https://docs.ag-ui.com) (CopilotKit and others) is given
+the endpoint's own address, and nothing else. A `POST` there whose body has a `threadId` and `messages` is
+such a page's; any other is an ordinary caller's:
+
+| What the page sends | Where it goes |
+|---|---|
+| the last message of its `user` | the first `Text` input that must be given, or else the first `Text` input |
+| the messages before it | the input that is a list of turns: `{role, text}` with the roles `"user"` and `"assistant"`, or `{user, assistant}` |
+| `state`, `context`, `threadId` | the inputs named `state`, `context` and `thread`, where there are such |
+| `forwardedProps` | the inputs it names; others are passed over |
+| the files of the last message | the inputs that take a file |
+| `resume` | the answers to what a run asked its caller |
+
+| What the workflow does | What the page is told |
+|---|---|
+| a task that `streams` names writes | `TEXT_MESSAGE_START`, `_CONTENT`, `_END`; for a result that is no text, an `ACTIVITY_SNAPSHOT` of it as it grows |
+| a check refuses what was written, or the step begins its answer anew | `MESSAGES_SNAPSHOT`: the conversation without it |
+| `show` | `STATE_SNAPSHOT` |
+| `say name: value`; `say "…"` | `CUSTOM` with that name; `CUSTOM` named `said` |
+| a task begins, ends | `STEP_STARTED`, `STEP_FINISHED` |
+| `ask` of the caller's role | `RUN_FINISHED` whose `outcome` is `interrupt`, with the question in words and the JSON Schema of its answer |
+| such an `ask` whose `label` is the name of one of the page's `tools` | a call of that tool with what the ask shows (`TOOL_CALL_START`, `_ARGS`, `_END`): the page does it, and its `tool` message is the answer |
+| `return`; a failure, a `cancel` | `RUN_FINISHED` with the `result`; `RUN_ERROR` |
+
+- *A run of the page's is not a run of the workflow's.* The page's ends where the workflow asks its caller something, and the
+  answer begins the page's next, on the same run here. The same `runId` of a thread sent again is the same run. A question the person leaves
+  (`cancelled`) is a no where the question takes one, and cancels the run where it does not.
+- *An answer* to an approval is `{"approved": true}`, or `false` with a `reason`, and with `editedArgs` where the call
+  may be edited; to any other question it is the value, alone or as `{"value": …}`. All that is asked is answered at once.
+- *Refused input* is told in the run (`RUN_ERROR` with the words of the refusal). Who may call is what the endpoint says,
+  and a call that is not let in is an HTTP status, as any other. What leaves is what leaves an endpoint: no tool
+  the agent calls, and nothing it thinks. `leash check` refuses `ag_ui: yes` on a workflow with no input that hears anything.
 
 **As a tool to assistants: `mcp: yes`.** The workflow is a tool that anything
 which speaks the [Model Context Protocol](https://modelcontextprotocol.io) can

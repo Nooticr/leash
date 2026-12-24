@@ -3819,12 +3819,14 @@ main(row: Text = "bug") {
 ```leash,fragment
 say "<text with {values}>"
 say <value>
+say <name>: <value>
 ```
 
 **Meaning.** A line for whoever follows the run, on record, said once (a run
 played again does not say it twice). With `--quiet yes`, `leash run` prints
 only these lines and the result. An exposed workflow's caller sees them as
-`said`.
+`said`. `say <name>: <value>` is for a program that follows the run: its caller is
+sent an event of that name with the value.
 
 **Example.**
 
@@ -3832,6 +3834,7 @@ only these lines and the result. An exposed workflow's caller sees them as
 main(n: Int = 3) {
   say "Starting with {n} items"
   say n * 2
+  say progress: { at: 1, of: n }
 }
 ```
 
@@ -7219,6 +7222,7 @@ expose "<path>" as <role> {
   [origins: ["<scheme://host>", ...] | any]
   [wait: <duration, 1s to 10m>]
   [a2a: <yes | no>]
+  [ag_ui: <yes | no>]
   [mcp: <yes | no>]
   [page: <yes | no>]
   [streams: <task> | [<task>, <workflow>.<task>, ...]]
@@ -7236,7 +7240,9 @@ default. `wait:` is the longest a call may be held until its run is done, and ho
 or `Prefer: wait=20`. A caller can begin a run, follow it, answer what it asks
 the caller's role, and stop it; nothing else leaves. With `a2a: yes` it is also
 an agent others find and call over [Agent2Agent](https://a2a-protocol.org): its
-card is at `<path>/.well-known/agent-card.json`. With `mcp: yes` it is a tool
+card is at `<path>/.well-known/agent-card.json`. With `ag_ui: yes` a page written for the [Agent User
+Interaction protocol](https://docs.ag-ui.com) talks to it at its path
+([A chat page you have already](ch15-02-serving.md#a-chat-page-you-have-already-ag_ui)). With `mcp: yes` it is a tool
 that an assistant is given over the [Model Context
 Protocol](https://modelcontextprotocol.io), at the server's `/mcp`. With `page: yes`
 a person who opens the path in a browser is given a form for the inputs, the run as it goes, its

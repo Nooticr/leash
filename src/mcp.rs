@@ -627,7 +627,7 @@ pub fn asked(id: &str, asks: &[Value], again: Option<&str>) -> Value {
 
 /// The question in words, with what it shows: whoever says yes has seen to
 /// what.
-fn worded(ask: &Value, again: Option<&str>) -> String {
+pub fn worded(ask: &Value, again: Option<&str>) -> String {
     let mut out = match again {
         Some(why) => format!("The last answer was not taken: {why}\n\n"),
         None => String::new(),
@@ -668,7 +668,7 @@ fn written(v: &Value) -> String {
     }
 }
 
-fn provides(ask: &Value) -> bool {
+pub fn provides(ask: &Value) -> bool {
     ask["choices"] == json!(["provide"])
 }
 

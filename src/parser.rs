@@ -8231,6 +8231,7 @@ impl<'s> Parser<'s> {
                     ))
                 }
                 "a2a" => e.a2a = self.yes_or_no("a2a", l)?,
+                "ag_ui" => e.ag_ui = self.yes_or_no("ag_ui", l)?,
                 "mcp" => e.mcp = self.yes_or_no("mcp", l)?,
                 "page" => e.page = self.yes_or_no("page", l)?,
                 "files" => {
@@ -8248,7 +8249,7 @@ impl<'s> Parser<'s> {
                 }
                 other => {
                     return Err(format!(
-                        "line {l}: an endpoint takes `describe`, `key`, `signed_in`, `claims`, `open`, `limit`, `origins`, `wait`, `streams`, `a2a`, `mcp`, `page` and `files`, not `{other}`"
+                        "line {l}: an endpoint takes `describe`, `key`, `signed_in`, `claims`, `open`, `limit`, `origins`, `wait`, `streams`, `a2a`, `ag_ui`, `mcp`, `page` and `files`, not `{other}`"
                     ))
                 }
             }
@@ -10153,6 +10154,19 @@ impl<'s> Parser<'s> {
                 None
             }
         };
+        // `say plan: value`: a value under a name, for a program.
+        let name = match (self.peek(), self.peek_n(1)) {
+            (Tok::Ident(n), Tok::Sym(":")) if to.is_none() => Some(n.clone()),
+            _ => None,
+        };
+        if let Some(name) = &name {
+            if crate::aloud::EVENTS.contains(&name.as_str()) {
+                return Err(format!(
+                    "line {line}: `say {name}: …`: `{name}` is what a caller is told of every run. Give the value another name"
+                ));
+            }
+            self.pos += 2;
+        }
         // A text with values written into it, or any value. A text
         // followed on its line by a method or an operator (`say
         // "x".upper`, `say "a" + b`) is the start of a value.
@@ -10161,7 +10175,7 @@ impl<'s> Parser<'s> {
             && matches!(self.peek_n(1), Tok::Sym(s) if matches!(*s,
                 "." | "?." | "+" | "-" | "*" | "/" | "%" | "??" | "==" | "!="
                 | "<" | ">" | "<=" | ">=" | "&&" | "||"));
-        let text = if matches!(self.peek(), Tok::Str(_)) && !goes_on {
+        let text = if matches!(self.peek(), Tok::Str(_)) && !goes_on && name.is_none() {
             let raw = self.raw_string()?;
             self.parts(&raw, line)?
         } else {
@@ -10169,6 +10183,7 @@ impl<'s> Parser<'s> {
         };
         Ok(Step::Say(Say {
             to,
+            name,
             text,
             line,
             num: next_num(n),
