@@ -872,7 +872,8 @@ impl Step {
             | Step::Undo(_)
             | Step::Seq(_)
             | Step::Break(_)
-            | Step::Continue(_) => {}
+            | Step::Continue(_)
+            | Step::Stop(_) => {}
         }
         out
     }
@@ -1661,8 +1662,9 @@ pub struct WaitSignal {
     pub cond: Option<Expr>,
     pub cond_src: String,
     /// As written: `3d`. A wait for a signal always has an end: in a way of
-    /// a `race` it may leave it to the other ways (`open`), and then fails
-    /// when the longest wait there is has gone by.
+    /// a `race` it may leave it to the other ways, and in a branch to one
+    /// that stops it (`open`); it then fails when the longest wait there is
+    /// has gone by.
     pub timeout: String,
     /// `timeout days * 1d`: worked out as the wait begins.
     pub long: Lasts,
@@ -3549,6 +3551,9 @@ pub struct Branches {
 pub struct Branch {
     pub name: Option<String>,
     pub after: After,
+    /// `while news, prices`: it goes on until all of these have ended, and is
+    /// then stopped.
+    pub during: Vec<usize>,
     /// `if long`: asked as the branch would begin.
     pub cond: Option<(Expr, String)>,
     pub steps: Vec<Step>,
@@ -3558,8 +3563,39 @@ pub struct Branch {
     /// The branches whose results it reads, those it is after and those they
     /// were after in turn; and whether each is sure to have been played.
     pub sees: Vec<(usize, bool)>,
-    /// It may come to be left out, and what it makes is then `none`.
+    /// It may come to be left out, or stopped, and what it makes is then
+    /// `none`.
     pub maybe: bool,
+    /// Another branch may `stop` it, or it goes on `while` others do.
+    pub stopped: bool,
+}
+
+/// `stop news, size`: branches of a `parallel` around this step that go no
+/// further. The others go on, and so does whoever said it.
+#[derive(Debug, Clone)]
+pub struct StopStep {
+    pub names: Vec<(String, StopAt)>,
+    pub line: usize,
+    pub num: usize,
+    pub def: u32,
+}
+
+/// The branch a `stop` names.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum StopAt {
+    /// No `parallel` around the step has a branch of that name.
+    Unknown,
+    /// The step stands in it itself.
+    Own,
+    /// The block by its number in the workflow, and the branch of it.
+    Branch { seq: usize, lane: usize },
+}
+
+impl StopStep {
+    pub fn said(&self) -> String {
+        let names: Vec<&str> = self.names.iter().map(|(n, _)| n.as_str()).collect();
+        format!("stop {}", names.join(", "))
+    }
 }
 
 /// What a branch waits for before it begins.
@@ -3588,6 +3624,11 @@ pub enum After {
 }
 
 impl Branch {
+    /// Whether it begins later than the block, or perhaps not at all.
+    pub fn waits(&self) -> bool {
+        !matches!(self.after, After::Start) || self.cond.is_some()
+    }
+
     /// `report after news, prices if long`, as it is written.
     pub fn head(&self, all: &[Branch]) -> String {
         let names = |l: &[usize]| -> String {
@@ -3600,6 +3641,9 @@ impl Branch {
             After::All(of) => said.push(format!("after {}", names(of))),
             After::Some { of, src, .. } => said.push(format!("after {src} of {}", names(of))),
             After::Items { src, .. } => said.push(format!("once {src}")),
+        }
+        if !self.during.is_empty() {
+            said.push(format!("while {}", names(&self.during)));
         }
         if let Some((_, src)) = &self.cond {
             said.push(format!("if {src}"));
@@ -3890,6 +3934,8 @@ pub enum Step {
     Branches(Branches),
     /// `race { ... } or { ... }`.
     Race(Race),
+    /// `stop news, size`.
+    Stop(StopStep),
     /// The check, its line, its number among the blocks of its workflow, and
     /// its fingerprint.
     Ensure(Ensure, usize, usize, u32),
@@ -3962,7 +4008,7 @@ impl Step {
 
     /// The first wait among its steps that ends only when what it waits for
     /// comes: its line, and how it is written with an end. A `race` has
-    /// another way that ends it.
+    /// another way that ends it, and a branch perhaps another that stops it.
     pub fn waits_open(&self) -> Option<(usize, String)> {
         match self {
             Step::WaitSignal(w) if w.open => Some((
@@ -3973,6 +4019,11 @@ impl Step {
                 Some((w.line, format!("wait until {} timeout 3d", w.cond_src)))
             }
             Step::Race(_) => None,
+            // Nor does a branch wait for ever that another may stop.
+            Step::Branches(b) => (b.list.iter().filter(|b| !b.stopped))
+                .flat_map(|b| &b.steps)
+                .find_map(Step::waits_open),
+            Step::Workflow(w) => w.body.steps.iter().find_map(Step::waits_open),
             s => s.blocks().into_iter().flatten().find_map(Step::waits_open),
         }
     }
@@ -4003,6 +4054,7 @@ impl Step {
             Step::Follow(f) => Some(f.num),
             Step::Watch(w) => Some(w.num),
             Step::Post(p) => Some(p.num),
+            Step::Stop(s) => Some(s.num),
             Step::Keep(k) => Some(k.num),
             Step::Hold(h) => Some(h.num),
             Step::Undo(u) => Some(u.num),
@@ -4054,6 +4106,7 @@ impl Step {
             Step::Follow(f) => f.line,
             Step::Watch(w) => w.line,
             Step::Post(p) => p.line,
+            Step::Stop(s) => s.line,
             Step::Keep(k) => k.line,
             Step::Hold(h) => h.line,
             Step::Undo(u) => u.line,
@@ -4098,6 +4151,7 @@ impl Step {
             Step::Follow(_) => "follow".into(),
             Step::Watch(w) => format!("watch {}", w.signal),
             Step::Post(p) => format!("post {}", p.metric),
+            Step::Stop(s) => s.said(),
             Step::Keep(k) => k.label(),
             Step::Hold(h) => format!("hold {}", h.names()),
             Step::Undo(_) => "undo".into(),

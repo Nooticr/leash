@@ -44,6 +44,8 @@ struct Walker<'a> {
     /// (address, block number) -> the branches of a `parallel` that began, or
     /// were left out (false).
     began: HashMap<(String, u64, usize), bool>,
+    /// Branches another of their `parallel` stopped.
+    stopped: HashSet<(String, u64, usize)>,
     /// What the walk has just passed, on a branch the run took: the rest of
     /// the item, or of the workflow, is not owed.
     left: Option<Left>,
@@ -93,6 +95,7 @@ pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
         rounds: HashMap::new(),
         looks: HashMap::new(),
         began: HashMap::new(),
+        stopped: HashSet::new(),
         expected: HashSet::new(),
         given: HashSet::new(),
         left: None,
@@ -136,6 +139,11 @@ pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
                 let branch = ev["data"]["branch"].as_u64().unwrap_or(0) as usize;
                 let at = (at_line.0, at_line.1, branch);
                 w.began.insert(at, kind == "branch.begun");
+            }
+            "branch.stopped" if ev["data"]["over"] != true => {
+                let branch = ev["data"]["branch"].as_u64().unwrap_or(0) as usize;
+                let at = ev["data"]["at"].as_str().unwrap_or("").to_string();
+                w.stopped.insert((at, at_line.1, branch));
             }
             "race.won" | "loop.enough" | "block.left" => {
                 let kept = ev["data"]["left"]["but"].as_array().into_iter().flatten();
@@ -488,6 +496,21 @@ impl Walker<'_> {
                         after = pos;
                     }
                 }
+                Step::Stop(s) => {
+                    let a = format!("{addr}.{}{idx}", s.num);
+                    let to = s.names.iter().filter_map(|(_, to)| match to {
+                        StopAt::Branch { seq, lane } => Some((seq.to_string(), lane.to_string())),
+                        _ => None,
+                    });
+                    let keys = to.map(|(seq, lane)| crate::journal::key_of(&[&seq, &lane]));
+                    let keys: Vec<String> =
+                        keys.map(|n| format!("{a}|branch.stopped|{n}|0")).collect();
+                    self.audit.planned += 1;
+                    match keys.iter().all(|k| self.keys.contains(k)) {
+                        true => self.audit.done += 1,
+                        false => self.audit.remaining.push(format!("{a} {}", s.said())),
+                    }
+                }
                 Step::Post(po) => {
                     let a = format!("{addr}.{}{idx}", po.num);
                     if let Some(pos) = self.step(&a, &po.metric, "metric.posted", after) {
@@ -642,14 +665,16 @@ impl Walker<'_> {
         let mut leaves = None;
         for (k, one) in b.list.iter().enumerate() {
             let began = self.began.get(&(at.clone(), b.seq as u64, k)).copied();
-            let owed = began != Some(false) && left.as_ref().is_none_or(|l| l.contains(&k));
+            let stopped = self.stopped.contains(&(at.clone(), b.seq as u64, k));
+            let owed =
+                began != Some(false) && !stopped && left.as_ref().is_none_or(|l| l.contains(&k));
             let from = match &one.after {
                 After::All(of) => of.iter().map(|j| ends[*j]).max(),
                 _ => None,
             };
             let from = from.unwrap_or(after);
             // Whether it is to be played at all is not said yet.
-            if one.maybe && began.is_none() && left.is_none() {
+            if one.maybe && one.waits() && !stopped && began.is_none() && left.is_none() {
                 self.audit.planned += 1;
                 let head = one.head(&b.list);
                 self.audit

@@ -373,6 +373,7 @@ impl<'a> Marker<'a> {
                 Step::Wait(x) => self.mark(key(x, STEP), self.ix.at.contains(&num(x.num))),
                 Step::Emit(x) => self.mark(key(x, STEP), self.ix.at.contains(&num(x.num))),
                 Step::Post(x) => self.mark(key(x, STEP), self.ix.at.contains(&num(x.num))),
+                Step::Stop(x) => self.mark(key(x, STEP), self.ix.at.contains(&num(x.num))),
                 Step::Keep(x) => self.mark(key(x, STEP), self.ix.at.contains(&num(x.num))),
                 Step::WaitHeld(w) => {
                     let a = num(w.num);
@@ -425,10 +426,11 @@ impl<'a> Marker<'a> {
                     let begun = self.ix.taken.get(&(addr.to_string(), b.seq as u64));
                     for (k, one) in b.list.iter().enumerate() {
                         let begun = begun.is_some_and(|w| w.contains(&k.to_string()));
-                        if one.maybe {
+                        let maybe = one.maybe && one.waits();
+                        if maybe {
                             self.mark(key(&one.steps, THEN), begun);
                         }
-                        let inside = entered && (begun || !one.maybe);
+                        let inside = entered && (begun || !maybe);
                         self.steps(&one.steps, addr, inside, looped);
                     }
                 }
@@ -642,6 +644,7 @@ impl<'a> Lister<'a, '_> {
                     self.push(key(x, STEP), false, format!("post `{}`", x.metric), x.line)
                 }
                 Step::Keep(x) => self.push(key(x, STEP), false, x.label(), x.line),
+                Step::Stop(x) => self.push(key(x, STEP), false, format!("`{}`", x.said()), x.line),
                 Step::WaitHeld(w) => {
                     let of = format!("wait until `{}`", w.cond_src);
                     self.push(key(&**w, STEP), false, of.clone(), w.line);
@@ -690,7 +693,7 @@ impl<'a> Lister<'a, '_> {
                 Step::Seq(list) | Step::Parallel(list, _) => self.steps(list, policy, in_loop),
                 Step::Branches(b) => {
                     for one in &b.list {
-                        if one.maybe {
+                        if one.maybe && one.waits() {
                             let head = one.head(&b.list);
                             self.push(
                                 key(&one.steps, THEN),

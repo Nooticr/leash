@@ -137,6 +137,11 @@ impl Finish {
         self.0.stop("race", "the race is over");
         self.1.store(true, Ordering::SeqCst);
     }
+    /// The same, said to one branch of a `parallel` (`stop news`).
+    pub fn stopped(&self) {
+        self.0.stop("stop", "another branch stopped it");
+        self.1.store(true, Ordering::SeqCst);
+    }
     pub fn halt(&self) -> Halt {
         let mut halt = self.0.halt();
         halt.lost.push(self.1.clone());

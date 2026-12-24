@@ -1898,7 +1898,7 @@ impl<'f> Taint<'f> {
                         *acc = self.or(std::mem::take(acc), v);
                     }
                 }
-                Step::Break(_) | Step::Continue(_) => {}
+                Step::Break(_) | Step::Continue(_) | Step::Stop(_) => {}
                 Step::Keep(k) => self.keep_step(k),
                 Step::WaitHeld(w) => {
                     self.line = w.line;

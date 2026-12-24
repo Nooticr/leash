@@ -93,6 +93,10 @@ pub fn at_work(events: &[Value]) -> Vec<(String, String)> {
                 on.retain(|(a, _)| !under(a, addr))
             }
             "race.settled" => on.retain(|(a, _)| !under(a, addr)),
+            "branch.stopped" => {
+                let stopped = crate::race::Behind::of([e]);
+                on.retain(|(a, _)| !stopped.has(a));
+            }
             "run.done" | "run.failed" | "run.cancelled" => on.clear(),
             _ => {}
         }

@@ -79,7 +79,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         // Only where one of them may end the others, or begin before others
         // have ended, does it matter which was the quicker.
+        let stops = {
+            let of = b.list.iter().map(|b| b.steps.as_slice());
+            let shown = crate::race::Places::of(of, addr, idx).shown();
+            stops::Stops::of(b, format!("{addr}{idx}"), shown)
+        };
         let racing = counts.iter().any(Option::is_some)
+            || stops.is_some()
             || b.list.iter().any(|b| crate::ast::leaves(&b.steps));
         let lanes: Vec<Lane> = (b.list.iter())
             .map(|b| Lane {
@@ -97,8 +103,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
             racing,
             seq: b.seq,
             def: b.def,
+            stops,
         };
-        let came = self.contest(&c, addr, path, idx)?;
+        self.stops.extend(c.stops.clone());
+        let came = self.contest(&c, addr, path, idx);
+        if c.stops.is_some() {
+            self.stops.pop();
+        }
+        let came = came?;
         if let Some(v) = came.left {
             return Ok(Flow::Return(v));
         }
@@ -498,10 +510,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 need.extend(lane.checked_sub(1));
             }
             need.sort_unstable();
-            let waits =
-                |l: &usize| !matches!(list[*l].after, After::Start) || list[*l].cond.is_some();
             for one in need {
-                if waits(&one) {
+                // What was stopped made nothing, and is not begun again.
+                if c.stops.as_ref().is_some_and(|s| s.told(one)) {
+                    self.settle(c, at, &mut b, one);
+                    continue;
+                }
+                if list[one].waits() {
                     b.held = vec![one];
                     let host = std::mem::replace(&mut self.host, race::nobody());
                     self.let_begin(&mut *host, c, at, &mut b);

@@ -476,6 +476,7 @@ pub fn at_once(file: &File, workflow: &Workflow) -> bool {
                 | Step::Repeat(_)
                 | Step::Parallel(..)
                 | Step::Branches(_)
+                | Step::Stop(_)
                 | Step::Made(_)
                 | Step::Seq(_) => true,
                 Step::Ensure(e, ..) => !matches!(e, crate::ast::Ensure::Judge(..)),

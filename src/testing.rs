@@ -911,7 +911,9 @@ fn lost_race(file: &File, journal: &Journal, name: &str) -> bool {
             _ => {
                 let ends_others = match s {
                     Step::Race(_) => true,
-                    Step::Branches(b) => b.list.iter().any(|b| crate::ast::leaves(&b.steps)),
+                    Step::Branches(b) => {
+                        (b.list.iter()).any(|b| b.stopped || crate::ast::leaves(&b.steps))
+                    }
                     Step::For(f) => f.parallel.is_some() && crate::ast::leaves(&f.steps),
                     _ => false,
                 };
@@ -922,7 +924,10 @@ fn lost_race(file: &File, journal: &Journal, name: &str) -> bool {
     }
     let over = |e: &Value| {
         let kind = e["kind"].as_str().unwrap_or("");
-        matches!(kind, "race.won" | "race.failed" | "block.left")
+        matches!(
+            kind,
+            "race.won" | "race.failed" | "block.left" | "branch.stopped"
+        )
     };
     journal.events.iter().any(over)
         && file

@@ -552,6 +552,9 @@ fn places_in(file: &File, steps: &[Step], addr: &str, idx: &str, out: &mut Place
             Step::Keep(k) => {
                 out.insert(format!("{addr}.{}{idx}", k.num), (k.label(), k.def));
             }
+            Step::Stop(s) => {
+                out.insert(format!("{addr}.{}{idx}", s.num), (s.said(), s.def));
+            }
             Step::Post(po) => {
                 out.insert(
                     format!("{addr}.{}{idx}", po.num),
@@ -1143,7 +1146,12 @@ pub fn prove(
             | "loop.enough" | "race.failed" | "block.left" => {
                 (format!("{}#{seq}", open_loops(addr)), "def", "begun")
             }
-            "branch.begun" | "branch.skipped" => (
+            "branch.stopped" if d["while"].is_array() => (
+                format!("{}#{seq}branch{}", open_loops(addr), d["branch"]),
+                "def",
+                "decided",
+            ),
+            "branch.begun" | "branch.skipped" | "branch.settled" | "branch.ended" => (
                 format!("{}#{seq}branch{}", open_loops(addr), d["branch"]),
                 "def",
                 "decided",
@@ -1165,7 +1173,7 @@ pub fn prove(
             | "memory.written" | "memory.forgotten" | "rule.proposed" | "run.shown"
             | "run.looked" | "run.stopped" | "run.spoken" | "metric.posted" | "signal.emitted"
             | "signal.received" | "signal.timeout" | "follow.done" | "watch.done"
-            | "undo.ready"
+            | "undo.ready" | "branch.stopped"
                 if d["def"].is_u64() =>
             {
                 let at = open_loops(addr);

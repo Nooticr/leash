@@ -157,7 +157,7 @@ fn events_like(kind: &str) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 152] = [
+pub const EVENT_KINDS: [&str; 155] = [
     "tool.resent",
     "run.shown",
     "run.looked",
@@ -293,6 +293,9 @@ pub const EVENT_KINDS: [&str; 152] = [
     "loop.grew",
     "branch.begun",
     "branch.skipped",
+    "branch.stopped",
+    "branch.settled",
+    "branch.ended",
     "block.left",
     "race.won",
     "race.failed",
@@ -6021,6 +6024,18 @@ impl<'a> Checker<'a> {
     }
 
     /// `parallel news { ... } and report after news if long { ... }`.
+    /// `stop news, size`: each is another branch of a `parallel` around it.
+    fn stops(&mut self, x: &StopStep) {
+        for (name, to) in &x.names {
+            let why = match to {
+                StopAt::Branch { .. } => continue,
+                StopAt::Own => "this step is in that branch itself, which ends with its last step: another branch may stop it",
+                StopAt::Unknown => "no `parallel` around this step has a branch of that name. It is given one where it begins: `parallel news { ... } and watch { ... stop news }`",
+            };
+            self.err(x.line, format!("`stop {name}`: {why}"));
+        }
+    }
+
     fn branches(&mut self, b: &'a Branches, scopes: &mut Scopes, inh: &Inherited<'a>) {
         let leaves = b.list.iter().any(|b| crate::ast::leaves(&b.steps));
         self.leave.push(Some("a `parallel` block (or between a `start` and its `await`): its steps are played side by side, in no order to stop in"));
@@ -7166,6 +7181,7 @@ impl<'a> Checker<'a> {
                     // side by side has others at work: neither is walked
                     // out of.
                 }
+                Step::Stop(x) => self.stops(x),
                 Step::Break(line) | Step::Continue(line) => {
                     let word = if matches!(s, Step::Break(_)) {
                         "break"

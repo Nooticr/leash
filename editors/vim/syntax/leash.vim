@@ -41,7 +41,10 @@ syn keyword leashConditional if else match then otherwise when
 syn keyword leashRepeat      for in parallel race or repeat up to until untold break continue
 syn keyword leashStatement   return yield await fail abort retry wait hold
 " `parallel news { ... } and report after news { ... }`, `and each signal claim`.
-syn match   leashRepeat      "\%(^\s*\|}\s*\)\@<=and\>\ze\s*\%({\|\k\+\s*{\|\%(\k\+\s\+\)\?\%(after\|if\)\>\)"
+syn match   leashRepeat      "\%(^\s*\|}\s*\)\@<=and\>\ze\s*\%({\|\k\+\s*{\|\%(\k\+\s\+\)\?\%(after\|while\|if\)\>\)"
+" `stop news, size` and `and watch while news, size { ... }`: names elsewhere.
+syn match   leashRepeat      "\<while\>\ze\s\+\k\+\%(\s*,\s*\k\+\)*\s*\%({\|if\>\)"
+syn match   leashStatement   "\%(^\s*\|[{}]\s*\)\@<=stop\>\ze\s\+\k\+\%(\s*,\s*\k\+\)*\s*\%($\|}\|//\)"
 syn match   leashRepeat      "\<and\s\+each\s\+signal\>"
 " `undo { ... }`, `begin again(...)`, `skip }` and `refused skip`: names elsewhere.
 syn match   leashStatement   "\<undo\>\ze\s*{"

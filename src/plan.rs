@@ -682,6 +682,19 @@ fn steps(
                 depth,
                 k.line,
             )),
+            Step::Stop(s) => out.push(Node::new(
+                at(s.num),
+                s.said().trim_start_matches("stop "),
+                "stop",
+                "stop    ",
+                match s.names.len() {
+                    1 => "that branch goes no further",
+                    _ => "those branches go no further",
+                }
+                .to_string(),
+                depth,
+                s.line,
+            )),
             Step::Post(po) => out.push(
                 Node::new(
                     at(po.num),
@@ -875,7 +888,8 @@ fn touched(events: &[Value]) -> Vec<(String, &'static str)> {
             | "run.spawned" | "metric.posted" | "note.written" | "follow.done" | "watch.done"
             | "lock.released" | "lock.timeout" | "until.held" | "until.timeout" | "uuid.made"
             | "now.read" | "events.counted" | "random.drawn" | "run.named" | "version.read"
-            | "env.read" | "run.shown" | "run.looked" | "run.stopped" | "run.spoken" => "done",
+            | "branch.stopped" | "env.read" | "run.shown" | "run.looked" | "run.stopped"
+            | "run.spoken" => "done",
             k if k.starts_with("queue.") => "done",
             _ => continue,
         };

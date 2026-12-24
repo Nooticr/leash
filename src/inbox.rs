@@ -430,7 +430,7 @@ pub fn taken(events: &[Value]) -> HashSet<String> {
     for e in events {
         if e["kind"] == "signal.received" {
             taken.extend(e["data"]["id"].as_str().map(String::from));
-        } else if e["kind"] == "race.settled" {
+        } else if e["kind"] == "race.settled" || e["kind"] == "branch.settled" {
             for id in e["data"]["back"].as_array().into_iter().flatten() {
                 taken.remove(id.as_str().unwrap_or(""));
             }

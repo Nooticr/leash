@@ -6490,6 +6490,32 @@ and contacts after size if people > 100 { ask sales -> who: Text { … } }
   to changed code (§11) unless the head of a branch it had begun or left out changed.
 - **When one fails**, those that have not begun do not begin.
 
+### Stopping a branch: `stop`, and `while`
+
+```
+parallel price { run estimate(claim: claim) -> cents }
+and witness { ask driver -> saw: Text { … } }
+and watch while price, witness {
+  wait for signal taken_back where t.id == claim -> t
+  stop price, witness
+}
+```
+
+- **`stop a, b`** is a step. It ends branches of a `parallel` around it by their names (the innermost that has the name), from however deep in
+  another branch of it: an `if`, a loop, a `parallel` of its own. A branch does not stop itself, and a step after the block
+  has nothing to stop. Which branch it means is known when the program is checked.
+- **What a stopped branch leaves.** It begins nothing new: a question is withdrawn, a wait ends, a model that writes is cut off, a lock is
+  let go of, a call that acts and was sent is waited for. A workflow under way in it is cancelled, with its `undo` and `on cancel`. A
+  signal it had taken in a wait and done nothing with is there for the next. What it would have made is `none`, whole, and its type says so (`Int?`).
+- **For the others it has ended**: one that comes `after` it begins. It is not counted by `after 2 of`. One that had not begun is never
+  played. One that had come to its end stands, with what it made, and the `stop` does nothing.
+- **`while a, b`**, after the `after` of a branch and before its `if`: once all of these have ended, however they did, this one is stopped. If it stopped one of them
+  itself, it is let come to its end. They are written above it.
+- **No `timeout` is asked** of a wait in a branch that is stopped by one whose own waits all end, or that goes on `while` such branches do.
+- **On the journal**: `branch.ended` (of a branch that may be stopped, and was not), `branch.stopped` at the `stop` that did it (with `over` where there was
+  nothing left to stop) or at the block for a `while`, and `branch.settled` once it is wound up, with the signals it gives back. A run picked up after a crash stops the same ones, and goes on winding up
+  one it was in the middle of.
+
 ### Going on with the first of them: `once`
 
 ```
@@ -6960,7 +6986,7 @@ can do both.
 - **Matching.** Inside `where`, the name the step gives its result (`reply`)
   is the signal's value; everything else is what the run has. The step needs
   a `timeout` (1 second to 10 years), unless it stands in a way of a `race`, which
-  another way ends; and the condition must be true or false. The timeout may be worked
+  another way ends, or in a branch that another one stops; and the condition must be true or false. The timeout may be worked
   out (`timeout days * 1d`), once, when the wait begins: a value that is no such time fails the step.
   A signal is the run's own when its `where` holds, read when the run is
   played. So that the server does not play every waiting run for every
@@ -7023,7 +7049,7 @@ The run is parked, as for a signal, until the condition holds.
 - **What it reads is as it stands now**, not as the run read it before: a run otherwise holds its notes as they
   stood when it began. It goes on with the notes it held on (they are on the line that ends it).
 - **An end.** `timeout` from 1 second to 10 years, worked out once as the wait begins; left out only in a way of a `race`
-  (one way at least has an end). `-> held` is true, or false when the time ran out; with no name the step fails then: `it did not hold within 7d`.
+  (one way at least has an end) and in a branch that another one [stops](#stopping-a-branch-stop-and-while). `-> held` is true, or false when the time ran out; with no name the step fails then: `it did not hold within 7d`.
 - **When it is asked.** As the run is played: where it holds already, there is no wait. Under `leash serve`, whenever something it reads
   has changed since it was last asked: at once where a run of that server wrote it, and within a second where another process did.
   What was so for a moment only, between two looks, may be missed.

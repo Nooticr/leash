@@ -207,7 +207,8 @@ wait for signal <signal> [where <condition>] [from now] timeout <duration> -> <n
   bell that rang while nobody was at the door is one to leave out.
 - `timeout 3d` is required, from 1 second to 10 years: no run is left waiting
   for ever. In a way of a `race`, which another way ends, it may be [left
-  out](#waiting-for-one-thing-or-another). The run may work it out, from an
+  out](#waiting-for-one-thing-or-another), and in a branch that [another one
+  stops](ch11-05-side-by-side.md#stopping-some-of-them-stop-and-while). The run may work it out, from an
   input for example: `timeout days * 1d`.
 - `-> reply` names the result, a `Reply?`: the signal's value, or `none` when
   the time ran out. The `?.` and `??` of the next line read it safely
@@ -437,7 +438,7 @@ wait until <condition> timeout <duration> [-> <name>]
   The rest of the condition may read anything the run has. One that reads none of
   these is refused, since nothing could make it come true.
 - If the condition holds already, there is no wait at all.
-- `timeout` is required, as for a signal: it may be worked out, and in a way of a `race` it may be left out.
+- `timeout` is required, as for a signal: it may be worked out, and in a way of a `race`, or a branch that another one stops, it may be left out.
 - `-> held` names how it ended: `true`, or `false` when the time ran out. With no name, a wait
   that ran out fails the run, which is what the last test shows.
 

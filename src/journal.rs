@@ -834,7 +834,13 @@ impl Journal {
 
     /// What the races of the run left behind.
     fn behind(&self) -> crate::race::Behind {
-        let kinds = ["race.won", "race.failed", "loop.enough", "block.left"];
+        let kinds = [
+            "race.won",
+            "race.failed",
+            "loop.enough",
+            "block.left",
+            "branch.stopped",
+        ];
         crate::race::Behind::of(kinds.into_iter().flat_map(|k| self.of_kind(k)))
     }
 
@@ -2720,7 +2726,8 @@ pub fn fmt_event(ev: &Value) -> String {
         "hook.fired" => format!("{}: log {}", s(&d["hook"]), s(&d["log"])),
         "loop.expanded" => format!("{} x {}", d["count"], s(&d["over"])),
         "loop.grew" => format!("one more {}: {} now", s(&d["over"]), d["count"]),
-        "branch.begun" | "branch.skipped" => branch_told(ev),
+        "branch.begun" | "branch.skipped" | "branch.stopped" | "branch.settled"
+        | "branch.ended" => branch_told(ev),
         "item.came" => format!(
             "item {}, before the answer was whole",
             d["item"].as_u64().unwrap_or(0) + 1
@@ -2808,9 +2815,22 @@ pub fn branch_told(ev: &Value) -> String {
         Some(name) => format!("`{name}`"),
         None => format!("branch {}", d["branch"].as_u64().unwrap_or(0) + 1),
     };
-    match d["why"].as_str() {
-        Some(why) => format!("{which} is left out: {why}"),
-        None => format!("{which} begins"),
+    match (ev["kind"].as_str(), d["why"].as_str()) {
+        (Some("branch.stopped"), _) if d["over"] == true => {
+            format!("{which} had ended: there is nothing to stop")
+        }
+        (Some("branch.stopped"), _) if d["while"].is_array() => {
+            format!("{which} is stopped: what it went on beside has ended")
+        }
+        (Some("branch.stopped"), _) => format!("{which} is stopped"),
+        (Some("branch.settled"), _) => match d["back"].as_array().map_or(0, |b| b.len()) {
+            0 => format!("{which} has ended, for it was stopped"),
+            1 => format!("{which} has ended, for it was stopped; a signal it had only heard is given back"),
+            n => format!("{which} has ended, for it was stopped; {n} signals it had only heard are given back"),
+        },
+        (Some("branch.ended"), _) => format!("{which} has ended"),
+        (_, Some(why)) => format!("{which} is left out: {why}"),
+        _ => format!("{which} begins"),
     }
 }
 

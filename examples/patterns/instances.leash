@@ -75,17 +75,16 @@ workflow p15_nobody_twice(first: Text) -> Int {
 // 26. Cancel multiple instance activity: the case is closed, and all that is
 // under way for it is stopped.
 workflow p26_all_stopped(case: Text, names: List<Text>) -> Text {
-  let end = race {
+  parallel asked {
     let heard = for name in names parallel 10 {
       ask owner -> came: Approval { label: "Have they answered?"  show: "{case}: {name}" }
       yield name
     }
-    yield "{heard.len} answered"
-  } or {
-    wait for signal case_closed where c.id == case timeout 30d -> c
-    yield "closed"
+  } and closed while asked {
+    wait for signal case_closed where c.id == case -> c
+    stop asked
   }
-  return end
+  return if heard == none { "closed" } else { "{heard.len} answered" }
 }
 
 // 27. Complete multiple instance activity: at the deadline the rest are
@@ -172,6 +171,14 @@ test "26. All stopped: one has answered, and the case is closed" {
   expect done
   expect result == "closed"
   expect event workflow.done
+}
+
+test "26. All stopped: everybody answers, and the case need not be closed" {
+  run p26_all_stopped(case: "K-1", names: ["ana", "bo"]) as owner
+  answer came with approve
+  answer came with approve
+  expect done
+  expect result == "2 answered"
 }
 
 test "27. Those who did: the rest are stopped after a week" {

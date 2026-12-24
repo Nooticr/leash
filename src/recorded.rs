@@ -207,9 +207,10 @@ impl Tape {
         let mut again: HashMap<String, Vec<(String, Value)>> = HashMap::new();
         // The steps whose attempt goes on from the turns of the one before.
         let mut went_on: HashSet<String> = HashSet::new();
-        let raced = events
-            .iter()
-            .any(|e| matches!(text(&e["kind"]), "race.won" | "race.failed" | "block.left"));
+        let raced = events.iter().any(|e| match text(&e["kind"]) {
+            "branch.stopped" => e["data"]["over"] != true,
+            kind => matches!(kind, "race.won" | "race.failed" | "block.left"),
+        });
         let stopped = events.iter().any(|e| e["kind"] == "run.cancelled");
         for e in events {
             let (kind, addr) = (text(&e["kind"]), text(&e["addr"]).to_string());
@@ -2149,7 +2150,7 @@ fn ordered(events: &[Value]) -> bool {
         let some = e["data"]["after"].as_array().map(Vec::len);
         match text(&e["kind"]) {
             "branch.begun" => some.map(|n| n as u64 + 1) < e["data"]["of"].as_u64(),
-            kind => kind == "loop.grew",
+            kind => kind == "loop.grew" || kind == "branch.stopped",
         }
     })
 }

@@ -4649,7 +4649,8 @@ main(asks: Text = "Tell me a story.") -> Text {
 ```leash,fragment
 parallel { <step> <step> ... }
 parallel { <steps> } and { <steps> } [and { <steps> } ...]
-parallel [<name>] [if <condition>] { ... } and [<name>] [after <a>, <b> | after <N> of <a>, <b>, <c>] [if <condition>] { ... }
+parallel [<name>] [if <condition>] { ... } and [<name>] [after <a>, <b> | after <N> of <a>, <b>, <c>] [while <a>, <b>] [if <condition>] { ... }
+stop <name>, <name>
 ```
 
 **Meaning.** Work side by side, all of it waited for. In the first form each
@@ -4664,7 +4665,12 @@ there once the block ends, by its name.
 - `after 2 of a, b, c`: once two have ended; the third goes on. What any of them makes may be `none` in this branch.
 - `if long`: whether the branch is played, asked as it would begin. What one that is left out would make is `none`, and has a type that says so (`Text?`). A
   branch that comes after it is played all the same.
-- Journal: `branch.begun`, `branch.skipped`, `block.left`.
+- `stop price, witness`, inside a branch, however deep: the branches of those names in a `parallel` around it go no further. What they
+  would have made is `none`, and the rest goes on. Each is wound up as a cancelled run is: its workflows play their `undo` and
+  `on cancel`, its locks are let go of, its questions are withdrawn. One that had ended stands as it is.
+- `and watch while price, witness { … }`: this branch is stopped once those have all ended, unless it stopped one of them itself.
+- A wait in a branch that another one stops, or that goes on `while` others do, needs no `timeout`.
+- Journal: `branch.begun`, `branch.skipped`, `branch.stopped`, `branch.settled`, `branch.ended`, `block.left`.
 - When a branch fails, the workflow fails, and the others are stopped: a wait, a question or a model's answer ends there, a call under way is let finish, and no later step of theirs begins.
 - Two steps, or two branches, may not give the same name.
 
@@ -4770,7 +4776,7 @@ wait until <condition> timeout <duration> [-> <name>]
 **Meaning.** The run is parked until the condition holds, or until the timeout (1 second to 10
 years; it may be worked out). The condition reads something that other runs may change: a note, a figure of
 the team, `<queue>.status(<key>)` or `<queue>.figures()`, and whatever else the run has. `<name>` is `true`, or
-`false` when the time ran out; with no name, the step fails then. In a way of a `race`, `timeout` may be left out.
+`false` when the time ran out; with no name, the step fails then. In a way of a `race`, or a branch that another one stops, `timeout` may be left out.
 What a run does once it holds, another run may do as well: take a [lock](#lock) and look again.
 
 **Example.**

@@ -908,3 +908,331 @@ workflow main() -> Text {
         assert_eq!(r.len(), "ok: CBA of ABCD".len(), "{when}: {r}");
     });
 }
+
+// ---- `stop news`: one branch ends another ----
+
+const ORDER: &str = r#"
+workflow deal(id: Text) -> Text {
+  parallel news {
+    call quote(from: "news {id}") -> n: Text
+    ask owner -> fine: Bool { label: "Is it fine?" }
+    call order(from: "news {id}") -> p: Text
+    stop watch
+  } and size {
+    wait 2h
+    call quote(from: "size {id}") -> s: Text
+  } and watch {
+    wait for signal halt -> h
+    stop news, size
+  } and both after news, size {
+    let over = "{n ?? "-"} {p ?? "-"} {s ?? "-"}"
+  } and one after 1 of news, size {
+    let first = "{n ?? "-"} {s ?? "-"}"
+  }
+  return "{over}, {h ?? "went through"}, {first ?? "neither"}"
+}
+"#;
+
+/// The region of WCP-25, whatever is under way in it: a question, a pause.
+#[test]
+fn a_branch_that_is_stopped_goes_no_further() {
+    plays(&format!(
+        r#"{ORDER}
+test "both are stopped" {{
+  tool quote returns "seen"
+  run deal(id: "7") as owner
+  later 1m
+  signal halt("the customer left")
+  expect result == "- - -, the customer left, neither"
+  expect called order 0 times
+  expect event branch.stopped 2 times
+  expect event branch.settled 2 times
+  expect event branch.skipped 1 time
+}}
+test "nobody stops them, and the one that watched is not waited for" {{
+  tool quote returns "seen"
+  tool order returns "ok"
+  answer fine with provide true
+  run deal(id: "7") as owner
+  later 3h
+  expect result == "seen ok seen, went through, seen -"
+  expect called order 1 time
+  expect event branch.stopped 1 time
+}}
+test "one had ended, and stands" {{
+  tool quote returns "seen"
+  run deal(id: "7") as owner
+  later 3h
+  signal halt("late")
+  expect result == "- - seen, late, - seen"
+  expect event branch.stopped 2 times
+  expect event branch.settled 1 time
+}}
+"#
+    ));
+}
+
+/// The items of a loop under way (WCP-26): what they did stands, a call that
+/// does something is waited for, and what they waited for is not.
+#[test]
+fn a_loop_is_stopped_with_its_items() {
+    plays(
+        r#"
+lock till
+workflow pay_one(who: Text) -> Text {
+  on cancel { notify clerk "{who} was not paid" }
+  wait 10m
+  hold till { call order(from: who) -> o: Text }
+  ask owner -> seen: Bool { label: "Seen?" }
+  return o
+}
+workflow pay_all(all: List<Text>) -> Text {
+  parallel paying {
+    paid = for w in all parallel 3 { run pay_one(who: w) -> one  yield one }
+    stop watch
+  } and watch {
+    wait for signal halt -> h
+    stop paying
+    let at = "stopped"
+  }
+  return "{paid?.len ?? 0} {at ?? "whole"} {h ?? "-"}"
+}
+test "while they wait to begin" {
+  run pay_all(all: ["a", "b", "c"]) as owner
+  later 5m
+  signal halt("no")
+  expect result == "0 stopped no"
+  expect called order 0 times
+  expect notified clerk "a was not paid"
+  expect event workflow.cancelled 3 times
+}
+test "with calls out" {
+  tool order takes 5m returns "ok"
+  run pay_all(all: ["a", "b"]) as owner
+  later 12m
+  signal halt("no")
+  later 20m
+  expect result == "0 stopped no"
+  expect called order 1 time
+  expect event workflow.cancelled 2 times
+}
+"#,
+    );
+}
+
+/// `stop` reaches out of a loop, an `if` and a `parallel` inside, by the name
+/// of the innermost, and a branch that has not begun never does.
+#[test]
+fn a_branch_is_stopped_from_further_in_and_before_it_began() {
+    plays(
+        r#"
+workflow main() -> Text {
+  parallel first {
+    wait 1h
+    call quote(from: "first") -> a: Text
+  } and later_on after first {
+    call quote(from: "later") -> b: Text
+  } and watch {
+    for x in [1, 2, 3] parallel 3 {
+      wait x * 1m
+      if x == 2 {
+        parallel { let y = x  } and first { wait 2h } and own { stop later_on, first }
+      }
+    }
+    let done = "all three"
+  }
+  return "{a} {b ?? "-"} {done}"
+}
+test "the outer goes on, the inner is stopped" {
+  tool quote returns "seen"
+  run main() as owner
+  later 30m
+  later 45m
+  expect result == "seen - all three"
+  expect called quote 1 time
+  expect event branch.stopped 2 times
+  expect event branch.settled 2 times
+}
+"#,
+    );
+}
+
+/// `while work`: the one that watches is not waited for once there is nothing
+/// left to watch, and plays to its end once it has stopped any of it.
+#[test]
+fn a_branch_goes_on_for_as_long_as_others_do() {
+    plays(
+        r#"
+workflow main(long: Bool) -> Text {
+  parallel asked {
+    ask owner -> fine: Text { label: "Is it fine?" }
+  } and priced {
+    call quote(from: "size") -> s: Text
+  } and withdrawn while asked, priced {
+    wait for signal halt -> h
+    stop asked, priced
+    call order(from: "what it cost: {h}") -> back: Text
+    wait 1h
+    let undone = "undone, {back}"
+  } and remind while asked if long {
+    let told = repeat up to 5 until round == 5 {
+      wait 1d
+      notify owner "it waits for you"
+      yield round
+    }
+  } and late after priced while asked {
+    wait 9d
+    let l = "late"
+  }
+  return "{fine ?? "nobody said"} {s ?? "-"} {undone ?? "kept"} {told ?? 0} {l ?? "."}"
+}
+test "answered on the third day" {
+  run main(long: true) as owner
+  tool quote returns "42"
+  later 2d
+  answer fine with provide "yes"
+  later 1h
+  expect result == "yes 42 kept 0 ."
+  expect called order 0 times
+  expect event notify.sent 2 times
+  expect event branch.stopped 3 times
+}
+test "withdrawn, and put right to the end" {
+  run main(long: false) as owner
+  tool quote returns "42"
+  tool order returns "paid back"
+  later 3h
+  signal halt("no")
+  expect waiting
+  later 1h
+  expect result == "nobody said 42 undone, paid back 0 ."
+}
+test "it is not there to say yes, and somebody else is late" {
+  run main(long: false) as owner
+  tool quote returns "42"
+  later 9d
+  expect waiting
+  answer fine with provide "no"
+  expect result == "no 42 kept 0 late"
+}
+"#,
+    );
+}
+
+#[test]
+fn what_cannot_be_stopped_is_said_when_it_is_written() {
+    let wf = |body: &str| format!("workflow main() -> Int {{\n{body}\n  return 1\n}}");
+    for (body, why) in [
+        (
+            "  parallel a { let x = 1 } and b { stop c }",
+            "`stop c`: no `parallel` around this step has a branch of that name",
+        ),
+        ("  stop a", "no `parallel` around this step"),
+        (
+            "  parallel a { let x = 1  stop a } and { let y = 1 }",
+            "`stop a`: this step is in that branch itself",
+        ),
+        (
+            "  parallel a { let x = 1 } and b { stop a, a }",
+            "named twice after this `stop`",
+        ),
+        // What a branch that may be stopped makes may be none.
+        (
+            "  parallel a { let x = 1 } and b { stop a }\n  let z = x + 1",
+            "none",
+        ),
+        // A wait with no end is ended by another that comes to its own.
+        (
+            "  parallel a { wait for signal halt -> h } and b { let y = 1 }",
+            "or another branch of this `parallel` ends it, with `stop a`",
+        ),
+        (
+            "  parallel a { wait for signal halt -> h  stop b } and b { wait for signal claim -> c  stop a }",
+            "wait themselves for what may never come",
+        ),
+        (
+            "  parallel a { wait for signal halt -> h } and b while a { wait for signal claim -> c }",
+            "with `stop a`, or the branch goes on for as long as others do, `a while ...`",
+        ),
+        (
+            "  parallel a while b { let x = 1 } and b { let y = 1 }",
+            "a branch goes on beside branches written before it",
+        ),
+        (
+            "  parallel a { let x = 1 } and b if x > 1 while a { let y = 1 }",
+            "then for how long it goes on, then whether it is played",
+        ),
+        (
+            "  parallel a { let x = 1 } and b while a { let y = 1 }\n  let z = y + 1",
+            "none",
+        ),
+        (
+            "  parallel { wait for signal halt -> h } and b { let y = 1 }",
+            "a wait for a signal has an end",
+        ),
+    ] {
+        refused(&wf(body), why);
+    }
+}
+
+/// For real, with a slow service: it is not waited for, and a run that died
+/// at any point goes on as it had been decided.
+#[test]
+fn a_run_that_died_as_a_branch_was_stopped_goes_on_as_it_was() {
+    let (url, ordered) = shop();
+    let d = Desk::new(
+        "stopped",
+        &url,
+        r#"
+workflow buy(what: Text) -> Text {
+  on cancel { notify clerk "{what} is left" }
+  call quote(from: what) -> q: Text
+  call order(from: q) -> o: Text
+  return o
+}
+workflow main() -> Text {
+  parallel slow {
+    run buy(what: "S-15000") -> s
+  } and quick {
+    call quote(from: "Q-100") -> q: Text
+    let id = uuid()
+  } and never {
+    ask owner -> fine: Bool { label: "Fine?" }
+  } and beside while quick, never {
+    wait 50m
+  } and watch after quick {
+    call quote(from: "W-200") -> w: Text
+    stop slow, quick, never
+    let done = "{q}{w}"
+  } and last after slow, watch {
+    let l = "{s ?? "none"} {done}"
+  }
+  return l
+}
+"#,
+    );
+    let began = Instant::now();
+    let out = d.run();
+    assert!(out.status.success(), "{}", told(&out));
+    assert_eq!(d.result(), "none QW");
+    assert!(
+        began.elapsed() < Duration::from_secs(8),
+        "{:?}",
+        began.elapsed()
+    );
+    d.sound("whole");
+    let check = |when: &str| {
+        assert_eq!(d.result(), "none QW", "{when}");
+        let stopped = d.of("branch.stopped");
+        assert_eq!(stopped.len(), 4, "{when}");
+        let over = stopped.iter().filter(|e| e["data"]["over"] == true);
+        assert_eq!(over.count(), 1, "{when}");
+        assert_eq!(d.of("branch.settled").len(), 3, "{when}");
+        assert_eq!(d.of("workflow.cancelled").len(), 1, "{when}");
+        assert_eq!(d.of("notify.sent").len(), 1, "{when}");
+        assert_eq!(d.of("uuid.made").len(), 1, "{when}");
+    };
+    check("whole");
+    d.cut_anywhere(&check);
+    assert!(ordered.lock().unwrap().is_empty());
+}

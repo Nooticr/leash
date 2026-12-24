@@ -133,8 +133,10 @@ pub fn events(file: &File, evs: &[Value], from: &str) -> Result<Again, String> {
         .filter(|e| !gave_up(e))
         .flat_map(|e| places(file, e))
         .collect();
+    let stopped = crate::race::Behind::of(evs.iter().filter(|e| kind(e) == "branch.stopped"));
     let open = |a: &str| {
-        is_step(a) && !up(a).any(|u| ended.contains(u)) && !aside.iter().any(|p| p.has(a))
+        let aside = || stopped.has(a) || aside.iter().any(|p| p.has(a));
+        is_step(a) && !up(a).any(|u| ended.contains(u)) && !aside()
     };
     let failed_at: Vec<usize> = (0..evs.len())
         .filter(|&i| {

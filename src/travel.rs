@@ -54,6 +54,8 @@ const POINTS: &[&str] = &[
     "block.left",
     "branch.begun",
     "branch.skipped",
+    "branch.stopped",
+    "branch.settled",
     "race.won",
     "race.failed",
     "workflow.done",
@@ -138,7 +140,9 @@ pub fn history(journal: &str) -> Result<Vec<Point>, String> {
                 "race.won" | "race.failed" | "loop.enough" | "block.left" => {
                     crate::journal::race_told(e)
                 }
-                "branch.begun" | "branch.skipped" => crate::journal::branch_told(e),
+                "branch.begun" | "branch.skipped" | "branch.stopped" | "branch.settled" => {
+                    crate::journal::branch_told(e)
+                }
                 "run.failed" | "workflow.failed" => short(&d["reason"], 80),
                 "run.forked" if d["failed"].is_array() => format!(
                     "goes on from what failed in {}",

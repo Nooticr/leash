@@ -24,7 +24,7 @@ a pattern that leads from anywhere to anywhere becomes a loop.
 **Somebody else rated it lower.** In December 2026 four readers who had never seen Leash rated it by the initiative's own criteria, with this book
 and the compiler. They gave direct support to 23 of these forty-three, partial support to 19 and none to one, the general synchronizing merge (38): a
 merge that finds out by itself whether another branch may still come. **That was before** a branch could come `after` others,
-be left out, or `return`, before a loop could go on after the first few or take more items (9, 15, 28, 30, 31, 34, 36 to 38 and 43 below), and before a run could
+be left out, be stopped or `return`, before a loop could go on after the first few or take more items (9, 15, 25, 26, 28, 30, 31, 34, 36 to 38 and 43 below), and before a run could
 wait until something holds or hear only what is said from now on (18 and 23); nobody has rated these. The page
 [*Published workflows*](https://github.com/nooticr/leash/blob/main/compare/published/README.md#the-thirteenth-by-somebody-elses-list)
 has their verdicts and their programs, and where to be careful with them.
@@ -70,7 +70,7 @@ the others are stopped (29, 32, 35: `race` and `first`), or they go on and are f
 | 13 | Multiple Instances with a Priori Design-Time Knowledge | yes | `for n in range(1, 3) parallel 3 { … }` |
 | 14 | Multiple Instances with a Priori Run-Time Knowledge | yes | `for x in xs parallel 5 { … }` |
 | 15 | Multiple Instances without a Priori Run-Time Knowledge | yes | `for w in witnesses and each signal came_forward parallel 10 { … }`; or a `queue`, which holds nobody twice, worked off in rounds |
-| 26 | Cancel Multiple Instance Activity | yes | a `race` of the loop and a signal |
+| 26 | Cancel Multiple Instance Activity | yes | the loop is a branch, and another says `stop` |
 | 27 | Complete Multiple Instance Activity | yes | a `race` with a deadline in each item: those that ended are kept |
 | 36 | Dynamic Partial Join for Multiple Instances | another way | 15, with `once so_far.len >= 3 && … as so_far { … }`: the condition is read after each. Items that come once it holds are played too, where the pattern takes no more |
 | 41 | Thread Merge | yes | the end of the loop |
@@ -102,7 +102,7 @@ the others are stopped (29, 32, 35: `race` and `first`), or they go on and are f
 | 20 | Cancel Case | yes | `leash cancel`, and the workflow's `on cancel` |
 | 21 | Structured Loop | yes | `repeat … until`, `for`, `break` |
 | 22 | Recursion | yes | a workflow that says `depth: 5` runs itself; an `fn` calls itself |
-| 25 | Cancel Region | yes | a `race` of a `run` and a signal: its locks are let go of and its `on cancel` played |
+| 25 | Cancel Region | yes | the region is some branches of a `parallel`, and another one ends them with `stop packed, billed`: their locks are let go of and their `on cancel` played |
 | 43 | Explicit Termination | yes | `return`, wherever it stands: what is under way beside it is stopped, and the run ends well |
 
 **Why a workflow that runs itself says how deep.** Its [plan](ch04-02-the-plan.md) is

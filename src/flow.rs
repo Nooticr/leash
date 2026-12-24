@@ -467,7 +467,8 @@ impl<'f> Walk<'f> {
                 | Step::Fail(..)
                 | Step::Made(_)
                 | Step::Keep(_)
-                | Step::Post(_) => {}
+                | Step::Post(_)
+                | Step::Stop(_) => {}
             }
         }
     }

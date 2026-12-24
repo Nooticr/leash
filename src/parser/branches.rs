@@ -7,16 +7,18 @@
 //! and alert after 1 of news, prices if urgent { ... }
 //!
 //! all = for r in reviewers parallel 5 { ... } once 2 as early { ... }
+//!
+//! parallel work { ... } and watch while work { ... stop work }
 //! ```
 //!
 //! A branch begins after branches written above it, so none can wait for
 //! itself, however far round.
 
 use super::*;
-use crate::ast::{leaves, After, Branch, Branches, More};
+use crate::ast::{leaves, After, Branch, Branches, More, StopAt, StopStep};
 
 /// The words a branch is not named by: each says something of the branch.
-const NOT_NAMES: [&str; 6] = ["after", "if", "and", "of", "once", "for"];
+const NOT_NAMES: [&str; 7] = ["after", "if", "and", "of", "once", "for", "while"];
 
 impl Parser<'_> {
     /// Whether `parallel` or `and`, which is here, is followed by what a
@@ -26,17 +28,17 @@ impl Parser<'_> {
         match (self.peek_n(1), self.peek_n(2)) {
             (Tok::Sym("{"), _) => true,
             (one @ Tok::Ident(_), next) => {
-                if word(one, &["after", "if"]) {
+                if word(one, &["after", "if", "while"]) {
                     return !matches!(next, Tok::Sym("="));
                 }
                 !word(one, &NOT_NAMES)
-                    && (matches!(next, Tok::Sym("{")) || word(next, &["after", "if"]))
+                    && (matches!(next, Tok::Sym("{")) || word(next, &["after", "if", "while"]))
             }
             _ => false,
         }
     }
 
-    /// `news after a, b if long`, up to its block.
+    /// `news after a, b while c if long`, up to its block.
     fn branch_head(&mut self, above: &[Branch]) -> PResult<Branch> {
         let (line, start) = (self.line(), self.pos);
         let name = match self.peek().clone() {
@@ -56,22 +58,28 @@ impl Parser<'_> {
         } else {
             After::Start
         };
+        let during = match self.eat_kw("while") {
+            true => self.branch_names(above, &name, "while")?,
+            false => vec![],
+        };
         let cond = match self.eat_kw("if") {
             true => Some(self.head(Self::expr_src)?),
             false => None,
         };
-        if self.is_kw("after") {
-            return self.stop("what a branch comes after is said before its `if`: `and report after news, prices if long { ... }`");
+        if self.is_kw("after") || self.is_kw("while") {
+            return self.stop("a branch says what it comes after, then for how long it goes on, then whether it is played: `and remind after news while prices if long { ... }`");
         }
         Ok(Branch {
             name,
             after,
+            during,
             cond,
             steps: vec![],
             line,
             def: self.fingerprint(start),
             sees: vec![],
             maybe: false,
+            stopped: false,
         })
     }
 
@@ -96,37 +104,7 @@ impl Parser<'_> {
             }
             false => None,
         };
-        let mut of: Vec<usize> = vec![];
-        loop {
-            let Tok::Ident(w) = self.peek().clone() else {
-                return self.stop("`after` is followed by the names of the branches it waits for: `parallel news { ... } and report after news { ... }`");
-            };
-            let Some(i) = above
-                .iter()
-                .position(|b| b.name.as_deref() == Some(w.as_str()))
-            else {
-                let names: Vec<&str> = above.iter().filter_map(|b| b.name.as_deref()).collect();
-                let there = match names.as_slice() {
-                    [] => "none of them has a name yet: `parallel news { ... } and report after news { ... }`".to_string(),
-                    l => format!("they are `{}`", l.join("`, `")),
-                };
-                let what = match own.as_deref() == Some(w.as_str()) {
-                    true => "a branch does not wait for itself".to_string(),
-                    false => format!("no branch above this one is named `{w}`"),
-                };
-                return self.stop(&format!(
-                    "{what}: a branch comes after branches written before it, and {there}"
-                ));
-            };
-            if of.contains(&i) {
-                return self.stop(&format!("`{w}` is named twice after this `after`"));
-            }
-            of.push(i);
-            self.bump();
-            if !self.eat_sym(",") {
-                break;
-            }
-        }
+        let of = self.branch_names(above, own, "after")?;
         let Some((n, src)) = count else {
             return Ok(After::All(of));
         };
@@ -144,13 +122,66 @@ impl Parser<'_> {
         Ok(After::Some { of, n, src })
     }
 
+    /// `news, prices`, after the `word` that says what they are to this one:
+    /// branches written above it.
+    fn branch_names(
+        &mut self,
+        above: &[Branch],
+        own: &Option<String>,
+        word: &str,
+    ) -> PResult<Vec<usize>> {
+        let mut of: Vec<usize> = vec![];
+        loop {
+            let Tok::Ident(w) = self.peek().clone() else {
+                return self.stop(match word {
+                    "after" => "`after` is followed by the names of the branches it waits for: `parallel news { ... } and report after news { ... }`",
+                    _ => "`while` is followed by the names of the branches it goes on beside: `parallel work { ... } and watch while work { ... }`",
+                });
+            };
+            let Some(i) = above
+                .iter()
+                .position(|b| b.name.as_deref() == Some(w.as_str()))
+            else {
+                let names: Vec<&str> = above.iter().filter_map(|b| b.name.as_deref()).collect();
+                let there = match names.as_slice() {
+                    [] => format!("none of them has a name yet: `parallel news {{ ... }} and report {word} news {{ ... }}`"),
+                    l => format!("they are `{}`", l.join("`, `")),
+                };
+                let what = match own.as_deref() == Some(w.as_str()) {
+                    true => "a branch does not wait for itself".to_string(),
+                    false => format!("no branch above this one is named `{w}`"),
+                };
+                return self.stop(&format!(
+                    "{what}: a branch {} branches written before it, and {there}",
+                    match word {
+                        "after" => "comes after",
+                        _ => "goes on beside",
+                    }
+                ));
+            };
+            if of.contains(&i) {
+                return self.stop(&format!("`{w}` is named twice after this `{word}`"));
+            }
+            of.push(i);
+            self.bump();
+            if !self.eat_sym(",") {
+                return Ok(of);
+            }
+        }
+    }
+
     /// The branches of a `parallel`, whose first is read next, and whether
     /// one of them has a head: a name, an `after`, an `if`.
     pub(super) fn branches(&mut self, n: &mut usize, line: usize) -> PResult<(Vec<Branch>, bool)> {
         let mut list: Vec<Branch> = vec![];
         loop {
             let mut one = self.branch_head(&list)?;
+            // Another may stop it: whether one does is seen once all of them
+            // are read (`end_some_day`).
+            let named = one.name.is_some() as usize;
+            self.racing += named;
             one.steps = self.block(n)?;
+            self.racing -= named;
             if one.steps.is_empty() && (!list.is_empty() || self.is_kw("and")) {
                 return Err(format!(
                     "line {line}: a branch of this `parallel` has no step: leave it out"
@@ -165,21 +196,56 @@ impl Parser<'_> {
             }
             self.bump();
         }
-        let plain =
-            |b: &Branch| b.name.is_none() && b.cond.is_none() && matches!(b.after, After::Start);
+        let plain = |b: &Branch| b.name.is_none() && b.during.is_empty() && !b.waits();
         let headed = !list.iter().all(plain);
         Ok((list, headed))
     }
 
     /// The step these branches are: a plain block of them where nothing sets
     /// one apart from the others, as it always was.
-    pub(super) fn branched(&mut self, list: Vec<Branch>, line: usize, start: usize) -> Step {
+    pub(super) fn branched(&mut self, mut list: Vec<Branch>, line: usize, start: usize) -> Step {
+        let seq = self.next_block();
+        let names: Vec<Option<String>> = list.iter().map(|b| b.name.clone()).collect();
+        let mut stopped = vec![];
+        for (own, b) in list.iter_mut().enumerate() {
+            aim(&mut b.steps, &names, (seq, own), &mut stopped);
+        }
+        stopped.into_iter().for_each(|i| list[i].stopped = true);
+        for b in list.iter_mut().filter(|b| !b.during.is_empty()) {
+            b.stopped = true;
+        }
         Step::Branches(Branches {
             list: settled(list),
             line,
-            seq: self.next_block(),
+            seq,
             def: self.fingerprint(start),
         })
+    }
+
+    /// `stop news, size`: branches of a `parallel` around the step. Which
+    /// they are is known once the block has been read whole (`aim`): one may
+    /// stop a branch written after it.
+    #[inline(never)]
+    pub(super) fn step_stop(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
+        let start = self.pos;
+        self.bump();
+        let mut names: Vec<(String, StopAt)> = vec![];
+        loop {
+            let w = self.ident()?;
+            if names.iter().any(|(n, _)| *n == w) {
+                return self.stop(&format!("`{w}` is named twice after this `stop`"));
+            }
+            names.push((w, StopAt::Unknown));
+            if !self.eat_sym(",") {
+                break;
+            }
+        }
+        Ok(Step::Stop(StopStep {
+            names,
+            line,
+            num: next_num(n),
+            def: self.fingerprint(start),
+        }))
     }
 
     /// Steps played side by side, one of which leaves the workflow: they are
@@ -193,6 +259,7 @@ impl Parser<'_> {
             .map(|s| Branch {
                 name: None,
                 after: After::Start,
+                during: vec![],
                 cond: None,
                 line: s.line(),
                 def: 0,
@@ -202,6 +269,7 @@ impl Parser<'_> {
                 },
                 sees: vec![],
                 maybe: false,
+                stopped: false,
             })
             .collect();
         self.branched(list, line, start)
@@ -259,12 +327,14 @@ impl Parser<'_> {
         let branch = |steps, after, line| Branch {
             name: None,
             after,
+            during: vec![],
             cond: None,
             steps,
             line,
             def,
             sees: vec![],
             maybe: false,
+            stopped: false,
         };
         let list = vec![
             branch(vec![lp], After::Start, line_of),
@@ -320,6 +390,74 @@ impl Parser<'_> {
     }
 }
 
+/// A branch whose wait has no end is stopped by one that comes to its own.
+pub(super) fn end_some_day(b: &Branches) -> PResult<()> {
+    fn stops(steps: &[Step], seq: usize, out: &mut Vec<usize>) {
+        for s in steps {
+            if let Step::Stop(x) = s {
+                out.extend(x.names.iter().filter_map(|(_, to)| match to {
+                    StopAt::Branch { seq: of, lane } if *of == seq => Some(*lane),
+                    _ => None,
+                }));
+            }
+            s.blocks().into_iter().for_each(|b| stops(b, seq, out));
+        }
+    }
+    let open = |b: &Branch| b.steps.iter().find_map(Step::waits_open);
+    let mut ends: Vec<bool> = b.list.iter().map(|b| open(b).is_none()).collect();
+    loop {
+        let before = ends.clone();
+        for (i, one) in b.list.iter().enumerate() {
+            if ends[i] {
+                let mut told = vec![];
+                stops(&one.steps, b.seq, &mut told);
+                told.into_iter().for_each(|lane| ends[lane] = true);
+            }
+            ends[i] |= !one.during.is_empty() && one.during.iter().all(|j| ends[*j]);
+        }
+        if ends == before {
+            break;
+        }
+    }
+    let Some(i) = ends.iter().position(|e| !e) else {
+        return Ok(());
+    };
+    let (Some((line, with_end)), Some(name)) = (open(&b.list[i]), &b.list[i].name) else {
+        return Ok(());
+    };
+    Err(match b.list[i].stopped {
+        false => format!(
+            "line {line}: a wait has an end, so that the run is never left waiting for ever: `{with_end}`, or another branch of this `parallel` ends it, with `stop {name}`, or the branch goes on for as long as others do, `{name} while ...`"
+        ),
+        true => format!(
+            "line {line}: the branches that would end `{name}` wait themselves for what may never come: give one of these waits an end, `{with_end}`"
+        ),
+    })
+}
+
+/// Finds the branches that the `stop`s among these steps name, those of the
+/// innermost block first: `at` is this block and the branch the steps are of.
+fn aim(steps: &mut [Step], names: &[Option<String>], at: (usize, usize), stopped: &mut Vec<usize>) {
+    for s in steps {
+        if let Step::Stop(x) = s {
+            for (name, to) in x.names.iter_mut().filter(|(_, to)| *to == StopAt::Unknown) {
+                match names.iter().position(|n| n.as_ref() == Some(name)) {
+                    Some(lane) if lane == at.1 => *to = StopAt::Own,
+                    Some(lane) => {
+                        *to = StopAt::Branch { seq: at.0, lane };
+                        stopped.push(lane);
+                    }
+                    None => {}
+                }
+            }
+        } else if !matches!(s, Step::Undo(_)) {
+            for b in s.blocks_mut() {
+                aim(b, names, at, stopped);
+            }
+        }
+    }
+}
+
 /// Which branches each one reads, and which may come to be left out.
 fn settled(mut list: Vec<Branch>) -> Vec<Branch> {
     for i in 0..list.len() {
@@ -354,7 +492,7 @@ fn settled(mut list: Vec<Branch>) -> Vec<Branch> {
             After::Items { .. } => false,
         };
         sees.sort_unstable();
-        list[i].maybe = !reached || list[i].cond.is_some();
+        list[i].maybe = !reached || list[i].cond.is_some() || list[i].stopped;
         list[i].sees = sees;
     }
     list

@@ -10230,6 +10230,8 @@ impl<'s> Parser<'s> {
             self.step_post(n, line)
         } else if self.is_kw("hold") && matches!(self.peek_n(1), Tok::Ident(_)) {
             self.step_hold(None, n, line)
+        } else if self.is_kw("stop") && matches!(self.peek_n(1), Tok::Ident(_)) {
+            self.step_stop(n, line)
         } else if self.is_kw("undo") && matches!(self.peek_n(1), Tok::Sym("{")) {
             self.step_undo(n, line)
         } else if self.is_kw("propose") && matches!(self.peek_n(1), Tok::Ident(w) if w == "rule") {
@@ -11141,8 +11143,8 @@ impl<'s> Parser<'s> {
     }
 
     /// `timeout 3d` of a wait: how long, and as written. In a way of a
-    /// `race` it may be left out, and the others end it (`true`); nowhere
-    /// else (none).
+    /// `race` it may be left out, and the others end it (`true`), or in a
+    /// branch with a name, which another may stop; nowhere else (none).
     fn waits_at_most(&mut self, line: usize) -> PResult<Option<(Lasts, String, bool)>> {
         if !self.eat_kw("timeout") {
             let open = self.racing > 0;
@@ -11762,7 +11764,11 @@ impl<'s> Parser<'s> {
             ));
         }
         if headed {
-            return Ok(self.branched(list, line, start));
+            let whole = self.branched(list, line, start);
+            if let (Step::Branches(b), 0) = (&whole, self.racing) {
+                branches::end_some_day(b)?;
+            }
+            return Ok(whole);
         }
         if list.len() > 1 {
             let list = list.into_iter().map(|b| Step::Seq(b.steps)).collect();

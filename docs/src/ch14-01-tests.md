@@ -1287,6 +1287,8 @@ What to know before relying on it:
 - The test holds what the run read. Read it before you share it, and change
   the names if they are a customer's. What the program masks
   ([What a program says of its data](ch08-03-data.md)) is masked in the journal, and so in the test.
+- It does not hold what came of the order in which steps side by side happened to end. In the test they end in the order
+  they are written. A call or an event that is no longer the same then is left out, and the command says which.
 - It says what cannot be the same twice, an id made for the run for example:
   a note names what the test does not hold.
 - A run that had not ended gives a test that ends where the run waited.

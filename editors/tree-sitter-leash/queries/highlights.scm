@@ -97,6 +97,19 @@
 (clause
   (identifier) @keyword.exception
   (#any-of? @keyword.exception "fail" "fails" "retry" "abort" "escalate" "error"))
+; `stop news, size` and `and watch while news, size { ... }`: names anywhere
+; else.
+(clause
+  .
+  (identifier) @keyword.return
+  .
+  (identifier)
+  (#eq? @keyword.return "stop"))
+(clause
+  (identifier) @keyword.repeat
+  .
+  (identifier)
+  (#eq? @keyword.repeat "while"))
 ; `undo { ... }` and `begin again(points: now)`: names anywhere else.
 (clause
   .

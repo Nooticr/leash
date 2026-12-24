@@ -7427,7 +7427,7 @@ impl<'a> Typer<'a> {
                     open.push(got);
                 }
             }
-            Step::Break(_) | Step::Continue(_) => {}
+            Step::Break(_) | Step::Continue(_) | Step::Stop(_) => {}
         }
     }
 }

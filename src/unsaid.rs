@@ -281,9 +281,11 @@ fn steps<'a>(
                 out.push(format!(
                     "{pad}    its branches run side by side, each as soon as those it comes after have ended"
                 ));
+                let stopped = b.list.iter().any(|b| b.stopped);
                 if b.list.iter().any(|b| b.maybe) {
                     out.push(format!(
-                        "{pad}    what a branch that is left out would have made is `none`"
+                        "{pad}    what a branch that is left out{} would have made is `none`",
+                        if stopped { ", or stopped," } else { "" }
                     ));
                 }
                 if b.list.iter().any(|b| crate::ast::leaves(&b.steps)) {

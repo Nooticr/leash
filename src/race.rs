@@ -83,7 +83,13 @@ impl Behind {
                 .filter(|e| {
                     matches!(
                         e["kind"].as_str(),
-                        Some("race.won" | "race.failed" | "loop.enough" | "block.left")
+                        Some(
+                            "race.won"
+                                | "race.failed"
+                                | "loop.enough"
+                                | "block.left"
+                                | "branch.stopped"
+                        )
                     )
                 })
                 .map(|e| {

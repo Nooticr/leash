@@ -90,16 +90,20 @@ workflow packing(order: Text) -> Text {
 }
 
 workflow p25_cancel_region(order: Text) -> Text {
-  let end = race {
+  parallel packed {
     run packing(order) -> sent
-    yield sent
-  } or {
-    wait for signal order_withdrawn where w.order == order timeout 30d -> w
-    yield "withdrawn"
+  } and billed {
+    ask owner -> paid: Approval { label: "Has it been paid?"  show: order }
+  } and checked {
+    call look(order: order, at: "legal") -> state: Text
+  } and withdrawn while packed, billed {
+    wait for signal order_withdrawn where w.order == order -> w
+    // These two, wherever they have got to. The check goes on.
+    stop packed, billed
   }
   // The desk is free: the region has been wound up.
-  hold desk within 0s { say "{order}: {end}" }
-  return end
+  hold desk within 0s { say "{order} is over: {state}" }
+  return sent ?? "withdrawn, and {state}"
 }
 
 // 43. Explicit termination: the run is over as soon as a `return` is reached,
@@ -163,11 +167,27 @@ test "22. Recursion" {
 test "25. Cancel region: the desk is let go of, and somebody is told" {
   run p25_cancel_region(order: "A-1") as owner
   tool pack returns "a parcel"
+  tool look takes 2h returns "lawful"
+  later 1h
   signal order_withdrawn(Order { order: "A-1" })
+  expect waiting
+  later 1h
   expect done
-  expect result == "withdrawn"
+  expect result == "withdrawn, and lawful"
+  expect called ship 0 times
   expect event workflow.cancelled in packing
   expect event notify.sent
+}
+
+test "25. Cancel region: nobody withdraws it, and nobody watches any longer" {
+  run p25_cancel_region(order: "A-1") as owner
+  tool pack returns "a parcel"
+  tool look returns "lawful"
+  tool ship returns "sent"
+  answer go with approve
+  answer paid with approve
+  expect done
+  expect result == "sent"
 }
 
 test "43. Explicit termination: over, with a question still open" {

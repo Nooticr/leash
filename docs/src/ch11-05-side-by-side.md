@@ -234,6 +234,96 @@ stop the third instead of finishing it, use a `race`, or `first 2` below.
 Which two it was is written on the journal as `deal` begins. A run picked up after a crash
 goes on with the same two, even if all three have ended by then.
 
+### Stopping some of them: `stop`, and `while`
+
+A claim is worked on from three sides: the garage is asked for a price, the other driver for
+what they saw, and the policy is read. Half way, the customer calls: there was no
+accident after all. Two of the three have nothing left to do. The third goes on, because the policy
+has to be looked at either way:
+
+*Listing 11-33c: a claim that is taken back (claim/main.leash)*
+
+```leash
+use roles { owner, clerk }
+
+type Claim { id: Text }
+signal taken_back: Claim
+
+api office {
+  url: "https://office.example/api"
+  tool policy(claim: Text) -> Text get "/policies/{claim}" "What the policy says."
+  tool book_expert(claim: Text) -> Text once post "/experts" "Books an expert to look at the car."
+  tool send_home(visit: Text) -> Text once post "/experts/off" "Calls the expert off."
+}
+
+workflow estimate(claim: Text) -> Int {
+  on cancel { notify clerk "claim {claim} was taken back" }
+  call book_expert(claim: claim) -> visit: Text
+    undo { call send_home(visit: visit) }
+  ask clerk -> price: Int { label: "What does the expert say?"  show: claim }
+  return price
+}
+
+main(claim: Text = "C-7") {
+  parallel price {
+    run estimate(claim: claim) -> cents
+  } and witness {
+    ask owner -> saw: Text { label: "What did you see?"  show: claim }
+  } and policy {
+    call policy(claim: claim) -> covered: Text
+  } and watch while price, witness {
+    wait for signal taken_back where t.id == claim -> t
+    stop price, witness
+  }
+  return "{covered}: {cents ?? 0} cents"
+}
+
+test "taken back while the expert is on the way" {
+  run main() as owner
+  tool policy takes 2h returns "covered"
+  tool book_expert returns "visit 3"
+  tool send_home returns "called off"
+  later 1h
+  signal taken_back(Claim { id: "C-7" })
+  expect called send_home
+  expect notified clerk "claim C-7 was taken back"
+  later 1h
+  expect result == "covered: 0 cents"
+}
+
+test "nobody takes it back, and nobody waits for that" {
+  run main() as owner
+  tool policy returns "covered"
+  tool book_expert returns "visit 3"
+  answer price with provide 80000
+  answer saw with provide "a red van"
+  expect called send_home 0 times
+  expect result == "covered: 80000 cents"
+}
+```
+
+**`stop price, witness`** ends the branches of those names, and the rest of the block goes on. A branch that is
+stopped is wound up as a run that is [cancelled](ch15-01-runs.md#stopping-a-run-leash-cancel) is, and is part of the run no longer:
+
+- It begins nothing new. A question it had put to a person is withdrawn, a wait ends, a model that is
+  writing is cut off, and a lock it holds is let go of.
+- A workflow under way in it plays its `undo` and its `on cancel`: the expert is called off.
+- A call that does something and has been sent is waited for: what it did, it did.
+- What the branch would have made is `none`, all of it, and the compiler knows: `cents` is an `Int?`. A
+  branch that comes `after` it is played all the same; `after 2 of` does not count it.
+
+A loop is stopped with all its items in the same way: `parallel asked { for … parallel 10 { … } }` and `stop asked`.
+The step may stand anywhere inside another branch, in an `if`, a loop or a `parallel` of its own. A branch that had ended
+by then stands as it is, with what it made.
+
+**`and watch while price, witness`** is a branch that goes on for as long as those others do. Once they
+have all ended it is stopped, and nobody waits for a customer who has no reason to call. It needs no `timeout`
+for the same reason: something else ends it. If it has stopped one of them itself, it is let
+come to its own end, so it may still say so, or put something right, in the steps after its `stop`.
+
+What ends when is on the journal: `branch.ended`, `branch.stopped`, and `branch.settled` once a stopped branch is wound up. To end the
+whole block with the first that is done, use `race`; to end the whole workflow, `return`.
+
 ### As many as an input says
 
 `for … parallel 4` plays four items of a list at once. The number may be a value of the

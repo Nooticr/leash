@@ -59,6 +59,9 @@ const IDLE: &[&str] = &[
     "block.left",
     "branch.begun",
     "branch.skipped",
+    "branch.stopped",
+    "branch.settled",
+    "branch.ended",
     "item.ended",
     "item.skipped",
     "race.won",
@@ -106,6 +109,8 @@ pub(super) struct Contest<'c, 'a> {
     pub racing: bool,
     pub seq: usize,
     pub def: u32,
+    /// Its branches may `stop` one another.
+    pub stops: Option<Arc<stops::Stops>>,
 }
 
 impl<'a> Contest<'_, 'a> {
@@ -138,8 +143,15 @@ impl<'a> Contest<'_, 'a> {
             || match &self.of {
                 Of::Ways => true,
                 Of::Items(f, _) => f.counted,
-                Of::Branches(_, counts) => counts.iter().any(Option::is_some),
+                Of::Branches(_, counts) => {
+                    self.stops.is_some() || counts.iter().any(Option::is_some)
+                }
             }
+    }
+
+    /// Whether this branch was told to stop.
+    fn told(&self, lane: usize) -> bool {
+        self.stops.as_ref().is_some_and(|s| s.told(lane))
     }
 
     /// The steps the lanes play: every way of a `race`, and every branch, has
@@ -183,17 +195,20 @@ pub(super) struct Board {
     /// whether it held of as many.
     pub such: (usize, bool),
     /// Lanes that wait, when each is looked at again, and after how long.
-    waiting: Vec<(usize, Instant, u64)>,
+    pub waiting: Vec<(usize, Instant, u64)>,
     /// What each had to go on when it was last played.
     news: HashMap<usize, News>,
     running: usize,
     /// Looked at in this walk, and begun in this one or an earlier.
     seen: HashSet<usize>,
-    begun: HashSet<usize>,
+    pub begun: HashSet<usize>,
     yields: HashMap<usize, Vec<Value>>,
     won: Vec<usize>,
     /// Those being played now.
-    under_way: HashSet<usize>,
+    pub under_way: HashSet<usize>,
+    /// Those that were stopped with a call out that does something (in a
+    /// test): it is let finish.
+    pub out: HashSet<usize>,
     /// Who left the workflow with a `return`, and with what.
     left: Option<(usize, Value)>,
     /// At their end, and by a signal: when it came. See `in_turn`.
@@ -297,6 +312,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 racing: true,
                 seq: r.seq,
                 def: r.def,
+                stops: None,
             },
             addr,
             path,
@@ -434,6 +450,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             racing: true,
             seq: f.seq,
             def: f.def,
+            stops: None,
         };
         let came = self.contest(&contest, addr, path, idx);
         self.apart = around;
@@ -473,6 +490,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         let own = at.own();
         self.grown_before(c, &at);
+        if let Some(of) = &c.stops {
+            self.stopped_before(of);
+        }
         // Decided before: it is read back, whoever would come in first now.
         let won = self.decided(c, &own);
         let failed = self.journal.recorded(&own, "race.failed", c.seq as u32);
@@ -638,9 +658,19 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let failed = |lane: usize| {
             end["data"]["lane"] == lane || list(&end["data"]["aside"]).any(|a| a[0] == lane)
         };
+        let lost = (0..c.count()).filter(|l| !kept.contains(&json!(l)) && !failed(*l));
+        self.only_heard(at, lost)
+    }
+
+    /// The signals that these lanes had heard, and done nothing with.
+    pub(super) fn only_heard(
+        &self,
+        at: &Place,
+        lanes: impl IntoIterator<Item = usize>,
+    ) -> Vec<String> {
         self.journal.with(|j| {
             let mut back: Vec<String> = vec![];
-            for lane in (0..c.count()).filter(|l| !kept.contains(&json!(l)) && !failed(*l)) {
+            for lane in lanes {
                 let mut heard: Vec<String> = vec![];
                 for e in &j.events {
                     if !at.of(lane, e["addr"].as_str().unwrap_or("")) {
@@ -863,9 +893,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             ..Board::default()
         };
         let waits = |l: &usize| match &c.of {
-            Of::Branches(list, _) => {
-                !matches!(list[*l].after, After::Start) || list[*l].cond.is_some()
-            }
+            Of::Branches(list, _) => list[*l].waits(),
             _ => false,
         };
         board.held = (0..many).filter(waits).collect();
@@ -1044,6 +1072,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let (lane, pause) = loop {
                 if b.end.is_none() {
                     let had = b.ready.len();
+                    self.take_stopped(host, c, at, &mut b);
                     self.let_begin(host, c, at, &mut b);
                     self.take_in(host, c, at, &mut b);
                     if b.end.is_some() {
@@ -1120,7 +1149,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     .0;
             };
             let again = b.seen.contains(&lane);
-            let winding_up = b.end.is_some();
+            let told = c.told(lane);
+            let winding_up = b.end.is_some() || told;
             // What somebody said meanwhile, in another process, is read.
             if again {
                 self.journal.with(|j| j.catch_up());
@@ -1148,6 +1178,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             let mut w = self.worker(&mut *host);
             w.halt = w.halt.clone().or(over.halt());
+            if let Some(of) = &c.stops {
+                w.halt = w.halt.clone().or(of.halt(lane));
+            }
             let (r, out, made) = w.lane(c, at, lane);
             let words = std::mem::take(&mut w.words);
             let spent = c.isolated && matches!(r, Err(Stop::Failed(_))) && w.spent_out();
@@ -1165,6 +1198,30 @@ impl<'a, 'h> Runtime<'a, 'h> {
             b.running -= 1;
             b.under_way.remove(&lane);
             b.words.extend(words);
+            // One that was stopped, whatever it came to since: but a run that
+            // is told to stop has all of them stop.
+            let waits = matches!(r, Err(Stop::Waiting));
+            if let (Some(of), None, None) = (&c.stops, &b.end, self.halted()) {
+                if waits && of.told(lane) {
+                    let soon = Instant::now() + Duration::from_millis(LOOK_MS.0);
+                    if !told {
+                        b.waiting.push((lane, Instant::now(), LOOK_MS.0));
+                    } else if w.still_out(|a| at.of(lane, a)) {
+                        b.out.insert(lane);
+                        b.waiting.push((lane, soon, LOOK_MS.0));
+                    } else {
+                        w.settle(c, at, &mut b, lane);
+                    }
+                    bell.notify_all();
+                    continue;
+                }
+                let whole = matches!(r, Ok(Flow::Next));
+                if !waits && !(whole && w.ends(c, at, lane) || !whole && !of.told(lane)) {
+                    w.settle(c, at, &mut b, lane);
+                    bell.notify_all();
+                    continue;
+                }
+            }
             match r {
                 // It waits: looked at again in a moment, or, if it was told
                 // to stop while it got here, once more to be wound up.

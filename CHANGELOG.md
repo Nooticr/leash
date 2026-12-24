@@ -138,8 +138,10 @@ no later step of theirs begins.
   have ended, and the third goes on. `and contacts after size if long { … }` is left out where the `if` does not hold: what it would have made is `none`, and the types say so.
 - **`for r in reviewers parallel 5 { … } once 2 as early { … }`** goes on with the first two while the others are finished (`first 2` stops them). A condition will do too: `once early.sum >= 100 as early`.
 - **`for c in claims and each signal claim where c.case == id parallel 5 { … }`**: a loop takes items that come while others are under way.
+- **`stop news, size`** ends other branches, and the rest goes on: their questions are withdrawn, their locks let go of, their workflows play `undo` and `on cancel`, and what
+  they would have made is `none`. **`and watch while news, size { … }`** is a branch that goes on only for as long as those do. Neither needs a `timeout` for what it waits for.
 - **`return` ends the workflow from inside a loop, a `parallel`, a `race` or a `hold`**, where it was refused. What is under way beside it is stopped as the ways of a race that lost are.
-- A run killed at any point goes on with the same branches, items and result. New on the journal: `branch.begun`, `branch.skipped`, `loop.grew`, `block.left`.
+- A run killed at any point goes on with the same branches, items and result. New on the journal: `branch.begun`, `branch.skipped`, `branch.stopped`, `branch.settled`, `branch.ended`, `loop.grew`, `block.left`.
 - **Answers count in the order people gave them.** Where two items of a loop with `first`, or two ways of a race, had both been answered while the run was away, the one written first in the
   program won. The one answered first does now, in a test too: a test that has them the other way round may end otherwise.
 - `main { if new { return "a" } else { return "b" } }` was refused, for a step that nobody had written. A branch that reads what another makes is told how to come after it, and

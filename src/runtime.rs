@@ -36,6 +36,7 @@ mod race;
 mod reuse;
 mod room;
 mod rubric;
+mod stops;
 mod together;
 mod turnstile;
 use turnstile::Pass;
@@ -1126,6 +1127,8 @@ pub struct Runtime<'a, 'h> {
     /// The `on fail` of each level the task being played can fail under,
     /// nearest first: for a failure that has a kind.
     levels: Vec<Level<'a>>,
+    /// The blocks around whose branches a `stop` may name, the innermost last.
+    stops: Vec<Arc<stops::Stops>>,
     autonomy: Vec<Autonomy>,
     decide: Vec<Vec<String>>,
     /// The workflows being played, the innermost last: where a call is
@@ -1375,6 +1378,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             item_at: None,
             hooks: vec![],
             levels: vec![],
+            stops: vec![],
             autonomy: vec![Autonomy::Auto],
             decide: vec![vec![]],
             flows: vec![],
@@ -1694,6 +1698,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             item_at: self.item_at,
             hooks: self.hooks.clone(),
             levels: self.levels.clone(),
+            stops: self.stops.clone(),
             autonomy: self.autonomy.clone(),
             decide: self.decide.clone(),
             flows: self.flows.clone(),
@@ -4736,6 +4741,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     Flow::Next => {}
                     flow => return Ok(flow),
                 },
+                Step::Stop(s) => self.stop_step(s, addr, path, idx)?,
                 Step::Post(po) => {
                     let metric = self
                         .file
