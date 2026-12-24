@@ -175,6 +175,17 @@ pub fn let_go(house: &str, on: &[Want], next: Option<&[&str]>) {
     }
 }
 
+/// A note was written, or a figure posted: a run may stand parked until it is
+/// as it says (`until.rs`).
+pub fn written() {
+    let mut l = line();
+    let l = l.as_mut().expect("just made");
+    if l.parked {
+        l.freed = true;
+        SERVER.notify_one();
+    }
+}
+
 /// Whether runs stand parked on a lock, as the server's look at them found.
 pub fn parked(some: bool) {
     line().as_mut().expect("just made").parked = some;

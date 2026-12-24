@@ -747,6 +747,7 @@ impl Step {
                 if let Some(Width::Of(e, _)) = &mut f.parallel {
                     out.push(e);
                 }
+                out.extend(f.more.iter_mut().flat_map(|m| m.cond.iter_mut()));
             }
             Step::If(i) => out.push(&mut i.cond),
             Step::Repeat(r) => {
@@ -771,6 +772,10 @@ impl Step {
             Step::WaitSignal(w) => {
                 out.extend(w.long.value_mut());
                 out.extend(w.cond.iter_mut());
+            }
+            Step::WaitHeld(w) => {
+                out.extend(w.long.value_mut());
+                out.push(&mut w.cond);
             }
             Step::Follow(f) => {
                 out.push(&mut f.until);
@@ -853,6 +858,14 @@ impl Step {
             }
             Step::Wait(w) => out.extend(w.how.value_mut()),
             Step::Made(u) => out.extend(u.args.iter_mut()),
+            Step::Branches(b) => {
+                for one in &mut b.list {
+                    out.extend(one.cond.iter_mut().map(|(e, _)| e));
+                    if let After::Some { n, .. } | After::Items { n, .. } = &mut one.after {
+                        out.push(n);
+                    }
+                }
+            }
             Step::Parallel(..)
             | Step::Race(_)
             | Step::Undo(_)
@@ -872,6 +885,7 @@ impl Step {
             Step::Follow(f) => vec![&mut f.look, &mut f.steps],
             Step::Watch(w) => vec![&mut w.look],
             Step::Parallel(steps, _) | Step::Seq(steps) => vec![steps],
+            Step::Branches(b) => b.list.iter_mut().map(|b| &mut b.steps).collect(),
             Step::Race(r) => r.ways.iter_mut().collect(),
             Step::Hold(h) => std::iter::once(&mut h.steps).chain(&mut h.els).collect(),
             Step::Undo(u) => vec![&mut u.steps],
@@ -1652,9 +1666,29 @@ pub struct WaitSignal {
     /// `timeout days * 1d`: worked out as the wait begins.
     pub long: Lasts,
     pub open: bool,
+    /// `from now`: one said before the wait began is not heard.
+    pub fresh: bool,
     /// The name given the value: the signal's type with `?`, none when the
     /// time ran out.
     pub out_name: String,
+    pub line: usize,
+    pub num: usize,
+    pub def: u32,
+}
+
+/// `wait until desk.free > 0 timeout 3d -> held`: until what the program
+/// keeps (its notes, the team's figures) is as the condition says.
+#[derive(Debug, Clone)]
+pub struct WaitHeld {
+    pub cond: Expr,
+    pub cond_src: String,
+    /// As for a signal: how long at the most, and whether it may leave that
+    /// to the other ways of a `race`.
+    pub timeout: String,
+    pub long: Lasts,
+    pub open: bool,
+    /// Whether it held in time. With no name, one that did not fails.
+    pub out_name: Option<String>,
     pub line: usize,
     pub num: usize,
     pub def: u32,
@@ -3446,6 +3480,12 @@ pub struct For {
     /// `as it comes`: what it goes through is read from an answer that is
     /// still being written (`crate::runtime`, `coming.rs`).
     pub coming: bool,
+    /// `and each signal claim where claim.case == id`: every such signal is
+    /// one more item, for as long as an item of the loop is under way.
+    pub more: Option<More>,
+    /// `} once 3 as early { ... }` follows it: which items came in, and in
+    /// what order, is asked by the branch beside it.
+    pub counted: bool,
     pub steps: Vec<Step>,
     pub line: usize,
     pub seq: usize,
@@ -3466,6 +3506,92 @@ impl For {
             }
             _ => None,
         }
+    }
+}
+
+/// `and each signal claim where claim.case == id`, after what a loop goes
+/// through. The item is under the loop's own name in the condition.
+#[derive(Debug, Clone)]
+pub struct More {
+    pub signal: String,
+    pub cond: Option<Expr>,
+    pub cond_src: String,
+    pub line: usize,
+    pub num: usize,
+    pub def: u32,
+}
+
+/// `parallel` with branches that say when they begin, or whether they do.
+#[derive(Debug, Clone)]
+pub struct Branches {
+    pub list: Vec<Branch>,
+    pub line: usize,
+    /// Which block of its workflow this is, as for an `if`.
+    pub seq: usize,
+    pub def: u32,
+}
+
+/// `report after news, prices if long { ... }`.
+#[derive(Debug, Clone)]
+pub struct Branch {
+    pub name: Option<String>,
+    pub after: After,
+    /// `if long`: asked as the branch would begin.
+    pub cond: Option<(Expr, String)>,
+    pub steps: Vec<Step>,
+    pub line: usize,
+    /// Its head as it is written: when it begins, and whether.
+    pub def: u32,
+    /// The branches whose results it reads, those it is after and those they
+    /// were after in turn; and whether each is sure to have been played.
+    pub sees: Vec<(usize, bool)>,
+    /// It may come to be left out, and what it makes is then `none`.
+    pub maybe: bool,
+}
+
+/// What a branch waits for before it begins.
+#[derive(Debug, Clone)]
+pub enum After {
+    /// Nothing: it begins with the block.
+    Start,
+    /// `after a, b`: these branches have ended, or were left out.
+    All(Vec<usize>),
+    /// `after 2 of a, b, c`: so many of them have ended.
+    Some {
+        of: Vec<usize>,
+        n: Expr,
+        src: String,
+    },
+    /// `for ... { ... } once 2 as early { ... }`: so many items of the loop,
+    /// which is the branch before it, have come in. What they yielded is
+    /// under the name. `once early.sum >= 100 as early`: as soon as what has
+    /// come in is such (`when`).
+    Items {
+        n: Expr,
+        src: String,
+        name: Option<String>,
+        when: bool,
+    },
+}
+
+impl Branch {
+    /// `report after news, prices if long`, as it is written.
+    pub fn head(&self, all: &[Branch]) -> String {
+        let names = |l: &[usize]| -> String {
+            let of = l.iter().map(|i| all[*i].name.clone().unwrap_or_default());
+            of.collect::<Vec<_>>().join(", ")
+        };
+        let mut said: Vec<String> = self.name.iter().cloned().collect();
+        match &self.after {
+            After::Start => {}
+            After::All(of) => said.push(format!("after {}", names(of))),
+            After::Some { of, src, .. } => said.push(format!("after {src} of {}", names(of))),
+            After::Items { src, .. } => said.push(format!("once {src}")),
+        }
+        if let Some((_, src)) = &self.cond {
+            said.push(format!("if {src}"));
+        }
+        said.join(" ")
     }
 }
 
@@ -3745,6 +3871,10 @@ pub enum Step {
     /// `parallel { ... }`: different steps side by side. None reads what
     /// another produces; all of it is there once the block ends.
     Parallel(Vec<Step>, usize),
+    /// `parallel news { ... } and report after news if long { ... }`: the
+    /// same, where a branch waits for others, is played only if something
+    /// holds, or leaves the workflow with a `return`.
+    Branches(Branches),
     /// `race { ... } or { ... }`.
     Race(Race),
     /// The check, its line, its number among the blocks of its workflow, and
@@ -3774,6 +3904,7 @@ pub enum Step {
     Emit(Emit),
     /// `wait for signal name where ... timeout 3d -> reply`
     WaitSignal(WaitSignal),
+    WaitHeld(Box<WaitHeld>),
     /// `follow tool(...) -> now: T every 30m for 2d until ... { ... }`
     Follow(Follow),
     /// What a top-level `watch` plays, on its schedule.
@@ -3805,6 +3936,7 @@ impl Step {
             Step::Follow(f) => vec![&f.look, &f.steps],
             Step::Watch(w) => vec![&w.look],
             Step::Parallel(steps, _) | Step::Seq(steps) => vec![steps],
+            Step::Branches(b) => b.list.iter().map(|b| b.steps.as_slice()).collect(),
             Step::Race(r) => r.ways.iter().map(Vec::as_slice).collect(),
             Step::Undo(u) => vec![&u.steps],
             Step::Hold(h) => std::iter::once(&h.steps)
@@ -3815,11 +3947,18 @@ impl Step {
         }
     }
 
-    /// The first wait for a signal among its steps that ends only when the
-    /// signal comes. A `race` has another way that ends it.
-    pub fn waits_open(&self) -> Option<&WaitSignal> {
+    /// The first wait among its steps that ends only when what it waits for
+    /// comes: its line, and how it is written with an end. A `race` has
+    /// another way that ends it.
+    pub fn waits_open(&self) -> Option<(usize, String)> {
         match self {
-            Step::WaitSignal(w) if w.open => Some(w),
+            Step::WaitSignal(w) if w.open => Some((
+                w.line,
+                format!("wait for signal {} timeout 3d -> {}", w.signal, w.out_name),
+            )),
+            Step::WaitHeld(w) if w.open => {
+                Some((w.line, format!("wait until {} timeout 3d", w.cond_src)))
+            }
             Step::Race(_) => None,
             s => s.blocks().into_iter().flatten().find_map(Step::waits_open),
         }
@@ -3828,7 +3967,7 @@ impl Step {
     /// Whether its steps are played in branches, side by side.
     pub fn parts(&self) -> bool {
         match self {
-            Step::Parallel(..) | Step::Race(_) => true,
+            Step::Parallel(..) | Step::Branches(_) | Step::Race(_) => true,
             Step::For(f) => f.parallel.is_some(),
             _ => false,
         }
@@ -3847,6 +3986,7 @@ impl Step {
             Step::Wait(w) => Some(w.num),
             Step::Emit(e) => Some(e.num),
             Step::WaitSignal(w) => Some(w.num),
+            Step::WaitHeld(w) => Some(w.num),
             Step::Follow(f) => Some(f.num),
             Step::Watch(w) => Some(w.num),
             Step::Post(p) => Some(p.num),
@@ -3858,6 +3998,7 @@ impl Step {
             | Step::If(_)
             | Step::Repeat(_)
             | Step::Parallel(..)
+            | Step::Branches(_)
             | Step::Race(_)
             | Step::Ensure(..)
             | Step::Return(..)
@@ -3882,6 +4023,7 @@ impl Step {
             Step::If(i) => i.line,
             Step::Repeat(r) => r.line,
             Step::Race(r) => r.line,
+            Step::Branches(b) => b.line,
             Step::Parallel(_, l)
             | Step::Ensure(_, l, _, _)
             | Step::Return(_, l)
@@ -3895,6 +4037,7 @@ impl Step {
             Step::Wait(w) => w.line,
             Step::Emit(e) => e.line,
             Step::WaitSignal(w) => w.line,
+            Step::WaitHeld(w) => w.line,
             Step::Follow(f) => f.line,
             Step::Watch(w) => w.line,
             Step::Post(p) => p.line,
@@ -3923,7 +4066,7 @@ impl Step {
             Step::If(i) if i.arm => format!("match arm {}", i.src),
             Step::If(i) => format!("if {}", i.src),
             Step::Repeat(r) => format!("repeat until {}", r.src),
-            Step::Parallel(..) => "parallel".into(),
+            Step::Parallel(..) | Step::Branches(_) => "parallel".into(),
             Step::Race(_) => "race".into(),
             Step::Ensure(e, ..) => format!("ensure {}", e.src()),
             Step::Return(..) => "return".into(),
@@ -3938,6 +4081,7 @@ impl Step {
             Step::Wait(w) => format!("wait {}", w.time),
             Step::Emit(e) => format!("emit {}", e.signal),
             Step::WaitSignal(w) => format!("wait for signal {}", w.signal),
+            Step::WaitHeld(w) => format!("wait until {}", w.cond_src),
             Step::Follow(_) => "follow".into(),
             Step::Watch(w) => format!("watch {}", w.signal),
             Step::Post(p) => format!("post {}", p.metric),
@@ -3989,6 +4133,9 @@ pub fn ends(steps: &[Step]) -> bool {
         Some(Step::Hold(h)) => ends(&h.steps) && h.els.as_ref().is_none_or(|e| ends(e)),
         // A `match`: what it looks at, and the `if`s it stands for.
         Some(Step::Seq(list)) => ends(list),
+        // Whoever wins a race leaves; of branches, one that is always played.
+        Some(Step::Race(r)) => r.ways.iter().all(|w| ends(w)),
+        Some(Step::Branches(b)) => b.list.iter().any(|b| !b.maybe && ends(&b.steps)),
         _ => false,
     }
 }
@@ -4002,14 +4149,23 @@ pub fn begins_again(steps: &[Step]) -> Option<usize> {
     })
 }
 
-/// Whether a workflow of these steps returns somewhere: at its end, or in an
-/// `if` or a `hold` it leaves early.
+/// Whether a workflow of these steps returns somewhere: at its end, or in a
+/// block it leaves early (an `undo` is no way out).
 pub fn returns(steps: &[Step]) -> bool {
     steps.iter().any(|s| match s {
         Step::Return(..) => true,
         Step::Run(r) => r.again,
-        Step::If(_) | Step::Hold(_) | Step::Seq(_) => s.blocks().into_iter().any(returns),
-        _ => false,
+        Step::Undo(_) => false,
+        _ => s.blocks().into_iter().any(returns),
+    })
+}
+
+/// The same of a `return` alone.
+pub fn leaves(steps: &[Step]) -> bool {
+    steps.iter().any(|s| match s {
+        Step::Return(..) => true,
+        Step::Undo(_) => false,
+        _ => s.blocks().into_iter().any(leaves),
     })
 }
 

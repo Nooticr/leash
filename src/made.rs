@@ -380,9 +380,17 @@ impl Walk<'_> {
                     e.line,
                     format!("`emit {}` says a signal to the world outside the run: a workflow written by an agent does not", e.signal),
                 ),
+                Step::For(For { more: Some(m), .. }) => self.err(
+                    m.line,
+                    "a workflow written by an agent does not wait for a signal from outside the run".into(),
+                ),
                 Step::WaitSignal(_) => self.err(
                     0,
                     "a workflow written by an agent does not wait for a signal from outside the run".into(),
+                ),
+                Step::WaitHeld(w) => self.err(
+                    w.line,
+                    "a workflow written by an agent does not wait for what is done outside the run".into(),
                 ),
                 Step::Watch(_) => self.err(0, "a workflow written by an agent does not `watch`".into()),
                 Step::Keep(k) => self.err(

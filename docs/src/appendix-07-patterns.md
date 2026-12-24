@@ -17,13 +17,15 @@ A workflow is named by the numbers it is for: `p16_deferred_choice`,
 leash test examples/patterns
 ```
 
-The tables below are ours: 30 of the forty-three are called *yes*, written as they are described, and 13 *another
+The tables below are ours: 38 of the forty-three are called *yes*, written as they are described, and 5 *another
 way*, where the work comes out the same but the program is not a drawing of the pattern. Leash has blocks and no arrows, so
-patterns that lead from anywhere to anywhere become a loop or a run each.
+a pattern that leads from anywhere to anywhere becomes a loop.
 
 **Somebody else rated it lower.** In December 2026 four readers who had never seen Leash rated it by the initiative's own criteria, with this book
 and the compiler. They gave direct support to 23 of these forty-three, partial support to 19 and none to one, the general synchronizing merge (38): a
-merge that finds out by itself whether another branch may still come. The page
+merge that finds out by itself whether another branch may still come. **That was before** a branch could come `after` others,
+be left out, or `return`, and before a loop could go on after the first few or take more items (9, 15, 28, 30, 31, 34, 36 to 38 and 43 below); nobody
+has rated these. The page
 [*Published workflows*](https://github.com/nooticr/leash/blob/main/compare/published/README.md#the-thirteenth-by-somebody-elses-list)
 has their verdicts and their programs, and where to be careful with them.
 
@@ -39,26 +41,24 @@ has their verdicts and their programs, and where to be careful with them.
 | 3 | Synchronization | yes | the end of the `parallel` block |
 | 4 | Exclusive Choice | yes | `if`, `match` |
 | 5 | Simple Merge | yes | the step after the `if`; `yield` hands the value out |
-| 6 | Multi-Choice | yes | a `parallel` of `if`s |
+| 6 | Multi-Choice | yes | `parallel papers if abroad { … } and cover if dear { … }` |
 | 7 | Structured Synchronizing Merge | yes | its end: only the branches begun are waited for |
 | 8 | Multi-Merge | another way | what follows is written in the loop's body, and is played for each branch |
-| 9 | Structured Discriminator | another way | `spawn` each, then one `wait for signal`: the others go on as runs of their own |
-| 28 | Blocking Discriminator | another way | a loop: each round has a join of its own, and the next begins after it |
+| 9 | Structured Discriminator | yes | a branch that comes `after 1 of north, south` |
+| 28 | Blocking Discriminator | yes | the same in a loop: the next round begins once every branch of this one has ended |
 | 29 | Cancelling Discriminator | yes | `race { … } or { … }` |
-| 30 | Structured Partial Join | another way | `spawn` each, then as many `wait for signal` as are needed |
-| 31 | Blocking Partial Join | another way | as 28, with `first N` |
+| 30 | Structured Partial Join | yes | a branch that comes `after 2 of north, south, east` |
+| 31 | Blocking Partial Join | yes | `for … parallel … { … } once 2 { … }` in a loop |
 | 32 | Cancelling Partial Join | yes | `for … parallel … first N` |
 | 33 | Generalised AND-Join | another way | a run for each case, with a `parallel` of two `wait for signal` |
-| 34 | Static Partial Join for Multiple Instances | another way | as 30 |
+| 34 | Static Partial Join for Multiple Instances | yes | `for … parallel … { … } once 2 as first { … }` |
 | 35 | Cancelling Partial Join for Multiple Instances | yes | `for … parallel … first N` |
-| 37 | Local Synchronizing Merge | another way | blocks inside blocks: each merge has its split, so what to wait for is always known |
-| 38 | General Synchronizing Merge | another way | the same, with a loop in a branch |
+| 37 | Local Synchronizing Merge | yes | a branch that comes `after papers, value`, either of which may be left out by its `if` |
+| 38 | General Synchronizing Merge | yes | the same, where what one branch found says whether another will come |
 
 The *discriminator* and *partial join* come in two sorts. When the first is in,
-the others are stopped (29, 32, 35), or they go on and nobody waits for them (9,
-30, 34). Leash has a word for the first sort. In the second, what goes on
-outlives the step that began it, and what outlives a step is a run of its own,
-with its own journal, its own failure and its own record.
+the others are stopped (29, 32, 35: `race` and `first`), or they go on and are finished (9,
+30, 34: `after 2 of` and `once`), beside what follows the first. Work that goes on after the whole workflow has ended is a run of its own: `spawn` it.
 
 ## The same work many times
 
@@ -69,10 +69,10 @@ with its own journal, its own failure and its own record.
 | 12 | Multiple Instances without Synchronization | yes | `for x in xs { spawn … }` |
 | 13 | Multiple Instances with a Priori Design-Time Knowledge | yes | `for n in range(1, 3) parallel 3 { … }` |
 | 14 | Multiple Instances with a Priori Run-Time Knowledge | yes | `for x in xs parallel 5 { … }` |
-| 15 | Multiple Instances without a Priori Run-Time Knowledge | another way | a `queue`, worked off in rounds: what a round adds is done in the next |
+| 15 | Multiple Instances without a Priori Run-Time Knowledge | yes | `for w in witnesses and each signal came_forward parallel 10 { … }`; or a `queue`, which holds nobody twice, worked off in rounds |
 | 26 | Cancel Multiple Instance Activity | yes | a `race` of the loop and a signal |
 | 27 | Complete Multiple Instance Activity | yes | a `race` with a deadline in each item: those that ended are kept |
-| 36 | Dynamic Partial Join for Multiple Instances | another way | `repeat … until`, one after the other: the condition is read after each |
+| 36 | Dynamic Partial Join for Multiple Instances | another way | 15, with `once so_far.len >= 3 && … as so_far { … }`: the condition is read after each. Items that come once it holds are played too, where the pattern takes no more |
 | 41 | Thread Merge | yes | the end of the loop |
 | 42 | Thread Split | yes | `for … parallel` |
 
@@ -103,7 +103,7 @@ with its own journal, its own failure and its own record.
 | 21 | Structured Loop | yes | `repeat … until`, `for`, `break` |
 | 22 | Recursion | yes | a workflow that says `depth: 5` runs itself; an `fn` calls itself |
 | 25 | Cancel Region | yes | a `race` of a `run` and a signal: its locks are let go of and its `on cancel` played |
-| 43 | Explicit Termination | yes | a `race` around the whole: the way that comes in ends it, and it ends well |
+| 43 | Explicit Termination | yes | `return`, wherever it stands: what is under way beside it is stopped, and the run ends well |
 
 **Why a workflow that runs itself says how deep.** Its [plan](ch04-02-the-plan.md) is
 known before it runs: how many steps there are, which of them a person approves,

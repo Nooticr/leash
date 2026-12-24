@@ -38,11 +38,12 @@ workflow p04_p05_choose_and_merge(order: Text, abroad: Bool) -> Text {
 // 6. Multi-choice, and 7. Structured synchronizing merge: any of the
 // branches, or all, or none; what follows waits for those that were begun.
 workflow p06_p07_some_of_them(order: Text, abroad: Bool, dear: Bool) -> Text {
-  parallel {
-    let form = if abroad { call declare(order: order) -> f: Text  yield f } else { yield "-" }
-    let cover = if dear { call insure(order: order) -> c: Text  yield c } else { yield "-" }
+  parallel papers if abroad {
+    call declare(order: order) -> form: Text
+  } and value if dear {
+    call insure(order: order) -> cover: Text
   }
-  call ship(order: order, with: "{form} {cover}") -> sent: Text
+  call ship(order: order, with: "{form ?? "-"} {cover ?? "-"}") -> sent: Text
   return sent
 }
 
@@ -57,28 +58,42 @@ workflow p08_multi_merge(order: Text, by: List<Text>) -> Int {
   return filed.len
 }
 
-// 37. Local synchronizing merge, and 38. General synchronizing merge: whatever
-// was begun is waited for, though which it is was chosen on the way, one goes
-// round until it is satisfied and another has branches of its own.
-workflow p37_p38_whatever_was_begun(order: Text, abroad: Bool) -> Text {
-  parallel {
-    let looked = repeat up to 3 until good {
+// 37. Local synchronizing merge: the letter waits for each of the two that is
+// being done, and not for one that is not. Which that is was known as the
+// block began. The parcel meanwhile waits for neither.
+workflow p37_those_begun(order: Text, abroad: Bool, dear: Bool) -> Text {
+  parallel papers if abroad {
+    call declare(order: order) -> form: Text
+  } and value if dear {
+    call insure(order: order) -> cover: Text
+  } and parcel {
+    call pack(order: order) -> packed: Text
+  } and letter after papers, value {
+    call file(order: order, what: "{form ?? "-"} {cover ?? "-"}") -> note: Text
+  }
+  return "{packed}, {note}"
+}
+
+// 38. General synchronizing merge: whether a branch may still come is not
+// known as the block begins. The review goes round until it is satisfied, and
+// only what it found says whether there will be a cover to wait for. The parcel
+// leaves once all that can still come has come, and no later.
+workflow p38_those_still_to_come(order: Text, abroad: Bool) -> Text {
+  parallel look {
+    let rounds = repeat up to 3 until good {
       call review(order: order, by: "ana") -> good: Bool
       yield round
     }
-  } and {
-    let papers = if abroad {
-      parallel {
-        call declare(order: order) -> form: Text
-        call insure(order: order) -> cover: Text
-      }
-      yield "{form} and {cover}"
-    } else {
-      yield "no papers"
-    }
-    call file(order: order, what: papers) -> note: Text
+  } and papers if abroad {
+    call declare(order: order) -> form: Text
+  } and value after look, papers if rounds > 1 {
+    call insure(order: order) -> cover: Text
+  } and gift after look if rounds == 1 {
+    call change(order: order, to: "gift wrap") -> wrapped: Text
+  } and leave after papers, value, gift {
+    call ship(order: order, with: "{form ?? "-"} {cover ?? "-"} {wrapped ?? "-"}") -> sent: Text
   }
-  return "looked at {looked} times, {papers}"
+  return sent
 }
 
 test "1. Sequence" {
@@ -134,18 +149,39 @@ test "8. Multi-merge" {
   expect result == 3
 }
 
-test "37, 38. Whatever was begun: abroad" {
-  run p37_p38_whatever_was_begun(order: "A-1", abroad: true)
-  tool review returns true
-  tool declare returns "form 7"
+test "37. Those begun: one of the two" {
+  run p37_those_begun(order: "A-1", abroad: false, dear: true)
   tool insure returns "cover 3"
-  tool file when what == "form 7 and cover 3" returns "kept"
-  expect result == "looked at 1 times, form 7 and cover 3"
+  tool pack takes 2h returns "a parcel"
+  tool file when what == "- cover 3" returns "kept"
+  // The letter is written while the parcel is being packed.
+  expect called file
+  expect waiting
+  later 2h
+  expect result == "a parcel, kept"
 }
 
-test "37, 38. Whatever was begun: at home" {
-  run p37_p38_whatever_was_begun(order: "A-1", abroad: false)
+test "37. Those begun: neither" {
+  run p37_those_begun(order: "A-1", abroad: false, dear: false)
+  tool pack returns "a parcel"
+  tool file when what == "- -" returns "kept"
+  expect result == "a parcel, kept"
+}
+
+test "38. Those still to come: it went round twice, and a cover comes" {
+  run p38_those_still_to_come(order: "A-1", abroad: true)
+  tool review returns false then returns true
+  tool declare returns "form 7"
+  tool insure returns "cover 3"
+  tool ship when with == "form 7 cover 3 -" returns "sent"
+  expect result == "sent"
+}
+
+test "38. Those still to come: no cover will, and nobody waits for one" {
+  run p38_those_still_to_come(order: "A-1", abroad: false)
   tool review returns true
-  tool file when what == "no papers" returns "kept"
-  expect result == "looked at 1 times, no papers"
+  tool change returns "wrapped"
+  tool ship when with == "- - wrapped" returns "sent"
+  expect called insure 0 times
+  expect result == "sent"
 }

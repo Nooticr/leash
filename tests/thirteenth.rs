@@ -959,10 +959,17 @@ fn a_mistake_is_told_the_form_that_was_meant() {
         "task go -> x: Text { by: a  goal \"go\" }",
         "`goal` is followed by `:`",
     );
-    of("wait until n < 85", "no condition is waited for: `follow ");
+    of(
+        "wait until n < 85",
+        "a wait until something holds has an end",
+    );
+    of(
+        "wait until n < 85 timeout 3d",
+        "nothing it reads changes while the run waits",
+    );
     of(
         "parallel if n > 1 { call slow(s: 1) -> x: Text }",
-        "what goes side by side stands in a block",
+        "this `parallel` has one branch",
     );
     of(
         "parallel { { call slow(s: 1) -> x: Text  say x } { call slow(s: 2) -> y: Text } }",

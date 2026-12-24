@@ -163,6 +163,7 @@ pub mod ucp;
 pub mod unchecked;
 pub mod unrecorded;
 pub mod unsaid;
+pub mod until;
 pub mod uuid;
 mod vectors;
 pub mod versions;
@@ -3495,12 +3496,13 @@ pub(crate) fn standing(j: &Journal, journal: &str) -> Result<Value, String> {
             "task.attempt_failed" => "retrying",
             "workflow.done" | "task.done" | "ask.done" => "done",
             "workflow.failed" | "task.failed" | "ask.rejected" => "failed",
-            "ask.waiting" | "signal.waiting" => "waiting",
+            "ask.waiting" | "signal.waiting" | "until.waiting" => "waiting",
             // A workflow it started as a tool waits on a person: so does
             // the task, until the answer is in and it goes on.
             "workflow.waiting" => "waiting",
             "task.attempt_resumed" => "running",
-            "signal.received" | "signal.timeout" | "follow.done" | "watch.done" => "done",
+            "signal.received" | "signal.timeout" | "until.held" | "until.timeout"
+            | "follow.done" | "watch.done" => "done",
             "call.done" => "done",
             "call.failed" => "failed",
             "tool.called" => {
@@ -3597,6 +3599,12 @@ pub(crate) fn standing(j: &Journal, journal: &str) -> Result<Value, String> {
     let wakes_at = wakes_at
         .into_iter()
         .chain(waits_for.iter().filter_map(|w| w["until"].as_u64()))
+        .min();
+    // So does one until a condition holds.
+    let waits_until = until::open_waits(&j.events);
+    let wakes_at = wakes_at
+        .into_iter()
+        .chain(waits_until.iter().filter_map(|w| w["until"].as_u64()))
         .min();
     // So does a wait for a lock; the run goes on before that, when the lock
     // is let go of.
@@ -3814,7 +3822,7 @@ pub(crate) fn standing(j: &Journal, journal: &str) -> Result<Value, String> {
         "origin": j.events[0]["data"]["origin"],
         // Lines of the file that are not events: none, or what a crash cut.
         "unread_lines": j.unread,
-        "pending": pending, "wakes_at": wakes_at, "waits_for": waits_for, "waits_lock": waits_lock, "waits_room": waits_room,
+        "pending": pending, "wakes_at": wakes_at, "waits_for": waits_for, "waits_lock": waits_lock, "waits_until": waits_until, "waits_room": waits_room,
         "follows": follows, "output": output, "reason": reason,
         "cancelled": cancelled, "cancelling": cancelling, "paused": paused,
         "at_work": at_work, "told": tell::shown(journal, &j.events),
@@ -4769,6 +4777,14 @@ pub fn signals_to_hear(journal: &str) -> Vec<String> {
         return vec![];
     };
     inbox::to_hear(&j.events, &inbox::FileInbox::beside(journal))
+}
+
+/// How the notes and figures that a run waits to see change stand, where that
+/// is news to it (`until::news`): it should be played now.
+pub fn changed_for(journal: &str, last: Option<&Value>) -> Option<Value> {
+    let j = Journal::existing(journal).ok()?;
+    let beside = std::path::Path::new(journal).with_file_name("board.json");
+    until::news(&j.events, &board::FileBoard(beside), last)
 }
 
 /// What a signal from outside did when it arrived.

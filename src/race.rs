@@ -1,5 +1,5 @@
-//! What is left behind when a `race` has been won, or when a loop has the
-//! `first N` it was asked for: the places of those that lost. A question put
+//! What is left behind when a `race` has been won, when a loop has the `first
+//! N` it was asked for, or when a branch or an item has left the workflow: the places of those that lost. A question put
 //! there is withdrawn, a wait begun there wakes nobody, a step not played
 //! there is not owed. Whoever reads a journal (`status`, the audit, the
 //! server that wakes a run) asks here, so that all of them read it alike.
@@ -83,7 +83,7 @@ impl Behind {
                 .filter(|e| {
                     matches!(
                         e["kind"].as_str(),
-                        Some("race.won" | "race.failed" | "loop.enough")
+                        Some("race.won" | "race.failed" | "loop.enough" | "block.left")
                     )
                 })
                 .map(|e| {

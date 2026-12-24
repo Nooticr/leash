@@ -369,7 +369,9 @@ for control: 30 of the 43 *as they are described*, where the reader gives 23.
 
 **Since:** a question for one person, or for anyone but these; taking it in hand and passing it on; queues that people work, and a list of what waits for each; a word to
 the program when an item is late or closed ([Work given to people](../../docs/src/ch11-08-people.md)). That is meant for the patterns 1, 5, 7, 14, 21, 22, 23, 27 and 30 of
-the resources. The 19 faults the four found are mended too, and most of what they said of messages and pages; six tests that showed a fault say the contrary now, each marked in its file. Nobody has rated
+the resources. For control: a branch that comes `after` others, or after some of them, or is left out; a loop that goes on after the first few (`once`) and that takes
+items while others are under way; a `return` that ends the workflow from anywhere
+([Side by side](../../docs/src/ch11-05-side-by-side.md)). That is meant for 6, 9, 15, 28, 30, 31, 34, 36, 37, 38, 41 and 43. The 19 faults the four found are mended too, and most of what they said of messages and pages; six tests that showed a fault say the contrary now, each marked in its file. Nobody has rated
 any of it again: the figures above are those of the day.
 
 ## What it was worth

@@ -4391,6 +4391,8 @@ main {
   <steps>
   yield <value>
 }
+[<name> =] for <item> in <list> parallel <N> { ... } once <count | condition> [as <early>] { <steps> }
+[<name> =] for <item> in <list> and each signal <signal> [where <condition>] parallel <N> { ... }
 [<name> =] for <item> in <answer>[.sentences | .lines | .paragraphs] as it comes { ... }
 for (<a>, <b>) in <list of tuples> { ... }
 ```
@@ -4403,6 +4405,11 @@ yields, in the order of the list, whatever order they finish in.
   person does not hold the others back.
 - `first N`: the loop gives the first N items that yield, and stops the rest as
   a [race](#race) stops its other ways. Fewer, when the list ends before.
+- `once 2 as early { … }`, after the loop: its steps are played once, as soon as two items have yielded, beside
+  those still under way. `early` is what they yielded, in the order they came, for this block alone. A condition that
+  reads it, `once early.sum >= 100 as early`, is asked each time an item comes in.
+- `and each signal claim where c.case == id`: each signal that fits is one item more. The loop ends when no item is
+  under way and none has come. With `parallel`; without `first` and `trip`.
 - Without `isolated`, a failure stops the loop and the run: no new item is begun, and those under way end where they are, before their next step.
 - `isolated as lost`: an item that fails is set aside; the others go on.
   The loop gives what the others yielded, and `lost` is a
@@ -4642,6 +4649,7 @@ main(asks: Text = "Tell me a story.") -> Text {
 ```leash,fragment
 parallel { <step> <step> ... }
 parallel { <steps> } and { <steps> } [and { <steps> } ...]
+parallel [<name>] [if <condition>] { ... } and [<name>] [after <a>, <b> | after <N> of <a>, <b>, <c>] [if <condition>] { ... }
 ```
 
 **Meaning.** Work side by side, all of it waited for. In the first form each
@@ -4651,7 +4659,12 @@ there once the block ends, by its name.
 
 - A `let`, `ensure`, `yield`, `fail`, `return`, `break` or `continue` is refused
   in the first form, where it would follow nothing.
-- A branch may hold any step, but hands nothing out: no `yield`, no `return`.
+- A branch may hold any step, but no `yield`. Its `return` ends the workflow, and stops the others.
+- `and report after news, size { … }`: this branch begins once those have ended, and reads what they made. They are written above it.
+- `after 2 of a, b, c`: once two have ended; the third goes on. What any of them makes may be `none` in this branch.
+- `if long`: whether the branch is played, asked as it would begin. What one that is left out would make is `none`, and has a type that says so (`Text?`). A
+  branch that comes after it is played all the same.
+- Journal: `branch.begun`, `branch.skipped`, `block.left`.
 - When a branch fails, the workflow fails, and the others are stopped: a wait, a question or a model's answer ends there, a call under way is let finish, and no later step of theirs begins.
 - Two steps, or two branches, may not give the same name.
 
@@ -4927,8 +4940,8 @@ time, the `else` is played, or the step fails and says who holds them.
 `shared` holds a lock with others who hold it `shared`. Several are taken
 together, or none is. A name the block makes is read after it, unless there
 is an `else`; with a name of its own, a `hold` is what its blocks `yield`. A
-`hold` inside another takes only locks declared after those around it, and a
-`return` inside one is refused. Journal: `lock.waiting`, `lock.taken`,
+`hold` inside another takes only locks declared after those around it. A
+`return` in one lets go of it and ends the workflow. Journal: `lock.waiting`, `lock.taken`,
 `lock.timeout`, `lock.released`.
 
 **Example.**
@@ -5292,8 +5305,8 @@ yield <value>
 
 **Meaning.** `return` ends the workflow with its result, which must have the
 workflow's type. In a branch of an `if` or a `match` it ends the workflow from there, and
-what comes after the branch is not played. It is refused in a loop, a `parallel` and a
-`race`, which `break` and `yield` leave. A step written after `return` is refused. `yield` is the
+what comes after the branch is not played. In a loop, a `parallel`, a `race` or a `hold` it ends the workflow too: what
+is under way beside it is stopped, as the ways of a race that lost are. It is refused in an `undo`, a `follow` and a `watch`. A step written after `return` is refused. `yield` is the
 value a block hands out: each item of a `for`, each round of a `repeat`, a
 branch of an `if` or `match` that holds steps. A nested workflow returns by
 giving its `-> <output>` name a value.

@@ -65,7 +65,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         Ok(Some(ms))
     }
 
-    fn lasts(
+    pub(super) fn lasts(
         &mut self,
         how: &Lasts,
         time: &str,

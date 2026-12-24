@@ -176,6 +176,8 @@
 (for_expression
   (identifier) @keyword.repeat
   (#any-of? @keyword.repeat "parallel" "first" "limit" "isolated" "as" "it" "comes" "until"))
+(for_more
+  ["and" "each" "signal" "where"] @keyword.repeat)
 ((identifier) @variable.builtin
   (#any-of? @variable.builtin "result" "today" "now" "case" "round" "previous" "failure" "source"))
 

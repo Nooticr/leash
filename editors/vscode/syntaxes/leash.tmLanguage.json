@@ -198,7 +198,7 @@
     },
     "step": {
       "name": "keyword.control.leash",
-      "match": "\\b(if|else|match|for|in|parallel|race|or|repeat|up|to|until|untold|yield|return|await|fail|abort|retry|then|wait|break|continue|hold|undo(?=\\s*\\{)|begin\\s+again(?=\\s*\\()|skip(?=\\s*\\})|(?<=refused\\s)skip)\\b"
+      "match": "\\b(if|else|match|for|in|parallel|race|or|repeat|up|to|until|untold|yield|return|await|fail|abort|retry|then|wait|break|continue|hold|undo(?=\\s*\\{)|begin\\s+again(?=\\s*\\()|skip(?=\\s*\\})|(?<=refused\\s)skip|and(?=\\s*\\{|\\s+[\\p{L}_][\\p{L}\\p{N}_]*\\s*\\{|\\s+(?:[\\p{L}_][\\p{L}\\p{N}_]*\\s+)?(?:after|if)\\b|\\s+each\\s+signal\\b)|each(?=\\s+signal\\b))\\b"
     },
     "setting": {
       "match": "(?<![\\p{L}\\p{N}_.])([\\p{L}_][\\p{L}\\p{N}_]*)(?=\\s*:(?!:))",

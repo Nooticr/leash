@@ -470,8 +470,18 @@ module.exports = grammar({
       field('pattern', choice($.identifier, $.tuple_pattern)),
       'in',
       field('value', $._expression),
+      optional($.for_more),
       repeat($._for_modifier),
       field('body', $.block),
+    ),
+
+    // `for c in claims and each signal claim where c.case == id parallel 5 { ... }`
+    for_more: $ => seq(
+      'and',
+      'each',
+      'signal',
+      field('signal', $._name),
+      optional(seq('where', field('condition', $._expression))),
     ),
 
     // `for f in fixes.ready limit 20 isolated as failed { ... }`,

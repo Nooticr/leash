@@ -2673,6 +2673,10 @@ impl<'a> Typer<'a> {
             Some(Step::Run(r)) => r.again,
             Some(Step::If(i)) => Self::leaves(&i.then) && Self::leaves(&i.els),
             Some(s @ (Step::Hold(_) | Step::Race(_))) => s.blocks().into_iter().all(Self::leaves),
+            Some(Step::Branches(b)) => {
+                let mut played = b.list.iter().filter(|b| !b.maybe);
+                played.any(|b| Self::leaves(&b.steps))
+            }
             _ => false,
         }
     }
@@ -6604,6 +6608,23 @@ impl<'a> Typer<'a> {
                         "how many items `parallel` plays at once",
                     );
                 }
+                if let Some(m) = &f.more {
+                    let sig = self.f.signal(&m.signal).map(|s| s.ty.clone());
+                    if let Some(item) = &item {
+                        self.fits(
+                            &sig,
+                            item,
+                            m.line,
+                            &format!("an item of this loop (`and each signal {}`)", m.signal),
+                        );
+                    }
+                    if let Some(c) = &m.cond {
+                        let mut inner = scopes.clone();
+                        inner.push(HashMap::from([(f.var.clone(), sig)]));
+                        let cond = self.expr(c, &inner, &mut vec![], m.line);
+                        self.boolean(&cond, m.line, &format!("`where {}`", m.cond_src));
+                    }
+                }
                 let over_mix = self.mixed_in(&f.iter, scopes, &[]);
                 let before = match f.parallel {
                     None => carried(&f.steps),
@@ -6709,6 +6730,14 @@ impl<'a> Typer<'a> {
                         }
                     }
                     bind(scopes, b, sure.or(made), yielded_mix);
+                }
+            }
+            Step::WaitHeld(w) => {
+                self.lasts(&w.long, scopes, w.line, "it is waited for");
+                let cond = self.expr(&w.cond, scopes, &mut vec![], w.line);
+                self.boolean(&cond, w.line, &format!("`wait until {}`", w.cond_src));
+                if let Some(b) = &w.out_name {
+                    bind(scopes, b, Some(Type::Bool), None);
                 }
             }
             Step::WaitSignal(w) => {
@@ -7284,6 +7313,81 @@ impl<'a> Typer<'a> {
                 }
                 scopes.last_mut().unwrap().extend(produced);
             }
+            Step::Branches(b) => {
+                let maybe = |ty: &Ty| -> Ty {
+                    ty.clone().map(|t| match t {
+                        Type::Optional(_) => t,
+                        t => Type::Optional(Box::new(t)),
+                    })
+                };
+                let mut made: Vec<Vec<(String, Ty)>> = vec![];
+                for one in &b.list {
+                    let how_many = match &one.after {
+                        After::Items { when: true, .. } => None,
+                        After::Items { n, .. } => Some((n, "how many items `once` waits for")),
+                        After::Some { n, .. } => Some((n, "how many branches `after` waits for")),
+                        _ => None,
+                    };
+                    if let Some((n, what)) = how_many {
+                        let got = self.expr(n, scopes, &mut vec![], one.line);
+                        self.fits(&got, &Type::Int, one.line, what);
+                    }
+                    // What a branch it is after may not have made, for it may
+                    // not have been played, is there or `none`.
+                    let mut alone = scopes.clone();
+                    for (j, sure) in &one.sees {
+                        for (name, ty) in &made[*j] {
+                            let ty = if *sure { ty.clone() } else { maybe(ty) };
+                            alone.last_mut().unwrap().insert(name.clone(), ty);
+                        }
+                    }
+                    if let After::Items {
+                        name: Some(name), ..
+                    } = &one.after
+                    {
+                        let all = made.last().into_iter().flatten();
+                        let of = b.list[0].steps.iter().find_map(|s| match s {
+                            Step::For(f) => f.bind.as_ref(),
+                            _ => None,
+                        });
+                        let ty = all.clone().find(|(n, _)| Some(n) == of);
+                        let ty = ty.and_then(|(_, t)| t.clone());
+                        alone.last_mut().unwrap().insert(name.clone(), ty);
+                    }
+                    if let After::Items {
+                        n, src, when: true, ..
+                    } = &one.after
+                    {
+                        let cond = self.expr(n, &alone, &mut vec![], one.line);
+                        self.boolean(&cond, one.line, &format!("`once {src}`"));
+                    }
+                    if let Some((c, src)) = &one.cond {
+                        let cond = self.expr(c, &alone, &mut vec![], one.line);
+                        self.boolean(&cond, one.line, &format!("`if {src}`"));
+                        // `if note != none`: in there, `note` is there.
+                        let known = self.known(c, true, &alone, &[]);
+                        alone.last_mut().unwrap().extend(known);
+                    }
+                    let given: Vec<String> = alone.last().unwrap().keys().cloned().collect();
+                    self.steps(&one.steps, &mut alone, out, wf);
+                    let own = alone.last().unwrap().iter();
+                    made.push(
+                        own.filter(|(n, _)| !given.contains(n))
+                            .map(|(n, t)| (n.clone(), t.clone()))
+                            .collect(),
+                    );
+                }
+                for (one, own) in b.list.iter().zip(made) {
+                    let own = own.into_iter().map(|(n, t)| match one.maybe {
+                        true => {
+                            let t = maybe(&t);
+                            (n, t)
+                        }
+                        false => (n, t),
+                    });
+                    scopes.last_mut().unwrap().extend(own);
+                }
+            }
             Step::Ensure(en, line, _, _) => {
                 self.ensure(en, scopes, *line);
                 // `ensure note != none`: the run does not go past it
@@ -7470,4 +7574,4 @@ fn until_of(op: &crate::ast::KeepOp) -> Option<&crate::ast::Until> {
 }
 
 /// Of `wait until x < 85`.
-const UNTIL_WHAT: &str = "`wait until` waits for a date or a moment, and no condition is waited for: `follow get_loan(id: id) -> loan: Loan every 10m for 2d until loan.margin < 85` looks again until it holds, and `wait for signal ...` hears what is told";
+const UNTIL_WHAT: &str = "this is true or false: until it holds, a wait says how long it waits at the most, `wait until ready timeout 3d -> held` (`wait until day` waits for a date or a moment)";

@@ -696,7 +696,7 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
             | "ensure.failed" | "should.unmet" | "notify.sent" | "item.failed"
             | "budget.exceeded" | "handler.failed" | "run.spawned" | "branch.taken"
             | "loop.broke" | "loop.tripped" | "race.won" | "race.failed" | "loop.enough"
-            | "way.failed" => {
+            | "way.failed" | "block.left" | "branch.begun" | "branch.skipped" | "loop.grew" => {
                 let s = t.owner(addr);
                 let (name, attrs): (&str, Vec<(&str, Value)>) = match kind {
                     "notify.sent" => (
@@ -722,6 +722,26 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                         ],
                     ),
                     "branch.taken" => ("leash.branch", vec![("leash.taken", d["taken"].clone())]),
+                    "branch.begun" | "branch.skipped" => (
+                        match kind {
+                            "branch.begun" => "leash.branch.begun",
+                            _ => "leash.branch.skipped",
+                        },
+                        vec![
+                            ("leash.branch", json!(d["branch"].as_u64().unwrap_or(0) + 1)),
+                            ("leash.name", d["name"].clone()),
+                            ("leash.reason", d["why"].clone()),
+                        ],
+                    ),
+                    "loop.grew" => ("leash.loop.grew", vec![("leash.of", d["count"].clone())]),
+                    // The branch or the item that returned, from 1.
+                    "block.left" => (
+                        "leash.block.left",
+                        vec![
+                            ("leash.way", json!(d["lane"].as_u64().unwrap_or(0) + 1)),
+                            ("leash.of", d["of"].clone()),
+                        ],
+                    ),
                     // The way that came in first, from 1.
                     "race.won" => (
                         "leash.race.won",
@@ -872,6 +892,18 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
             "wait.done" => {
                 if let Some(&s) = t.waits.get(addr) {
                     t.close(s, ts);
+                }
+            }
+            "until.waiting" => {
+                let parent = t.owner(addr);
+                let name = format!("wait until {}", d["cond"].as_str().unwrap_or(""));
+                let s = t.span(&["wait", addr], Some(parent), name, 1, ts);
+                t.waits.insert(addr.to_string(), s);
+            }
+            "until.held" | "until.timeout" => {
+                if let Some(&s) = t.waits.get(addr) {
+                    t.close(s, ts);
+                    t.attr(s, "leash.wait.held", json!(kind == "until.held"));
                 }
             }
             // From when a `hold` found its lock taken to when it had it, or

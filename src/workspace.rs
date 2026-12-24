@@ -2025,6 +2025,13 @@ pub fn facts(file: &File) -> Facts {
                     role: None,
                     line: w.line,
                 }),
+                Step::For(crate::ast::For { more: Some(m), .. }) => f.hears.push(Hears {
+                    signal: m.signal.clone(),
+                    workflow: wf.to_string(),
+                    how: "each signal",
+                    role: None,
+                    line: m.line,
+                }),
                 Step::Follow(fo) => {
                     if let Some(w) = &fo.wake {
                         f.hears.push(Hears {

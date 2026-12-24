@@ -16,7 +16,7 @@ use std::sync::Condvar;
 
 /// How long before one that waits is looked at again: for what is written
 /// down when it comes (an answer, a signal, a moment), and, the first time
-/// and at most, for what is not (a lock let go of).
+/// and at most, for what is not (a lock let go of, a figure posted).
 const EACH: Duration = Duration::from_millis(400);
 const LOOK_MS: (u64, u64) = (250, 2_000);
 /// The longest a worker sleeps with nothing to do: a word to stop may come.
@@ -67,7 +67,7 @@ struct Found {
     heard: Vec<Moment>,
     /// Whether what it waits for is written down when it comes.
     told: bool,
-    /// It waits for a lock too.
+    /// It waits for a lock too, or for what the program keeps to change.
     lock: bool,
 }
 
@@ -244,6 +244,7 @@ impl<'a> Runtime<'a, '_> {
                 ("wait.started", &["wait.done"]),
                 ("signal.waiting", &["signal.received", "signal.timeout"]),
                 ("lock.waiting", &["lock.taken", "lock.timeout"]),
+                ("until.waiting", &["until.held", "until.timeout"]),
             ];
             for (kind, over) in waits {
                 for e in j.of_kind(kind) {
@@ -257,7 +258,7 @@ impl<'a> Runtime<'a, '_> {
                     }
                     let f = all.entry(l).or_default();
                     match *kind {
-                        "lock.waiting" => f.lock = true,
+                        "lock.waiting" | "until.waiting" => f.lock = true,
                         _ => f.told = true,
                     }
                     if let Some(until) = e["data"]["until"].as_u64() {

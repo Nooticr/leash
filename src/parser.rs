@@ -3,6 +3,7 @@ use crate::lexer::{lex, Tok, Token, CLOSE, OPEN};
 use serde_json::Value;
 use std::collections::HashSet;
 
+mod branches;
 pub(crate) mod habits;
 mod kept;
 mod recover;
@@ -7557,6 +7558,11 @@ impl<'s> Parser<'s> {
     }
 
     fn ty(&mut self) -> PResult<Type> {
+        if self.is_kw("untrusted")
+            && matches!(self.peek_n(1), Tok::Ident(t) if t.starts_with(char::is_uppercase))
+        {
+            return self.stop("`untrusted` is said after the type: `body: Text untrusted`, `tool read(url: Url) -> Text untrusted get ...`");
+        }
         let t = self.inside(1, TYPE_TOO_DEEP, Self::ty_solid)?;
         if self.is_sym("[") && matches!(self.peek_n(1), Tok::Sym("]")) {
             return self.stop("a list is written with the type of its items, `List<Int>`");
@@ -7863,6 +7869,7 @@ impl<'s> Parser<'s> {
                 i += 1;
             }
         }
+        let mut closed = false;
         if !matches!(self.toks[i].tok, Tok::Sym("->")) {
             let arrow = Token {
                 tok: Tok::Sym("->"),
@@ -7891,6 +7898,7 @@ impl<'s> Parser<'s> {
                     j += 1;
                 }
                 if !returns && j < self.toks.len() && matches!(self.toks[j].tok, Tok::Sym("}")) {
+                    closed = true;
                     let at = self.toks[j].clone();
                     self.toks.insert(
                         j,
@@ -7909,7 +7917,13 @@ impl<'s> Parser<'s> {
                 }
             }
         }
-        self.workflow(true)
+        let mut main = self.workflow(true)?;
+        // `if new { return "a" } else { return "b" }`: it returns whatever
+        // is true, and needs no more.
+        if closed && crate::ast::ends(&main.body.steps[..main.body.steps.len().saturating_sub(1)]) {
+            main.body.steps.pop();
+        }
+        Ok(main)
     }
 
     /// `task welcome(name: Text, company: Text) -> note: Text { ... }`, at
@@ -10288,7 +10302,7 @@ impl<'s> Parser<'s> {
             Ok(Step::Repeat(self.repeat(None, n)?))
         } else if self.races(self.pos) {
             self.race(None, n)
-        } else if self.is_kw("parallel") && matches!(self.peek_n(1), Tok::Sym("{")) {
+        } else if self.is_kw("parallel") && self.a_branch_follows() {
             self.step_parallel(n, line)
         } else if matches!(self.peek(), Tok::Ident(_))
             && matches!(self.peek_n(1), Tok::Sym("="))
@@ -10428,6 +10442,8 @@ impl<'s> Parser<'s> {
             first: None,
             first_src: String::new(),
             coming: false,
+            more: None,
+            counted: false,
             steps: vec![Step::Run(run), Step::Yield(Expr::Var(one), line)],
             line,
             seq: self.next_block(),
@@ -11097,16 +11113,12 @@ impl<'s> Parser<'s> {
         } else {
             (None, String::new())
         };
-        let open = self.racing > 0 && !self.is_kw("timeout");
-        let (long, timeout) = if self.eat_kw("timeout") {
-            let from = self.toks[self.pos].start;
-            let takes = "from 1s to 10 years (30s, 5m, 1h, 3d)";
-            let long = self.lasts("timeout", line, 1_000..=PARKED_MS, takes)?;
-            let said = self.src[from..self.toks[self.pos - 1].end].to_string();
-            (long, said)
-        } else if open {
-            (Lasts::Fixed, crate::inbox::NO_END.to_string())
-        } else {
+        let fresh = self.is_kw("from") && matches!(self.peek_n(1), Tok::Ident(k) if k == "now");
+        if fresh {
+            self.bump();
+            self.bump();
+        }
+        let Some((long, timeout, open)) = self.waits_at_most(line)? else {
             return Err(format!(
                 "line {line}: a wait for a signal has an end, so that the run is never left waiting for ever: `wait for signal {signal} timeout 3d -> reply`"
             ));
@@ -11120,11 +11132,58 @@ impl<'s> Parser<'s> {
             timeout,
             long,
             open,
+            fresh,
             out_name,
             line,
             num: next_num(n),
             def: self.fingerprint(start),
         }))
+    }
+
+    /// `timeout 3d` of a wait: how long, and as written. In a way of a
+    /// `race` it may be left out, and the others end it (`true`); nowhere
+    /// else (none).
+    fn waits_at_most(&mut self, line: usize) -> PResult<Option<(Lasts, String, bool)>> {
+        if !self.eat_kw("timeout") {
+            let open = self.racing > 0;
+            return Ok(open.then(|| (Lasts::Fixed, crate::inbox::NO_END.to_string(), true)));
+        }
+        let from = self.toks[self.pos].start;
+        let takes = "from 1s to 10 years (30s, 5m, 1h, 3d)";
+        let long = self.lasts("timeout", line, 1_000..=PARKED_MS, takes)?;
+        let said = self.src[from..self.toks[self.pos - 1].end].to_string();
+        Ok(Some((long, said, false)))
+    }
+
+    /// `wait until desk.free > 0 timeout 3d -> held`, its condition read.
+    #[inline(never)]
+    fn step_wait_held(
+        &mut self,
+        n: &mut usize,
+        line: usize,
+        start: usize,
+        (cond, cond_src): (Expr, String),
+    ) -> PResult<Step> {
+        let Some((long, timeout, open)) = self.waits_at_most(line)? else {
+            return Err(format!(
+                "line {line}: a wait until something holds has an end, so that the run is never left waiting for ever: `wait until {cond_src} timeout 3d -> held`"
+            ));
+        };
+        let out_name = match self.eat_sym("->") {
+            true => Some(self.ident()?),
+            false => None,
+        };
+        Ok(Step::WaitHeld(Box::new(WaitHeld {
+            cond,
+            cond_src,
+            timeout,
+            long,
+            open,
+            out_name,
+            line,
+            num: next_num(n),
+            def: self.fingerprint(start),
+        })))
     }
 
     /// A branch of `step`, out of line: each arm inlined there made the
@@ -11633,28 +11692,27 @@ impl<'s> Parser<'s> {
     /// { ... }`: so does each block, whose own steps follow one another.
     #[inline(never)]
     fn step_parallel(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
+        let start = self.pos;
         self.bump();
         if self.is_sym("{") && matches!(self.peek_n(1), Tok::Sym("{")) {
             self.bump();
             return self.stop("steps that follow one another beside others are a block of their own: `parallel { a  b } and { c }`; `parallel { a  c }` begins each step at once");
         }
-        let first = self.block(n)?;
-        if self.is_kw("and") && matches!(self.peek_n(1), Tok::Sym("{")) {
-            let mut branches = vec![Step::Seq(first)];
-            while self.is_kw("and") && matches!(self.peek_n(1), Tok::Sym("{")) {
-                self.bump();
-                branches.push(Step::Seq(self.block(n)?));
-            }
-            if branches
-                .iter()
-                .any(|b| matches!(b, Step::Seq(own) if own.is_empty()))
-            {
-                return Err(format!(
-                    "line {line}: a branch of this `parallel` has no step: leave it out"
-                ));
-            }
-            return Ok(Step::Parallel(branches, line));
+        let (mut list, headed) = self.branches(n, line)?;
+        if headed && list.len() < 2 {
+            return Err(format!(
+                "line {line}: this `parallel` has one branch, and nothing goes on beside it: `parallel {} {{ ... }} and {{ ... }}`",
+                list[0].head(&list)
+            ));
         }
+        if headed {
+            return Ok(self.branched(list, line, start));
+        }
+        if list.len() > 1 {
+            let list = list.into_iter().map(|b| Step::Seq(b.steps)).collect();
+            return Ok(self.side_by_side(list, line, start));
+        }
+        let first = std::mem::take(&mut list[0].steps);
         if self.is_kw("or") && matches!(self.peek_n(1), Tok::Sym("{")) {
             return Err(format!(
                 "line {}: the branches of a `parallel` are joined by `and`, for all of them are waited for: `parallel {{ ... }} and {{ ... }}`; `race {{ ... }} or {{ ... }}` goes on with the first to end",
@@ -11678,7 +11736,7 @@ impl<'s> Parser<'s> {
                 if word == "ensure" { "an" } else { "a" }
             ));
         }
-        Ok(Step::Parallel(first, line))
+        Ok(self.side_by_side(first, line, start))
     }
 
     /// A branch of `step`, out of line: each arm inlined there made the
@@ -11689,6 +11747,7 @@ impl<'s> Parser<'s> {
         // begins now and what is written up to its `await` goes on beside
         // it. It is a `parallel` of the two, so nothing new can be lost:
         // a start with no await does not compile.
+        let start = self.pos;
         self.bump();
         if let (Tok::Ident(run), Tok::Ident(wf)) = (self.peek(), self.peek_n(1)) {
             if run == "run" {
@@ -11745,7 +11804,7 @@ impl<'s> Parser<'s> {
             again: false,
             deeper: false,
         });
-        Ok(Step::Parallel(vec![run, Step::Seq(between)], line))
+        Ok(self.side_by_side(vec![run, Step::Seq(between)], line, start))
     }
 
     /// `await first -> a  await second -> b`: awaits that follow each other
@@ -12144,8 +12203,8 @@ impl<'s> Parser<'s> {
             .collect();
         if open.len() == ways.len() {
             return Err(format!(
-                "line {}: every way of this `race` waits for a signal, and none may ever come: give one of them an end, `wait for signal {} timeout 3d -> {}`",
-                open[0].line, open[0].signal, open[0].out_name
+                "line {}: every way of this `race` waits for what may never come: give one of them an end, `{}`",
+                open[0].0, open[0].1
             ));
         }
         Ok(Step::Race(Race {
@@ -12227,6 +12286,7 @@ impl<'s> Parser<'s> {
                 }
             }
         }
+        let more = self.more_items(&var, n)?;
         let coming = self.as_it_comes()?;
         let parallel =
             if self.eat_kw("parallel") {
@@ -12310,15 +12370,18 @@ impl<'s> Parser<'s> {
             first,
             first_src,
             coming,
+            more,
+            counted: false,
             steps,
             line,
             seq,
             def,
         });
-        Ok(match take {
+        let lp = match take {
             Some(t) => Step::Seq(vec![t, lp]),
             None => lp,
-        })
+        };
+        self.once(lp, n, start)
     }
 
     /// `as it comes`, after what a loop goes through: it begins while the
@@ -12604,7 +12667,16 @@ impl<'s> Parser<'s> {
         let how = if self.eat_kw("until") {
             Lasts::Until(match self.date_lit() {
                 Some(d) => Expr::Lit(Value::from(d)),
-                None => self.expr()?,
+                None => {
+                    let (e, src) = self.expr_src()?;
+                    // A comparison is no date, whatever it says after it.
+                    let compares = matches!(&e, Expr::Not(_))
+                        || matches!(&e, Expr::Binary(_, op, _) if !matches!(*op, "+" | "-" | "*" | "/" | "%" | "??"));
+                    if compares || self.is_kw("timeout") {
+                        return self.step_wait_held(n, line, start, (e, src));
+                    }
+                    e
+                }
             })
         } else {
             self.lasts("wait", line, 0..=PARKED_MS, "up to 10 years (30s, 5m, 1h, 3d, 180d); for something that recurs, give the workflow a `schedule`")?
@@ -12848,6 +12920,8 @@ impl<'s> Parser<'s> {
             first: None,
             first_src: String::new(),
             coming: false,
+            more: None,
+            counted: false,
             steps: vec![
                 Step::Task(candidate),
                 Step::Yield(Expr::Var(out.clone()), line),

@@ -102,22 +102,18 @@ workflow p25_cancel_region(order: Text) -> Text {
   return end
 }
 
-// 43. Explicit termination: the run is over as soon as this is reached,
+// 43. Explicit termination: the run is over as soon as a `return` is reached,
 // whatever else is under way, and it ends well.
 workflow p43_explicit_termination(order: Text) -> Text {
-  let end = race {
-    parallel {
-      call pack(order: order) -> parcel: Text
-      ask owner -> go: Approval { label: "Send it?"  show: order }
-    }
-    call ship(order: order, with: "the post") -> sent: Text
-    yield sent
-  } or {
+  parallel {
     call look(order: order, at: "legal") -> state: Text
-    if state != "sold out" { wait 90d }
-    yield "sold out: nothing to do"
+    if state == "sold out" { return "sold out: nothing to do" }
+  } and {
+    call pack(order: order) -> parcel: Text
+    ask owner -> go: Approval { label: "Send it?"  show: order }
   }
-  return end
+  call ship(order: order, with: parcel) -> sent: Text
+  return sent
 }
 
 test "10. Arbitrary cycles: back to a desk it has been to" {

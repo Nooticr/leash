@@ -472,9 +472,10 @@ pub fn at_once(file: &File, workflow: &Workflow) -> bool {
                 | Step::Fail(..)
                 | Step::Say(_)
                 | Step::If(_)
-                | Step::For(_)
+                | Step::For(For { more: None, .. })
                 | Step::Repeat(_)
                 | Step::Parallel(..)
+                | Step::Branches(_)
                 | Step::Made(_)
                 | Step::Seq(_) => true,
                 Step::Ensure(e, ..) => !matches!(e, crate::ast::Ensure::Judge(..)),

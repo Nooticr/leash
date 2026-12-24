@@ -1900,6 +1900,13 @@ impl<'f> Taint<'f> {
                 }
                 Step::Break(_) | Step::Continue(_) => {}
                 Step::Keep(k) => self.keep_step(k),
+                Step::WaitHeld(w) => {
+                    self.line = w.line;
+                    if let Some(b) = &w.out_name {
+                        let ty = Some(Type::Bool);
+                        self.bind(b, V { ty, ..V::default() });
+                    }
+                }
                 Step::WaitSignal(w) => {
                     self.line = w.line;
                     let t = self.signals.get(&w.signal).cloned().unwrap_or_default();
@@ -1979,7 +1986,11 @@ impl<'f> Taint<'f> {
                 Step::For(f) => {
                     self.line = f.line;
                     let it = self.ev(&f.iter, &mut vec![]);
-                    let one = self.item(&it);
+                    let mut one = self.item(&it);
+                    if let Some(m) = &f.more {
+                        let t = self.signals.get(&m.signal).cloned().unwrap_or_default();
+                        one.t.join(&t);
+                    }
                     self.bind(&f.var, one);
                     let mut acc = f.bind.as_ref().map(|_| V::default());
                     self.set_aside(&f.isolated, |t| t.steps(&f.steps, ret, &mut acc));
@@ -2018,6 +2029,35 @@ impl<'f> Taint<'f> {
                     }
                 }
                 Step::Parallel(list, _) | Step::Seq(list) => self.steps(list, ret, yields),
+                Step::Branches(b) => {
+                    for one in &b.list {
+                        self.line = one.line;
+                        if let After::Some { n, .. } | After::Items { n, when: false, .. } =
+                            &one.after
+                        {
+                            self.ev(n, &mut vec![]);
+                        }
+                        // What the first items yielded is what the loop yields.
+                        if let After::Items {
+                            name: Some(name), ..
+                        } = &one.after
+                        {
+                            let of = b.list[0].steps.iter().find_map(|s| match s {
+                                Step::For(f) => f.bind.clone(),
+                                _ => None,
+                            });
+                            let v = of.and_then(|n| self.vars.get(&n).cloned());
+                            self.bind(name, v.unwrap_or_default());
+                        }
+                        if let After::Items { n, when: true, .. } = &one.after {
+                            self.ev(n, &mut vec![]);
+                        }
+                        if let Some((c, _)) = &one.cond {
+                            self.ev(c, &mut vec![]);
+                        }
+                        self.steps(&one.steps, ret, yields);
+                    }
+                }
                 Step::Undo(u) => {
                     // Played once the workflow is over, for whatever it met.
                     let had = self.vars.contains_key(crate::failure::REASON);

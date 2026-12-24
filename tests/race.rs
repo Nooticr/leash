@@ -833,7 +833,10 @@ fn what_a_branch_or_an_answer_cannot_be_is_said_when_it_is_written() {
             "parallel { let a = 1  say \"{a}\" }",
             "a `let` there follows nothing",
         ),
-        ("parallel { wait 1s } or { wait 2s }", "joined by `and`"),
+        (
+            "parallel { wait 1s } or { wait 2s }",
+            "`and` stands between them",
+        ),
         ("race { wait 1s } and { wait 2s }", "joined by `or`"),
         ("parallel { wait 1s } and { }", "has no step"),
         (
@@ -1061,7 +1064,7 @@ test "not stopped" {
     );
     let said = leash::Program::parse(&both).err().unwrap().join(" ");
     assert!(
-        said.contains("line 7: every way of this `race` waits for a signal"),
+        said.contains("line 7: every way of this `race` waits for what may never come"),
         "{said}"
     );
     let alone = src.replace("x = race {", "wait for signal go -> on\n  x = race {");

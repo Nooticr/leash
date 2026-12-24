@@ -9,8 +9,13 @@ may need **all** of them, **the first**, or **enough** of them:
 |---|---|
 | all of several steps | `parallel { … }` |
 | all of several branches, each with steps in order | `parallel { … } and { … }` |
+| branches that begin once others have ended | `parallel news { … } and report after news { … }` |
+| to go on after two of three, and finish the third | `and best after 2 of a, b, c { … }` |
 | the first to end | `race { … } or { … }` |
 | the first two of a list | `for … parallel 5 first 2 { … }` |
+| to go on after the first two of a list, and finish the rest | `for … parallel 5 { … } once 2 { … }` |
+| items that come while the others are under way | `for … and each signal claim parallel 5 { … }` |
+| to be done with the whole workflow | `return` |
 
 This section goes through them in that order, then says what becomes of the
 work that lost, and how a test plays it.
@@ -114,7 +119,7 @@ main(order: Text = "A-17") {
 ```
 
 ```text
-main.leash:5:11: `bill` is read before anything produces it
+main.leash:5:11: `bill` is read before anything produces it: another branch of this `parallel` makes `bill`, and goes on beside this one. A branch that reads it begins after that one: `parallel first { ... } and then_this after first { ... }`
        5 |     say "{bill} is written"
          |           ^^^^
 not checked until these are fixed: where each agent's failure goes, where text from outside goes
@@ -127,6 +132,107 @@ after it is begun, nor paid for. A branch that must not take the
 others with it is a loop's item, with `isolated`
 ([Control flow](ch03-05-control-flow.md)), or a `call` that ends with
 [`skip`](ch10-01-on-fail.md#a-call-that-fails).
+
+### A branch that begins after others
+
+What the message above proposes is a branch with a name, and another that says what it
+comes `after`. A branch may wait for several, and may say `if` it is to be played at all:
+
+*Listing 11-33a: a report on a company (report/main.leash)*
+
+```leash
+use roles { owner }
+
+api desk {
+  url: "https://desk.example/api"
+  tool news(of: Text) -> Text get "/news/{of}" "What was written of a company this week."
+  tool figures(of: Text) -> Int get "/figures/{of}" "How many people work there."
+}
+
+main(company: Text = "Nord", long: Bool = false) {
+  parallel news {
+    call news(of: company) -> found: Text
+  } and size {
+    call figures(of: company) -> people: Int
+  } and report after news, size {
+    let text = "{company}, {people} people: {found}"
+  } and contacts after size if long {
+    ask owner -> who: Text { label: "Whom do we know there?"  show: "{company}, {people} people" }
+  }
+  return "{text}\nAsk for: {who ?? "nobody"}"
+}
+
+test "the short one asks nobody" {
+  run main() as owner
+  tool news returns "a new mill"
+  tool figures returns 40
+  expect result == "Nord, 40 people: a new mill\nAsk for: nobody"
+}
+
+test "somebody is asked while the news is on its way" {
+  run main(company: "Nord", long: true) as owner
+  tool news takes 10m returns "a new mill"
+  tool figures returns 40
+  answer who with provide "Ida"
+  later 10m
+  expect result == "Nord, 40 people: a new mill\nAsk for: Ida"
+}
+```
+
+`report` reads what `news` and `size` made, because it begins once they have ended.
+`contacts` waits for `size` alone, so a slow `news` does not hold it back. `after` names
+branches written above, never one below, so that no two can wait for each other.
+
+A branch whose `if` does not hold is **left out**. What it would have made is `none`, and
+its type says so: `who` is a `Text?` after the block, and the compiler refuses to
+read it as if it were always there. A branch that comes after one that was left out is played all the same.
+
+### Some of them: `after 2 of`
+
+Three suppliers are asked for a price, and two prices are enough to order. The third is
+on its way, though, and is wanted for the record:
+
+*Listing 11-33b: two prices are enough (prices/main.leash)*
+
+```leash
+use roles { owner }
+
+api market {
+  url: "https://market.example/api"
+  tool price(from: Text) -> Int get "/price/{from}" "What it costs there, in cents."
+  tool order(cents: Int) -> Text once post "/orders" "Orders at this price."
+}
+
+main() {
+  parallel ana { call price(from: "Ana") -> a: Int }
+  and bo { call price(from: "Bo") -> b: Int }
+  and cy { call price(from: "Cy") -> c: Int }
+  and deal after 2 of ana, bo, cy {
+    let best = [a ?? 9999, b ?? 9999, c ?? 9999].min ?? 9999
+    call order(cents: best) -> number: Text
+  }
+  return "{number}, of {a}, {b} and {c}"
+}
+
+test "Ana is slow, and nobody waits for her to order" {
+  run main() as owner
+  tool price when from == "Ana" takes 10m returns 700
+  tool price when from == "Bo" returns 900
+  tool price when from == "Cy" returns 800
+  tool order when cents == 800 returns "order 5"
+  expect called order
+  expect waiting
+  later 10m
+  expect result == "order 5, of 700, 900 and 800"
+}
+```
+
+`deal` begins the moment two have ended, with what there is then: the one still under way
+is `none` in it, and stays `none` in it whenever it ends. After the block all three are there. To
+stop the third instead of finishing it, use a `race`, or `first 2` below.
+
+Which two it was is written on the journal as `deal` begins. A run picked up after a crash
+goes on with the same two, even if all three have ended by then.
 
 ### As many as an input says
 
@@ -436,6 +542,89 @@ yields goes to the loop around it, and an item whose reader says no yields
 nothing and is not counted. If the list ends before there are enough, the loop
 gives what it has, and the program says what that means: here, `yes.len >= 2`.
 
+### Go on with the first, and finish the rest: `once`
+
+`first 2` stops the items that are left. With `once 2` after the loop, they are finished, and
+something else goes on in the meantime:
+
+*Listing 11-39a: publish after two reviews, read them all (publish/main.leash)*
+
+```leash
+use roles { owner, reviewer }
+
+main(reviewers: List<Text> = ["Ana", "Bo", "Cy"]) {
+  notes = for who in reviewers parallel 10 {
+    ask reviewer -> note: Text { label: "What do you say of it?"  show: who }
+    yield "{who}: {note}"
+  } once 2 as early {
+    notify owner "Two have answered: {early.join(", ")}"
+  }
+  return notes.join("\n")
+}
+
+test "the owner hears of it after two" {
+  run main() as owner
+  answer note when who == "Cy" with provide "fine"
+  answer note when who == "Ana" with provide "good"
+  expect waiting
+  expect notified owner "Two have answered: Cy: fine, Ana: good"
+  answer note when who == "Bo" with provide "late, but good"
+  expect result == "Ana: good\nBo: late, but good\nCy: fine"
+}
+```
+
+`early` holds what the first two yielded, in the order they came, and the block is the only
+one that reads it. The loop's own result is in the order of the list, as ever. If fewer than two come in,
+the block is not played.
+
+How many are enough may depend on what they say. A condition that reads `early` is asked again each
+time an item comes in, and the block is played as soon as it holds:
+
+```leash,fragment
+votes = for who in board parallel 20 {
+  ask member -> yes: Bool { label: "Do we buy it?"  show: who }
+  yield yes
+} once early.count(y => y) * 2 > board.len as early {
+  notify owner "It is settled: more than half have said yes"
+}
+```
+
+### Items that come while it goes on
+
+A claim is opened for an accident, and more claims for the same accident come in while the
+first is being settled. The list cannot hold them, for nobody knows how many there will be:
+
+*Listing 11-39b: every claim of one accident (claims/main.leash)*
+
+```leash
+use roles { owner, clerk }
+
+type Claim { accident: Text, what: Text }
+signal claim: Claim
+
+main(accident: Text, claims: List<Claim>) {
+  settled = for c in claims and each signal claim where c.accident == accident parallel 5 {
+    ask clerk -> cents: Int { label: "How much for this?"  show: c.what }
+    yield cents
+  }
+  return "{settled.len} claims, {settled.sum} cents"
+}
+
+test "one more while the first is under way" {
+  run main(accident: "A7", claims: [{ accident: "A7", what: "a door" }]) as owner
+  signal claim({ accident: "A7", what: "a lamp" })
+  signal claim({ accident: "B1", what: "another accident" })
+  answer cents when c.what == "a door" with provide 40000
+  expect waiting
+  answer cents when c.what == "a lamp" with provide 9000
+  expect result == "2 claims, 49000 cents"
+}
+```
+
+Each signal that fits is one more item, played beside the others, up to five at once. The
+loop ends when none is under way: a claim that comes after that is not one of its items, and is there for
+whichever step waits for it next.
+
 ### A deadline for each item
 
 The same rule makes a `race` with no name useful inside a loop. One of its
@@ -477,13 +666,62 @@ ok    one never answers, and the others are not held up for ever  (24 events)
 asks, as `when` does on a `task` line ([Tests](ch14-01-tests.md)). Nobody
 answers for Bo, and eight days later the loop ends without them.
 
+## To be done with all of it: `return`
+
+A `return` ends the workflow from wherever it stands: a branch, a way of a `race`, an
+item of a loop, a round of a `repeat`. The others are stopped as they are when a race is won:
+
+*Listing 11-40a: an order somebody may withdraw (withdraw/main.leash)*
+
+```leash
+use roles { owner, customer }
+
+type Word { order: Text }
+signal withdraw: Word
+
+main(order: Text = "A-17") {
+  parallel {
+    ask owner -> ok: Approval { label: "Is the stock there?"  show: order }
+    wait 2d
+    let sent = "{order} is sent"
+  } and {
+    wait for signal withdraw where w.order == order timeout 2d -> w
+    if w != none { return "{order} is withdrawn" }
+  }
+  return sent
+}
+
+test "withdrawn while the stock is looked at" {
+  run main() as owner
+  later 1h
+  signal withdraw({ order: "A-17" })
+  expect result == "A-17 is withdrawn"
+}
+
+test "not withdrawn" {
+  run main() as owner
+  answer ok with approve
+  later 2d
+  expect result == "A-17 is sent"
+}
+```
+
+The owner's question is withdrawn with the order: nobody is left with a question about
+something that will not be sent. `return` ends the workflow it is written in. One that was `run` by another
+hands it that result, and the other goes on.
+
+In a loop of items side by side, the first item to `return` ends the workflow. To leave the
+loop only, and go on after it, an item yields and the loop is told `first 1`.
+
 ## Summary
 
 `parallel` begins several steps at once and waits for all of them; with
-`and`, each branch has steps of its own that follow one another. `race` goes
+`and`, each branch has steps of its own that follow one another. A branch with a name can be waited
+for by another, `after` it, or after some of several. `race` goes
 on with the first way to end, and stops the others cleanly: questions are
 withdrawn, locks let go of, `on cancel` played, and a tool call already made
-is waited for. `first N` stops a loop once enough items have yielded. A signal
+is waited for. `first N` stops a loop once enough items have yielded; `once N` goes on
+beside it. `return` stops everything the workflow has under way, and ends it. A signal
 that a way took before it lost is given back, for the next wait. All of
 it is on the journal, so a run that dies in the middle of a race picks up the
 same race, and one that was won stays won.

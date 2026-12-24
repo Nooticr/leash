@@ -103,14 +103,7 @@ fn a_return_where_it_cannot_be() {
             "if n > 1 { return 2 } else { return 3 }\n  return 4",
             "each side of the `if` ahead of it returns, or fails",
         ),
-        (
-            "for i in [1, 2] { if i > 1 { return i } }\n  return 4",
-            "`return` inside a loop",
-        ),
-        (
-            "a = race { return 1 } or { wait 5s yield 3 }\n  return a",
-            "inside a block that others are played beside",
-        ),
+        ("undo { return 1 }\n  return 4", "`return` inside an `undo`"),
         (
             "if n > 1 { return \"two\" }\n  return 4",
             "what `w` returns is a Text, where an Int is expected",

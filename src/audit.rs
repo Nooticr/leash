@@ -23,7 +23,7 @@ struct Walker<'a> {
     at: HashMap<(String, String), usize>,
     /// Keys of the events, for the checks that are told apart by line.
     keys: HashSet<String>,
-    loops: HashMap<String, usize>,
+    loops: HashMap<(String, u64), usize>,
     /// (loop address, block number, item): an item of an `isolated` loop
     /// that failed and was set aside. What it owed is not owed any more.
     set_aside: HashSet<(String, u64, usize)>,
@@ -41,11 +41,23 @@ struct Walker<'a> {
     /// The steps the run was forked past, whose result a person gave: nothing
     /// is owed of what is inside, and the result stands where it was written.
     given: HashSet<String>,
-    /// A `break` (true) or a `continue` (false) the walk has just passed, on
-    /// a branch the run took: the rest of the item is not owed, and after a
-    /// `break` no later item either.
-    left: Option<bool>,
+    /// (address, block number) -> the branches of a `parallel` that began, or
+    /// were left out (false).
+    began: HashMap<(String, u64, usize), bool>,
+    /// What the walk has just passed, on a branch the run took: the rest of
+    /// the item, or of the workflow, is not owed.
+    left: Option<Left>,
     audit: Audit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Left {
+    /// The loop goes on with its next item or round.
+    Continue,
+    /// No later item is owed either.
+    Break,
+    /// Nor is what follows in the workflow.
+    Return,
 }
 
 pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
@@ -80,6 +92,7 @@ pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
         decided: HashMap::new(),
         rounds: HashMap::new(),
         looks: HashMap::new(),
+        began: HashMap::new(),
         expected: HashSet::new(),
         given: HashSet::new(),
         left: None,
@@ -95,13 +108,11 @@ pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
         let kind = ev["kind"].as_str().unwrap_or("").to_string();
         if let Some(k) = ev["k"].as_str() {
             w.keys.insert(k.to_string());
-            if kind == "loop.expanded" {
-                // The key carries the line of the `for`: `addr|loop.expanded|line|0`.
-                let base = k.rsplit_once('|').map(|(b, _)| b).unwrap_or(k);
-                w.loops.insert(
-                    base.to_string(),
-                    ev["data"]["count"].as_u64().unwrap_or(0) as usize,
-                );
+            if matches!(kind.as_str(), "loop.expanded" | "loop.grew") {
+                // (One that is given more items says how many there are now.)
+                let key = (addr.clone(), ev["data"]["seq"].as_u64().unwrap_or(0));
+                w.loops
+                    .insert(key, ev["data"]["count"].as_u64().unwrap_or(0) as usize);
             }
         }
         let at_line = (addr.clone(), ev["data"]["seq"].as_u64().unwrap_or(0));
@@ -121,7 +132,12 @@ pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
                     ev["data"]["item"].as_u64().unwrap_or(0) as usize,
                 ));
             }
-            "race.won" | "loop.enough" => {
+            "branch.begun" | "branch.skipped" => {
+                let branch = ev["data"]["branch"].as_u64().unwrap_or(0) as usize;
+                let at = (at_line.0, at_line.1, branch);
+                w.began.insert(at, kind == "branch.begun");
+            }
+            "race.won" | "loop.enough" | "block.left" => {
                 let kept = ev["data"]["left"]["but"].as_array().into_iter().flatten();
                 let kept = kept
                     .filter_map(|n| n.as_u64().map(|n| n as usize))
@@ -292,8 +308,10 @@ impl Walker<'_> {
             self.audit.problems.len(),
             self.audit.remaining.len(),
         );
+        let left = self.left;
         let end = self.steps(steps, addr, idx, after);
         if !owed {
+            self.left = left;
             self.audit.planned = kept.0;
             self.audit.done = kept.1;
             self.audit.problems.truncate(kept.2);
@@ -340,7 +358,7 @@ impl Walker<'_> {
                         after = pos;
                     }
                     if r.again {
-                        self.left = Some(true);
+                        self.left = Some(Left::Return);
                     }
                 }
                 Step::Run(r) => {
@@ -399,6 +417,17 @@ impl Walker<'_> {
                 Step::Wait(w) => {
                     let a = format!("{addr}.{}{idx}", w.num);
                     if let Some(pos) = self.step(&a, "wait", "wait.done", after) {
+                        after = pos;
+                    }
+                }
+                Step::WaitHeld(w) => {
+                    let a = format!("{addr}.{}{idx}", w.num);
+                    let late = (a.clone(), "until.timeout".to_string());
+                    let kind = match self.at.contains_key(&late) {
+                        true => "until.timeout",
+                        false => "until.held",
+                    };
+                    if let Some(pos) = self.step(&a, "wait until", kind, after) {
                         after = pos;
                     }
                 }
@@ -486,15 +515,20 @@ impl Walker<'_> {
                             .push(format!("{addr}{idx} race (nobody has come in yet)"));
                     }
                     let mut end = after;
+                    let mut left = None;
                     for (k, way) in r.ways.iter().enumerate() {
                         let owed = won.as_ref().is_some_and(|w| w.contains(&k));
                         let last = self.lane(way, addr, &format!("{idx}[{k}]"), after, owed);
                         if owed {
                             end = end.max(last);
+                            left = self.left;
                         }
+                        self.left = None;
                     }
+                    self.left = left;
                     after = end;
                 }
+                Step::Branches(b) => after = self.branches(b, addr, idx, after),
                 Step::If(i) => {
                     let taken = self
                         .branches
@@ -519,12 +553,13 @@ impl Walker<'_> {
                         .get(&(format!("{addr}{idx}"), r.seq as u64))
                         .cloned()
                         .unwrap_or_default();
-                    let mut broke = false;
+                    let mut left = None;
                     for i in 0..rounds.len() {
                         after = self.steps(&r.steps, addr, &format!("{idx}[{i}]"), after);
-                        broke = self.left.take() == Some(true);
+                        left = self.left.take().filter(|l| *l != Left::Continue);
                     }
-                    if rounds.last() != Some(&true) && !broke {
+                    self.left = left.filter(|l| *l == Left::Return);
+                    if rounds.last() != Some(&true) && left.is_none() {
                         self.audit.planned += 1;
                         self.audit
                             .remaining
@@ -532,7 +567,7 @@ impl Walker<'_> {
                     }
                 }
                 Step::For(f) => {
-                    let key = format!("{addr}{idx}|loop.expanded|{}", f.seq);
+                    let key = (format!("{addr}{idx}"), f.seq as u64);
                     match self.loops.get(&key).copied() {
                         Some(count) => {
                             // Items may run side by side: each starts where
@@ -542,6 +577,7 @@ impl Walker<'_> {
                             let start = if f.coming { ahead } else { after };
                             let enough = self.decided.get(&(format!("{addr}{idx}"), f.seq as u64));
                             let enough = enough.cloned();
+                            let mut left = None;
                             for i in 0..count {
                                 let aside = self.set_aside.contains(&(
                                     format!("{addr}{idx}"),
@@ -553,11 +589,19 @@ impl Walker<'_> {
                                 let owed = !aside && enough.as_ref().is_none_or(|e| e.contains(&i));
                                 let item = format!("{idx}[{i}]");
                                 end = end.max(self.lane(&f.steps, addr, &item, start, owed));
-                                // After a `break` no item is begun.
-                                if self.left.take() == Some(true) {
-                                    break;
+                                // After a `break` no item is begun, nor after
+                                // a `return`: side by side, others were.
+                                match self.left.take() {
+                                    Some(Left::Continue) | None => {}
+                                    l => {
+                                        left = l;
+                                        if enough.is_none() {
+                                            break;
+                                        }
+                                    }
                                 }
                             }
+                            self.left = left.filter(|l| *l == Left::Return);
                             after = end;
                         }
                         None => {
@@ -580,14 +624,50 @@ impl Walker<'_> {
                     }
                 }
                 Step::Yield(..) => {}
-                // In an `if`: what follows in the workflow was not to be
-                // played. (It never stands in a loop.)
-                Step::Return(..) => self.left = Some(true),
-                Step::Break(_) => self.left = Some(true),
-                Step::Continue(_) => self.left = Some(false),
+                Step::Return(..) => self.left = Some(Left::Return),
+                Step::Break(_) => self.left = Some(Left::Break),
+                Step::Continue(_) => self.left = Some(Left::Continue),
             }
         }
         after
+    }
+
+    /// `parallel news { ... } and report after news { ... }`: each starts
+    /// where those it comes after have ended. One that was left out owes
+    /// nothing, nor do those that were told to stop when another returned.
+    fn branches(&mut self, b: &Branches, addr: &str, idx: &str, after: usize) -> usize {
+        let at = format!("{addr}{idx}");
+        let left = self.decided.get(&(at.clone(), b.seq as u64)).cloned();
+        let mut ends: Vec<usize> = vec![];
+        let mut leaves = None;
+        for (k, one) in b.list.iter().enumerate() {
+            let began = self.began.get(&(at.clone(), b.seq as u64, k)).copied();
+            let owed = began != Some(false) && left.as_ref().is_none_or(|l| l.contains(&k));
+            let from = match &one.after {
+                After::All(of) => of.iter().map(|j| ends[*j]).max(),
+                _ => None,
+            };
+            let from = from.unwrap_or(after);
+            // Whether it is to be played at all is not said yet.
+            if one.maybe && began.is_none() && left.is_none() {
+                self.audit.planned += 1;
+                let head = one.head(&b.list);
+                self.audit
+                    .remaining
+                    .push(format!("{at} branch `{head}` (not begun yet)"));
+                ends.push(from);
+                continue;
+            }
+            let end = self.lane(&one.steps, addr, &format!("{idx}[{k}]"), from, owed);
+            ends.push(if owed { end } else { from });
+            if let (true, Some(l)) = (owed, self.left.take()) {
+                leaves = Some(l);
+            }
+        }
+        // One that returned has ended the others; with none, all of them have
+        // still to end, or have.
+        self.left = leaves.filter(|_| left.is_some());
+        ends.into_iter().max().unwrap_or(after)
     }
 }
 

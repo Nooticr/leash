@@ -146,6 +146,7 @@ fn waited(file: &File, name: &str, met: &mut HashSet<String>, out: &mut HashSet<
                     out.insert(w.signal.clone());
                 }
                 Step::Follow(f) => out.extend(f.wake.as_ref().map(|w| w.signal.clone())),
+                Step::For(f) => out.extend(f.more.as_ref().map(|m| m.signal.clone())),
                 Step::Workflow(w) => steps(file, &w.body.steps, met, out),
                 Step::Run(r) if !r.background => waited(file, &r.target, met, out),
                 Step::Task(t) => {

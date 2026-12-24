@@ -32,11 +32,21 @@ const MOST: Duration = Duration::from_millis(200);
 /// How long one that a signal brought to its end waits for the others to
 /// have looked whether theirs came before it.
 const IN_TURN: Duration = Duration::from_millis(500);
+/// How long between two looks at how many items of a loop have come in.
+const COUNTED: Duration = Duration::from_millis(25);
+/// A lane that was played: how it ended, what it yielded and what it made.
+pub(super) type Played = (Flow, Vec<Value>, HashMap<String, Value>);
 /// What a lane writes down that waits, hears and decides, and does nothing.
 const IDLE: &[&str] = &[
+    "ask.waiting",
+    "ask.answered",
+    "ask.done",
     "signal.received",
     "signal.waiting",
     "signal.timeout",
+    "until.waiting",
+    "until.held",
+    "until.timeout",
     "wait.started",
     "wait.done",
     "branch.taken",
@@ -44,7 +54,11 @@ const IDLE: &[&str] = &[
     "repeat.round",
     "loop.expanded",
     "loop.enough",
+    "loop.grew",
     "loop.broke",
+    "block.left",
+    "branch.begun",
+    "branch.skipped",
     "item.ended",
     "item.skipped",
     "race.won",
@@ -57,24 +71,85 @@ const IDLE: &[&str] = &[
     "lock.released",
 ];
 
-/// One of those that race: a way of a `race`, or an item of a loop.
+/// One of those that race: a way of a `race`, an item of a loop, or a branch
+/// of a `parallel`.
 pub(super) struct Lane<'a> {
     pub steps: &'a [Step],
     pub scope: HashMap<String, Value>,
+    /// Where its clock starts, for one that begins after others.
+    pub starts: u64,
+}
+
+/// What the lanes are.
+pub(super) enum Of<'c, 'a> {
+    /// The ways of a `race`.
+    Ways,
+    /// The items of a loop, with those of them that a queue handed out.
+    Items(&'a For, &'c [(String, String)]),
+    /// The branches of a `parallel`, and how many each `after N of` or `once
+    /// N` waits for.
+    Branches(&'a [Branch], &'c [Option<usize>]),
 }
 
 /// What is asked of the lanes.
 pub(super) struct Contest<'c, 'a> {
-    pub lanes: &'c [Lane<'a>],
+    /// (More may come while it goes on: a loop with `and each signal`.)
+    pub lanes: Mutex<Vec<Lane<'a>>>,
     /// How many must come in, and how many are played side by side.
     pub need: usize,
     pub width: usize,
     /// A lane that fails is set aside, and the others go on.
     pub isolated: bool,
-    /// An item of a loop: one that yields nothing is not counted.
-    pub items: bool,
+    pub of: Of<'c, 'a>,
+    /// Which of them comes first matters: in a test, one that waits stands
+    /// where it waits, and the test says what time passes.
+    pub racing: bool,
     pub seq: usize,
     pub def: u32,
+}
+
+impl<'a> Contest<'_, 'a> {
+    pub(super) fn all(&self) -> MutexGuard<'_, Vec<Lane<'a>>> {
+        self.lanes.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(super) fn count(&self) -> usize {
+        self.all().len()
+    }
+
+    /// Items of a loop: one that yields nothing is not counted.
+    fn items(&self) -> bool {
+        matches!(self.of, Of::Items(..))
+    }
+
+    fn ways(&self) -> bool {
+        matches!(self.of, Of::Ways)
+    }
+
+    /// Whether the first to come in decides anything.
+    fn first_counts(&self) -> bool {
+        self.need < usize::MAX
+    }
+
+    /// Whether it matters which of them came before another: the first to
+    /// come in wins, or a branch goes on with the first few.
+    fn order_counts(&self) -> bool {
+        self.first_counts()
+            || match &self.of {
+                Of::Ways => true,
+                Of::Items(f, _) => f.counted,
+                Of::Branches(_, counts) => counts.iter().any(Option::is_some),
+            }
+    }
+
+    /// The steps the lanes play: every way of a `race`, and every branch, has
+    /// its own; the items of a loop share theirs.
+    fn steps(&self) -> Vec<&'a [Step]> {
+        match &self.of {
+            Of::Items(f, _) => vec![f.steps.as_slice()],
+            _ => self.all().iter().map(|l| l.steps).collect(),
+        }
+    }
 }
 
 /// How it ended.
@@ -85,12 +160,28 @@ pub(super) struct Came {
     pub aside: Vec<(usize, String, &'static str)>,
     /// Fewer came in than were asked for: every lane has ended.
     pub short: bool,
+    /// What each branch made, of those that were played.
+    pub made: Vec<(usize, HashMap<String, Value>)>,
+    /// What one of them left the workflow with, by a `return`.
+    pub left: Option<Value>,
 }
 
 /// How a contest stands, as every worker sees it.
 #[derive(Default)]
-struct Board {
-    ready: VecDeque<usize>,
+pub(super) struct Board {
+    pub ready: VecDeque<usize>,
+    /// Branches that have not begun, for what they come after has not ended.
+    pub held: Vec<usize>,
+    /// Branches that have ended or were left out: what each made.
+    pub ended: HashMap<usize, Ended>,
+    /// Which of the others each that began after some had had the results of.
+    pub there: HashMap<usize, Vec<usize>>,
+    /// How many items a loop has been given more, and when it was last asked.
+    pub grown: u32,
+    pub asked: Option<Instant>,
+    /// `once early.sum >= 100 as early`: of how many items it was asked, and
+    /// whether it held of as many.
+    pub such: (usize, bool),
     /// Lanes that wait, when each is looked at again, and after how long.
     waiting: Vec<(usize, Instant, u64)>,
     /// What each had to go on when it was last played.
@@ -103,11 +194,29 @@ struct Board {
     won: Vec<usize>,
     /// Those being played now.
     under_way: HashSet<usize>,
+    /// Who left the workflow with a `return`, and with what.
+    left: Option<(usize, Value)>,
     /// At their end, and by a signal: when it came. See `in_turn`.
     arrived: HashMap<usize, Moment>,
     aside: Vec<(usize, String, &'static str)>,
-    end: Option<End>,
+    pub end: Option<End>,
     words: Vec<Word>,
+}
+
+impl Board {
+    /// Nobody is at work, and nobody is about to be.
+    pub(super) fn at_rest(&self) -> bool {
+        self.running == 0 && self.ready.is_empty()
+    }
+}
+
+/// A branch that has ended, or was left out.
+#[derive(Clone)]
+pub(super) struct Ended {
+    pub played: bool,
+    pub made: HashMap<String, Value>,
+    /// How far its clock had got, in a test.
+    pub clock: u64,
 }
 
 /// What a lane that waits has to go on: one with nothing new since it was
@@ -123,8 +232,10 @@ struct News {
 }
 
 #[derive(Clone)]
-enum End {
+pub(super) enum End {
     Enough,
+    /// One of them returned: the workflow ends there.
+    Left,
     Short,
     Failed(String),
     Waiting,
@@ -132,20 +243,24 @@ enum End {
 }
 
 /// Where a contest is played.
-struct Place<'c> {
-    addr: &'c str,
-    path: &'c str,
-    idx: &'c str,
+pub(super) struct Place<'c> {
+    pub addr: &'c str,
+    pub path: &'c str,
+    pub idx: &'c str,
     steps: Places,
 }
 
 impl Place<'_> {
-    fn own(&self) -> String {
+    pub(super) fn own(&self) -> String {
         format!("{}{}", self.addr, self.idx)
     }
     /// Whether an address is one of `lane`'s: a step of it, or a block (an
     /// `if`, a loop), which is written at the place of the lane itself.
-    fn of(&self, lane: usize, addr: &str) -> bool {
+    pub(super) fn shown(&self) -> Value {
+        self.steps.shown()
+    }
+
+    pub(super) fn of(&self, lane: usize, addr: &str) -> bool {
         let own = format!("{}[{lane}]", self.own());
         self.steps.lane(addr) == Some(lane)
             || addr
@@ -157,26 +272,29 @@ impl Place<'_> {
 impl<'a, 'h> Runtime<'a, 'h> {
     /// `race { ... } or { ... }`.
     #[inline(never)]
-    pub(super) fn race_step(&mut self, r: &'a Race, addr: &str, path: &str, idx: &str) -> R<()> {
+    pub(super) fn race_step(&mut self, r: &'a Race, addr: &str, path: &str, idx: &str) -> R<Flow> {
         let lanes: Vec<Lane> = r
             .ways
             .iter()
             .map(|steps| Lane {
                 steps,
                 scope: HashMap::new(),
+                starts: 0,
             })
             .collect();
+        let of = lanes.len();
         let around = self.apart;
         if r.isolated.is_some() {
             self.apart = Some(self.hooks.len());
         }
         let came = self.contest(
             &Contest {
-                lanes: &lanes,
+                lanes: Mutex::new(lanes),
                 need: 1,
-                width: lanes.len(),
+                width: of,
                 isolated: r.isolated.is_some(),
-                items: false,
+                of: Of::Ways,
+                racing: true,
                 seq: r.seq,
                 def: r.def,
             },
@@ -192,7 +310,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 path,
                 "way.failed",
                 key_of(&[&r.seq.to_string(), &k.to_string()]),
-                json!({"seq": r.seq, "way": k, "reason": why, "of": lanes.len(), "kind": kind}),
+                json!({"seq": r.seq, "way": k, "reason": why, "of": of, "kind": kind}),
             );
         }
         if came.short {
@@ -205,6 +323,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 "every way of this `race` failed ({})",
                 each.join("; ")
             )));
+        }
+        if let Some(v) = came.left {
+            return Ok(Flow::Return(v));
         }
         if let Some(name) = &r.isolated {
             let list = set_aside_list(&came.aside, r.isolated_kind);
@@ -219,7 +340,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
             }
         }
-        Ok(())
+        Ok(Flow::Next)
     }
 
     /// `for ... first N`: the count, worked out as the loop begins.
@@ -276,47 +397,56 @@ impl<'a, 'h> Runtime<'a, 'h> {
         );
     }
 
-    /// `for x in xs parallel W first N { ... }`.
+    /// `for x in xs parallel W first N { ... }`: and one whose items somebody
+    /// counts as they come in (`once N`), that is given more of them while it
+    /// goes on, or that an item may leave with a `return`.
     #[allow(clippy::too_many_arguments)]
     #[inline(never)]
     pub(super) fn first_items(
         &mut self,
         f: &'a For,
         items: Vec<Value>,
-        need: usize,
+        need: Option<usize>,
         width: i64,
         addr: &str,
         path: &str,
         idx: &str,
-    ) -> R<()> {
-        let count = items.len();
+    ) -> R<Flow> {
+        let held = self.in_hand(&f.iter, &items);
         let lanes: Vec<Lane> = items
             .into_iter()
             .map(|item| Lane {
                 steps: &f.steps,
                 scope: HashMap::from([(f.var.clone(), item)]),
+                starts: 0,
             })
             .collect();
         let around = self.apart;
         if f.isolated.is_some() {
             self.apart = Some(self.hooks.len());
         }
-        let came = self.contest(
-            &Contest {
-                lanes: &lanes,
-                need,
-                width: width.max(1) as usize,
-                isolated: f.isolated.is_some(),
-                items: true,
-                seq: f.seq,
-                def: f.def,
-            },
-            addr,
-            path,
-            idx,
-        );
+        let contest = Contest {
+            lanes: Mutex::new(lanes),
+            need: need.unwrap_or(usize::MAX),
+            width: width.max(1) as usize,
+            isolated: f.isolated.is_some(),
+            of: Of::Items(f, &held),
+            racing: true,
+            seq: f.seq,
+            def: f.def,
+        };
+        let came = self.contest(&contest, addr, path, idx);
         self.apart = around;
         let mut came = came?;
+        let count = contest.count();
+        if let Some(v) = came.left {
+            return Ok(Flow::Return(v));
+        }
+        if !came.aside.is_empty() && !held.is_empty() {
+            let mut h = self.hands.lock().unwrap_or_else(|e| e.into_inner());
+            let failed = came.aside.iter().filter_map(|(i, ..)| held.get(*i));
+            h.failed.extend(failed.cloned());
+        }
         if let Some(name) = &f.isolated {
             came.aside.sort_by_key(|(i, ..)| *i);
             self.set_aside(f, name, &format!("{addr}{idx}"), path, count, &came.aside);
@@ -324,7 +454,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if let Some(b) = &f.bind {
             self.bind(b, Value::Array(came.yields.into_iter().flatten().collect()));
         }
-        Ok(())
+        Ok(Flow::Next)
     }
 
     /// Plays the lanes until enough have come in, or none can any more.
@@ -339,12 +469,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
             addr,
             path,
             idx,
-            steps: Places::of(c.lanes.iter().map(|l| l.steps).take(ways(c)), addr, idx),
+            steps: Places::of(c.steps(), addr, idx),
         };
         let own = at.own();
+        self.grown_before(c, &at);
         // Decided before: it is read back, whoever would come in first now.
-        let kind = if c.items { "loop.enough" } else { "race.won" };
-        let won = self.journal.recorded(&own, kind, c.seq as u32);
+        let won = self.decided(c, &own);
         let failed = self.journal.recorded(&own, "race.failed", c.seq as u32);
         let settled = self
             .journal
@@ -356,7 +486,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .into_iter()
                 .flatten()
                 .filter_map(|n| n.as_u64().map(|n| n as usize))
-                .filter(|n| *n < c.lanes.len())
+                .filter(|n| *n < c.count())
                 .collect();
             if !settled {
                 // Cut short before the others were wound up: they are now.
@@ -374,18 +504,51 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     f["data"]["reason"].as_str().unwrap_or("").to_string(),
                 ));
             }
-            let mut yields = vec![];
-            for lane in &kept {
-                yields.push(self.lane_alone(c, &at, *lane, None)?);
-            }
-            return Ok(Came {
-                yields,
-                aside: won.map(|e| aside_then(&e)).unwrap_or_default(),
+            let mut came = Came {
+                yields: vec![],
+                aside: won.as_ref().map(aside_then).unwrap_or_default(),
                 short: false,
-            });
+                made: vec![],
+                left: None,
+            };
+            // Of those that had ended when one of them returned, only what
+            // that one read is asked for again.
+            let left = won.as_ref().filter(|e| e["kind"] == "block.left");
+            let left = left.and_then(|e| e["data"]["lane"].as_u64());
+            if let Some(lane) = left {
+                let (flow, _, _) = self.walked_back(c, &at, lane as usize)?;
+                came.left = Some(match flow {
+                    Flow::Return(v) => v,
+                    _ => Value::Null,
+                });
+                return Ok(came);
+            }
+            for lane in &kept {
+                let (flow, out, _) = self.lane_alone(c, &at, *lane, None)?;
+                came.yields.push(out);
+                if let Flow::Return(v) = flow {
+                    came.left = Some(v);
+                }
+            }
+            return Ok(came);
         }
         let board = self.played_out(c, &at);
+        if !matches!(board.end, Some(End::Waiting | End::Cancelled)) {
+            self.takes_no_more(c, &at);
+        }
         self.words.extend(board.words);
+        // Branches have clocks of their own in a test, and what follows them
+        // begins when the last of them has ended.
+        let clocks = board.ended.values().map(|e| e.clock);
+        self.skew_ms = clocks.fold(self.skew_ms, u64::max);
+        let left = board.left.map(|(_, v)| v);
+        let mut made: Vec<(usize, HashMap<String, Value>)> = board
+            .ended
+            .into_iter()
+            .filter(|(_, e)| e.played)
+            .map(|(l, e)| (l, e.made))
+            .collect();
+        made.sort_by_key(|(l, _)| *l);
         let mut others: Vec<usize> = board.begun.iter().copied().collect();
         others.retain(|l| !board.won.contains(l));
         match board.end {
@@ -401,6 +564,18 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         .collect(),
                     aside: board.aside,
                     short: false,
+                    made,
+                    left,
+                })
+            }
+            Some(End::Left) => {
+                self.wound_up(c, &at, &others)?;
+                Ok(Came {
+                    yields: vec![],
+                    aside: board.aside,
+                    short: false,
+                    made,
+                    left,
                 })
             }
             Some(End::Failed(why)) => {
@@ -416,9 +591,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     yields: all.into_iter().map(|(_, y)| y).collect(),
                     aside: board.aside,
                     short: true,
+                    made,
+                    left,
                 })
             }
         }
+    }
+
+    /// The line that says who came in, or who left, if there is one.
+    fn decided(&self, c: &Contest, own: &str) -> Option<Value> {
+        let kind = if c.items() { "loop.enough" } else { "race.won" };
+        let first = c.first_counts();
+        let won = first.then(|| self.journal.recorded(own, kind, c.seq as u32));
+        let left = || self.journal.recorded(own, "block.left", c.seq as u32);
+        won.flatten().or_else(left)
     }
 
     fn wound_up(&mut self, c: &Contest, at: &Place, others: &[usize]) -> R<()> {
@@ -442,9 +628,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// answering (it asked a model, sent a call) is gone with that way: it is
     /// not to be answered twice.
     fn unused_signals(&self, c: &Contest, at: &Place) -> Vec<String> {
-        let kind = if c.items { "loop.enough" } else { "race.won" };
         let own = at.own();
-        let end = self.journal.recorded(&own, kind, c.seq as u32);
+        let end = self.decided(c, &own);
         let end = end.or_else(|| self.journal.recorded(&own, "race.failed", c.seq as u32));
         let Some(end) = end else { return vec![] };
         let kept = end["data"]["left"]["but"].as_array().cloned();
@@ -455,7 +640,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         self.journal.with(|j| {
             let mut back: Vec<String> = vec![];
-            for lane in (0..c.lanes.len()).filter(|l| !kept.contains(&json!(l)) && !failed(*l)) {
+            for lane in (0..c.count()).filter(|l| !kept.contains(&json!(l)) && !failed(*l)) {
                 let mut heard: Vec<String> = vec![];
                 for e in &j.events {
                     if !at.of(lane, e["addr"].as_str().unwrap_or("")) {
@@ -516,6 +701,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let over: &[&str] = match e["kind"].as_str() {
                     Some("wait.started") => &["wait.done"],
                     Some("signal.waiting") => &["signal.received", "signal.timeout"],
+                    Some("until.waiting") => &["until.held", "until.timeout"],
                     _ => continue,
                 };
                 let a = e["addr"].as_str().unwrap_or("");
@@ -579,41 +765,66 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
     /// Plays one lane by itself, on this run's own host: to read back what it
     /// did, or (`over`) to wind it up.
-    fn lane_alone(
+    pub(super) fn lane_alone(
         &mut self,
         c: &Contest<'_, 'a>,
         at: &Place,
         lane: usize,
         over: Option<&crate::host::Finish>,
-    ) -> R<Vec<Value>> {
+    ) -> R<Played> {
         let host = std::mem::replace(&mut self.host, nobody());
         let mut w = self.worker(&mut *host);
         if let Some(o) = over {
             w.halt = w.halt.clone().or(o.halt());
         }
-        let (r, out) = w.lane(c, at, lane);
+        let (r, out, made) = w.lane(c, at, lane);
         let words = std::mem::take(&mut w.words);
         drop(w);
         self.host = host;
         self.words.extend(words);
-        r.map(|_| out)
+        r.map(|flow| (flow, out, made))
     }
 
-    /// The steps of a lane, in a worker that is nothing but its own.
-    fn lane(&mut self, c: &Contest<'_, 'a>, at: &Place, lane: usize) -> (R<Flow>, Vec<Value>) {
-        self.racing = true;
-        self.scopes.push(c.lanes[lane].scope.clone());
-        if c.items {
-            self.item_at = Some(self.scopes.len() - 1);
-        }
+    /// The steps of a lane, in a worker that is nothing but its own: how they
+    /// ended, what they yielded, and what they made.
+    fn lane(
+        &mut self,
+        c: &Contest<'_, 'a>,
+        at: &Place,
+        lane: usize,
+    ) -> (R<Flow>, Vec<Value>, HashMap<String, Value>) {
+        self.racing |= c.racing;
+        let (steps, scope, starts) = {
+            let all = c.all();
+            (all[lane].steps, all[lane].scope.clone(), all[lane].starts)
+        };
+        self.skew_ms = self.skew_ms.max(starts);
+        let given: HashSet<String> = match c.of {
+            Of::Branches(..) => scope.keys().cloned().collect(),
+            _ => HashSet::new(),
+        };
+        self.scopes.push(scope);
         self.yields.push(vec![]);
-        let r = self.steps(
-            c.lanes[lane].steps,
-            at.addr,
-            at.path,
-            &format!("{}[{lane}]", at.idx),
-        );
-        (r, self.yields.pop().unwrap_or_default())
+        let idx = format!("{}[{lane}]", at.idx);
+        let r = match c.of {
+            Of::Items(f, held) => {
+                self.item_at = Some(self.scopes.len() - 1);
+                self.begin_item(held, lane);
+                self.item_steps(f, at.addr, at.path, &idx)
+            }
+            Of::Branches(list, _) => {
+                // The notes its forerunners wrote are there for it.
+                let ahead: Vec<usize> = list[lane].sees.iter().map(|(j, _)| *j).collect();
+                if !ahead.is_empty() {
+                    self.notes_left(|a| ahead.iter().any(|j| at.of(*j, a)));
+                }
+                self.steps(steps, at.addr, at.path, &idx)
+            }
+            Of::Ways => self.steps(steps, at.addr, at.path, &idx),
+        };
+        let mut made = self.scopes.pop().unwrap_or_default();
+        made.retain(|name, _| !given.contains(name));
+        (r, self.yields.pop().unwrap_or_default(), made)
     }
 
     /// The contest itself: nothing is decided yet.
@@ -623,7 +834,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // once. In a test one after the other, in the order written: the
         // same lane comes in first each time it is played.
         let mut forks: Vec<Box<dyn Host + '_>> = vec![];
-        let width = c.width.clamp(1, c.lanes.len().max(1));
+        let many = c.count();
+        let grows = matches!(&c.of, Of::Items(f, _) if f.more.is_some());
+        let width = match grows {
+            true => c.width.max(1),
+            false => c.width.clamp(1, many.max(1)),
+        };
         if width > 1 && !self.no_sleep {
             for _ in 0..width {
                 match host.fork() {
@@ -635,17 +851,46 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
             }
         }
-        let due = self.due(at);
+        // Which of two came first is asked only where it matters.
+        let ordered = c.order_counts() || c.steps().iter().any(|s| crate::ast::leaves(s));
+        let mut due = match ordered {
+            true => self.due(at),
+            false => HashMap::new(),
+        };
         let mut board = Board {
             begun: self.begun_lanes(at),
+            grown: self.taken_in(c, at),
             ..Board::default()
         };
-        board
-            .ready
-            .extend((0..c.lanes.len()).filter(|l| !due.contains_key(l)));
-        let mut late: Vec<(u64, usize)> = due.into_iter().map(|(l, until)| (until, l)).collect();
+        let waits = |l: &usize| match &c.of {
+            Of::Branches(list, _) => {
+                !matches!(list[*l].after, After::Start) || list[*l].cond.is_some()
+            }
+            _ => false,
+        };
+        board.held = (0..many).filter(waits).collect();
+        due.retain(|l, _| !waits(l));
+        let free = (0..many).filter(|l| !due.contains_key(l) && !waits(l));
+        board.ready.extend(free);
+        let mut late: Vec<(u64, u64, usize)> =
+            due.into_iter().map(|(l, until)| (until, 0, l)).collect();
+        // One after the other, those whose question was answered come in as
+        // they were (side by side, `in_turn` sees to it).
+        if ordered && forks.is_empty() {
+            let answered = |l: &usize| Some((*l, self.answered(at, *l)?));
+            for (lane, (ms, nth)) in (0..many).filter_map(|l| answered(&l)) {
+                if waits(&lane) {
+                    continue;
+                }
+                board.ready.retain(|l| *l != lane);
+                match late.iter_mut().find(|x| x.2 == lane) {
+                    Some(x) => *x = (*x).max((ms, nth, lane)),
+                    None => late.push((ms, nth, lane)),
+                }
+            }
+        }
         late.sort_unstable();
-        for (i, (_, lane)) in late.into_iter().enumerate() {
+        for (i, (_, _, lane)) in late.into_iter().enumerate() {
             if forks.is_empty() {
                 board.ready.push_back(lane);
             } else {
@@ -674,8 +919,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         board.into_inner().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Holds back a lane that a signal brought to its end, while one of the
-    /// others may have heard a signal that came before it. Two that came
+    /// Holds back a lane that a signal or a person's answer brought to its
+    /// end, while one of the others may have had one that came before it. Two that came
     /// while the run was away are both there when it is played again, and
     /// each lane hears its own: which was the quicker to do so says nothing
     /// of which came first.
@@ -704,7 +949,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // One that waits, and has not looked since.
             for i in 0..b.waiting.len() {
                 let l = b.waiting[i].0;
-                if asked.contains(&l) || !self.hears_before(at, l, &mine) {
+                let had = self.what_it_heard(at, l).0;
+                let before = had.is_some_and(|m| m < mine) || self.hears_before(at, l, &mine);
+                if asked.contains(&l) || !before {
                     continue;
                 }
                 asked.insert(l);
@@ -723,16 +970,33 @@ impl<'a, 'h> Runtime<'a, 'h> {
         b
     }
 
-    /// When the last signal a lane heard came, and whether it has done
-    /// anything but hear and wait.
+    /// When the last question of a lane was answered.
+    fn answered(&self, at: &Place, lane: usize) -> Option<(u64, u64)> {
+        self.journal.with(|j| {
+            let mut all = j.events.iter().enumerate().rev();
+            all.find_map(|(i, e)| {
+                let its =
+                    e["kind"] == "ask.answered" && at.of(lane, e["addr"].as_str().unwrap_or(""));
+                its.then(|| (e["ts"].as_u64().unwrap_or(0), i as u64))
+            })
+        })
+    }
+
+    /// When the last signal a lane heard came, or the last answer to a
+    /// question of its own, and whether it has done anything but hear and wait.
     fn what_it_heard(&self, at: &Place, lane: usize) -> (Option<Moment>, bool) {
         self.journal.with(|j| {
             let (mut last, mut worked) = (None, false);
-            for e in &j.events {
-                if !at.of(lane, e["addr"].as_str().unwrap_or("")) {
+            for (i, e) in j.events.iter().enumerate() {
+                let addr = e["addr"].as_str().unwrap_or("");
+                if !at.of(lane, addr) {
                     continue;
                 }
                 let kind = e["kind"].as_str().unwrap_or("");
+                // Answers are written as they are given, in that order.
+                if kind == "ask.answered" {
+                    last = Some((e["ts"].as_u64().unwrap_or(0), i as u64, addr.to_string()));
+                }
                 if kind == "signal.received" {
                     let d = &e["data"];
                     last = d["id"].as_str().map(|id| {
@@ -778,6 +1042,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
         loop {
             let mut b = board.lock().unwrap_or_else(|e| e.into_inner());
             let (lane, pause) = loop {
+                if b.end.is_none() {
+                    let had = b.ready.len();
+                    self.let_begin(host, c, at, &mut b);
+                    self.take_in(host, c, at, &mut b);
+                    if b.end.is_some() {
+                        over.over();
+                    }
+                    if b.end.is_some() || b.ready.len() > had {
+                        bell.notify_all();
+                    }
+                }
                 let now = Instant::now();
                 match &b.end {
                     // Nothing left that can go on by itself: the run parks,
@@ -808,7 +1083,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     if let Some(i) = b.waiting.iter().position(|w| !b.seen.contains(&w.0)) {
                         break (b.waiting.remove(i).0, 0);
                     }
-                    b.end = Some(if b.waiting.is_empty() {
+                    b.end = Some(if b.waiting.is_empty() && b.held.is_empty() {
                         End::Short
                     } else {
                         End::Waiting
@@ -829,6 +1104,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // Until the first of those that wait is to be looked at.
                 let nap = b.waiting.iter().map(|w| w.1 - now).min();
                 let nap = nap.map_or(MOST, |n| n.clamp(Duration::from_millis(1), MOST));
+                // The items another block counts ring no bell here.
+                let nap = match c.of {
+                    Of::Branches(list, _)
+                        if (b.held.iter())
+                            .any(|l| matches!(list[*l].after, After::Items { .. })) =>
+                    {
+                        nap.min(COUNTED)
+                    }
+                    _ => nap,
+                };
                 b = bell
                     .wait_timeout(b, nap)
                     .unwrap_or_else(|e| e.into_inner())
@@ -863,7 +1148,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             let mut w = self.worker(&mut *host);
             w.halt = w.halt.clone().or(over.halt());
-            let (r, out) = w.lane(c, at, lane);
+            let (r, out, made) = w.lane(c, at, lane);
             let words = std::mem::take(&mut w.words);
             let spent = c.isolated && matches!(r, Err(Stop::Failed(_))) && w.spent_out();
             // A lane that stands at a moment is looked at when it comes.
@@ -873,7 +1158,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             };
 
             let mut b = board.lock().unwrap_or_else(|e| e.into_inner());
-            if r.is_ok() && b.end.is_none() && c.lanes.len() > 1 && beside {
+            let decides = c.order_counts() || matches!(r, Ok(Flow::Return(_)));
+            if r.is_ok() && decides && b.end.is_none() && c.count() > 1 && beside {
                 b = w.in_turn(at, lane, b, bell);
             }
             b.running -= 1;
@@ -892,8 +1178,52 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }
                 }
                 _ if b.end.is_some() => {}
-                Ok(_) => {
-                    let counts = !c.items || !out.is_empty();
+                // It leaves the workflow: the others are told to stop, and
+                // what had ended stands.
+                Ok(Flow::Return(v)) if !c.ways() => {
+                    let mut kept = match c.of {
+                        Of::Branches(..) => {
+                            let ended = b.ended.iter().filter(|(_, e)| e.played);
+                            ended.map(|(l, _)| *l).collect()
+                        }
+                        _ => b.won.clone(),
+                    };
+                    kept.push(lane);
+                    kept.sort_unstable();
+                    let d = json!({"seq": c.seq, "def": c.def, "of": c.count(), "lane": lane,
+                        "aside": b.aside, "left": {"at": at.steps.shown(), "but": kept}});
+                    w.emit(&at.own(), at.path, "block.left", c.seq as u32, d);
+                    b.left = Some((lane, v));
+                    b.won = kept;
+                    b.end = Some(End::Left);
+                    over.over();
+                }
+                Ok(_) if matches!(c.of, Of::Branches(..)) => {
+                    let clock = w.skew_ms;
+                    b.ended.insert(
+                        lane,
+                        Ended {
+                            played: true,
+                            made,
+                            clock,
+                        },
+                    );
+                }
+                Ok(flow) => {
+                    if let (Of::Items(..), Flow::Continue) = (&c.of, &flow) {
+                        w.emit(
+                            &at.own(),
+                            at.path,
+                            "item.skipped",
+                            key_of(&[&c.seq.to_string(), &lane.to_string()]),
+                            json!({"seq": c.seq, "def": c.def, "item": lane, "of": c.count()}),
+                        );
+                    }
+                    w.came_in(c, at, lane, &out);
+                    let counts = !c.items() || !out.is_empty() || !c.first_counts();
+                    if let Flow::Return(v) = flow {
+                        b.left = Some((lane, v));
+                    }
                     b.yields.insert(lane, out);
                     if counts {
                         b.won.push(lane);
@@ -901,10 +1231,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     if b.won.len() >= c.need {
                         let mut won = b.won.clone();
                         won.sort_unstable();
-                        let kind = if c.items { "loop.enough" } else { "race.won" };
-                        let mut d = json!({"seq": c.seq, "def": c.def, "of": c.lanes.len(),
+                        let kind = if c.items() { "loop.enough" } else { "race.won" };
+                        let mut d = json!({"seq": c.seq, "def": c.def, "of": c.count(),
                             "aside": b.aside, "left": {"at": at.steps.shown(), "but": won}});
-                        if c.items {
+                        if c.items() {
                             d["items"] = json!(won);
                         } else {
                             d["won"] = json!(lane);
@@ -919,7 +1249,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     b.aside.push((lane, why, kind));
                 }
                 Err(Stop::Failed(why)) => {
-                    let d = json!({"seq": c.seq, "def": c.def, "of": c.lanes.len(), "lane": lane,
+                    let d = json!({"seq": c.seq, "def": c.def, "of": c.count(), "lane": lane,
                         "reason": why, "left": {"at": at.steps.shown(), "but": []}});
                     w.emit(&at.own(), at.path, "race.failed", c.seq as u32, d);
                     b.end = Some(End::Failed(why));
@@ -951,16 +1281,6 @@ fn aside_then(event: &Value) -> Vec<(usize, String, &'static str)> {
         ))
     })
     .collect()
-}
-
-/// The lanes whose steps are to be read: every way of a `race` has its own,
-/// the items of a loop share theirs.
-fn ways(c: &Contest) -> usize {
-    if c.items {
-        1
-    } else {
-        c.lanes.len()
-    }
 }
 
 fn told_to_stop() -> crate::host::Finish {

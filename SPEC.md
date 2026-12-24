@@ -5862,8 +5862,10 @@ parallel {
 - **`parallel { … } and { … }`**: the same, where each branch is a block whose
   steps follow one another. The block ends when the last branch has. What a
   branch names is read after the block by that name, by no other branch before,
-  and two branches may not give one name. A branch does not `yield`, `return`,
-  `break` out or `continue`.
+  and two branches may not give one name. A branch does not `yield`, `break` out
+  or `continue`. Its `return` ends the workflow (below).
+- **`parallel a { … } and b after a if c { … }`**: a branch may have a head: its name, what it
+  comes after, and whether it is played at all (below).
 - **`if`**: both branches are in the plan. The one played is decided by a
   value and written to the journal (`branch.taken`); the other is not owed.
   What a branch produces stays inside it and comes out through `yield`.
@@ -6128,10 +6130,13 @@ workflow answer(q: Text) -> Text {
   run played again ends at the same place.
 - After an `if` that ends every one of its branches, a step would never be
   played, and is refused; so is one after a `return` in the same block.
-- **Where it is refused.** Inside a loop (`yield` the value, `break`, and return
-  what the loop gave), in what is played beside something else (a branch of
-  `parallel`, a way of a `race`, between a `start` and its `await`), and in an
-  `undo`. In a workflow written inside another it ends that one.
+- **From inside a loop, a `hold`, a `parallel` or a `race`** it ends the workflow as well. What is
+  played beside it is stopped as the ways of a race that lost are (below): questions are
+  withdrawn, a call that acts is waited for, locks are let go of. `block.left` is written before the
+  others are stopped, once for the block that is left, so a run that dies then ends with the same value. If two
+  `return` at the same moment, the first written counts.
+- In a workflow written inside another, or `run` by one, it ends that one, and what it returns is its result.
+- **Where it is refused.** In an `undo`, a `follow` and a `watch`.
 
 ### Putting right what was done: `undo`
 
@@ -6458,6 +6463,67 @@ is tried again alone.
 - The journal keeps every result whole; what is printed as a run goes is
   cut short for the eye, never what the next task reads.
 
+### Branches that wait for branches: `after`
+
+```
+parallel news { call news(of: firm) -> found: Text }
+and size { call figures(of: firm) -> people: Int }
+and report after news, size { task write -> text: Text { … } }
+and contacts after size if people > 100 { ask sales -> who: Text { … } }
+```
+
+- **A name** stands after `parallel` or `and`. It is what others come `after`; it is not a value.
+- **`after a, b`**: begins once `a` and `b` have ended, and reads what they made. It names branches written
+  above it, so no two can wait for each other. One that says nothing begins at once.
+- **`after 2 of a, b, c`**: begins once two of them have ended, and the third goes on. What any of
+  them makes may be `none` there, and keeps for the whole branch what it was as the branch
+  began. The count is a number or an `Int`, from 1 to as many as are named. After the block every one has
+  ended, and what they made is all there. A branch left out is not one of the two; where too few
+  are left to end, this one is left out as well.
+- **`if c`**: read as the branch would begin. One that is not to be played is *left out*: what it
+  would make is `none` after the block and in the branches after it, and its type says so (`Text?`). One that
+  comes `after` it alone, or after it and others, is played all the same. When a branch is to be left out with the one before
+  it, it says the same `if`.
+- **On the journal**: `branch.begun` (which had ended, when it comes after some) and `branch.skipped`. A run
+  picked up after a crash begins each branch from the same ones, whatever has ended by then. A waiting run is moved
+  to changed code (§11) unless the head of a branch it had begun or left out changed.
+- **When one fails**, those that have not begun do not begin.
+
+### Going on with the first of them: `once`
+
+```
+all = for r in reviewers parallel 5 { ask r … yield note } once 2 as early {
+  call publish(early.join("\n")) -> page: Url
+}
+```
+
+- The block is played once, beside the items still under way, when as many items as it says have yielded. The
+  count is an `Int` read as the loop begins, at least 1. If the loop ends with fewer, it is not played.
+- **`once early.sum >= 100 as early`**: a condition that reads the name is asked each time an item comes in, of what has come in
+  by then, and the block is played as soon as it holds. If it never does, it is not played.
+- `as early` names what they yielded, a list in the order they came in. It is read in that block only;
+  what the block makes stays in it.
+- The loop ends once every item and the block have. What it gives is in the order of the list, as ever.
+- It stands after a loop over a list with `parallel`, not one with `first`, whose others are stopped.
+- Which items counted is on the journal (`item.ended`, with the order they came in), so a run picked up reads the same `early`.
+
+### Items that come while others are played: `and each signal`
+
+```
+settled = for c in claims and each signal claim where c.accident == id parallel 5 {
+  …
+  yield cents
+}
+```
+
+- Each signal of that name for which the `where` holds is one item more, of the type of the signal, which is that of the
+  list's items. In the `where`, the loop's variable is the signal. It is played as the others are, at most N at once, and
+  its place is after those there are.
+- **The loop ends** when no item is under way and none has come. What comes later is not taken, and is there for
+  the next `wait for signal`. An empty list with nothing waiting ends at once.
+- `loop.grew` is written for each. A run picked up plays the same items.
+- It needs `parallel`, and has neither `first` nor `trip`.
+
 ### Not waiting: `start`, `await` and `spawn`
 
 ```
@@ -6533,7 +6599,8 @@ workflow account(user: Text, points: Int = 0) -> Int {
   `await` cannot go on in another, so a workflow that begins again is begun with
   `spawn`, by a signal, a schedule, the command line or the server.
 - **Where it stands.** As the last step, or the last of a branch, like `return`,
-  and it is refused where `return` is.
+  but not inside a loop, a `parallel`, a `race`, or between a `start` and its `await`: `yield` what the next run is to
+  be given, and begin again after the block. Nor in an `undo`.
 - **Never round and round.** Runs that each begin the next within a second, waiting
   for nothing, are counted: after as many as `limit rounds` allows (§8; 1 000 by
   default) the last one fails and says so.
@@ -9364,8 +9431,7 @@ workflow transfer(from: Text, to: Text, cents: Int) -> Text {
 - **`hold account(id) { ... }`** waits until nobody else holds the lock, plays
   the block, and lets go as it ends, whichever way: its last step, a `break`,
   a `yield`, a step that fails, a run that is cancelled or stopped. A name the
-  block makes is read after it. `return` inside a `hold` is refused: what is
-  handed out is written after the block, where nothing is held.
+  block makes is read after it. A `return` in it lets go, and ends the workflow.
 - **`said = hold ...`** (with a `let` or without) is what its steps `yield`,
   as for an `if`: every block has one, the `else` too. With no name, a
   `yield` in a `hold` is that of the loop or the `if` around it.
@@ -11179,8 +11245,10 @@ read.
 - a workflow that runs itself and says no `depth`, one that says it and does not, one that begins itself
   by a signal (§6); a workflow that does not produce its output;
 - a step written after `return` or `begin again`, or after an `if` whose every branch
-  ends with one (it would never be played); a `return` or a `begin again` in a loop,
-  in what is played beside something else, or in an `undo` (§6);
+  ends with one (it would never be played); a `begin again` in a loop or
+  in what is played beside something else; a `return` or a `begin again` in an `undo` (§6);
+- a branch that comes `after` one that is not written above it, or is named twice; `once` on a loop that is not
+  played side by side, or has `first`; `and each signal` without `parallel` (§6);
 - an `undo` that waits for somebody, stands in another, or stands in a way of a
   `race` or a loop with `first`; `run` of a workflow that ends with `begin again`:
   it is begun with `spawn`;

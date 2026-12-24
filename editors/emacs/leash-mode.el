@@ -189,7 +189,7 @@ punctuation."
     "impl" "team" "policy" "let" "use" "import" "public" "private"
     ;; control
     "if" "else" "match" "then" "otherwise" "when" "for" "in" "parallel"
-    "race" "or" "repeat" "up" "to" "until" "untold" "return" "yield" "await" "fail" "abort"
+    "and" "race" "or" "repeat" "up" "to" "until" "untold" "return" "yield" "await" "fail" "abort"
     "retry" "wait" "break" "continue" "hold" "undo"
     ;; modifiers
     "verified" "only" "once" "idempotent" "retries" "untrusted" "acts" "reads" "require" "total"

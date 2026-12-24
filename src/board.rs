@@ -86,6 +86,9 @@ pub fn kept(board: &dyn Board, key: &str, op: &crate::keep::Op, now: u64) -> Res
     if op.erases(&out) {
         board.settle()?;
     }
+    if matches!(op, crate::keep::Op::Write { .. }) {
+        crate::bell::written();
+    }
     if let (Some(memory), Some(dir)) = (op.forgets(&out), board.vectors()) {
         crate::vectors::forget(&dir, memory)?;
     }
@@ -298,6 +301,7 @@ impl Board for FileBoard {
             h.change(json!({"values": {metric: now}, "applied": key}));
             Ok(now)
         })
+        .inspect(|_| crate::bell::written())
     }
     fn keep(
         &self,

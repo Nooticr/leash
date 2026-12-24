@@ -56,6 +56,12 @@ pub struct Signal {
 /// When a signal came, as signals are put in order.
 pub type Moment = (u64, u64, String);
 
+/// The moment it is, as `from now` writes it: what came before is known by
+/// its time and, within one millisecond of this process, by its number.
+pub fn moment_now(at: u64) -> (u64, u64) {
+    (at, next())
+}
+
 /// The number of the next signal to come.
 fn next() -> u64 {
     static NTH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -68,6 +74,14 @@ impl Signal {
             "id": self.id, "signal": self.name,
             "value": self.value, "at": self.at, "n": self.nth, "by": self.by,
         })
+    }
+
+    /// Whether it came after this moment (`moment_now`), if there is one.
+    pub fn since(&self, from: &Value) -> bool {
+        let Some(at) = from[0].as_u64() else {
+            return true;
+        };
+        self.at > at || self.at == at && self.nth >= from[1].as_u64().unwrap_or(0)
     }
 
     pub fn moment(&self) -> Moment {
@@ -470,6 +484,9 @@ pub fn open_waits(events: &[Value]) -> Vec<Value> {
                 "signal": w["data"]["signal"], "match": w["data"]["match"],
                 "until": w["data"]["until"], "follow": w["data"]["follow"],
             });
+            if w["data"]["from"].is_array() {
+                said["from"] = w["data"]["from"].clone();
+            }
             // A way of a race with no `timeout` of its own: its time is a
             // bound of the engine's, and nobody's deadline.
             if w["data"]["for"] == NO_END {
@@ -584,7 +601,7 @@ pub fn heard_at(
         let came = inbox.list(name, since, until, &taken).unwrap_or_default();
         ids.extend(
             came.into_iter()
-                .filter(|s| s.fits(&w["match"]))
+                .filter(|s| s.fits(&w["match"]) && s.since(&w["from"]))
                 .map(|s| (addr.to_string(), s.moment())),
         );
     }
@@ -675,6 +692,7 @@ impl Asleep {
             && self.waits.iter().any(|w| {
                 w["signal"] == s.name.as_str()
                     && s.fits(&w["match"])
+                    && s.since(&w["from"])
                     && s.at <= w["until"].as_u64().unwrap_or(u64::MAX)
             })
     }

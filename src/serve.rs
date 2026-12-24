@@ -75,6 +75,9 @@ struct Server {
     /// the board. Looked at as soon as a run here lets go of one, and every
     /// second (`look_at_locks`).
     for_locks: Mutex<std::collections::BTreeMap<String, (String, bool)>>,
+    /// The runs parked until something the program keeps is as they say
+    /// (`until.rs`), and how what they read stood when each was last played.
+    for_data: Mutex<std::collections::BTreeMap<String, ForData>>,
     /// Where the locks this member shares with the others are held.
     meet: Option<crate::meet::Meet>,
     /// A run may hold one of them that it is done with: looked at, and let go
@@ -1379,6 +1382,7 @@ fn build_for(
         unbegun: Mutex::new(Default::default()),
         watch: Mutex::new(HashSet::new()),
         for_locks: Mutex::new(Default::default()),
+        for_data: Mutex::new(Default::default()),
         meet,
         unsaid: AtomicBool::new(true),
         own_ids: Mutex::new(Default::default()),
@@ -1590,7 +1594,7 @@ fn stands_still(s: &Value, now: u64) -> bool {
     let known = |d: &Value| d.get("timeout").is_some();
     let asks = s["pending"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     let wakes = s["wakes_at"].as_u64();
-    let other = ["waits_for", "waits_lock", "queued", "calls"];
+    let other = ["waits_for", "waits_lock", "waits_until", "queued", "calls"];
     let more = ["paused", "cancelling", "follows"];
     s["state"] == "waiting"
         && (!asks.is_empty() || wakes.is_some())
@@ -1778,6 +1782,7 @@ fn sweep_once(sweeper: &Arc<Server>, st: &mut SweepState, full_every: Duration, 
         // its own, most would be played to go on waiting.
         if let Ok(s) = &status {
             parked_on_locks(sweeper, &id, s);
+            parked_on_data(sweeper, &id, s);
         }
         // Where a workspace keeps its board elsewhere, nothing here says it
         // has changed.
@@ -1846,6 +1851,7 @@ fn sweep_once(sweeper: &Arc<Server>, st: &mut SweepState, full_every: Duration, 
     }
     begin_unbegun(sweeper);
     look_at_locks(sweeper);
+    look_at_data(sweeper);
     let watched = lock(&sweeper.watch).len();
     crate::serve_ops::swept(st.reported, watched, full);
     st.reported = watched;
@@ -1946,6 +1952,66 @@ fn parked_on_locks(server: &Arc<Server>, id: &str, status: &Value) {
     }));
     if !parked.is_empty() {
         crate::bell::parked(true);
+    }
+}
+
+/// What a run waits to see change (`until::open_waits`), and how it stood when
+/// the run was last played here.
+struct ForData {
+    waits: Vec<Value>,
+    stood: Value,
+}
+
+/// Notes what a run that is not being played waits to see change.
+fn parked_on_data(server: &Arc<Server>, id: &str, status: &Value) {
+    let waits = status["waits_until"].as_array().cloned();
+    let waits = waits.filter(|w| !w.is_empty() && status["state"] == "waiting");
+    let mut parked = lock(&server.for_data);
+    match waits {
+        Some(waits) => {
+            let stood = match parked.remove(id) {
+                Some(was) => was.stood,
+                None => crate::until::stood(&waits),
+            };
+            parked.insert(id.to_string(), ForData { waits, stood });
+            drop(parked);
+            crate::bell::parked(true);
+            // What changed while it was played is looked at now.
+            crate::bell::written();
+        }
+        None => {
+            parked.remove(id);
+        }
+    }
+}
+
+/// Plays the runs that wait until something holds, each once for every
+/// change of what it reads: the notes and the figures are looked at for all
+/// of them at once, and one for which nothing has changed is left alone.
+fn look_at_data(server: &Arc<Server>) {
+    if lock(&server.for_data).is_empty() || crate::serve_ops::draining() {
+        return;
+    }
+    let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
+    let board = crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
+    let mut go = vec![];
+    // Those that read the same are looked up once.
+    let mut read: std::collections::HashMap<String, Value> = Default::default();
+    for (id, one) in lock(&server.for_data).iter_mut() {
+        if lock(&server.active).contains(id) {
+            continue;
+        }
+        let what: Vec<&Value> = one.waits.iter().map(|w| &w["reads"]).collect();
+        let stands = read
+            .entry(serde_json::json!(what).to_string())
+            .or_insert_with(|| crate::until::stands(&board, what.clone(), now));
+        if one.stood != *stands {
+            one.stood = stands.clone();
+            go.push(id.clone());
+        }
+    }
+    for id in go {
+        spawn_run(server, id, None);
     }
 }
 
@@ -3105,6 +3171,7 @@ fn start_loops(root: &Arc<Server>, tag: &str) {
                 }
                 for server in &looked_after(&sweeper) {
                     look_at_locks(server);
+                    look_at_data(server);
                 }
             }
             crate::footprint::give_back();
@@ -3118,7 +3185,9 @@ fn start_loops(root: &Arc<Server>, tag: &str) {
                 let st = states.entry(server.tenant.clone()).or_default();
                 sweep_once(server, st, full_every, hourly);
             }
-            crate::bell::parked(all.iter().any(|s| !lock(&s.for_locks).is_empty()));
+            let waits =
+                |s: &Arc<Server>| !lock(&s.for_locks).is_empty() || !lock(&s.for_data).is_empty();
+            crate::bell::parked(all.iter().any(waits));
         }
     });
     let clock = root.clone();
@@ -5808,6 +5877,8 @@ fn resume_unfinished(server: &Arc<Server>) {
         } else {
             // What it waits for may have come while no server was there.
             wake_at(server, &id, &s);
+            parked_on_locks(server, &id, &s);
+            parked_on_data(server, &id, &s);
         }
     }
 }
@@ -6715,6 +6786,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                     if !server.program.file.locks.is_empty() {
                         parked_on_locks(&server, &id, &s);
                     }
+                    parked_on_data(&server, &id, &s);
                     wake_at(&server, &id, &s);
                     // A signal that came while it was being played, for a
                     // wait it had already passed by: it is played once more.

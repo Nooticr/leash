@@ -909,12 +909,21 @@ fn lost_race(file: &File, journal: &Journal, name: &str) -> bool {
             Step::Task(t) => racing && t.name == name,
             Step::Workflow(w) => stands(&w.body.steps, name, racing),
             _ => {
-                let racing = racing || matches!(s, Step::Race(_));
+                let ends_others = match s {
+                    Step::Race(_) => true,
+                    Step::Branches(b) => b.list.iter().any(|b| crate::ast::leaves(&b.steps)),
+                    Step::For(f) => f.parallel.is_some() && crate::ast::leaves(&f.steps),
+                    _ => false,
+                };
+                let racing = racing || ends_others;
                 s.blocks().into_iter().any(|b| stands(b, name, racing))
             }
         })
     }
-    let over = |e: &Value| e["kind"] == "race.won" || e["kind"] == "race.failed";
+    let over = |e: &Value| {
+        let kind = e["kind"].as_str().unwrap_or("");
+        matches!(kind, "race.won" | "race.failed" | "block.left")
+    };
     journal.events.iter().any(over)
         && file
             .workflows
@@ -1934,6 +1943,8 @@ struct Asleep {
     /// The signals it could hear, and where the clock stood, when it was
     /// last played.
     looked_at: (Vec<String>, u64),
+    /// How what it waits to see change stood as it was last played.
+    stood: Option<Value>,
     outcome: Outcome,
 }
 
@@ -1977,11 +1988,13 @@ fn wake(asleep: &mut [Asleep], with: &With, skew: u64) -> Vec<String> {
             continue;
         }
         let hears = crate::inbox::to_hear(&one.journal.events, &*one.inbox);
-        let news = !hears.is_empty() && hears != one.looked_at.0;
+        let stands = data_stands([&one.journal], &*with.board, now);
+        let news = !hears.is_empty() && hears != one.looked_at.0 || stands != one.stood;
         if !news && one.looked_at.1 == now {
             continue;
         }
         one.looked_at = (hears, now);
+        one.stood = stands;
         still = 0;
         let test = one.test.clone();
         let Some(wf) = with.file.workflow(&test.workflow) else {
@@ -2064,6 +2077,23 @@ const MOST_STOPS: usize = 200;
 /// How many short waits of a race go by with no `later`, at most: one that
 /// looks each second for ever is left waiting.
 const MOST_BY_THEMSELVES: usize = 2_000;
+
+/// How the notes and figures stand that these runs wait to see change
+/// (`wait until`), if any of them does.
+fn data_stands<'j>(
+    runs: impl IntoIterator<Item = &'j Journal>,
+    board: &dyn crate::board::Board,
+    now: u64,
+) -> Option<Value> {
+    let waits = runs.into_iter();
+    let waits: Vec<Value> = waits
+        .flat_map(|j| crate::until::open_waits(&j.events))
+        .collect();
+    (!waits.is_empty()).then(|| {
+        let reads: Vec<&Value> = waits.iter().map(|w| &w["reads"]).collect();
+        crate::until::stands(board, reads, now)
+    })
+}
 
 /// How long until the next moment a run waits for: a `wait`, an answer that
 /// takes its time, the end of a question or of a wait for a signal.
@@ -2731,6 +2761,8 @@ fn play_run<'f>(
     let mut late: Vec<Value> = vec![];
     // How many locks had been let go of when a wait last looked for one.
     let mut let_go_of = 0usize;
+    // How what a `wait until` reads stood when it last looked.
+    let mut stood: Option<Value> = None;
     // In a test a spawned run is put on record and not played: it is a
     // run of its own, with tests of its own.
     let seen = begun.clone();
@@ -2934,6 +2966,18 @@ fn play_run<'f>(
             }
             continue;
         }
+        // So with a note or a figure that a `wait until` reads.
+        let now = frozen.unwrap_or_else(crate::inbox::now_ms) + skew;
+        let own = std::iter::once(&journal).chain(children.iter().map(|c| &c.1));
+        let stands = data_stands(own, &*board, now);
+        if stands.is_some() && stood != stands {
+            stood = stands;
+            journal.rewind();
+            for child in children.iter_mut() {
+                child.1.rewind();
+            }
+            continue;
+        }
         // The rest of a `later`: time stops at each moment something waits
         // for, as it would, and goes on from there. Not past a question or a
         // wait that the next lines are for: the time given brought it here.
@@ -2963,7 +3007,8 @@ fn play_run<'f>(
         let nobody = |j: &Journal| {
             let mut waits = crate::inbox::open_waits(&j.events).into_iter();
             // Nor one that waits for a lock another run holds: it may let go.
-            let free = crate::lock::open_waits(&j.events).is_empty();
+            let free = crate::lock::open_waits(&j.events).is_empty()
+                && crate::until::open_waits(&j.events).is_empty();
             j.pending().is_empty()
                 && !waits.any(|w| w["signal"].is_string())
                 && !is_awaited(j)
@@ -4196,6 +4241,7 @@ fn play_run<'f>(
             own: swap_own(&world.asked, HashMap::new()),
             stands: world.stands.clone(),
             looked_at: (vec![], clock_now),
+            stood: None,
             inbox: own_inbox,
             began: start,
             skew,

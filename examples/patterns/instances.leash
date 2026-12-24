@@ -39,9 +39,23 @@ workflow p14_known_when_begun(names: List<Text>) -> Int {
   return sent.len
 }
 
-// 15. Not known before the work is done: each witness may name others. Who is
-// still to be heard is in a queue, and nobody is heard twice.
-workflow p15_known_at_the_end(first: Text) -> Int {
+// 15. Not known before the work is done: witnesses are heard as they come
+// forward, each as soon as they do, beside the others. It is over when all have
+// been heard.
+signal came_forward: Witness
+
+workflow p15_known_at_the_end(witnesses: List<Witness>) -> Int {
+  let heard = for w in witnesses and each signal came_forward parallel 10 {
+    call hear(name: w.name) -> others: List<Text>
+    for name in others { emit came_forward(Witness { name: name }) }
+    yield w.name
+  }
+  return heard.len
+}
+
+// 15, where each may be named by several: who is still to be heard is in a queue,
+// which holds nobody twice, and is worked off in rounds.
+workflow p15_nobody_twice(first: Text) -> Int {
   add witnesses Witness { name: first } "the first to be heard"
   let rounds = repeat up to 20 until left.open == 0 {
     for w in witnesses.ready parallel 4 {
@@ -88,15 +102,17 @@ workflow p27_those_who_did(case: Text, names: List<Text>) -> List<Text> {
   return heard
 }
 
-// 36. Dynamic partial join: how many are needed is only known as they come in.
-// Here it is enough once more have said yes than are still to be asked.
-workflow p36_enough_as_they_come(names: List<Text>) -> Int {
-  let yes = repeat up to 100 until count > names.len - round {
-    call check(name: names.at(round)) -> ok: Bool
-    let count = (previous(count) ?? 0) + if ok { 1 } else { 0 }
-    yield count
+// 36. Dynamic partial join: more may be asked while the others are, and how
+// many are needed is only known as they come in: it is looked at after each. Here
+// it is settled once three in a row have said yes.
+workflow p36_enough_as_they_come(names: List<Witness>) -> Int {
+  let all = for w in names and each signal came_forward parallel 10 {
+    call check(name: w.name) -> ok: Bool
+    yield ok
+  } once so_far.len >= 3 && so_far.take_last(3).all(ok => ok) as so_far {
+    call notify(name: "settled after {so_far.len}") -> sent: Text
   }
-  return yes
+  return all.len
 }
 
 // 41. Thread merge, and 42. Thread split: one stream becomes as many as there
@@ -128,8 +144,20 @@ test "14. Known when begun" {
   expect result == 4
 }
 
-test "15. Known at the end: four heard in three rounds, nobody twice" {
-  run p15_known_at_the_end(first: "ana") as owner
+test "15. Known at the end: one comes forward, and names two" {
+  run p15_known_at_the_end(witnesses: [Witness { name: "ana" }]) as owner
+  tool hear when name == "ana" takes 1h returns []
+  tool hear when name == "bo" returns ["cy", "di"]
+  tool hear returns []
+  signal came_forward(Witness { name: "bo" })
+  expect called hear 4 times
+  expect waiting
+  later 1h
+  expect result == 4
+}
+
+test "15. Nobody twice: four heard in three rounds" {
+  run p15_nobody_twice(first: "ana") as owner
   tool hear when name == "ana" returns ["bo", "cy"]
   tool hear when name == "bo" returns ["di", "ana"]
   tool hear returns []
@@ -154,10 +182,21 @@ test "27. Those who did: the rest are stopped after a week" {
   expect result == ["ana", "cy"]
 }
 
-test "36. Enough as they come: three yeses of five, and two are not asked" {
-  run p36_enough_as_they_come(names: ["ana", "bo", "cy", "di", "ed"]) as owner
+test "36. Enough as they come: a no at first, and one more is asked" {
+  run p36_enough_as_they_come(names: [Witness { name: "ana" }, Witness { name: "bo" }, Witness { name: "cy" }]) as owner
+  tool check when name == "ana" returns false
+  tool check when name == "cy" takes 1h returns true
+  tool check when name == "ed" takes 2h returns true
   tool check returns true
-  expect result == 3
+  tool notify when name == "settled after 4" returns "sent"
+  signal came_forward(Witness { name: "di" })
+  signal came_forward(Witness { name: "ed" })
+  expect waiting
+  expect called notify 1 times
+  later 1h
+  expect waiting
+  later 1h
+  expect result == 5
 }
 
 test "41, 42. Split and merge" {

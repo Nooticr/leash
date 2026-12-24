@@ -265,6 +265,58 @@ fn branches(
     list.iter().enumerate().map(draw).collect()
 }
 
+/// `parallel news { ... } and report after news { ... }`: the same, each
+/// under its head, and with what makes of the results where it is left out.
+fn headed(
+    f: &File,
+    b: &Branches,
+    addr: &str,
+    depth: usize,
+    idx: &str,
+    agent: Option<&str>,
+) -> Node {
+    let mut n = Node::new(
+        format!("{addr}{idx}"),
+        "parallel",
+        "parallel",
+        "parallel",
+        String::new(),
+        depth,
+        b.line,
+    );
+    for (k, one) in b.list.iter().enumerate() {
+        let head = one.head(&b.list);
+        let title = match (head.is_empty(), k) {
+            (true, 0) => "branch 1".to_string(),
+            (true, _) => "and".to_string(),
+            (false, 0) => head,
+            (false, _) if matches!(one.after, After::Items { .. }) => head,
+            (false, _) => format!("and {head}"),
+        };
+        let mut side = Node::new(
+            format!("{addr}{idx}"),
+            &title,
+            "branch",
+            "",
+            String::new(),
+            depth,
+            one.line,
+        );
+        // The first is under the word `parallel` itself, unless it says more.
+        side.shown = k > 0 || title != "branch 1";
+        side.children = steps(
+            f,
+            &one.steps,
+            addr,
+            depth + 1,
+            &format!("{idx}[{k}]"),
+            agent,
+        );
+        n.children.push(side);
+    }
+    n
+}
+
 /// `hold account(id) { ... } else { ... }`: what is played while the locks
 /// are held, and what is instead when they cannot be had in time.
 fn hold(f: &File, h: &Hold, addr: &str, depth: usize, idx: &str, agent: Option<&str>) -> Node {
@@ -440,6 +492,7 @@ fn steps(
                 out.push(n);
             }
             Step::Race(r) => out.push(race(f, r, addr, depth, idx, agent)),
+            Step::Branches(b) => out.push(headed(f, b, addr, depth, idx, agent)),
             Step::Seq(list) => out.extend(steps(f, list, addr, depth, idx, agent)),
             Step::Hold(h) => out.push(hold(f, h, addr, depth, idx, agent)),
             Step::Undo(u) => {
@@ -505,6 +558,22 @@ fn steps(
                     w.line,
                 )
                 .with("time", json!(w.time)),
+            ),
+            Step::WaitHeld(w) => out.push(
+                Node::new(
+                    at(w.num),
+                    w.out_name.as_deref().unwrap_or("wait"),
+                    "wait",
+                    "wait    ",
+                    match w.open {
+                        true => format!("until {}", w.cond_src),
+                        false => format!("until {}, at most {}", w.cond_src, w.timeout),
+                    },
+                    depth,
+                    w.line,
+                )
+                .with("until", json!(w.cond_src))
+                .with("timeout", json!(w.timeout)),
             ),
             Step::WaitSignal(w) => out.push(
                 Node::new(
@@ -732,6 +801,9 @@ fn steps(
                 if l.first.is_some() {
                     n = n.with("first", json!(l.first_src));
                 }
+                if let Some(m) = &l.more {
+                    n = n.with("more", json!(m.signal));
+                }
                 n.shown = false;
                 n.children = steps(f, &l.steps, addr, depth, &format!("{idx}[{letter}]"), agent);
                 out.push(n);
@@ -797,13 +869,13 @@ fn touched(events: &[Value]) -> Vec<(String, &'static str)> {
     let behind = crate::race::Behind::of(events);
     for e in events {
         let state = match e["kind"].as_str().unwrap_or("") {
-            "wait.started" | "lock.waiting" => "waiting",
+            "wait.started" | "lock.waiting" | "until.waiting" => "waiting",
             "follow.started" | "watch.looked" | "follow.looked" | "lock.taken" => "running",
             "undo.ready" | "call.done" | "said" | "signal.emitted" | "wait.done"
             | "run.spawned" | "metric.posted" | "note.written" | "follow.done" | "watch.done"
-            | "lock.released" | "lock.timeout" | "uuid.made" | "now.read" | "events.counted"
-            | "random.drawn" | "run.named" | "version.read" | "env.read" | "run.shown"
-            | "run.looked" | "run.stopped" | "run.spoken" => "done",
+            | "lock.released" | "lock.timeout" | "until.held" | "until.timeout" | "uuid.made"
+            | "now.read" | "events.counted" | "random.drawn" | "run.named" | "version.read"
+            | "env.read" | "run.shown" | "run.looked" | "run.stopped" | "run.spoken" => "done",
             k if k.starts_with("queue.") => "done",
             _ => continue,
         };

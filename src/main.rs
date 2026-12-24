@@ -4974,6 +4974,7 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
     };
     // The signals it was last played for, and may have refused.
     let mut heard: Vec<String> = vec![];
+    let mut stood: Option<Value> = None;
     loop {
         let beside = beside.clone();
         let program_path = program_path.clone();
@@ -5124,6 +5125,12 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
             let came = leash::signals_to_hear(j);
             if !came.is_empty() && came != heard && !tree {
                 heard = came;
+                continue;
+            }
+            // So is a note or a figure it waits for, written meanwhile.
+            let changed = leash::changed_for(j, stood.as_ref()).filter(|_| !tree);
+            if changed.is_some() {
+                stood = changed;
                 continue;
             }
         }
@@ -5312,6 +5319,17 @@ fn waiting_for_said(status: &Value, w: &Value) -> String {
     }
 }
 
+/// What a run that waits until something holds says: what, until when.
+fn waiting_until_said(w: &Value) -> String {
+    let until = w["until"]
+        .as_i64()
+        .filter(|_| w["open"] != true)
+        .and_then(chrono::DateTime::from_timestamp_millis)
+        .map(|t| t.format(", at most until %Y-%m-%d %H:%M UTC").to_string())
+        .unwrap_or_default();
+    format!("waiting until {}{until}", w["cond"].as_str().unwrap_or(""))
+}
+
 /// What a run waiting for a lock says: which, who holds it, until when.
 fn waiting_for_lock_said(w: &Value) -> String {
     let locks = w["locks"].as_array().into_iter().flatten();
@@ -5350,6 +5368,13 @@ fn timer_said(journal: Option<&str>) -> String {
         return format!(
             "{}; `leash serve` goes on with it as soon as it is let go of, or play it again with `leash run <program> --journal {}`",
             waiting_for_lock_said(w),
+            journal.unwrap_or("RUN.jsonl")
+        );
+    }
+    if let Some(w) = status["waits_until"].as_array().and_then(|w| w.first()) {
+        return format!(
+            "{}; `leash serve` goes on with it as soon as it holds, or play it again with `leash run <program> --journal {}`",
+            waiting_until_said(w),
             journal.unwrap_or("RUN.jsonl")
         );
     }
@@ -6733,6 +6758,9 @@ fn print_waits(s: &Value) {
     }
     for w in s["waits_lock"].as_array().into_iter().flatten() {
         println!("{}", waiting_for_lock_said(w));
+    }
+    for w in s["waits_until"].as_array().into_iter().flatten() {
+        println!("{}", waiting_until_said(w));
     }
     for w in s["waits_room"].as_array().into_iter().flatten() {
         println!("{}", waiting_for_room_said(w));

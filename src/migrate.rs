@@ -405,7 +405,7 @@ pub fn seal(file: &mut File) {
                 }
                 Step::For(f) => steps(&mut f.steps, types),
                 Step::Parallel(list, _) | Step::Seq(list) => steps(list, types),
-                Step::Hold(_) | Step::Race(_) | Step::Undo(_) => {
+                Step::Hold(_) | Step::Race(_) | Step::Branches(_) | Step::Undo(_) => {
                     for b in s.blocks_mut() {
                         steps(b, types);
                     }
@@ -576,6 +576,12 @@ fn places_in(file: &File, steps: &[Step], addr: &str, idx: &str, out: &mut Place
                     (format!("wait {}", w.time), w.def),
                 );
             }
+            Step::WaitHeld(w) => {
+                out.insert(
+                    format!("{addr}.{}{idx}", w.num),
+                    (format!("wait until {}", w.cond_src), w.def),
+                );
+            }
             Step::WaitSignal(w) => {
                 out.insert(
                     format!("{addr}.{}{idx}", w.num),
@@ -626,6 +632,12 @@ fn places_in(file: &File, steps: &[Step], addr: &str, idx: &str, out: &mut Place
                     format!("{addr}{idx}#{}", f.seq),
                     (format!("for {}", f.var), f.def),
                 );
+                if let Some(m) = &f.more {
+                    out.insert(
+                        format!("{addr}.{}{idx}", m.num),
+                        (format!("each signal {}", m.signal), m.def),
+                    );
+                }
                 places(file, &f.steps, addr, &format!("{idx}[]"), out);
             }
             Step::Repeat(r) => {
@@ -652,6 +664,18 @@ fn places_in(file: &File, steps: &[Step], addr: &str, idx: &str, out: &mut Place
                 );
                 for b in &r.ways {
                     places(file, b, addr, &format!("{idx}[]"), out);
+                }
+            }
+            Step::Branches(b) => {
+                let at = format!("{addr}{idx}#{}", b.seq);
+                out.insert(at.clone(), ("parallel".to_string(), b.def));
+                for (k, one) in b.list.iter().enumerate() {
+                    let head = one.head(&b.list);
+                    out.insert(
+                        format!("{at}branch{k}"),
+                        (format!("branch {head}").trim_end().to_string(), one.def),
+                    );
+                    places(file, &one.steps, addr, &format!("{idx}[]"), out);
                 }
             }
             Step::Parallel(list, _) => places(file, list, addr, idx, out),
@@ -773,6 +797,11 @@ fn points(file: &File, steps: &[Step], addr: &str, idx: &str, out: &mut HashMap<
             Step::Race(r) => {
                 for b in &r.ways {
                     points(file, b, addr, &format!("{idx}[]"), out);
+                }
+            }
+            Step::Branches(b) => {
+                for one in &b.list {
+                    points(file, &one.steps, addr, &format!("{idx}[]"), out);
                 }
             }
             Step::Parallel(list, _) | Step::Seq(list) => points(file, list, addr, idx, out),
@@ -1111,9 +1140,14 @@ pub fn prove(
             // The run's own workflow is still open: it is the one changing.
             "workflow.done" if addr != "1" => (open_loops(addr), "def", "played"),
             "loop.expanded" | "repeat.round" | "loop.broke" | "item.skipped" | "race.won"
-            | "loop.enough" | "race.failed" => {
+            | "loop.enough" | "race.failed" | "block.left" => {
                 (format!("{}#{seq}", open_loops(addr)), "def", "begun")
             }
+            "branch.begun" | "branch.skipped" => (
+                format!("{}#{seq}branch{}", open_loops(addr), d["branch"]),
+                "def",
+                "decided",
+            ),
             "branch.taken" => (
                 format!(
                     "{}#{seq}{}",

@@ -73,6 +73,12 @@ pub fn tasks_of(step: &Step) -> Vec<Ended<'_>> {
                     way.iter().for_each(|s| walk(s, &at, out));
                 }
             }
+            Step::Branches(b) => {
+                for (k, one) in b.list.iter().enumerate() {
+                    let at = format!("{at}[{k}]");
+                    one.steps.iter().for_each(|s| walk(s, &at, out));
+                }
+            }
             Step::If(_) | Step::Parallel(..) | Step::Seq(_) | Step::Hold(_) => {
                 for b in s.blocks() {
                     b.iter().for_each(|s| walk(s, at, out));

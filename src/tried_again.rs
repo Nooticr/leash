@@ -47,6 +47,7 @@ fn the_loop<'a>(file: &'a File, e: &Value) -> Option<&'a Step> {
         steps.iter().find_map(|s| match s {
             Step::For(f) if f.seq as u64 == seq => Some(s),
             Step::Race(r) if r.seq as u64 == seq => Some(s),
+            Step::Branches(b) if b.seq as u64 == seq => Some(s),
             _ => s.blocks().into_iter().find_map(|b| find(b, seq)),
         })
     }
@@ -122,7 +123,12 @@ pub fn events(file: &File, evs: &[Value], from: &str) -> Result<Again, String> {
         .collect();
     let gave_up = |e: &Value| gave_up.contains(&(addr(e), &e["data"]["seq"]));
     let aside: Vec<Places> = (evs.iter())
-        .filter(|e| matches!(kind(e), "item.failed" | "race.won" | "loop.enough"))
+        .filter(|e| {
+            matches!(
+                kind(e),
+                "item.failed" | "race.won" | "loop.enough" | "block.left"
+            )
+        })
         // A loop that gave up dealt with none of them.
         .filter(|e| !gave_up(e))
         .flat_map(|e| places(file, e))
@@ -214,7 +220,8 @@ pub fn events(file: &File, evs: &[Value], from: &str) -> Result<Again, String> {
                 continue
             }
             "ask.timeout" | "ask.waiting" | "ask.escalated" | "signal.waiting"
-            | "signal.timeout" | "lock.waiting" | "lock.timeout"
+            | "signal.timeout" | "until.waiting" | "until.timeout" | "lock.waiting"
+            | "lock.timeout"
                 if is(a) =>
             {
                 continue

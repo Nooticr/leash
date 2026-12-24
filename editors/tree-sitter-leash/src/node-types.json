@@ -1097,6 +1097,10 @@
           "named": true
         },
         {
+          "type": "for_more",
+          "named": true
+        },
+        {
           "type": "identifier",
           "named": true
         },
@@ -1105,6 +1109,40 @@
           "named": true
         }
       ]
+    }
+  },
+  {
+    "type": "for_more",
+    "named": true,
+    "fields": {
+      "condition": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "_expression",
+            "named": true
+          }
+        ]
+      },
+      "signal": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "scoped_identifier",
+            "named": true
+          },
+          {
+            "type": "type_identifier",
+            "named": true
+          }
+        ]
+      }
     }
   },
   {
@@ -2458,6 +2496,10 @@
     "named": false
   },
   {
+    "type": "and",
+    "named": false
+  },
+  {
     "type": "comment",
     "named": true,
     "extra": true
@@ -2469,6 +2511,10 @@
   {
     "type": "duration",
     "named": true
+  },
+  {
+    "type": "each",
+    "named": false
   },
   {
     "type": "else",
@@ -2555,6 +2601,10 @@
     "named": true
   },
   {
+    "type": "signal",
+    "named": false
+  },
+  {
     "type": "string_content",
     "named": true
   },
@@ -2581,6 +2631,10 @@
   {
     "type": "type_identifier",
     "named": true
+  },
+  {
+    "type": "where",
+    "named": false
   },
   {
     "type": "wildcard_pattern",

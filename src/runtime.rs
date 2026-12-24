@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 mod again;
+mod branches;
 mod call;
 mod coming;
 mod hold;
@@ -39,6 +40,7 @@ mod together;
 mod turnstile;
 use turnstile::Pass;
 mod undo;
+mod until;
 
 pub enum Stop {
     /// A human has to answer before this branch can go on.
@@ -836,6 +838,8 @@ struct SigWait<'x> {
     for_text: &'x str,
     def: u32,
     follow: bool,
+    /// What was said before the wait began is not heard.
+    fresh: bool,
 }
 
 pub type Observer<'a> = Box<dyn FnMut(&Value) + Send + 'a>;
@@ -1329,6 +1333,8 @@ pub struct Runtime<'a, 'h> {
     /// This step is one of several played side by side: another may be at
     /// work for long after this one waits.
     beside: bool,
+    /// The items that have come in of loops that somebody counts (`once 2`).
+    counted: Arc<Mutex<branches::Counted>>,
     /// The debugger told of each step, if one is attached, and the levels
     /// the run is inside, as it shows them (kept only for it).
     debug: Option<Arc<dyn Debugger + 'a>>,
@@ -1461,6 +1467,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             winding: false,
             racing: false,
             beside: false,
+            counted: Default::default(),
             debug: None,
             frames: vec![],
         }
@@ -1775,6 +1782,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             winding: self.winding,
             racing: self.racing,
             beside: self.beside,
+            counted: self.counted.clone(),
             debug: self.debug.clone(),
             frames: self.frames.clone(),
         }
@@ -4931,6 +4939,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             for_text: &long,
                             def: w.def,
                             follow: false,
+                            fresh: w.fresh,
                         },
                     )?;
                     if got.is_none() && w.open {
@@ -4939,6 +4948,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }
                     self.bind(&w.out_name, got.unwrap_or(Value::Null));
                 }
+                Step::WaitHeld(w) => self.wait_held(w, addr, path, idx)?,
                 Step::Follow(f) => self.follow(f, addr, path, idx)?,
                 Step::Watch(w) => self.watch(w, addr, path, idx)?,
                 Step::Task(t) => self.task(t, addr, path, idx)?,
@@ -5145,7 +5155,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     self.bind(&r.out_name, v);
                 }
                 Step::Ask(a) => self.ask_step(a, addr, path, idx)?,
-                Step::Race(r) => self.race_step(r, addr, path, idx)?,
+                Step::Race(r) => match self.race_step(r, addr, path, idx)? {
+                    Flow::Next => {}
+                    flow => return Ok(flow),
+                },
+                Step::Branches(b) => match self.branches_step(b, addr, path, idx)? {
+                    Flow::Next => {}
+                    flow => return Ok(flow),
+                },
                 Step::Seq(list) => match self.steps(list, addr, path, idx)? {
                     Flow::Next => {}
                     flow => return Ok(flow),
@@ -5436,6 +5453,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         // A round left by `break` or `continue` did not
                         // finish its work: its condition is not read.
                         let left_early = match &body {
+                            Ok(Flow::Return(_)) => Some("return"),
                             Ok(Flow::Break) => Some("break"),
                             Ok(Flow::Continue) => Some("continue"),
                             _ => None,
@@ -5443,7 +5461,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         let verdict = match (&body, self.journal.recorded(&at, "repeat.round", key))
                         {
                             (Err(_), _) => None,
-                            (Ok(Flow::Break | Flow::Continue), _) => Some(Ok(Value::Bool(false))),
+                            (Ok(Flow::Break | Flow::Continue | Flow::Return(_)), _) => {
+                                Some(Ok(Value::Bool(false)))
+                            }
                             // A round already judged keeps its verdict.
                             (Ok(_), Some(ev)) => Some(Ok(ev["data"]["met"].clone())),
                             (Ok(_), None) => Some(self.eval(&r.until)),
@@ -5461,7 +5481,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         left = self.scopes.pop().unwrap_or_default();
                         self.item_at = around;
                         let out = self.yields.pop().unwrap();
-                        body?;
+                        let flow = body?;
                         met = match verdict {
                             Some(Ok(Value::Bool(b))) => b,
                             Some(Ok(v)) => {
@@ -5482,6 +5502,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             key,
                             json!({"seq": r.seq, "def": r.def, "round": round + 1, "of": if r.unbounded { Value::Null } else { json!(ceiling) }, "met": met}),
                         );
+                        if let Flow::Return(_) = flow {
+                            return Ok(flow);
+                        }
                         match left_early {
                             Some("break") => {
                                 self.emit(
@@ -5566,9 +5589,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         self.pieces_left(f, numbers, (addr, path, idx));
                     }
                     let need = self.first_of(f)?;
-                    if let (Some(need), Some(width)) = (need, wide) {
-                        self.first_items(f, items, need, width, addr, path, idx)?;
-                        continue;
+                    let beside = need.is_some()
+                        || f.counted
+                        || f.more.is_some()
+                        || crate::ast::leaves(&f.steps);
+                    if let (true, Some(width)) = (beside, wide) {
+                        match self.first_items(f, items, need, width, addr, path, idx)? {
+                            Flow::Next => continue,
+                            flow => return Ok(flow),
+                        }
                     }
                     let held = self.in_hand(&f.iter, &items);
                     // Side by side for real when the host can be in several
@@ -5881,7 +5910,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         for (i, slot) in slots.into_iter().enumerate() {
                             match slot.into_inner().unwrap_or(None) {
                                 // (No `break` or `continue` stands in a
-                                // parallel loop: the compiler refuses them.)
+                                // parallel loop: the compiler refuses them.
+                                // One with a `return` is played as a contest.)
                                 Some((Ok(Flow::Next | Flow::Break | Flow::Continue), out)) => {
                                     self.yields.last_mut().unwrap().extend(out)
                                 }
@@ -14840,15 +14870,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Some(_) => self.hints(w.cond, w.bind),
             None => Value::Null,
         };
-        self.emit(
-            a,
-            p,
-            "signal.waiting",
-            round,
-            json!({"signal": w.signal, "match": hints, "for": w.for_text, "round": round,
-                   "until": self.clock() + w.within_ms, "follow": w.follow,
-                   "def": w.def}),
-        );
+        let mut begins = json!({"signal": w.signal, "match": hints, "for": w.for_text, "round": round,
+                                "until": self.clock() + w.within_ms, "follow": w.follow,
+                                "def": w.def});
+        if w.fresh {
+            begins["from"] = json!(crate::inbox::moment_now(self.clock()));
+        }
+        self.emit(a, p, "signal.waiting", round, begins);
         let waiting = self
             .journal
             .recorded(a, "signal.waiting", round)
@@ -14863,7 +14891,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .list(name, since, until, &taken)
                 .map_err(|m| Stop::Failed(format!("`wait for signal {name}`: {m}")))?;
             for s in list {
-                if !s.fits(&waiting["match"]) {
+                if !s.fits(&waiting["match"]) || !s.since(&waiting["from"]) {
                     continue;
                 }
                 if let Some(cond) = w.cond {
@@ -15004,6 +15032,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     for_text: &f.every,
                     def: f.def,
                     follow: true,
+                    fresh: false,
                 },
             )?;
             round += 1;

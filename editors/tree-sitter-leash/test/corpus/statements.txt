@@ -580,3 +580,68 @@ main() {
             (clause
               (identifier)
               (identifier))))))))
+
+================================================================================
+Branches with heads, and a loop that is given more items
+================================================================================
+
+main() {
+  parallel news { let n = 1 }
+  and report after news if n > 1 { let r = 2 }
+  for c in cs and each signal claim where c.case == id parallel 5 { say c }
+  once 2 { say "two" }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (clause
+    (call_expression
+      (identifier)
+      (arguments))
+    (block
+      (clause
+        (identifier)
+        (identifier)
+        (block
+          (let_statement
+            (identifier)
+            (integer))))
+      (clause
+        (identifier)
+        (identifier)
+        (identifier)
+        (identifier)
+        (if_expression
+          (binary_expression
+            (identifier)
+            (integer))
+          (block
+            (let_statement
+              (identifier)
+              (integer)))))
+      (clause
+        (for_expression
+          (identifier)
+          (identifier)
+          (for_more
+            (identifier)
+            (binary_expression
+              (field_expression
+                (identifier)
+                (field_identifier))
+              (identifier)))
+          (identifier)
+          (integer)
+          (block
+            (clause
+              (identifier)
+              (identifier)))))
+      (clause
+        (identifier)
+        (integer)
+        (block
+          (clause
+            (identifier)
+            (string
+              (string_content))))))))

@@ -123,6 +123,10 @@ pub(crate) struct Tape {
     tools: Vec<(String, Value, Vec<Says>)>,
     /// How many times each was asked for.
     asked: HashMap<String, usize>,
+    /// Which of the tools' lines answered, played again.
+    answered: HashSet<String>,
+    /// The order in which things side by side ended may have told (`ordered`).
+    ordered: bool,
     votes: Vec<Vote>,
     picks: Vec<(String, String, usize, String, bool)>,
     outside: Vec<Outside>,
@@ -178,7 +182,10 @@ pub(crate) fn said_for(file: &File, name: &str) -> bool {
 impl Tape {
     fn of(file: &File, events: &[Value]) -> Tape {
         let task_of = |path: &str| crate::memory::task_at(file, path);
-        let mut tape = Tape::default();
+        let mut tape = Tape {
+            ordered: ordered(events),
+            ..Default::default()
+        };
         // Of each task by its path: whether its last try is still open.
         let mut open: HashMap<String, bool> = HashMap::new();
         let mut extra: HashMap<String, usize> = HashMap::new();
@@ -202,7 +209,7 @@ impl Tape {
         let mut went_on: HashSet<String> = HashSet::new();
         let raced = events
             .iter()
-            .any(|e| e["kind"] == "race.won" || e["kind"] == "race.failed");
+            .any(|e| matches!(text(&e["kind"]), "race.won" | "race.failed" | "block.left"));
         let stopped = events.iter().any(|e| e["kind"] == "run.cancelled");
         for e in events {
             let (kind, addr) = (text(&e["kind"]), text(&e["addr"]).to_string());
@@ -505,8 +512,10 @@ impl Tape {
                         slept.push((tape.outside.len(), time));
                     }
                 }
+                // A loop that was given more items is over: no time went by.
+                "signal.timeout" if d["over"] == true => {}
                 "wait.done" | "signal.timeout" | "ask.timeout" | "ask.escalated"
-                | "lock.timeout" => {
+                | "lock.timeout" | "until.timeout" => {
                     tape.outside.push(Outside::Time {
                         key: text(&e["k"]).to_string(),
                         addr,
@@ -728,10 +737,16 @@ impl Tape {
         let nth = self.nth(format!("{name}\u{0}{args}"));
         let mine: Vec<&(String, Value, Vec<Says>)> =
             self.tools.iter().filter(|(t, _, _)| t == name).collect();
-        let hit = mine
-            .iter()
-            .find(|(_, a, _)| *a == args)
-            .or_else(|| mine.first().filter(|_| mine.len() == 1));
+        // With another branch first, a call may be made with what the
+        // recorded run had not come to: the last line of a test answers it.
+        let other = match self.ordered {
+            true => mine.last(),
+            false => mine.first().filter(|_| mine.len() == 1),
+        };
+        let hit = mine.iter().find(|(_, a, _)| *a == args).or(other);
+        if let Some((_, a, _)) = hit {
+            self.answered.insert(format!("{name}\u{0}{a}"));
+        }
         match hit.map(|(_, _, says)| &says[nth.min(says.len() - 1)]) {
             Some(Says::Returns(v)) => Ok(v.clone()),
             Some(Says::Fails(why)) => Err(why.clone()),
@@ -876,6 +891,7 @@ fn due(journal: &Journal, kind: &str, addr: &str, data: &Value) -> Option<u64> {
         "wait.done" => last("wait.started")?["data"]["until"].as_u64(),
         "signal.timeout" => last("signal.waiting")?["data"]["until"].as_u64(),
         "lock.timeout" => last("lock.waiting")?["data"]["until"].as_u64(),
+        "until.timeout" => last("until.waiting")?["data"]["until"].as_u64(),
         "lock.taken" => {
             let began = journal.events.first()?["ts"].as_u64()?;
             Some(began + expr::duration_ms(text(&data["after"]))? as u64)
@@ -2107,7 +2123,39 @@ fn expected(
             );
         }
     }
-    // What happened on the way that a reader looks for.
+    let mut events_said = happened(file, events, given);
+    if ordered(events) {
+        let again = happened(file, played, given);
+        events_said.retain(|line| {
+            let so = again.contains(line);
+            if !so {
+                w.notes.push(format!(
+                    "`{line}` is left out: it comes of the order in which what goes side by side ended"
+                ));
+            }
+            so
+        });
+    }
+    out.extend(events_said);
+    out
+}
+
+/// Whether what the run did may hang on which of the things side by side ended
+/// first, with no race: a branch that begins after some of the others, a loop
+/// given more items while it is played. A test has them end in the order of
+/// the plan.
+fn ordered(events: &[Value]) -> bool {
+    events.iter().any(|e| {
+        let some = e["data"]["after"].as_array().map(Vec::len);
+        match text(&e["kind"]) {
+            "branch.begun" => some.map(|n| n as u64 + 1) < e["data"]["of"].as_u64(),
+            kind => kind == "loop.grew",
+        }
+    })
+}
+
+/// What happened on the way that a reader looks for, as a test says it.
+fn happened(file: &File, events: &[Value], given: &[String]) -> Vec<String> {
     let mut events_said: Vec<String> = vec![];
     for e in events {
         let kind = text(&e["kind"]);
@@ -2164,8 +2212,7 @@ fn expected(
             events_said.push(line);
         }
     }
-    out.extend(events_said);
-    out
+    events_said
 }
 
 fn block(name: &str, lines: &[String]) -> String {
@@ -2289,6 +2336,20 @@ pub fn written(
             .find(|e| e["kind"] == "task.started" && e["path"] == path.as_str())
             .map(|e| crate::testing::plan_order(text(&e["addr"])))
     });
+
+    if ordered(events) {
+        let answered = std::mem::take(&mut tape.answered);
+        tape.tools.retain(|(name, args, _)| {
+            let again = answered.contains(&format!("{name}\u{0}{args}"));
+            if !again {
+                w.notes.push(format!(
+                    "the call of `{name}` with {} is left out: it comes of the order in which what goes side by side ended",
+                    expr::one_line(&args.to_string())
+                ));
+            }
+            again
+        });
+    }
 
     let mut lines = begin.clone();
     let mut said = vec![];

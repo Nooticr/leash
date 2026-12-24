@@ -275,6 +275,28 @@ fn steps<'a>(
                     flush(depth + 1, &mut inner, out);
                 }
             }
+            Step::Branches(b) => {
+                flush(depth, notes, out);
+                out.push(format!("{pad}parallel"));
+                out.push(format!(
+                    "{pad}    its branches run side by side, each as soon as those it comes after have ended"
+                ));
+                if b.list.iter().any(|b| b.maybe) {
+                    out.push(format!(
+                        "{pad}    what a branch that is left out would have made is `none`"
+                    ));
+                }
+                if b.list.iter().any(|b| crate::ast::leaves(&b.steps)) {
+                    out.push(format!(
+                        "{pad}    one that returns ends the workflow: the others are stopped"
+                    ));
+                }
+                for one in &b.list {
+                    let mut inner = vec![];
+                    steps(file, &one.steps, agent, policy, depth + 1, &mut inner, out);
+                    flush(depth + 1, &mut inner, out);
+                }
+            }
             Step::Parallel(list, _) => {
                 flush(depth, notes, out);
                 out.push(format!("{pad}parallel"));

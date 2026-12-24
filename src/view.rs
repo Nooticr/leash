@@ -176,6 +176,14 @@ fn steps(f: &File, list: &[Step], addr: &str, idx: &str, depth: usize) -> Vec<No
                 n.note = w.time.clone();
                 out.push(n);
             }
+            Step::WaitHeld(w) => {
+                let mut n = Node::new(format!("{addr}.{}{idx}", w.num), "wait", Kind::Wait);
+                n.note = match w.open {
+                    true => format!("until {}", w.cond_src),
+                    false => format!("until {}, at most {}", w.cond_src, w.timeout),
+                };
+                out.push(n);
+            }
             Step::WaitSignal(w) => {
                 let mut n = Node::new(format!("{addr}.{}{idx}", w.num), "wait", Kind::Wait);
                 n.note = match w.open {
@@ -204,6 +212,11 @@ fn steps(f: &File, list: &[Step], addr: &str, idx: &str, depth: usize) -> Vec<No
             Step::Race(r) => {
                 for (k, way) in r.ways.iter().enumerate() {
                     out.extend(steps(f, way, addr, &format!("{idx}[{k}]"), depth));
+                }
+            }
+            Step::Branches(b) => {
+                for (k, one) in b.list.iter().enumerate() {
+                    out.extend(steps(f, &one.steps, addr, &format!("{idx}[{k}]"), depth));
                 }
             }
             Step::If(i) => {
@@ -475,12 +488,12 @@ impl View {
                 st.started.get_or_insert(ts);
             }
             "workflow.done" | "undo.ready" | "call.done" | "wait.done" | "lock.taken"
-            | "lock.timeout" => {
+            | "lock.timeout" | "until.held" | "until.timeout" => {
                 let st = self.steps.entry(addr).or_default();
                 st.status = Status::Done;
                 st.ended = Some(ts);
             }
-            "wait.started" | "lock.waiting" => {
+            "wait.started" | "lock.waiting" | "until.waiting" => {
                 let st = self.steps.entry(addr).or_default();
                 st.status = Status::Running;
                 st.attempt = st.attempt.max(1);
@@ -696,12 +709,12 @@ impl View {
                 let st = self.steps.entry(addr).or_default();
                 st.ask = None;
             }
-            "loop.expanded" => {
+            "loop.expanded" | "loop.grew" => {
                 let def = d["def"].as_u64().unwrap_or(0) as u32;
-                self.loops.insert(
-                    (addr, def),
-                    (d["count"].as_u64().unwrap_or(0), d["parallel"].as_u64()),
-                );
+                let had = self.loops.get(&(addr.clone(), def)).and_then(|l| l.1);
+                let parallel = d["parallel"].as_u64().or(had);
+                self.loops
+                    .insert((addr, def), (d["count"].as_u64().unwrap_or(0), parallel));
             }
             "repeat.round" => {
                 let def = d["def"].as_u64().unwrap_or(0) as u32;

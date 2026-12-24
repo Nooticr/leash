@@ -180,7 +180,7 @@ impl Linker {
                 Step::Repeat(r) => self.steps(&mut r.steps),
                 Step::Follow(f) => self.steps(&mut f.steps),
                 Step::Parallel(list, _) | Step::Seq(list) => self.steps(list),
-                Step::Hold(_) | Step::Race(_) | Step::Undo(_) => {
+                Step::Hold(_) | Step::Race(_) | Step::Branches(_) | Step::Undo(_) => {
                     for b in s.blocks_mut() {
                         self.steps(b);
                     }
@@ -242,8 +242,20 @@ pub fn loop_names(steps: &[Step], out: &mut Vec<(String, Option<Type>)>) {
             }
             Step::Repeat(r) => out.extend(r.bind.clone().map(|n| (n, None))),
             Step::WaitSignal(w) => out.push((w.out_name.clone(), None)),
+            Step::WaitHeld(w) => out.extend(w.out_name.clone().map(|n| (n, None))),
             Step::Follow(f) => loop_names(&f.look, out),
             Step::Parallel(steps, _) | Step::Seq(steps) => loop_names(steps, out),
+            // What one that may be left out makes may be `none`: its type is
+            // not the one the step says.
+            Step::Branches(b) => {
+                for one in &b.list {
+                    let from = out.len();
+                    loop_names(&one.steps, out);
+                    if one.maybe {
+                        out[from..].iter_mut().for_each(|(_, ty)| *ty = None);
+                    }
+                }
+            }
             // With an `else`, what either side makes is gone by then.
             Step::Hold(h) => {
                 out.extend(h.bind.clone().map(|n| (n, None)));
@@ -290,6 +302,12 @@ pub fn bound_names(steps: &[Step], out: &mut HashSet<String>) {
                 out.extend(f.isolated.clone());
             }
             Step::If(i) => out.extend(i.bind.clone()),
+            Step::Branches(b) => {
+                out.extend(b.list.iter().filter_map(|b| match &b.after {
+                    After::Items { name, .. } => name.clone(),
+                    _ => None,
+                }));
+            }
             Step::Race(r) => {
                 out.extend(r.bind.clone());
                 out.extend(r.isolated.clone());
@@ -299,6 +317,7 @@ pub fn bound_names(steps: &[Step], out: &mut HashSet<String>) {
             Step::WaitSignal(w) => {
                 out.insert(w.out_name.clone());
             }
+            Step::WaitHeld(w) => out.extend(w.out_name.clone()),
             Step::Watch(w) => {
                 out.insert(w.item.clone());
                 out.insert("sent".to_string());

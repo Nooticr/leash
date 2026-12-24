@@ -40,6 +40,9 @@ const POINTS: &[&str] = &[
     "ask.waiting",
     "ask.answered",
     "signal.waiting",
+    "until.waiting",
+    "until.held",
+    "until.timeout",
     "signal.received",
     "signal.timeout",
     "branch.taken",
@@ -47,6 +50,10 @@ const POINTS: &[&str] = &[
     "loop.expanded",
     "loop.broke",
     "loop.enough",
+    "loop.grew",
+    "block.left",
+    "branch.begun",
+    "branch.skipped",
     "race.won",
     "race.failed",
     "workflow.done",
@@ -118,11 +125,20 @@ pub fn history(journal: &str) -> Result<Vec<Point>, String> {
                     d["by"].as_str().unwrap_or("nobody named"),
                     short(&d["value"], 60)
                 ),
+                "until.waiting" => {
+                    format!("waits until {}", d["cond"].as_str().unwrap_or(""))
+                }
+                "until.held" => "it holds".to_string(),
+                "until.timeout" => "it did not hold in time".to_string(),
+                "signal.timeout" if d["over"] == true => "the loop is over".to_string(),
                 "signal.timeout" => "nothing came in time".to_string(),
                 "branch.taken" => short(d, 60),
                 "repeat.round" => short(d, 60),
                 "loop.broke" => crate::journal::left_early(d, "broke"),
-                "race.won" | "race.failed" | "loop.enough" => crate::journal::race_told(e),
+                "race.won" | "race.failed" | "loop.enough" | "block.left" => {
+                    crate::journal::race_told(e)
+                }
+                "branch.begun" | "branch.skipped" => crate::journal::branch_told(e),
                 "run.failed" | "workflow.failed" => short(&d["reason"], 80),
                 "run.forked" if d["failed"].is_array() => format!(
                     "goes on from what failed in {}",
@@ -281,7 +297,13 @@ fn begins(file: &File, evs: &[Value], step: &str, from: &str) -> Result<usize, S
         let all = steps_of(evs, |e| {
             matches!(
                 e["kind"].as_str(),
-                Some("task.started" | "call.started" | "ask.waiting" | "signal.waiting")
+                Some(
+                    "task.started"
+                        | "call.started"
+                        | "ask.waiting"
+                        | "signal.waiting"
+                        | "until.waiting"
+                )
             )
         });
         return Err(match all.is_empty() {

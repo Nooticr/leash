@@ -834,7 +834,7 @@ impl Journal {
 
     /// What the races of the run left behind.
     fn behind(&self) -> crate::race::Behind {
-        let kinds = ["race.won", "race.failed", "loop.enough"];
+        let kinds = ["race.won", "race.failed", "loop.enough", "block.left"];
         crate::race::Behind::of(kinds.into_iter().flat_map(|k| self.of_kind(k)))
     }
 
@@ -2283,6 +2283,8 @@ pub fn fmt_event(ev: &Value) -> String {
             short(&d["why"], 160)
         ),
         "undo.failed" => short(&d["reason"], 160),
+        "until.waiting" => format!("until {}, at most {}", s(&d["cond"]), s(&d["for"])),
+        "until.timeout" => format!("it did not hold within {}", s(&d["after"])),
         "lock.timeout" => format!("{}: not had within {}", words(&d["locks"]), s(&d["within"])),
         "lock.released" if d["lost"] == true => {
             format!(
@@ -2717,13 +2719,15 @@ pub fn fmt_event(ev: &Value) -> String {
         "handler.called" => format!("{}: call {}", s(&d["hook"]), s(&d["handler"])),
         "hook.fired" => format!("{}: log {}", s(&d["hook"]), s(&d["log"])),
         "loop.expanded" => format!("{} x {}", d["count"], s(&d["over"])),
+        "loop.grew" => format!("one more {}: {} now", s(&d["over"]), d["count"]),
+        "branch.begun" | "branch.skipped" => branch_told(ev),
         "item.came" => format!(
             "item {}, before the answer was whole",
             d["item"].as_u64().unwrap_or(0) + 1
         ),
         "loop.broke" => left_early(d, "broke"),
         "item.skipped" => left_early(d, "skipped"),
-        "race.won" | "race.failed" | "loop.enough" | "race.settled" => race_told(ev),
+        "race.won" | "race.failed" | "loop.enough" | "race.settled" | "block.left" => race_told(ev),
         "way.failed" => format!(
             "way {} of {}: {}",
             d["way"].as_u64().unwrap_or(0) + 1,
@@ -2797,12 +2801,30 @@ pub fn left_early(d: &Value, how: &str) -> String {
     }
 }
 
+/// A branch of a `parallel` that began, or was left out, in words.
+pub fn branch_told(ev: &Value) -> String {
+    let d = &ev["data"];
+    let which = match d["name"].as_str() {
+        Some(name) => format!("`{name}`"),
+        None => format!("branch {}", d["branch"].as_u64().unwrap_or(0) + 1),
+    };
+    match d["why"].as_str() {
+        Some(why) => format!("{which} is left out: {why}"),
+        None => format!("{which} begins"),
+    }
+}
+
 /// How a race ended, in words, its ways counted from 1.
 pub fn race_told(ev: &Value) -> String {
     let d = &ev["data"];
     let from_1 = |v: &Value| v.as_u64().unwrap_or(0) + 1;
     match ev["kind"].as_str().unwrap_or("") {
         "race.won" => format!("way {} of {} came in first", from_1(&d["won"]), d["of"]),
+        "block.left" => format!(
+            "{} of {} returned: the workflow ends there",
+            from_1(&d["lane"]),
+            d["of"]
+        ),
         "race.failed" => format!(
             "{} of {} failed: {}",
             from_1(&d["lane"]),

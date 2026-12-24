@@ -425,6 +425,26 @@ impl<'f> Walk<'f> {
                 Step::Watch(w) => self.steps(&w.look, at),
                 Step::Undo(u) => self.steps(&u.steps, at),
                 Step::Parallel(list, _) | Step::Seq(list) => self.steps(list, at),
+                Step::Branches(b) => {
+                    for one in &b.list {
+                        self.steps(&one.steps, at);
+                    }
+                    // What the first items yielded is of what they all do.
+                    if let [Branch { steps, .. }, Branch {
+                        after:
+                            After::Items {
+                                name: Some(name), ..
+                            },
+                        line,
+                        ..
+                    }] = b.list.as_slice()
+                    {
+                        if let Some(Step::For(For { bind: Some(of), .. })) = steps.first() {
+                            let from = self.from(&Expr::Var(of.clone()), top, *line);
+                            self.give(node(name), from);
+                        }
+                    }
+                }
                 Step::Hold(h) => {
                     let mut inner = at.clone();
                     inner.yields = h.bind.clone().or(at.yields.clone());
@@ -443,6 +463,7 @@ impl<'f> Walk<'f> {
                 | Step::Say(_)
                 | Step::Wait(_)
                 | Step::WaitSignal(_)
+                | Step::WaitHeld(_)
                 | Step::Fail(..)
                 | Step::Made(_)
                 | Step::Keep(_)

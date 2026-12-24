@@ -223,6 +223,10 @@ impl Index {
                     let k = ev["data"]["won"].to_string();
                     ix.taken.entry(at).or_default().insert(k);
                 }
+                "branch.begun" => {
+                    let k = ev["data"]["branch"].to_string();
+                    ix.taken.entry(at).or_default().insert(k);
+                }
                 "branch.taken" => {
                     let t = ev["data"]["taken"].as_str().unwrap_or("").to_string();
                     ix.taken.entry(at).or_default().insert(t);
@@ -370,6 +374,12 @@ impl<'a> Marker<'a> {
                 Step::Emit(x) => self.mark(key(x, STEP), self.ix.at.contains(&num(x.num))),
                 Step::Post(x) => self.mark(key(x, STEP), self.ix.at.contains(&num(x.num))),
                 Step::Keep(x) => self.mark(key(x, STEP), self.ix.at.contains(&num(x.num))),
+                Step::WaitHeld(w) => {
+                    let a = num(w.num);
+                    self.mark(key(&**w, STEP), self.ix.at.contains(&a));
+                    self.mark(key(&**w, RECEIVED), self.ix.has(&a, "until.held"));
+                    self.mark(key(&**w, TIMEOUT), self.ix.has(&a, "until.timeout"));
+                }
                 Step::WaitSignal(w) => {
                     let a = num(w.num);
                     self.mark(key(w, STEP), self.ix.at.contains(&a));
@@ -411,6 +421,17 @@ impl<'a> Marker<'a> {
                 }
                 Step::Made(x) => self.mark(key(x, STEP), self.ix.at.contains(&num(x.num))),
                 Step::Parallel(list, _) => self.steps(list, addr, entered, looped),
+                Step::Branches(b) => {
+                    let begun = self.ix.taken.get(&(addr.to_string(), b.seq as u64));
+                    for (k, one) in b.list.iter().enumerate() {
+                        let begun = begun.is_some_and(|w| w.contains(&k.to_string()));
+                        if one.maybe {
+                            self.mark(key(&one.steps, THEN), begun);
+                        }
+                        let inside = entered && (begun || !one.maybe);
+                        self.steps(&one.steps, addr, inside, looped);
+                    }
+                }
                 Step::Race(r) => {
                     let won = self.ix.taken.get(&(addr.to_string(), r.seq as u64));
                     for (k, way) in r.ways.iter().enumerate() {
@@ -621,6 +642,16 @@ impl<'a> Lister<'a, '_> {
                     self.push(key(x, STEP), false, format!("post `{}`", x.metric), x.line)
                 }
                 Step::Keep(x) => self.push(key(x, STEP), false, x.label(), x.line),
+                Step::WaitHeld(w) => {
+                    let of = format!("wait until `{}`", w.cond_src);
+                    self.push(key(&**w, STEP), false, of.clone(), w.line);
+                    let held = format!("{of}: it never held");
+                    self.push(key(&**w, RECEIVED), true, held, w.line);
+                    if !w.open {
+                        let late = format!("{of}: its timeout {} never came", w.timeout);
+                        self.push(key(&**w, TIMEOUT), true, late, w.line);
+                    }
+                }
                 Step::WaitSignal(w) => {
                     self.push(
                         key(w, STEP),
@@ -657,6 +688,20 @@ impl<'a> Lister<'a, '_> {
                     self.steps(&w.look, policy, in_loop);
                 }
                 Step::Seq(list) | Step::Parallel(list, _) => self.steps(list, policy, in_loop),
+                Step::Branches(b) => {
+                    for one in &b.list {
+                        if one.maybe {
+                            let head = one.head(&b.list);
+                            self.push(
+                                key(&one.steps, THEN),
+                                true,
+                                format!("the branch `{head}` of this `parallel`: it was always left out"),
+                                one.line,
+                            );
+                        }
+                        self.steps(&one.steps, policy, in_loop);
+                    }
+                }
                 Step::Race(r) => {
                     for (k, way) in r.ways.iter().enumerate() {
                         self.push(
