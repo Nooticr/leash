@@ -54,6 +54,9 @@ and refuses the others by name, under your policy's `egress`. Never to an addres
 agent installs a package and uses it: `run_python` finds what is in `work/.venv`, `run_js` what is in `work/node_modules`. What a call spoke to is
 on its record. Say `untrusted` after the list where anyone may write (`github.com`). Folders left by an engine that was killed while its code ran are now cleared.
 
+**A `call` whose answer nobody reads needs no name: `call post_note(text: "Deployed")`.** With `-> name: Type` left out, whatever the tool answers is
+kept in the journal and read by no step. It is a failure when the tool fails, as before.
+
 **A page to talk on: `expose "/guide" as visitor { … page: chat }`.** Each message begins a run, and its answer, its questions and its files stand under
 it. An input `thread: Text` is given the name of the conversation, for a `session`; an input that is a list of turns is given what was said. Nothing else to write.
 

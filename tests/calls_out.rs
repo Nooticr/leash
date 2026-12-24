@@ -808,3 +808,46 @@ test "refused once" {
         );
     }
 }
+
+/// With no `-> name: Type`: made once, whatever it answers, and a failure
+/// when it fails.
+#[test]
+fn a_call_whose_answer_nobody_reads_has_no_name() {
+    let (port, asked) = service();
+    let src = format!(
+        r#"use roles {{ owner }}
+api shop {{
+  url: "http://127.0.0.1:{port}"
+  tool tell(what: Text) -> Int post "/{{what}}" acts "Tells the shop."
+  tool note(what: Text) -> Text post "/{{what}}" acts "Notes it."
+}}
+main(last: Text) {{
+  call tell(what: "said")
+  for w in ["200", "200"] {{ call note(what: w) }}
+  call tell(what: "404") {{ on fail {{ notify owner "not told: {{failure}}" then skip }} }}
+  call note(what: last)
+  return "x"
+}}
+"#
+    );
+    let p = Program::parse(&src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let run = |last: &str| {
+        let ran = Engine::live(&p)
+            .run(None, &json!({ "last": last }), &json!({}), "owner")
+            .unwrap();
+        ran.outcome
+    };
+    assert!(matches!(run("200"), Outcome::Done(v) if v == "x"));
+    let told = asked
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|a| a.0.clone())
+        .collect::<Vec<_>>();
+    assert!(told[0].starts_with("POST /said"), "{told:?}");
+    assert_eq!(
+        told.iter().filter(|a| a.starts_with("POST /200")).count(),
+        3
+    );
+    assert!(matches!(run("404"), Outcome::Failed(why) if why.contains("note")));
+}

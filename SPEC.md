@@ -1877,7 +1877,7 @@ is new to both.
   value of an input (*Done once*, below). A tool whose calls undo one
   another (open, close) is not `once`.
 - **The engine's own calls are held too**: a `call` step reads the type the
-  contract says the tool answers, and a `check` in an `ensure` gives it what
+  contract says the tool answers, or, with no `-> name: Type`, does not read it, and a `check` in an `ensure` gives it what
   it takes.
 
 - **`require`** holds the arguments of a call to more than their types: a

@@ -23,7 +23,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         idx: &str,
     ) -> R<()> {
         let a = format!("{addr}.{}{idx}", c.num);
-        let p = format!("{path}/{}{idx}", c.out_name);
+        let p = format!("{path}/{}{idx}", c.shown());
         // Called once: a run played again reads the answer back.
         if let Some(ev) = self.journal.recorded(&a, "call.done", 0) {
             self.bind(&c.out_name, ev["data"]["output"].clone());
@@ -346,7 +346,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             self.expire_approvals(a);
         }
         for need in &needs {
-            let context = json!({"step": c.out_name});
+            let context = json!({"step": c.shown()});
             match self.need_yes(a, p, &key, &full, &args, &context, "", need) {
                 Ok(None) => {}
                 // Checked at compile time: a `call` step needs
@@ -366,7 +366,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Err(Held::Stop(stop)) => return Err(stop),
             }
         }
-        let context = json!({"step": c.out_name});
+        let context = json!({"step": c.shown()});
         match self.rule_check(
             a,
             p,

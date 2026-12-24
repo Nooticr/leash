@@ -5218,7 +5218,7 @@ impl<'a> Checker<'a> {
         for s in crate::failure::sections(all) {
             self.kind_policy(Some(&s), s.acts, s.line);
         }
-        if crate::failure::skips(all) && !matches!(c.out_type, Type::Optional(_)) {
+        if crate::failure::skips(all) && !c.unread() && !matches!(c.out_type, Type::Optional(_)) {
             let ty = crate::expr::type_name(&c.out_type);
             self.err(c.line, format!("{what} is gone on without where it says `skip`, and its value is `none` then: make its type `{ty}?`"));
         }

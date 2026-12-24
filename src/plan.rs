@@ -556,7 +556,7 @@ fn steps(
             Step::Call(c) => out.push(
                 Node::new(
                     at(c.num),
-                    &c.out_name,
+                    c.shown(),
                     "call",
                     "call    ",
                     format!("{}, by the engine itself", c.tool),
@@ -564,7 +564,13 @@ fn steps(
                     c.line,
                 )
                 .with("tool", json!(c.tool))
-                .with("type", json!(crate::expr::type_name(&c.out_type))),
+                .with(
+                    "type",
+                    match c.unread() {
+                        true => Value::Null,
+                        false => json!(crate::expr::type_name(&c.out_type)),
+                    },
+                ),
             ),
             Step::Emit(e) => {
                 let who: Vec<&str> = f

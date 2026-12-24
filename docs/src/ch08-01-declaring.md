@@ -292,11 +292,12 @@ twice, each with its name and what it is.
 `call` is how the engine calls a tool itself:
 
 ```leash,fragment
-call <tool>(<input>: <value>, ...) -> <name>: <type>
+call <tool>(<input>: <value>, ...) [-> <name>: <type>]
 ```
 
 Each input is given by name. The result gets a name and a type, which must
-be the contract's answer type. The call is a step of the plan: it is on the
+be the contract's answer type. Where you do not read what it answers, leave both out:
+`call post_note(text: "Deployed")`. The call is a step of the plan: it is on the
 journal (`tool.called`, `tool.returned`), and a run played again from its
 journal reads the answer there and calls nothing. A `call` is checked
 against the contract before anything runs:

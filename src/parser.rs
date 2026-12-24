@@ -4735,14 +4735,25 @@ impl<'s> Parser<'s> {
     }
 
     fn named_args(&mut self) -> PResult<Vec<(String, Expr)>> {
+        // `call tell(what)`: the name of what is called stands before it.
+        let called = match (self.pos.checked_sub(1)).map(|p| &self.toks[p].tok) {
+            Some(Tok::Ident(n)) if self.is_sym("(") => n.clone(),
+            _ => "reply".into(),
+        };
         self.expect_sym("(")?;
         let mut args = vec![];
         while !self.is_sym(")") {
             // `run back(1)`: a value with no name in front of it.
             if !(matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_n(1), Tok::Sym(":"))) {
-                return self.stop(
-                    "each value is given by the name of its input: `run reply(id: \"7\")`, not `run reply(\"7\")`",
-                );
+                let how = match (self.peek(), self.peek_n(1)) {
+                    (Tok::Ident(v), Tok::Sym(")" | ",")) => {
+                        format!("`{called}({v}: {v})`, not `{called}({v})`")
+                    }
+                    _ => format!("`{called}(id: \"7\")`, not `{called}(\"7\")`"),
+                };
+                return self.stop(&format!(
+                    "each value is given by the name of its input: {how}"
+                ));
             }
             let name = self.ident()?;
             self.expect_sym(":")?;
@@ -10093,18 +10104,27 @@ impl<'s> Parser<'s> {
         self.bump();
         let tool = self.ident()?;
         let args = self.named_args()?;
-        self.expect_sym("->")?;
-        let out_name = self.ident()?;
-        if !self.is_sym(":") {
-            return Err(format!(
-                "line {line}: a `call` says what comes back: `call {tool}(...) -> {out_name}: Text`"
-            ));
-        }
-        self.expect_sym(":")?;
-        let out_type = self.ty()?;
+        let num = next_num(n);
+        // Nobody reads what it answers: a name no program can write.
+        let (out_name, out_type) = match self.eat_sym("->") {
+            true => {
+                let name = self.ident()?;
+                if !self.is_sym(":") {
+                    return Err(format!(
+                        "line {line}: a `call` says what comes back: `call {tool}(...) -> {name}: Text`"
+                    ));
+                }
+                self.bump();
+                (name, self.ty()?)
+            }
+            false => {
+                let last = tool.rsplit(['.', ':']).next().unwrap_or(&tool);
+                (format!("{last}\u{b7}{num}"), Type::Json)
+            }
+        };
         // What is done when it fails is no part of what it is: a run
         // under way keeps a call it made under another policy.
-        let (num, def) = (next_num(n), self.fingerprint(start));
+        let def = self.fingerprint(start);
         let (on_fail, within, quiet) = match self.eat_sym("{") {
             true => self.call_policy(&format!("call {tool}"), "(...) -> x: Text", line)?,
             false => (None, None, None),

@@ -1433,6 +1433,19 @@ pub struct CallStep {
     pub def: u32,
 }
 
+impl CallStep {
+    /// `call shop.tell(...)`, with no `-> name: Type`: what it answers is not
+    /// read, whatever it is.
+    pub fn unread(&self) -> bool {
+        self.out_name.contains('\u{b7}')
+    }
+
+    /// The name of the step where a person reads it.
+    pub fn shown(&self) -> &str {
+        self.out_name.split('\u{b7}').next().unwrap_or("")
+    }
+}
+
 /// `calls { within: 20s  on fail transient { retry 3 } }`, in a workflow: what
 /// every `call` of it has that does not say so itself.
 #[derive(Debug, Clone)]
@@ -3788,6 +3801,7 @@ impl Step {
             Step::Continue(_) => "continue".into(),
             Step::Let(name, ..) => format!("let {name}"),
             Step::Fail(..) => "fail".into(),
+            Step::Call(c) if c.unread() => format!("call {}", c.tool),
             Step::Call(c) => format!("call {} -> {}", c.tool, c.out_name),
             Step::Say(s) => s.word().into(),
             Step::Wait(w) => format!("wait {}", w.time),

@@ -3875,8 +3875,8 @@ main(order: Text = "A-17") {
 ### call
 
 ```leash,fragment
-call <tool>(<input>: <value>, ...) -> <name>: <type>
-call <tool>(...) -> <name>: <type> {
+call <tool>(<input>: <value>, ...) [-> <name>: <type>]
+call <tool>(...) [-> <name>: <type>] {
   within: <duration>
   quiet: <duration>
   on fail [<kind>] [when <condition>] { [retry <N | unlimited>] [backoff <duration> [by <N>] [up to <duration>] [jitter]] [wait <duration>] [notify <role> "<message>"] [abort | skip] }
@@ -3885,13 +3885,14 @@ calls { within: <duration>  quiet: <duration>  on fail … { … } }    // a set
 ```
 
 **Meaning.** The engine calls a tool itself, with no model in between. The
-answer is held to the type. Inputs are given by name. A call to a tool with a
+answer is held to the type. With no `-> <name>: <type>` nobody reads it, whatever it is: the call was made, or it
+failed. Inputs are given by name. A call to a tool with a
 contract is checked against its `input` before the run; a call to an `api`
 tool must give every input the tool declares. The call goes through the
 policy's gates, limits and approvals, and carries a key so that a run played
 again does not make it twice. With no `on fail` of its own, a call that fails
 ends the workflow. With one, the tool is asked again under the same key, and
-`skip` goes on without it: the step gives `none`, so its type is optional
+`skip` goes on without it: the step gives `none`, so its type, if it has one, is optional
 ([A `call` that fails](ch10-01-on-fail.md#a-call-that-fails)). `within:` is how
 long one try may take ([a step that takes too
 long](ch10-02-kinds.md#a-step-that-takes-too-long-and-one-that-has-stopped)), and

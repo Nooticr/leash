@@ -6724,7 +6724,8 @@ impl<'a> Typer<'a> {
                 let declared = self.f.contract(&c.tool);
                 // What the step says it gets is what the tool says it
                 // answers: two words for it could not both be held.
-                if let Some(out) = declared.and_then(|t| t.output.as_ref()) {
+                let said = declared.filter(|_| !c.unread());
+                if let Some(out) = said.and_then(|t| t.output.as_ref()) {
                     // Gone on without, its value is `none`.
                     let read = match &c.out_type {
                         Type::Optional(t)
