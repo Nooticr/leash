@@ -1,9 +1,18 @@
-# Thirty-four published workflows, written by readers of the book
+# Published workflows, written by readers of the book
 
 The other pages of this folder were written by whoever knows Leash best. This one asks what
-somebody else can do with it. AI agents that had never seen Leash were given the book, the
+somebody else can do with it. In seven rounds, AI agents that had never seen Leash were given the book, the
 compiler and the pages where other projects show their workflows, and told to read nothing
-of this repository. They chose the workflows, the most demanding ones by instruction, wrote each
+of this repository. What they found missing or broken was then repaired, and the next round began with others.
+Here are the 114 programs they wrote, of 69 workflows, with their verdicts.
+
+**In short.** All 114 run, and none of the workflows was out of reach as a whole. Few are the original in everything: of what
+somebody outside can notice, the last round found 80% the same or as good as the same, on pages nobody had tried, and called
+8 things in 345 not possible.
+
+## The first and the second round
+
+The readers chose the workflows, the most demanding ones by instruction, wrote each
 with its tests, tried to break what they had written, and said for each:
 
 - **full**: it does all that the page's workflow does;
@@ -17,9 +26,9 @@ These are their words, and not ours. No verdict was changed after something was 
 | First readers, three of them | 24 | 7 | 17 | 0 | 41 times |
 | Another reader, after the repairs, on ten of those seventeen | 10 | 5 | 5 | 0 | 21 times |
 
-Their 201 tests are played by this project's own (`tests/published.rs`).
+The 794 tests of all seven rounds are played by this project's own (`tests/published.rs`).
 
-## What each found
+### What each found
 
 "Missing" is what the reader said was missing on the day. **Since** says where it stands now;
 where nothing is said, it is still so. What was added after the second round has not been
@@ -52,6 +61,143 @@ judged by anybody else.
 | [Handoffs](https://openai.github.io/openai-agents-python/handoffs/) (OpenAI Agents SDK): [first](first/openai-handoffs/main.leash) | partly | | The next agent does not see the tool calls of the one before |
 | [Deep research](https://n8n.io/workflows/2878) (n8n): [first](first/n8n-deep-research/main.leash) | partly | | No pages with a form to fill in |
 
+## The third and the fourth round
+
+After more repairs, readers who had seen none of this wrote those that had been partly
+written once more, and in the fourth round eight that nobody had tried, chosen by them for
+being hard. They were asked to be strict: **full** only "if nothing that the page's workflow does is missing or
+bent". What they reached by another road counts against it here, even where nobody outside
+would notice.
+
+| | Workflows | Full | Partly | Not possible |
+|---|---|---|---|---|
+| Third round, two readers | 8 | 0 | 8 | 0 |
+| Fourth round, four readers | 20 | 1 | 19 | 0 |
+
+| Workflow | Third | Fourth | Missing in the last of them |
+|---|---|---|---|
+| [Entity workflow](https://docs.temporal.io/design-patterns/entity-workflow) (Temporal): [third](third/temporal-entity/main.leash), [fourth](fourth/temporal-entity/main.leash) | partly | partly | It began afresh after a number of rounds fixed beforehand (**since:** `events()`). A command that is answered is a workflow of its own, with signals |
+| [Fault tolerance](https://docs.langchain.com/oss/python/langgraph/fault-tolerance) (LangGraph): [third](third/langgraph-fault-tolerance/main.leash), [fourth](fourth/langgraph-fault-tolerance/main.leash) | partly | partly | A wait that grows by another factor than two (**since:** `backoff 2s by 3`), the number of the attempt (**since:** `work(x).attempts`), an idle limit (**since:** `quiet:`). A step does not send heartbeats itself, nor reads that its server is stopping |
+| [Time travel](https://docs.langchain.com/oss/python/langgraph/use-time-travel) (LangGraph): [third](third/langgraph-time-travel/main.leash), [fourth](fourth/langgraph-time-travel/main.leash) | partly | partly | Nothing went past a step that had not ended (**since:** `leash fork --set` of that step). What is gathered is replaced, not added to |
+| [Cancel and resume a stream](https://pydantic.dev/docs/ai/examples/streaming/cancellation/) (Pydantic AI): [third](third/pydantic-cancel-resume/main.leash), [fourth](fourth/pydantic-cancel-resume/main.leash) | partly | partly | No program at a terminal (**since:** `leash run --stream yes`, Esc). Tool calls that were cut are not in the history the next turn reads |
+| [Sub-agents](https://www.inngest.com/docs/durable-execution/durable-agents/sub-agent-delegation) (Inngest): [third](third/inngest-sub-agents/main.leash), [fourth](fourth/inngest-sub-agents/main.leash) | partly | partly | The number of turns could not be read (**since:** `work(x).turns`); a parent did not go on without a part that failed (**since:** `run … { on fail { skip } }`) |
+| [Tool approval](https://openai.github.io/openai-agents-python/human_in_the_loop/) (OpenAI Agents SDK): [third](third/openai-tool-approval/main.leash), [fourth](fourth/openai-tool-approval/main.leash) | partly | partly | A call that had its yes waited for the others to be decided (**since:** each goes when it has its own). The engine adds words of its own to a refusal |
+| [Handoffs](https://openai.github.io/openai-agents-python/handoffs/) (OpenAI Agents SDK): [third](third/openai-handoffs/main.leash), [fourth](fourth/openai-handoffs/main.leash) | partly | partly | By another road only: a handoff is a form of the result, and not a tool called `transfer_to_refunds`; what tools answered comes to the next agent as text |
+| [Deep research](https://n8n.io/workflows/2878) (n8n): [third](third/n8n-deep-research/main.leash), [fourth](fourth/n8n-deep-research/main.leash) | partly | partly | No sliders, no form in two steps, no words of one's own on a button. Markdown to HTML took 35 lines (**since:** `to_html`) |
+| [Dreaming](https://docs.langchain.com/langsmith/python/managed-agents-dreaming) (LangSmith): [fourth](fourth/langsmith-dreaming/main.leash) |  | **full** |  |
+| [Watch agent](https://docs.langchain.com/langsmith/python/managed-agents-watch-mode) (LangSmith): [fourth](fourth/langsmith-watch-agent/main.leash) |  | partly | The check-ins to come of every conversation stand in one note, of 64 KB at most; one comes up to ten seconds late |
+| [Asynchronous sub-agents](https://docs.langchain.com/oss/python/deepagents/async-subagents) (LangChain): [fourth](fourth/langchain-async-subagents/main.leash) |  | partly | A model that would not answer was asked twelve times (**since:** `declined`); no headers for a remote agent (**since:** `headers`). LangGraph's own Agent Protocol is not spoken |
+| [Slack lead qualifier](https://pydantic.dev/docs/ai/examples/slack-lead-qualifier/) (Pydantic AI): [fourth](fourth/pydantic-slack-lead/main.leash) |  | partly | No request without a signature, no 422, no page at `/` (**since:** `route`); no trace with its prompts while it runs (**since:** `leash serve --trace`). No web search comes with the language: it is a tool to declare |
+| [Voice agent](https://docs.langchain.com/oss/python/langchain/voice-agent) (LangChain): [fourth](fourth/langchain-voice-agent/main.leash) | – | partly | No sound goes in or out while it is being said |
+| [Handoff from a realtime call](https://pydantic.dev/docs/ai/examples/realtime/realtime-handoff/) (Pydantic AI): [fourth](fourth/pydantic-realtime-handoff/main.leash) | – | partly | As above: no realtime model |
+| [Simulation agent](https://docs.temporal.io/ai/cookbook/durable-simulation-agent-nvidia-python) (Temporal): [fourth](fourth/temporal-simulation-agent/main.leash) | – | partly | The reader left out the queue for graphics cards and the bundle of evidence |
+| [Delayed callback](https://docs.temporal.io/design-patterns/delayed-callback) (Temporal): [fourth](fourth/temporal-delayed-callback/main.leash) | – | partly | A caller's JSON could not be sent on as it was (**since:** `body payload`). Signals sent at the same moment were lost: a fault, mended |
+| [MapReduce tree](https://docs.temporal.io/design-patterns/mapreduce-tree) (Temporal): [fourth](fourth/temporal-mapreduce-tree/main.leash) | – | partly | A workflow could not run itself (**since:** `depth`) |
+| [Interview by forms](https://n8n.io/workflows/2566) (n8n): [fourth](fourth/n8n-interview-forms/main.leash) | – | partly | No address with an input in it, no page of the program's own (**since:** `route`). No words of one's own on a button |
+| [Checkpoints](https://docs.crewai.com/en/concepts/checkpointing) (CrewAI): [fourth](fourth/crewai-checkpointing/main.leash) | – | partly | No agent whose words are not kept (**since:** `record: result`), nor only the newest runs (**since:** `keep journals last 1000`) |
+| [Lead and specialists](https://www.inngest.com/docs/labs/agents/recipes/agent-teams) (Inngest): [fourth](fourth/inngest-agent-teams/main.leash) | – | partly | The specialists are those the program lists: none is found by itself in the other apps |
+
+## The fifth, sixth and seventh round: page by page, thing by thing
+
+"Partly" says little: it is the same word for a missing button and for a missing step. From the fifth round on, each reader
+first wrote down, from the page alone and before any Leash, everything the original does that **somebody outside its
+code can notice**: who uses it, who calls it, the services it calls, who operates it. Then they wrote the program, and
+said of each of those things whether it is
+
+- the **same**;
+- the same by **another road**: written otherwise, and nobody outside would notice;
+- **different**: it is done, and somebody would notice;
+- **left out**: it can be done, and the reader did not;
+- **not possible**.
+
+The pages were not chosen: they were drawn at random, by a number written down beforehand, from the workflows the seven
+projects publish. In the seventh round, only from the 122 that no reader had tried before.
+
+| | Workflows | Things | Same | Same or by another road | Not possible |
+|---|---|---|---|---|---|
+| Fifth, as the readers gave them | 20 | 434 | 68% | 82% | 14 |
+| Fifth, after a second reader | 20 | 447 | 62% | 75% | 13 |
+| Sixth, as the readers gave them | 16 | 368 | 79% | 93% | 2 |
+| Seventh, as the readers gave them | 16 | 345 | 69% | 80% | 8 |
+
+**These figures are kinder than the truth.** In the fifth round, ten of the twenty programs were read again by somebody who
+had not written them. The second readers found 13 things that the first had not listed, 25 verdicts that were too kind and one that was
+too harsh, and the share fell from 82% to 75% with half of the programs read. The sixth and the seventh were not read a second time.
+**Nor do the rounds make a curve**: the sixth had pages that earlier rounds had led to repairs for, and the seventh had none
+of those. It is the seventh that says what a page nobody has looked at will find.
+
+### The fifth
+
+A star marks a program that was read a second time; its figures are the second reader's.
+
+| Workflow | Same | Another road | Different | Left out | Cannot | What somebody would notice |
+|---|---|---|---|---|---|---|
+| [Entity workflow](https://docs.temporal.io/design-patterns/entity-workflow) (Temporal): [program](fifth/temporal-entity/main.leash) | 21 | 3 | 1 | · | · | A question that fell in the moment one run hands over to the next was told that nobody was there (**since:** it is there throughout) |
+| [Updatable timer](https://docs.temporal.io/design-patterns/updatable-timer) (Temporal): [program](fifth/temporal-updatable-timer/main.leash) | 19 | · | · | · | · |  |
+| [Pick first](https://docs.temporal.io/design-patterns/pick-first) (Temporal): [program](fifth/temporal-pick-first/main.leash)\* | 7 | 1 | 7 | · | · | What lost the race worked on at its service (**since:** its connection is closed). A refusal (422) counts at once, where Temporal tries every failure again |
+| [Polling](https://docs.temporal.io/design-patterns/polling) (Temporal): [program](fifth/temporal-polling/main.leash) | 16 | 3 | 3 | · | · | Another server takes a dead one's runs over after 20 seconds and not 2. Each poll leaves lines in the journal |
+| [Fairness](https://docs.temporal.io/design-patterns/fairness) (Temporal): [program](fifth/temporal-fairness/main.leash)\* | 11 | 2 | 3 | 3 | · | A cap for one key is on how many are done at once, not on how many are begun in a time |
+| [MapReduce tree](https://docs.temporal.io/design-patterns/mapreduce-tree) (Temporal): [program](fifth/temporal-mapreduce-tree/main.leash)\* | 12 | 1 | 6 | · | · | A part of the tree was no run of its own (**since:** `spawn` of the workflow itself, with `depth`) |
+| [Delayed callback](https://docs.temporal.io/design-patterns/delayed-callback) (Temporal): [program](fifth/temporal-delayed-callback/main.leash)\* | 15 | 4 | 4 | · | · | Only an `https://` address is called back, unless the policy names the host |
+| [Claim check](https://docs.temporal.io/ai/cookbook/claim-check-pattern-python) (Temporal): [program](fifth/temporal-claim-check/main.leash) | 15 | 3 | 7 | · | · | Each step that needs the text fetches it by its key; nothing does it unseen. The page of a run shows the key |
+| [Coding agent](https://www.inngest.com/docs/labs/agents/recipes/coding-agent) (Inngest): [program](fifth/inngest-coding-agent/main.leash)\* | 13 | 2 | 7 | · | · | The code has no network and saw no `.git` (**since:** it reads the history). One folder for all runs (**since:** `folder:`) |
+| [Lead and specialists](https://www.inngest.com/docs/labs/agents/recipes/agent-teams) (Inngest): [program](fifth/inngest-agent-teams/main.leash)\* | 10 | 4 | 7 | 1 | · | Tools had other names for the model, `workflow_list_agents` (**since:** their own). Agents of other apps are found by their address, not by what they do |
+| [Batching](https://www.inngest.com/docs/durable-execution/flow-control/batching) (Inngest): [program](fifth/inngest-batching/main.leash) | 11 | 5 | 2 | · | · | The fifth event was written up to 2 seconds late: a fault, mended |
+| [Sub-agents](https://www.inngest.com/docs/durable-execution/durable-agents/sub-agent-delegation) (Inngest): [program](fifth/inngest-sub-agents/main.leash) | 20 | 3 | 5 | · | · | An answer in plain words was refused (**since:** taken). An input could not be named `task` (**since:** it can) |
+| [Voice agent](https://docs.langchain.com/oss/python/langchain/voice-agent) (LangChain): [program](fifth/langchain-voice-agent/main.leash) | 6 | 3 | 7 | 1 | 6 | No sound goes in or out while it is being said: a recording comes in, and an answer goes out, whole. (**Since:** each sentence can be spoken while the next is written, `as it comes`) |
+| [Rubric](https://docs.langchain.com/oss/python/deepagents/rubric) (LangChain): [program](fifth/langchain-rubric/main.leash)\* | 16 | 6 | 7 | · | · | A second message to a conversation at work is refused with a 409. What the judge said is not in the conversation |
+| [Functional API](https://docs.langchain.com/oss/python/langgraph/functional-api) (LangGraph): [program](fifth/langgraph-functional-api/main.leash) | 13 | 5 | 4 | · | · | `null` was no answer (**since:** it is). A run that failed goes on as another run |
+| [Agentic RAG](https://docs.langchain.com/oss/python/langgraph/agentic-rag) (LangGraph): [program](fifth/langgraph-agentic-rag/main.leash)\* | 11 | 3 | 9 | · | 1 | Texts are cut by words and not by tokens; what is indexed is indexed again by the next run. A missing key was not asked for (**since:** it is) |
+| [Watch agent](https://docs.langchain.com/langsmith/python/managed-agents-watch-mode) (LangSmith): [program](fifth/langsmith-watch-agent/main.leash) | 19 | 3 | 2 | · | · | A message that nobody follows up leaves a run in the list |
+| [Slack lead qualifier](https://pydantic.dev/docs/ai/examples/slack-lead-qualifier/) (Pydantic AI): [program](fifth/pydantic-slack-lead/main.leash)\* | 19 | 4 | 5 | · | 1 | The model reads the values twice, in the goal and beside it (**since:** `prompt:`). The prompt cache cannot be set, it is the engine's to ask for |
+| [Stream whales](https://pydantic.dev/docs/ai/examples/streaming/stream-whales/) (Pydantic AI): [program](fifth/pydantic-stream-whales/main.leash)\* | 9 | 3 | 4 | · | 5 | The table is there when it is whole, not row after row (**since:** a loop over its rows, `as it comes`; a line said is not redrawn) |
+| [Data analyst](https://pydantic.dev/docs/ai/examples/data-analytics/data-analyst/) (Pydantic AI): [program](fifth/pydantic-data-analyst/main.leash) | 12 | 3 | 3 | · | · | DuckDB draws the tables the model reads, and not Pandas |
+| **20 workflows, 447 things** | **275** | **61** | **93** | **5** | **13** | |
+
+### The sixth
+
+| Workflow | Same | Another road | Different | Left out | Cannot | What somebody would notice |
+|---|---|---|---|---|---|---|
+| [Updatable timer](https://docs.temporal.io/design-patterns/updatable-timer) (Temporal): [program](sixth/temporal-updatable-timer/main.leash) | 21 | · | · | · | · |  |
+| [Simulation agent](https://docs.temporal.io/ai/cookbook/durable-simulation-agent-nvidia-python) (Temporal): [program](sixth/temporal-simulation-agent/main.leash) | 25 | 4 | 2 | 1 | · | A decision that was none ("maybe") was taken and asked for again (**since:** refused to whoever gives it). The model is named in the program or by a flag, not by a variable |
+| [Email sequence](https://www.inngest.com/docs/examples/email-sequence) (Inngest): [program](sixth/inngest-email-sequence/main.leash) | 15 | 3 | · | · | · |  |
+| [Deferred scoring](https://www.inngest.com/docs/agent-evals/deferred-scoring) (Inngest): [program](sixth/inngest-deferred-scoring/main.leash) | 18 | 5 | 1 | · | · | Feedback that comes early is kept, where the original misses it. The throttle was left out |
+| [SQL agent](https://docs.langchain.com/oss/python/langchain/sql-agent) (LangChain): [program](sixth/langchain-sql-agent/main.leash) | 22 | 5 | 2 | · | · | The model reads the checked query beside its own, and not in its place |
+| [Router](https://docs.langchain.com/oss/python/langchain/multi-agent/router-knowledge-base) (LangChain): [program](sixth/langchain-router/main.leash) | 25 | 1 | 1 | · | · | What the tools answered at an earlier turn is not sent again |
+| [Functional API](https://docs.langchain.com/oss/python/langgraph/functional-api) (LangGraph): [program](sixth/langgraph-functional-api/main.leash) | 20 | 4 | 1 | · | · | A run that failed goes on as another run |
+| [Agentic RAG](https://docs.langchain.com/oss/python/langgraph/agentic-rag) (LangGraph): [program](sixth/langgraph-agentic-rag/main.leash) | 16 | 4 | 3 | · | · | As in the fifth round. An index kept in a file was cut at 200,000 characters: a fault, mended |
+| [Watch agent](https://docs.langchain.com/langsmith/python/managed-agents-watch-mode) (LangSmith): [program](sixth/langsmith-watch-agent/main.leash) | 18 | 4 | · | · | · |  |
+| [Heartbeat](https://docs.langchain.com/langsmith/python/managed-agents-heartbeats) (LangSmith): [program](sixth/langsmith-heartbeat/main.leash) | 17 | 4 | 1 | · | · | A service has one key for the program, not one for each person |
+| [Bank support](https://pydantic.dev/docs/ai/examples/conversational-agents/bank-support/) (Pydantic AI): [program](sixth/pydantic-bank-support/main.leash) | 12 | 3 | 1 | · | · | The model is changed by a flag, not by a variable |
+| [Handoff from a realtime call](https://pydantic.dev/docs/ai/examples/realtime/realtime-handoff/) (Pydantic AI): [program](sixth/pydantic-realtime-handoff/main.leash) | 10 | 3 | 2 | · | 1 | No realtime model: each thing said comes as a whole recording |
+| [Hierarchical crew](https://docs.crewai.com/en/learn/hierarchical-process) (CrewAI): [program](sixth/crewai-hierarchical-crew/main.leash) | 12 | 3 | 3 | · | · | A limit on requests ended the run (**since:** `else wait`). At its last turn an agent lost all it had (**since:** it hands in what it has) |
+| [LinkedIn posts, approved by e-mail](https://n8n.io/workflows/4005) (n8n): [program](sixth/n8n-linkedin-approval/main.leash) | 16 | 3 | 1 | · | · | A picture went out by `curl` (**since:** an `api` tool sends files) |
+| [Interview by forms](https://n8n.io/workflows/2566) (n8n): [program](sixth/n8n-ai-interview/main.leash) | 17 | 4 | 1 | · | 1 | A page could not tell a robot by its `User-Agent` (**since:** `headers`) |
+| [Prospects on WhatsApp](https://n8n.io/workflows/5449) (n8n): [program](sixth/n8n-cold-calling/main.leash) | 26 | 3 | 3 | · | · | Text files are cut in pieces by the program itself. What was answered does not change whom it looks for |
+| **16 workflows, 368 things** | **290** | **53** | **22** | **1** | **2** | |
+
+### The seventh
+
+| Workflow | Same | Another road | Different | Left out | Cannot | What somebody would notice |
+|---|---|---|---|---|---|---|
+| [Issue triage](https://www.inngest.com/docs/labs/agents/recipes/issue-triage) (Inngest): [program](seventh/inngest-issue-triage/main.leash) | 17 | 1 | 2 | · | 1 | `Accept: application/vnd.github+json` was refused (**since:** it is sent). An error of GitHub's is told in the engine's words |
+| [SQL from a question](https://pydantic.dev/docs/ai/examples/data-analytics/sql-gen/) (Pydantic AI): [program](seventh/pydantic-sql-gen/main.leash) | 13 | 2 | 4 | · | 1 | `leash run . "find me errors"` was no request (**since:** it is). The cache of the prompt cannot be asked for with an OpenAI model |
+| [Hard rules around a model](https://docs.temporal.io/ai/cookbook/guardrails-hard-rules-python) (Temporal): [program](seventh/temporal-guardrails/main.leash) | 16 | 2 | 3 | · | · | Three attempts were up to twelve requests (**since:** `tries:` on an agent). A piece of work handed in while the server is down is refused, and not kept |
+| [Weather over MCP](https://docs.temporal.io/ai/cookbook/hello-world-durable-mcp-server) (Temporal): [program](seventh/temporal-weather-mcp/main.leash) | 17 | · | 6 | · | · | The server was called `leash`, and a tool answered with a run as JSON (**since:** its own name, and the result). `run_look`, `run_answer` and `run_cancel` are listed beside the two tools |
+| [Reviewer of pull requests](https://www.inngest.com/docs/labs/agents/recipes/pr-reviewer) (Inngest): [program](seventh/inngest-pr-reviewer/main.leash) | 17 | · | 6 | · | · | The token could not be given to a program of the machine (**since:** `env:`). What the agent runs has no network. A session keeps what was said, not the commands |
+| [Chat in a page](https://pydantic.dev/docs/ai/examples/conversational-agents/chat-app/) (Pydantic AI): [program](seventh/pydantic-chat-app/main.leash) | 9 | 3 | 10 | · | 4 | No script ran in a page, and no form in parts was read (**since:** `scripts:`, both). Half an answer was kept as whole: a fault, mended. A `route` answers once it is done, and does not stream: an `expose` does |
+| [Pictures by a form](https://n8n.io/workflows/2417) (n8n): [program](seventh/n8n-flux-image/main.leash) | 15 | 2 | 2 | · | · | The number of a picture begins again when the folder of runs is lost |
+| [Content writer](https://docs.langchain.com/oss/python/deepagents/content-builder) (LangChain): [program](seventh/langchain-content-builder/main.leash) | 14 | 3 | 9 | · | · | The model is written in the program (**since:** `model: A_VARIABLE`). The page made for a workflow holds one exchange, and not a conversation. The sub-agent stands in the program, not in a YAML file |
+| [Summary with retrieval](https://www.inngest.com/docs/examples/ai-agents-and-rag) (Inngest): [program](seventh/inngest-summarize-content/main.leash) | 10 | 3 | 3 | · | · | Names have `_` where the original has `-` |
+| [Long-term memory](https://docs.langchain.com/oss/python/langchain/long-term-memory) (LangChain): [program](seventh/langchain-long-term-memory/main.leash) | 13 | 2 | 3 | · | 1 | A program could not write, search or filter a memory without a model, and kept it in one note of 64 KB (**since:** `recall`, `remember`, `where`). What is remembered is kept in the folder of runs, and in no database of one's own |
+| [An agent at a browser](https://docs.langchain.com/langsmith/python/managed-agents-browser-use) (LangChain): [program](seventh/langchain-browser-use/main.leash) | 16 | 5 | 3 | · | · | An endpoint has one key for all: who the person is, the application says |
+| [Roast of a landing page](https://n8n.io/workflows/3100) (n8n): [program](seventh/n8n-landing-roast/main.leash) | 10 | 2 | 3 | · | · | Only `https://` was read, no redirect was followed, and letters other than UTF-8 were broken (**since:** all three). Each page shown is a run in the list |
+| [A person decides](https://docs.langchain.com/oss/python/langchain/human-in-the-loop) (LangChain): [program](seventh/langchain-human-in-the-loop/main.leash) | 25 | 3 | 1 | · | · | What an agent had done in a run that was stopped is not in the next one's conversation |
+| [Assistant on WhatsApp](https://n8n.io/workflows/2466) (n8n): [program](seventh/n8n-whatsapp-bot/main.leash) | 18 | 3 | · | · | 1 | Meta's first `GET` was not answered (**since:** `verify:`) |
+| [Durable agent](https://docs.temporal.io/ai/cookbook/openai-agents-sdk-python) (Temporal): [program](seventh/temporal-durable-agent/main.leash) | 11 | 5 | 4 | · | · | A model has no limit of time for one answer, only for its silence. An attempt that is made again asks the model from the beginning |
+| [Files on one host](https://docs.temporal.io/design-patterns/worker-specific-taskqueue) (Temporal): [program](seventh/temporal-same-host-files/main.leash) | 17 | 3 | 1 | · | · | A host that is down costs an attempt before another is asked |
+| **16 workflows, 345 things** | **238** | **39** | **60** | **0** | **8** | |
+
 ## What it was worth
 
 The readers found more faults than missing words, and the worst were ones that the project's
@@ -73,9 +219,13 @@ have besides is a run that goes on after a crash, and a check before it starts.
   programs of the second round, and some of the first, were also run against servers put up
   for it on the same machine, and killed in the middle of a run.
 - **The pages are those of seven projects.** They show what these find worth showing.
-- One line of one program was taken out since: `first/openai-guardrails` sent itself a
-  signal in a test, to get round a fault that is mended. Otherwise only the layout is
-  changed (`leash fmt`).
+- **"Since" is our word.** What was mended after a round was not judged again by the reader who had missed it.
+- **What was changed in the programs since**, beside the layout (`leash fmt`): `first/openai-guardrails` sent itself a
+  signal in a test, to get round a fault that is mended. `first/langchain-async-subagents` says `.vouch` three times, for texts
+  that the compiler now holds to be somebody else's. `sixth/langgraph-functional-api` had a `main` that nothing used.
+  And six tests of five programs (`langgraph-fault-tolerance` of the first three rounds, `inngest-issue-triage`, `langchain-browser-use`
+  of the seventh) kept an answer for a call that was never made, which a test may no longer do in silence.
+- The texts, prompts and styles in these programs are those of the pages they follow, and belong to their authors.
 
 ## Play them again
 

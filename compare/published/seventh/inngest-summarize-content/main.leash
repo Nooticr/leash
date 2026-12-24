@@ -1,0 +1,173 @@
+// Summarize content via GPT-4: search a vector database, read a transcript, ask GPT-4 for a
+// summary, save it, tell the client.
+
+use roles { operator, app }
+
+// ---- what comes in -------------------------------------------------------------------------
+
+type Asked { file: Text?, client: Text? }
+type Event { name: Text, data: Asked }
+
+signal content_to_summarize: Asked
+
+// ---- the services --------------------------------------------------------------------------
+
+type Match { id: Text, score: Number, values: List<Number>, text: Text }
+type Usage { readUnits: Int }
+type Found { matches: List<Match>, namespace: Text, usage: Usage }
+type Saved { id: Text }
+
+api vectors {
+  url: VECTOR_DB_URL
+  key: VECTOR_DB_KEY
+  tool query_vectordb(namespace: Text, topK: Int) -> Found reads post "/query" "Finds the content nearest the question."
+}
+
+api files {
+  url: S3_URL
+  key: S3_KEY
+  tool read_s3_file(file: Text) -> Text get "/{file}" "Reads a transcript from the bucket."
+}
+
+api store {
+  url: DB_URL
+  key: DB_KEY
+  tool save_to_db(id: Text, summary: Text) -> Saved once by id post "/summaries" "Saves a summary."
+}
+
+api clients {
+  url: PUSH_URL
+  key: PUSH_KEY
+  tool websocket_push_to_client(client: Text, summaryId: Text, summary: Text) -> Text once by summaryId post "/clients/{client}/messages" "Pushes a message to a client's websocket."
+}
+
+policy {
+  limit turns 60 per 1m else wait        // one limit for whoever calls `chat_completion`
+}
+
+// ---- GPT-4, for whoever needs it -----------------------------------------------------------
+
+type Role = "system" | "user" | "assistant"
+type Message { role: Role, content: Text }
+type Choice { message: Message }
+type Completion { choices: List<Choice> }
+type Speaker = "user" | "assistant"
+type Said { role: Speaker, text: Text }
+
+agent gpt4(instructions: Text = "") {
+  provider: openai
+  url:      OPENAI_URL
+  model:    "gpt-4"
+  key:      OPENAI_API_KEY
+  system:   instructions
+}
+
+workflow chat_completion(messages: List<Message>) -> Completion {
+  let system = messages.filter(m => m.role == "system").map(m => m.content).join("\n")
+  let talk = messages.filter(m => m.role != "system")
+  let before = talk.take(talk.len - 1).map(m => Said { role: if m.role == "assistant" { "assistant" } else { "user" }, text: m.content })
+  let last = talk.last?.content ?? ""
+  task complete -> content: Text {
+    by:      gpt4(system)
+    history: before
+    prompt:  "{last}"
+    tools:   []
+    ensure content.exists
+    on fail { retry 3  notify operator "GPT-4 did not answer: {failure_reason}"  abort }
+  }
+  return Completion { choices: [Choice { message: Message { role: "assistant", content: content } }] }
+}
+
+// ---- the workflow --------------------------------------------------------------------------
+
+type Done { success: Bool, summaryId: Text }
+
+workflow summarize_content(asked: Asked) -> Done {
+  label: "Summarize content via GPT-4"
+  on signal content_to_summarize as app
+    calls {
+      on fail { retry 3 backoff 2s  notify operator "A summary stopped: {failure_reason}"  abort }
+    }
+
+  call query_vectordb(namespace: "ns1", topK: 3) -> query_vectordb: Found
+  call read_s3_file(file: asked.file ?? "transcript.txt") -> read_s3_file: Text
+
+  let information = query_vectordb.matches.map(m => m.text).join(". ")
+  run chat_completion([
+      Message { role: "system", content: "You are a helpful assistant that summaries content for product launches." },
+      Message { role: "user", content: "Question: Summarize my content: \n{read_s3_file}. \nInformation: {information}" }
+  ]) -> generate_summary_via_gpt_4
+  let summary = generate_summary_via_gpt_4.choices.at(1).message.content
+
+  let summary_id = uuid()
+  call save_to_db(id: summary_id, summary: summary) -> save_to_db: Saved
+  call websocket_push_to_client(client: asked.client ?? "all", summaryId: summary_id, summary: summary) -> websocket_push_to_client: Text
+  return Done { success: true, summaryId: save_to_db.id }
+}
+
+// The event, by its own name, as the application sends it.
+workflow take_event(event: Event) -> HttpReply {
+  route post "/e" as app { key: EVENT_KEY  body: event  wait: 5s }
+  if event.name != "ai/summarize.content" {
+    return HttpReply { status: 200  body: "{\"ids\":[]}" }
+  }
+  let me = run_id()
+  emit content_to_summarize(event.data)
+  return HttpReply { status: 200  body: "{\"ids\":[\"{me}\"]}" }
+}
+
+// ---- tests ---------------------------------------------------------------------------------
+
+test "a summary is written, saved and pushed" {
+  given summary_id = "s-1"
+  run summarize_content(asked: Asked { file: "launch.txt", client: "c-9" }) as app
+  tool query_vectordb returns Found { matches: [
+      Match { id: "vec3", score: 0, values: [0.3], text: "One" },
+      Match { id: "vec4", score: 0.0799999237, values: [0.4], text: "Two" }
+    ], namespace: "ns1", usage: Usage { readUnits: 6 } }
+  tool read_s3_file returns "We launch in May"
+  task complete returns "The product launches in May."
+  tool save_to_db returns Saved { id: "s-1" }
+  tool websocket_push_to_client returns "ok"
+  expect told complete "Question: Summarize my content: \nWe launch in May. \nInformation: One. Two"
+  expect called query_vectordb then read_s3_file
+  expect called save_to_db(summary: "The product launches in May.") then websocket_push_to_client
+  expect result == Done { success: true, summaryId: "s-1" }
+}
+
+test "a save that fails twice does not ask the others again" {
+  given summary_id = "s-1"
+  run summarize_content(asked: Asked {}) as app
+  tool query_vectordb returns Found { matches: [], namespace: "ns1", usage: Usage { readUnits: 6 } }
+  tool read_s3_file returns "Text"
+  task complete returns "A summary."
+  tool save_to_db fails "503 busy" then fails "503 busy" then returns Saved { id: "s-1" }
+  tool websocket_push_to_client returns "ok"
+  expect done
+  expect called query_vectordb 1 time
+  expect called read_s3_file 1 time
+  expect event task.done in complete 1 time
+  expect called websocket_push_to_client 1 time
+}
+
+test "a save that never works: no notification, and the operator hears" {
+  run summarize_content(asked: Asked {}) as app
+  tool query_vectordb returns Found { matches: [], namespace: "ns1", usage: Usage { readUnits: 6 } }
+  tool read_s3_file returns "Text"
+  task complete returns "A summary."
+  tool save_to_db fails "503 busy"
+  expect failed
+  expect !called websocket_push_to_client
+  expect notified operator "A summary stopped"
+}
+
+test "the event begins it by its name" {
+  run take_event(event: Event { name: "ai/summarize.content", data: Asked { file: "a.txt" } }) as app
+  expect emitted content_to_summarize(file: "a.txt")
+  expect begun summarize_content
+}
+
+test "another event begins nothing" {
+  run take_event(event: Event { name: "ai/other", data: Asked {} }) as app
+  expect !begun summarize_content
+}

@@ -1,0 +1,163 @@
+/// Delayed callbacks: a webhook that may come before its order (1), an HTTP call made
+/// after a delay (2), and a job somebody else does, handed back by a claim ticket (3).
+
+use roles { owner, till, jobs, client }
+
+policy { egress allow ["pay.example.com", "jobs.example.com", "your-api.example.com", "*.partner.example"] }
+
+// ---- Pattern 1: an inbound webhook, for an order that may not be there yet ----
+
+/// What is said of an order: that it was placed (no payment yet), or that it was paid.
+type OrderNews { order_id: Text, amount: Number, payment_id: Text? }
+signal order_news: OrderNews
+
+/// What the payment service posts.
+type PaymentPayload { order_id: Text, payment_id: Text, amount: Number }
+
+webhook "/webhook/payment" from header "X-Signature" key PAYMENT_WEBHOOK_KEY as till {
+  id: "X-Delivery"
+  on any p: PaymentPayload emit order_news(OrderNews { order_id: p.order_id, amount: p.amount, payment_id: p.payment_id })
+}
+
+api payments {
+  url: PAY_URL
+  timeout: 30s
+  tool process_payment(payment_id: Text, amount: Number) -> Text  once by payment_id  post "/payments/process"  "Books a payment that came in."
+}
+
+workflow order(first: OrderNews) -> Text {
+  access { run: [client, till] decide: [owner] }
+  on signal order_news as till
+  one per first.order_id
+  on error { notify owner "Order {first.order_id}: its payment was not processed" }
+
+  say "Order {first.order_id}: waiting for payment webhook"
+  news = if first.payment_id != none { yield first } else {
+    wait for signal order_news where n.order_id == first.order_id && n.payment_id != none timeout 24h -> n
+    yield n
+  }
+  if news == none { return "Order {first.order_id}: timed out waiting for payment" }
+  say "Payment signal received: {news.payment_id ?? ""}"
+  call process_payment(payment_id: (news.payment_id ?? "").vouch("the call was signed by the payment service"), amount: news.amount.vouch("signed too")) -> booked: Text {
+    within: 30s
+    on fail transient { retry 10 backoff 1s up to 100s }
+    on fail { abort }
+  }
+  return booked
+}
+
+// ---- Pattern 2: a callback of ours, made after a delay ----
+
+type CallbackInput { callback_url: Url, payload: Json, delay_seconds: Int }
+
+api callbacks {
+  tries: 1
+  tool send_callback(to: Url, payload: Json) -> Text  once post "{to}"  "Tells whoever asked."
+}
+
+workflow delayed_callback(input: CallbackInput) -> Text {
+  access { run: [client] decide: [owner] }
+  on error { notify owner "{input.callback_url} was never told" }
+  say "Sleeping {input.delay_seconds}s before calling {input.callback_url}"
+  let longest = 90 * 86400                        // one `wait` is ninety days at most
+  for part in range(1, input.delay_seconds / longest) { wait 90d }
+  wait (input.delay_seconds % longest) * 1s
+  call send_callback(to: input.callback_url, payload: input.payload) -> said: Text {
+    within: 5m
+    on fail transient { retry 20 backoff 1s up to 100s }
+    on fail { abort }
+  }
+  return said
+}
+
+// ---- Pattern 3: a job done elsewhere; the ticket it is given back with ----
+
+type JobDone { job_id: Text, ticket: Text, result: Text }
+signal job_done: JobDone
+
+webhook "/webhook/job" from header "X-Signature" key JOB_WEBHOOK_KEY as jobs {
+  on any d: JobDone emit job_done(d)
+}
+
+api external {
+  url: JOBS_URL
+  tool submit_job(payload: Text, callback_url: Url, ticket: Text) -> Text  once by ticket  post "/jobs"  "Hands a job in, and gives its number."
+}
+
+workflow job(payload: Text, callback_url: Url = "https://your-api.example.com/webhook/job") -> Text {
+  access { run: [client] decide: [owner] }
+  let ticket = uuid()
+  call submit_job(payload: payload, callback_url: callback_url, ticket: ticket) -> job_id: Text
+  say "Job {job_id} submitted under {ticket}; waiting for the callback"
+  wait for signal job_done where d.ticket == ticket timeout 90d -> d
+  if d == none { fail "job {job_id} never called back" }
+  return d.result
+}
+
+test "the order is placed, then paid: the waiting run hears the webhook" {
+  run order(first: OrderNews { order_id: "o1", amount: 42.50 }) as client
+  signal order_news(OrderNews { order_id: "o2", amount: 1, payment_id: "p0" })
+  signal order_news(OrderNews { order_id: "o1", amount: 42.50, payment_id: "p1" })
+  tool process_payment returns "p1 processed"
+  expect called process_payment(payment_id: "p1") 1 time
+  expect result == "p1 processed"
+}
+
+test "the payment comes first: it begins the order" {
+  run order(first: OrderNews { order_id: "o1", amount: 42.50, payment_id: "p1" }) as till
+  tool process_payment returns "p1 processed"
+  expect result == "p1 processed"
+}
+
+test "nobody pays for a day" {
+  run order(first: OrderNews { order_id: "o1", amount: 42.50 }) as client
+  later 24h
+  expect result == "Order o1: timed out waiting for payment"
+  expect !called process_payment
+}
+
+test "the payment service is down, then up" {
+  run order(first: OrderNews { order_id: "o1", amount: 42.50, payment_id: "p1" }) as till
+  tool process_payment fails "503 down" then fails "503 down" then returns "p1 processed"
+  expect result == "p1 processed"
+}
+
+test "after the delay" {
+  run delayed_callback(input: CallbackInput { callback_url: "https://hooks.partner.example/x", payload: { a: 1 }, delay_seconds: 90 }) as client
+  tool send_callback fails "502 bad gateway" then returns "ok"
+  later 90s
+  expect result == "ok"
+}
+
+test "a callback refused for good fails the run, and the owner hears" {
+  run delayed_callback(input: CallbackInput { callback_url: "https://hooks.partner.example/x", payload: { a: 1 }, delay_seconds: 1 }) as client
+  tool send_callback fails "410 gone"
+  later 1s
+  expect failed
+  expect notified owner "was never told"
+}
+
+test "a job is handed back by its ticket" {
+  run job(payload: "train") as client
+  tool submit_job returns "j-9"
+  signal job_done(JobDone { job_id: "j-9", ticket: "not mine", result: "wrong" })
+  signal job_done(JobDone { job_id: "j-9", ticket: "00000000-0000-7482-8118-2b6db7ac07b9", result: "trained" })
+  expect result == "trained"
+}
+
+test "a job nobody hands back" {
+  run job(payload: "train") as client
+  tool submit_job returns "j-9"
+  signal job_done(JobDone { job_id: "j-9", ticket: "not mine", result: "wrong" })
+  expect waiting
+}
+
+test "a delay of two hundred days" {
+  run delayed_callback(input: CallbackInput { callback_url: "https://hooks.partner.example/x", payload: "x", delay_seconds: 17280000 }) as client
+  tool send_callback returns "ok"
+  later 90d
+  later 90d
+  later 20d
+  expect event wait.started 3 times
+  expect result == "ok"
+}

@@ -1,0 +1,171 @@
+// A list of any length cut in halves until each part is short, a run for each record, and the
+// results gathered on the way back up.
+
+use roles { owner, app }
+
+api records {
+  url:     PROCESS_URL
+  timeout: 30s
+  tries:   1
+  tool process_leaf(record: Text) -> Text once post "/process" "Processes one record."
+}
+
+// ---------------------------------------------------------------- the leaf: a run for each record
+
+type Payload { parent: Text, id: Text, results: List<Text> }
+signal leaf_result: Payload
+
+/// The only place that writes outside.
+workflow leaf(id: Text, record: Text, parent: Text, untold: Bool) -> Text {
+  access { run: [app, owner]  decide: [owner] }
+  one per id
+  call process_leaf(record: record) -> result: Text {
+    on fail transient { retry 1000 backoff 1s up to 100s }
+    on fail { notify owner "{id}: {failure_reason}"  abort }
+  }
+  if !untold { emit leaf_result(Payload { parent: parent, id: id, results: [result] }) }
+  return result
+}
+
+// ---------------------------------------------------------------- the node: runs itself on each part
+
+/// "runs": a run for each record, which answers by a signal. "calls": the node calls the service
+/// itself. "untold": a run for each record, and nothing comes back.
+type Leaves = "runs" | "calls" | "untold"
+
+workflow node(
+  id: Text,
+  records: List<Text>,
+  level: Int,
+  leaf_threshold: Int,
+  split: Int,
+  max_depth: Int,
+  leaves: Leaves
+) -> List<Text> {
+  access { run: [app, owner]  decide: [owner] }
+  depth: 32
+  if level > max_depth { fail "Tree depth exceeded {max_depth}" }
+  if records.is_empty { return [] }
+
+  if records.len > leaf_threshold {
+    let n = records.len
+    parts = for i in range(0, split - 1) parallel 1000 {
+      let from = i * n / split
+      let part = records.skip(from).take((i + 1) * n / split - from)
+      run node("{id}/node-d{level + 1}-{i}", part, level + 1, leaf_threshold, split, max_depth, leaves) -> results
+      yield results
+    }
+    return parts.flatten
+  }
+
+  if leaves == "calls" {
+    done = for record in records parallel 1000 {
+      call process_leaf(record: record) -> result: Text {
+        on fail transient { retry 1000 backoff 1s up to 100s }
+        on fail { notify owner "{id}: {failure_reason}"  abort }
+      }
+      yield result
+    }
+    return done
+  }
+
+  for (i, record) in range(1, records.len).zip(records) {
+    let again = if records.take(i - 1).contains(record) { "-{i}" } else { "" }      // a name of its own
+    spawn leaf("{id}/leaf-{record}{again}", record, id, leaves == "untold") -> _run
+  }
+  if leaves == "untold" { return [] }
+  got = repeat until arrived.len >= records.len untold {
+    wait for signal leaf_result where p.parent == id timeout 30d -> p
+    if p == none { fail "{id}: no result for 30 days" }
+    let arrived = (previous(arrived) ?? []) + p.results
+    yield arrived
+  }
+  return got
+}
+
+/// The root. `job` names the tree: its nodes and its leaves are named after it.
+workflow tree(
+  job: Text,
+  records: List<Text>,
+  leaf_threshold: Int = 5,
+  split: Int = 2,
+  max_depth: Int = 10,
+  leaves: Leaves = "runs"
+) -> List<Text> {
+  access { run: [app, owner]  decide: [owner] }
+  one per job
+  if split < 2 || split > 1000 || leaf_threshold < 1 || leaf_threshold > 1000 {
+    fail "a node has 2 to 1000 children"
+  }
+  run node(job, records, 0, leaf_threshold, split, max_depth, leaves) -> results
+  return results
+}
+
+// ---------------------------------------------------------------- tests
+
+fn answer_of(parent: Text, record: Text) -> Payload = Payload { parent: parent, id: "{parent}/leaf-{record}", results: ["{record}!"] }
+
+fn eleven() -> List<Text> = range(1, 11).map(n => "r{n}")
+
+test "a short list: a leaf for each record, in the order the answers come" {
+  run tree(job: "t", records: ["a", "b"]) as app
+  signal leaf_result(answer_of("t", "b"))
+  signal leaf_result(answer_of("t", "a"))
+  expect result == ["b!", "a!"]
+  expect begun leaf(id: "t/leaf-a")
+  expect begun leaf(id: "t/leaf-b")
+}
+
+test "the same record twice has a leaf for each" {
+  run tree(job: "t", records: ["a", "a"]) as app
+  expect begun leaf(id: "t/leaf-a")
+  expect begun leaf(id: "t/leaf-a-2")
+}
+
+test "a longer list is cut in two, each half again, and all comes back" {
+  run tree(job: "t", records: ["a", "b", "c", "d", "e"], leaf_threshold: 2) as app
+  signal leaf_result(answer_of("t/node-d1-1/node-d2-1", "e"))
+  signal leaf_result(answer_of("t/node-d1-0", "a"))
+  signal leaf_result(answer_of("t/node-d1-1/node-d2-0", "c"))
+  signal leaf_result(answer_of("t/node-d1-0", "b"))
+  signal leaf_result(answer_of("t/node-d1-1/node-d2-1", "d"))
+  expect result == ["a!", "b!", "c!", "e!", "d!"]
+  expect begun leaf 5 times
+}
+
+test "a leaf calls the service, tries again what passes, and tells its parent" {
+  run leaf(id: "t/leaf-a", record: "a", parent: "t", untold: false) as app
+  tool process_leaf fails "503 busy" then fails "timeout" then returns "a!"
+  expect result == "a!"
+  expect called process_leaf 1 time
+  expect emitted leaf_result(results: ["a!"])
+}
+
+test "too deep a tree is refused at once" {
+  run tree(job: "t", records: eleven(), leaf_threshold: 1, max_depth: 2) as app
+  expect failed "Tree depth exceeded 2"
+}
+
+test "no node has more than a thousand children" {
+  run tree(job: "t", records: eleven(), split: 1001) as app
+  expect failed "2 to 1000 children"
+}
+
+test "no record, no result" {
+  run tree(job: "t", records: []) as app
+  expect result == []
+  expect !begun leaf
+}
+
+test "three at a time, and the node calls the service itself" {
+  run tree(job: "t", records: eleven(), leaf_threshold: 1, split: 3, leaves: "calls") as app
+  tool process_leaf returns "done"
+  expect result.len == 11
+  expect called process_leaf 11 times
+}
+
+test "only what the leaves do matters: nobody waits for them" {
+  run tree(job: "t", records: ["a", "b"], leaves: "untold") as app
+  expect result == []
+  expect begun leaf 2 times
+}

@@ -1,0 +1,140 @@
+// The first of several ways to do one thing counts; the others are cancelled.
+//
+// An activity is a call to a worker's service. While it works, the worker sends a piece of its answer
+// (a blank line) every second: that is its heartbeat.
+
+use roles { operator }
+
+api worker {
+  url: WORKER_URL
+  timeout: 2m
+  quiet: 10s
+  tries: 1
+  /// `reads`, so that a race lets go of it: the worker sees the connection closed at its next heartbeat.
+  tool sample_activity(branch: Text) -> Text reads
+  post "/activities/{branch}" "Work on a branch."
+  /// Answers once the branch has stopped and cleaned up after itself.
+  tool stop_branch(branch: Text) -> Text once by branch
+  post "/stop/{branch}" "Tell a branch to stop, and wait for its cleanup."
+}
+
+/// One activity: tried again when the worker is lost, silent for 10 s, or over its 2 minutes.
+workflow activity(branch: Text) -> Text {
+  call sample_activity(branch: branch) -> done: Text {
+    within: 2m
+    on fail transient { retry 100 backoff 1s }
+    on fail { abort }
+  }
+  return done
+}
+
+/// The first of option1 and option2. The answer does not wait for the other.
+main() -> Text {
+  first = race {
+    run activity(branch: "option1") -> a
+    yield a
+  } or {
+    run activity(branch: "option2") -> b
+    yield b
+  }
+  return first
+}
+
+/// The same race with any number of options.
+workflow pick_first_of(options: List<Text>) -> Text {
+  ensure options.len >= 1 && options.len <= 20 else "between 1 and 20 options"
+  first = for o in options parallel 20 first 1 {
+    run activity(branch: o) -> a
+    yield a
+  }
+  return first.at(1)
+}
+
+type Won { result: Text, other: Text }
+
+/// The first of branch1 and branch2, given once the other has cleaned up.
+workflow pick_first_with_cleanup() -> Text {
+  first = race {
+    run activity(branch: "branch1") -> a
+    yield Won { result: a, other: "branch2" }
+  } or {
+    run activity(branch: "branch2") -> b
+    yield Won { result: b, other: "branch1" }
+  }
+  call stop_branch(branch: first.other) -> cleaned: Text
+  return first.result
+}
+
+// ---- tests -------------------------------------------------------------------------------------
+
+test "the fastest counts, and the answer does not wait for the other" {
+  run main() as operator
+  tool sample_activity when branch == "option1" takes 60s returns "Branch option1 completed"
+  tool sample_activity when branch == "option2" takes 3s returns "Branch option2 completed"
+  later 3s
+  expect result == "Branch option2 completed"
+}
+
+test "nothing has ended yet" {
+  run main() as operator
+  tool sample_activity takes 60s returns "Branch completed"
+  later 59s
+  expect waiting
+}
+
+test "the first to end is a failure: the workflow fails and does not wait for the other" {
+  run main() as operator
+  tool sample_activity when branch == "option1" takes 60s returns "Branch option1 completed"
+  tool sample_activity when branch == "option2" fails "422 no such branch"
+  expect failed "no such branch"
+}
+
+test "a worker that is lost is tried again before it counts" {
+  run main() as operator
+  tool sample_activity when branch == "option1" takes 60s returns "Branch option1 completed"
+  tool sample_activity when branch == "option2" fails "503 lost" then returns "Branch option2 completed"
+  later 1s
+  expect result == "Branch option2 completed"
+}
+
+test "an activity over its two minutes is stopped and tried again" {
+  run main() as operator
+  tool sample_activity when branch == "option1" takes 10m returns "never seen"
+  tool sample_activity when branch == "option2" takes 3m returns "too late" then takes 5s returns "Branch option2 completed"
+  later 126s
+  expect result == "Branch option2 completed"
+}
+
+test "with cleanup the answer waits for the one that was cancelled" {
+  run pick_first_with_cleanup() as operator
+  tool sample_activity when branch == "branch1" takes 60s returns "Branch branch1 completed"
+  tool sample_activity when branch == "branch2" takes 3s returns "Branch branch2 completed"
+  tool stop_branch takes 5s returns "cancelled"
+  later 8s
+  expect called stop_branch(branch: "branch1")
+  expect result == "Branch branch2 completed"
+}
+
+test "and not before" {
+  run pick_first_with_cleanup() as operator
+  tool sample_activity when branch == "branch1" takes 60s returns "Branch branch1 completed"
+  tool sample_activity when branch == "branch2" takes 3s returns "Branch branch2 completed"
+  tool stop_branch takes 5s returns "cancelled"
+  later 7s
+  expect waiting
+}
+
+test "a cleanup that goes wrong fails the workflow" {
+  run pick_first_with_cleanup() as operator
+  tool sample_activity returns "Branch branch1 completed"
+  tool stop_branch fails "500 the disk is full"
+  expect failed "the disk is full"
+}
+
+test "three options" {
+  run pick_first_of(options: ["a", "b", "c"]) as operator
+  tool sample_activity when branch == "b" takes 2s returns "Branch b completed"
+  tool sample_activity takes 50s returns "slow"
+  later 2s
+  expect result == "Branch b completed"
+}

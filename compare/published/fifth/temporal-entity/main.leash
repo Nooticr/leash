@@ -1,0 +1,307 @@
+// One user account, one run. Everything that happens to an account goes
+// through its run; the workflows below it are the doors others use.
+
+use roles { owner, app }
+
+type Status = "ACTIVE" | "SUSPENDED" | "DELETED"
+type Profile { name: Text, email: Text }
+
+type State {
+  status:        Status
+  profile:       Profile?
+  pending_email: Text?
+  created_at:    Text
+  updated_at:    Text?
+  deleted_at:    Text?
+}
+
+enum Op {
+  UpdateProfile(data: Profile)
+  ChangeEmail(to: Text)
+  Suspend
+  Reactivate
+  Delete
+}
+
+type Command { user: Text, id: Text, op: Op }
+type Done { user: Text, id: Text, op: Op, error: Text? }
+type Answer { id: Text, error: Text? }
+
+signal command: Command        // what somebody asks of an account
+signal worked: Done            // what the services said of it
+signal answered: Answer        // what the one who asked is told
+
+enum News { Asked(c: Command)  Worked(w: Done) }
+
+api users {
+  url: USERS_URL
+  timeout: 30s
+  tool validate_profile(data: Profile) -> Text                    post "/validate" body data "Checks a profile."
+  tool update_database(user: Text, data: Profile) -> Text once    put  "/users/{user}" "Keeps the profile of a user."
+}
+
+api mail {
+  url: MAIL_URL
+  timeout: 30s
+  tool send_verification(user: Text, email: Text) -> Text once    post "/verifications" "Asks a user to confirm a new address."
+  tool send_email(user: Text, about: Text) -> Text once           post "/mails" "Writes to a user about their account."
+}
+
+// The slow part of a command, in a run of its own: the account listens meanwhile.
+workflow work_on(c: Command) -> Text {
+    calls { on fail transient { retry 5 backoff 2s up to 1m } }
+  error = match c.op {
+    UpdateProfile(data) => {
+      call validate_profile(data: data) -> valid: Text? { on fail { skip } }
+      if valid == none { yield work(valid).failed }
+      else {
+        call update_database(user: c.user, data: data) -> kept: Text? { on fail { skip } }
+        yield work(kept).failed
+      }
+    }
+    ChangeEmail(to) => {
+      call send_verification(user: c.user, email: to) -> sent: Text? { on fail { skip } }
+      yield work(sent).failed
+    }
+    _ => { yield none }
+  }
+  emit worked(Done { user: c.user, id: c.id, op: c.op, error: error })
+  return error ?? "ok"
+}
+
+workflow tell_user(user: Text, about: Text) -> Text {
+  call send_email(user: user, about: about) -> sent: Text
+  return sent
+}
+
+fn after(s: State, op: Op, at: Text) -> State = match op {
+  UpdateProfile(data) => State { ...s, profile: data, updated_at: at }
+  ChangeEmail(to)     => State { ...s, pending_email: to, updated_at: at }
+  Suspend             => if s.status == "ACTIVE" { State { ...s, status: "SUSPENDED", updated_at: at } } else { s }
+  Reactivate          => if s.status == "SUSPENDED" { State { ...s, status: "ACTIVE", updated_at: at } } else { s }
+  Delete              => State { ...s, status: "DELETED", deleted_at: at }
+}
+
+fn slow(op: Op) -> Bool = op.is == "UpdateProfile" || op.is == "ChangeEmail"
+
+// The account. It lives until it is deleted, and begins again when it has a lot to read.
+workflow account(user: Text, state: State? = none, at_work: Int = 0, most: Int = 5000) -> State {
+  access { run: [app, owner]  watch: [app, owner]  decide: [owner] }
+  one per user
+  shows State
+
+  let born = now()
+  let first = state ?? State { status: "ACTIVE", created_at: born }
+  show first
+
+  lived = repeat until (now_is.status == "DELETED" && busy == 0) || full {
+    let was = previous(now_is) ?? first
+    let had = previous(busy) ?? at_work
+    news = race {
+      wait for signal command where c.user == user -> c
+      yield Asked(c)
+    } or {
+      wait for signal worked where w.user == user timeout 3650d -> w
+      yield Worked(w ?? Done { user: user, id: "", op: Suspend, error: "nothing in ten years" })
+    }
+    let at = now()
+    step = match news {
+      Asked(c) => {
+        if was.status == "DELETED" {
+          emit answered(Answer { id: c.id, error: "User account is deleted" })
+          yield (was, had)
+        } else if slow(c.op) {
+          spawn work_on(c) -> working
+          yield (was, had + 1)
+        } else {
+          let is_now = after(was, c.op, at)
+          if c.op.is == "Suspend" && is_now.status != was.status { spawn tell_user(user, "suspended") -> told }
+          emit answered(Answer { id: c.id })
+          yield (is_now, had)
+        }
+      }
+      Worked(w) => {
+        emit answered(Answer { id: w.id, error: w.error })
+        yield (if w.error == none { after(was, w.op, at) } else { was }, had - 1)
+      }
+    }
+    let (now_is, busy) = step
+    show now_is
+    let read = events()
+    let full = read > most
+    yield (now_is, busy)
+  }
+  let (now_is, busy) = lived
+  if now_is.status == "DELETED" && busy == 0 { return now_is }
+  begin again(state: now_is, at_work: busy)
+}
+
+// ---- the doors ----
+
+type Said { ok: Bool, error: Text? }
+
+// Asks an account for something, and waits for its answer.
+workflow ask_account(user: Text, op: Op) -> Said {
+  access { run: [app, owner]  decide: [owner] }
+  let id = uuid()
+  let there = account.status(user)
+  if !there.alive {
+    return Said { ok: false, error: if there.state == "none" { "There is no such account" } else { "User account is deleted" } }
+  }
+  emit command(Command { user: user, id: id, op: op })
+  wait for signal answered where a.id == id timeout 10m -> a
+  if a == none { return Said { ok: false, error: "No answer from the account" } }
+  return Said { ok: a.error == none, error: a.error }
+}
+
+workflow update_profile(user: Text, data: Profile) -> Said {
+  route put "/accounts/{user}/profile" as app { key: APP_KEY }
+  access { run: [app, owner]  decide: [owner] }
+  run ask_account(user, UpdateProfile(data)) -> said
+  return said
+}
+
+workflow change_email(user: Text, email: Text) -> Said {
+  route put "/accounts/{user}/email" as app { key: APP_KEY }
+  access { run: [app, owner]  decide: [owner] }
+  run ask_account(user, ChangeEmail(email)) -> said
+  return said
+}
+
+workflow reactivate(user: Text) -> Said {
+  route post "/accounts/{user}/reactivate" as app { key: APP_KEY }
+  access { run: [app, owner]  decide: [owner] }
+  run ask_account(user, Reactivate) -> said
+  return said
+}
+
+workflow get_state(user: Text) -> State? {
+  route get "/accounts/{user}" as app { key: APP_KEY }
+  access { run: [app, owner]  decide: [owner] }
+  let there = account.status(user)
+  return there.shown
+}
+
+// `suspend` and `delete` are signals: nobody waits.
+workflow suspend(user: Text) -> Text {
+  route post "/accounts/{user}/suspend" as app { key: APP_KEY }
+  access { run: [app, owner]  decide: [owner] }
+  let id = uuid()
+  emit command(Command { user: user, id: id, op: Suspend })
+  return "sent"
+}
+
+workflow delete(user: Text) -> Text {
+  route delete "/accounts/{user}" as app { key: APP_KEY }
+  access { run: [app, owner]  decide: [owner] }
+  let id = uuid()
+  emit command(Command { user: user, id: id, op: Delete })
+  return "sent"
+}
+
+test "a profile is checked, kept, and the one who asked is told" {
+  run account(user: "user-123") as app
+  expect waiting
+  run update_profile(user: "user-123", data: Profile { name: "Ana", email: "ana@example.org" }) as app
+  given id = "u-1"
+  signal worked(Done { user: "user-123", id: "u-1", op: UpdateProfile(Profile { name: "Ana", email: "ana@example.org" }) })
+  expect begun work_on
+  expect result == Said { ok: true, error: none }
+}
+
+// (These two are one story. `given id` is not read under a run that another one follows.)
+test "what others see of the account after it" {
+  run account(user: "user-123") as app
+  signal command(Command { user: "user-123", id: "u-1", op: UpdateProfile(Profile { name: "Ana", email: "ana@example.org" }) })
+  signal worked(Done { user: "user-123", id: "u-1", op: UpdateProfile(Profile { name: "Ana", email: "ana@example.org" }) })
+  run get_state(user: "user-123") as app
+  expect result?.status == "ACTIVE"
+  expect result?.profile?.name == "Ana"
+  expect result?.updated_at != none
+}
+
+test "the services are called, the check first" {
+  run work_on(c: Command { user: "user-123", id: "u-1", op: UpdateProfile(Profile { name: "Ana", email: "ana@example.org" }) }) as app
+  tool validate_profile fails "503 busy" then returns "ok"
+  tool update_database returns "kept"
+  expect called validate_profile then update_database
+  expect called update_database(user: "user-123")
+  expect emitted worked(id: "u-1", error: none)
+}
+
+test "a profile that is not valid changes nothing, and the account lives on" {
+  run account(user: "user-123") as app
+  run work_on(c: Command { user: "user-123", id: "u-1", op: UpdateProfile(Profile { name: "", email: "x" }) }) as app
+  tool validate_profile fails "422 the name is empty"
+  expect !called update_database
+  expect emitted worked(id: "u-1")
+  run get_state(user: "user-123") as app
+  expect result?.status == "ACTIVE"
+  expect result?.profile == none
+}
+
+test "the one who asked reads why" {
+  run account(user: "user-123") as app
+  run update_profile(user: "user-123", data: Profile { name: "", email: "x" }) as app
+  given id = "u-1"
+  signal worked(Done { user: "user-123", id: "u-1", op: UpdateProfile(Profile { name: "", email: "x" }), error: "the name is empty" })
+  expect result == Said { ok: false, error: "the name is empty" }
+}
+
+test "an update under way when the account is deleted is finished first, and a later one is refused" {
+  run account(user: "user-123") as app
+  signal command(Command { user: "user-123", id: "c-1", op: ChangeEmail("new@example.org") })
+  signal command(Command { user: "user-123", id: "c-2", op: Delete })
+  signal command(Command { user: "user-123", id: "c-3", op: UpdateProfile(Profile { name: "Ana", email: "x" }) })
+  signal worked(Done { user: "user-123", id: "c-1", op: ChangeEmail("new@example.org") })
+  expect begun work_on 1 time
+  expect emitted answered(id: "c-1", error: none)
+  expect emitted answered(id: "c-3", error: "User account is deleted")
+  expect result.status == "DELETED"
+  expect result.pending_email == "new@example.org"
+  expect result.deleted_at != none
+}
+
+test "suspended once, mailed once, then put back" {
+  run account(user: "user-123") as app
+  signal command(Command { user: "user-123", id: "s-1", op: Suspend })
+  signal command(Command { user: "user-123", id: "s-2", op: Suspend })
+  signal command(Command { user: "user-124", id: "s-3", op: Delete })
+  expect begun tell_user(user: "user-123", about: "suspended") 1 time
+  run reactivate(user: "user-123") as app
+  expect result == Said { ok: true, error: none }
+  run get_state(user: "user-123") as app
+  expect result?.status == "ACTIVE"
+}
+
+test "what a deleted account answers" {
+  given account("user-9") done returns State { status: "DELETED", created_at: "2026-01-01T00:00:00Z" }
+  run change_email(user: "user-9", email: "a@b.c") as app
+  expect result == Said { ok: false, error: "User account is deleted" }
+}
+
+test "a long life is handed on, with what is under way" {
+  run account(user: "user-123", most: 5) as app
+  signal command(Command { user: "user-123", id: "c-1", op: ChangeEmail("new@example.org") })
+  expect done
+  expect begun account(user: "user-123", at_work: 1)
+}
+
+test "the mails go out" {
+  run tell_user(user: "user-123", about: "suspended") as app
+  tool send_email returns "sent"
+  expect called send_email(user: "user-123", about: "suspended")
+  run work_on(c: Command { user: "user-123", id: "u-1", op: ChangeEmail("new@example.org") }) as app
+  tool send_verification returns "sent"
+  expect called send_verification(email: "new@example.org")
+  expect emitted worked(id: "u-1", error: none)
+}
+
+test "suspend and delete say it and wait for nobody" {
+  run suspend(user: "user-123") as app
+  expect emitted command(user: "user-123")
+  expect result == "sent"
+  run delete(user: "user-123") as app
+  expect emitted command(user: "user-123")
+  expect result == "sent"
+}

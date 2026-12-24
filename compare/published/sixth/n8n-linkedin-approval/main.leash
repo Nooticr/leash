@@ -1,0 +1,358 @@
+// LinkedIn posts from a Google Sheet, each approved by e-mail.
+
+use roles { owner, approver }
+
+policy {
+  limit rounds unlimited                  // as many changes as the person asks for
+  egress allow ["*"]                      // the pictures of the sheet are anywhere on the web
+}
+
+fn site() -> Text = "https://posts.example.com"  // where this program is served: the letters lead to it
+fn sheet() -> Text = "1EAdLU9-l0ATGDa5_xwTwFO-rPhvZurM2BOSKjH2P-W8"
+fn tab() -> Text = "Sheet1"
+fn person() -> Text = "urn:li:person:pM247vR8Se"
+fn reviewer() -> Text = "user@example.com"
+
+agent writer {
+  provider: openai
+  model:    "gpt-4o-mini"
+  url:      OPENAI_URL
+  key:      OPENAI_API_KEY
+  on fail { notify owner "The post was not written"  abort }
+}
+
+api google {
+  url: GOOGLE_URL                         // https://sheets.googleapis.com
+  oauth { token: "https://oauth2.googleapis.com/token"  client: GOOGLE_CLIENT  secret: GOOGLE_SECRET  refresh: GOOGLE_REFRESH }
+  tool read_rows(id: Text, range: Text) -> Json get "/v4/spreadsheets/{id}/values/{range}" "The rows of a sheet."
+  tool write_cells(id: Text, change: Json) -> Json post "/v4/spreadsheets/{id}/values:batchUpdate" body change "Writes cells of a sheet."
+}
+
+api gmail {
+  url: GMAIL_URL                          // https://gmail.googleapis.com
+  oauth { token: "https://oauth2.googleapis.com/token"  client: GOOGLE_CLIENT  secret: GOOGLE_SECRET  refresh: GOOGLE_REFRESH }
+  tool send_mail(raw: Text) -> Json once post "/gmail/v1/users/me/messages/send" "Sends a letter."
+}
+
+api linkedin {
+  url: LINKEDIN_URL                       // https://api.linkedin.com
+  key: LINKEDIN_TOKEN
+  headers { "LinkedIn-Version": "202506"  "X-Restli-Protocol-Version": "2.0.0" }
+  tool begin_upload(ask: Json) -> Json post "/rest/images?action=initializeUpload" body ask "Asks where to send a picture."
+  tool publish(post: Json) -> Json once post "/v2/ugcPosts" body post "Publishes a post."
+}
+
+api pictures {
+  tool fetch_picture(from: Url) -> Image get "{from}" "Fetches a picture."
+}
+
+// An api sends JSON only: the bytes of a picture go by curl, with the token in a file beside the program.
+tools machine { allow: [curl] root: "." timeout: 60s }
+
+type Row { place: Int, description: Text, instructions: Text, image: Text, status_at: Text, output_at: Text, link_at: Text }
+type Confirm = "Yes" | "No" | "Cancel"
+type Answer { letter: Text, confirm: Confirm, changes: Text }
+signal answered: Answer
+
+fn column(head: List<Text>, name: Text) -> Int = head.position(h => h == name) ?? 0
+fn cell(row: Json, place: Int) -> Text = row.at("{place}")?.text ?? ""
+
+// The first row whose Status is Pending, whatever the order of the columns.
+fn first_pending(sheet: Json) -> Row? {
+  let rows = sheet.at("values")?.items ?? []
+  let head = (rows.first?.items ?? []).map(h => h.text ?? "")
+  let place = rows.position(r => cell(r, column(head, "Status")) == "Pending") ?? 0
+  let found = if place == 0 { {} } else { rows.at(place) }
+  if place == 0 { none } else {
+    Row {
+      place: place,
+      description: cell(found, column(head, "Post Description")),
+      instructions: cell(found, column(head, "Instructions")),
+      image: cell(found, column(head, "Image")),
+      status_at: letter_of(column(head, "Status")),
+      output_at: letter_of(column(head, "Output")),
+      link_at: letter_of(column(head, "Post Link")),
+    }
+  }
+}
+
+fn letter_of(column: Int) -> Text = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".slice(column, 1)
+
+fn cells(row: Row, urn: Text) -> Json {
+  let at = [(row.status_at, "Completed"), (row.output_at, urn), (row.link_at, urn)]
+  { valueInputOption: "USER_ENTERED",
+    data: at.map(c => { range: "{tab()}!{c.0}{row.place}", values: [[c.1]] }) }
+}
+
+fn media(image: Text?) -> List<Json> = if image == none { [] } else { [{ status: "READY", media: image }] }
+
+fn content(text: Text, image: Text?) -> Json {
+  { shareCommentary: { text: text },
+    shareMediaCategory: if image == none { "NONE" } else { "IMAGE" },
+    media: media(image) }
+}
+
+fn post_of(text: Text, image: Text?) -> Json {
+  { author: person(), lifecycleState: "PUBLISHED",
+    specificContent: Map { "com.linkedin.ugc.ShareContent": content(text, image) },
+    visibility: Map { "com.linkedin.ugc.MemberNetworkVisibility": "PUBLIC" } }
+}
+
+// A letter as Gmail takes it: RFC 822, in base64url.
+fn letter_to(to: Text, subject: Text, body: Text) -> Text {
+  let head = ["To: {to}", "Subject: {subject}", "MIME-Version: 1.0", "Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64"]
+  let crlf = "DQo=".from_base64 ?? "\n"             // a text has no `\r` of its own
+  "{head.join(crlf)}{crlf}{crlf}{body.to_base64}".to_base64.replace("+", "-").replace("/", "_")
+}
+
+workflow linkedin_post(site: Text = site()) -> Text {
+  access { run: [owner]  decide: [owner, approver] }
+  schedule cron "0 0 * * *" as owner overlap allow
+  shows Text                              // the letter it waits on, for the page the letter leads to
+  call read_rows(id: sheet(), range: tab()) -> values: Json
+  let row = first_pending(values)
+  if row == none { return "nothing is pending" }
+  let me = run_id()
+
+  post: Text = task write {
+    by: writer
+    system: """
+      You are an expert social media and LinkedIn content writer.
+
+      You will be provided with:
+      - A brief post description
+      - Specific instructions from the user
+
+      Please follow these steps:
+
+      1. Initial Creation:
+      If you are given a post description and instructions, write a polished, professionally worded LinkedIn post suitable for sharing. Strictly follow the instructions and ensure the message is engaging and succinct.
+      If instructed, add a call to action or particular phrase (for example, "Connect with me" at the bottom).
+
+      2. Formatting:
+      Keep the tone positive, inclusive, and professional.
+      Add relevant hashtags in small case.
+      Limit the content to within 1300 characters.
+      Place the call to action or special instruction at the end if requested.
+      Output ONLY the final LinkedIn post content. Do NOT include any explanations, markdown, headings, or commentary—just the post text, ready to copy and share on LinkedIn.
+      """
+    prompt: """
+      # LinkedIn Post Generation
+
+      ## Post Description:
+      {row.description}
+
+      ## Instructions:
+      {row.instructions}
+
+      ---
+
+      **Task:**
+      Using the information above, generate the content for a LinkedIn post:
+      - Use the Description and Instructions to create a new post.
+      - Ensure your output is positive, professional, clear, and follows all provided instructions and feedback.
+      - Do not include any explanations, just the final post content only, ready to publish on LinkedIn.
+      - Limit to 1300 characters.
+      - If the user demands to keep the same post as the Post Descrioption (in the instructions), then keep the same post content as provided in the Post Description, and output it.
+      """
+    ensure post.len <= 1300 || post == row.description else "at most 1300 characters"
+  }
+
+  agreed = repeat until answer.confirm != "No" {
+    let current = previous(next) ?? post
+    let letter = uuid()
+    show letter
+    run approval(letter, current, row, "{site}/approval/{me}/{letter}") -> answer
+    show "answered"
+    next = if answer.confirm != "No" { yield current } else {
+      changed: Text = task change {
+        by: writer
+        prompt: """
+          Apply the modification requests on the following LinkedIn post. Besides applying the reqested modifications, return the same linkedin post.
+
+          LinkedIn post:
+          ```
+          {current}
+          ```
+
+          Change requests:
+          {answer.changes}
+
+          **Task:**
+          Using the information above, update the LinkedIn post content:
+          - Do not include any explanations, just the final post content only (with all the change requests included in the post), ready to publish on LinkedIn.
+          - Limit to 1300 characters.
+          - If the user demands to keep the same post as the Post Description (in the instructions), then keep the same post content as provided in the Post Description, and output it.
+          """
+        ensure changed.len <= 1300 || changed == row.description else "at most 1300 characters"
+      }
+      yield changed
+    }
+    yield { confirm: answer.confirm, text: next }
+  }
+
+  if agreed.confirm == "Cancel" {
+    call write_cells(id: sheet(), change: cells(row, "")) -> _: Json
+    return "cancelled: row {row.place}"
+  }
+  image = if row.image == "" { yield none } else {
+    call fetch_picture(from: row.image) -> picture: Image
+    call begin_upload(ask: { initializeUploadRequest: { owner: person() } }) -> place: Json
+    let to = place.at("value.uploadUrl")?.text ?? ""
+    call curl(args: ["-sS", "-f", "-H", "@linkedin.header", "-T", picture, to]) -> _: Text
+    yield place.at("value.image")?.text
+  }
+  call publish(post: post_of(agreed.text, image)) -> published: Json
+  let urn = published.at("id")?.text ?? ""
+  call write_cells(id: sheet(), change: cells(row, urn)) -> _: Json
+  return "published {urn}: row {row.place}"
+}
+
+// One letter, and its answer: as long as it takes.
+workflow approval(letter: Text, post: Text, row: Row, link: Text) -> Answer {
+  access { run: [owner]  decide: [owner, approver] }
+  call send_mail(raw: letter_to(reviewer(), "Approval for LinkedIn Post", """
+    Generated Post:
+    {post}
+
+    ----------
+
+    Post Description:
+    {row.description}
+
+    ----------
+
+    Instructions:
+    {row.instructions}
+
+    Respond: {link}
+    """)) -> _: Json
+  a = repeat until said != none {
+    wait for signal answered where said.letter == letter timeout 3650d -> said
+    yield said
+  }
+  ensure a.exists
+  return a
+}
+
+fn page(title: Text, inside: Text) -> Text =
+  "<!doctype html><meta charset=utf-8><title>{title.escape_html}</title><h1>{title.escape_html}</h1>{inside}"
+
+workflow form(post: Text, letter: Text) -> HttpReply {
+  route get "/approval/{post}/{letter}" as approver { open: yes  reply: html }
+  access { run: [approver, owner]  decide: [owner] }
+  let r = linkedin_post.status(post)
+  if r.state == "none" { return HttpReply { status: 404  body: page("No such letter", "") } }
+  if !r.alive || (r.shown ?? "") != letter { return HttpReply { status: 410  body: page("This was answered already", "") } }
+  return HttpReply { status: 200  body: page("Approval for LinkedIn Post", """
+    <form method=post>
+    <p><label>Confirm  Content? <select name=confirm required><option value="">Select an option ...<option>Yes<option>No<option>Cancel</select></label>
+    <p><label>Any Changes?<br><textarea name=changes rows=6 cols=60></textarea></label>
+    <p><button>Submit</button>
+    </form>
+    """) }
+}
+
+workflow reply(post: Text, letter: Text, confirm: Confirm, changes: Text = "") -> HttpReply {
+  route post "/approval/{post}/{letter}" as approver { open: yes  reply: html }
+  access { run: [approver, owner]  decide: [owner] }
+  let r = linkedin_post.status(post)
+  if !r.alive || (r.shown ?? "") != letter {
+    return HttpReply { status: 410  body: page("This was answered already", "") }
+  }
+  emit answered(Answer { letter: letter, confirm: confirm, changes: changes })
+  return HttpReply { status: 200  body: page("Your response has been recorded", "") }
+}
+
+fn sample(image: Text = "") -> Json {
+  { range: "Sheet1!A1:Z1000", values: [
+      ["Post Description", "Instructions", "Image", "Status", "Output", "Post Link"],
+      ["An old one", "", "", "Completed", "urn:1", "urn:1"],
+      ["We hired Ana", "Thank the team", image, "Pending"],
+      ["Another", "", "", "Pending"],
+    ] }
+}
+
+test "yes: published without a picture, and its row completed" {
+  given letter = ["l1"]
+  run linkedin_post() as owner
+  tool read_rows returns sample()
+  tool send_mail returns { id: "m1" }
+  tool publish returns { id: "urn:li:share:7" }
+  tool write_cells returns {}
+  task write returns "Welcome Ana! #hiring"
+  signal answered(Answer { letter: "l1", confirm: "Yes", changes: "" })
+  expect result == "published urn:li:share:7: row 3"
+  expect called publish(post: post_of("Welcome Ana! #hiring", none))
+  expect called write_cells(id: sheet()) 1 time
+  expect !called fetch_picture
+}
+
+test "no, twice, then yes: each change is made to the last version, with a letter each" {
+  given letter = ["l1", "l2", "l3"]
+  run linkedin_post() as owner
+  tool read_rows returns sample("https://pics.example/ana.png")
+  tool send_mail returns { id: "m1" }
+  tool fetch_picture returns "ana.png"
+  tool begin_upload returns { value: { uploadUrl: "https://up.example/1", image: "urn:li:image:1" } }
+  tool curl returns ""
+  tool publish returns { id: "urn:li:share:8" }
+  tool write_cells returns {}
+  task write returns "One"
+  task change when round == 1 returns "Two"
+  task change when round == 2 returns "Three"
+  signal answered(Answer { letter: "l1", confirm: "No", changes: "Shorter" })
+  signal answered(Answer { letter: "l1", confirm: "Yes", changes: "" })
+  expect waiting
+  signal answered(Answer { letter: "l2", confirm: "No", changes: "Longer" })
+  later 40d
+  signal answered(Answer { letter: "l3", confirm: "Yes", changes: "" })
+  expect told change "Longer"
+  expect called send_mail 3 times
+  expect called publish(post: post_of("Three", "urn:li:image:1")) 1 time
+}
+
+test "cancel: nothing is published, the row is completed" {
+  given letter = ["l1"]
+  run linkedin_post() as owner
+  tool read_rows returns sample()
+  tool send_mail returns { id: "m1" }
+  tool write_cells returns {}
+  task write returns "One"
+  signal answered(Answer { letter: "l1", confirm: "Cancel", changes: "" })
+  expect result == "cancelled: row 3"
+  expect !called publish
+}
+
+test "nothing pending: no model, no letter" {
+  run linkedin_post() as owner
+  tool read_rows returns { values: [["Post Description", "Status"], ["x", "Completed"]] }
+  expect result == "nothing is pending"
+  expect !called send_mail
+}
+
+test "LinkedIn refuses: the row is left as it was" {
+  given letter = ["l1"]
+  run linkedin_post() as owner
+  tool read_rows returns sample()
+  tool send_mail returns { id: "m1" }
+  tool publish fails "401 the token has expired"
+  task write returns "One"
+  signal answered(Answer { letter: "l1", confirm: "Yes", changes: "" })
+  expect failed "expired"
+  expect !called write_cells
+}
+
+test "the page of a letter nobody sent, of one that waits, of one that is answered" {
+  run form(post: "r0", letter: "x") as approver
+  expect result.status == 404
+
+  given linkedin_post("r1") running shows "l1"
+  run form(post: "r1", letter: "l1") as approver
+  expect result.status == 200
+  run reply(post: "r1", letter: "l1", confirm: "No", changes: "Shorter") as approver
+  expect emitted answered(confirm: "No", changes: "Shorter")
+  run reply(post: "r1", letter: "l0", confirm: "Yes") as approver
+  expect result.status == 410
+  expect !emitted answered
+}

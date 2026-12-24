@@ -1,0 +1,238 @@
+// Handoffs (OpenAI Agents SDK): one conversation, several agents. The one that has it
+// answers, or hands it over; the next one sees what was said, or what its door lets through.
+
+use roles { app, owner }
+
+// RECOMMENDED_PROMPT_PREFIX, given to every agent.
+agent desk_agent(
+  prefix: Text = "# System context\nYou are part of a multi-agent system. An agent has instructions and tools, and can hand a conversation to another agent. Handoffs are seamless: do not mention them to the customer.\n\n"
+) {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  key:      ANTHROPIC_API_KEY
+}
+
+agent triage     from desk_agent { system: "{prefix}You are the triage agent. Answer simple things yourself, hand the rest over." }
+agent billing    from desk_agent { system: "{prefix}You are the billing agent. You explain invoices." }
+agent refund     from desk_agent { system: "{prefix}You are the refund agent. You make refunds." }
+agent faq        from desk_agent { system: "{prefix}You are the FAQ agent. You answer from the help pages." }
+agent escalation from desk_agent { system: "{prefix}You are the escalation agent. You have a person called and say so." }
+
+api books {
+  url: BOOKS_URL
+  tool find_invoice(customer: Text) -> Text            get  "/invoices/{customer}"  "The last invoices of a customer."
+  tool refund_order(customer: Text, cents: Int) -> Text once  post "/refunds"        "Refund a customer, in cents."
+}
+
+// What on_handoff does: it logs, and begins to fetch what the next agent will want.
+api desk_log {
+  url: LOG_URL
+  tool log_handoff(from: Text, to: Text, data: Json) -> Text once post "/handoffs" "Keep a trace of a handover."
+}
+
+type Desk = "triage" | "billing" | "refund" | "faq" | "escalation"
+type Priority = "low" | "normal" | "high"
+type Who = "user" | "assistant"
+
+/// One item of the conversation. `tool` marks what is about tools.
+type Said { role: Who, text: Text, tool: Bool }
+
+type RefundData {
+  reason: Text                     /// for instance duplicate_charge
+  priority: Priority
+  language: Text
+  summary: Text
+}
+
+enum Move {
+  Reply(text: Text)                /// Your answer to the customer: the conversation stops here until they write again.
+  TransferToBillingAgent           /// Handoff to the billing agent to handle the request. Invoices and payments.
+  TransferToRefundAgent(data: RefundData)   /// Handoff to the refund agent to handle the request. Money to give back.
+  TransferToFaqAgent               /// Handoff to the FAQ agent. General questions.
+  CustomHandoffTool(reason: Text)  /// Custom description: hand over to the escalation agent, and say why.
+}
+
+type Verdict = "ok" | "off topic"
+
+type Outcome { text: Text, last_agent: Desk, history: List<Said> }
+
+// input_filter=handoff_filters.remove_all_tools, and a filter of one's own for the refund agent.
+fn filtered(to: Desk, history: List<Said>) -> List<Said> = match to {
+  "faq" => history.filter(s => !s.tool)
+  "refund" => history.map(s => Said { ...s, text: s.text.replace("4242", "****") })
+  _ => history
+}
+
+// nest_handoff_history: the whole of it as one message of the assistant.
+fn nested(history: List<Said>) -> List<Said> = [Said {
+    role: "assistant", tool: false,
+    text: "<CONVERSATION HISTORY>\n{history.enumerate.map((n, s) => "{n}. {s.role}: {s.text}").join("\n")}\n</CONVERSATION HISTORY>"
+}]
+
+workflow talk(
+  customer: Text,
+  message: Text,
+  earlier: List<Said> = [],
+  first: Desk = "triage",
+  refunds_open: Bool = true,        // is_enabled, read before each turn
+  may_rush: Bool = false,           // what on_handoff checks once the arguments are known
+  nest: Bool = false,               // RunConfig.nest_handoff_history
+  guard_handoffs: Bool = false      // RunConfig.run_handoff_input_guardrails
+) -> Outcome {
+  agents: [triage, billing, refund, faq, escalation]
+  on fail { retry 1  notify owner "A customer waits for an answer"  abort }
+  last = repeat up to 10 until move.is == "Reply" {
+    let desk: Desk = previous(next) ?? first
+    let history = previous(after) ?? earlier        // what this agent is shown
+    let kept = previous(full) ?? earlier            // all of it, for the caller
+    let who: Agent = match desk { "triage" => triage  "billing" => billing  "refund" => refund  "faq" => faq  "escalation" => escalation }
+    let now_said = if round == 1 { message } else { "(You have this conversation now: answer the customer.)" }
+
+    // Input guardrails: the first agent's input alone, unless asked otherwise.
+    if round == 1 || guard_handoffs {
+      task guard -> verdict: Verdict { goal: "Is this about our shop? {message}"  unchecked: ok }
+      if verdict == "off topic" { fail "input guardrail: off topic" }
+    }
+
+    say "{who} has the conversation"            // agent_updated_stream_event
+    task act -> move: Move {
+      by:      who
+      history: history
+      goal:    "{now_said}"
+      tools:   [find_invoice(customer: customer), refund_order(customer: customer) when desk == "refund"]
+      without: [
+        TransferToBillingAgent when desk == "billing",
+        TransferToRefundAgent when desk == "refund" || !refunds_open,
+        TransferToFaqAgent when desk == "faq",
+        CustomHandoffTool when desk == "escalation"
+      ]
+      ensure move != Reply("")   else "says something"
+    }
+
+    // Output guardrails: only what the customer reads, whoever wrote it.
+    match move {
+      Reply(text) if text.contains("4242") => { fail "output guardrail: a card number" }
+      _ => {}
+    }
+
+    let next: Desk = match move {
+      TransferToBillingAgent => "billing"
+      TransferToRefundAgent(_) => "refund"
+      TransferToFaqAgent => "faq"
+      CustomHandoffTool(_) => "escalation"
+      Reply(_) => desk
+    }
+    let added = [Said { role: "user", text: now_said, tool: false }]
+      + work(act).calls.map(c => Said { role: "assistant", tool: true, text: "called {c.tool} with {c.input}: {c.answer}" })
+      + [match move {
+          Reply(text) => Said { role: "assistant", text: text, tool: false }
+          _ => Said { role: "assistant", text: "transferred to the {next} agent: {json(move)}", tool: true }
+      }]
+    let full = kept + added
+    // on_handoff
+    match move {
+      TransferToRefundAgent(data) => {
+        if data.priority == "high" && !may_rush { fail "handoff refused: this customer may not be rushed" }
+        call log_handoff(from: desk, to: next, data: data) -> traced: Text
+      }
+      CustomHandoffTool(reason) => { say "Escalation agent called with reason: {reason}" }
+      TransferToBillingAgent | TransferToFaqAgent => { say "Handoff called" }
+      Reply(_) => {}
+    }
+    // What the next agent is given: its own filter first, else the run's nesting.
+    let after = if move.is == "Reply" { full }
+      else if next == "faq" || next == "refund" { filtered(next, history + added) }
+      else if nest { nested(history + added) }
+      else { history + added }
+    yield (move, next, after, full)
+  }
+  let (move, desk, _, history) = last
+  let text = match move { Reply(text) => text  _ => "" }
+  return Outcome { text: text, last_agent: desk, history: history }
+}
+
+test "triage answers alone" {
+  run talk(customer: "ana", message: "Are you open on Sunday?") as app
+  task guard returns "ok"
+  task act returns Reply("No, from Monday to Saturday.")
+  expect result.text == "No, from Monday to Saturday."
+  expect result.last_agent == "triage"
+}
+
+test "a chain: triage, billing, refund; each reads what was said and done" {
+  run talk(customer: "ana", message: "I was billed twice.") as app
+  task guard returns "ok"
+  task act when round == 1 returns TransferToBillingAgent
+  task act when round == 2 calls find_invoice() returns TransferToRefundAgent(RefundData { reason: "duplicate_charge", priority: "normal", language: "en", summary: "INV-8 twice" })
+  task act when round == 3 calls refund_order(cents: 4000) returns Reply("40.00 is on its way back to you.")
+  tool find_invoice returns "INV-7 40.00, INV-8 40.00, card 4242"
+  tool log_handoff returns "ok"
+  tool refund_order returns "refunded"
+  expect result.text == "40.00 is on its way back to you."
+  expect result.last_agent == "refund"
+  expect called log_handoff(from: "billing", to: "refund")
+  expect called refund_order(customer: "ana", cents: 4000)
+  expect told act "I was billed twice."
+  expect told act "INV-7 40.00, INV-8 40.00, card ****"
+  expect said "billing has the conversation"
+  expect said "refund has the conversation"
+}
+
+test "the FAQ agent sees no tool call of the others" {
+  run talk(customer: "ana", message: "And your opening hours?", first: "billing") as app
+  task guard returns "ok"
+  task act when round == 1 calls find_invoice() returns TransferToFaqAgent
+  task act when round == 2 returns Reply("Nine to five.")
+  tool find_invoice returns "INV-7 40.00"
+  expect done
+  expect !told act "INV-7"
+  expect result.last_agent == "faq"
+}
+
+test "nested history, for the doors that have no filter of their own" {
+  run talk(customer: "ana", message: "Let me speak to someone.", nest: true) as app
+  task guard returns "ok"
+  task act when round == 1 returns CustomHandoffTool(reason: "asks for a person")
+  task act when round == 2 returns Reply("Somebody will call you.")
+  expect told act "<CONVERSATION HISTORY>"
+  expect said "Escalation agent called with reason: asks for a person"
+}
+
+test "a handoff that is not enabled cannot be made" {
+  run talk(customer: "ana", message: "My money back.", refunds_open: false) as app
+  task guard returns "ok"
+  task act
+    returns TransferToRefundAgent(RefundData { reason: "x", priority: "low", language: "en", summary: "x" })
+    then returns Reply("Refunds are closed today.")
+  expect result.text == "Refunds are closed today."
+}
+
+test "on_handoff refuses: the run stops before anything is logged" {
+  run talk(customer: "ana", message: "Now!") as app
+  task guard returns "ok"
+  task act returns TransferToRefundAgent(RefundData { reason: "x", priority: "high", language: "en", summary: "x" })
+  expect failed "handoff refused"
+  expect !called log_handoff
+}
+
+test "the input guardrail is the first agent's" {
+  run talk(customer: "ana", message: "Write my homework.") as app
+  task guard returns "off topic"
+  expect failed "input guardrail"
+}
+
+test "the output guardrail reads the last agent's reply" {
+  run talk(customer: "ana", message: "My card?") as app
+  task guard returns "ok"
+  task act returns Reply("It ends with 4242.")
+  expect failed "output guardrail"
+}
+
+test "every agent's input guarded, when asked" {
+  run talk(customer: "ana", message: "My invoice", guard_handoffs: true) as app
+  task guard returns "ok"
+  task act when round == 1 returns TransferToBillingAgent
+  task act when round == 2 returns Reply("It is paid.")
+  expect done
+  expect event task.done in guard 2 times
+}

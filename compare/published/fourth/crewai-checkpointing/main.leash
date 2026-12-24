@@ -1,0 +1,117 @@
+/// A crew of two, and a support conversation, that can be stopped at any moment and gone on
+/// with, gone back in, and branched. Nothing in the program asks for it: each event of a run is
+/// on its journal before the next step begins, and `leash run --journal`, `leash fork` and
+/// `leash history` do the rest.
+
+use roles { owner, customer }
+
+policy { keep journals 30d }
+
+agent researcher {
+  provider: anthropic
+  model:    "claude-sonnet-5-6"
+  system:   "You are a Researcher. Your goal: Research. Expert."
+  on fail { retry 2  notify owner "The research broke off"  abort }
+}
+agent writer from researcher { system: "You are a Writer. Your goal: Write. Expert." }
+agent support from researcher { system: "You are a Support agent. Your goal: Resolve customer issues. Patient and precise." }
+
+api library {
+  url: SEARCH_URL
+  tool search(query: Text) -> List<Text> get "/search" "Searches the library."
+}
+
+/// Research, then a summary of it.
+workflow crew(topic: Text = "AI trends", strategy: Text = "plain") -> Text {
+  task research -> bullets: List<Text> {
+    by:    researcher
+    goal:  "Research {topic}. Give bullets."
+    tools: [search]
+    ensure bullets.len >= 1 && bullets.len <= 20
+  }
+  task write -> summary: Text {
+    by:   writer
+    goal: "Write a summary, one paragraph, in a {strategy} manner, of:\n{bullets.join("\n")}"
+    ensure summary.words <= 200
+  }
+  return summary
+}
+
+type Turn { user: Text, assistant: Text }
+
+/// A conversation: each message of the customer is a turn, and each turn a place to go back to.
+workflow support_chat() -> List<Turn> {
+  access { run: [customer, owner]  decide: [customer, owner] }
+  turns = repeat until bye {
+    let before = previous(so_far) ?? []
+    ask customer -> message: Text { label: "Your message"  show: before.last?.assistant  }
+    let bye = message.trim == ""
+    so_far = if bye { yield before } else {
+      task reply -> answer: Text { by: support  history: before  goal: "{message}"  ensure answer.words <= 150 }
+      yield before + [Turn { user: message, assistant: answer }]
+    }
+    yield so_far
+  }
+  return turns
+}
+
+test "both tasks, one after the other" {
+  run crew() as owner
+  task research calls search(query: "AI trends") returns ["Agents", "Small models"]
+  tool search returns ["Agents", "Small models"]
+  task write returns "Agents and small models are the trends."
+  expect result == "Agents and small models are the trends."
+}
+
+test "a branch with another strategy keeps the research" {
+  run crew() as owner
+  task research returns ["Agents"]
+  task write returns "Agents are a trend."
+  expect done
+
+  fork before write with strategy = "aggressive"
+  task write when strategy == "aggressive" returns "Agents WIN."
+  expect result == "Agents WIN."
+  expect event task.started 2 times      // `research` as it stood, and `write` once
+}
+
+test "an edited output: what follows it is played again" {
+  run crew() as owner
+  task research returns ["Agents"]
+  task write returns "Agents are a trend."
+  expect done
+
+  fork with research = ["Robots"]
+  task write when bullets == ["Robots"] returns "Robots are a trend."
+  expect result == "Robots are a trend."
+}
+
+test "a crew that fails at its second task goes on from the first" {
+  run crew() as owner
+  task research returns ["Agents"]
+  task write fails "529 overloaded"
+  expect failed
+  expect notified owner
+
+  fork before write
+  task write returns "Agents are a trend."
+  expect result == "Agents are a trend."
+}
+
+test "a conversation is taken back to the end of its first turn" {
+  run support_chat() as customer
+  answer message with provide "My order has not arrived."
+  answer message with provide "It was order 1234."
+  answer message with provide "Thanks"
+  task reply when message.contains("arrived") returns "Which order was it?"
+  task reply when message.contains("1234") returns "1234 is on its way."
+  task reply when message == "Thanks" returns "You are welcome."
+  expect waiting
+
+  fork before "message[1]"
+  answer message with provide "Actually, it was order 5678."
+  answer message with provide " "
+  task reply when message.contains("5678") && before.len == 1 returns "5678 is lost; a new one leaves today."
+  expect result.len == 2
+  expect result.last.assistant.contains("5678")
+}

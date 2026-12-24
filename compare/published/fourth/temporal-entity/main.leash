@@ -1,0 +1,272 @@
+// A user account that lives for years: one run for each user. Commands change its state one
+// at a time; what an update needs from outside (validation, the database, an email) is done
+// by a run beside it, so the account goes on listening. It begins again with its state when
+// its record has grown long.
+
+use roles { owner, client }
+
+type Profile { name: Text, email: Text, bio: Text }
+type Status = "ACTIVE" | "SUSPENDED" | "DELETED"
+
+type UserState {
+  status:        Status
+  profile:       Profile?
+  pending_email: Text?
+  created_at:    Text
+  updated_at:    Text?
+}
+
+enum Op {
+  UpdateProfile(data: Profile)
+  ChangeEmail(to: Text)
+  Suspend
+  Reactivate
+  Delete
+}
+
+type Command  { user: Text, id: Text, op: Op }
+type Finished { user: Text, id: Text, op: Op, error: Text? }
+type Reply    { id: Text, error: Text?, state: UserState }
+
+signal command:  Command
+signal finished: Finished
+signal replied:  Reply
+
+enum News { Asked(what: Command)  Ended(what: Finished)  Quiet }
+
+api users {
+  url: USERS_URL
+  timeout: 30s
+  tool validate_profile(data: Profile) -> Bool reads post "/profiles/validate" "Whether a profile may be kept."
+  tool save_profile(user: Text, data: Profile) -> Text put "/users/{user}/profile" "Writes the profile in the database."
+  tool send_verification(user: Text, to: Text) -> Text once post "/users/{user}/verify" "Sends the email that proves an address."
+  tool send_email(user: Text, about: Text) -> Text once post "/users/{user}/emails" "Tells the user something about the account."
+}
+
+fn after(was: UserState, news: News, gone: Bool, at: Text) -> UserState {
+  match news {
+    Asked(c) if gone => was
+    Asked(c) => match c.op {
+      Suspend    => if was.status != "SUSPENDED" { UserState { ...was, status: "SUSPENDED", updated_at: at } } else { was }
+      Reactivate => if was.status == "SUSPENDED" { UserState { ...was, status: "ACTIVE", updated_at: at } } else { was }
+      _          => was
+    }
+    Ended(f) if f.error != none => was
+    Ended(f) => match f.op {
+      UpdateProfile(data) => UserState { ...was, profile: data, updated_at: at }
+      ChangeEmail(to)     => UserState { ...was, pending_email: to, updated_at: at }
+      _                   => was
+    }
+    Quiet => was
+  }
+}
+
+// The account itself.
+workflow user_account(user: Text, state: UserState? = none, most: Int = 5000) -> UserState {
+  one per user
+  shows UserState
+  access { run: [client, owner]  watch: [client, owner]  decide: [owner] }
+
+  let born = now()
+  let begun = state ?? UserState { status: "ACTIVE", created_at: born }
+  show begun
+
+  lived = repeat until (deleted || full) && pending == 0 {
+    let was     = previous(is) ?? begun
+    let gone    = previous(deleted) ?? false
+    let running = previous(pending) ?? 0
+
+    news = race {
+      wait for signal command where c.user == user -> c
+      yield Asked(c)
+    } or {
+      wait for signal finished where f.user == user -> f
+      yield Ended(f)
+    } or {
+      wait 90d
+      yield Quiet
+    }
+    let at = now()
+    let is = after(was, news, gone, at)
+    show is
+
+    more = match news {
+      Asked(c) => {
+        n = match c.op {
+          UpdateProfile(_) | ChangeEmail(_) => {
+            m = if gone {
+              emit replied(Reply { id: c.id, error: "User account is deleted", state: is })
+              yield 0
+            } else {
+              spawn carry_out(of: c) -> child
+              yield 1
+            }
+            yield m
+          }
+          Suspend => {
+            if is.status != was.status { spawn tell_user(user: user, about: "suspended") -> told }
+            emit replied(Reply { id: c.id, state: is })
+            yield 0
+          }
+          _ => {
+            emit replied(Reply { id: c.id, state: is })
+            yield 0
+          }
+        }
+        yield n
+      }
+      Ended(f) => {
+        emit replied(Reply { id: f.id, error: f.error, state: is })
+        yield -1
+      }
+      Quiet => { yield 0 }
+    }
+    let pending = running + more
+    let deleted = gone || match news { Asked(c) => c.op == Delete  _ => false }
+    let read    = events()
+    let full    = read > most
+    yield (is, deleted)
+  }
+  let (last, deleted) = lived
+  if !deleted { begin again(state: last) }
+  let ended = UserState { ...last, status: "DELETED" }
+  show ended
+  return ended
+}
+
+// The part of an update that takes time: the account hears how it went.
+workflow carry_out(of: Command) -> Bool {
+  access { run: [client, owner]  decide: [owner] }
+  error = match of.op {
+    UpdateProfile(data) => {
+      call validate_profile(data: data) -> valid: Bool? {
+        within: 30s
+        on fail transient { retry 20 backoff 1s up to 100s }
+        on fail { notify owner "{of.user}: {failure_reason}"  skip }
+      }
+      e = if valid ?? false {
+        call save_profile(user: of.user, data: data) -> saved: Text? {
+          within: 30s
+          on fail transient { retry 20 backoff 1s up to 100s }
+          on fail { notify owner "{of.user}: {failure_reason}"  skip }
+        }
+        yield work(saved).failed
+      } else {
+        yield work(valid).failed ?? "the profile is not valid"
+      }
+      yield e
+    }
+    ChangeEmail(to) => {
+      call send_verification(user: of.user, to: to) -> sent: Text? {
+        within: 30s
+        on fail transient { retry 20 backoff 1s up to 100s }
+        on fail { notify owner "{of.user}: {failure_reason}"  skip }
+      }
+      yield work(sent).failed
+    }
+    _ => { yield none }
+  }
+  emit finished(Finished { user: of.user, id: of.id, op: of.op, error: error })
+  return error == none
+}
+
+workflow tell_user(user: Text, about: Text) -> Text {
+  access { run: [client, owner]  decide: [owner] }
+  call send_email(user: user, about: about) -> sent: Text
+  return sent
+}
+
+// An update, as the client makes it: it waits for the answer.
+workflow update(user: Text, op: Op) -> UserState {
+  expose "/accounts" as client { open: yes  wait: 30s  describe: "Changes an account, and answers once it is done" }
+  access { run: [client, owner]  decide: [owner] }
+  let there = user_account.status(user)
+  if !there.alive { fail "no account of {user} is open" }
+  let id = uuid()
+  emit command(Command { user: user, id: id, op: op })
+  wait for signal replied where r.id == id timeout 1h -> r
+  if r == none { fail "no answer from the account of {user}" }
+  if r.error != none { fail "{r.error}" }
+  return r.state
+}
+
+test "an account is changed, suspended and woken" {
+  run user_account(user: "user-123") as client
+  clock "2027-01-10T09:00:00Z"
+
+  run update(user: "user-123", op: Suspend) as client
+  expect result.status == "SUSPENDED"
+  expect begun tell_user(user: "user-123", about: "suspended")
+
+  run update(user: "user-123", op: Reactivate) as client
+  expect result.status == "ACTIVE"
+  expect result.created_at == "2027-01-10T09:00:00Z"
+}
+
+test "a profile is validated outside, and kept" {
+  run user_account(user: "user-123") as client
+  signal command(Command { user: "user-123", id: "u1", op: UpdateProfile(Profile { name: "Ana", email: "ana@nord.example", bio: "" }) })
+  signal command(Command { user: "somebody-else", id: "u2", op: Delete })
+  expect waiting
+  expect begun carry_out
+
+  run carry_out(of: Command { user: "user-123", id: "u1", op: UpdateProfile(Profile { name: "Ana", email: "ana@nord.example", bio: "" }) }) as client
+  tool validate_profile returns true
+  tool save_profile returns "saved"
+  expect result
+  expect called validate_profile then save_profile
+  expect emitted replied(id: "u1", error: none)
+}
+
+test "a profile that is not valid fails that update alone" {
+  run user_account(user: "user-123") as client
+  signal command(Command { user: "user-123", id: "u1", op: UpdateProfile(Profile { name: "", email: "x", bio: "" }) })
+  expect waiting
+
+  run carry_out(of: Command { user: "user-123", id: "u1", op: UpdateProfile(Profile { name: "", email: "x", bio: "" }) }) as client
+  tool validate_profile fails "422 an email has an @"
+  expect !called save_profile
+  expect emitted replied(id: "u1")
+  expect !emitted replied(id: "u1", error: none)
+
+  run update(user: "user-123", op: Suspend) as client
+  expect result.profile == none
+  expect result.status == "SUSPENDED"
+}
+
+test "an update under way is finished before the account is deleted, and a new one is refused" {
+  run user_account(user: "user-123") as client
+  signal command(Command { user: "user-123", id: "u1", op: ChangeEmail("new@nord.example") })
+  signal command(Command { user: "user-123", id: "d1", op: Delete })
+  signal command(Command { user: "user-123", id: "u2", op: ChangeEmail("late@nord.example") })
+  signal finished(Finished { user: "user-123", id: "u1", op: ChangeEmail("new@nord.example") })
+  expect done
+  expect result.status == "DELETED"
+  expect result.pending_email == "new@nord.example"
+  expect emitted replied(id: "u2", error: "User account is deleted")
+  expect emitted replied(id: "u1", error: none)
+  expect begun carry_out 1 times
+}
+
+test "a long record: the account begins again with its state, once nothing is under way" {
+  run user_account(user: "user-123", most: 5) as client
+  clock "2027-01-10T09:00:00Z"
+  signal command(Command { user: "user-123", id: "u1", op: ChangeEmail("new@nord.example") })
+  signal finished(Finished { user: "user-123", id: "u1", op: ChangeEmail("new@nord.example") })
+  expect done
+  expect begun user_account(state: UserState { status: "ACTIVE", pending_email: "new@nord.example", created_at: "2027-01-10T09:00:00Z", updated_at: "2027-01-10T09:00:00Z" })
+}
+
+test "nobody by that name" {
+  run update(user: "bo", op: Suspend) as client
+  expect failed "no account of bo"
+}
+
+test "a service that is down is asked again" {
+  run carry_out(of: Command { user: "user-123", id: "u1", op: ChangeEmail("new@nord.example") }) as client
+  tool send_verification fails "503 busy" then fails "503 busy" then returns "sent"
+  later 1s
+  later 2s
+  expect result
+  expect emitted finished(id: "u1", error: none)
+}

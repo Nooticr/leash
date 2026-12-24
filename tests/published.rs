@@ -43,11 +43,38 @@ fn the_second_readers_programs_still_pass() {
     plays("second", 10, 62);
 }
 
+#[test]
+fn the_third_readers_programs_still_pass() {
+    plays("third", 8, 54);
+}
+
+#[test]
+fn the_fourth_readers_programs_still_pass() {
+    plays("fourth", 20, 152);
+}
+
+#[test]
+fn the_fifth_readers_programs_still_pass() {
+    plays("fifth", 20, 167);
+}
+
+#[test]
+fn the_sixth_readers_programs_still_pass() {
+    plays("sixth", 16, 118);
+}
+
+#[test]
+fn the_seventh_readers_programs_still_pass() {
+    plays("seventh", 16, 102);
+}
+
 /// The page names each program that stands beside it, and no other.
 #[test]
 fn the_page_lists_them_all() {
     let page = std::fs::read_to_string("compare/published/README.md").unwrap();
-    for round in ["first", "second"] {
+    for round in [
+        "first", "second", "third", "fourth", "fifth", "sixth", "seventh",
+    ] {
         for folder in folders(round) {
             let name = folder.trim_start_matches("compare/published/").to_string();
             assert!(page.contains(&format!("]({name}/main.leash)")), "{name}");

@@ -1,0 +1,113 @@
+// Two weather tools of the National Weather Service for an assistant: `leash mcp <this folder>` over stdio.
+use roles { owner, assistant }
+
+policy { egress allow ["api.weather.gov"] }
+
+// every address is said whole, since the second one of a forecast comes in the first one's answer
+api nws {
+  headers { "User-Agent": "weather-app/1.0" }
+  timeout: 5s
+  tries:   1
+  tool get_json(to: Url) -> Json?  get "{to}"  "Read one address of the National Weather Service"
+}
+
+// one step: asked again every 2 seconds, whatever went wrong, for 40 seconds at most
+workflow nws_request(to: Url) -> Json? {
+  answer = race {
+    call get_json(to: to) -> data: Json? {
+      on fail transient, unavailable, quota, auth, capability, validation, other { retry 19 backoff 2s by 1 }
+      on fail { notify owner "The weather service does not answer {to}: {failure_reason}"  abort }
+    }
+    yield data
+  } or {
+    wait 40s
+    fail "no answer from {to} in 40 seconds"
+  }
+  return answer
+}
+
+fn or_else(alert: Json, field: Text, instead: Text) -> Text = alert.at("properties.{field}")?.text ?? instead
+
+fn format_alert(a: Json) -> Text = "\nEvent: {or_else(a, "event", "Unknown")}\nArea: {or_else(a, "areaDesc", "Unknown")}\nSeverity: {or_else(a, "severity", "Unknown")}\nDescription: {or_else(a, "description", "No description available")}\nInstructions: {or_else(a, "instruction", "No specific instructions provided")}\n"
+
+fn part(p: Json, field: Text) -> Text = p.at(field)?.to_text ?? ""
+
+fn format_period(p: Json) -> Text = "\n    {part(p, "name")}:\n    Temperature: {part(p, "temperature")}°{part(p, "temperatureUnit")}\n    Wind: {part(p, "windSpeed")} {part(p, "windDirection")}\n    Forecast: {part(p, "detailedForecast")}\n    "
+
+/// Get weather alerts for a US state.
+workflow get_alerts(
+  state: Text    /// Two-letter US state code (e.g. CA, NY)
+) -> Text {
+  expose "/get_alerts" as assistant { describe: "Get weather alerts for a US state."  open: yes  mcp: yes  wait: 2m }
+  access { run: [assistant, owner]  watch: [owner] }
+  one per state.lower
+  shows Text
+  show "alerts-{state.lower}"                       // the name the operator finds it by
+  run nws_request("https://api.weather.gov/alerts/active/area/{state}") -> data
+  let features = data?.at("features")
+  if features == none { return "Unable to fetch alerts or no alerts found." }
+  return features.items.map(f => format_alert(f)).join("\n---\n")
+}
+
+/// Get weather forecast for a location.
+workflow get_forecast(
+  latitude: Number,     /// Latitude of the location
+  longitude: Number     /// Longitude of the location
+) -> Text {
+  expose "/get_forecast" as assistant { describe: "Get weather forecast for a location."  open: yes  mcp: yes  wait: 2m }
+  access { run: [assistant, owner]  watch: [owner] }
+  one per "{latitude}-{longitude}"
+  shows Text
+  show "forecast-{latitude}-{longitude}"
+  run nws_request("https://api.weather.gov/points/{latitude},{longitude}") -> point
+  let address = point?.at("properties.forecast")?.text
+  if address == none { return "Unable to fetch forecast data for this location." }
+  run nws_request(address) -> data
+  let periods = data?.at("properties.periods")
+  if periods == none { return "Unable to fetch detailed forecast." }
+  return periods.items.take(5).map(p => format_period(p)).join("\n---\n")
+}
+
+test "two alerts, one with nothing in it" {
+  run get_alerts(state: "CA") as assistant
+  tool get_json returns json({ "features": [
+        { "properties": { "event": "Flood", "areaDesc": "Napa", "severity": "Severe", "description": "Rain.", "instruction": "Stay in." } },
+        { "properties": {} }
+      ] })
+  expect result == "\nEvent: Flood\nArea: Napa\nSeverity: Severe\nDescription: Rain.\nInstructions: Stay in.\n\n---\n\nEvent: Unknown\nArea: Unknown\nSeverity: Unknown\nDescription: No description available\nInstructions: No specific instructions provided\n"
+  expect called get_json(to: "https://api.weather.gov/alerts/active/area/CA")
+}
+
+test "no alert is an empty text, no list is a sentence" {
+  run get_alerts(state: "NY") as assistant
+  tool get_json when to.contains("NY") returns json({ "features": [] })
+  tool get_json when to.contains("TX") returns json({ "title": "x" })
+  tool get_json when to.contains("NV") returns none
+  expect result == ""
+  run get_alerts(state: "NV") as assistant
+  expect result == "Unable to fetch alerts or no alerts found."
+  run get_alerts(state: "TX") as assistant
+  expect result == "Unable to fetch alerts or no alerts found."
+}
+
+test "a forecast: the second address is the one the first answer gives, and five periods at most" {
+  run get_forecast(latitude: 37.7749, longitude: -122.4194) as assistant
+  tool get_json when to.contains("/points/") returns json({ "properties": { "forecast": "https://api.weather.gov/gridpoints/MTR/85,105/forecast" } })
+  tool get_json when to.contains("/gridpoints/") returns json({ "properties": { "periods": range(1, 7).map(n => { "name": "Day {n}", "temperature": 60 + n, "temperatureUnit": "F", "windSpeed": "5 mph", "windDirection": "NW", "detailedForecast": "Sunny." }) } })
+  expect result.starts_with("\n    Day 1:\n    Temperature: 61°F\n    Wind: 5 mph NW\n    Forecast: Sunny.\n    \n---\n\n    Day 2:")
+  expect result.split("\n---\n").len == 5
+  expect called get_json(to: "https://api.weather.gov/points/37.7749,-122.4194") then get_json(to: "https://api.weather.gov/gridpoints/MTR/85,105/forecast")
+}
+
+test "the service is down twice" {
+  run get_alerts(state: "CA") as assistant
+  tool get_json fails "503 busy" then fails "timeout" then returns json({ "features": [] })
+  expect result == ""
+}
+
+test "London: asked again, 20 times in all, then an error" {
+  run get_forecast(latitude: 51.5, longitude: -0.12) as assistant
+  tool get_json fails "404 Unable to provide data for requested point"
+  expect failed "404"
+  expect event tool.returned 20 times
+}

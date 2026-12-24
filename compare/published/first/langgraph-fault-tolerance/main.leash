@@ -119,6 +119,7 @@ test "the card is refused: no second attempt, and what was reserved is let go" {
   tool charge_status returns "none"
   tool release returns "freed"
   expect done
+  expect called charge 1 time
   expect result.status == "compensated"
 }
 

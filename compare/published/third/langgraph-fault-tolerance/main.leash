@@ -199,6 +199,7 @@ test "a declined card is not tried again" {
   tool charge fails "HTTP 422: declined" then returns "ch_1"
   tool charge_status returns "none"
   tool release_inventory returns "freed"
+  expect called charge 1 time
   expect result.status == "compensated after charge_payment"
 }
 

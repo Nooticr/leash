@@ -1,0 +1,276 @@
+// An agent whose answer is graded against the caller's rubric, and revised until it passes.
+use roles { caller, ops }
+use tools { run_python }
+
+agent engineer {
+  provider: anthropic
+  model:    "claude-sonnet-5"
+  system:   "You are a careful Python engineer. Write correct, readable code. Follow the user's instructions exactly."
+}
+
+agent grader {
+  provider: anthropic
+  model:    "claude-haiku-4-5"
+  system:   "You are a code reviewer grading generated code against a rubric."
+}
+
+type Verdict = "satisfied" | "needs_revision" | "failed" | "grader_error"
+type Status  = "satisfied" | "needs_revision" | "failed" | "grader_error" | "max_iterations_reached" | "not_graded"
+
+type Criterion {
+  name:   Text,
+  passed: Bool,
+  gap:    Text?      /// for one that does not pass: what to change, as advice the writer can act on
+}
+
+type Grade {
+  result:      Verdict,          /// satisfied: every criterion passes; needs_revision: at least one does not; failed: the rubric is malformed or cannot be judged on this transcript
+  explanation: Text,
+  criteria:    List<Criterion>   /// one for each criterion of the rubric
+}
+
+type Start      { type: Text, grading_run_id: Text, iteration: Int }
+type Evaluation { type: Text, grading_run_id: Text, iteration: Int, result: Verdict, explanation: Text, criteria: List<Criterion> }
+
+// a message of the conversation, and who it comes from when that is not the person
+type Message { role: Text, text: Text, source: Text? }
+
+type Outcome {
+  answer:      Text,
+  status:      Status,
+  evaluations: List<Evaluation>,
+  iterations:  Int,
+  messages:    List<Message>
+}
+
+signal rubric_evaluation_start: Start
+signal rubric_evaluation_end:   Evaluation
+
+session thread by thread_id { window 50 turns  keep 365d }
+
+type Suite { ok: Bool, failures: List<Text> }
+
+/// Run the find_duplicates test suite against Python source code.
+workflow run_test_suite(code: Text) -> Suite {
+  let script = r"""
+    import contextlib, io, json
+    def run_test_suite(code):
+        namespace = {"__builtins__": __builtins__}
+        try:
+            exec(code, namespace)
+        except Exception as exc:
+            return {"ok": False, "failures": [f"Failed to execute code: {exc}"]}
+        find_duplicates = namespace.get("find_duplicates")
+        if find_duplicates is None:
+            return {"ok": False, "failures": ["Function find_duplicates is not defined"]}
+        tests = [
+            ("test_basic", [1, 2, 2, 3, 1], [2, 1]),
+            ("test_empty", [], []),
+            ("test_no_duplicates", [1, 2, 3], []),
+            ("test_unhashable", [[1], [1], 2], [[1]]),
+        ]
+        failures = []
+        for name, args, expected in tests:
+            try:
+                actual = find_duplicates(args)
+                if actual != expected:
+                    failures.append(f"{name}: expected {expected}, got {actual}")
+            except Exception as exc:
+                failures.append(f"{name}: {exc}")
+        return {"ok": not failures, "failures": failures}
+    with contextlib.redirect_stdout(io.StringIO()):
+        answer = run_test_suite(CODE)
+    print(json.dumps(answer))
+    """
+  call run_python(code: "CODE = {json(code)}\n{script}") -> printed: Text
+  return Suite.from_json(printed.trim)
+}
+
+fn feedback(e: Evaluation) -> Text {
+  let gaps = e.criteria.filter(c => !c.passed).map(c => "- {c.name}: {c.gap ?? "does not pass"}").join("\n")
+  "The grader wants a revision. {e.explanation}\n{gaps}"
+}
+
+fn written(turns: List<ThreadTurn>) -> Text {
+  turns.map(t => "[user]\n{t.user}\n\n[assistant]\n{t.assistant}").join("\n\n")
+}
+
+workflow invoke(thread_id: Text, message: Text, rubric: Text? = none, max_iterations: Int = 3) -> Outcome {
+  route post "/threads/{thread_id}" as caller { open: yes  wait: 10m }
+  one per thread_id
+  notes { kept_rubric: Text = "" }
+  agent: engineer
+  on fail { retry 2  notify ops "Thread {thread_id} has no answer: {failure_reason}"  abort }
+  ensure max_iterations >= 1 else "max_iterations is a positive whole number"
+
+  let criteria = rubric ?? kept_rubric
+  if criteria != kept_rubric {
+    note kept_rubric = criteria
+  }
+  let grading_run_id = uuid()
+
+  loop = repeat until next == none {
+    let i = round - 1
+    let asked = previous(next) ?? message
+    let source = if round == 1 { none } else { "rubric_grader" }
+    task answer -> draft: Text {
+      goal:      "{asked}"
+      tools:     []
+      history:   thread
+      reads:     [thread(thread_id)]
+      remembers: thread(thread_id) { user: asked, assistant: draft }
+      ensure draft.exists
+    }
+    let messages = (previous(messages) ?? []) + [Message { role: "user", text: asked, source: source }, Message { role: "assistant", text: draft }]
+
+    evaluation = if criteria == "" {
+      yield none
+    } else {
+      emit rubric_evaluation_start(Start { type: "rubric_evaluation_start", grading_run_id: grading_run_id, iteration: i })
+      task grade -> g: Grade? {
+        by: grader
+        goal: """
+          Grade the last answer of this transcript against the rubric, criterion by criterion.
+
+          Rubric:
+          {criteria}
+
+          Transcript:
+          {written(thread)}
+          """
+        reads: [thread(thread_id)]
+        tools: [run_test_suite]
+        ensure g == none || g.result != "grader_error"
+        ensure g == none || g.result != "satisfied" || g.criteria.all(c => c.passed)          else "satisfied only when every criterion passes"
+        ensure g == none || g.result != "needs_revision" || g.criteria.any(c => !c.passed)    else "needs_revision names a criterion that does not pass"
+        ensure g == none || g.criteria.all(c => c.passed || (c.gap ?? "") != "")              else "a gap for each criterion that does not pass"
+        on fail { retry 1  skip }
+      }
+      let e = Evaluation {
+        type: "rubric_evaluation_end", grading_run_id: grading_run_id, iteration: i,
+        result: g?.result ?? "grader_error",
+        explanation: g?.explanation ?? work(grade).failed ?? "the grader gave nothing",
+        criteria: g?.criteria ?? []
+      }
+      emit rubric_evaluation_end(e)
+      yield e
+    }
+
+    let evaluations = (previous(evaluations) ?? []) + if evaluation == none { [] } else { [evaluation] }
+    let next: Text? = if evaluation != none && evaluation.result == "needs_revision" && round < max_iterations { feedback(evaluation) } else { none }
+    yield Outcome {
+      answer: draft,
+      status: match evaluation?.result {
+        none             => "not_graded"
+        "satisfied"      => "satisfied"
+        "needs_revision" => if next == none { "max_iterations_reached" } else { "needs_revision" }
+        "failed"         => "failed"
+        "grader_error"   => "grader_error"
+      },
+      evaluations: evaluations,
+      iterations: evaluations.len,
+      messages: messages
+    }
+  }
+  return loop
+}
+
+/// What the operator hangs on each evaluation.
+workflow on_evaluation(ev: Evaluation) -> Text {
+  on signal rubric_evaluation_end as ops
+  say "iteration {ev.iteration}: {ev.result} — {ev.explanation}"
+  return "logged"
+}
+
+fn all_pass() -> Grade {
+  Grade { result: "satisfied", explanation: "Good.", criteria: [Criterion { name: "tests", passed: true, gap: none }] }
+}
+fn one_gap() -> Grade {
+  Grade { result: "needs_revision", explanation: "One test fails.", criteria: [
+      Criterion { name: "tests", passed: false, gap: "test_unhashable raises a TypeError: compare, do not hash" },
+      Criterion { name: "name", passed: true, gap: none }
+    ] }
+}
+
+test "revised once, with the gap told, then satisfied" {
+  given grading_run_id = "g1"
+  run invoke(thread_id: "t", message: "Write find_duplicates", rubric: "- All tests pass in run_test_suite") as caller
+  task answer when round == 1 returns "def find_duplicates(x): set(x)"
+  task answer when round == 2 returns "def find_duplicates(x): list(x)"
+  task grade when round == 1 calls run_test_suite(code: "def find_duplicates(x): set(x)") returns one_gap()
+  task grade when round == 2 returns all_pass()
+  tool run_python returns "\{\"ok\": false, \"failures\": [\"test_unhashable: unhashable type\"]\}"
+  expect result.status == "satisfied"
+  expect result.answer == "def find_duplicates(x): list(x)"
+  expect result.iterations == 2
+  expect result.evaluations.map(e => e.result) == ["needs_revision", "satisfied"]
+  expect result.messages.map(m => m.source ?? m.role) == ["user", "assistant", "rubric_grader", "assistant"]
+  expect told answer "- tests: test_unhashable raises a TypeError: compare, do not hash"
+  expect told grade "All tests pass in run_test_suite"
+  expect emitted rubric_evaluation_start(grading_run_id: "g1", iteration: 0)
+  expect emitted rubric_evaluation_end(grading_run_id: "g1", iteration: 1, result: "satisfied")
+  expect emitted rubric_evaluation_end 2 times
+}
+
+test "the cap: the last record says needs_revision, the status says the cap, the answer is there" {
+  run invoke(thread_id: "t", message: "Write it", rubric: "- r", max_iterations: 2) as caller
+  task answer when round == 1 returns "one"
+  task answer when round == 2 returns "two"
+  task grade returns one_gap()
+  expect result.status == "max_iterations_reached"
+  expect result.answer == "two"
+  expect result.evaluations.last?.result == "needs_revision"
+  expect result.iterations == 2
+}
+
+test "a rubric that cannot be judged ends it at once" {
+  run invoke(thread_id: "t", message: "Write it", rubric: "- ???") as caller
+  task answer returns "one"
+  task grade returns Grade { result: "failed", explanation: "No criterion can be read.", criteria: [] }
+  expect result.status == "failed"
+  expect result.iterations == 1
+}
+
+test "the grader breaks: the answer is given all the same" {
+  run invoke(thread_id: "t", message: "Write it", rubric: "- r") as caller
+  task answer returns "one"
+  task grade fails "HTTP 401: invalid api key"
+  expect result.status == "grader_error"
+  expect result.answer == "one"
+  expect result.evaluations.last?.criteria == []
+  expect (result.evaluations.last?.explanation ?? "").contains("invalid api key")
+}
+
+test "no rubric: no grading" {
+  run invoke(thread_id: "t", message: "Hello") as caller
+  task answer returns "Hi"
+  expect result.status == "not_graded"
+  expect result.evaluations == []
+  expect !emitted rubric_evaluation_start
+}
+
+test "the same thread: the conversation and the rubric stay, until another is given" {
+  run invoke(thread_id: "t", message: "Write it", rubric: "- rubric one") as caller
+  task answer returns "first answer"
+  task grade returns all_pass()
+  run invoke(thread_id: "t", message: "Shorter") as caller
+  task answer returns "second answer"
+  task grade returns all_pass()
+  expect told answer "first answer"
+  expect told grade "rubric one"
+  expect told grade "first answer"
+  run invoke(thread_id: "t", message: "Again", rubric: "- rubric two") as caller
+  task answer returns "third answer"
+  task grade returns all_pass()
+  expect told grade "rubric two"
+  expect !told grade "rubric one"
+  run invoke(thread_id: "other", message: "Hello") as caller
+  task answer returns "Hi"
+  expect result.status == "not_graded"
+  expect !told answer "first answer"
+}
+
+test "zero gradings are refused" {
+  run invoke(thread_id: "t", message: "Write it", rubric: "- r", max_iterations: 0) as caller
+  expect failed "positive"
+}

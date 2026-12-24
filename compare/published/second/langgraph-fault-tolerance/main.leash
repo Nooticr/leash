@@ -135,7 +135,8 @@ test "the fallback" {
 
 test "one item fails, the others are done" {
   run map_items(items: [Item { id: "a", seconds: 5 }, Item { id: "b", seconds: 5 }]) as app
-  tool process_item fails "400 bad" then returns "ok"
+  tool process_item when item == "a" fails "400 bad"
+  tool process_item returns "ok"
   expect result.len == 2
   expect result.any(r => r.contains("failed"))
 }
@@ -143,6 +144,7 @@ test "one item fails, the others are done" {
 test "the model hears its tool's error; a person has the last word" {
   run look_up(order: "o1") as app
   task find calls fetch_data(process_id: "bad") calls fetch_data(process_id: "o1") returns "It is on its way."
-  tool fetch_data fails "404 no such process" then returns "sent"
+  tool fetch_data when process_id == "bad" fails "404 no such process"
+  tool fetch_data returns "sent"
   expect result == "It is on its way."
 }

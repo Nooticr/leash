@@ -1,0 +1,247 @@
+// An order goes through steps that fail in different ways. Each step says how long it may take,
+// what is tried again and how, and what is done once trying has not helped.
+
+use roles { owner }
+
+type Item  { name: Text, seconds: Int, silence: Int }
+type Order { process_id: Text, order_id: Text, customer_id: Text?, cents: Int, items: List<Item> }
+type Paid = "charged" | "not charged"
+
+agent clerk {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  quiet:    30s
+}
+
+// `tries: 1`: how often each service is asked is what this program says, and nothing else. A service that
+// refuses the connection is taken for one that is not there, and given up for good, unless a tool says otherwise.
+api data {
+  url:   DATA_URL
+  tries: 1
+  tool primary(order: Text) -> Text get "/primary/{order}" "The order's details, from the main service."
+    fails "Connection refused" as transient
+  tool fallback(order: Text) -> Text get "/fallback/{order}" "The order's details, from the spare one."
+    fails "Connection refused" as transient
+  tool process_item(name: Text) -> Text post "/items/{name}" "Prepares one item."
+    fails "Connection refused" as transient
+  tool process_batch(batch: Text) -> Text post "/batches/{batch}" "Works through one batch."
+    fails "Connection refused" as transient
+  tool lookup(call: Text) -> Text get "/lookup" "Looks something up. The call is a word of letters."
+    fails "Connection refused" as transient
+}
+
+api shop {
+  url:   SHOP_URL
+  tries: 1
+  tool reserve(order: Text) -> Text once by order post "/stock/{order}/reserve" "Keeps the stock for an order."
+    fails "Connection refused" as transient
+  tool release(order: Text) -> Text post "/stock/{order}/release" "Lets go of the stock kept for an order, if there is any."
+    fails "Connection refused" as transient
+  tool charge(customer: Text, cents: Int, key: Text) -> Text once post "/charges" "Takes the money, once for each key."
+    fails "Connection refused" as transient
+  tool charge_state(key: Text) -> Paid get "/charges/{key}" "Whether the money of this key was taken."
+    fails "Connection refused" as transient
+  tool mark_failed(process: Text, why: Text) -> Text put "/processes/{process}/failed" "Says that a process has failed."
+    fails "Connection refused" as transient
+  tool send_reply(order: Text, body: Text) -> Text once post "/orders/{order}/reply" "Writes to the customer."
+    fails "Connection refused" as transient
+}
+
+// What every order goes through. Whatever is not handled here ends it, and `order_run` marks it.
+workflow pipeline(order: Order) -> Text {
+  agent: clerk
+    calls {
+      within: 30s
+      on fail transient { retry 2 backoff 500ms up to 128s jitter }
+      on fail { notify owner "{order.process_id}: {failed_tool} {failure_reason}"  abort }
+    }
+  on fail transient { retry 2 backoff 500ms up to 128s jitter }
+  on fail { retry 2  notify owner "{order.process_id}: a task failed"  abort }
+
+  // The first try asks the primary, the next two the fallback.
+  call primary(order: order.order_id) -> first: Text? {
+    within: 30s
+    on fail validation { notify owner "{failure_reason}"  abort }   // a wrong request is wrong everywhere
+    on fail { notify owner "The primary did not answer: {failure_reason}"  skip }
+  }
+  details = if first != none { yield first } else {
+    call fallback(order: order.order_id) -> second: Text {
+      within: 30s
+      on fail transient { retry 1 backoff 500ms up to 128s jitter }
+    }
+    yield second
+  }
+
+  // What only a person can put right.
+  customer = if order.customer_id != none { yield order.customer_id } else {
+    ask owner -> id: Text { label: "Which customer is this order for?"  show: order.order_id }
+    yield id
+  }
+
+  // Side by side, each item with limits of its own.
+  prepared = for item in order.items parallel 4 {
+    call process_item(name: item.name) -> done: Text {
+      within: item.seconds * 1s
+      quiet:  item.silence * 1s
+      on fail transient { retry 2 backoff 500ms }
+    }
+    yield done
+  }
+
+  // A long piece of work in batches: each has 30 seconds, all of them as long as it takes.
+  for batch in ["a", "b", "c"] {
+    call process_batch(batch: batch) -> worked: Text { within: 30s  on fail transient { retry 2 backoff 500ms } }
+  }
+
+  // The key is on record before anything is charged.
+  let key = uuid()
+  call reserve(order: order.order_id) -> reserved: Text
+  call charge(customer: customer, cents: order.cents, key: key) -> receipt: Text? {
+    within: 30s
+    on fail transient { retry 2 backoff 500ms jitter }
+    on fail { notify owner "{order.order_id} not charged: {failure_reason}"  skip }
+  }
+  status = if receipt != none { yield "charged" } else {
+    // No answer is not a no: the shop is asked before anything is taken back.
+    call charge_state(key: key) -> state: Paid
+    said = if state == "charged" { yield "charged, though the answer was lost" } else {
+      call release(order: order.order_id) -> released: Text
+      yield "compensated after charge: {work(receipt).failed ?? ""}"
+    }
+    yield said
+  }
+
+  // finalize
+  task write -> note: Text {
+    goal:   "One sentence to the customer about order {order.order_id}, which is {status}. Look up what you need: {details}, {prepared}"
+    tools:  [lookup]
+    within: 120s
+    ensure note.contains(order.order_id) else "it names the order"
+    ensure note.words <= 40
+  }
+  call send_reply(order: order.order_id, body: note) -> sent: Text
+  return status
+}
+
+// The process row outside is marked, whatever failed.
+workflow order_run(order: Order) -> Text {
+  one per order.process_id
+  ends = for once in [order] isolated as lost with kind {
+    run pipeline(once) -> status
+    yield status
+  }
+  if lost.len > 0 {
+    let why = lost.map((n, reason, kind) => "{kind}: {reason}").join("; ")
+    call mark_failed(process: order.process_id, why: why) -> marked: Text {
+      within: 30s
+      on fail transient { retry 2 backoff 500ms jitter }
+    }
+    return "failed at {why}"
+  }
+  return ends.first ?? ""
+}
+
+test "nothing fails" {
+  run order_run(order: Order { process_id: "p-1", order_id: "A-17", customer_id: "c-1", cents: 4500, items: [Item { name: "lamp", seconds: 10, silence: 5 }] }) as owner
+  tool primary returns "one lamp"
+  tool process_item returns "lamp ready"
+  tool process_batch returns "ok"
+  tool reserve returns "kept"
+  tool charge returns "r-1"
+  task write returns "Your order A-17 is on its way."
+  tool send_reply returns "sent"
+  expect result == "charged"
+  expect !called fallback
+  expect !called release
+  expect called process_batch 3 times
+}
+
+test "the primary is down, the card is refused by the network, and the stock is let go of" {
+  run order_run(order: Order { process_id: "p-1", order_id: "A-17", customer_id: "c-1", cents: 4500, items: [] }) as owner
+  tool primary fails "503 busy"
+  tool fallback fails "503 busy" then returns "one lamp"
+  tool process_batch returns "ok"
+  tool reserve returns "kept"
+  tool charge fails "connection reset"
+  tool charge_state returns "not charged"
+  tool release returns "let go"
+  task write returns "Your order A-17 could not be paid for."
+  tool send_reply returns "sent"
+  later 10s
+  later 10s
+  later 10s
+  expect result.starts_with("compensated after charge")
+  expect called primary 1 times
+  expect called reserve then charge then charge_state then release
+}
+
+test "the charge went through, but its answer was lost" {
+  run order_run(order: Order { process_id: "p-1", order_id: "A-17", customer_id: "c-1", cents: 4500, items: [] }) as owner
+  tool primary returns "one lamp"
+  tool process_batch returns "ok"
+  tool reserve returns "kept"
+  tool charge takes 40s returns "r-1"
+  tool charge_state returns "charged"
+  task write returns "Your order A-17 is paid for."
+  tool send_reply returns "sent"
+  later 30s
+  later 10s
+  later 30s
+  later 10s
+  later 30s
+  later 10s
+  expect result == "charged, though the answer was lost"
+  expect !called release
+}
+
+test "an item that is too slow, or silent, has limits of its own" {
+  run order_run(order: Order { process_id: "p-1", order_id: "A-17", customer_id: "c-1", cents: 4500, items: [Item { name: "lamp", seconds: 100, silence: 60 }, Item { name: "sofa", seconds: 5, silence: 5 }] }) as owner
+  tool primary returns "one lamp"
+  tool process_item when name == "lamp" takes 50s returns "lamp ready"
+  tool process_item when name == "sofa" takes 50s returns "sofa ready"
+  tool mark_failed returns "marked"
+  later 5s
+  later 5s
+  later 5s
+  later 5s
+  later 5s
+  expect result.contains("process_item")
+  expect called mark_failed(process: "p-1")
+}
+
+test "nobody said which customer: a person does, and no handler plays" {
+  run order_run(order: Order { process_id: "p-1", order_id: "A-17", cents: 4500, items: [] }) as owner
+  tool primary returns "one lamp"
+  tool process_batch returns "ok"
+  answer id with provide "c-9"
+  tool reserve returns "kept"
+  tool charge returns "r-1"
+  task write returns "Your order A-17 is on its way."
+  tool send_reply returns "sent"
+  expect result == "charged"
+  expect called charge(customer: "c-9")
+}
+
+test "the agent mends its own call" {
+  run order_run(order: Order { process_id: "p-1", order_id: "A-17", customer_id: "c-1", cents: 4500, items: [] }) as owner
+  tool primary returns "one lamp"
+  tool process_batch returns "ok"
+  tool reserve returns "kept"
+  tool charge returns "r-1"
+  tool lookup when call == "bad 1" fails "422 invalid args"
+  tool lookup returns "a lamp is a light"
+  task write calls lookup(call: "bad 1") then calls lookup(call: "lamp") then returns "Your order A-17, a light, is on its way."
+  tool send_reply returns "sent"
+  expect result == "charged"
+  expect called lookup 2 times
+}
+
+test "what nobody handles ends the order, and its process is marked" {
+  run order_run(order: Order { process_id: "p-1", order_id: "A-17", customer_id: "c-1", cents: 4500, items: [] }) as owner
+  tool primary fails "422 no such order"
+  tool mark_failed fails "503 busy" then returns "marked"
+  later 1s
+  expect result.contains("no such order")
+  expect called mark_failed(process: "p-1")
+  expect !called fallback
+}

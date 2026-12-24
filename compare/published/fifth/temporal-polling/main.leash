@@ -1,0 +1,260 @@
+// Asking another service again and again whether its work is done: every second, every minute,
+// or in runs that take turns; and being told instead.
+
+use roles { owner, app, service_desk }
+
+policy { limit rounds unlimited }
+
+type Status { status: Text }
+
+api service {
+  url:     STATUS_URL
+  timeout: 10s
+  tries:   1
+  tool check_status(job: Text) -> Status reads get "/status/{job}" "How the job stands."
+}
+
+// ---------------------------------------------------------------- every second, a minute at most
+
+workflow attempt(job: Text) -> Text {
+  access { run: [app, owner]  decide: [owner] }
+  result = race {
+    out = repeat until done untold {       // `follow ... every 1s` looks every 2 s, or every 30
+      call check_status(job: job) -> now: Status
+      let done = now.status == "COMPLETED"
+      if !done { wait 1s }
+      yield now.status
+    }
+    yield out
+  } or {
+    wait 60s
+    yield "TIMED OUT"
+  }
+  if result != "COMPLETED" { fail "not completed in 60 s: {result}" }
+  return result
+}
+
+workflow frequent(job: Text) -> Text {
+  access { run: [app, owner]  decide: [owner] }
+  out = repeat until said.exists untold {
+    run attempt(job) -> said { on fail { skip } }
+    yield said
+  }
+  return out ?? ""
+}
+
+// ---------------------------------------------------------------- every minute, without end
+
+workflow infrequent(job: Text) -> Text {
+  access { run: [app, owner]  decide: [owner] }
+  out = repeat until done untold {
+    call check_status(job: job) -> now: Status? { within: 2s  on fail { skip } }
+    let done = (now?.status ?? "") == "COMPLETED"
+    if !done { wait 60s }
+    yield now?.status ?? "no answer"
+  }
+  return out
+}
+
+// ---------------------------------------------------------------- a child that begins again every ten polls
+
+type Finished { child: Text, job: Text, status: Text }
+signal child_finished: Finished
+
+workflow polling_child(interval: Int, job: Text, id: Text = "ChildWorkflowPoll", slower: Int = 0) -> Text {
+  access { run: [app, owner]  decide: [owner] }
+  one per id
+  out = repeat until done || round == 10 untold {
+    call check_status(job: job) -> now: Status { within: 10s }
+    let done = now.status == "COMPLETED"
+    if !done { wait (interval + slower * (round - 1)) * 1s }
+    yield now.status
+  }
+  if out != "COMPLETED" { begin again(interval: interval + slower * 10) }
+  emit child_finished(Finished { child: id, job: job, status: out })
+  return out
+}
+
+workflow periodic(job: Text, interval: Int = 5) -> Text {
+  access { run: [app, owner]  decide: [owner] }
+  let id = "ChildWorkflowPoll"
+  let living = polling_child.status(id)
+  if living.alive { fail "{id} is already started" }
+  spawn polling_child(interval, job, id) -> _child
+  out = repeat until over untold {
+    wait for signal child_finished where f.child == id && f.job == job timeout 10m -> f
+    let child = polling_child.status(id)
+    let over = f.exists || !child.alive
+    yield f?.status ?? child.result
+  }
+  if out == none { fail "the child ended with no result" }
+  return out
+}
+
+// ---------------------------------------------------------------- the best practices of the page
+
+team {
+  goal: "Know when a job is done, and leave its service in peace"
+  metric polls:      Int = 0
+  metric failed_polls: Int = 0
+  metric completed:  Int = 0
+}
+
+notes breaker {
+  failures:   Int = 0
+  open_until: Text = ""
+}
+
+/// 0 to 9, drawn from an id nobody else has.
+fn draw(id: Text) -> Int = (id.sha256.digits.last_chars(1).to_int ?? 0)
+
+workflow careful(job: Text, most: Int = 100) -> Text {
+  access { run: [app, owner]  decide: [owner] }
+  let began = now()
+  if breaker.open_until != "" && began.minutes_until(breaker.open_until) > 0 { fail "the service is left in peace until {breaker.open_until}" }
+  result = race {
+    out = repeat until done || round == most untold {
+      call check_status(job: job) -> now: Status? {
+        within: 2s
+        on fail transient { retry 5 backoff 2s up to 1m jitter  skip }
+        on fail { notify owner "{job} cannot be asked about: {failure_reason}"  abort }
+      }
+      post polls += 1
+      if now == none {
+        post failed_polls += 1
+        note breaker.failures += 1
+        if breaker.failures >= 2 {
+          let t = now()
+          note breaker.open_until = t.add_minutes(5) anyway
+          fail "the service is down, and left in peace for 5 minutes"
+        }
+      } else {
+        note breaker.failures = 0 anyway
+      }
+      let done = (now?.status ?? "") == "COMPLETED"
+      if !done {
+        let ticket = uuid()
+        wait (25 + draw(ticket)) * 1s
+      }
+      yield now?.status ?? "no answer"
+    }
+    yield out
+  } or {
+    wait 1h
+    yield "deadline"
+  }
+  if result != "COMPLETED" { fail "gave up on {job}: {result}" }
+  post completed += 1
+  return result
+}
+
+// ---------------------------------------------------------------- told, and not asking
+
+type Callback { job: Text, status: Text }
+signal called_back: Callback
+
+webhook "/callbacks" from header "X-Signature" key CALLBACK_SECRET as service_desk {
+  event: "X-Event"
+  id:    "X-Delivery"
+  on "job.done" c: Callback emit called_back(c)
+}
+
+workflow told(job: Text) -> Text {
+  access { run: [app, owner]  decide: [owner] }
+  wait for signal called_back where c.job == job timeout 7d -> c
+  if c == none { fail "{job}: nobody called back in 7 days" }
+  return c.status
+}
+
+// ---------------------------------------------------------------- tests
+
+test "asked every second until it is done" {
+  run frequent(job: "j1") as app
+  tool check_status returns Status { status: "RUNNING" } then returns Status { status: "RUNNING" } then returns Status { status: "COMPLETED" }
+  later 2s
+  expect result == "COMPLETED"
+  expect called check_status 3 times
+}
+
+test "an attempt that runs out of its minute, or meets an error, is begun again" {
+  run frequent(job: "j1") as app
+  tool check_status fails "503 busy" then returns Status { status: "RUNNING" }
+  later 200s
+  expect waiting
+  expect event race.won
+}
+
+test "every minute, an error being no more than not ready" {
+  run infrequent(job: "j1") as app
+  tool check_status fails "503 busy" then returns Status { status: "RUNNING" } then returns Status { status: "COMPLETED" }
+  expect result == "COMPLETED"          // a lone `wait 60s` goes by in a test with no `later`
+  expect called check_status 3 times
+  expect event wait.started 2 times
+}
+
+test "a call that takes more than two seconds is one that failed" {
+  run infrequent(job: "j1") as app
+  tool check_status takes 3s returns Status { status: "COMPLETED" }
+  later 10s
+  expect waiting
+}
+
+test "the parent waits for its child, however often it begins again" {
+  run periodic(job: "j1") as app
+  later 5h
+  signal child_finished(Finished { child: "ChildWorkflowPoll", job: "j1", status: "COMPLETED" })
+  expect result == "COMPLETED"
+}
+
+test "a second child of that name is refused" {
+  run periodic(job: "j2") as app
+  given polling_child("ChildWorkflowPoll") running
+  expect failed "ChildWorkflowPoll is already started"
+}
+
+test "ten polls, then a fresh run of the same" {
+  run polling_child(interval: 5, job: "j1") as app
+  tool check_status returns Status { status: "RUNNING" }
+  later 50s
+  expect done
+  expect called check_status 10 times
+  expect begun polling_child(interval: 5, job: "j1")
+}
+
+test "polls further apart, and the next run goes on from there" {
+  run polling_child(interval: 5, job: "j1", slower: 1) as app
+  tool check_status returns Status { status: "RUNNING" }
+  later 2m
+  expect begun polling_child(interval: 15, job: "j1")
+}
+
+test "the child tells its parent" {
+  run polling_child(interval: 5, job: "j1") as app
+  tool check_status returns Status { status: "RUNNING" } then returns Status { status: "COMPLETED" }
+  later 5s
+  expect emitted child_finished(job: "j1", status: "COMPLETED")
+}
+
+test "a permanent failure ends it" {
+  run careful(job: "j1") as app
+  tool check_status fails "404 no such job"
+  expect failed
+  expect notified owner "j1 cannot be asked about"
+  expect called check_status 1 time
+}
+
+test "a service that is down is left in peace" {
+  run careful(job: "j1") as app
+  tool check_status fails "503 busy"
+  later 30m
+  expect failed "left in peace"
+  run careful(job: "j2") as app
+  expect failed "left in peace until"
+}
+
+test "told once it is done" {
+  run told(job: "j1") as app
+  later 2d
+  signal called_back(Callback { job: "j1", status: "COMPLETED" })
+  expect result == "COMPLETED"
+}

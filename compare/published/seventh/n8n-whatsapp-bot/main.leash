@@ -1,0 +1,266 @@
+// Answers WhatsApp messages (text, voice, video, picture) with an agent that can look things up on Wikipedia.
+
+use roles { owner, whatsapp }
+
+// ---------------------------------------------------------------- what WhatsApp sends
+
+type Media { id: Text, caption: Text? untrusted }
+type TextPart { body: Text untrusted }
+type Incoming { from: Text, type: Text, text: TextPart?, audio: Media?, video: Media?, image: Media? }
+type Value { messages: List<Incoming>? }
+type Change { field: Text, value: Value }
+type Entry { changes: List<Change> }
+type Delivery { entry: List<Entry> }
+
+signal whatsapp_update: Delivery
+
+fn updates(d: Delivery) -> List<List<Incoming>> =
+  d.entry.flat_map(e => e.changes).filter(c => c.field == "messages").map(c => c.value.messages ?? []).filter(m => !m.is_empty)
+
+webhook "/whatsapp" from header "X-Hub-Signature-256" key WHATSAPP_APP_SECRET as whatsapp {
+  on any d: Delivery where !updates(d).is_empty emit whatsapp_update(d)
+}
+
+// ---------------------------------------------------------------- the services
+
+type MediaUrl { url: Text, mime_type: Text }
+
+api graph {
+  url: GRAPH_URL          // https://graph.facebook.com/v23.0
+  key: WHATSAPP_TOKEN
+  tool media_url(id: Text) -> MediaUrl  get "/{id}"  "The address of a file sent on WhatsApp."
+  tool send(phone_id: Text, message: Json) -> Json once  post "/{phone_id}/messages" body message  "Send a WhatsApp message."
+}
+
+api media {
+  url: MEDIA_URL          // https://lookaside.fbsbx.com
+  key: WHATSAPP_TOKEN
+  tool download(mid: Text, ext: Text, hash: Text) -> File  get "/whatsapp_business/attachments/"  "Download a file."
+}
+
+type Stored { name: Text, uri: Text, state: Text, sizeBytes: Text }
+type Uploaded { file: Stored }
+
+api gemini {
+  url:    GEMINI_URL      // https://generativelanguage.googleapis.com
+  header: "x-goog-api-key"
+  key:    GEMINI_API_KEY
+  headers { "X-Goog-Upload-Protocol": "raw" }
+  tool upload(file: File) -> Uploaded reads  post "/upload/v1beta/files" body file  "Hand Gemini a file."
+  tool uploaded(id: Text) -> Stored  get "/v1beta/files/{id}"  "How far Gemini is with a file."
+  tool generate(model: Text, request: Json) -> Json untrusted reads  post "/v1beta/models/{model}:generateContent" body request  "Ask Gemini about a file."
+}
+
+api wiki {
+  url: WIKIPEDIA_URL      // https://en.wikipedia.org
+  tool wikipedia(gsrsearch: Text) -> Json untrusted  get "/w/api.php?action=query&generator=search&prop=extracts&exintro=1&explaintext=1&gsrlimit=3&format=json"  "Search Wikipedia for `gsrsearch`: people, places, facts, events."
+}
+
+// Gemini behind its door for OpenAI's protocol; any other model that sees pictures does as well.
+agent flash {
+  provider: openai
+  url:      GEMINI_OPENAI_URL
+  key:      GEMINI_API_KEY
+  model:    "gemini-3.8-flash"
+}
+
+session chat by phone { window 5 turns }
+
+// Two messages in a minute from one number take turns: the second reads what the first left.
+lock talk(phone: Text)
+
+// ---------------------------------------------------------------- one message, made into words
+
+fn part(url: Text, name: Text) -> Text = (url.capture("[?&]{name}=([^&]*)") ?? "").url_decoded ?? ""
+
+/// The file of a media message: its path here, and its type with no codec and in small letters.
+workflow fetch(m: Media) -> (File, Text) {
+  call media_url(id: m.id) -> at: MediaUrl
+  call download(mid: part(at.url, "mid"), ext: part(at.url, "ext"), hash: part(at.url, "hash")) -> file: File
+  return (file, (at.mime_type.split(";").first ?? "").trim.lower)
+}
+
+/// What Gemini says of a recording or a video: the file goes up by itself, since a call's words stop at 10 MB.
+workflow in_words(m: Media, kind: Text, order: Text) -> Text {
+  run fetch(m) -> got
+  let (file, mime) = got
+  ensure mime.starts_with("{kind}/") else "The downloaded file is not {kind} media."
+  call upload(file: file) -> up: Uploaded
+  ensure up.file.sizeBytes != "0" else "The media download did not include a file."
+  // A video is read by Gemini for a while before it can be asked about.
+  repeat up to 30 until kept.state == "ACTIVE" {
+    if round > 1 { wait 2s }
+    call uploaded(id: up.file.name.split("/").last ?? "") -> kept: Stored
+  }
+  let request: Json = {
+    contents: [{ parts: [{ text: order }, { fileData: { mimeType: mime, fileUri: up.file.uri } }] }]
+  }
+  call generate(model: "gemini-3.8-flash", request: request) -> said: Json
+  let words = said.at("candidates.1.content.parts.1.text")?.text
+  if words == none { fail "Gemini said nothing of the {kind}" }
+  return words
+}
+
+workflow understood(m: Incoming) -> Text {
+  agent: flash
+  if m.type == "audio" && m.audio != none {
+    run in_words(m.audio, "audio", "Transcribe this audio") -> heard
+    return heard
+  }
+  if m.type == "video" && m.video != none {
+    run in_words(m.video, "video", "Describe this video") -> seen
+    return seen
+  }
+  if m.type == "image" && m.image != none {
+    run fetch(m.image) -> got
+    let photo: Image = got.0
+    task look -> description: Text {
+      reads:  [photo]
+      prompt: "Here is an image sent by the user. Describe the image and transcribe any text visible in the image."
+      ensure description.exists
+    }
+    return description
+  }
+  let body = m.text?.body ?? ""
+  if body == "" { fail "a message of type {m.type} has no text" }
+  task summarize -> summary: Text {
+    system: "Summarize the user's message succinctly."
+    prompt: "{body}"
+    ensure summary.exists
+  }
+  return summary
+}
+
+// ---------------------------------------------------------------- the answer
+
+workflow answer_to(m: Incoming, words: Text, phone: Text) -> Text {
+  agent: flash
+  let caption = [m.video?.caption ?? "", m.image?.caption ?? "", m.audio?.caption ?? ""].join("\n").trim
+  let note = if caption == "" { "" } else { "message caption: {caption}" }
+  let asked = "The user sent the following message\nmessage type: {m.type}\nmessage text or description:\n```{words}```\n{note}"
+  hold talk(phone) {
+    task answer -> output: Text {
+      system:    "You are a general knowledge assistant made available to the public via whatsapp. Help answer the user's query succiently and factually."
+      goal:      "{asked}"
+      history:   chat
+      reads:     [chat(phone)]
+      remembers: chat(phone) { user: asked, assistant: output }
+      tools:     [wikipedia]
+      ensure output.exists
+    }
+  }
+  return output
+}
+
+/// One delivery: every message is understood, then every one is answered, then the answers leave.
+workflow main(d: Delivery) -> Int {
+  on signal whatsapp_update as whatsapp
+  access { run: [whatsapp, owner]  decide: [owner] }
+  counts = for messages in updates(d) {
+    let phone = messages.at(1).from.vouch("the number comes from Meta, in a body it signed; the sender cannot write it")
+    understood_all = for m in messages { run understood(m) -> words  yield words }
+    outputs = for (i, m) in messages.enumerate { run answer_to(m, understood_all.at(i), phone) -> output  yield output }
+    for output in outputs {
+      let safe = output.vouch("it goes back to the person who asked, and to nobody else")
+      let message: Json = {
+        messaging_product: "whatsapp", recipient_type: "individual", to: phone, type: "text",
+        text: { body: safe, preview_url: false }
+      }
+      call send(phone_id: "477115632141067", message: message) -> sent: Json
+    }
+    yield outputs.len
+  }
+  return counts.sum
+}
+
+// ---------------------------------------------------------------- tests
+
+test "a text is summed up, answered and remembered for that number only" {
+  run main from webhook "/whatsapp" { entry: [{ changes: [{ field: "messages", value: { messages: [{ from: "4479", id: "wamid.1", type: "text", text: { body: "Hello! Who painted the Mona Lisa?" } }] } }] }] }
+  task summarize returns "The user asks who painted the Mona Lisa."
+  task answer calls wikipedia(gsrsearch: "Mona Lisa") returns "Leonardo da Vinci."
+  tool wikipedia returns { query: { pages: {} } }
+  tool send returns { messages: [{ id: "wamid.2" }] }
+  expect result == 1
+  expect told answer "message type: text"
+  expect told answer "The user asks who painted the Mona Lisa."
+  expect !told answer "Hello!"
+  expect !told answer "message caption"
+  expect called send(phone_id: "477115632141067")
+
+  run main from webhook "/whatsapp" { entry: [{ changes: [{ field: "messages", value: { messages: [{ from: "4479", id: "wamid.3", type: "text", text: { body: "When?" } }] } }] }] }
+  task summarize returns "The user asks when."
+  task answer returns "About 1503."
+  tool send returns {}
+  expect told answer "Leonardo da Vinci."
+
+  run main from webhook "/whatsapp" { entry: [{ changes: [{ field: "messages", value: { messages: [{ from: "3311", id: "wamid.4", type: "text", text: { body: "When?" } }] } }] }] }
+  task summarize returns "The user asks when."
+  task answer returns "When what?"
+  tool send returns {}
+  expect !told answer "Leonardo da Vinci."
+}
+
+test "a voice message is transcribed by Gemini" {
+  run main from webhook "/whatsapp" { entry: [{ changes: [{ field: "messages", value: { messages: [{ from: "4479", type: "audio", audio: { id: "m1" } }] } }] }] }
+  tool media_url returns { url: "https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=77&ext=1&hash=AB%2Bc", mime_type: "Audio/OGG; codecs=opus" }
+  tool download returns "voice.ogg"
+  tool upload returns { file: { name: "files/abc", uri: "https://g.example/files/abc", state: "PROCESSING", sizeBytes: "4" } }
+  tool uploaded returns { name: "files/abc", uri: "https://g.example/files/abc", state: "PROCESSING", sizeBytes: "4" } then returns { name: "files/abc", uri: "https://g.example/files/abc", state: "ACTIVE", sizeBytes: "4" }
+  tool generate returns { candidates: [{ content: { parts: [{ text: "Hi, what is the tallest mountain?" }] } }] }
+  task answer returns "Everest."
+  tool send returns {}
+  expect called media_url(id: "m1")
+  expect called download(mid: "77", ext: "1", hash: "AB+c")
+  expect called generate(model: "gemini-3.8-flash", request: { contents: [{ parts: [{ text: "Transcribe this audio" }, { fileData: { mimeType: "audio/ogg", fileUri: "https://g.example/files/abc" } }] }] })
+  expect told answer "tallest mountain"
+}
+
+test "a file that is no video stops the run, and nobody is written to" {
+  run main from webhook "/whatsapp" { entry: [{ changes: [{ field: "messages", value: { messages: [{ from: "4479", type: "video", video: { id: "m1" } }] } }] }] }
+  tool media_url returns { url: "https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=77", mime_type: "text/html" }
+  tool download returns "page.html"
+  expect failed "The downloaded file is not video media."
+  expect !called send
+}
+
+test "a download that brings nothing stops the run" {
+  run main from webhook "/whatsapp" { entry: [{ changes: [{ field: "messages", value: { messages: [{ from: "4479", type: "audio", audio: { id: "m1" } }] } }] }] }
+  tool media_url returns { url: "https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=77", mime_type: "audio/ogg" }
+  tool download returns "empty.ogg"
+  tool upload returns { file: { name: "files/abc", uri: "https://g.example/files/abc", state: "PROCESSING", sizeBytes: "0" } }
+  expect failed "The media download did not include a file."
+  expect !called generate
+}
+
+test "an audio with no audio part goes the way of a text" {
+  run main from webhook "/whatsapp" { entry: [{ changes: [{ field: "messages", value: { messages: [{ from: "4479", type: "audio", text: { body: "written" } }] } }] }] }
+  task summarize returns "Something written."
+  task answer returns "ok"
+  tool send returns {}
+  expect !called media_url
+  expect result == 1
+}
+
+test "a picture with its caption, and a text, in one delivery: both go to the first sender" {
+  run main from webhook "/whatsapp" { entry: [{ changes: [{ field: "messages", value: { messages: [
+                { from: "4479", type: "image", image: { id: "p1", caption: "what is this?" } },
+                { from: "3311", type: "text", text: { body: "hey" } }] } }] }] }
+  tool media_url returns { url: "https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=5&ext=2&hash=x", mime_type: "image/png" }
+  tool download returns "photo.png"
+  task look returns "A red bridge."
+  task summarize returns "A greeting."
+  task answer when m.from == "4479" returns "The Golden Gate."
+  task answer when m.from == "3311" returns "Hello!"
+  tool send returns {}
+  expect told answer "message caption: what is this?"
+  expect told answer "A red bridge."
+  expect called send(message: { messaging_product: "whatsapp", recipient_type: "individual", to: "4479", type: "text", text: { body: "Hello!", preview_url: false } })
+  expect called send 2 times
+}
+
+test "a sticker is neither read nor answered" {
+  run main from webhook "/whatsapp" { entry: [{ changes: [{ field: "messages", value: { messages: [{ from: "4479", type: "sticker", sticker: { id: "s1" } }] } }] }] }
+  expect failed "has no text"
+  expect !called send
+}

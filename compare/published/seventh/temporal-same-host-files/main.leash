@@ -1,0 +1,198 @@
+// A file is fetched by any host that is free; what follows is done by that host, where the file is.
+// The same program is served on every host (the workflows `host_…`) and where the runs are conducted (the others).
+
+use roles { owner, operator, conductor }
+
+policy { egress allow ["127.0.0.1", "*.hosts.internal"] }
+
+type FileOn { host: Url, name: Text, path: Text }
+type StepRun { id: Text, state: Text, said: List<Text>?, result: Json?, error: Text? }
+
+// ---------------------------------------------------------------- what a host does
+
+use tools { file_exists }
+tools disk { allow: [mkdir, curl, dd, rm]  root: "."  timeout: 20s }
+
+// A host with too many runs says `running` of one that has not begun: each of these says "begun" when it does.
+
+/// Copies the source into this host's own folder, under a name nobody else has.
+workflow host_download(source: Url) -> Text {
+  expose "/host/download" as conductor { open: yes  limit: 10000 per hour }
+  say "begun"
+  let id = uuid()
+  let path = "files/{id}-{source.split("/").last ?? "file"}"
+  call mkdir(args: ["-p", "files"]) -> made: Text
+  undo { call rm(args: ["-f", "--", path]) -> gone: Text }
+  call curl(args: ["-sSf", "-o", path, "--", source]) -> got: Text
+  return path
+}
+
+workflow held_here(path: Text) -> Text {
+  ensure path.matches("^files/[^/]+$") else "{path} is not on this host"
+  call file_exists(path: path) -> there: Bool
+  ensure there else "{path} is not on this host"
+  return path
+}
+
+/// Treats the file where it is: here, all in capitals.
+workflow host_process(path: Text) -> Text {
+  expose "/host/process" as conductor { open: yes  limit: 10000 per hour }
+  say "begun"
+  run held_here(path) -> file
+  let done_ = "{file}.done"
+  call dd(args: ["if={file}", "of={done_}", "conv=ucase", "status=none"]) -> said: Text
+  return done_
+}
+
+workflow host_upload(path: Text, destination: Url) -> Text {
+  expose "/host/upload" as conductor { open: yes  limit: 10000 per hour }
+  say "begun"
+  run held_here(path) -> file
+  call curl(args: ["-sSf", "-T", file, "--", destination]) -> stored: Text
+  return destination
+}
+
+/// Takes away what a run left here.
+workflow host_forget(path: Text) -> Text {
+  expose "/host/forget" as conductor { open: yes  limit: 10000 per hour }
+  say "begun"
+  ensure path.matches("^files/[^/]+$")
+  call rm(args: ["-f", "--", path, "{path}.done"]) -> gone: Text
+  return path
+}
+
+// ---------------------------------------------------------------- the hosts there are
+
+notes fleet { hosts: Map<Text, Url> = {} }
+
+workflow join(name: Text, url: Url) -> Int {
+  expose "/hosts" as operator { key: OPERATOR_KEY }
+  note fleet.hosts = fleet.hosts.with(name, url)
+  return fleet.hosts.len
+}
+
+// ---------------------------------------------------------------- one step on one host
+
+api hosts {
+  timeout: 10s
+  tries:   3
+  tool begin_step(to: Url, inputs: Json) -> StepRun once  post "{to}"  "Hands a step to a host."
+  tool stop_step(to: Url) -> Json  delete "{to}"  "Stops a step."
+  tool step_state(to: Url) -> StepRun  get "{to}"  "How a step stands."
+}
+
+/// Hands a step to a host, which has 10 seconds to begin it and 20 to do it.
+workflow one_try(host: Url, name: Text, inputs: Json) -> Text {
+  call begin_step(to: "{host}/host/{name}", inputs: inputs) -> begun: StepRun { within: 10s }
+  // Given up here, it is stopped there too, and takes away what it had written.
+  undo { call stop_step(to: "{host}/host/{name}/runs/{begun.id}") -> stopped: Json? { on fail { skip } } }
+  end = repeat up to 20 until ["done", "failed", "cancelled"].contains(now_.state) untold {
+    wait 1s
+    call step_state(to: "{host}/host/{name}/runs/{begun.id}") -> now_: StepRun
+    if round >= 10 && (now_.said ?? []).is_empty { fail "{host} did not take the {name} within 10 seconds" }
+    yield now_
+  }
+  if end.state != "done" { fail "{name} on {host}: {end.error ?? "no reason given"}" }
+  return "{end.result}"
+}
+
+/// A step that fails in passing is tried again on the same host; where the file is not there, or the host does not take it, it is not.
+workflow step(host: Url, name: Text, inputs: Json) -> Text {
+  made = repeat up to 3 until done_ != none untold {
+    if round > 1 { wait round * 1s }
+    run one_try(host, name, inputs) -> done_ { on fail { skip } }
+    if done_ == none {
+      let why = work(done_).failed ?? "no reason given"
+      if round == 3 || why.contains("is not on this host") || why.contains("did not take") { fail "{why}" }
+    }
+    yield done_
+  }
+  return made ?? ""
+}
+
+/// The three steps, the last two where the first was done. What was left on the host goes away in the end.
+workflow sequence(source: Url, destination: Url, round: Int) -> FileOn {
+  let names = fleet.hosts.keys
+  if names.is_empty { fail "no host has joined" }
+  let name = names.at((round - 1) % names.len + 1)
+  let host = fleet.hosts.get(name) ?? "http://nowhere.hosts.internal"
+  run step(host, "download", { source: source }) -> path
+  undo { run step(host, "forget", { path: path }) -> gone }
+  run step(host, "process", { path: path }) -> treated
+  run step(host, "upload", { path: treated, destination: destination }) -> sent
+  run step(host, "forget", { path: path }) -> gone
+  return FileOn { host, name, path }
+}
+
+workflow main(source: Url, destination: Url) -> FileOn {
+  expose "/files" as operator { key: OPERATOR_KEY }
+  end = repeat up to 5 until placed != none untold {
+    run sequence(source, destination, round) -> placed { on fail { skip } }
+    if placed == none {
+      let why = work(placed).failed ?? "no reason given"
+      if round == 5 { fail "{why}" }
+      say "Attempt {round} failed, retrying on another host: {why}"
+      // One host that is gone makes the run leave every address of `hosts` alone for 5 seconds.
+      wait 6s
+    }
+    yield placed
+  }
+  if end == none { fail "not reached: the fifth attempt has said why" }
+  return end
+}
+
+test "a host refuses a file that is not in its own folder" {
+  run host_process(path: "files/x-a.txt") as conductor
+  tool file_exists returns false
+  expect failed "files/x-a.txt is not on this host"
+  expect !called dd
+}
+
+test "and the conductor does not ask that host again, but starts the whole again elsewhere" {
+  given fleet.hosts = { "a": "http://127.0.0.1:1", "b": "http://127.0.0.1:2" }
+  run main(source: "https://store.example/in/a.txt", destination: "https://store.example/out/a.txt") as operator
+  tool begin_step returns { id: "r1", state: "running" }
+  tool step_state when to == "http://127.0.0.1:1/host/process/runs/r1" returns { id: "r1", state: "failed", error: "ensure failed: there: files/x is not on this host" }
+  tool step_state returns { id: "r1", state: "done", result: "files/x" }
+  tool stop_step returns {}
+  later 60s
+  expect result.name == "b"
+  expect said "Attempt 1 failed, retrying on another host"
+  expect called begin_step(to: "http://127.0.0.1:1/host/process") 1 time
+  expect called begin_step(to: "http://127.0.0.1:1/host/forget") 1 time
+  expect called begin_step(to: "http://127.0.0.1:2/host/download") 1 time
+}
+
+test "five attempts, then the last error" {
+  given fleet.hosts = { "a": "http://127.0.0.1:1", "b": "http://127.0.0.1:2" }
+  run main(source: "https://store.example/in/a.txt", destination: "https://store.example/out/a.txt") as operator
+  tool begin_step fails "Connection refused"
+  later 10m
+  expect failed "refused"
+  expect said "Attempt 4 failed"
+  expect !said "Attempt 5"
+}
+
+test "a host that leaves the step in its queue is given up after 10 seconds" {
+  given fleet.hosts = { "a": "http://127.0.0.1:1", "b": "http://127.0.0.1:2" }
+  run main(source: "https://store.example/in/a.txt", destination: "https://store.example/out/a.txt") as operator
+  tool begin_step returns { id: "r1", state: "running", said: [] }
+  tool step_state when to == "http://127.0.0.1:1/host/download/runs/r1" returns { id: "r1", state: "running", said: [] }
+  tool step_state returns { id: "r1", state: "done", result: "files/x" }
+  tool stop_step returns {}
+  later 60s
+  expect called stop_step(to: "http://127.0.0.1:1/host/download/runs/r1") 1 time
+  expect said "did not take the download within 10 seconds"
+  expect result.name == "b"
+}
+
+test "all three steps are done by the host that downloaded" {
+  given fleet.hosts = { "a": "http://127.0.0.1:1", "b": "http://127.0.0.1:2" }
+  run main(source: "https://store.example/in/a.txt", destination: "https://store.example/out/a.txt") as operator
+  tool begin_step returns { id: "r1", state: "running" }
+  tool step_state returns { id: "r1", state: "done", result: "files/x" }
+  later 30s
+  expect result.name == "a"
+  expect called begin_step(to: "http://127.0.0.1:1/host/upload")
+  expect !called begin_step(to: "http://127.0.0.1:2/host/process")
+}

@@ -1,0 +1,418 @@
+/// A Nemotron agent lays out a warehouse cell in OpenUSD. Its code runs in a sandbox with no
+/// network; a second sandbox may search for assets once an operator has let it. Each step it
+/// takes is one layer; a sandbox that is gone is built again from the layers and the grants on
+/// record; a person reviews each round while no sandbox exists.
+
+use roles { owner, operator }
+
+policy {
+  egress allow ["integrate.api.nvidia.com", "sandboxes.internal", "gpu.internal"]
+}
+
+fn step_cap() -> Int = 8
+fn min_clearance() -> Number = 0.6
+fn search_host() -> Text = "api.usdsearch.nvidia.com"
+
+// ---- The model, and the one that answers when it does not ----
+
+agent nemotron {
+  provider: openai
+  url:      "https://integrate.api.nvidia.com/v1"
+  key:      NVIDIA_API_KEY
+  model:    "nvidia/nemotron-3.5-lightning"
+  system: """
+    You lay out a warehouse cell in OpenUSD, one move at a time.
+    Look at the site and the catalog first. Each `Apply` is Python over the helper API `h` and writes one layer.
+    When every item of the brief is placed with no violation, check lane L2, render a preview, then ask for the review.
+    """
+  tool_calls: json
+}
+agent nemotron_vl from nemotron { model: "nvidia/nemotron-3.5-super-vl" }
+
+// ---- What the run knows ----
+
+type Grant  { host: Text, port: Int, rule_name: Text, decision: Ruling, approver: Text, at: Text, applied: Bool }
+type Layer  { step: Int, hash: Text, path: Text, rationale: Text }
+type Placed { id: Text, asset: Text, x: Number, y: Number }
+
+type Sim {
+  id: Text
+  gen: Int
+  exec_box: Text
+  tools_box: Text
+  grants: List<Grant>
+  layers: List<Layer>
+  placed: List<Placed>
+  round_start: Int
+  preview_of: Text       // the stack a preview was made of
+  checked: Text          // the stack lane L2 was found clear for
+}
+
+fn stack(s: Sim) -> Text = s.layers.map(l => "{l.step}:{l.hash}").join("|").sha256
+
+// ---- The sandboxes, on one queue; the previews and lane checks, on another ----
+
+type Generation { exec_box: Text, tools_box: Text, stack_hash: Text }
+type Found   { denied: Bool, source: Text, ids: List<Text> }
+type Applied {
+  ok: Bool, cached: Bool, error: Text?, layer: Layer?, placed: List<Placed>
+  violations: List<Text>, overlaps: List<Text>, warnings: List<Text>, stdout_tail: Text
+}
+
+api sandboxes {
+  url: SANDBOX_URL
+  timeout: 5m
+  tool ensure_generation(run_id: Text, gen: Int, grants: List<Grant>, layers: List<Layer>) -> Generation
+    once post "/generations" "Two sandboxes of one generation, with every grant and every layer."
+  tool search(box: Text, host: Text, query: Text) -> Found reads post "/search" "Searches for assets in the tools sandbox."
+    fails "SandboxLost" as other
+  tool apply_code(box: Text, step: Int, code: Text, rationale: Text, min_clearance_m: Number, prior: List<Layer>) -> Applied
+    once post "/apply" "Runs the code in the exec sandbox, lints the layer, and measures the scene."
+    fails "SandboxLost" as other
+    fails "SandboxCodeTimeout" as other
+  tool apply_grant(box: Text, grant: Grant) -> Text once post "/grants" "A live policy update of the tools sandbox."
+    fails "SandboxLost" as other
+  tool inspect(layers: List<Layer>) -> Text reads post "/inspect" "The site, and what stands in it now."
+  tool release(run_id: Text) -> Text once post "/release" "Keeps the gateway logs, then deletes every sandbox of a run."
+  tool release_orphans(run_id: Text) -> Text post "/orphans" "Releases what an earlier execution of this id left behind."
+  tool write_manifest(run_id: Text, manifest: Json) -> Text post "/manifest" "Writes manifest.json."
+}
+
+type Lane { lane: Text, clear: Bool, min_clearance_m: Number, offenders: List<Text> }
+
+api gpu {
+  url: GPU_URL
+  timeout: 10m
+  tool render(layers: List<Layer>, camera: Text) -> Text once post "/render" "A still from a named camera."
+  tool lane_check(layers: List<Layer>, lane: Text, min_clearance_m: Number) -> Lane once post "/lane" "Drives the lane against the real geometry."
+}
+
+// ---- One call in a sandbox, and the next generation if the sandbox is gone ----
+
+enum Op   { InTools(query: Text)  InExec(step: Int, code: Text, rationale: Text)  Allow(grant: Grant) }
+enum Out  { Assets(found: Found)  Layered(applied: Applied)  Allowed  Refused(why: Text) }
+type Done { sim: Sim, out: Out }
+
+/// The next generation: new sandboxes, with what is on record; released again if it is not the same stack.
+workflow build(s: Sim) -> Sim {
+  let gen = s.gen + 1
+  call ensure_generation(run_id: s.id, gen: gen, grants: s.grants.filter(g => g.decision == "approved"), layers: s.layers) -> made: Generation? {
+    on fail transient { retry 3 backoff 5s }
+    on fail { skip }
+  }
+  if made == none || made.stack_hash != stack(s) {
+    call release(run_id: s.id) -> let_go: Text? { on fail { retry 2  skip } }
+    fail "generation {gen} {if made == none { "could not be built" } else { "recomposed a different layer stack" }}"
+  }
+  return Sim { ...s, gen: gen, exec_box: made.exec_box, tools_box: made.tools_box }
+}
+
+workflow once_in(s: Sim, op: Op) -> Out {
+  out = match op {
+    InTools(query) => {
+      call search(box: s.tools_box, host: search_host(), query: query) -> found: Found? { on fail transient { retry 3 backoff 2s }  on fail { skip } }
+      yield if found == none { Refused(work(found).failed ?? "search failed") } else { Assets(found) }
+    }
+    InExec(step, code, rationale) => {
+      call apply_code(box: s.exec_box, step: step, code: code, rationale: rationale, min_clearance_m: min_clearance(), prior: s.layers) -> applied: Applied? {
+        on fail transient { retry 3 backoff 2s }
+        on fail { skip }
+      }
+      yield if applied == none { Refused(work(applied).failed ?? "apply failed") } else { Layered(applied) }
+    }
+    Allow(grant) => {
+      call apply_grant(box: s.tools_box, grant: grant) -> said: Text? { on fail transient { retry 3 backoff 2s }  on fail { skip } }
+      yield if said == none { Refused(work(said).failed ?? "grant failed") } else { Allowed }
+    }
+  }
+  return out
+}
+
+fn lost(o: Out) -> Bool = match o { Refused(why) => why.contains("SandboxLost")  _ => false }
+fn hung(o: Out) -> Bool = match o { Refused(why) => why.contains("SandboxCodeTimeout")  _ => false }
+
+workflow in_sandbox(s: Sim, op: Op) -> Done {
+  run once_in(s: s, op: op) -> first
+  if lost(first) {
+    run build(s: s) -> again
+    run once_in(s: again, op: op) -> second
+    return Done { sim: again, out: second }
+  }
+  if hung(first) {                         // the code may still be running there: that sandbox is retired
+    run build(s: s) -> fresh
+    return Done { sim: fresh, out: first }
+  }
+  return Done { sim: s, out: first }
+}
+
+// ---- The search that a policy denies until a person allows it ----
+
+type Ruling = "approved" | "rejected"
+type GrantDecision { decision: Ruling, approver: Text, notes: Text }
+type Told { sim: Sim, text: Text }
+
+workflow search_assets(s: Sim, query: Text) -> Told {
+  run in_sandbox(s: s, op: InTools(query)) -> tried
+  let found = match tried.out { Assets(found) => found  _ => Found { denied: false, source: "none", ids: [] } }
+  let prior = s.grants.filter(g => g.host == search_host()).last
+  if !found.denied { return Told { sim: tried.sim, text: "{found.source}: placeable ids {found.ids.join(", ")}" } }
+  if prior != none { return Told { sim: tried.sim, text: "denied; the operator said {prior.decision} already. {found.source}: placeable ids {found.ids.join(", ")}" } }
+
+  ruling = race {
+    ask operator -> decision: GrantDecision {
+      label: "The tools sandbox was denied a host. Allow it?"
+      show: { host: search_host(), port: 443, rule_name: "usd_search", reason: "SimReady search for: {query.first_chars(80)}" }
+    }
+    yield decision
+  } or {
+    wait 30m
+    yield none
+  }
+  if ruling == none {
+    return Told { sim: tried.sim, text: "denied; no decision within the grant window. {found.source}: placeable ids {found.ids.join(", ")}" }
+  }
+  let at = now()
+  let grant = Grant { host: search_host(), port: 443, rule_name: "usd_search", decision: ruling.decision, approver: ruling.approver, at: at, applied: ruling.decision == "approved" }
+  if ruling.decision == "rejected" {
+    return Told { sim: Sim { ...tried.sim, grants: s.grants + [grant] }, text: "denied; the operator rejected it: {ruling.notes}. {found.source}: placeable ids {found.ids.join(", ")}" }
+  }
+  run in_sandbox(s: tried.sim, op: Allow(grant)) -> allowed
+  let with_grant = Sim { ...allowed.sim, grants: s.grants + [grant] }
+  run in_sandbox(s: with_grant, op: InTools(query)) -> now_found
+  let after = match now_found.out { Assets(found) => found  _ => found }
+  return Told { sim: now_found.sim, text: "the operator approved it. {after.source}: placeable ids {after.ids.join(", ")}" }
+}
+
+// ---- One layer ----
+
+workflow apply_step(s: Sim, code: Text, rationale: Text) -> Told {
+  let step = s.layers.len + 1
+  if step - s.round_start > step_cap() {
+    return Told { sim: s, text: "StepCapReached: {step_cap()} applies used this round; check lane L2 and render Station, then ask for the review" }
+  }
+  if !code.matches("h\\.(place_asset|move|set_position|set_rotation|remove|clear|add_floor_marking|add_light|fix_all)\\s*\\(") {
+    return Told { sim: s, text: "NoEdits: this code only prints or inspects. Apply must call h.place_asset, h.move, h.remove, h.fix_all..." }
+  }
+  if code.matches("place_asset\\(\\s*['\"][^'\"]*(/|\\.usd|:)") {
+    return Told { sim: s, text: "NotACatalogId: h.place_asset takes catalog ids only (for example 'packing_table'), never file paths or URLs" }
+  }
+  run in_sandbox(s: s, op: InExec(step, code, rationale)) -> done
+  told = match done.out {
+    Layered(a) => {
+      let next = if a.ok && a.layer != none { Sim { ...done.sim, layers: s.layers + [a.layer], placed: a.placed } } else { done.sim }
+      let hint = if !a.ok { "error: {a.error ?? ""}" }
+        else if a.violations.len + a.overlaps.len > 0 { "Fix the listed violations and overlaps with ONE Apply: `moves = h.fix_all(); print(moves)`" }
+        else { "No violations. If every item in the brief is placed, check L2 and render Station once, then ask for the review. Do not add extras." }
+      yield Told { sim: next, text: "step {step}: placed {a.placed.map(p => p.id).join(", ")}; violations {a.violations.join("; ")}; overlaps {a.overlaps.join("; ")}; warnings {a.warnings.join("; ")}; printed {a.stdout_tail.last_chars(800)}; {step_cap() - (step - s.round_start)} applies left. {hint}" }
+    }
+    Refused(why) => { yield Told { sim: done.sim, text: "error: {why}" } }
+    _ => { yield Told { sim: done.sim, text: "nothing came back" } }
+  }
+  return told
+}
+
+// ---- The agent's round: one move, what came of it, the next move ----
+
+enum Move {
+  /// Look at the site and what stands in it. Free.
+  Inspect
+  /// Search for warehouse assets; gives placeable catalog ids.
+  Search(query: Text)
+  /// Run Python that edits the scene through `h`; writes one layer.
+  Apply(code: Text, rationale: Text)
+  /// A still from a camera, "Station" for one.
+  Render(camera: Text)
+  /// Measures the clearance of lane L2.
+  CheckLane
+  /// The layout is ready for a person to review.
+  RequestReview(summary: Text)
+}
+type Turn { user: Text, assistant: Text }
+
+workflow play_round(sim: Sim, brief: Text, notes: Text) -> Told {
+  last = repeat up to 60 until asked {
+    let s = previous(after) ?? sim
+    let turns = previous(so_far) ?? []
+    let heard = previous(came) ?? "The brief:\n{brief}\n{notes}"
+    task decide -> move: Move {
+      by: nemotron
+      history: turns
+      goal: "{heard}\n\nWhat is your next move?"
+      ensure move.is.exists
+      on fail { escalate to nemotron_vl  notify owner "No model answers for {sim.id}"  abort }
+    }
+    told = match move {
+      Inspect => { call inspect(layers: s.layers) -> site: Text  yield Told { sim: s, text: site } }
+      Search(query) => { run search_assets(s: s, query: query) -> t  yield t }
+      Apply(code, rationale) => { run apply_step(s: s, code: code, rationale: rationale) -> t  yield t }
+      Render(camera) => {
+        call render(layers: s.layers, camera: camera) -> path: Text { on fail transient { retry 5 backoff 5s }  on fail { notify owner "no preview"  abort } }
+        yield Told { sim: Sim { ...s, preview_of: stack(s) }, text: "rendered {path}" }
+      }
+      CheckLane => {
+        call lane_check(layers: s.layers, lane: "L2", min_clearance_m: min_clearance()) -> lane: Lane { on fail transient { retry 5 backoff 5s }  on fail { notify owner "no lane check"  abort } }
+        yield Told { sim: Sim { ...s, checked: if lane.clear { stack(s) } else { "" } }, text: "L2 {if lane.clear { "is clear" } else { "is NOT clear" }}: {lane.min_clearance_m} m; {lane.offenders.join(", ")}" }
+      }
+      RequestReview(summary) => { yield Told { sim: s, text: summary } }
+    }
+    let asked = match move { RequestReview(summary) => true  _ => false }
+    let after = told.sim
+    let came = told.text
+    let so_far = turns + [Turn { user: heard, assistant: "{move.to_json}" }]
+    yield told
+  }
+  return last
+}
+
+// ---- The run: rounds, each reviewed while no sandbox exists ----
+
+type Verdict = "approve" | "revise" | "reject"
+type Review { decision: Verdict, reviewer: Text, notes: Text }
+type Report { id: Text, state: Verdict, rounds: Int, generations: Int, layers: List<Layer>, grants: List<Grant>, summary: Text }
+
+workflow simulate(
+  id: Text,
+  brief: Text = "Packing cell 2 near Dock 4: two packing stations, a conveyor, pallet staging, floor markings and a task light, at least 0.6 m from forklift lane L2 and out of the painted keep-clear zone.",
+) -> Report {
+  access { run: [owner, operator]  decide: [owner, operator] }
+  one per id
+  shows Sim
+  on error { notify owner "Simulation {id} broke off; its sandboxes were released" }
+
+  call release_orphans(run_id: id) -> cleared: Text
+  let empty = Sim { id: id, gen: 0, exec_box: "", tools_box: "", grants: [], layers: [], placed: [], round_start: 0, preview_of: "", checked: "" }
+
+  report = repeat up to 20 until over {
+    let base = previous(kept) ?? empty
+    let notes = previous(asked_for) ?? ""
+    undo { call release(run_id: id) -> freed: Text }          // an error or a cancellation frees them too
+    run build(s: Sim { ...base, round_start: base.layers.len }) -> built
+    run play_round(sim: built, brief: brief, notes: notes) -> played
+    call release(run_id: id) -> released: Text { on fail { retry 5 backoff 10s  notify owner "{id}: its sandboxes are still there"  abort } }
+    let s = played.sim
+    show s
+    let ready = s.preview_of == stack(s) && s.checked == stack(s)
+
+    review = repeat until allowed {
+      ask operator -> verdict: Review {
+        label: "Is this layout good?"
+        show: { summary: played.text, layers: s.layers.len, preview: s.preview_of == stack(s), lane_L2_clear: s.checked == stack(s), may_be_approved: ready }
+      }
+      let allowed = verdict.decision != "approve" || ready
+      if !allowed { say "An approval needs a preview and a passing L2 check of the layout as it stands: revise or reject it" }
+      yield verdict
+    }
+    let over = review.decision != "revise"
+    let asked_for = "A person looked at round {round} and asks: {review.notes}"
+    let kept = s
+    let out = Report { id: id, state: review.decision, rounds: round, generations: s.gen, layers: s.layers, grants: s.grants, summary: played.text }
+    call write_manifest(run_id: id, manifest: { report: out }) -> written: Text
+    yield out
+  }
+  return report
+}
+
+// ---- Tests ----
+
+test "one round: denied, allowed, one layer, checked, previewed, approved" {
+  run simulate(id: "w1") as operator
+  tool release_orphans returns "none"
+  tool ensure_generation returns Generation { exec_box: "exec-1", tools_box: "tools-1", stack_hash: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" }
+  task decide when round == 1 returns Search("packing table")
+  tool search returns Found { denied: true, source: "catalog", ids: ["local_table"] } then returns Found { denied: false, source: "usd_search", ids: ["packing_table"] }
+  answer decision with provide GrantDecision { decision: "approved", approver: "ana", notes: "" }
+  tool apply_grant returns "reloaded"
+  task decide when round == 2 returns Apply("h.place_asset('packing_table', 1, 2)", "the first station")
+  tool apply_code returns Applied { ok: true, cached: false, layer: Layer { step: 1, hash: "h1", path: "layers/001.usda", rationale: "the first station" }, placed: [Placed { id: "a1", asset: "packing_table", x: 1, y: 2 }], violations: [], overlaps: [], warnings: [], stdout_tail: "" }
+  task decide when round == 3 returns CheckLane
+  tool lane_check returns Lane { lane: "L2", clear: true, min_clearance_m: 0.9, offenders: [] }
+  task decide when round == 4 returns Render("Station")
+  tool render returns "renders/001.png"
+  task decide when round == 5 returns RequestReview("A station near Dock 4.")
+  tool release returns "ok"
+  answer verdict with provide Review { decision: "approve", reviewer: "ana", notes: "" }
+  tool write_manifest returns "ok"
+  expect called apply_grant(box: "tools-1") 1 time
+  expect called search 2 times
+  expect told decide "the operator approved it. usd_search: placeable ids packing_table"
+  expect called apply_grant then lane_check then render then release
+  expect result.state == "approve"
+  expect result.generations == 1
+  expect result.grants.len == 1
+}
+
+test "somebody deletes the exec sandbox: the next generation has every layer, and the step is done there" {
+  run apply_step(s: Sim { id: "w", gen: 1, exec_box: "exec-1", tools_box: "tools-1", grants: [], layers: [Layer { step: 1, hash: "h1", path: "l/1", rationale: "" }], placed: [], round_start: 0, preview_of: "", checked: "" }, code: "h.add_light(1)", rationale: "light") as operator
+  tool apply_code when box == "exec-1" fails "404 SandboxLost: exec-1 is gone"
+  tool ensure_generation returns Generation { exec_box: "exec-2", tools_box: "tools-2", stack_hash: "89013c7fc7356941e65bf5e37e36422a30ba857c5dec9ed08af6633cd4dc9f03" }
+  tool apply_code when box == "exec-2" returns Applied { ok: true, cached: false, layer: Layer { step: 2, hash: "h2", path: "l/2", rationale: "light" }, placed: [], violations: ["a1 in L2"], overlaps: [], warnings: [], stdout_tail: "" }
+  expect called ensure_generation(gen: 2) 1 time
+  expect result.sim.gen == 2
+  expect result.sim.layers.len == 2
+  expect result.text.contains("h.fix_all()")
+}
+
+test "a generation that is not the same stack is released, and the run fails" {
+  run build(s: Sim { id: "w", gen: 1, exec_box: "e", tools_box: "t", grants: [], layers: [Layer { step: 1, hash: "h1", path: "l/1", rationale: "" }], placed: [], round_start: 0, preview_of: "", checked: "" }) as operator
+  tool ensure_generation returns Generation { exec_box: "exec-2", tools_box: "tools-2", stack_hash: "other" }
+  tool release returns "ok"
+  expect called release(run_id: "w")
+  expect failed "recomposed a different layer stack"
+}
+
+test "nobody decides in the window, and a second search does not ask again after a no" {
+  run search_assets(s: Sim { id: "w", gen: 1, exec_box: "e", tools_box: "t", grants: [], layers: [], placed: [], round_start: 0, preview_of: "", checked: "" }, query: "rack") as operator
+  tool search returns Found { denied: true, source: "catalog", ids: ["rack"] }
+  later 30m
+  expect result.text.contains("no decision within the grant window")
+  expect result.sim.grants == []
+
+  run search_assets(s: Sim { id: "w", gen: 1, exec_box: "e", tools_box: "t", grants: [Grant { host: "api.usdsearch.nvidia.com", port: 443, rule_name: "usd_search", decision: "rejected", approver: "ana", at: "", applied: false }], layers: [], placed: [], round_start: 0, preview_of: "", checked: "" }, query: "rack") as operator
+  tool search returns Found { denied: true, source: "catalog", ids: ["rack"] }
+  expect result.text.contains("the operator said rejected already")
+  expect !event ask.waiting
+}
+
+test "code that edits nothing, and a path in place of an id, never reach the sandbox" {
+  run apply_step(s: Sim { id: "w", gen: 1, exec_box: "e", tools_box: "t", grants: [], layers: [], placed: [], round_start: 0, preview_of: "", checked: "" }, code: "print(h.site)", rationale: "look") as operator
+  expect result.text.starts_with("NoEdits")
+  expect !called apply_code
+  run apply_step(s: Sim { id: "w", gen: 1, exec_box: "e", tools_box: "t", grants: [], layers: [], placed: [], round_start: 0, preview_of: "", checked: "" }, code: "h.place_asset('/srv/x.usd', 1, 2)", rationale: "look") as operator
+  expect result.text.starts_with("NotACatalogId")
+}
+
+test "an approval without a passing check is not taken; a revision is another round, in another generation" {
+  run simulate(id: "w1") as operator
+  tool release_orphans returns "none"
+  tool ensure_generation returns Generation { exec_box: "e", tools_box: "t", stack_hash: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" }
+  task decide returns RequestReview("done?")
+  tool release returns "ok"
+  tool write_manifest returns "ok"
+  answer verdict with provide Review { decision: "approve", reviewer: "ana", notes: "" }
+  answer verdict with provide Review { decision: "revise", reviewer: "ana", notes: "move the pallets 1 m" }
+  answer verdict with provide Review { decision: "reject", reviewer: "ana", notes: "no" }
+  expect said "An approval needs a preview"
+  expect told decide "move the pallets 1 m"
+  expect called ensure_generation(gen: 2) 1 time
+  expect called release 2 times
+  expect result.state == "reject"
+}
+
+test "the primary model is down: the other one answers" {
+  run play_round(sim: Sim { id: "w", gen: 1, exec_box: "e", tools_box: "t", grants: [], layers: [], placed: [], round_start: 0, preview_of: "", checked: "" }, brief: "b", notes: "") as operator
+  task decide fails "404 no such model" then returns RequestReview("x")
+  expect event task.escalated
+  expect done
+}
+
+test "stopped in the middle of a round: the sandboxes are released" {
+  run simulate(id: "w1") as operator
+  tool release_orphans returns "none"
+  tool ensure_generation returns Generation { exec_box: "e", tools_box: "t", stack_hash: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" }
+  task decide returns Search("rack")
+  tool search returns Found { denied: true, source: "catalog", ids: ["rack"] }
+  tool release returns "ok"
+  cancel as operator "wrong brief"
+  expect cancelled
+  expect called release 1 time
+}

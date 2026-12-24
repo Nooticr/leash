@@ -1,0 +1,275 @@
+// Delegate tasks to sub-agents (Inngest): a parent agent with two ways to hand
+// work over, one it waits for and one it does not, sub-agents that cannot
+// delegate, a result delivered by webhook or by an event, and a sub-agent
+// begun at a later hour.
+
+use roles { app, owner }
+use tools { read_file, write_file }
+
+zone "Europe/Paris"
+
+api web {
+  url: SEARCH_URL
+  tool search(query: Text) -> Text get "/search" "Search the web and answer the first results."
+}
+
+// The address of a webhook is known only when the run is asked for.
+api webhook {
+  tool deliver(to: Url, response: Text) -> Text once post "{to}" "Deliver a sub-agent's response."
+}
+
+// Where the application tells one of its users something.
+api app_api {
+  url: APP_URL
+  tool notify_user(session: Text, response: Text) -> Text once post "/sessions/{session}/messages" "Tell a user."
+}
+
+type TaskReceived { session_id: Text, message: Text, callback_url: Url? }
+
+type ReplyKind = "webhook" | "event"
+type ReplyTo { type: ReplyKind, url: Url? }
+
+type Spawn {
+  task: Text
+  session_id: Text
+  is_async: Bool
+  reply_to: ReplyTo?
+  parent_session_id: Text?
+}
+
+type SubResult { response: Text, iterations: Int, failed: Text? }
+
+type Completed { session_id: Text, parent_session_id: Text, response: Text }
+
+signal agent_task_received: TaskReceived
+signal agent_sub_agent_spawn: Spawn
+signal agent_sub_agent_completed: Completed
+
+agent parent {
+  provider:  anthropic
+  model:     "claude-haiku-5-5"
+  key:       ANTHROPIC_API_KEY
+  max_turns: 30
+  system:    "You are a helpful assistant. Do the work yourself, or hand it to a sub-agent."
+}
+
+agent sub {
+  provider:  anthropic
+  model:     "claude-haiku-5-5"
+  key:       ANTHROPIC_API_KEY
+  max_turns: 20
+  system:    "You are a focused sub-agent. Complete the task and return a clear, concise result."
+}
+
+agent sub_background from sub { max_turns: 30 }
+
+/// One sub-agent: its own context, its own tools, none that delegates.
+workflow sub_agent(spawned: Spawn) -> SubResult {
+  on signal agent_sub_agent_spawn as app
+  agents: [sub, sub_background]
+  let who: Agent = if spawned.is_async { sub_background } else { sub }
+  task work_on_it -> response: Text? {
+    by:    who
+    goal:  "Complete the following task and return a clear, concise result.\n\nTask: {spawned.task}"
+    tools: [search, read_file, write_file]
+    empty: ok
+    ensure (response ?? "").len >= 0       // anything goes, nothing included: `unchecked: ok` is refused for a text
+    on fail { retry 1  skip }
+  }
+  let failed = work(work_on_it).failed
+  if failed != none && spawned.is_async { fail "sub-agent failed: {failed}" }
+  if spawned.is_async {
+    match spawned.reply_to?.type {
+      "webhook" => {
+        call deliver(to: spawned.reply_to?.url ?? "", response: response ?? "") -> receipt: Text { on fail { retry 1  abort } }
+      }
+      _ => {
+        emit agent_sub_agent_completed(Completed {
+            session_id: spawned.session_id
+            parent_session_id: spawned.parent_session_id ?? ""
+            response: response ?? ""
+        })
+      }
+    }
+  }
+  return SubResult { response: response ?? "", iterations: work(work_on_it).calls.len, failed: failed }
+}
+
+/// Delegate a task to a sub-agent that will work on it independently and return a result.
+/// Use this for tasks that require deep research, many tool calls, or focused work
+/// that would clutter the current conversation.
+workflow delegate_task(
+  /// A clear, self-contained description of the task. Include all necessary context:
+  /// the sub-agent does not have access to this conversation's history.
+  job: Text,
+  session: Text
+) -> Text {
+  let id = uuid()
+  run sub_agent(Spawn { task: job, session_id: "sub-{session}-{id}", is_async: false }) -> done
+  if done.failed != none {
+    return "Sub-agent failed: {done.failed}. You may need to handle this task directly."
+  }
+  return if done.response.is_blank { "(no response from sub-agent)" } else { done.response }
+}
+
+/// Delegate a task to a sub-agent that works in the background: the user is told when it is done.
+workflow delegate_background_task(
+  /// A clear, self-contained description of the task, with all it needs.
+  job: Text,
+  session: Text,
+  callback: Url?
+) -> Text {
+  let id = uuid()
+  emit agent_sub_agent_spawn(Spawn {
+      task: job
+      session_id: "sub-{session}-{id}"
+      is_async: true
+      reply_to: ReplyTo { type: if callback == none { "event" } else { "webhook" }, url: callback }
+      parent_session_id: session
+  })
+  return "Task delegated. The sub-agent is working on it in the background."
+}
+
+workflow parent_agent(received: TaskReceived) -> Text {
+  on signal agent_task_received as app
+  agent: parent
+  task answer -> response: Text? {
+    goal:  "{received.message}"
+    tools: [
+      search, read_file, write_file,
+      delegate_task(session: received.session_id),
+      delegate_background_task(session: received.session_id, callback: received.callback_url)
+    ]
+    ensure response != none
+    on fail output when failure_reason.starts_with("no result after") { skip }
+  }
+  // Past thirty turns the original hands back the last message as it is.
+  return response ?? work(answer).calls.last?.answer ?? ""
+}
+
+workflow deliver_sub_agent_result(done: Completed) -> Text {
+  on signal agent_sub_agent_completed as app
+  call notify_user(session: done.parent_session_id, response: done.response) -> receipt: Text
+  return receipt
+}
+
+/// Emits the spawn event at a moment to come (the original's `ts`).
+workflow spawn_later(moment: Text, spawned: Spawn) -> Text {
+  wait until moment
+  emit agent_sub_agent_spawn(spawned)
+  return spawned.session_id
+}
+
+fn report_spawn(at: Text, to: Url) -> Spawn {
+  Spawn {
+    task: "Generate the daily analytics summary report."
+    session_id: "scheduled-{at}"
+    is_async: true
+    reply_to: ReplyTo { type: "webhook", url: to }
+  }
+}
+
+/// Once, tomorrow at nine.
+workflow report_tomorrow(to: Url) -> Text {
+  let at = now()
+  spawn spawn_later(moment: today.add_days(1).moment_at("09:00", "Europe/Paris"), spawned: report_spawn(at, to)) -> id
+  return id
+}
+
+/// Every day at nine.
+workflow report_every_day(to: Url = "https://reports.example.com/hook") -> Text {
+  schedule cron "0 9 * * *" as app
+  let at = now()
+  emit agent_sub_agent_spawn(report_spawn(at, to))
+  return at
+}
+
+test "the parent waits for a sub-agent, and sees its summary alone" {
+  run parent_agent(received: TaskReceived { session_id: "s1", message: "Sum up the Q4 2025 revenue report." }) as app
+  clock "2026-12-23T08:00:00Z"
+  task answer
+    calls delegate_task(job: "Sum up the Q4 2025 revenue report: growth, segments, concerns.")
+    then calls write_file(path: "q4.md", text: "Up 12%")
+    returns "Revenue grew 12%, led by the shops."
+  task work_on_it calls search(query: "Q4 2025 revenue") then calls search(query: "segments") then returns "Up 12%, led by the shops."
+  tool search returns "Q4 2025: +12%"
+  tool write_file returns "written"
+  expect done
+  expect result == "Revenue grew 12%, led by the shops."
+  expect begun delegate_task
+  expect called search 2 times
+}
+
+test "a sub-agent that says nothing" {
+  run delegate_task(job: "Say nothing", session: "s1") as app
+  task work_on_it returns ""
+  expect result == "(no response from sub-agent)"
+}
+
+test "a sub-agent that fails twice: the parent is told, and goes on" {
+  run parent_agent(received: TaskReceived { session_id: "s1", message: "Look it up." }) as app
+  task work_on_it fails "500 the model broke"
+  task answer calls delegate_task(job: "Look it up.") returns "I did it myself."
+  expect done
+  expect result == "I did it myself."
+}
+
+test "the words the parent hears" {
+  run delegate_task(job: "Look it up.", session: "s1") as app
+  task work_on_it fails "400 the request was malformed"
+  expect result.starts_with("Sub-agent failed: ")
+  expect result.ends_with(" You may need to handle this task directly.")
+}
+
+test "past thirty turns the last message is the answer" {
+  run parent_agent(received: TaskReceived { session_id: "s1", message: "Look for ever." }) as app
+  task answer calls search(query: "a")
+  tool search returns "sky: blue"
+  expect result == "sky: blue"
+}
+
+test "in the background: the parent goes on, the webhook gets the result later" {
+  run parent_agent(received: TaskReceived { session_id: "s1", message: "Prepare the big report.", callback_url: "https://client.example.com/cb" }) as app
+  task answer calls delegate_background_task(job: "Prepare the big report.") returns "It is under way."
+  expect result == "It is under way."
+  expect emitted agent_sub_agent_spawn(is_async: true)
+  expect !called deliver
+
+  run sub_agent(spawned: Spawn { task: "Prepare the big report.", session_id: "sub-s1-1", is_async: true, parent_session_id: "s1", reply_to: ReplyTo { type: "webhook", url: "https://client.example.com/cb" } }) as app
+  task work_on_it returns "The big report."
+  tool deliver returns "ok"
+  expect called deliver(to: "https://client.example.com/cb", response: "The big report.")
+}
+
+test "in the background, by an event" {
+  run sub_agent(spawned: Spawn { task: "Prepare it.", session_id: "sub-s1-1", is_async: true, parent_session_id: "s1", reply_to: ReplyTo { type: "event" } }) as app
+  task work_on_it returns "Ready."
+  expect emitted agent_sub_agent_completed(parent_session_id: "s1", response: "Ready.")
+
+  run deliver_sub_agent_result(done: Completed { session_id: "sub-s1-1", parent_session_id: "s1", response: "Ready." }) as app
+  tool notify_user returns "ok"
+  expect called notify_user(session: "s1", response: "Ready.")
+}
+
+test "tomorrow at nine, and not before" {
+  run spawn_later(moment: "2026-12-24T08:00:00Z", spawned: report_spawn("x", "https://reports.example.com/hook")) as app
+  clock "2026-12-23T10:00:00Z"
+  later 21h
+  expect waiting
+}
+
+test "tomorrow at nine" {
+  run report_tomorrow(to: "https://reports.example.com/hook") as app
+  clock "2026-12-23T10:00:00Z"
+  expect begun spawn_later(moment: "2026-12-24T08:00:00Z")
+
+  run spawn_later(moment: "2026-12-24T08:00:00Z", spawned: report_spawn("x", "https://reports.example.com/hook")) as app
+  later 22h
+  expect done
+  expect emitted agent_sub_agent_spawn(is_async: true)
+}
+
+test "every day at nine" {
+  run report_every_day() as app
+  expect emitted agent_sub_agent_spawn(session_id: "scheduled-{result}")
+}

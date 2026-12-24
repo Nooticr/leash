@@ -1,0 +1,208 @@
+// An agent that changes a repository on a branch and never holds the write token.
+//
+// Each request has two folders: `clones/<id>` is the engine's own clone, with its `.git`, which no
+// code of the model's can reach, and `work/<id>` the files alone, where the model's commands run in
+// the sandbox (which refuses a folder that holds a `.git`). The engine commits what is in `work/<id>`
+// once the policy has read the list of changed files, and sends it with the write token.
+//
+// The two tokens are lines of the `.env` beside this program: GITHUB_READ_TOKEN, GITHUB_WRITE_TOKEN.
+
+use roles { owner, app }
+use tools { run_shell, file_exists }
+
+sandbox { root: "work"  timeout: 10m }
+tools host { allow: [git, cp, rm, mkdir, npm]  root: "."  timeout: 5m }
+
+agent claude {
+  provider: anthropic
+  model: "claude-sonnet-5-6"
+  key: ANTHROPIC_API_KEY
+  system: "Work on a branch named agent/<name>, run tests, push, say which branch."
+  max_tokens: 8000
+  max_turns: 60
+  on fail { retry 1  notify owner "The coding agent did not finish"  abort }
+}
+
+/// How a run of the agent ends: with its answer, or with a question to whoever asked.
+enum Ending {
+  Answer(text: Text)
+  Question(text: Text)
+}
+
+// ---- git, with a token the model never sees ----------------------------------------------------
+
+/// The settings that have git ask the `.env` for a token.
+fn with_token(name: Text) -> List<Text> = [
+  "-c", "credential.helper=",
+  "-c", "credential.helper=!. ./.env; echo username=x-access-token; echo password=${name} #"
+]
+
+fn quoted(command: Text) -> Text = "'{command.replace("'", "'\\''")}'"
+
+// ---- the push policy ---------------------------------------------------------------------------
+
+/// Why a push is refused, or none.
+fn refusal(branch: Text, paths: List<Text>) -> Text? =
+  if !branch.starts_with("agent/") { "Branches for the agent start with agent/" }
+  else if paths.any(p => p.starts_with(".github/")) {
+    "Not allowed to change {paths.filter(p => p.starts_with(".github/")).join(", ")}"
+  } else { none }
+
+// ---- the sandbox, as two tools -----------------------------------------------------------------
+
+/// Runs a shell command in the repository's folder and answers what it printed.
+workflow work_run(id: Text, repo: Text, command: Text) -> Text {
+  call file_exists(path: "work/{id}") -> there: Bool
+  if !there {
+    call mkdir(args: ["-p", "clones", "work"]) -> made: Text
+    call git(args: with_token("GITHUB_READ_TOKEN") + ["clone", "--quiet", "https://github.com/{repo}", "clones/{id}"]) -> cloned: Text
+    call cp(args: ["-r", "clones/{id}", "work/{id}"]) -> copied: Text
+    call rm(args: ["-rf", "work/{id}/.git"]) -> bared: Text
+    call file_exists(path: "work/{id}/package-lock.json") -> locked: Bool
+    if locked {
+      call npm(args: ["ci", "--ignore-scripts", "--prefix", "work/{id}"]) -> installed: Text? { on fail { skip } }
+    }
+  } else {
+    // A `git init` of the model's would have the sandbox refuse every later command.
+    call rm(args: ["-rf", "work/{id}/.git"]) -> unmade: Text
+  }
+  // The last line says how it ended, and keeps the answer a text: a `Text?` of `3` or `\{}` is refused.
+  call run_shell(script: "cd {id} && bash -c {quoted(command)} 2>&1; echo \"[exit $?]\"") -> printed: Text? { on fail { skip } }
+  return printed ?? work(printed).failed ?? "it printed nothing"
+}
+
+/// Commits what was changed and pushes the branch with this name, once the policy has let it through.
+workflow work_push(id: Text, branch: Text) -> Text {
+  let early = refusal(branch, [])
+  if early != none { return "Refused: {early}" }
+  if !branch.matches("^agent/[A-Za-z0-9._/-]+$") { return "Refused: not a name of a branch" }
+  call file_exists(path: "work/{id}") -> there: Bool
+  if !there { return "Nothing was changed yet: use work_run first" }
+
+  let repo = ["--git-dir=clones/{id}/.git", "--work-tree=work/{id}", "-c", "user.name=agent", "-c", "user.email=agent@localhost"]
+  call git(args: repo + ["add", "-A"]) -> staged: Text
+  call git(args: repo + ["diff", "--cached", "--name-only", "--no-renames", "origin/HEAD"]) -> changed: Text
+  let paths = changed.lines.filter(l => !l.is_blank)
+  if paths.is_empty { return "Nothing was changed" }
+  let refused = refusal(branch, paths)
+  if refused != none { return "Refused: {refused}" }
+
+  call git(args: repo + ["checkout", "--quiet", "-B", branch]) -> named: Text
+  call git(args: repo + ["commit", "--quiet", "--allow-empty", "-m", "Change by the coding agent"]) -> committed: Text
+  call git(args: with_token("GITHUB_WRITE_TOKEN") + repo + ["push", "--quiet", "origin", "refs/heads/{branch}:refs/heads/{branch}"]) -> pushed: Text? { on fail { skip } }
+  if pushed == none { return "Not pushed: {work(pushed).failed ?? ""}" }
+  return "Pushed {branch}"
+}
+
+// ---- the agent, and the function that calls it -------------------------------------------------
+
+type ChangeRequest { repo: Text, task: Text }
+
+/// The agent itself: a change asked for in plain words, a branch pushed.
+workflow coder(request: ChangeRequest) -> Ending {
+  access { run: [app, owner]  decide: [owner] }
+  agent: claude
+  ensure request.repo.matches("^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$") else "`repo` is an owner and a name: acme/web"
+  let id = uuid()
+  task change -> ending: Ending {
+    goal: "{request.task}"
+    tools: [work_run(id: id, repo: request.repo), work_push(id: id)]
+    ensure match ending { Answer(text) => !text.is_blank  Question(text) => !text.is_blank } else "it says something"
+  }
+  call rm(args: ["-rf", "clones/{id}", "work/{id}"]) -> gone: Text? { on fail { skip } }
+  return ending
+}
+
+/// Starts the agent and waits for what it says. A question it ends with is a failure of its own.
+workflow request_change(request: ChangeRequest) -> Text {
+  access { run: [app, owner]  decide: [owner] }
+  run coder(request) -> ending
+  match ending {
+    Answer(text) => { return text }
+    Question(text) => { fail "AgentNeedsInputError: {text}" }
+  }
+}
+
+/// The same over HTTP: 200 with the answer, or 409 with the question, so that the caller can ask it.
+workflow request_change_http(request: ChangeRequest) -> HttpReply {
+  route post "/request-change" as app { key: APP_KEY  body: request  reply: text  wait: 10m }
+  access { run: [app, owner]  decide: [owner] }
+  run coder(request) -> ending
+  match ending {
+    Answer(text) => { return HttpReply { status: 200, body: text } }
+    Question(text) => { return HttpReply { status: 409, body: text } }
+  }
+}
+
+// ---- tests -------------------------------------------------------------------------------------
+
+test "a change is made, tested, pushed, and the caller is told the branch" {
+  given id = "r1"
+  run request_change(request: ChangeRequest { repo: "acme/web", task: "Fix the off-by-one in pagination" }) as app
+  task change
+    calls work_run(command: "sed -i 's/offset + 1/offset/' src/pagination.ts")
+    then calls work_run(command: "npm test")
+    then calls work_push(branch: "agent/fix-pagination-offset")
+    then returns Answer("Pushed agent/fix-pagination-offset. The tests pass.")
+  tool file_exists when path.ends_with("package-lock.json") returns true
+  tool file_exists returns false then returns true
+  tool npm returns "added 212 packages"
+  tool mkdir returns ""
+  tool cp returns ""
+  tool rm returns ""
+  tool run_shell when script.contains("npm test") returns "58 passed"
+  tool run_shell returns ""
+  tool git when args.contains("diff") returns "src/pagination.ts\n"
+  tool git returns ""
+  expect result == "Pushed agent/fix-pagination-offset. The tests pass."
+  expect called cp 1 time
+  expect called rm(args: ["-rf", "clones/r1", "work/r1"])
+}
+
+test "a branch of another name, and a workflow file, are refused, and the agent hears why" {
+  given id = "r1"
+  run coder(request: ChangeRequest { repo: "acme/web", task: "Speed up CI" }) as app
+  task change
+    calls work_push(branch: "main")
+    then calls work_push(branch: "agent/ci")
+    then returns Answer("I may not change the CI.")
+  tool rm returns ""
+  tool file_exists returns true
+  tool git when args.contains("diff") returns ".github/workflows/ci.yml\nREADME.md\n.github/CODEOWNERS\n"
+  tool git returns ""
+  expect result == Answer("I may not change the CI.")
+  expect called rm 1 time
+  run work_push(id: "r1", branch: "main") as app
+  expect result == "Refused: Branches for the agent start with agent/"
+  run work_push(id: "r1", branch: "agent/ci") as app
+  expect result == "Refused: Not allowed to change .github/workflows/ci.yml, .github/CODEOWNERS"
+}
+
+test "a command that fails is answered with what it printed" {
+  given id = "r1"
+  run work_run(id: "r1", repo: "acme/web", command: "npm test") as app
+  tool file_exists returns true
+  tool rm returns ""
+  tool run_shell fails "the script ended with 1\n(what it printed)\n1 failed"
+  expect result.contains("1 failed")
+}
+
+test "a run that ends with a question is a failure that says so" {
+  run request_change(request: ChangeRequest { repo: "acme/web", task: "Fix it" }) as app
+  task change returns Question("Which of the two paginations?")
+  tool rm returns ""
+  expect failed "AgentNeedsInputError: Which of the two paginations?"
+}
+
+test "over HTTP the question comes back with a status of its own" {
+  run request_change_http(request: ChangeRequest { repo: "acme/web", task: "Fix it" }) as app
+  task change returns Question("Which of the two paginations?")
+  tool rm returns ""
+  expect result.status == 409
+  expect result.body == "Which of the two paginations?"
+}
+
+test "a repository that is not one is not cloned" {
+  run request_change(request: ChangeRequest { repo: "--upload-pack=x", task: "Fix it" }) as app
+  expect failed "an owner and a name"
+}

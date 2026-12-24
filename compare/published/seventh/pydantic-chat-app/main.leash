@@ -1,0 +1,146 @@
+// A chat: one conversation, kept on disk, shared by everybody who opens the page.
+
+use roles { visitor, owner }
+use tools { file_exists, read_file, append_file, make_dir }
+
+agent gpt {
+  provider: openai
+  model:    "gpt-5.2"
+  key:      OPENAI_API_KEY
+}
+
+type Role = "user" | "model"
+type Message { role: Role, timestamp: Text, content: Text }
+
+type Speaker = "user" | "assistant"
+type Said { role: Speaker, text: Text }
+
+// The conversation is a file of one JSON message a line, oldest first.
+fn kept_in() -> Text = "data/chat_app_messages.ndjson"
+
+fn read_messages(ndjson: Text) -> List<Message> =
+  ndjson.lines.filter(l => l.trim != "").map(l => Message.from_json(l))
+
+fn as_said(m: Message) -> Said =
+  Said { role: if m.role == "user" { "user" } else { "assistant" }, text: m.content }
+
+/// The conversation so far, as it is kept.
+workflow conversation() -> Text {
+  access { run: [visitor, owner] decide: [owner] }
+  call file_exists(path: kept_in()) -> there: Bool
+  let text = if there {
+    call read_file(path: kept_in()) -> found: Text
+    yield found
+  } else { yield "" }
+  return text
+}
+
+/// Answers one message, with the whole conversation in mind, and keeps both.
+workflow talk(
+  /// Ask me anything...
+  prompt: Text,
+) -> Text {
+  label: "Chat App"
+  expose "/talk" as visitor { open: yes  page: yes  streams: [answer]  origins: any  wait: 60s }
+  access { run: [visitor, owner] decide: [owner] }
+  agent: gpt
+  on fail { notify owner "A message was not answered: {failure_reason}" abort }
+  let asked = now("ms")
+  let question = Message { role: "user", timestamp: asked, content: prompt }
+  say "{question}"                            // who follows `/talk` has it before the model is called
+  run conversation() -> before
+  task answer -> text: Text {
+    history: read_messages(before).map(m => as_said(m))
+    prompt:  "{prompt}"
+    ensure text.exists
+  }
+  let answered = now("ms")
+  let reply = Message { role: "model", timestamp: answered, content: text }
+  let both = "{question}\n{reply}\n"        // a record in a text is one line of JSON
+  call make_dir(path: "data") -> made: Text
+  call append_file(path: kept_in(), text: both) -> kept: Text
+  return both
+}
+
+workflow get_chat() -> Text {
+  route get "/chat" as visitor { open: yes  reply: text }
+  access { run: [visitor, owner] decide: [owner] }
+  run conversation() -> all
+  return read_messages(all).map(m => "{m}\n").join("")     // a line that is no message stops it
+}
+
+workflow post_chat(prompt: Text) -> Text {
+  route post "/chat" as visitor { open: yes  reply: text  origins: any  wait: 10m }
+  access { run: [visitor, owner] decide: [owner] }
+  run talk(prompt) -> both
+  return both
+}
+
+import "page.html" as page(messages: Text, problem: Text)
+
+fn shown(m: Message) -> Text {
+  let name = if m.role == "user" { "You asked: " } else { "AI Response: " }
+  "<div class=\"border-top {m.role}\" title=\"{m.role} at {m.timestamp}\"><b>{name}</b>{m.content.to_html}</div>"
+}
+
+workflow index() -> Text {
+  route get "/" as visitor { open: yes  reply: html }
+  access { run: [visitor, owner] decide: [owner] }
+  run conversation() -> all
+  return page(read_messages(all).map(m => shown(m)).join("\n"), "")
+}
+
+workflow send(prompt: Text) -> HttpReply {
+  route post "/" as visitor { open: yes  reply: html  wait: 10m }
+  access { run: [visitor, owner] decide: [owner] }
+  run talk(prompt) -> both { on fail { skip } }
+  if both == none {
+    run conversation() -> all
+    return HttpReply { status: 500  body: page(read_messages(all).map(m => shown(m)).join("\n"), "Error occurred, your message was not answered.") }
+  }
+  return HttpReply { status: 303  body: ""  location: "/#last" }
+}
+
+test "a first message is answered, and both are kept" {
+  run post_chat(prompt: "What is the capital of France?") as visitor
+  tool file_exists returns false
+  tool make_dir returns "data"
+  tool append_file returns "added"
+  task answer returns "Paris."
+  expect done
+  expect result.lines.len == 2
+  expect Message.from_json(result.lines.at(1)).content == "What is the capital of France?"
+  expect Message.from_json(result.lines.at(2)).role == "model"
+  expect Message.from_json(result.lines.at(2)).content == "Paris."
+  expect called append_file(path: "data/chat_app_messages.ndjson")
+}
+
+test "the model is given the whole conversation" {
+  run talk(prompt: "And of Italy?") as visitor
+  tool file_exists returns true
+  tool read_file returns "{\"role\":\"user\",\"timestamp\":\"2027-01-01T10:00:00.000Z\",\"content\":\"What is the capital of France?\"}\n{\"role\":\"model\",\"timestamp\":\"2027-01-01T10:00:01.000Z\",\"content\":\"It is **Paris**.\"}\n"
+  tool make_dir returns "data"
+  tool append_file returns "added"
+  task answer returns "Rome."
+  expect told answer "What is the capital of France?"
+  expect told answer "It is **Paris**."
+  expect told answer "And of Italy?"
+}
+
+test "the model does not answer: nothing is kept, and the page says so" {
+  run send(prompt: "Hello") as visitor
+  tool file_exists returns false
+  task answer fails "500 the model is down"
+  expect result.status == 500
+  expect result.body.contains("Error occurred")
+  expect !called append_file
+}
+
+test "the page shows the conversation, from its Markdown, and nobody's HTML" {
+  run index() as visitor
+  tool file_exists returns true
+  tool read_file returns "{\"role\":\"user\",\"timestamp\":\"t1\",\"content\":\"<script>alert(1)</script>\"}\n{\"role\":\"model\",\"timestamp\":\"t2\",\"content\":\"It is **Paris**.\"}\n"
+  expect result.contains("<strong>Paris</strong>")
+  expect !result.contains("<script>")
+  expect result.contains("title=\"model at t2\"")
+}

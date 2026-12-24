@@ -1,0 +1,215 @@
+// "Slack Lead Qualifier" (Pydantic AI on Modal), in Leash. Each new member of a
+// public Slack is researched; what is found goes to a private channel, and the five
+// best of the day to another one.
+
+use roles { owner, robot }
+use tools { web_search }
+
+// the original searches with DuckDuckGo: here, a SearXNG that asks it
+web_search { url: SEARCH_URL  protocol: searxng }
+
+type Profile {
+  first_name:   Text? untrusted
+  last_name:    Text? untrusted
+  display_name: Text? untrusted
+  email:        Text untrusted
+}
+
+type Analysis {
+  profile:             Profile
+  organization_name:   Text
+  organization_domain: Text
+  job_title:           Text
+  relevance:           Int    /// Estimated fit for Pydantic Logfire: 1 = low, 5 = high
+  summary:             Text   /// One-sentence welcome note summarising who they are and how we might help
+}
+
+fn tag(name: Text, value: Text?) -> Text { "  <{name}>{value ?? "null"}</{name}>" }
+fn as_prompt(p: Profile) -> Text {
+  "<profile>\n{tag("first_name", p.first_name)}\n{tag("last_name", p.last_name)}\n{tag("display_name", p.display_name)}\n{tag("email", p.email)}\n</profile>"
+}
+
+fn as_slack_blocks(a: Analysis, include_relevance: Bool) -> List<Json> {
+  let relevance = if include_relevance { "({a.relevance}/5)" } else { "" }
+  [
+    { type: "markdown", text: "[{a.profile.display_name ?? "None"}](mailto:{a.profile.email}), {a.job_title} at [**{a.organization_name}**](https://{a.organization_domain}) {relevance}" },
+    { type: "markdown", text: a.summary },
+  ]
+}
+fn header(text: Text) -> Json { { type: "header", text: { type: "plain_text", text: text } } }
+fn divider() -> Json { { type: "divider" } }
+
+agent qualifier {
+  provider: openai
+  model:    "gpt-5.2"
+  system: """
+    When a new person joins our public Slack, please put together a brief snapshot so we can be most useful to them.
+
+    **What to include**
+
+    1. **Who they are:**  Any details about their professional role or projects (e.g. LinkedIn, GitHub, company bio).
+    2. **Where they work:**  Name of the organisation and its domain.
+    3. **How we can help:**  On a scale of 1–5, estimate how likely they are to benefit from **Pydantic Logfire**
+       (our paid observability tool) based on factors such as company size, product maturity, or AI usage.
+       *1 = probably not relevant, 5 = very strong fit.*
+
+    **Our products (for context only)**
+    • **Pydantic Validation** – Python data-validation (open source)
+    • **Pydantic AI** – Python agent framework (open source)
+    • **Pydantic Logfire** – Observability for traces, logs & metrics with first-class AI support (commercial)
+
+    **How to research**
+
+    • Use the provided search tool to research the person and the organization they work for, based on the email domain or what you find on e.g. LinkedIn and GitHub.
+    • If you can't find enough to form a reasonable view, return **none**.
+    """
+}
+
+// ---- Slack ----
+
+type Posted { ok: Bool, error: Text? }
+api slack {
+  url:     SLACK_API
+  key:     SLACK_API_KEY
+  timeout: 5s
+  tries:   1
+  tool post_message(channel: Text, blocks: List<Json>) -> Posted once post "/chat.postMessage" "Post a message."
+}
+
+workflow send_slack_message(channel: Text, blocks: List<Json>) -> Bool {
+  call post_message(channel: channel, blocks: blocks) -> sent: Posted
+  if !sent.ok { fail "Failed to send to Slack: {sent.error ?? "Unknown error"}" }
+  return true
+}
+
+type Member { profile: Profile }
+type Join { user: Member }
+type JoinCall { event: Join }
+signal joined: Profile
+
+webhook "/slack" from slack key SLACK_SIGNING_SECRET as robot {
+  on "team_join" c: JoinCall emit joined(c.event.user.profile)
+}
+
+// ---- the analyses of the day, one for each address; the last one counts ----
+
+type Lead { email: Text untrusted, analysis: Analysis untrusted }
+queue analyses: Lead by email at most 1000 attempts
+
+workflow process_slack_member(profile: Profile) -> Text {
+  on signal joined as robot
+  task analyze -> analysis: Analysis? {
+    by:    qualifier
+    goal:  as_prompt(profile)
+    tools: [web_search]
+    ensure analysis == none || (analysis.relevance >= 1 && analysis.relevance <= 5) else "relevance is from 1 to 5"
+  }
+  if analysis == none { return "nothing found" }
+  add analyses Lead { email: analysis.profile.email, analysis: analysis } replacing
+  let known = analysis.vouch("posted in a private channel of our own")
+  run send_slack_message("#new-slack-leads", [header("New Slack member with score {known.relevance}/5"), divider()] + as_slack_blocks(known, false)) -> _sent
+  return "posted"
+}
+
+fn best(all: List<Analysis>) -> List<Analysis> { all.sort_by(a => -a.relevance).take(5) }
+
+workflow send_daily_summary() -> Int {
+  schedule cron "0 8 * * *" zone "UTC" as robot
+  all = for lead in analyses.ready { yield lead }
+  if all.is_empty { return 0 }
+  let top = best(all.map(l => l.analysis)).vouch("posted in a private channel of our own")
+  let blocks = [header("Top {top.len} new Slack members from the last 24 hours")] + top.flat_map(a => [divider()] + as_slack_blocks(a, true))
+  run send_slack_message("#daily-slack-leads-summary", blocks) -> _sent
+  for lead in all { close analyses lead done "in the summary" }
+  return top.len
+}
+
+// ---- tests ----
+
+fn samuel() -> Profile { Profile { first_name: "Samuel", last_name: "Colvin", display_name: "Samuel Colvin", email: "samuel@pydantic.dev" } }
+fn found(name: Text, email: Text, relevance: Int) -> Analysis {
+  Analysis { profile: Profile { display_name: name, email: email }, organization_name: "Pydantic", organization_domain: "pydantic.dev", job_title: "Founder", relevance: relevance, summary: "{name} builds Pydantic." }
+}
+
+test "a new member is researched, kept and announced" {
+  run process_slack_member(profile: samuel()) as robot
+  task analyze calls web_search(query: "Samuel Colvin pydantic.dev") then returns found("Samuel Colvin", "samuel@pydantic.dev", 5)
+  tool web_search returns "1. Pydantic\n   https://pydantic.dev"
+  tool post_message returns Posted { ok: true }
+  expect result == "posted"
+  expect told analyze "<email>samuel@pydantic.dev</email>"
+  expect called post_message(channel: "#new-slack-leads", blocks: [
+      { type: "header", text: { type: "plain_text", text: "New Slack member with score 5/5" } },
+      { type: "divider" },
+      { type: "markdown", text: "[Samuel Colvin](mailto:samuel@pydantic.dev), Founder at [**Pydantic**](https://pydantic.dev) " },
+      { type: "markdown", text: "Samuel Colvin builds Pydantic." },
+  ])
+  expect analyses.first.state == "ready"
+}
+
+test "nothing found: nothing is kept and nothing is said" {
+  run process_slack_member(profile: Profile { email: "x@example.com" }) as robot
+  task analyze returns none
+  expect result == "nothing found"
+  expect !called post_message
+  expect analyses.len == 0
+}
+
+test "a relevance out of range is not taken" {
+  run process_slack_member(profile: samuel()) as robot
+  task analyze returns found("S", "s@p.dev", 9) then returns found("S", "s@p.dev", 4)
+  tool post_message returns Posted { ok: true }
+  expect told analyze "relevance is from 1 to 5"
+  expect result == "posted"
+}
+
+test "Slack says no: the run fails, and the lead is still in tomorrow's summary" {
+  run process_slack_member(profile: samuel()) as robot
+  task analyze returns found("S", "s@p.dev", 4)
+  tool post_message returns Posted { ok: false, error: "channel_not_found" }
+  expect failed "Failed to send to Slack: channel_not_found"
+  expect analyses.len == 1
+}
+
+test "the five best of the day, best first, then the store is empty" {
+  given queue analyses has [
+    { email: "a@a.a", analysis: found("A", "a@a.a", 2) },
+    { email: "b@a.a", analysis: found("B", "b@a.a", 5) },
+    { email: "c@a.a", analysis: found("C", "c@a.a", 1) },
+    { email: "d@a.a", analysis: found("D", "d@a.a", 3) },
+    { email: "e@a.a", analysis: found("E", "e@a.a", 4) },
+    { email: "f@a.a", analysis: found("F", "f@a.a", 5) },
+  ]
+  run send_daily_summary() as robot
+  tool post_message returns Posted { ok: true }
+  expect result == 5
+  expect called post_message(channel: "#daily-slack-leads-summary")
+  expect event queue.closed 6 times
+  expect best([found("A", "a", 2), found("B", "b", 5), found("C", "c", 1), found("D", "d", 3), found("E", "e", 4), found("F", "f", 5)]).map(a => a.profile.email) == ["b", "f", "e", "d", "a"]
+  run send_daily_summary() as robot
+  expect result == 0
+  expect !called post_message
+}
+
+test "a summary that does not go out keeps the store" {
+  given queue analyses has [{ email: "a@a.a", analysis: found("A", "a@a.a", 2) }]
+  run send_daily_summary() as robot
+  tool post_message returns Posted { ok: false, error: "ratelimited" }
+  expect failed "ratelimited"
+  expect !event queue.closed
+}
+
+test "the same address again: the last one counts" {
+  given queue analyses has [{ email: "s@p.dev", analysis: found("S", "s@p.dev", 1) }]
+  run process_slack_member(profile: samuel()) as robot
+  task analyze returns found("S", "s@p.dev", 4)
+  tool post_message returns Posted { ok: true }
+  expect analyses.len == 1
+  run send_daily_summary() as robot
+  expect called post_message(channel: "#daily-slack-leads-summary", blocks: [
+      { type: "header", text: { type: "plain_text", text: "Top 1 new Slack members from the last 24 hours" } },
+      { type: "divider" },
+      { type: "markdown", text: "[S](mailto:s@p.dev), Founder at [**Pydantic**](https://pydantic.dev) (4/5)" },
+      { type: "markdown", text: "S builds Pydantic." },
+  ])
+}

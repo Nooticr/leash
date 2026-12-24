@@ -1,0 +1,167 @@
+// A support call, turn by turn with a voice agent, then a second, text agent
+// turns the whole call into a typed ticket.
+use roles { caller, operator }
+
+type Category = "hardware" | "software" | "billing" | "other"
+type Priority = "low" | "medium" | "high"
+
+/// The structured ticket distilled from the spoken support call.
+type SupportTicket {
+  summary:             Text
+  category:            Category
+  priority:            Priority
+  follow_up_questions: List<Text>
+}
+
+type Turn { user: Text, assistant: Text }
+
+// No realtime model is spoken to: the voice agent answers one turn at a time.
+agent voice_agent {
+  provider: openai
+  model:    "gpt-5-mini"
+  system:   "You are a friendly, concise phone support agent. Ask one question at a time."
+}
+agent ear   { provider: openai  model: "gpt-4o-transcribe"  does: speech_to_text }
+agent mouth { provider: openai  model: "gpt-4o-mini-tts"    does: text_to_speech  voice: "alloy" }
+
+agent triage_agent {
+  provider: openai
+  model:    "gpt-5.2"
+  system:   "Summarize the support call as a structured ticket."
+}
+
+// What the caller "says": each line is one spoken turn, given as text so that the
+// example runs without a microphone.
+main(turns: List<Text> = [
+    "Hi, my laptop won't charge anymore — the light doesn't come on when I plug it in."
+    "I already tried a different outlet and it still does nothing. I need it for a presentation tomorrow."
+]) -> SupportTicket {
+  on fail { notify operator "a call gave no ticket: {failure_reason}"  abort }
+  let talks = for line in turns {
+    say "caller: {line}"
+    run answer_turn(line, previous(talk) ?? []) -> said
+    say "agent: {said}"
+    let talk = (previous(talk) ?? []) + [Turn { user: line, assistant: said }]
+    yield talk
+  }
+  run ticket_for(talks.last ?? []) -> ticket
+  return ticket
+}
+
+// The same call with recordings: the telephone says each thing the caller said as a
+// signal, plays what the run shows, and says when the caller hangs up.
+type Spoken { call: Text, recording: Audio }
+type HungUp { call: Text }
+type OnAir  { heard: Text, said: Text, speech: Audio }
+
+signal caller_spoke: Spoken
+signal hung_up: HungUp
+
+workflow phone_call(id: Text) -> SupportTicket {
+  one per id
+  shows OnAir
+  on fail { notify operator "call {id} gave no ticket: {failure_reason}"  abort }
+  let talks = repeat until new.is_empty {
+    let new = race {
+      wait for signal caller_spoke where spoken.call == id -> spoken
+      let recording = spoken.recording
+      task hear -> line: Text { by: ear  reads: [recording]  ensure line.exists }
+      say "caller: {line}"
+      run answer_turn(line, previous(talk) ?? []) -> said
+      say "agent: {said}"
+      task speak -> speech: Audio { by: mouth  goal: said  ensure speech.exists }
+      show OnAir { heard: line, said: said, speech: speech }
+      yield [Turn { user: line, assistant: said }]
+    } or {
+      wait for signal hung_up where h.call == id -> h
+      yield []
+    } or {
+      wait 15m      // the line went dead
+      yield []
+    }
+    let talk = (previous(talk) ?? []) + new
+    yield talk
+  }
+  if talks.is_empty { fail "The realtime session ended before the support call completed" }
+  run ticket_for(talks) -> ticket
+  return ticket
+}
+
+workflow answer_turn(line: Text, before: List<Turn>) -> Text {
+  agent: voice_agent
+  task respond -> reply: Text? {
+    history: before
+    goal:    line
+    ensure (reply ?? "").words <= 80   else "a sentence or two, as on the phone"
+    on fail { retry 1  skip }
+  }
+  if reply == none { fail "The realtime session ended before the support call completed" }
+  return reply
+}
+
+workflow ticket_for(turns: List<Turn>) -> SupportTicket {
+  agent: triage_agent
+  on fail { retry 2  notify operator "no ticket: {failure_reason}"  abort }
+  task triage -> ticket: SupportTicket {
+    history: turns
+    goal:    "Create the support ticket for this call."
+    ensure ticket.summary.words >= 3   else "the summary says what the call was about"
+  }
+  say "\nStructured ticket:"      // `leash run` prints the ticket itself after it, as indented JSON
+  return ticket
+}
+
+test "two turns, then a typed ticket from the whole call" {
+  run main() as caller
+  task respond when line.contains("charge") returns "I am sorry. Did you try another outlet?"
+  task respond when line.contains("outlet") returns "Thank you. I will open a ticket for today."
+  task triage returns { summary: "Laptop does not charge, no light", category: "hardware", priority: "high", follow_up_questions: ["Which model is it?"] }
+  expect done
+  expect said "caller: Hi, my laptop won't charge anymore"
+  expect said "agent: I am sorry. Did you try another outlet?"
+  expect told respond "Did you try another outlet?"
+  expect told triage "Hi, my laptop won't charge anymore"
+  expect told triage "I will open a ticket for today."
+  expect told triage "Create the support ticket for this call."
+  expect result.category == "hardware"
+  expect said "Structured ticket:"
+}
+
+test "the voice model goes away in the middle: no ticket" {
+  run main() as caller
+  task respond when line.contains("charge") returns "Did you try another outlet?"
+  task respond when line.contains("presentation") fails "503 upstream closed"
+  expect failed "The realtime session ended before the support call completed"
+  expect notified operator
+}
+
+test "a ticket that does not fit is not taken" {
+  run main(turns: ["My invoice is wrong."]) as caller
+  task respond returns "Which invoice?"
+  task triage returns { summary: "The invoice is wrong", category: "invoices", priority: "high", follow_up_questions: [] }
+    then returns { summary: "The invoice is wrong", category: "billing", priority: "medium", follow_up_questions: ["Which invoice?"] }
+  expect done
+  expect result.category == "billing"
+}
+
+test "a call with recordings, until the caller hangs up" {
+  run phone_call(id: "c1") as caller
+  task hear when recording == "a.wav" returns "My laptop won't charge."
+  task hear when recording == "b.wav" returns "Yes, and it does nothing."
+  task respond when line.contains("laptop") returns "Did you try another outlet?"
+  task respond when line.contains("nothing") returns "I will open a ticket."
+  task speak returns "answer.wav"
+  task triage returns { summary: "Laptop does not charge", category: "hardware", priority: "high", follow_up_questions: [] }
+  signal caller_spoke({ call: "c1", recording: "a.wav" })
+  signal caller_spoke({ call: "c1", recording: "b.wav" })
+  signal hung_up({ call: "c1" })
+  expect done
+  expect told triage "Yes, and it does nothing."
+  expect result.category == "hardware"
+}
+
+test "the caller hangs up before a word is said" {
+  run phone_call(id: "c1") as caller
+  signal hung_up({ call: "c1" })
+  expect failed "The realtime session ended before the support call completed"
+}

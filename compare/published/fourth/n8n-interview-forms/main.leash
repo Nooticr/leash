@@ -1,0 +1,194 @@
+/// An interview by form: a researcher agent asks one open question after another until the person
+/// asks to stop; each answer is kept as it comes, then the transcript is shown and goes in a sheet.
+
+use roles { owner, guest, system }
+use tools { write_file }
+
+policy {
+  keep journals 1d          // what a session holds lives a day; the sheet is what stays
+  keep notes 1d
+  egress allow ["sheets.googleapis.com", "oauth2.googleapis.com", "api.groq.com"]
+}
+
+type Kind = "start_interview" | "next_question" | "stop_interview"
+type Row {
+  timestamp: Text
+  type_of:   Kind
+  question:  Text untrusted
+  answer:    Text untrusted
+}
+type Decision {
+  stop_interview: Bool      /// true when the person asked to stop
+  question: Text?           /// the next question; none when the interview stops
+}
+type Turn { user: Text untrusted, assistant: Text }
+
+fn topic() -> Text = "Your experience preparing for and taking the UK practical driving test"
+
+agent researcher {
+  provider: openai
+  url:      "https://api.groq.com/openai/v1"
+  key:      GROQ_API_KEY
+  model:    "llama-3.2-90b-text-preview"
+  system:   """
+    You are a user research expert interviewing a user on the topic of "{topic()}".
+    * Your task is to ask open-ended questions relevant to the interview topic.
+    * Ask only one question at a time. Analyse the previous question and ask new question each time. If there is an opportunity to dig deeper into a previous answer, do so but limit to 1 follow-on question.
+    * Keep asking questions until the user requests to stop the interview.
+    * Use a friendly and polite tone when asking questions.
+    * If the user answers are irrelevant to the question, ask the question again or move on to another question.
+    * If the user's answer is beyond the scope of the interview, ignore the answer and ask if the user would like to stop the interview.
+    """
+}
+
+// ---- What is kept of each session, for a day: a list of rows under the session's id ----
+
+type Push { session_id: Text, name: Text untrusted, row: Row }
+type Session { name: Text untrusted, rows: List<Row> }
+signal pushed: Push
+
+workflow session(push: Push) -> Int {
+  on signal pushed as system
+  one per push.session_id
+  shows Session
+  notes { kept: List<Row> = [] }
+  note kept += push.row
+  show Session { name: push.name, rows: kept }
+  return kept.len
+}
+
+// ---- The interview ----
+
+api sheets {
+  url: "https://sheets.googleapis.com/v4"
+  oauth { token: "https://oauth2.googleapis.com/token"  client: GOOGLE_CLIENT  secret: GOOGLE_SECRET  refresh: GOOGLE_REFRESH }
+  tool append(sheet: Text, values: List<List<Text>>) -> Json post "/spreadsheets/{sheet}/values/transcripts:append?valueInputOption=USER_ENTERED" "Adds rows under the last."
+}
+
+workflow interview(
+  /// What is your name?
+  name: Text untrusted,
+) -> Document {
+  label: "UK Practical Driving Test Satisfaction Interview"
+  expose "/driving-lessons-survey" as guest {
+    describe: "Thank you for taking part. This is an interview by an AI agent: it asks until you say stop."
+    open:  yes
+    page:  yes
+    files: "transcripts"
+  }
+  access { run: [guest, owner]  decide: [guest, owner] }
+  agent: researcher
+  on fail { retry 2  notify owner "An interview broke off"  abort }
+
+  let id = uuid()
+  let began = now()
+  let first = Row { timestamp: began, type_of: "start_interview", question: "What is your name?", answer: name }
+  emit pushed(Push { session_id: id, name: name, row: first })
+
+  rows = repeat until over {
+    let turns = previous(all_turns) ?? []
+    let said = previous(answer) ?? "Hello, my name is {name}"
+    task ask_next -> next: Decision {
+      history: turns.take_last(5)
+      goal: "{said}"
+      ensure next.stop_interview || (next.question ?? "").words >= 3 else "a question, or stop_interview"
+      ensure (next.question ?? "").words <= 80
+    }
+    let over = next.stop_interview
+    answer = if !over {
+      filled = repeat until typed.trim != "" {          // the form's answer is required
+        ask guest -> typed: Text { label: "Please answer the question or type \"stop interview\" to end the interview."  show: next.question }
+        yield typed
+      }
+      yield filled
+    } else { yield "None" }
+    let at = now()
+    let row = Row { timestamp: at, type_of: if over { "stop_interview" } else { "next_question" }, question: next.question ?? "None", answer: answer }
+    emit pushed(Push { session_id: id, name: name, row: row })
+    let all_rows = (previous(all_rows) ?? [first]) + [row]
+    let all_turns = turns + [Turn { user: said, assistant: next.question ?? "" }]
+    yield all_rows
+  }
+
+  for r in rows {
+    call append(sheet: "1wKjVdm7HeufJkHrUJn_bW9bFI_blm0laoI_jgXKDe0Q", values: [cells(id, name, r).vouch("cells of a sheet people read: written down, never followed")]) -> done: Json
+  }
+  call write_file(path: "transcripts/{id}.html", text: page(name, rows).vouch("escaped, for a browser")) -> written: Text
+  return "transcripts/{id}.html"
+}
+
+fn cells(id: Text, name: Text, r: Row) -> List<Text> {
+  ["session_{id}", r.timestamp, name, "{r.type_of}", r.question, r.answer]
+}
+
+fn esc(t: Text) -> Text = t.replace("&", "&amp;").replace("<", "&lt;")
+
+fn page(name: Text, rows: List<Row>) -> Text {
+  let lines = rows.filter(r => r.type_of == "next_question").map(r =>
+    "<li><small>{r.timestamp.day_in("UTC").formatted("DD MMM")}, {r.timestamp.time_in("UTC")}</small><p><b>{esc(r.question)}</b></p><p>{esc(r.answer)}</p></li>")
+  "<!doctype html><title>{esc(name)}</title><h1>Thanks for Completing the Interview!</h1><ol>{lines.join("")}</ol>"
+}
+
+/// What was said in an interview, by the id of its session.
+workflow transcript(session_id: Text) -> Text {
+  expose "/ai-interview-transcripts" as guest { open: yes  page: yes }
+  access { run: [guest, owner] }
+  let s = session.status(session_id)
+  return if s.shown == none {
+    "404 Not Found\nThe requested session does not exist.\nYour session may have expired."
+  } else {
+    "Thanks for Completing the Interview!\n{s.shown.rows.filter(r => r.type_of == "next_question").map(r => "{r.timestamp}\n{r.question}\n{r.answer}").join("\n\n")}"
+  }
+}
+
+test "two questions, then stop: every message in the sheet, under its session" {
+  clock "2027-03-01T09:30:00Z"
+  run interview(name: "Ana") as guest
+  task ask_next when round == 1 returns Decision { stop_interview: false, question: "How did you prepare for the test?" }
+  task ask_next when said.contains("lessons") returns Decision { stop_interview: false, question: "What did your instructor do well?" }
+  task ask_next when said == "stop interview" returns Decision { stop_interview: true }
+  answer typed with provide "  "
+  answer typed with provide "Thirty lessons, and my <b>mother</b>."
+  answer typed with provide "stop interview"
+  tool append returns {}
+  tool write_file returns "ok"
+  expect told ask_next "Hello, my name is Ana"
+  expect called append 4 times
+  expect emitted pushed 4 times
+  expect emitted pushed(row: Row { timestamp: "2027-03-01T09:30:00Z", type_of: "stop_interview", question: "None", answer: "None" })
+  expect result.ends_with(".html")
+}
+
+test "the agent answers something else than its form: asked again" {
+  run interview(name: "Ana") as guest
+  task ask_next returns Decision { stop_interview: false } then returns Decision { stop_interview: true }
+  tool append returns {}
+  tool write_file returns "ok"
+  expect called append 2 times
+}
+
+test "the interview waits for as long as it takes" {
+  run interview(name: "Ana") as guest
+  task ask_next returns Decision { stop_interview: false, question: "How did you prepare?" }
+  later 30d
+  expect waiting
+}
+
+test "a session keeps its rows in order" {
+  given kept = [Row { timestamp: "2027-03-01T09:30:00Z", type_of: "start_interview", question: "What is your name?", answer: "Ana" }]
+  run session(push: Push { session_id: "s", name: "Ana", row: Row { timestamp: "2027-03-01T09:31:00Z", type_of: "next_question", question: "How?", answer: "Well" } }) as system
+  expect result == 2
+  expect kept.first.question == "What is your name?"
+  expect kept.last.question == "How?"
+}
+
+test "a session nobody had" {
+  run transcript(session_id: "nope") as guest
+  expect result.contains("404 Not Found")
+}
+
+test "a transcript is shown" {
+  given session("s") done returns 2 shows Session { name: "Ana", rows: [Row { timestamp: "2027-03-01T09:31:00Z", type_of: "next_question", question: "How?", answer: "Well" }] }
+  run transcript(session_id: "s") as guest
+  expect result.contains("How?")
+}

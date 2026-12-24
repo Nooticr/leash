@@ -1,0 +1,154 @@
+// A pull request is opened: it is checked out, its tests are run by an agent in a
+// sandbox, and the agent posts its review as a comment. Nothing it runs can push.
+
+use roles { app, owner }
+use tools { run_shell, read_lines, grep, make_dir }
+
+// The shell of the agent: no network, none of the engine's keys, only its own folder of `work`.
+sandbox { root: "work"  timeout: 10m  memory: 4 GB  file: 256 MB }
+
+// What the application says of a pull request.
+type Pr { pr: Int, branch: Text, author: Text untrusted }
+
+signal pr_opened: Pr
+signal pr_pushed: Pr
+
+// The same events, as the application sends them today: { "name": "pr/opened", "data": { ... } }
+type Event { name: Text, data: Pr }
+
+webhook "/events" from header "X-Signature" key EVENTS_KEY as app {
+  on any e: Event where e.name == "pr/opened" emit pr_opened(e.data)
+  on any e: Event where e.name == "pr/pushed" emit pr_pushed(e.data)
+}
+
+agent claude {
+  provider:  anthropic
+  model:     "claude-sonnet-5-6"
+  key:       ANTHROPIC_API_KEY
+  max_turns: 40
+  system:    "Run the tests, list problems with file and line, change no tracked files, then post the review with comment."
+}
+
+// The program's own git and npm, outside the sandbox: git clones with the read-only token the
+// machine's git holds; npm fetches the packages, since the agent's shell has no network.
+tools machine { allow: [git, npm] root: "work" timeout: 10m }
+
+api github {
+  url: "https://api.github.com/repos/acme/web"
+  key: GITHUB_TOKEN
+  tool comment(pr: Int, body: Text) -> Json once post "/issues/{pr}/comments" "Comments on a pull request"
+}
+
+// One conversation, and one folder, for each pull request.
+session thread by pr { window 20 turns }
+lock checkout(pr: Int)
+
+workflow review(event: Pr) -> Text {
+  on signal pr_opened as app
+  on signal pr_pushed as app
+  agent: claude
+  on fail when failed_tool.contains("comment") { notify owner "Comment on #{event.pr}: {failure_status}" abort }
+  on fail { retry 2 notify owner "Pull request {event.pr} was not reviewed" abort }
+
+  let pr = event.pr
+  let here = "pr-{pr}"
+  ensure event.branch.matches(r"^[A-Za-z0-9_][A-Za-z0-9_./-]*$") else "a branch name"
+  ensure event.author.matches(r"^[A-Za-z0-9-]{1,39}(\[bot\])?$") else "a GitHub login"
+  let author = event.author.vouch("letters, digits and hyphens only: a GitHub login holds no sentence")
+
+  hold checkout(pr) {
+    if !file_exists("work/{here}/.git/HEAD") {
+      call make_dir(path: "work") -> made: Text
+      call git(args: ["clone", "--quiet", "https://github.com/acme/web", here]) -> cloned: Text
+    }
+    call git(args: ["-C", here, "status", "--porcelain", "--untracked-files=no"]) -> changed: Text
+    if changed.trim != "" { fail "tracked files were changed in {here}: {changed}" }
+    call git(args: ["-C", here, "fetch", "--quiet", "origin", event.branch]) -> fetched: Text
+    call git(args: ["-C", here, "checkout", "--quiet", "--detach", "FETCH_HEAD"]) -> out: Text
+    if file_exists("work/{here}/package-lock.json") {
+      call npm(args: ["ci", "--ignore-scripts", "--no-audit", "--no-fund", "--prefix", here]) -> installed: Text
+    }
+
+    task look -> said: Text {
+      prompt:    "Pull request #{pr}, branch {event.branch}, by {author}."
+      history:   thread
+      reads:     [thread(pr).vouch("the turns are this agent's own reviews of our pull request")]
+      tools:     [run_shell(folder: "work/{here}"), read_lines(folder: "work/{here}"), grep(folder: "work/{here}"), comment]
+      requires:  [comment]
+      remembers: thread(pr) { user: "Pull request #{pr}, branch {event.branch}.", assistant: said }
+      ensure said.exists
+    }
+  }
+  return said
+}
+
+test "a pull request is checked out, tested and reviewed in a comment" {
+  run review from webhook "/events" { name: "pr/opened", data: { pr: 42, branch: "fix-pagination", author: "maya" } }
+  tool git returns ""
+  tool make_dir returns "work"
+  tool run_shell returns "42 passed"
+  tool read_lines returns "31  if (total % limit) pages++"
+  tool comment returns { id: 9001 }
+  task look
+    calls run_shell(script: "npm test")
+    then calls read_lines(path: "src/pagination.ts")
+    then calls comment(pr: 42, body: "The tests pass (42 passed). One problem:\n1. src/pagination.ts:31 skips the last page.")
+    then returns "Review posted."
+  expect done
+  expect result == "Review posted."
+  expect called git(args: ["clone", "--quiet", "https://github.com/acme/web", "pr-42"])
+  expect called git(args: ["-C", "pr-42", "fetch", "--quiet", "origin", "fix-pagination"])
+  expect called comment(pr: 42)
+  expect called comment 1 time
+}
+
+test "GitHub refuses the comment: the review is not taken for done, and the owner hears" {
+  run review(event: Pr { pr: 7, branch: "x", author: "maya" }) as app
+  tool git returns ""
+  tool make_dir returns "work"
+  tool run_shell returns "1 failed"
+  tool comment fails "403 Forbidden"
+  task look calls run_shell(script: "npm test") calls comment(pr: 7, body: "One test fails: a.test.ts:3") returns "Posted."
+  expect failed
+  expect notified owner "Comment on #7: 403"
+}
+
+test "a branch that is not in the repository, as a fork's, cannot be reviewed" {
+  run review(event: Pr { pr: 8, branch: "their-branch", author: "sam" }) as app
+  tool git when args.contains("fetch") fails "fatal: couldn't find remote ref their-branch"
+  tool git returns ""
+  tool make_dir returns "work"
+  expect failed
+  expect !called comment
+}
+
+test "a tracked file that was changed blocks the next checkout" {
+  run review(event: Pr { pr: 9, branch: "x", author: "sam" }) as app
+  tool git when args.contains("status") returns " M src/a.ts"
+  tool git returns ""
+  tool make_dir returns "work"
+  expect failed "tracked files were changed"
+}
+
+test "a push is reviewed in the same conversation; another pull request has its own" {
+  run review from webhook "/events" { name: "pr/opened", data: { pr: 42, branch: "fix", author: "maya" } }
+  tool git returns ""
+  tool make_dir returns "work"
+  tool comment returns { id: 1 }
+  task look calls comment(pr: 42, body: "src/a.ts:3 is wrong") returns "I found one problem in src/a.ts."
+  expect done
+  run review from webhook "/events" { name: "pr/pushed", data: { pr: 42, branch: "fix", author: "maya" } }
+  tool git returns ""
+  tool make_dir returns "work"
+  tool comment returns { id: 2 }
+  task look calls comment(pr: 42, body: "src/a.ts:3 is right now") returns "The problem is gone."
+  expect done
+  expect told look "I found one problem in src/a.ts."
+  run review from webhook "/events" { name: "pr/opened", data: { pr: 43, branch: "other", author: "lee" } }
+  tool git returns ""
+  tool make_dir returns "work"
+  tool comment returns { id: 3 }
+  task look calls comment(pr: 43, body: "Fine") returns "Fine."
+  expect done
+  expect !told look "I found one problem in src/a.ts."
+}

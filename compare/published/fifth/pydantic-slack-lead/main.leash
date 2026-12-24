@@ -1,0 +1,286 @@
+// A Slack lead qualifier: who joined, are they a lead, and the five best each morning.
+use roles { slack, ops }
+
+agent qualifier {
+  provider: openai
+  model:    "gpt-5.2"
+  key:      OPENAI_API_KEY
+  system: """
+    When a new person joins our public Slack, please put together a brief snapshot so we can be most useful to them.
+
+    **What to include**
+
+    1. **Who they are:**  Any details about their professional role or projects (e.g. LinkedIn, GitHub, company bio).
+    2. **Where they work:**  Name of the organisation and its domain.
+    3. **How we can help:**  On a scale of 1–5, estimate how likely they are to benefit from **Pydantic Logfire**
+       (our paid observability tool) based on factors such as company size, product maturity, or AI usage.
+       *1 = probably not relevant, 5 = very strong fit.*
+
+    **Our products (for context only)**
+    • **Pydantic Validation** – Python data-validation (open source)
+    • **Pydantic AI** – Python agent framework (open source)
+    • **Pydantic Logfire** – Observability for traces, logs & metrics with first-class AI support (commercial)
+
+    **How to research**
+
+    • Use the provided DuckDuckGo search tool to research the person and the organization they work for, based on the email domain or what you find on e.g. LinkedIn and GitHub.
+    • If you can't find enough to form a reasonable view, return **None**.
+    """
+}
+
+type Profile {
+  first_name:   Text? untrusted,
+  last_name:    Text? untrusted,
+  display_name: Text? untrusted,
+  email:        Text untrusted
+}
+
+type Analysis {
+  profile:             Profile,
+  organization_name:   Text,
+  organization_domain: Text,
+  job_title:           Text,
+  relevance:           Int,   /// Estimated fit for Pydantic Logfire: 1 = low, 5 = high
+  summary:             Text   /// One-sentence welcome note summarising who they are and how we might help
+}
+
+// what is kept between the mornings, under the person's email
+type Lead { email: Text, analysis: Analysis }
+queue analyses: Lead by email at most 1000 attempts
+
+api duckduckgo {
+  url: "https://html.duckduckgo.com"
+  tool result_page(q: Text) -> Text untrusted reads get "/html/" "One page of DuckDuckGo's results, as HTML."
+}
+
+type Found { title: Text untrusted, href: Text untrusted, body: Text untrusted }
+
+/// Searches DuckDuckGo for the given query and returns the results.
+workflow duckduckgo_search(query: Text) -> List<Found> {
+  call result_page(q: query) -> page: Text
+  let results = page.replace("\n", " ").split("class=\"result__a\"").skip(1)
+  return results.map(r => Found {
+      title: (r.capture("^[^>]*>(.*?)</a>") ?? "").replace_all("<[^>]*>", ""),
+      href:  r.capture("^[^>]*href=\"([^\"]*)\"") ?? "",
+      body:  (r.capture("class=\"result__snippet\"[^>]*>(.*?)</a>") ?? "").replace_all("<[^>]*>", "")
+  })
+}
+
+api slack {
+  url:     "https://slack.com/api"
+  key:     SLACK_API_KEY
+  timeout: 5s
+  tries:   1
+  tool post_message(channel: Text, blocks: List<Json>) -> Json post "/chat.postMessage" "Posts a message to a Slack channel."
+}
+
+fn element(name: Text, value: Text?) -> Text {
+  match value {
+    none => "  <{name}>null</{name}>"
+    v    => "  <{name}>{v.escape_html}</{name}>"
+  }
+}
+
+fn as_xml(p: Profile) -> Text {
+  """
+  <profile>
+  {element("first_name", p.first_name)}
+  {element("last_name", p.last_name)}
+  {element("display_name", p.display_name)}
+  {element("email", p.email)}
+  </profile>
+  """
+}
+
+fn header(words: Text) -> Json {
+  { type: "header", text: { type: "plain_text", text: words } }
+}
+
+fn slack_blocks(a: Analysis, relevance: Text) -> List<Json> {
+  let name = a.profile.display_name ?? "None"
+  [
+    { type: "markdown", text: "[{name}](mailto:{a.profile.email}), {a.job_title} at [**{a.organization_name}**](https://{a.organization_domain}) {relevance}" },
+    { type: "markdown", text: a.summary }
+  ]
+}
+
+workflow send_slack_message(channel: Text, blocks: List<Json>) -> Text {
+  call post_message(channel: channel, blocks: blocks.vouch("two private channels of ours, read by people")) -> answer: Json
+  if !(answer.at("ok")?.bool ?? false) {
+    fail "Failed to send to Slack: {answer.at("error")?.text ?? "Unknown error"}"
+  }
+  return "sent"
+}
+
+// What the address takes. A body that is none of these is refused before a run begins (400: a route has
+// no way to answer JSON with a status of its own, see the BEHAVIOURS).
+type Kind = "url_verification" | "event_callback"
+type Joined = "team_join"
+type User { profile: Profile }
+type Event { type: Joined, user: User }
+type Payload { type: Kind, challenge: Json?, event: Event? }
+
+workflow process_webhook(payload: Payload) -> Json {
+  route post "/" as slack { open: yes  body: payload }
+  if payload.type == "url_verification" {
+    return { challenge: payload.challenge }
+  }
+  if payload.event == none {
+    fail "an event_callback with no event"
+  }
+  spawn process_slack_member(payload.event.user.profile) -> _member
+  return { status: "OK" }
+}
+
+workflow process_slack_member(profile: Profile) -> Analysis? {
+  agent: qualifier
+  on fail { retry 1  notify ops "{profile.email} was not qualified: {failure_reason}"  abort }
+  let prompt = as_xml(profile)
+  task analyze_profile -> analysis: Analysis? {
+    goal:  "{prompt}"
+    tools: [duckduckgo_search]
+    ensure analysis == none || (analysis.relevance >= 1 && analysis.relevance <= 5) else "relevance is 1 to 5"
+  }
+  if analysis != none {
+    let lead = analysis.vouch("it goes to two private channels of ours and nowhere else, and people read it")
+    add analyses Lead { email: lead.profile.email, analysis: lead } replacing
+    run send_slack_message("#new-slack-leads", [header("New Slack member with score {lead.relevance}/5"), { type: "divider" }] + slack_blocks(lead, "")) -> _sent
+  }
+  return analysis
+}
+
+workflow send_daily_summary() -> Int {
+  schedule cron "0 8 * * *" zone "UTC" as ops
+  leads = for lead in analyses.ready {
+    yield lead
+  }
+  if leads.is_empty {
+    return 0
+  }
+  let top = leads.sort_by(l => 0 - l.analysis.relevance).take(5)
+  let blocks = [header("Top {top.len} new Slack members from the last 24 hours")] + top.flat_map(l => [{ type: "divider" }] + slack_blocks(l.analysis, "({l.analysis.relevance}/5)"))
+  run send_slack_message("#daily-slack-leads-summary", blocks) -> sent {
+    on fail { skip }
+  }
+  if sent == none {
+    // a run that fails with items in hand keeps them for five minutes: hand them back first
+    for lead in leads {
+      defer analyses lead for 1s "the summary was not sent"
+    }
+    let why = work(sent).failed ?? "the summary was not sent"
+    fail "{why}"
+  }
+  for lead in leads {
+    close analyses lead done "in the summary"
+  }
+  return top.len
+}
+
+fn sample(email: Text, relevance: Int) -> Analysis {
+  Analysis {
+    profile: Profile { first_name: "Samuel", last_name: none, display_name: "Samuel Colvin", email: email },
+    organization_name: "Pydantic", organization_domain: "pydantic.dev", job_title: "Founder",
+    relevance: relevance, summary: "Samuel makes Pydantic."
+  }
+}
+
+test "Slack asks whether the address is ours" {
+  run process_webhook(payload: { type: "url_verification", challenge: "abc" }) as slack
+  expect result == { challenge: "abc" }
+}
+
+test "somebody joins: OK at once, and the work begins behind" {
+  run process_webhook(payload: { type: "event_callback", event: { type: "team_join", user: { profile: { email: "samuel@pydantic.dev", first_name: "Samuel" } } } }) as slack
+  expect result == { status: "OK" }
+  expect begun process_slack_member(profile: { email: "samuel@pydantic.dev", first_name: "Samuel" })
+}
+
+test "an event_callback with no event begins nothing" {
+  run process_webhook(payload: { type: "event_callback" }) as slack
+  expect failed "no event"
+  expect !event run.spawned
+}
+
+test "a lead is stored and posted" {
+  run process_slack_member(profile: Profile { first_name: "Samuel", last_name: "Colvin", display_name: "Samuel <Colvin>", email: "samuel@pydantic.dev" }) as slack
+  task analyze_profile calls duckduckgo_search(query: "samuel pydantic.dev") returns sample("samuel@pydantic.dev", 5)
+  tool result_page returns "<a rel=\"nofollow\" class=\"result__a\" href=\"https://pydantic.dev\"><b>Pydantic</b> Services</a> <a class=\"result__snippet\" href=\"#\">Data <b>validation</b>.</a>"
+  tool post_message returns { ok: true }
+  expect done
+  expect begun duckduckgo_search
+  expect told analyze_profile "<profile>"
+  expect told analyze_profile "<last_name>Colvin</last_name>"
+  expect told analyze_profile "Samuel &lt;Colvin&gt;"
+  expect called post_message(channel: "#new-slack-leads", blocks: [
+      { type: "header", text: { type: "plain_text", text: "New Slack member with score 5/5" } },
+      { type: "divider" },
+      { type: "markdown", text: "[Samuel Colvin](mailto:samuel@pydantic.dev), Founder at [**Pydantic**](https://pydantic.dev) " },
+      { type: "markdown", text: "Samuel makes Pydantic." }
+  ])
+}
+
+test "nothing found: nothing is stored, nothing is posted" {
+  run process_slack_member(profile: sample("x@y.z", 1).profile) as slack
+  task analyze_profile returns none
+  expect done
+  expect !called post_message
+}
+
+test "a relevance of 6 is not accepted" {
+  run process_slack_member(profile: sample("x@y.z", 1).profile) as slack
+  task analyze_profile returns sample("x@y.z", 6) then returns sample("x@y.z", 4)
+  tool post_message returns { ok: true }
+  expect result == sample("x@y.z", 4)
+}
+
+test "Slack says 200 and ok: false" {
+  run process_slack_member(profile: sample("x@y.z", 1).profile) as slack
+  task analyze_profile returns sample("x@y.z", 4)
+  tool post_message returns { ok: false, error: "channel_not_found" }
+  expect failed "Failed to send to Slack: channel_not_found"
+}
+
+test "the morning: best first, once each; a failed sending keeps them; then the store is empty" {
+  run process_slack_member(profile: sample("a@y.z", 1).profile) as slack
+  task analyze_profile returns sample("a@y.z", 2)
+  tool post_message returns { ok: true }
+  run process_slack_member(profile: sample("b@y.z", 1).profile) as slack
+  task analyze_profile returns sample("b@y.z", 4)
+  tool post_message returns { ok: true }
+  run process_slack_member(profile: sample("a@y.z", 1).profile) as slack
+  task analyze_profile returns sample("a@y.z", 5)
+  tool post_message returns { ok: true }
+  run send_daily_summary() as ops
+  tool post_message returns { ok: false, error: "down" }
+  expect failed "Failed to send to Slack: down"
+  later 2s
+  run send_daily_summary() as ops
+  tool post_message returns { ok: true }
+  expect result == 2
+  expect called post_message(channel: "#daily-slack-leads-summary", blocks: [
+      { type: "header", text: { type: "plain_text", text: "Top 2 new Slack members from the last 24 hours" } },
+      { type: "divider" },
+      { type: "markdown", text: "[Samuel Colvin](mailto:a@y.z), Founder at [**Pydantic**](https://pydantic.dev) (5/5)" },
+      { type: "markdown", text: "Samuel makes Pydantic." },
+      { type: "divider" },
+      { type: "markdown", text: "[Samuel Colvin](mailto:b@y.z), Founder at [**Pydantic**](https://pydantic.dev) (4/5)" },
+      { type: "markdown", text: "Samuel makes Pydantic." }
+  ])
+  run send_daily_summary() as ops
+  expect result == 0
+  expect !called post_message
+}
+
+test "seven leads: five are sent, all seven are cleared, equal ones as they came" {
+  given queue analyses has [
+    Lead { email: "1@y.z", analysis: sample("1@y.z", 3) }, Lead { email: "2@y.z", analysis: sample("2@y.z", 3) },
+    Lead { email: "3@y.z", analysis: sample("3@y.z", 5) }, Lead { email: "4@y.z", analysis: sample("4@y.z", 1) },
+    Lead { email: "5@y.z", analysis: sample("5@y.z", 3) }, Lead { email: "6@y.z", analysis: sample("6@y.z", 4) },
+    Lead { email: "7@y.z", analysis: sample("7@y.z", 2) }
+  ]
+  run send_daily_summary() as ops
+  tool post_message when blocks.to_json.find_all("mailto:(.)").join("") == "36125" returns { ok: true }
+  expect result == 5
+  run send_daily_summary() as ops
+  expect result == 0
+}

@@ -4,7 +4,7 @@
 
 (What a run costs in Leash, Python and LangGraph under the same settings: [`fair/`](fair/README.md).)
 
-(Thirty-four workflows of Temporal, LangGraph, Inngest and others, written by readers who had only the book, and what they could not write: [`published/`](published/README.md).)
+(Sixty-nine workflows of Temporal, LangGraph, Inngest and others, written by readers who had only the book, and what they could not write: [`published/`](published/README.md).)
 
 The five agent workflows of Anthropic's cookbook
 ([`patterns/agents`](https://github.com/anthropics/anthropic-cookbook/tree/main/patterns/agents),

@@ -1,0 +1,121 @@
+// Four small workflows to go back in. `leash history` lists the points of a run, `leash fork` begins
+// a new run from one of them; the old run stays as it was.
+
+use roles { person }
+
+api words {
+  url:   WORDS_URL
+  tries: 1
+  tool pick_topic() -> Text get "/topic" "Something to joke about."
+}
+
+// generate_topic -> write_joke. Only a task, a call, a question or a `run` is a point to go back to, so the
+// joke, which is computed, is a workflow of its own.
+workflow write_joke(topic: Text) -> Text {
+  say "writing the joke"
+  return "Why do {topic} disappear? They elope!"
+}
+
+workflow joke() -> Text {
+  call pick_topic() -> generate_topic: Text
+  run write_joke(generate_topic) -> written
+  return written
+}
+
+// ask_human -> final_step, with a list that each step adds to.
+workflow greeting(value: List<Text> = []) -> List<Text> {
+  ask person -> ask_human: Text { label: "What is your name?" }
+  let greeted = value + ["Hello, {ask_human}!"]
+  let final_step = greeted + ["Done"]
+  return final_step
+}
+
+// ask_name -> ask_age -> final
+workflow form(value: List<Text> = []) -> List<Text> {
+  ask person -> ask_name: Text { label: "What is your name?" }
+  let named = value + ["name:{ask_name}"]
+  ask person -> ask_age: Text { label: "How old are you?" }
+  let aged = named + ["age:{ask_age}"]
+  return aged + ["Done"]
+}
+
+// The same form as one step of another workflow.
+workflow parent(value: List<Text> = []) -> List<Text> {
+  let start = value
+  run form(start) -> subgraph_node
+  return subgraph_node
+}
+
+test "replay: the joke is written again, the topic is not picked again" {
+  run joke() as person
+  tool pick_topic returns "socks in the dryer"
+  expect result == "Why do socks in the dryer disappear? They elope!"
+
+  fork before write_joke
+  expect result == "Why do socks in the dryer disappear? They elope!"
+  expect said "writing the joke"
+}
+
+test "fork: another topic, from the same point" {
+  run joke() as person
+  tool pick_topic returns "socks in the dryer"
+  expect result.contains("socks")
+
+  fork before write_joke with generate_topic = "chickens"
+  expect result == "Why do chickens disappear? They elope!"
+}
+
+test "replay and fork from before a question: it is asked again" {
+  run greeting() as person
+  answer ask_human with provide "Alice"
+  expect result == ["Hello, Alice!", "Done"]
+
+  fork before ask_human
+  expect waiting
+
+  fork before ask_human with value = ["forked"]
+  answer ask_human with provide "Bob"
+  expect result == ["forked", "Hello, Bob!", "Done"]
+}
+
+test "fork between two questions: the first is not asked again" {
+  run form() as person
+  answer ask_name with provide "Alice"
+  answer ask_age with provide "30"
+  expect result == ["name:Alice", "age:30", "Done"]
+
+  fork before ask_age with named = ["name:Alice", "modified"]
+  expect waiting
+
+  fork before ask_age with named = ["name:Alice", "modified"]
+  answer ask_age with provide "31"
+  expect result == ["name:Alice", "modified", "age:31", "Done"]
+}
+
+test "from before the subgraph: all of it is played again" {
+  run parent() as person
+  answer ask_name with provide "Alice"
+  answer ask_age with provide "30"
+  expect result == ["name:Alice", "age:30", "Done"]
+
+  fork before form with start = ["forked"]
+  answer ask_name with provide "Bob"
+  answer ask_age with provide "5"
+  expect result == ["forked", "name:Bob", "age:5", "Done"]
+}
+
+test "from inside the subgraph: what was answered before is kept" {
+  run parent() as person
+  answer ask_name with provide "Alice"
+  answer ask_age with provide "30"
+  expect result == ["name:Alice", "age:30", "Done"]
+
+  fork before ask_age with named = ["name:Alice", "forked"]
+  answer ask_age with provide "31"
+  expect result == ["name:Alice", "forked", "age:31", "Done"]
+}
+
+test "nobody says a name" {
+  run form() as person
+  expect waiting
+}

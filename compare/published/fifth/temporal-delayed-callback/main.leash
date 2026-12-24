@@ -1,0 +1,198 @@
+// Delayed callbacks, three ways: a webhook that comes in, a POST that goes out later, a job that calls back.
+use roles { psp, client, worker, ops }
+
+// ---- 1. a payment comes in for an order, whose run may or may not be there ----
+
+type Order { order_id: Text, amount: Number }
+type Payment { payment_id: Text, amount: Number }
+type OrderNews { order: Order, payment: Payment? }
+
+signal payment_received: OrderNews
+
+api payments {
+  url:     PAYMENTS_URL
+  timeout: 30s
+  tool process_payment(payment_id: Text, amount: Number) -> Text once by payment_id post "/payments" "Processes a payment."
+}
+
+workflow order(first: OrderNews) -> Text {
+  on signal payment_received as psp
+  one per "order-{first.order.order_id}"
+  let id = first.order.order_id
+  say "Order {id}: waiting for payment webhook"
+  payment = if first.payment != none {
+    yield first.payment
+  } else {
+    wait for signal payment_received where news.order.order_id == id timeout 24h -> news
+    yield news?.payment
+  }
+  if payment == none {
+    return "Order {id}: timed out waiting for payment"
+  }
+  say "Payment signal received: {payment.payment_id}"
+  call process_payment(payment_id: payment.payment_id, amount: payment.amount) -> said: Text {
+    on fail transient { retry 20 backoff 1s up to 100s }
+    on fail { notify ops "Payment {payment.payment_id} of order {id} was not processed: {failure_reason}"  abort }
+  }
+  return said
+}
+
+type Taken { ok: Bool }
+
+workflow payment_webhook(order_id: Text, payment: Payment, order_amount: Number? = none) -> Taken {
+  route post "/orders/{order_id}/payment" as psp { open: yes }
+  emit payment_received(OrderNews { order: Order { order_id: order_id, amount: order_amount ?? payment.amount }, payment: payment })
+  return Taken { ok: true }
+}
+
+workflow place_order(order_id: Text, amount: Number) -> Text {
+  route post "/orders" as client { open: yes }
+  spawn order(OrderNews { order: Order { order_id: order_id, amount: amount }, payment: none }) -> run_id
+  return run_id
+}
+
+type Standing { state: Text, result: Text? }
+
+workflow order_status(order_id: Text) -> Standing {
+  route get "/orders/{order_id}" as client { open: yes }
+  let o = order.status("order-{order_id}")
+  return Standing { state: "{o.state}", result: o.result }
+}
+
+// ---- 2. a callback that goes out after a while ----
+
+api web {
+  timeout: 5m
+  tries:   1
+  tool send_callback(to: Url, data: Json) -> Json post "{to}" body data "Sends a callback."
+}
+
+workflow delayed_callback(callback_url: Url, data: Json, delay_seconds: Int) -> Json {
+  say "Sleeping {delay_seconds}s before calling {callback_url}"
+  wait delay_seconds * 1s
+  call send_callback(to: callback_url, data: data) -> answer: Json {
+    on fail transient, auth, quota, validation, capability, unavailable, other { retry 1000000 backoff 1s up to 100s }
+    on fail { notify ops "The callback to {callback_url} was not delivered: {failure_reason}"  abort }
+  }
+  say "Callback delivered to {callback_url}"
+  return answer
+}
+
+workflow schedule_callback(callback_url: Url, data: Json, delay_seconds: Int) -> Text {
+  route post "/callbacks" as client { open: yes }
+  spawn delayed_callback(callback_url, data, delay_seconds) -> run_id
+  return run_id
+}
+
+// ---- 3. a job done elsewhere, which calls back with a token ----
+
+type Done { token: Text, result: Text }
+signal job_done: Done
+
+api jobs {
+  url: JOBS_URL
+  tool submit_job(payload: Json, callback_url: Text, task_token: Text) -> Text once by task_token post "/jobs" "Submits a job, and answers its id."
+}
+
+workflow job(token: Text, payload: Json, callback_url: Text) -> Text {
+  one per token
+  call submit_job(payload: payload, callback_url: callback_url, task_token: token) -> job_id: Text
+  say "Job {job_id} submitted; waiting for async callback"
+  wait for signal job_done where d.token == token timeout 30d -> d
+  if d == none {
+    fail "job {job_id} never called back"
+  }
+  return d.result
+}
+
+workflow start_job(payload: Json, callback_url: Text = "https://your-api.example.com/callback") -> Text {
+  route post "/jobs" as client { open: yes }
+  let token = uuid()
+  spawn job(token, payload, callback_url) -> run_id
+  return run_id
+}
+
+workflow callback(token: Text, result: Text) -> HttpReply {
+  route post "/callback" as worker { open: yes  reply: text }
+  let j = job.status(token)
+  if !j.alive {
+    return HttpReply { status: 404  body: "no job waits for this token" }
+  }
+  emit job_done(Done { token: token, result: result })
+  return HttpReply { status: 200  body: "ok" }
+}
+
+// ---- tests ----
+
+fn news(id: Text, paid: Text?) -> OrderNews {
+  OrderNews { order: Order { order_id: id, amount: 99.99 }, payment: if paid == none { none } else { Payment { payment_id: paid, amount: 99.99 } } }
+}
+
+test "a payment with no run begins one, and is processed" {
+  run order(first: news("o1", "pay-1")) as psp
+  tool process_payment returns "processed pay-1"
+  expect result == "processed pay-1"
+  expect said "Payment signal received: pay-1"
+}
+
+test "a run that waits takes its own payment, not another's" {
+  run order(first: news("o1", none)) as client
+  signal payment_received(news("o2", "pay-2"))
+  later 23h
+  signal payment_received(news("o1", "pay-1"))
+  tool process_payment returns "processed pay-1"
+  expect result == "processed pay-1"
+  expect called process_payment(payment_id: "pay-1", amount: 99.99) 1 times
+}
+
+test "a day with no payment is a result, not a failure" {
+  run order(first: news("o1", none)) as client
+  later 24h
+  expect done
+  expect result == "Order o1: timed out waiting for payment"
+}
+
+test "the webhook says the payment and is answered" {
+  run payment_webhook(order_id: "o1", payment: Payment { payment_id: "pay-1", amount: 5.0 }) as psp
+  expect result.ok
+  expect emitted payment_received
+}
+
+test "nothing goes out before its time, and a failed POST is sent again" {
+  run delayed_callback(callback_url: "https://nord.example/hook", data: { a: 1 }, delay_seconds: 90) as client
+  tool send_callback fails "HTTP 503" then fails "HTTP 404" then returns { ok: true }
+  later 90s
+  later 10s
+  expect result == { ok: true }
+  expect said "Callback delivered to https://nord.example/hook"
+}
+
+test "before the delay is over" {
+  run delayed_callback(callback_url: "https://nord.example/hook", data: { a: 1 }, delay_seconds: 7200) as client
+  later 1h
+  later 59m
+  expect waiting
+  expect !called send_callback
+}
+
+test "a job goes on with what the callback says" {
+  run job(token: "t-1", payload: { x: 1 }, callback_url: "https://me.example/callback") as client
+  tool submit_job returns "job-7"
+  signal job_done(Done { token: "t-2", result: "another's" })
+  signal job_done(Done { token: "t-1", result: "mine" })
+  expect result == "mine"
+  expect called submit_job(task_token: "t-1", callback_url: "https://me.example/callback")
+}
+
+test "a callback for a job that waits" {
+  given job("t-1") running
+  run callback(token: "t-1", result: "r") as worker
+  expect result.status == 200
+  expect emitted job_done(token: "t-1", result: "r")
+}
+
+test "a callback nobody waits for" {
+  run callback(token: "t-1", result: "r") as worker
+  expect result.status == 404
+  expect !emitted job_done
+}

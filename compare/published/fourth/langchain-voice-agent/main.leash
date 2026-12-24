@@ -1,0 +1,104 @@
+/// A sandwich shop's voice agent: what the caller says is written down, an agent answers and
+/// keeps the order, and the answer is read aloud. One run is one connection, and one conversation.
+
+use roles { caller, owner }
+
+policy { egress allow ["api.openai.com", "api.anthropic.com", "api.cartesia.ai"] }
+
+agent ear { provider: openai  model: "gpt-4o-mini-transcribe"  does: speech_to_text }
+
+agent shop {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  system: """
+    You are a helpful sandwich shop assistant. Your goal is to take the user's order.
+    Be concise and friendly.
+    Do NOT use emojis, special characters, or markdown.
+    Your responses will be read by a text-to-speech engine.
+    """
+}
+
+type Voice  { mode: Text, id: Text }
+type Format { container: Text, encoding: Text, sample_rate: Int }
+
+api cartesia {
+  url:    "https://api.cartesia.ai"
+  header: "X-API-Key"
+  key:    CARTESIA_API_KEY
+  headers { "Cartesia-Version": "2024-06-10" }
+  timeout: 20s
+  tool speak(model_id: Text, transcript: Text, voice: Voice, output_format: Format) -> Audio reads post "/tts/bytes" "Reads a text aloud."
+}
+
+/// Add an item to the customer's sandwich order.
+workflow add_to_order(item: Text, quantity: Int) -> Text { return "Added {quantity} x {item} to the order." }
+
+/// Confirm the final order with the customer.
+workflow confirm_order(order_summary: Text) -> Text { return "Order confirmed: {order_summary}. Sending to kitchen." }
+
+type Turn { user: Text, assistant: Text }
+type Heard { said: Text, answer: Text, spoken: Audio }
+
+workflow call() -> Int {
+  label: "Sandwich shop"
+  expose "/voice" as caller { open: yes  page: yes  describe: "Say what you would like" }
+  access { run: [caller, owner]  decide: [caller, owner] }
+  shows Heard
+  on fail { retry 2  notify owner "A call broke off: {failure}"  abort }
+
+  turns = repeat until silent {
+    let before = previous(so_far) ?? []
+    ask caller -> utterance: Audio? { label: "Speak, then stop"  timeout 10m then abort }
+    let silent = utterance == none
+    so_far = if utterance == none { yield before } else {
+      task hear -> said: Text { by: ear  reads: [utterance]  ensure said.words >= 1  within: 20s }
+      say "caller: {said}"
+      task reply -> answer: Text {
+        by:      shop
+        history: before.take_last(50)
+        goal:    "{said}"
+        tools:   [add_to_order, confirm_order]
+        ensure answer.words >= 1 && answer.words <= 80
+        ensure !answer.contains("*") && !answer.contains("#")  else "it is read aloud: no markdown"
+      }
+      say "agent: {answer}"
+      call speak(model_id: "sonic-3", transcript: answer, voice: Voice { mode: "id", id: "f6ff7c0c-e396-40a9-a70b-f7607edb6937" },
+        output_format: Format { container: "wav", encoding: "pcm_s16le", sample_rate: 24000 }) -> spoken: Audio
+      show Heard { said: said, answer: answer, spoken: spoken }
+      yield before + [Turn { user: said, assistant: answer }]
+    }
+    yield so_far
+  }
+  return turns.len
+}
+
+test "an order in two turns: the second one is heard with the first" {
+  run call() as caller
+  answer utterance with provide "a.wav"
+  answer utterance with provide "b.wav"
+  answer utterance with provide none
+  task hear when before.len == 0 returns "Two turkey sandwiches please."
+  task hear when before.len == 1 returns "That is all."
+  task reply when before.len == 0 calls add_to_order(item: "turkey sandwich", quantity: 2) returns "Two turkey sandwiches. Anything else?"
+  task reply when before.len == 1 calls confirm_order(order_summary: "2 turkey sandwiches") returns "Your order is on its way."
+  tool speak returns "out/x.wav"
+  expect told reply "Two turkey sandwiches please."
+  expect called speak 2 times
+  expect result == 2
+}
+
+test "an answer in markdown is not read aloud" {
+  run call() as caller
+  answer utterance with provide "a.wav"
+  answer utterance with provide none
+  task hear returns "What do you have?"
+  task reply returns "* turkey\n* ham" then returns "Turkey and ham."
+  tool speak returns "out/x.wav"
+  expect called speak(transcript: "Turkey and ham.") 1 time
+}
+
+test "nobody speaks for ten minutes" {
+  run call() as caller
+  later 10m
+  expect failed
+}

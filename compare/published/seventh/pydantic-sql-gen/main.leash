@@ -1,0 +1,181 @@
+// A request in plain words becomes a SQL query that PostgreSQL has read (EXPLAIN) and never run.
+// leash run . "request=find me errors"
+use roles { owner }
+
+/// What the person asked for, turned into SQL or refused
+enum Response {
+  /// Response when SQL could be successfully generated.
+  Success(
+    sql_query: Text,
+    explanation: Text?    /// Explanation of the SQL query, as markdown
+  )
+  /// Response the user input didn't include enough information to generate SQL.
+  InvalidRequest(error_message: Text)
+}
+
+type Said { role: Text, text: Text }
+
+fn schema() -> Text = """
+  CREATE TABLE records (
+      created_at timestamptz,
+      start_timestamp timestamptz,
+      end_timestamp timestamptz,
+      trace_id text,
+      span_id text,
+      parent_span_id text,
+      level log_level,
+      span_name text,
+      message text,
+      attributes_json_schema text,
+      attributes jsonb,
+      tags text[],
+      is_exception boolean,
+      otel_status_message text,
+      service_name text
+  );
+  """
+
+agent gemini(day: Text) {
+  provider: openai                 // Google answers this protocol too
+  url:      "https://generativelanguage.googleapis.com/v1beta/openai"
+  model:    "gemini-4-hydrogen"
+  key:      GEMINI_API_KEY
+  system: """
+    Given the following PostgreSQL table of records, your job is to
+    write a SQL query that suits the user's request.
+
+    Database schema:
+
+    {schema()}
+
+    today's date = {day}
+
+    <examples>
+      <example>
+        <request>show me records where foobar is false</request>
+        <response>SELECT * FROM records WHERE attributes->>'foobar' = false</response>
+      </example>
+      <example>
+        <request>show me records where attributes include the key "foobar"</request>
+        <response>SELECT * FROM records WHERE attributes ? 'foobar'</response>
+      </example>
+      <example>
+        <request>show me records from yesterday</request>
+        <response>SELECT * FROM records WHERE start_timestamp::date > CURRENT_TIMESTAMP - INTERVAL '1 day'</response>
+      </example>
+      <example>
+        <request>show me error records with the tag "foobar"</request>
+        <response>SELECT * FROM records WHERE level = 'error' and 'foobar' = ANY(tags)</response>
+      </example>
+    </examples>
+    """
+}
+
+tools db { allow: [psql]  timeout: 20s }
+
+fn on(database: Text) -> List<Text> = ["host=localhost port=54320 user=postgres password=postgres dbname={database}", "-X", "-v", "ON_ERROR_STOP=1", "-At"]
+
+// gemini often adds extraneous backslashes to SQL
+fn cleaned(r: Response) -> Response = match r {
+  Success(sql, why)      => Success(sql_query: sql.replace("\\", ""), explanation: why ?? "")
+  InvalidRequest(reason) => InvalidRequest(error_message: reason)
+}
+fn sql_of(r: Response) -> Text? = match r { Success(sql, _) => sql  InvalidRequest(_) => none }
+
+main(request: Text = "show me logs from yesterday, with level \"error\"") -> Response {
+  agent: gemini(today)
+
+  // the database first: when it cannot be reached, the model is not asked
+  call psql(args: on("postgres") + ["-c", "SELECT 1 FROM pg_database WHERE datname = 'pydantic_ai_sql_gen'"]) -> there: Text
+  if there.is_blank {
+    call psql(args: on("postgres") + ["-c", "CREATE DATABASE pydantic_ai_sql_gen"]) -> made: Text
+    call psql(args: on("pydantic_ai_sql_gen") + ["-1", "-c", "CREATE TYPE log_level AS ENUM ('debug', 'info', 'warning', 'error', 'critical')", "-c", schema()]) -> filled: Text
+  }
+
+  answer = repeat up to 3 until wrong == none untold {
+    task write -> r: Response {
+      history: previous(said) ?? []
+      prompt:  "{previous(wrong) ?? request}"
+      fix:     cleaned(r)
+      ensure sql_of(r) == none || sql_of(r).upper.starts_with("SELECT")  else "Please create a SELECT query"
+    }
+    if sql_of(r) != none {
+      call psql(args: on("pydantic_ai_sql_gen") + ["-c", "EXPLAIN {sql_of(r)}"]) -> plan: Text? {
+        on fail when failure_reason.contains("ERROR:") { skip }        // PostgreSQL's own no goes back to the model
+        on fail { notify owner "The database went away: {failure_reason}"  abort }
+      }
+    }
+    let no = work(plan).failed
+    let wrong: Text? = if no != none { "Invalid query: {no.capture(r"ERROR:\s+(.+)") ?? no}" } else { none }
+    let said = (previous(said) ?? []) + [Said { role: "user", text: previous(wrong) ?? request }, Said { role: "assistant", text: json(r) }]
+    yield r
+  }
+  return answer
+}
+
+test "a good query at once, without its backslashes" {
+  run main() as owner
+  tool psql when args.join(" ").contains("pg_database") returns "1"
+  tool psql when args.join(" ").contains("EXPLAIN") returns "Seq Scan on records"
+  task write returns Success(sql_query: "SELECT * FROM records WHERE level = \\'error\\'", explanation: "Errors.")
+  expect result == Success(sql_query: "SELECT * FROM records WHERE level = 'error'", explanation: "Errors.")
+  expect told write "show me logs from yesterday, with level \"error\""
+  expect called psql 2 times
+}
+
+test "PostgreSQL says no, and the model is told its words" {
+  run main(request: "find me errors") as owner
+  tool psql when args.join(" ").contains("pg_database") returns "1"
+  tool psql when args.join(" ").contains("lvl") fails "ERROR:  column \"lvl\" does not exist"
+  tool psql when args.join(" ").contains("level") returns "Seq Scan on records"
+  task write when round == 1 returns Success(sql_query: "SELECT lvl FROM records", explanation: none)
+  task write when round == 2 returns Success(sql_query: "select level FROM records", explanation: none)
+  expect result == Success(sql_query: "select level FROM records", explanation: "")
+  expect told write "Invalid query: column \"lvl\" does not exist"
+  expect called psql 3 times
+}
+
+test "not a SELECT" {
+  run main(request: "drop it all") as owner
+  tool psql when args.join(" ").contains("pg_database") returns "1"
+  tool psql when args.join(" ").contains("EXPLAIN SELECT 1") returns "Result"
+  task write returns Success(sql_query: "DROP TABLE records", explanation: none) then returns Success(sql_query: "SELECT 1", explanation: none)
+  expect result == Success(sql_query: "SELECT 1", explanation: "")
+  expect told write "Please create a SELECT query"
+  expect called psql 2 times
+}
+
+test "an invalid request is given back, and no query is tried" {
+  run main(request: "hello") as owner
+  tool psql returns "1"
+  task write returns InvalidRequest(error_message: "Say what you look for.")
+  expect result == InvalidRequest(error_message: "Say what you look for.")
+  expect called psql 1 times
+}
+
+test "a new server: the database, then the type and the table in one transaction" {
+  run main() as owner
+  tool psql when args.join(" ").contains("pg_database") returns ""
+  tool psql when args.join(" ").contains("CREATE DATABASE") returns "CREATE DATABASE"
+  tool psql when args.contains("-1") returns "CREATE TYPE\nCREATE TABLE"
+  tool psql when args.join(" ").contains("EXPLAIN") returns "Seq Scan on records"
+  task write returns Success(sql_query: "SELECT * FROM records", explanation: "All.")
+  expect done
+  expect called psql 4 times
+}
+
+test "never a good query" {
+  run main() as owner
+  tool psql when args.join(" ").contains("pg_database") returns "1"
+  tool psql when args.join(" ").contains("EXPLAIN") fails "ERROR:  syntax error"
+  task write returns Success(sql_query: "SELECT oops", explanation: none)
+  expect failed "after 3 round(s)"
+  expect called psql 4 times
+}
+
+test "no database: the model is not asked" {
+  run main() as owner
+  tool psql fails "connection refused"
+  expect failed "connection refused"
+  expect !event task.started
+}

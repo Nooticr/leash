@@ -1,0 +1,260 @@
+// An interview by an AI interviewer, in web forms, one question after the other.
+
+use roles { owner, visitor }
+
+policy {
+  limit rounds unlimited                  // the series of questions has no end
+  keep journals 1d                        // "Sessions are deleted after 24 hours."
+}
+
+fn sheet() -> Text = "1wKjVdm7HeufJkHrUJn_bW9bFI_blm0laoI_jgXKDe0Q"
+
+agent interviewer {
+  provider: openai
+  url:      GROQ_URL                      // https://api.groq.com/openai/v1
+  key:      GROQ_API_KEY
+  model:    "llama-3.2-90b-text-preview"
+  on fail { notify owner "An interview stopped: the model gave no question"  abort }
+}
+
+api google {
+  url: GOOGLE_URL                         // https://sheets.googleapis.com
+  oauth { token: "https://oauth2.googleapis.com/token"  client: GOOGLE_CLIENT  secret: GOOGLE_SECRET  refresh: GOOGLE_REFRESH }
+  tool append_rows(id: Text, range: Text, rows: Json) -> Json post "/v4/spreadsheets/{id}/values/{range}:append?valueInputOption=RAW" body rows "Adds rows to a sheet."
+}
+
+type Next { stop_interview: Bool, question: Text? }
+type Kind = "start_interview" | "next_question" | "stop_interview"
+type Row { timestamp: Text, type: Kind, question: Text, answer: Text untrusted }
+type Turn { user: Text untrusted, assistant: Text }
+
+// What the pages show of an interview.
+type State { rows: List<Row>, question: Text?, over: Bool }
+
+type End = "open" | "stopped" | "expired"
+type Talk { rows: List<Row>, turns: List<Turn>, words: Text untrusted, end: End }
+
+type Reply { session: Text, n: Int, answer: Text untrusted }
+signal replied: Reply
+
+// One interview, from the name to the sheet. It lives in a run of its own; the pages below look at it.
+workflow interview(session: Text, name: Text untrusted) -> Text {
+  access { run: [owner, visitor]  decide: [owner]  watch: [owner, visitor] }
+  one per session
+  shows State
+  let began = now()
+  let first = Row { timestamp: began, type: "start_interview", question: "What is your name?", answer: name }
+  show State { rows: [first], question: none, over: false }
+
+  last = repeat until talk.end != "open" {
+    let before = previous(talk) ?? Talk { rows: [first], turns: [], words: "Hello, my name is {name}", end: "open" }
+    task ask_next -> next: Next {
+      by: interviewer
+      history: before.turns.take_last(5)
+      system: """
+        You are a user research expert interviewing a user on the topic of "Your experience preparing for and taking the UK practical driving test".
+
+        * Your task is to ask open-ended questions relevant to the interview topic.
+        * Ask only one question at a time. Analyse the previous question and ask new question each time. If there is an opportunity to dig deeper into a previous answer, do so but limit to 1 follow-on question.
+        * Keep asking questions until the user requests to stop the interview. When the user requests to stop the interview and no question is required, "question" is an empty string.
+        * Use a friendly and polite tone when asking questions.
+        * If the user answers are inrelevant to the question, ask the question again or move on to another question.
+        * If the user's answer is beyond the scope of the interview, ignore the answer and ask if the user would like to stop the interview.
+        """
+      prompt: "{before.words}"
+      ensure next.stop_interview || next.question.exists else "a question, unless the interview is to stop"
+    }
+    let question = next.question ?? ""
+    let turns = before.turns + [Turn { user: before.words, assistant: question }]
+    talk = if next.stop_interview { yield Talk { ...before, end: "stopped" } } else {
+      show State { rows: before.rows, question: question, over: false }
+      said = race {
+        wait for signal replied where r.session == session && r.n == before.rows.len -> r
+        yield r.answer
+      } or {
+        wait until began.add_minutes(day())
+        yield none
+      }
+      let at = now()
+      yield if said == none { Talk { ...before, end: "expired" } } else {
+        Talk {
+          rows: before.rows + [Row { timestamp: at, type: "next_question", question: question, answer: said }],
+          turns: turns, words: said, end: "open",
+        }
+      }
+    }
+    show State { rows: talk.rows, question: none, over: false }
+    yield talk
+  }
+  if last.end == "expired" { return "expired" }
+
+  let ended = now()
+  let rows = last.rows + [Row { timestamp: ended, type: "stop_interview", question: "None", answer: "None" }]
+  show State { rows: rows, question: none, over: true }
+  let cells: Json = { values: rows.map(r => ["session_{session}", r.timestamp, name, r.type, r.question, r.answer]) }
+  call append_rows(id: sheet(), range: "transcripts", rows: cells.vouch("cells written RAW, never read as a formula")) -> _: Json
+  return "stopped after {rows.len - 2} answers"
+}
+
+fn day() -> Int = 24 * 60
+
+fn is_gone(state: State, at: Text) -> Bool = (state.rows.first?.timestamp ?? at).add_minutes(day()).is_before(at)
+
+// The pages.
+
+fn page(title: Text, inside: Text) -> Text = """
+  <!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1.0">
+  <title>{title.escape_html}</title>
+  <style>body \{ font-family: Open Sans, sans-serif; background-color: #FBFCFE; \} .container \{ margin: auto; padding-top: 24px; max-width: 640px; \} .card \{ padding: 24px; background-color: white; border: 1px solid #DBDFE7; border-radius: 8px; margin-bottom: 16px; \} textarea, input \{ width: 100% \}</style>
+  <div class=container>{inside}</div></html>
+  """
+
+fn card(title: Text, inside: Text) -> Text = "<div class=card><h1>{title.escape_html}</h1>{inside}</div>"
+
+fn not_found() -> Text = page("Driving Practice Test 2024 Survey",
+  card("404 Not Found", "<p>The requested session does not exist.</p><p>Your session may have expired.</p>"))
+
+fn shown_at(r: Row) -> Text = "{r.timestamp.day_in("UTC").formatted("DD MMM")}, {r.timestamp.time_in("UTC")}"
+
+fn transcript(rows: List<Row>) -> Text = rows.filter(r => r.type == "next_question")
+  .map(r => "<p><small>{shown_at(r)}</small><p><b>{r.question.escape_html}</b><p>{r.answer.escape_html}").join("\n")
+
+workflow start_form() -> Text {
+  route get "/driving-lessons-survey" as visitor { open: yes  reply: html }
+  access { run: [visitor, owner]  decide: [owner] }
+  return page("UK Practical Driving Test Satisfaction Interview", card("UK Practical Driving Test Satisfaction Interview", """
+    <p>Thanks for taking part in our Interview. You will be presented with an unending series of questions to help us with your experiences in preparing for and taking the UK Practical Driving Test.
+    <p>The interviewer is an AI agent and the questions are dynamically generated. When you're done with answer, simple say STOP to exit the interview. Sessions are deleted after 24 hours.
+    <form method=post><p><label>What is your name? <input name=name placeholder="ie. Sam Smith" required></label><p><button>Begin Interview!</button></form>
+    """))
+}
+
+workflow begin(name: Text untrusted) -> HttpReply {
+  route post "/driving-lessons-survey" as visitor { open: yes  reply: html }
+  access { run: [visitor, owner]  decide: [owner] }
+  if name.is_blank { return HttpReply { status: 400  body: page("Your name, please", "") } }
+  let id = uuid()
+  spawn interview(session: id, name: name) -> _
+  return HttpReply { status: 303  body: ""  location: "/driving-lessons-survey/{id}" }
+}
+
+// The question that waits, once the interviewer has it: the page is held until then.
+workflow question(session: Text) -> HttpReply {
+  route get "/driving-lessons-survey/{session}" as visitor { open: yes  reply: html  wait: 2m }
+  access { run: [visitor, owner]  decide: [owner] }
+  look = repeat until round == 400 || at.state == "none" || !at.alive || at.shown?.question != none || (at.shown?.over ?? false) {
+    wait 250ms
+    let at = interview.status(session)
+    yield at
+  }
+  if look.state == "none" { return HttpReply { status: 200  body: not_found() } }
+  if look.state == "failed" { return HttpReply { status: 500  body: page("Problem in the interview", card("Problem in the interview", "<p>The interviewer gave no question. Please begin again.</p>")) } }
+  let state = look.shown
+  if state == none || state.over || !look.alive { return HttpReply { status: 303  body: ""  location: "/ai-interview-transcripts/{session}" } }
+  if state.question == none { return HttpReply { status: 503  body: page("One moment", card("One moment", "<p>The interviewer is still thinking. Load this page again.</p>")) } }
+  return HttpReply { status: 200  body: ask_page(state.question, state.rows.len) }
+}
+
+fn ask_page(question: Text, n: Int) -> Text = page(question, card(question, """
+  <p>Please answer the question or type "stop interview" to end the interview.
+  <form method=post><input type=hidden name=n value={n}><p><label>answer<br><textarea name=answer rows=6 required></textarea></label><p><button>Next Question</button></form>
+  """))
+
+workflow answer(session: Text, n: Int, answer: Text untrusted) -> HttpReply {
+  route post "/driving-lessons-survey/{session}" as visitor { open: yes  reply: html  wait: 2m }
+  access { run: [visitor, owner]  decide: [owner] }
+  let now_is = interview.status(session)
+  if now_is.state == "none" { return HttpReply { status: 200  body: not_found() } }
+  if n != (now_is.shown?.rows?.len ?? 0) || answer.is_blank { return back_to(session) }
+  emit replied(Reply { session: session, n: n, answer: answer })
+  // until the interview has moved on, so that the next page is not the same question
+  look = repeat until round == 40 || (at.shown?.rows?.len ?? 0) > n || !at.alive {
+    let at = interview.status(session)
+    wait 100ms
+    yield at
+  }
+  return back_to(session)
+}
+
+fn back_to(session: Text) -> HttpReply = HttpReply { status: 303  body: ""  location: "/driving-lessons-survey/{session}" }
+
+workflow transcripts(session: Text) -> Text {
+  route get "/ai-interview-transcripts/{session}" as visitor { open: yes  reply: html }
+  access { run: [visitor, owner]  decide: [owner] }
+  let i = interview.status(session)
+  let state = i.shown
+  let at = now()
+  if state == none || is_gone(state, at) { return not_found() }
+  return page("AI Interviewer Transcripts",
+    card("Thanks for Completing the Interview!", "") +
+      card("Transcript", "<p><small>This session is deleted within 24 hours.</small>{transcript(state.rows)}"))
+}
+
+test "two questions, then the person stops: the transcript, and the sheet" {
+  clock "2027-01-04T09:00:00Z"
+  run interview(session: "s1", name: "Sam <Smith>") as visitor
+  tool append_rows returns {}
+  task ask_next when round == 1 returns Next { stop_interview: false, question: "How long did you prepare?" }
+  task ask_next when round == 2 returns Next { stop_interview: false, question: "Who taught you?" }
+  task ask_next when round == 3 returns Next { stop_interview: true, question: "" }
+  signal replied(Reply { session: "s1", n: 1, answer: "Six months" })
+  signal replied(Reply { session: "s1", n: 1, answer: "Six months, said twice" })
+  signal replied(Reply { session: "s2", n: 2, answer: "Somebody else" })
+  expect waiting
+  signal replied(Reply { session: "s1", n: 2, answer: "STOP" })
+  expect result == "stopped after 2 answers"
+  expect told ask_next "Hello, my name is Sam <Smith>"
+  expect called append_rows(id: sheet(), range: "transcripts") 1 time
+}
+
+test "a question that never comes stops the interview, and the owner is told" {
+  run interview(session: "s1", name: "Sam") as visitor
+  task ask_next returns Next { stop_interview: false, question: none }
+  expect failed
+  expect notified owner "no question"
+}
+
+test "an interview that is left never reaches the sheet" {
+  run interview(session: "s1", name: "Sam") as visitor
+  task ask_next returns Next { stop_interview: false, question: "How long did you prepare?" }
+  later 25h
+  expect result == "expired"
+  expect !called append_rows
+}
+
+test "the pages" {
+  given id = "s1"
+  run begin(name: "Sam") as visitor
+  expect result.location == "/driving-lessons-survey/s1"
+  expect begun interview(session: "s1", name: "Sam")
+
+  given interview("s1") running shows State {
+    rows: [Row { timestamp: "2027-01-04T09:00:00Z", type: "start_interview", question: "What is your name?", answer: "Sam" }],
+    question: "Who <taught> you?", over: false,
+  }
+  run answer(session: "s1", n: 1, answer: "My sister") as visitor
+  expect emitted replied(n: 1, answer: "My sister")
+  run answer(session: "s1", n: 0, answer: "An answer sent twice") as visitor
+  expect !emitted replied
+  run question(session: "s1") as visitor
+  expect result.status == 200
+  expect result.body.contains("Who &lt;taught&gt; you?")
+
+  given interview("s2") done returns "stopped after 1 answers" shows State {
+    rows: [
+      Row { timestamp: "2027-01-04T09:00:00Z", type: "start_interview", question: "What is your name?", answer: "Sam" },
+      Row { timestamp: "2027-01-04T09:01:00Z", type: "next_question", question: "Who taught you?", answer: "<b>Ana</b>" },
+    ], question: none, over: true,
+  }
+  run question(session: "s2") as visitor
+  expect result.location == "/ai-interview-transcripts/s2"
+  run transcripts(session: "s2") as visitor
+  clock "2027-01-04T09:30:00Z"
+  expect result.contains("04 Jan, 09:01")
+  expect result.contains("&lt;b&gt;Ana")
+  run transcripts(session: "s2") as visitor
+  clock "2027-01-05T09:01:00Z"
+  expect result.contains("404 Not Found")
+  run transcripts(session: "nobody") as visitor
+  expect result.contains("404 Not Found")
+}

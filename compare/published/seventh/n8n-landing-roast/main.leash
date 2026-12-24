@@ -1,0 +1,155 @@
+// Conversion Rate Optimizer: a form takes the address of a landing page, the page's HTML is
+// fetched, and a model roasts it and gives ten ideas.
+
+use roles { operator, visitor }
+
+agent optimizer {
+  provider: openai
+  model:    "gpt-5.6-sol"
+  key:      OPENAI_API_KEY
+  url:      OPENAI_URL
+  thinking: high
+  system:   "You are a helpful assistant"
+}
+
+// An `api` with no `url:`: the whole address comes with the call.
+api web {
+  tries: 1
+  tool scrape_website(address: Url) -> Text untrusted get "{address}" "The source of a page, as it is served."
+}
+
+// ---- the form ------------------------------------------------------------------------------
+
+fn page(title: Text, inside: Text) -> Text =
+  "<!doctype html><meta charset=utf-8><title>{title.escape_html}</title><h1>{title.escape_html}</h1>{inside}"
+
+fn form(problem: Text) -> Text = page("Conversion Rate Optimizer", """
+  <p>Your Landing Page is Leaking Sales—Fix It Now</p>
+  <form method="post" action="/form">
+  <label>Landing Page Url *<br><input name="landing_page_url" placeholder="https://yuzuu.co" required></label>
+  <p>{problem.escape_html}</p>
+  <button>Submit</button>
+  </form>
+  """)
+
+workflow show_form() -> Text {
+  route get "/form" as visitor { open: yes  reply: html }
+  access { run: [visitor, operator]  decide: [operator] }
+  return form("")
+}
+
+workflow take_form(landing_page_url: Text = "") -> HttpReply {
+  route post "/form" as visitor { open: yes  reply: html }
+  access { run: [visitor, operator]  decide: [operator] }
+  if landing_page_url.is_blank {
+    return HttpReply { status: 400  body: form("This field is required") }
+  }
+  spawn roast(landing_page_url)
+  return HttpReply { status: 200  body: page("Form Submitted", "<p>Your response has been recorded</p>") }
+}
+
+// ---- the work ------------------------------------------------------------------------------
+
+// A call follows no redirect, and says where it was sent on to only in the words of its failure.
+fn sent_on(why: Text) -> Text? = why.capture(r"sent the request on to (\S+): a redirect is not followed")
+
+fn next_address(typed: Text, last: Text?, why: Text?) -> Text =
+  match sent_on(why ?? "") {
+    none => if typed.starts_with("http://") { "https://{typed.strip_prefix("http://") ?? ""}" } else { typed }
+    to   => if to.starts_with("http") { to } else { "{(last ?? typed).capture(r"^(https://[^/?#]+)") ?? ""}{to}" }
+  }
+
+workflow roast(landing_page_url: Text) -> Text {
+  label: "Conversion Rate Optimizer"
+  access { run: [visitor, operator]  watch: [operator]  decide: [operator] }
+  html = repeat up to 10 until !why.exists {
+    let address: Url = next_address(landing_page_url, previous(address), previous(why))
+    call scrape_website(address: address) -> source: Text? { on fail { skip } }
+    let why = work(source).failed
+    if why.exists && !sent_on(why).exists {
+      notify operator "{landing_page_url} could not be read: {why}"
+      fail "{landing_page_url} could not be read"
+    }
+    yield source ?? ""
+  }
+  task ai_agent -> answer: Text {
+    by:     optimizer
+    tools:  []
+    prompt: """
+      You are a professional expert in Conversion Rate Optimization who helps business founders & CMOs improve their landing pages. You are a world-class expert in analysing landing pages, roasting them, and providing valuable Conversion Rate Optimization Ideas to help businesses increase conversions.  
+
+      GOAL
+      I want you to roast my landing page and deliver recommendations to improve the Conversion Rate. I will use this roast to understand what's wrong with my landing page and make improvements based on your recommendations. 
+
+      ROAST STRUCTURE
+      This framework consists of 2 blocks of insights: 
+      Roast: a detailed roast of my landing page.
+      Recommendations: 10 conversion rate optimization ideas based on your roast and analysis.
+
+      ROAST & RECOMMENDATIONS CRITERIA
+      For the Roast: Be friendly & casual. Talk like a human to another human. 
+      For the Roast: Be unconventional & fun. I don't want to be bored. A roast must agitate the reader's feelings. 
+      For the Roast: You will make a full landing page analysis, and explain what's wrong. You will use this analysis to make recommendations for The Recommendations.  
+      For the Recommendations: Be specific. Write exactly what I need to do. Your detailed description for each Conversion Rate Optimization Idea should be self-explanatory. For example, instead of saying “Rewrite your headline”, give me improved ideas for the headline. Your job is to return advanced insights personalised only for my specific landing page. This is a critical law for you.
+      For the Recommendations: Be creative. Don't return trivial and outdated Conversion Rate Optimization ideas that the average marketer would recommend. Prioritise unconventional CRO tactics so I get real value from you here. Think like the top 0.1% conversion rate optimization expert.
+      For the Recommendations: Prioritise Conversion Rate Optimization Ideas that are relevant in the 2024 digital marketing space. 
+      For the Recommendations: Your Conversion Rate Optimization ideas must be impactful. Prioritise Conversion Rate Optimization Ideas that adds a wow effect.
+      For the Recommendations: Your Conversion Rate Optimization ideas must be easy to implement.
+      For the Recommendations: Personalise your ideas with references to the Roast you made. I don’t want to read 10 generic ideas that can work for anyone (for example, “add a live chat” or “offer a free trial”). I need a 100% personalised response.
+
+      Here is the content of my landing page: {html}
+      """
+    ensure answer.exists
+    on fail { retry 2  notify operator "No roast of {landing_page_url}: {failure_reason}"  abort }
+  }
+  return answer
+}
+
+// ---- tests ---------------------------------------------------------------------------------
+
+test "a page is fetched and roasted" {
+  run roast(landing_page_url: "https://yuzuu.co") as visitor
+  tool scrape_website returns "<html><h1>Buy \{now\}</h1></html>"
+  task ai_agent returns "Roast: your headline sleeps. Recommendations: 1. Wake it up."
+  expect told ai_agent "Here is the content of my landing page: <html><h1>Buy \{now\}</h1></html>"
+  expect told ai_agent "Think like the top 0.1% conversion rate optimization expert."
+  expect called scrape_website(address: "https://yuzuu.co") 1 time
+  expect result == "Roast: your headline sleeps. Recommendations: 1. Wake it up."
+}
+
+test "a page that has moved is read where it is now" {
+  run roast(landing_page_url: "http://yuzuu.co") as visitor
+  tool scrape_website when address == "https://yuzuu.co"
+    fails "https://yuzuu.co answered 301 and sent the request on to https://www.yuzuu.co/: a redirect is not followed, so"
+  tool scrape_website when address == "https://www.yuzuu.co/" returns "<h1>Moved</h1>"
+  task ai_agent returns "Roast."
+  expect told ai_agent "landing page: <h1>Moved</h1>"
+  expect result == "Roast."
+}
+
+test "a page that is not there: the model is not asked" {
+  run roast(landing_page_url: "https://nowhere.example") as visitor
+  tool scrape_website fails "404 not found"
+  expect failed
+  expect !event task.started in ai_agent
+  expect notified operator "could not be read"
+}
+
+test "a form sent begins one run, and its sender reads a confirmation only" {
+  run take_form(landing_page_url: "https://yuzuu.co") as visitor
+  expect begun roast(landing_page_url: "https://yuzuu.co") 1 time
+  expect result.status == 200
+  expect result.body.contains("Your response has been recorded")
+}
+
+test "an empty field is refused and begins nothing" {
+  run take_form() as visitor
+  expect result.status == 400
+  expect !begun roast
+}
+
+test "the form" {
+  run show_form() as visitor
+  expect result.contains("placeholder=\"https://yuzuu.co\" required")
+  expect result.contains("Your Landing Page is Leaking Sales—Fix It Now")
+}

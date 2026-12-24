@@ -1,0 +1,269 @@
+// Questions about a large document, which stays out of the run's journal.
+//
+// The document comes as a file. One over 20 KB is put in S3 under a new key, and the run carries the
+// key alone; the step that needs the text fetches it. S3 is spoken to by `curl`, which signs its
+// requests (`--aws-sigv4`). `s3.conf`, beside this program, holds the region and the credentials:
+//
+//     aws-sigv4 = "aws:amz:us-east-1:s3"
+//     user = "ACCESS_KEY:SECRET_KEY"
+
+use roles { owner, client, viewer }
+use tools { run_python }
+
+// ---- what one sets -----------------------------------------------------------------------------
+
+fn endpoint() -> Text = "http://127.0.0.1:9518"
+fn bucket() -> Text = "temporal-claim-check"
+fn codec_server_url() -> Text = "http://localhost:8081"
+fn max_inline_bytes() -> Int = 20 * 1024
+/// Turned off, every document is in the journal.
+fn claim_check_on() -> Bool = true
+
+sandbox { root: "claims"  timeout: 10m }
+tools host { allow: [curl, cp, wc, mkdir]  root: "."  timeout: 5m }
+
+agent writer {
+  provider: openai
+  model: "gpt-4o-mini"
+  key: OPENAI_API_KEY
+  temperature: 0.2
+  on fail transient { retry 3 backoff 2s }
+  on fail { retry 1  notify owner "A question about a document was not answered"  abort }
+}
+
+// ---- S3 ----------------------------------------------------------------------------------------
+
+fn s3(more: List<Text>, path: Text) -> List<Text> = ["-sS", "-K", "s3.conf"] + more + ["{endpoint()}/{path}"]
+
+/// Creates the bucket when it is not there. Another creator, or a 403, is no failure.
+workflow ensure_bucket() -> Text {
+  call curl(args: s3(["-I", "-o", "claims/.head", "-w", "status=%\{http_code}"], bucket())) -> seen: Text
+  if seen.contains("status=404") {
+    call curl(args: s3(["-X", "PUT", "-w", "status=%\{http_code}"], bucket())) -> made: Text
+    ensure made.contains("status=200") || made.contains("BucketAlready") else "the bucket could not be created"
+    return "created"
+  }
+  ensure seen.contains("status=200") || seen.contains("status=403") else "S3 does not answer for the bucket"
+  return "there"
+}
+
+/// Puts a file of this folder in S3, under a new key.
+workflow store(path: Text) -> Text {
+  let key = uuid()
+  run ensure_bucket() -> there
+  call curl(args: s3(["-T", path, "-w", "status=%\{http_code}"], "{bucket()}/{key}")) -> put: Text { on fail transient { retry 3 backoff 2s } on fail { abort } }
+  ensure put.contains("status=200") else "S3 did not take the document"
+  return key
+}
+
+/// Fetches what a key holds into `claims/<key>`: 200, 404, or another status of S3's.
+workflow fetch(key: Text) -> Int {
+  ensure key.matches("^[A-Za-z0-9-]+$") else "not a key"
+  call curl(args: s3(["-o", "claims/{key}", "-w", "status=%\{http_code}"], "{bucket()}/{key}")) -> got: Text { on fail transient { retry 3 backoff 2s } on fail { abort } }
+  return got.capture("status=([0-9]+)")?.to_int ?? 0
+}
+
+// ---- the document ------------------------------------------------------------------------------
+
+type Claim { key: Text, size: Int, inline: Text? }
+
+/// Large: a key. Small, or with the claim check off: the text itself.
+workflow check_in(document: File) -> Claim {
+  // A file that was sent has an absolute path, which `tools host` refuses even inside its folder.
+  let path = if document.contains("/out/files/") { "out/files/{document.split("/").last ?? ""}" } else { "{document}" }
+  call mkdir(args: ["-p", "claims"]) -> made: Text
+  call wc(args: ["-c", path]) -> counted: Text
+  let size = counted.trim.split_by("\\s+").first?.to_int ?? 0
+  if claim_check_on() && size > max_inline_bytes() {
+    run store(path: path) -> key
+    return Claim { key: key, size: size, inline: none }
+  }
+  let id = uuid()
+  call cp(args: [path, "claims/{id}"]) -> copied: Text
+  run text_of(id: id) -> whole
+  return Claim { key: "", size: size, inline: whole }
+}
+
+/// The text of `claims/<id>`, in slices: what code prints is cut at 64 KB, with a line that says so in the text itself.
+workflow text_of(id: Text) -> Text {
+  let read = "import base64\nb = open('{id}','rb').read()\ntry:\n  t = b.decode('utf-8')\nexcept UnicodeDecodeError:\n  t = b.decode('utf-8', 'ignore')\n"
+  call run_python(code: read + "print('slices', (len(t) + 19999) // 20000)") -> many: Text
+  parts = for i in range(1, many.replace("slices ", "").trim.to_int ?? 0) {
+    call run_python(code: read + "print(base64.b64encode(t[20000*({i}-1):20000*{i}].encode()).decode())") -> slice: Text
+    yield slice.trim.from_base64 ?? ""
+  }
+  return parts.join("")
+}
+
+// ---- chunks, and the best of them by BM25 ------------------------------------------------------
+
+type Source { chunk_index: Int, score: Number }
+type Found { contexts: List<Text>, sources: List<Source> }
+
+fn python_text(t: Text) -> Text = "json.loads({t.to_json.to_json})"
+
+/// Chunks of 1500 characters that overlap by 200, ranked as `rank_bm25`'s BM25Okapi ranks them.
+fn ranker(source: Text, question: Text, top_k: Int) -> Text = """
+  import json, math
+  text = {source}
+  chunks, start = [], 0
+  while start < len(text):
+      end = min(len(text), start + 1500)
+      chunks.append(text[start:end])
+      if end >= len(text): break
+      start = max(end - 200, start + 1)
+  docs = [c.split() for c in chunks]
+  n = len(docs)
+  avg = (sum(map(len, docs)) / n if n else 0) or 1
+  df = dict()
+  for d in docs:
+      for w in set(d): df[w] = df.get(w, 0) + 1
+  idf = dict((w, math.log(n - f + 0.5) - math.log(f + 0.5)) for w, f in df.items())
+  low = 0.25 * sum(idf.values()) / max(1, len(idf))
+  idf = dict((w, v if v >= 0 else low) for w, v in idf.items())
+  def score(d):
+      k = 1.5 * (0.25 + 0.75 * len(d) / avg)
+      return sum(idf.get(q, 0) * d.count(q) * 2.5 / (d.count(q) + k) for q in {python_text(question)}.split())
+  scores = [score(d) for d in docs]
+  best = sorted(range(n), key=lambda i: scores[i], reverse=True)[:max(1, {top_k})]
+  print(json.dumps(dict(contexts=[chunks[i] for i in best], sources=[dict(chunk_index=i, score=round(scores[i], 12)) for i in best])))
+  """
+
+workflow ingest(claim: Claim, question: Text) -> Found {
+  if claim.inline == none {
+    run fetch(key: claim.key) -> status
+    ensure status != 404 else "Claim check key not found in S3: {claim.key}"
+    ensure status == 200 else "S3 answered {status} for {claim.key}"
+  }
+  let source = if claim.inline == none { "open('{claim.key}','rb').read().decode('utf-8','ignore')" } else { python_text(claim.inline) }
+  call run_python(code: ranker(source, question, 4)) -> printed: Text { within: 10m }
+  return Found.from_json(printed)
+}
+
+// ---- the question ------------------------------------------------------------------------------
+
+type RagAnswer { answer: Text, sources: List<Source> }
+
+workflow main(document: File, filename: Text, mime_type: Text, question: Text) -> RagAnswer {
+  expose "/ask" as client { key: CLIENT_KEY  wait: 10m }
+  access { run: [client, owner]  decide: [owner] }
+  agent: writer
+  ensure mime_type == "text/plain" else "Unsupported MIME type: {mime_type}"
+  run check_in(document) -> claim
+  run ingest(claim, question) -> found
+  let context = found.contexts.join("\n---\n")
+  task rag_answer -> answer: Text {
+    goal: "Use the provided context chunks to answer the question.\n\nQuestion: {question}\n\nContext:\n{context}\n\nAnswer:"
+    within: 5m
+    ensure !answer.is_blank else "there is an answer"
+  }
+  return RagAnswer { answer: answer.trim, sources: found.sources }
+}
+
+// ---- the codec server --------------------------------------------------------------------------
+
+/// A payload as Temporal writes it in JSON: the values of `metadata`, and `data`, in base64.
+type Payload { metadata: Map<Text, Text>, data: Text }
+type Payloads { payloads: List<Payload> }
+
+fn is_claim(p: Payload) -> Bool = (p.metadata.get("temporal.io/claim-check-codec")?.from_base64 ?? "") == "v1"
+
+fn linked(p: Payload) -> Payload {
+  let key = p.data.from_base64 ?? ""
+  let shown = { text: "Claim check data (key: {key}) - View at: {codec_server_url()}/claims/{key}" }
+  Payload { metadata: [("encoding", "json/plain".to_base64)].to_map, data: shown.to_json.to_base64 }
+}
+
+/// In place of each value that was stored, where it can be read.
+workflow decode(sent: Payloads) -> Payloads {
+  route post "/decode" as viewer { open: yes  body: sent  origins: ["http://localhost:8233"] }
+  access { run: [viewer, owner]  decide: [owner] }
+  return Payloads { payloads: sent.payloads.map(p => if is_claim(p) { linked(p) } else { p }) }
+}
+
+/// Stores each payload of more than 20 KB, and gives its key in its place.
+workflow encode(sent: Payloads) -> Payloads {
+  route post "/encode" as viewer { open: yes  body: sent  origins: ["http://localhost:8233"] }
+  access { run: [viewer, owner]  decide: [owner] }
+  out = for p in sent.payloads {
+    if p.data.len / 4 * 3 <= max_inline_bytes() { yield p } else {
+      let id = uuid()
+      call run_python(code: "import base64, json\nopen('{id}','wb').write(base64.b64decode({python_text(p.data)}))\nprint('written')") -> written: Text
+      run store(path: "claims/{id}") -> key
+      yield Payload { metadata: [("encoding", "claim-checked".to_base64), ("temporal.io/claim-check-codec", "v1".to_base64)].to_map, data: key.to_base64 }
+    }
+  }
+  return Payloads { payloads: out }
+}
+
+/// What a key holds, to read in a browser.
+workflow view(key: Text) -> HttpReply {
+  route get "/claims/{key}" as viewer { open: yes  reply: text }
+  access { run: [viewer, owner]  decide: [owner] }
+  run fetch(key: key) -> status
+  if status == 404 { return HttpReply { status: 404, body: { error: "Key not found: {key}" }.to_json } }
+  if status != 200 { return HttpReply { status: 500, body: { error: "Failed to retrieve data: S3 answered {status}" }.to_json } }
+  call run_python(code: "try:\n  open('{key}','rb').read().decode('utf-8')\n  print('it is text')\nexcept UnicodeDecodeError:\n  print('it is binary')") -> kind: Text
+  if kind.contains("binary") {
+    call run_python(code: "import base64\nopen('{key}.b64','wb').write(base64.b64encode(open('{key}','rb').read()))\nprint('written')") -> written: Text
+    run text_of(id: "{key}.b64") -> coded
+    return HttpReply { status: 200, body: "Binary data (base64):\n{coded}" }
+  }
+  run text_of(id: key) -> whole
+  return HttpReply { status: 200, body: whole }
+}
+
+// ---- tests -------------------------------------------------------------------------------------
+
+test "a large document: the journal has its key, the answer its sources" {
+  given id = "k-1"
+  run main(document: "report.bin", filename: "report.txt", mime_type: "text/plain", question: "What was sold?") as client
+  tool mkdir returns ""
+  tool wc returns "281332 report.bin\n"
+  tool curl when args.contains("-I") returns "status=404"
+  tool curl returns "status=200"
+  tool run_python returns "\{\"contexts\": [\"Teapots.\", \"Cups.\"], \"sources\": [\{\"chunk_index\": 7, \"score\": 2.5}, \{\"chunk_index\": 0, \"score\": 0.0}]}"
+  task rag_answer returns " Teapots. "
+  expect told rag_answer "Context:\nTeapots.\n---\nCups.\n\nAnswer:"
+  expect result.answer == "Teapots."
+  expect result.sources.at(1).chunk_index == 7
+  expect called curl 4 times
+}
+
+test "a type it cannot read" {
+  run main(document: "report.bin", filename: "report.pdf", mime_type: "application/pdf", question: "What was sold?") as client
+  expect failed "Unsupported MIME type: application/pdf"
+  expect !called curl
+}
+
+test "a key that S3 no longer has" {
+  run ingest(claim: Claim { key: "k-9", size: 30000, inline: none }, question: "x") as owner
+  tool curl returns "status=404"
+  expect failed "Claim check key not found in S3: k-9"
+}
+
+test "the page of a key that is not there" {
+  run view(key: "k-9") as viewer
+  tool curl returns "status=404"
+  expect result.status == 404
+  expect result.body.contains("Key not found: k-9")
+}
+
+test "decode shows where to look, and leaves the rest as it is" {
+  run decode(sent: Payloads { payloads: [
+        Payload { metadata: [("encoding", "claim-checked".to_base64), ("temporal.io/claim-check-codec", "v1".to_base64)].to_map, data: "k-1".to_base64 },
+        Payload { metadata: [("encoding", "json/plain".to_base64)].to_map, data: "Mw==" }
+      ] }) as viewer
+  expect result.payloads.at(1).data.from_base64?.contains("Claim check data (key: k-1) - View at: http://localhost:8081/claims/k-1") ?? false
+  expect result.payloads.at(2).data == "Mw=="
+}
+
+test "a creator who came first, and a bucket one may not look at, are no failure" {
+  run ensure_bucket() as owner
+  tool curl when args.contains("-I") returns "status=404"
+  tool curl returns "<Code>BucketAlreadyOwnedByYou</Code>status=409"
+  expect result == "created"
+  run ensure_bucket() as owner
+  tool curl returns "status=403"
+  expect result == "there"
+}
