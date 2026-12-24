@@ -82,7 +82,7 @@ test "no alert is an empty text, no list is a sentence" {
   run get_alerts(state: "NY") as assistant
   tool get_json when to.contains("NY") returns json({ "features": [] })
   tool get_json when to.contains("TX") returns json({ "title": "x" })
-  tool get_json when to.contains("NV") returns json(none)
+  tool get_json when to.contains("NV") returns json("nothing here")
   expect result == ""
   run get_alerts(state: "NV") as assistant
   expect result == "Unable to fetch alerts or no alerts found."
