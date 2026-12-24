@@ -1519,6 +1519,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_type_of_an_answer_may_say_more_of_itself() {
+        for t in [
+            "text/plain",
+            "text/plain; version=0.0.4",
+            "application/x-pdf;charset=utf-8",
+            "a/b; profile=\"https://x.example/s\"",
+        ] {
+            assert!(media_type(t), "{t}");
+        }
+        for t in [
+            "text",
+            "text/plain;",
+            "text/plain; version",
+            "text/plain\r\nx: y",
+            "a/b; c=\"d\"e\"",
+            "",
+        ] {
+            assert!(!media_type(t), "{t}");
+        }
+    }
+
+    #[test]
     fn a_caller_is_not_told_where_a_service_is() {
         let told = |s: &str| to_caller(&json!(s), false).as_str().unwrap().to_string();
         assert_eq!(

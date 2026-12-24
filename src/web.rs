@@ -957,6 +957,24 @@ side
     }
 
     #[test]
+    fn a_page_is_read_by_the_letters_it_says() {
+        let japanese = vec![0x93, 0xfa, 0x96, 0x7b];
+        assert_eq!(
+            decoded(japanese.clone(), "text/plain; charset=Shift_JIS"),
+            "日本"
+        );
+        let mut page = b"<meta charset=\"shift_jis\">".to_vec();
+        page.extend(&japanese);
+        assert!(decoded(page, "text/html").ends_with("日本"));
+        let russian = vec![0xcd, 0xc9, 0xd2];
+        assert_eq!(decoded(russian, "text/plain; charset=koi8-r"), "мир");
+        let marked = vec![0xff, 0xfe, 0x41, 0x00];
+        assert_eq!(decoded(marked, "text/plain"), "A");
+        assert_eq!(decoded("é".into(), "text/plain; charset=iso-8859-1"), "é");
+        assert_eq!(decoded(vec![0xe9], "text/plain; charset=iso-8859-1"), "é");
+    }
+
+    #[test]
     fn a_long_page_is_cut_and_says_so() {
         let t = cut("a".repeat(MOST_TEXT + 10));
         assert!(t.ends_with(&format!("the first {MOST_TEXT} are shown)")));
