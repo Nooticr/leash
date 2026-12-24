@@ -1094,7 +1094,7 @@ fn a_resource_is_held_to_its_address_when_the_program_is_checked() {
         ),
         (
             r#"tool a(all: Bool) -> Text resource "docs://{all}" "Read.""#,
-            "so it is a Text or an Int",
+            "so it is a Text, an Int or one of a few words",
         ),
         (
             r#"tool a(name: Text) -> Text once resource "docs://{name}" "Read.""#,

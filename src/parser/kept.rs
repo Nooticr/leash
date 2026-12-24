@@ -269,39 +269,14 @@ impl<'s> Parser<'s> {
                     leaving,
                     when,
                     vouched,
+                    filter: None,
+                    any: false,
                     line,
                 });
-            } else if matches!(self.peek(), Tok::Ident(w) if w == "similar")
-                && matches!(self.peek_n(1), Tok::Sym("("))
-            {
-                // `customer similar(q) top 3`: the subjects nearest `q`.
-                self.bump();
-                self.bump();
-                let (key, src) = self.expr_src()?;
-                self.expect_sym(")")?;
-                let vouched = self.reads_vouched()?;
-                let top = if self.eat_kw("top") {
-                    let n = self.int()?;
-                    if !(1..=50).contains(&n) {
-                        return Err(format!(
-                            "line {line}: `top` takes a number of subjects from 1 to 50: `{name} similar(q) top 3`"
-                        ));
-                    }
-                    n as usize
-                } else {
-                    3
-                };
-                let when = self.reads_when()?;
-                kept.reads.push(KeptRef {
-                    name,
-                    key,
-                    src,
-                    similar: Some(top),
-                    leaving: false,
-                    when,
-                    vouched,
-                    line,
-                });
+            } else if self.several() {
+                let mut read = self.recalled(name, line)?;
+                read.when = self.reads_when()?;
+                kept.reads.push(read);
             } else if matches!(self.peek(), Tok::Ident(w) if w == "when") {
                 return Err(format!(
                     "line {line}: `reads: [{name} when ...]`: `when` is for what the program keeps (`chat(thread) when forked`); a value of the run is read or not by the task you write: put it in an `if`, or read `let shown = if ... {{ {name} }} else {{ ... }}`"
@@ -313,6 +288,125 @@ impl<'s> Parser<'s> {
         }
         self.expect_sym("]")?;
         Ok(names)
+    }
+
+    /// Whether several subjects of a memory are read here: `similar(q)`,
+    /// `top 20`, `where ...`.
+    fn several(&self) -> bool {
+        match self.peek() {
+            Tok::Ident(w) if w == "similar" => matches!(self.peek_n(1), Tok::Sym("(")),
+            Tok::Ident(w) => w == "top" || w == "where",
+            _ => false,
+        }
+    }
+
+    /// `customer similar(q) top 3 where customer.kind == "shop"`: the
+    /// subjects nearest `q`, or, with no `similar`, the last written.
+    fn recalled(&mut self, name: String, line: usize) -> PResult<KeptRef> {
+        let (mut key, mut src, mut any) = (Expr::Lit(serde_json::Value::Null), String::new(), true);
+        let mut vouched = None;
+        let (mut top, mut filter) = (None, None);
+        loop {
+            if any && matches!(self.peek(), Tok::Ident(w) if w == "similar") {
+                self.bump();
+                self.expect_sym("(")?;
+                (key, src) = self.expr_src()?;
+                self.expect_sym(")")?;
+                vouched = self.reads_vouched()?;
+                any = false;
+            } else if top.is_none() && self.eat_kw("top") {
+                top = Some(self.int()?);
+            } else if filter.is_none() && self.eat_kw("where") {
+                filter = Some(self.expr_src()?);
+            } else {
+                break;
+            }
+        }
+        let (usual, most) = if any { (100, 1000) } else { (3, 50) };
+        let top = top.unwrap_or(usual);
+        if !(1..=most).contains(&top) {
+            let how = if any { "" } else { " similar(q)" };
+            return Err(format!(
+                "line {line}: `top` takes a number of subjects from 1 to {most}: `{name}{how} top 3`"
+            ));
+        }
+        Ok(KeptRef {
+            name,
+            key,
+            src,
+            similar: Some(top as usize),
+            leaving: false,
+            when: None,
+            vouched,
+            filter,
+            any,
+            line,
+        })
+    }
+
+    /// `recall users(id) -> found`, `recall docs similar(q) top 3 -> near`,
+    /// `remember users(id) { name: name }`, `forget users(id)`: what the
+    /// program remembers, read and written by a step.
+    #[inline(never)]
+    pub(super) fn step_memory(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
+        let start = self.pos;
+        let verb = self.ident()?;
+        let op = match verb.as_str() {
+            "remember" => {
+                let mut write = self.remembers()?;
+                // `name` alone: the field of that name takes the value of it.
+                for (field, e, _) in &mut write.fields {
+                    if matches!(e, Expr::Var(v) if v.is_empty()) {
+                        *e = Expr::Var(field.clone());
+                    }
+                }
+                KeepOp::Remember { write }
+            }
+            "forget" => {
+                let name = self.ident()?;
+                self.expect_sym("(")?;
+                let (key, src) = self.expr_src()?;
+                self.expect_sym(")")?;
+                KeepOp::Forget { name, key, src }
+            }
+            _ => {
+                let name = self.ident()?;
+                let read = if self.eat_sym("(") {
+                    let (key, src) = self.expr_src()?;
+                    self.expect_sym(")")?;
+                    KeptRef {
+                        name,
+                        key,
+                        src,
+                        similar: None,
+                        leaving: false,
+                        when: None,
+                        vouched: None,
+                        filter: None,
+                        any: false,
+                        line,
+                    }
+                } else {
+                    self.recalled(name, line)?
+                };
+                if !self.eat_sym("->") {
+                    return Err(format!(
+                        "line {line}: `recall {}` says what it is called from here on: `recall {} -> found`, found {}",
+                        read.shown(),
+                        read.shown(),
+                        super::describe(self.peek())
+                    ));
+                }
+                let bind = self.ident()?;
+                KeepOp::Recall { read, bind }
+            }
+        };
+        Ok(Step::Keep(Keep {
+            op,
+            line,
+            num: super::next_num(n),
+            def: self.fingerprint(start),
+        }))
     }
 
     /// `chat(t).vouch("why")`: what is kept is safe to read beside tools that
@@ -413,6 +507,8 @@ impl<'s> Parser<'s> {
             leaving: false,
             when: None,
             vouched: None,
+            filter: None,
+            any: false,
             line,
         });
         kept.learns = Some(Learns { store, last, line });

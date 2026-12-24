@@ -42,7 +42,7 @@ api <name> {
   [timeout: <duration>]
   [quiet: <duration>]
   [tries: <N>]
-  tool <name>(<input>: <type>, ...) -> <type> [once] [acts | reads] <get|post|put|patch|delete> "<path>" "<description>"
+  tool <name>(<input>: <type> [= <default>], ...) -> <type> [once] [acts | reads] <get|post|put|patch|delete> "<path>" "<description>"
   ...
 }
 ```
@@ -56,7 +56,8 @@ api <name> {
   a key written in quotes is refused. The key is sent as `Authorization:
   Bearer ...`, or in the header `header:` names (`header: "X-Api-Key"`).
 - `headers { "Notion-Version": "2022-06-28" }` is what the service wants said in every
-  request, whatever the call: a text, or the NAME of a variable (`"X-Org": ORG_ID`).
+  request, whatever the call: a text, or the NAME of a variable (`"X-Org": ORG_ID`). `"Accept": "text/plain"` asks for
+  another form of the answer, where the service offers several.
 - `timeout:` is how long one call may take (60s if unset). A call with no
   answer in that time is tried again, then fails.
 - `quiet:` is how long nothing at all may come while a call is waited for. A long answer
@@ -214,8 +215,10 @@ they cannot reach themselves, so more is refused here than for a `url:` you wrot
 
 - no `key:` may stand in such an `api`: whoever gave the address would be sent it;
 - only `https://`, and never this machine or its network, by what the name resolves to at
-  that moment. A host that the policy's `egress allow` names is let through. A refused address
-  fails at once, and is not tried again;
+  that moment. A host that the policy's `egress allow` names is let through, and `egress allow ["http://*"]` lets plain `http://` go to
+  any public host. A refused address fails at once, and is not tried again. `on fail { skip }` goes on without it, and an agent that
+  chose the address is told why;
+- a `get` follows a redirect, five at most, and each is held to the same;
 - with an `egress allow`, no host but those it names. [Protecting data](ch08-03-data.md)
   says more of `egress`.
 
@@ -975,17 +978,20 @@ sandbox the next time you use git there. Let the program make the commit, with
 A `tools` block with `allow` makes programs of the machine into tools:
 
 ```leash,fragment
-tools <name> { allow: [<program>, ...]  [root: "<folder>"]  [timeout: <duration>] }
+tools <name> { allow: [<program>, ...]  [root: "<folder>"]  [paths: any]  [env: [<VARIABLE>, ...]]  [timeout: <duration>] }
 ```
 
 Each program listed is a tool that takes `args: List<Text>` and answers what
 it printed. It is started directly, never through a shell, so an argument is
 an argument and not a command line. It runs in `root`, a folder inside the
-program's directory; a path outside it, a `..` or a link is refused. Only
-`PATH`, `HOME`, `LANG`, `TERM` and `TMPDIR` of the environment are passed.
+program's directory; a path outside it, a `..` or a link is refused, unless the set says `paths: any`. Only
+`PATH`, `HOME`, `LANG`, `TERM` and `TMPDIR` of the environment are passed, and those you name: `env: [GH_TOKEN]`.
 This keeps mistakes inside the directory. It is not a sandbox: a program
 listed does what its options let it do, and listing `bash` gives an agent
 everything the engine can do.
+
+A program that ends with an error fails the call, with what it printed. Ending with `1` and printing nothing is a failure as well,
+except for a program that looks for something (`grep`, `rg`, `diff`, …): there it means that nothing was found.
 
 A listed program can also keep running while the agent works: a dev
 server, a watcher. `start_process(program: "npm", args: ["run", "dev"])`

@@ -719,7 +719,7 @@ impl Fence {
         }
         // The web (`web.rs`): an address a model gave, held harder, and the
         // rules kept for each redirect it meets.
-        crate::web::hold(full, &self.egress);
+        crate::web::hold(f, full, &self.egress);
         if let Some(why) = crate::web::first_refusal(f, full, args, &self.egress) {
             return Err(Refusal {
                 reason: "egress",

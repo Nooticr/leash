@@ -418,10 +418,10 @@ impl Processes {
             ));
         }
         let dir = set_dir(file.root.as_deref(), set)?;
-        let (mut cmd, mark) = crate::machine::command(&dir, program, args, key)?;
+        let (mut cmd, mark) = crate::machine::command(&dir, program, args, key, set)?;
         let mut child = cmd
             .spawn()
-            .map_err(|e| format!("`{program}` could not be started: {e}"))?;
+            .map_err(|e| crate::machine::not_started(&dir, program, &e))?;
         let log = Arc::new(Mutex::new(Log {
             open: 2,
             ..Default::default()

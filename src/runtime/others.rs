@@ -24,9 +24,15 @@ pub struct Given {
     pub stands: Value,
     /// When it comes to that, in ms since the epoch: it runs until then.
     pub from: u64,
+    /// The same, counted from when it takes the place of the one before.
+    pub after: Option<u64>,
     /// Whether a `spawn` has been given it already.
     pub begun: bool,
 }
+
+/// How long a run told to stop is waited for by the one that takes its place,
+/// in ms: its `on cancel` may call tools.
+const TO_END: u64 = 60_000;
 
 impl Given {
     /// How it stands at this moment.
@@ -84,10 +90,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
     fn given(&self, workflow: &str, which: &Value) -> Option<Value> {
         let all = self.others.lock().unwrap_or_else(|e| e.into_inner());
-        let one =
-            all.runs.iter().rev().find(|g| {
-                g.workflow == workflow && (g.which == *which || g.stands["run"] == *which)
-            });
+        let meant =
+            |g: &&Given| g.workflow == workflow && (g.which == *which || g.stands["run"] == *which);
+        // Of several that are of the same, the last that has begun.
+        let one = (all.runs.iter().filter(meant))
+            .rev()
+            .find(|g| g.begun)
+            .or_else(|| all.runs.iter().find(meant));
         one.map(|g| g.at(self.clock()))
     }
 
@@ -95,18 +104,24 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// test, the next it speaks of, or one of its own.
     fn in_memory(&self, wf: &Workflow, of: Option<Value>, id: &str) -> String {
         let mut all = self.others.lock().unwrap_or_else(|e| e.into_inner());
-        if of.is_none() {
-            let next = all
-                .runs
-                .iter_mut()
-                .find(|g| g.workflow == wf.name && !g.begun)
-                .and_then(|g| {
-                    g.begun = true;
-                    g.stands["run"].as_str().map(String::from)
-                });
-            if let Some(run) = next {
-                return run;
-            }
+        let now = self.clock();
+        let next = all
+            .runs
+            .iter_mut()
+            .find(|g| {
+                g.workflow == wf.name && !g.begun && of.as_ref().is_none_or(|o| g.which == *o)
+            })
+            .and_then(|g| {
+                g.begun = true;
+                // What comes of one that takes another's place is counted
+                // from when it does.
+                if let Some(ms) = g.after {
+                    g.from = now + ms;
+                }
+                g.stands["run"].as_str().map(String::from)
+            });
+        if let Some(run) = next {
+            return run;
         }
         let mut stands = others::none();
         (stands["state"], stands["alive"], stands["run"]) =
@@ -116,6 +131,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             which: of.unwrap_or_else(|| json!(id)),
             stands,
             from: 0,
+            after: None,
             begun: true,
         });
         id.to_string()
@@ -145,6 +161,48 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
     }
 
+    /// The same, for a run that is about to begin: one that was told to stop,
+    /// and is still ending, makes room for it.
+    pub(super) fn one_of_next(
+        &self,
+        wf: &Workflow,
+        inputs: &Value,
+        id: &str,
+    ) -> Result<Of, String> {
+        let mut waited = 0;
+        loop {
+            let of = self.one_of(wf, inputs, id)?;
+            let ending = match &of {
+                Of::Lives(run) if *run != self.own_id() => self.folder().is_some_and(|dir| {
+                    crate::cancelling(&dir.join(format!("{run}.jsonl")).to_string_lossy())
+                }),
+                _ => false,
+            };
+            if !ending || self.halted().is_some() {
+                return Ok(of);
+            }
+            if waited >= TO_END {
+                let Of::Lives(run) = of else { return Ok(of) };
+                return Err(format!(
+                    "run `{run}` was told to stop, and is still ending after {}s",
+                    TO_END / 1000
+                ));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            waited += 50;
+        }
+    }
+
+    /// The run of that id, where the workflow is `one per` of something and is
+    /// named by a run of it all the same (what a `spawn` gave).
+    fn by_id<'w>(&self, wf: &Workflow, which: &'w Value) -> Option<&'w str> {
+        let id = which.as_str().filter(|id| others::an_id(id))?;
+        let is = self.folder().is_some_and(|dir| {
+            others::accepted(&dir, id) && others::stand(&dir, id, &wf.name).is_ok()
+        });
+        is.then_some(id)
+    }
+
     /// The id of the run a step speaks of: what it is given, or the run that
     /// is of it.
     fn run_meant(&self, workflow: &str, which: &Value) -> R<Option<String>> {
@@ -155,6 +213,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .expect("checked at compile time");
         if let Some(s) = self.given(workflow, which) {
             return Ok(s["run"].as_str().map(String::from));
+        }
+        if let Some(id) = self.by_id(wf, which) {
+            return Ok(Some(id.to_string()));
         }
         if wf.body.one_per.is_none() {
             let id = which
@@ -172,7 +233,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             return Ok(s);
         }
         let wf = self.file.workflow(workflow);
-        if let (Some(wf), Some(dir)) = (wf.filter(|w| w.body.one_per.is_some()), self.folder()) {
+        let by_id = wf.is_some_and(|w| self.by_id(w, which).is_some());
+        let of = wf.filter(|w| w.body.one_per.is_some() && !by_id);
+        if let (Some(wf), Some(dir)) = (of, self.folder()) {
             let now = crate::inbox::now_ms();
             let place = others::place_of(wf, which, &dir);
             return place.stand(workflow, now).map_err(Stop::Failed);

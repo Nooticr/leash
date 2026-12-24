@@ -379,6 +379,24 @@ pub fn challenge<'e>(hook: &Webhook, e: &'e Event) -> Option<&'e str> {
         .flatten()
 }
 
+/// What a service of Meta's (WhatsApp, Messenger, Instagram) and those that do
+/// as it does ask with a `GET` when an address is given to them: whether the
+/// word they say is the one kept here (`verify: WHATSAPP_VERIFY`), and the
+/// text to be told back. None: it is not that question.
+pub fn proof(word: &str, query: &str) -> Option<Result<String, &'static str>> {
+    let all = crate::endpoint::fields(query);
+    let of = |name: &str| all.iter().find(|(n, _)| n == name).map(|(_, v)| v);
+    let asked = of("hub.challenge")?;
+    let said = of("hub.verify_token").map_or("", String::as_str);
+    let plain = asked.len() <= 512 && asked.chars().all(|c| c.is_ascii_graphic());
+    Some(
+        match !word.is_empty() && crate::access::same(said, word) && plain {
+            true => Ok(asked.clone()),
+            false => Err("the word said (`hub.verify_token`) is not the one this address knows"),
+        },
+    )
+}
+
 /// What to add when a body is not read as its line's type because the type
 /// speaks of what one of the body's fields holds. Slack sends its event under
 /// `event`, Stripe under `data`; the type is of the whole body.
@@ -617,6 +635,7 @@ mod tests {
             id: Some("X-Acme-Id".into()),
             key: "K".into(),
             role: "robot".into(),
+            verify: None,
             lines: vec![],
             line: 1,
         }

@@ -99,7 +99,7 @@ pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 139] = [
+pub const EVENT_KINDS: [&str; 141] = [
     "run.shown",
     "run.looked",
     "run.stopped",
@@ -110,6 +110,7 @@ pub const EVENT_KINDS: [&str; 139] = [
     "memory.read",
     "memory.written",
     "memory.recalled",
+    "memory.forgotten",
     "knowledge.retrieved",
     "data.masked",
     "data.denied",
@@ -145,6 +146,7 @@ pub const EVENT_KINDS: [&str; 139] = [
     "events.counted",
     "random.drawn",
     "run.named",
+    "env.read",
     "payment.signed",
     "mandate.signed",
     "lock.waiting",
@@ -1193,6 +1195,19 @@ impl<'a> Checker<'a> {
                         );
                     }
                     self.ty(ty, t.line);
+                    // What it is where a call leaves it out: a plain value.
+                    let Some((_, d)) = t.defaults.iter().find(|(n, _)| n == name) else {
+                        continue;
+                    };
+                    let held = crate::expr::plain_value(d, self.f)
+                        .map_err(|m| format!("is a plain value: {m}"))
+                        .and_then(|v| crate::expr::conform(&v, ty, self.f));
+                    if let Err(m) = held {
+                        self.err(
+                            t.line,
+                            format!("tool `{}`: the default of `{name}`: {m}", t.name),
+                        );
+                    }
                 }
                 if let Some(ty) = &t.output {
                     self.ty(ty, t.line);
@@ -1322,10 +1337,15 @@ impl<'a> Checker<'a> {
                         near(name, t.inputs.iter().map(|(n, _)| n.as_str()))
                     ),
                 ),
-                Some((_, ty)) if !matches!(ty, Type::Text | Type::Int | Type::Url) => self.err(
-                    t.line,
-                    format!("tool `{}`: `{{{name}}}` goes in the {what}, so it is a Text or an Int", t.name),
-                ),
+                Some((_, ty))
+                    if matches!(ty, Type::Optional(_) | Type::Bool | Type::Number | Type::Money)
+                        || !crate::endpoint::in_an_address(ty, self.f) =>
+                {
+                    self.err(
+                        t.line,
+                        format!("tool `{}`: `{{{name}}}` goes in the {what}, so it is a Text, an Int or one of a few words", t.name),
+                    )
+                }
                 Some(_) => {}
             }
         }
@@ -2497,6 +2517,16 @@ impl<'a> Checker<'a> {
                     Some(_) => {}
                 }
             }
+            for name in &r.scripts {
+                let text = self.f.texts.iter().find(|t| t.name == *name);
+                let why = match text {
+                    None => format!("names no imported text: `import \"{name}.js\" as {name}`, at the top of the file"),
+                    Some(_) if r.reply != Reply::Html => "runs in a page, and this route answers with none: `reply: html`".to_string(),
+                    Some(t) if crate::endpoint::ends_a_script(&t.content) => "has `</script` or `<!--` in it, which ends a script in a page: write it `<\\/script`".to_string(),
+                    Some(_) => continue,
+                };
+                self.err(line, format!("{what}: `scripts: {name}` {why}"));
+            }
             for (name, header) in &r.headers {
                 let p = input(name);
                 let why = if p.is_none() {
@@ -2522,11 +2552,13 @@ impl<'a> Checker<'a> {
                 );
             }
             for p in &w.params {
-                if crate::sent::holds_a_file(&p.ty, self.f) && p.default.is_none() {
+                // A file comes in a form, as a page sends one.
+                if crate::sent::holds_a_file(&p.ty, self.f) && !bodied {
                     self.err(
                         line,
-                        format!("{what}: `{}` holds a file, and a route takes none: a caller sends files to an `expose`", p.name),
+                        format!("{what}: `{}` holds a file, which an address does not: make it a `route post`, which has a body", p.name),
                     );
+                    continue;
                 }
                 // In a query, a value is a text.
                 let held = said.contains(&p.name.as_str()) || p.default.is_some();
@@ -3331,6 +3363,7 @@ impl<'a> Checker<'a> {
                 Step::Keep(k) => {
                     if let crate::ast::KeepOp::Take { bind, .. }
                     | crate::ast::KeepOp::Look { bind, .. }
+                    | crate::ast::KeepOp::Recall { bind, .. }
                     | crate::ast::KeepOp::Count { bind, .. }
                     | crate::ast::KeepOp::Stand { bind, .. }
                     | crate::ast::KeepOp::Stop {
@@ -4184,7 +4217,7 @@ impl<'a> Checker<'a> {
                         self.err(
                             t.line,
                             format!(
-                                "test \"{}\": `{n}` is neither in `use context`, nor one of the team's metrics, nor something the program makes (`let {n} = uuid()`, `random(1, 6)`, `run_id()`){}",
+                                "test \"{}\": `{n}` is neither in `use context`, nor one of the team's metrics, nor something the program makes (`let {n} = uuid()`, `random(1, 6)`, `run_id()`, `env(\"NAME\")`){}",
                                 t.name,
                                 if self.f.workflow(&t.workflow).is_some_and(|w| !w.body.notes.is_empty()) {
                                     format!(" (nor a note of `{}`)", t.workflow)
@@ -6083,6 +6116,26 @@ impl<'a> Checker<'a> {
                             }
                         }
                         KeepOp::Take { bind, .. } => self.bind(scopes, bind, k.line),
+                        KeepOp::Recall { read, bind } => {
+                            self.recalled(read, scopes);
+                            self.bind(scopes, bind, k.line);
+                        }
+                        KeepOp::Remember { write } => {
+                            self.names(&write.key, scopes, &mut vec![], k.line);
+                            // As it stands before the step writes to it.
+                            scopes.push(HashSet::from([write.name.clone()]));
+                            for (field, e, src) in &write.fields {
+                                if crate::expr::has_check(e) {
+                                    self.err(
+                                        k.line,
+                                        format!("`remember {}`: `{field}: {src}` calls a tool: make the call before it (`let {field} = ...`), since what is written may be worked out more than once", write.name),
+                                    );
+                                }
+                                self.names(e, scopes, &mut vec![], k.line);
+                            }
+                            scopes.pop();
+                        }
+                        KeepOp::Forget { key, .. } => self.names(key, scopes, &mut vec![], k.line),
                         KeepOp::Look { key, bind, .. } => {
                             self.names(key, scopes, &mut vec![], k.line);
                             self.bind(scopes, bind, k.line);
@@ -6843,7 +6896,7 @@ impl<'a> Checker<'a> {
         // task's own, for its goal, its checks and what it remembers.
         self.sometimes(t, scopes);
         for r in &t.kept.reads {
-            self.names(&r.key, scopes, &mut vec![], r.line);
+            self.recalled(r, scopes);
             if let Some(w) = &r.when {
                 self.names(w, scopes, &mut vec![], r.line);
             }
@@ -7016,6 +7069,37 @@ impl<'a> Checker<'a> {
             scopes.pop();
         }
         self.bind(scopes, &t.out_name, t.line);
+    }
+
+    /// The key of what is read, and which of the subjects are meant.
+    fn recalled(&mut self, r: &KeptRef, scopes: &mut Scopes) {
+        self.names(&r.key, scopes, &mut vec![], r.line);
+        let Some((e, src)) = &r.filter else { return };
+        if crate::expr::has_check(e) {
+            self.err(
+                r.line,
+                format!("`{} where {src}` calls a tool: which subjects are meant is read from what is remembered alone", r.name),
+            );
+        }
+        scopes.push(HashSet::from([r.name.clone()]));
+        let said = self.errs.len();
+        self.names(e, scopes, &mut vec![], r.line);
+        scopes.pop();
+        // A field written without the name of its memory.
+        let of = self
+            .f
+            .memory(&r.name)
+            .map(|m| crate::expr::type_name(&m.ty));
+        let fields = of.and_then(|t| self.f.type_decl(&t)).map(|d| &d.fields);
+        for (n, _) in fields.into_iter().flatten() {
+            let unmade = format!("`{n}` is read before anything produces it");
+            for e in &mut self.errs[said..] {
+                if let Some(at) = e.find(&unmade) {
+                    e.truncate(at);
+                    e.push_str(&format!("`{} where {src}`: `{n}` is a field of what is remembered, and is read by the memory's name: `{}.{n}`", r.name, r.name));
+                }
+            }
+        }
     }
 
     /// What the task offers under a condition: a tool it does not also ask
@@ -7261,6 +7345,13 @@ impl<'a> Checker<'a> {
             let n = short(name);
             return Some(format!(
                 "`{n}` is a workflow, and is started by a step of its own: `run {n}({inputs}) -> result`, then `result`"
+            ));
+        }
+        // What is remembered is read by a step, or by a task.
+        if self.f.memory(name).is_some() || self.f.session(name).is_some() {
+            let n = short(name);
+            return Some(format!(
+                "`{n}` is what the program remembers, and is read by a step of its own: `recall {n}(...) -> found`, then `found`; a task reads it with `reads: [{n}(...)]`"
             ));
         }
         let t = self.f.contract(name).filter(|t| t.name != "calc")?;
@@ -7656,6 +7747,9 @@ impl<'a> Checker<'a> {
                     // An agent, as a value, is written with its brackets.
                     if self.f.agent(n).is_some() {
                         hint = format!(": `{n}` is an agent; as a value it is written `{n}(...)`, with what it is given, or `{n}()`");
+                    }
+                    if self.f.texts.iter().any(|t| t.name == *n) {
+                        hint = format!(": the steps of a workflow read an imported text by its name; an `fn` and a test read one that is imported as a function, `import \"...\" as {n}()`, written `{n}()`");
                     }
                     // Work of a queue, kept over the runs, is no value.
                     if self.f.queue(n).is_some() {

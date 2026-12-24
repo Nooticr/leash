@@ -7637,7 +7637,7 @@ fn a_tool_can_be_a_plain_http_request() {
         (
             "input { id: Int, body: Text }",
             "input { id: Contact, body: Text }",
-            "so it is a Text or an Int",
+            "so it is a Text, an Int or one of a few words",
         ),
         ("  url: \"http://x.invalid/v2/\"\n", "", "has no `url`"),
         ("tool add_note {", "tool find_contact {", "declared twice"),
@@ -10899,6 +10899,7 @@ workflow main(word: Text = "hello; ls /") -> Text {
             &json!({"args": args}),
             std::time::Duration::from_secs(3),
             "k",
+            &Default::default(),
         )
     };
     assert!(run("ls", json!(["/"])).unwrap_err().contains("outside"));

@@ -130,7 +130,7 @@
 (clause
   .
   (identifier) @keyword
-  (#any-of? @keyword "show" "shows" "tell"))
+  (#any-of? @keyword "show" "shows" "tell" "recall" "remember" "forget"))
 (clause
   .
   (identifier) @keyword

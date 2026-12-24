@@ -84,6 +84,46 @@ is the JSON of the result is taken at once. **This changes what a model is sent*
 
 **`notify owner "..."` is a step**, told once, and no longer only an action of a hook or an `on fail`.
 
+**Settings of the machine.** `let bucket = env("CLAIMS_BUCKET", "claims")` reads a variable, once, onto the run's record. A name that ends in
+`KEY`, `TOKEN` or `SECRET` is refused there: a key is named where it is used. And `model: SUPPORT_MODEL` takes the model from a
+variable, as `url:` and `key:` do.
+
+**What a program remembers is read and written by a step.** `recall people(id) -> found`, `recall cases similar(problem) top 3 where cases.open ->
+near`, `remember people(id) { visits: people.visits + 1 }` and `forget people(id)` need no agent. A field worked out from the record is worked out
+again on what another run left, so that a hundred runs at once count a hundred. A task's `reads` takes the same `where`.
+
+**Addresses of your own take more.**
+- A `route` takes files: a form that sends its fields in parts, or a file in JSON; the body may then be 16 MB.
+- `scripts: [chat_js]` lets a file of the program run in a page, and nothing else. `HttpReply` has a `type` (`"text/csv"`).
+- A path may have a point in its words: `/feed.xml`.
+- `verify: WHATSAPP_VERIFY` in a `webhook` answers the `GET` with which Meta asks whose address it is.
+
+**Tools that are not yours to change.**
+- An input may have a default, `most: Int = 5`; an `Accept` header may be said; an answer is read in the letters its service writes in.
+- A picture or a zip is no `Text`: a tool that gives text fails on it, where it gave broken letters.
+- A tool whose address comes with the call follows redirects, each held to the same rules. `egress allow ["http://*"]` lets it go without
+  `https`. A refused address can be skipped, the agent is told why, and other addresses stay open.
+- A program of the machine takes variables (`env: [GH_TOKEN]`) and paths outside its folder (`paths: any`). **One that ends with 1 and
+  prints nothing has failed**, but for those that look for something (`grep`, `diff`).
+- An agent says how often one request is sent: `tries: 2`.
+
+**A model's answer that breaks off is not taken for the whole.** The connection closed in the middle of a stream, and half a text was the result.
+It is a `transient` failure now, and asked again.
+
+**Text from anyone, however it is wrapped.** A mark on a field of a record inside a list inside a record was not followed. It is, and some programs
+that `leash check` let through are refused: **their agents could be told what to do by a stranger**. `leash analyze` also says where text that comes in by an `open: yes` door, and
+is not marked `untrusted`, reaches a tool that acts (`open-input`).
+
+**Other runs.** A `spawn` waits for the run it replaces to wind up. A run is found by its id also once another has its place. `--model` holds for the
+runs a run begins. `leash status` lists the `call` steps, and says that a run is paused from its first moment.
+
+**Tests that waited for nothing.** An answer after `then` that no call asked for fails the test, for tools as for tasks: they are counted for each set of arguments, and
+some of the programs in `compare/published` had it wrong. Where it stands there to show that nothing asked for it, count the
+calls: `expect called charge 1 time`. A test that waits without end stops after 10,000 waits and says why.
+
+**Smaller.** `leash run . "Ana Lee"` gives a text to a workflow of one input. An assistant that uses a program over MCP is given the result, where it
+had the whole run as text. A variable set in one branch only is optional after a `hold`, as after an `if`. A choice between words may stand in a path.
+
 **A `route` reads the headers of a request**: `headers: { browser: "User-Agent" }` gives the input `browser`. `Authorization` and
 `Cookie`, which hold a key, are refused. A call of an `expose` that sends its inputs bare is told that they go under `inputs`.
 

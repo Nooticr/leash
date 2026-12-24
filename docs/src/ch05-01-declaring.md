@@ -169,6 +169,7 @@ the provider's or the model's own default stands.
 | `price { ... }` | `input`, `output`, optional `cached`, `currency` | Per million tokens, so that runs report money and money limits can hold. |
 | `on fail { ... }` | actions | What happens when a task of this agent runs out of attempts. |
 | `timeout:` | a duration | For a `remote` agent only: how long a task waits (10m if unset). |
+| `tries:` | 1 to 20 | How many times one request is sent at most while the provider is busy or briefly down; 4 where nothing is said. |
 
 **Rules and trust**, each with a section below: `rules:` and the house-rule
 lines (`persona`, `ensure`, `forbid`, `fix:`, `disclose:`), `quarantined`,
@@ -198,7 +199,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:5:3: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `headers`, `system`, `thinking`, `tool_calls`, `tools`, `skills`, `context`, `max_tokens`, `max_turns`, `temperature`, `top_p`, `stop`, `seed`, `timeout`, `quiet`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `record`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `effort`
+main.leash:5:3: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `headers`, `system`, `thinking`, `tool_calls`, `tools`, `skills`, `context`, `max_tokens`, `max_turns`, `tries`, `temperature`, `top_p`, `stop`, `seed`, `timeout`, `quiet`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `record`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `effort`
 ```
 
 The compiler also knows which provider takes which setting. Anthropic's API
@@ -397,7 +398,8 @@ main/thanks  (agent writer, attempt 1)
 
 Two things are worth seeing. The agent reads only what its task mentions: the
 goal names `name`, so `name` is all it is shown. And it is offered `calc`, the
-engine's own calculator, unless the task says `tools: []`.
+engine's own calculator, though the task names no tool:
+[what a task can say of its tools](ch06-01-tasks.md) tells when it is not.
 
 ## House rules
 

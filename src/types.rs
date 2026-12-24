@@ -5799,8 +5799,11 @@ impl<'a> Typer<'a> {
             );
         }
         let out = plain(&t.out_type);
+        // Gone on without where it fails, its value may be none.
+        let skips = t.on_fail.as_deref().is_some_and(crate::failure::skips);
         let hands_in = |want: &Type, word: &str| {
-            (out != want).then(|| {
+            let maybe = matches!(out, Type::Optional(t) if skips && **t == *want);
+            (out != want && !maybe).then(|| {
                 format!(
                     "{who}: it hands in {word} (`-> {}: {}`), not {}",
                     t.out_name,
@@ -5940,34 +5943,7 @@ impl<'a> Typer<'a> {
                 let what = format!("`reads: {} ... when`", r.name);
                 self.fits(&got, &Type::Bool, r.line, &what);
             }
-            let got = self.expr(&r.key, scopes, &mut vec![], r.line);
-            if r.similar.is_some() {
-                // What the subjects are compared with: a text.
-                self.fits(
-                    &got,
-                    &Type::Text,
-                    r.line,
-                    &format!("`{} similar({})`", r.name, r.src),
-                );
-                if let Some(ty) = crate::memory::read_type(self.f, &r.name) {
-                    names.insert(r.name.clone(), Some(Type::List(Box::new(ty))));
-                }
-                continue;
-            }
-            if let Some(g) = &got {
-                if !matches!(g.solid(), Type::Text | Type::Int) {
-                    self.err(
-                        r.line,
-                        format!(
-                            "`reads: {}({})`: a subject is named by a text or a number, and this is {}",
-                            r.name,
-                            r.src,
-                            article(g)
-                        ),
-                    );
-                }
-            }
-            if let Some(ty) = crate::memory::read_type(self.f, &r.name) {
+            if let Some(ty) = self.recalled(r, scopes, "reads: ") {
                 names.insert(r.name.clone(), Some(ty));
             }
         }
@@ -5986,38 +5962,80 @@ impl<'a> Typer<'a> {
     /// What a task proposes to write: each value is of the field's type.
     fn remembers(&mut self, t: &Task, scopes: &mut Scopes) {
         for r in &t.kept.remembers {
-            let got = self.expr(&r.key, scopes, &mut vec![], r.line);
-            if let Some(g) = &got {
-                if !matches!(g.solid(), Type::Text | Type::Int) {
-                    self.err(
-                        r.line,
-                        format!("`remembers: {}({})`: a subject is named by a text or a number, and this is {}", r.name, r.src, article(g)),
-                    );
-                }
-            }
-            for (field, e, src) in &r.fields {
-                let want = match (self.f.memory(&r.name), self.f.session(&r.name)) {
-                    (Some(m), _) => match &m.ty {
-                        Type::Named(base) => self
-                            .f
-                            .type_decl(base)
-                            .and_then(|d| d.fields.iter().find(|(n, _)| n == field))
-                            .map(|(_, ty)| ty.clone()),
-                        _ => None,
-                    },
-                    (None, Some(_)) => Some(Type::Text),
-                    _ => None,
-                };
-                let Some(want) = want else { continue };
-                self.member(e, &Some(want.clone()), r.line);
-                let got = self.expr(e, scopes, &mut vec![], r.line);
-                self.fits(
-                    &got,
-                    &want,
-                    r.line,
-                    &format!("`{field}: {src}`, which `{}` remembers,", r.name),
+            self.written(r, scopes, "remembers: ");
+        }
+    }
+
+    /// The subject something is remembered of: a text or a number.
+    fn subject(&mut self, key: &Expr, shown: &str, scopes: &mut Scopes, line: usize) {
+        let got = self.expr(key, scopes, &mut vec![], line);
+        if let Some(g) = &got {
+            if !matches!(g.solid(), Type::Text | Type::Int) {
+                self.err(
+                    line,
+                    format!(
+                        "`{shown}`: a subject is named by a text or a number, and this is {}",
+                        article(g)
+                    ),
                 );
             }
+        }
+    }
+
+    /// What is read of a memory or a session: one subject, or several.
+    fn recalled(&mut self, r: &KeptRef, scopes: &mut Scopes, how: &str) -> Option<Type> {
+        let ty = crate::memory::read_type(self.f, &r.name);
+        if let Some((e, src)) = &r.filter {
+            scopes.push(HashMap::from([(r.name.clone(), ty.clone())]));
+            let got = self.expr(e, scopes, &mut vec![], r.line);
+            scopes.pop();
+            let what = format!("`{} where {src}`", r.name);
+            self.fits(&got, &Type::Bool, r.line, &what);
+        }
+        if r.similar.is_none() {
+            let shown = format!("{how}{}({})", r.name, r.src);
+            self.subject(&r.key, &shown, scopes, r.line);
+            return ty;
+        }
+        if !r.any {
+            // What the subjects are compared with: a text.
+            let got = self.expr(&r.key, scopes, &mut vec![], r.line);
+            let what = format!("`{} similar({})`", r.name, r.src);
+            self.fits(&got, &Type::Text, r.line, &what);
+        }
+        ty.map(|t| Type::List(Box::new(t)))
+    }
+
+    /// What is proposed to be written: each value is of the field's type.
+    fn written(&mut self, r: &Remembers, scopes: &mut Scopes, how: &str) {
+        self.subject(
+            &r.key,
+            &format!("{how}{}({})", r.name, r.src),
+            scopes,
+            r.line,
+        );
+        for (field, e, src) in &r.fields {
+            let want = match (self.f.memory(&r.name), self.f.session(&r.name)) {
+                (Some(m), _) => match &m.ty {
+                    Type::Named(base) => self
+                        .f
+                        .type_decl(base)
+                        .and_then(|d| d.fields.iter().find(|(n, _)| n == field))
+                        .map(|(_, ty)| ty.clone()),
+                    _ => None,
+                },
+                (None, Some(_)) => Some(Type::Text),
+                _ => None,
+            };
+            let Some(want) = want else { continue };
+            self.member(e, &Some(want.clone()), r.line);
+            let got = self.expr(e, scopes, &mut vec![], r.line);
+            self.fits(
+                &got,
+                &want,
+                r.line,
+                &format!("`{field}: {src}`, which `{}` remembers,", r.name),
+            );
         }
     }
 
@@ -6058,7 +6076,8 @@ impl<'a> Typer<'a> {
         };
         let types = self.yields.pop().unwrap_or_default();
         let mut mixed = self.yield_mix.pop().flatten();
-        let known: Vec<&Type> = types.iter().flatten().collect();
+        // A side that yields `none` says that there may be nothing.
+        let known: Vec<&Type> = types.iter().flatten().filter(|t| !t.is_nothing()).collect();
         if let Some(first) = known.first() {
             let said = |other: &Type| {
                 let (a, b) = (article(first), article(other));
@@ -6520,6 +6539,11 @@ impl<'a> Typer<'a> {
                     Making::Chance => &u.args[..],
                     _ => &[],
                 };
+                if let (Making::Setting, Some(e)) = (u.what, u.args.get(1)) {
+                    let got = self.expr(e, scopes, &mut vec![], u.line);
+                    let what = "what stands for a variable that is not set";
+                    self.fits(&got, &Type::Text, u.line, what);
+                }
                 for (e, end) in ends.iter().zip(["first", "last"]) {
                     let got = self.expr(e, scopes, &mut vec![], u.line);
                     self.fits(
@@ -6908,6 +6932,25 @@ impl<'a> Typer<'a> {
                     KeepOp::Propose { because, .. } => {
                         let got = self.expr(because, scopes, &mut vec![], k.line);
                         self.fits(&got, &Type::Text, k.line, "what a proposal says");
+                    }
+                    KeepOp::Recall { read, bind: name } => {
+                        let ty = self.recalled(read, scopes, "recall ");
+                        // Of a subject nobody has written of, there is none.
+                        let ty = match read.similar.is_none() && self.f.memory(&read.name).is_some()
+                        {
+                            true => ty.map(|t| Type::Optional(Box::new(t))),
+                            false => ty,
+                        };
+                        bind(scopes, name, ty, None);
+                    }
+                    KeepOp::Remember { write } => {
+                        let ty = crate::memory::read_type(self.f, &write.name);
+                        scopes.push(HashMap::from([(write.name.clone(), ty)]));
+                        self.written(write, scopes, "remember ");
+                        scopes.pop();
+                    }
+                    KeepOp::Forget { name, key, src } => {
+                        self.subject(key, &format!("forget {name}({src})"), scopes, k.line);
                     }
                     KeepOp::Look {
                         queue,

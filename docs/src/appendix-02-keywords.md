@@ -231,12 +231,14 @@ anywhere else: a value may be called `note` or `limit`.
 | `follow`, `every` | calls a tool again and again until a condition holds | [Waiting](ch11-02-waiting.md) |
 | `watch`, `changed` | looks at a tool on a clock and emits what is new | [Watchers and follow-ups](ch11-03-watchers.md) |
 | `webhook`, `from`, `any` | an address GitHub, Stripe, Slack and others call; each call says a signal | [Serving](ch15-02-serving.md#what-another-service-says-webhook) |
+| `verify` | in a `webhook`: the word a service first asks with, to know the address is yours | [Serving](ch15-02-serving.md#what-another-service-says-webhook) |
 | `schedule` | begins a workflow on a clock | [Watchers and follow-ups](ch11-03-watchers.md) |
 | `zone` | at the top: the time zone of the run's day; in a `schedule`, the zone of its clock | [Time and durations](std/time.md#the-day-the-run-began-today-and-started) |
 | `gather`, `skip`, `urgent` | on a signal: wait and take several at once; pass some over; begin at once for some | [Waiting](ch11-02-waiting.md) |
 | `metric`, `target` | a figure the team reads and moves | [Shared figures and team rules](ch11-04-figures.md) |
 | `workspace` | several programs that work as one organisation | [Workspaces and the organisation](ch13-02-workspaces.md) |
 | `memory`, `remembers` | what the program remembers of each subject | [Memory and sessions](ch12-01-memory.md) |
+| `recall`, `remember`, `forget` | steps that read, write and erase what is remembered, without an agent | [Memory and sessions](ch12-01-memory.md#reading-and-writing-without-an-agent) |
 | `session` | the last turns of each conversation | [Memory and sessions](ch12-01-memory.md) |
 | `knowledge`, `knows` | text the program holds, found before a model is asked | [Knowledge](ch12-02-knowledge.md) |
 | `reuse` | a task's result, used again by later runs with the same words | [Notes and carried work](ch12-03-notes.md) |
@@ -286,7 +288,7 @@ the places listed.
 | `tenant` | the profile of the client business the run is for | in a program that declares tenants |
 | `received` | the signals that began the run: `id`, `at`, `by`, `priority` | in a workflow that listens for a signal ([Waiting](ch11-02-waiting.md)) |
 
-`uuid()`, `random(a, b)`, `run_id()` and `now()` are steps, written `let id = uuid()` and `let at = now()`:
+`uuid()`, `random(a, b)`, `run_id()`, `env("NAME")` and `now()` are steps, written `let id = uuid()` and `let at = now()`:
 what they give is written on the run's journal, and is the same when the run is
 played again ([Locks and unique ids](ch12-04-locks.md), [Side by
 side](ch11-05-side-by-side.md#what-time-it-is-now)).

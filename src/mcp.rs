@@ -262,11 +262,21 @@ fn itself() -> Value {
     json!({"name": "leash", "version": env!("CARGO_PKG_VERSION")})
 }
 
-const HOW: &str = "Each tool runs a workflow and answers with the run: its `state` and, once it is `done`, its `result`. A run that is still `running` or `waiting` goes on by itself: look at it again with `run_look` and its `id`, rather than beginning another.";
+/// The server a program is: the folder that holds it.
+fn program(name: &str) -> Value {
+    let mut it = itself();
+    if !name.is_empty() {
+        it["name"] = json!(name);
+        it["title"] = json!(name);
+    }
+    it
+}
+
+const HOW: &str = "Each tool runs a workflow and answers with its result once it is `done`, or else with the run: its `id` and its `state`. A run that is still `running` or `waiting` goes on by itself: look at it again with `run_look` and its `id`, rather than beginning another.";
 
 /// The greeting of the versions that have one: the version asked for when it
 /// is spoken here, or else the latest that begins this way.
-pub fn greeted(params: &Value) -> Value {
+pub fn greeted(name: &str, params: &Value) -> Value {
     let asked = params["protocolVersion"].as_str().unwrap_or("");
     let version = BEFORE
         .iter()
@@ -274,7 +284,7 @@ pub fn greeted(params: &Value) -> Value {
         .copied()
         .unwrap_or(BEFORE[0]);
     json!({"protocolVersion": version, "capabilities": offers(),
-        "serverInfo": itself(), "instructions": HOW})
+        "serverInfo": program(name), "instructions": HOW})
 }
 
 /// Tools, for a model; prompts, for a person to pick; resources, for either
@@ -284,9 +294,9 @@ fn offers() -> Value {
 }
 
 /// What a server is, for a client that greets nobody.
-pub fn discovered() -> Value {
+pub fn discovered(name: &str) -> Value {
     lasting(json!({"supportedVersions": [NOW], "capabilities": offers(),
-        "instructions": HOW, "_meta": {SERVER: itself()}}))
+        "instructions": HOW, "_meta": {SERVER: program(name)}}))
 }
 
 /// An answer that may be kept a while, by the one who asked: which tools
@@ -553,7 +563,19 @@ pub fn outcome(view: &Value, whole: &[crate::sent::Whole]) -> Value {
         "waiting" => Some("It waits for someone on its own side. Look at it again later with `run_look` and its `id`."),
         _ => None,
     };
-    let mut content = vec![json!({"type": "text", "text": run.to_string()})];
+    // Done, with nothing beside its result to tell: the result is the answer,
+    // as any tool's is. The run stays in the structured part.
+    let bare = state == "done"
+        && run.as_object().is_some_and(|r| {
+            r.contains_key("result")
+                && r.keys()
+                    .all(|k| matches!(k.as_str(), "id" | "state" | "result"))
+        });
+    let words = match &run["result"] {
+        r if bare => crate::expr::text(r),
+        _ => run.to_string(),
+    };
+    let mut content = vec![json!({"type": "text", "text": words})];
     // The files it gives, for a client that can show them.
     for (name, mime, bytes) in whole {
         let data = crate::endpoint::base64(bytes);

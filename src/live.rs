@@ -251,6 +251,12 @@ fn unreachable(url: &str, e: &ureq::Error) -> String {
     format!("{url} could not be reached ({said}){cause}")
 }
 
+/// The connection was closed before the server said that its answer was
+/// whole. What had come reads as an answer, and is half of one.
+fn broke_off(url: &str) -> String {
+    format!("{url}: the connection closed before the end of the answer: what had come is not kept as one")
+}
+
 /// An answer that stopped at the model's limit is not an answer: what is
 /// missing is its end, and nothing in it says so.
 fn cut_short(a: &AgentDecl) -> String {
@@ -532,24 +538,37 @@ impl LiveHost {
             }
             of_whom(&shown, m)
         };
-        let agent = match (&given, &wire) {
+        let rules = given
+            .is_some()
+            .then(|| crate::web::rules_for(&self.file, &format!("{}.{}", ep.name, tool.name)));
+        let mut agent = match (&rules, &wire) {
             (None, None) => self.agent_for(&url),
             (None, Some(w)) => through(w, &url),
-            (Some(_), _) => {
-                let rules = crate::egress::rules(&self.file, None);
-                crate::web::agent_for(&rules, &url, call_limit(ep), wire.as_ref())?
-            }
+            (Some(rules), _) => crate::web::agent_for(rules, &url, call_limit(ep), wire.as_ref())?,
         };
+        let mut hops = 0;
         // A busy service is asked again so often, one that broke off half as
         // often: it may have done what it was asked.
         let most = ep.tries.unwrap_or(6);
         let mut tries = 0;
         loop {
             tries += 1;
-            let mut req = agent
-                .request(&method, &url)
-                .timeout(call_limit(ep))
-                .set("accept", "application/json");
+            let mut req = agent.request(&method, &url).timeout(call_limit(ep));
+            // What the program says it takes; else JSON, or the file that
+            // the tool answers.
+            if !ep
+                .headers
+                .iter()
+                .any(|h| h.name.eq_ignore_ascii_case("accept"))
+            {
+                // A page is read as the text it is.
+                let any = match tool.output.as_ref().map(Type::solid) {
+                    Some(t) if crate::sent::is_file(t) => true,
+                    Some(Type::Text) => given.is_some(),
+                    _ => false,
+                };
+                req = req.set("accept", if any { "*/*" } else { "application/json" });
+            }
             if let Some(k) = &key_set {
                 req = match &ep.header {
                     Some(h) => req.set(h, k),
@@ -581,7 +600,20 @@ impl LiveHost {
             match *sent {
                 Ok(r) => {
                     if let Some(why) = crate::net::redirected(&url, &r) {
-                        return Err(why);
+                        // What only reads an address that came with the call
+                        // follows it, each address held to the rules of the
+                        // first; it carries no key to anyone.
+                        let next = rules
+                            .as_ref()
+                            .filter(|_| method == "GET" && hops < crate::web::MOST_HOPS)
+                            .and_then(|r2| Some((r2, r.header("location")?)));
+                        let Some((held, to)) = next else {
+                            return Err(why);
+                        };
+                        url = crate::web::next(held, &url, to)?;
+                        agent = crate::web::agent_for(held, &url, call_limit(ep), wire.as_ref())?;
+                        (hops, tries) = (hops + 1, 0);
+                        continue;
                     }
                     if payment.is_some() {
                         self.settled(settlement(&r).as_ref());
@@ -602,6 +634,14 @@ impl LiveHost {
                             .map_err(|e| format!("{shown}: {e}"))?;
                         if bytes.len() as u64 > MOST_FILE_ANSWER {
                             return Err(format!("{shown}: answered a file of more than 512 MB"));
+                        }
+                        // Words, whatever their sender calls them; a picture
+                        // is none, and its path here would say nothing.
+                        if tool.output.as_ref().map(Type::solid) == Some(&Type::Text) {
+                            let words = String::from_utf8(bytes).ok().filter(|t| !t.contains('\0'));
+                            return words.map(Value::String).ok_or_else(|| {
+                                format!("{shown}: answered {ctype}, and `{}` answers a Text: say `-> Image`, `-> Document` or `-> File` to keep what it answers", tool.name)
+                            });
                         }
                         // The address of a file, given in place of it.
                         if let Some(at) = a_file.then(|| address_in(&bytes)).flatten() {
@@ -825,7 +865,7 @@ impl LiveHost {
         body: &Value,
         limit: Option<Duration>,
     ) -> Result<Reply, String> {
-        self.post_tries(url, headers, body, limit, 4)
+        self.post_tries(url, headers, body, limit, crate::quiet::tries())
     }
 
     /// `limit` bounds one try, connection and answer together. A tool server
@@ -949,20 +989,23 @@ impl LiveHost {
     /// A request answered as server-sent events: each `data:` line is
     /// handed to `each` as JSON, in order, until the stream ends. A server
     /// that does not stream answers whole, as JSON: `each` is handed that.
+    /// Whether the server said that this was all: a connection that drops
+    /// looks like an end too, and what came before it is not an answer.
     fn post_events(
         &self,
         url: &str,
         headers: &[(&str, String)],
         body: &Value,
         mut each: impl FnMut(&str, Value) -> Result<(), String>,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         use std::io::BufRead;
-        let resp = self.send(url, headers, body, None, 4)?;
+        let resp = self.send(url, headers, body, None, crate::quiet::tries())?;
         if resp.content_type().contains("json") {
             let whole = self.whole(url, resp)?;
             let v = serde_json::from_str(&whole.body)
                 .map_err(|e| format!("{url}: the answer is not JSON ({e})"))?;
-            return each("", v);
+            each("", v)?;
+            return Ok(true);
         }
         let reader = std::io::BufReader::new(resp.into_reader());
         let mut event = String::new();
@@ -980,7 +1023,7 @@ impl LiveHost {
             } else if let Some(data) = line.strip_prefix("data:") {
                 let data = data.trim();
                 if data == "[DONE]" {
-                    break;
+                    return Ok(true);
                 }
                 let v: Value = serde_json::from_str(data)
                     .map_err(|e| format!("{url}: a piece of the stream is not JSON ({e})"))?;
@@ -989,7 +1032,7 @@ impl LiveHost {
                 event.clear();
             }
         }
-        Ok(())
+        Ok(false)
     }
 
     /// Whether an answer is asked for in pieces: somebody watches it come, a
@@ -1071,8 +1114,10 @@ impl LiveHost {
         let mut partial: HashMap<usize, String> = HashMap::new();
         let mut whole = json!({"content": [], "usage": {}});
         let (mut words, mut said, mut spoke) = (handing(req), handing(req), false);
-        self.post_events(url, headers, &body, |_, v| {
+        let mut ended = false;
+        let told = self.post_events(url, headers, &body, |_, v| {
             match v["type"].as_str().unwrap_or("") {
+                "message_stop" => ended = true,
                 // The whole of it at once.
                 "message" => {
                     begun();
@@ -1184,6 +1229,9 @@ impl LiveHost {
             }
             Ok(())
         })?;
+        if !told && !ended && whole["stop_reason"].is_null() {
+            return Err(broke_off(url));
+        }
         whole["content"] = Value::Array(blocks.into_iter().filter(|b| !b.is_null()).collect());
         Ok(whole)
     }
@@ -1208,7 +1256,7 @@ impl LiveHost {
         let mut timings = Value::Null;
         self.begun(req, |p| *p = Default::default());
         let (mut words, mut said, mut spoke) = (handing(req), handing(req), false);
-        self.post_events(url, headers, &body, |_, v| {
+        let told = self.post_events(url, headers, &body, |_, v| {
             if v["usage"].is_object() {
                 usage = v["usage"].clone();
             }
@@ -1272,6 +1320,9 @@ impl LiveHost {
             }
             Ok(())
         })?;
+        if !told && finish.is_null() {
+            return Err(broke_off(url));
+        }
         if shown {
             self.piece_said(req, &mut said, None);
         }
@@ -1614,7 +1665,9 @@ impl LiveHost {
                 body["tools"] = req.tools.iter().map(tool).collect();
             }
         }
-        if let Some(last) = body["tools"].as_array_mut().and_then(|t| t.last_mut()) {
+        // Looked for, not named: `body["tools"]` would put a `null` there.
+        let tools = body.get_mut("tools").and_then(Value::as_array_mut);
+        if let Some(last) = tools.and_then(|t| t.last_mut()) {
             last["cache_control"] = kept.clone();
         }
         if !req.system.is_empty() {
@@ -3214,7 +3267,7 @@ impl LiveHost {
             let repeated = known.map_or_else(Vec::new, |of| mcp::repeating(of, &args));
             let mut with = headers.clone();
             with.extend(repeated.iter().map(|(k, v)| (k.as_str(), v.clone())));
-            let v = match self.sent(url, &with, &body, limit, 4)? {
+            let v = match self.sent(url, &with, &body, limit, crate::quiet::tries())? {
                 Ok(r) => self.whole(url, r)?.message(url)?,
                 Err(no) => {
                     let v: Value = serde_json::from_str(&no.text).unwrap_or_default();
@@ -3649,6 +3702,7 @@ impl Host for LiveHost {
         // not waited for. (A run begun on another server is: it is told.)
         let _race = Racing::with(req.halt);
         let _quiet = Quiet::of(req.agent.quiet.as_deref());
+        let _tries = crate::quiet::Tries::of(req.agent.tries);
         match req.agent.provider.as_str() {
             "anthropic" => self.anthropic(req),
             "openai" => self.openai(req),
@@ -3736,7 +3790,7 @@ impl Host for LiveHost {
                 .and_then(crate::expr::duration_ms)
                 .map(|ms| Duration::from_millis(ms as u64))
                 .unwrap_or(Duration::from_secs(60));
-            return crate::machine::run(&dir, name, args, limit, key);
+            return crate::machine::run(&dir, name, args, limit, key, ep);
         }
         // A model from the hub, fetched once.
         if self.tools.get(set).is_some_and(|e| e.hub) {

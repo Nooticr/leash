@@ -812,7 +812,15 @@ impl Step {
                     out.push(reason);
                 }
                 KeepOp::Propose { because, .. } => out.push(because),
-                KeepOp::Look { key, .. } => out.push(key),
+                KeepOp::Look { key, .. } | KeepOp::Forget { key, .. } => out.push(key),
+                KeepOp::Recall { read, .. } => {
+                    out.push(&mut read.key);
+                    out.extend(read.filter.iter_mut().map(|(e, _)| e));
+                }
+                KeepOp::Remember { write } => {
+                    out.push(&mut write.key);
+                    out.extend(write.fields.iter_mut().map(|(_, e, _)| e));
+                }
                 KeepOp::Show { value } => out.push(value),
                 KeepOp::Stand { which, .. } => out.push(which),
                 KeepOp::Stop { which, reason, .. } => {
@@ -1098,6 +1106,9 @@ pub struct Expose {
     pub key: Option<String>,
     /// `open: yes`: anyone who can reach the server may call it.
     pub open: bool,
+    /// A page of the program that has scripts of its own (`scripts: [...]`)
+    /// may call it: they ask the server they came from.
+    pub from_pages: bool,
     /// `limit: 60 per minute`: requests one caller may make, and in what
     /// time (`minute`, `hour` or `day`).
     pub limit: Option<(i64, String)>,
@@ -1176,6 +1187,9 @@ pub struct Route {
     /// `headers: { browser: "User-Agent" }`: an input, and the header of the
     /// request it is read from.
     pub headers: Vec<(String, String)>,
+    /// `scripts: [chat]`: the imported texts that run in its page. No other
+    /// script does, whatever the page holds.
+    pub scripts: Vec<String>,
 }
 
 impl Route {
@@ -1212,6 +1226,9 @@ pub struct Webhook {
     pub key: String,
     /// The role the signals are said as.
     pub role: String,
+    /// `verify: WHATSAPP_VERIFY`: the variable that holds the word a service
+    /// says when it first looks at the address (`GET ?hub.challenge=...`).
+    pub verify: Option<String>,
     pub lines: Vec<Heard>,
     pub line: usize,
 }
@@ -1828,6 +1845,18 @@ pub enum KeepOp {
         text: Expr,
         bind: Option<String>,
     },
+    /// `recall users(id) -> found`, `recall docs similar(q) top 3 -> near`:
+    /// what is remembered now, read by the step itself.
+    Recall { read: KeptRef, bind: String },
+    /// `remember users(id) { name: name }`: these fields of what is
+    /// remembered, or one more turn of a session.
+    Remember { write: Remembers },
+    /// `forget users(id)`: nothing is remembered of it from here on.
+    Forget {
+        name: String,
+        key: Expr,
+        src: String,
+    },
     /// `propose rule refunds auto when cents <= 5000 because "..."`: the
     /// run asks the roles that may change the rule; only a yes sets it.
     Propose {
@@ -1878,6 +1907,10 @@ impl Keep {
             KeepOp::Close { .. } => "queue.closed",
             KeepOp::Take { .. } => "queue.taken",
             KeepOp::Look { .. } => "queue.looked",
+            KeepOp::Recall { ref read, .. } if read.similar.is_some() => "memory.recalled",
+            KeepOp::Recall { .. } => "memory.read",
+            KeepOp::Remember { .. } => "memory.written",
+            KeepOp::Forget { .. } => "memory.forgotten",
             KeepOp::Mark { .. } => "queue.marked",
             KeepOp::Hand { .. } => "queue.handed",
             KeepOp::Refuse { .. } => "queue.refused",
@@ -1905,6 +1938,9 @@ impl Keep {
             KeepOp::Close { queue, .. } => format!("close {queue}"),
             KeepOp::Take { queue, .. } => format!("take {queue}"),
             KeepOp::Look { queue, .. } => format!("look {queue}"),
+            KeepOp::Recall { read, .. } => format!("recall {}", read.name),
+            KeepOp::Remember { write } => format!("remember {}", write.name),
+            KeepOp::Forget { name, .. } => format!("forget {name}"),
             KeepOp::Mark { queue, .. } => format!("mark {queue}"),
             KeepOp::Hand { queue, .. } => format!("hand {queue}"),
             KeepOp::Refuse { queue, .. } => format!("refuse {queue}"),
@@ -1924,6 +1960,9 @@ impl Keep {
             KeepOp::Close { .. } => "closes an item, done or blocked",
             KeepOp::Take { .. } => "takes the items that are ready",
             KeepOp::Look { .. } => "reads the state of an item, without taking it",
+            KeepOp::Recall { .. } => "reads what is remembered",
+            KeepOp::Remember { .. } => "writes what is remembered, for the runs to come",
+            KeepOp::Forget { .. } => "forgets what was remembered",
             KeepOp::Mark { .. } => "says what an open item is as work",
             KeepOp::Hand { .. } => {
                 "hands an item to another queue, with times to take and finish it"
@@ -2802,6 +2841,7 @@ impl TaskKept {
         for r in &mut self.reads {
             out.push(&mut r.key);
             out.extend(r.when.iter_mut());
+            out.extend(r.filter.iter_mut().map(|(e, _)| e));
         }
         for r in &mut self.remembers {
             out.push(&mut r.key);
@@ -2837,7 +2877,27 @@ pub struct KeptRef {
     /// `chat(t).vouch("why")`: why what is kept may be read beside tools
     /// that act.
     pub vouched: Option<String>,
+    /// `docs where docs.owner == user`: only the subjects of which it holds,
+    /// each read by the memory's name, and as written.
+    pub filter: Option<(Expr, String)>,
+    /// Several subjects, nearest to no text: the last written first.
+    pub any: bool,
     pub line: usize,
+}
+
+impl KeptRef {
+    /// As it was written, but for `when`.
+    pub fn shown(&self) -> String {
+        let mut out = match self.similar {
+            None => format!("{}({})", self.name, self.src),
+            Some(_) if self.any => self.name.clone(),
+            Some(_) => format!("{} similar({})", self.name, self.src),
+        };
+        if let Some((_, src)) = &self.filter {
+            out.push_str(&format!(" where {src}"));
+        }
+        out
+    }
 }
 
 /// `remembers: customer(c.id) { language, last_issue: r.summary }`: what the
@@ -3324,6 +3384,12 @@ impl Hold {
     }
 }
 
+/// The name of a variable of the machine, by its looks: `BANK_MODEL`.
+pub fn is_variable(name: &str) -> bool {
+    let fits = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_';
+    name.starts_with(|c: char| c.is_ascii_uppercase()) && name.chars().all(fits)
+}
+
 /// What the engine makes for a run, once: a run played again reads it back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Making {
@@ -3337,6 +3403,8 @@ pub enum Making {
     Chance,
     /// `run_id()`: the name the run goes by, as in `/runs/ID`.
     Run,
+    /// `env("CLAIMS_BUCKET", "claims")`: a setting of the machine it runs on.
+    Setting,
 }
 
 impl Making {
@@ -3347,6 +3415,7 @@ impl Making {
             Making::Length => "events",
             Making::Chance => "random",
             Making::Run => "run_id",
+            Making::Setting => "env",
         }
     }
 
@@ -3357,6 +3426,7 @@ impl Making {
             Making::Length => "events.counted",
             Making::Chance => "random.drawn",
             Making::Run => "run.named",
+            Making::Setting => "env.read",
         }
     }
 
@@ -3373,7 +3443,8 @@ impl Making {
 pub struct Made {
     pub name: String,
     pub what: Making,
-    /// What it is given: the two ends of a `random`.
+    /// What it is given: the two ends of a `random`; the variable an `env`
+    /// reads, and what stands for it where it is not set.
     pub args: Vec<Expr>,
     pub line: usize,
     pub num: usize,
@@ -4073,6 +4144,9 @@ pub struct AgentDecl {
     pub max_tokens: Option<i64>,
     /// Model turns allowed for one attempt at a task.
     pub max_turns: Option<i64>,
+    /// `tries: 1`: how many times one request is sent at most while the
+    /// provider is busy or briefly down.
+    pub tries: Option<u64>,
     /// `context: 8192`: how many tokens the model holds, what it is read and
     /// what it writes together. A local model served by the engine is
     /// started with it (`--ctx-size`); a turn that surely cannot fit is
@@ -4087,6 +4161,8 @@ pub struct AgentDecl {
     /// `model: qwen`: a model the program names at its top
     /// (`let qwen = await huggingface::download(...)`).
     pub model_ref: Option<String>,
+    /// `model: BANK_MODEL`: the variable of the machine that names it.
+    pub model_var: Option<String>,
     /// How a local model is served: a command, with `{model}` and `{port}`.
     pub serve: Option<String>,
     /// `port: 8091`: the port a local model is served on, for something
@@ -4323,8 +4399,13 @@ pub struct Endpoint {
     pub command: Option<String>,
     pub args: Vec<String>,
     /// `env: [GITHUB_TOKEN]`: the variables of the machine it is given, past
-    /// the few every program needs. It sees no other.
+    /// the few every program needs. It sees no other. The same for the
+    /// programs of an `allow`.
     pub env: Vec<String>,
+    /// `paths: any`: the arguments of its programs are not read for paths
+    /// that lead out of `root`: what they are given is no path (a query, a
+    /// text), or may be any.
+    pub any_path: bool,
     pub line: usize,
 }
 
@@ -4454,6 +4535,9 @@ pub struct ApiTool {
     /// Inputs a call may leave out: those of a workflow offered as a tool
     /// that have a default. Every other input is required.
     pub optional: Vec<String>,
+    /// `max_results: Int = 5`: what an input is where a call leaves it out.
+    /// Its name is among the optional ones.
+    pub defaults: Vec<(String, Expr)>,
     /// Those of them the program alone gives: an agent is not told of them,
     /// and one it writes itself is refused.
     pub own: Vec<String>,
@@ -5518,6 +5602,15 @@ impl AgentDecl {
         })
     }
 
+    /// The model it is on here: what the variable of `model: BANK_MODEL`
+    /// holds, or that name where it is not set.
+    pub fn model_here(&self) -> String {
+        let var = self.model_var.as_deref();
+        let held = var.and_then(|v| std::env::var(v).ok());
+        let held = held.filter(|m| !m.trim().is_empty());
+        held.map_or_else(|| self.model.clone(), |m| m.trim().to_string())
+    }
+
     /// `agent qwen35 from small { model: ... }`: every setting this agent did
     /// not write is its base's. What a group of keys stands for goes
     /// together (a model's file, its source, the hub's word for what it
@@ -5537,6 +5630,7 @@ impl AgentDecl {
             self.model = base.model.clone();
             self.source = base.source.clone();
             self.model_ref = base.model_ref.clone();
+            self.model_var = base.model_var.clone();
             self.with = base.with.clone();
             self.served = base.served.clone();
         }
@@ -5575,6 +5669,9 @@ impl AgentDecl {
         }
         if !writes(self, "max_turns") {
             self.max_turns = base.max_turns;
+        }
+        if !writes(self, "tries") {
+            self.tries = base.tries;
         }
         if !writes(self, "timeout") {
             self.timeout = base.timeout.clone();

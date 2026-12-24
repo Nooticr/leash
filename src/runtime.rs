@@ -1025,6 +1025,9 @@ pub struct Hole {
     pub good: Value,
 }
 
+/// The most waits a test sleeps through.
+const MOST_NAPS: usize = 10_000;
+
 /// `'a` is how long the program lives, `'h` how long this host is lent for:
 /// a loop played side by side lends each item's runtime a host of its own.
 pub struct Runtime<'a, 'h> {
@@ -1195,6 +1198,8 @@ pub struct Runtime<'a, 'h> {
     pub frozen: Option<u64>,
     /// In a test, time is said, not spent: a `wait` returns at once.
     pub no_sleep: bool,
+    /// How many waits of a test were slept through.
+    naps: usize,
     /// The test says itself how time goes by (a `later` line): nothing is
     /// slept through, however short.
     pub timed: bool,
@@ -1358,6 +1363,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             skew_ms: 0,
             frozen: None,
             no_sleep: false,
+            naps: 0,
             timed: false,
             reached: 0,
             holes: None,
@@ -1668,6 +1674,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             skew_ms: self.skew_ms,
             frozen: self.frozen,
             no_sleep: self.no_sleep,
+            naps: 0,
             timed: self.timed,
             reached: self.skew_ms,
             holes: self.holes.clone(),
@@ -1979,7 +1986,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if self.run_id.is_empty() {
                 self.run_id = new_run_id();
             }
-            match self.one_of(wf, inputs, &self.own_id()) {
+            match self.one_of_next(wf, inputs, &self.own_id()) {
                 Ok(others::Of::Lives(run)) => {
                     return Outcome::Failed(crate::others::taken(wf, &run));
                 }
@@ -2778,6 +2785,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if k.of_runs() {
             return self.of_runs(k, &a, &p);
         }
+        if let KeepOp::Recall { .. } | KeepOp::Remember { .. } | KeepOp::Forget { .. } = &k.op {
+            return self.memory_step(k, &a, &p);
+        }
         // Played already: what it answered is read back, and nothing is
         // written to the store again.
         if let KeepOp::Take { queue, bind, .. } = &k.op {
@@ -2892,6 +2902,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             | KeepOp::Stand { .. }
             | KeepOp::Stop { .. }
             | KeepOp::Tell { .. } => unreachable!("played by `of_runs`"),
+            KeepOp::Recall { .. } | KeepOp::Remember { .. } | KeepOp::Forget { .. } => {
+                unreachable!("played by `memory_step`")
+            }
             KeepOp::Look { queue, key, bind } => {
                 let q = self.file.queue(queue).expect("checked at compile time");
                 let kv = self.ev(key)?;
@@ -3635,6 +3648,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         let decl = crate::trial::stands_in(self.file, decl, &trials);
         let mut agent = crate::trial::renamed(decl.clone(), agreed);
+        agent.model = agent.model_here();
         // What the run's tenant chose for it, as the first line says it.
         let chosen = self.journal.with(|j| {
             j.events
@@ -4620,6 +4634,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             // the whole of it (what the test itself took is
                             // no part of the time it plays).
                             self.skew_ms += if fresh { long } else { left };
+                            // A loop that waits for what never comes has no
+                            // end where a wait takes no time.
+                            self.naps += 1;
+                            if self.naps > MOST_NAPS {
+                                return Err(Stop::Failed(format!(
+                                    "the test has slept through {MOST_NAPS} waits and the run is not over: what it waits for does not come. A run it begins goes on until the test says how it ends (`given job(\"id\") done after 3s returns ...`), and `repeat up to 100 until ...` ends by itself"
+                                )));
+                            }
                         }
                         self.emit(&a, &p, "wait.done", 0, json!({"def": w.def}));
                     }
@@ -4751,7 +4773,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         origin,
                     };
                     let of = self
-                        .one_of(target, &req.inputs, &req.id)
+                        .one_of_next(target, &req.inputs, &req.id)
                         .map_err(|m| Stop::Failed(format!("`spawn {}`: {m}", r.target)))?;
                     if let others::Of::Lives(run) = of {
                         self.emit(
@@ -9589,6 +9611,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // The inputs of a workflow an agent writes, given as an
                 // object: read as the JSON text the contract takes.
                 let objected;
+                // What may be `none` and is not said is none: models leave
+                // out what they have no value for.
+                let filled = self.with_none(call);
+                let call = filled.as_ref().unwrap_or(call);
                 let call =
                     if call.name == crate::made::NEW_WORKFLOW && call.args["args"].is_object() {
                         let mut args = call.args.clone();
@@ -9740,7 +9766,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     };
                     let taken = match c.own.iter().find(|n| gave(n)) {
                         Some(n) => Err(format!("it takes no `{n}` from you")),
-                        None => expr::conform_args(&call.args, c, self.file),
+                        None => {
+                            let given = fixed.get(&call.name);
+                            let told = |n: &str| {
+                                !c.own.iter().any(|o| o == n)
+                                    && given.and_then(|g| g.get(n)).is_none()
+                            };
+                            expr::conform_told(&call.args, c, self.file, &told)
+                        }
                     };
                     if let Err(why) = taken {
                         self.emit(
@@ -10025,6 +10058,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             attempt,
                             json!({"tool": full, "reason": r.reason, "why": r.why, "kinds": r.kinds}),
                         );
+                        // An address the model gave, and not the program: it
+                        // hears why, and may give another.
+                        if r.reason == "egress" && crate::web::by_address(self.file, &full) {
+                            results.push(ToolResult {
+                                id: call.id.clone(),
+                                name: call.name.clone(),
+                                content: format!(
+                                    "`{}` was not called: {}. Give another address, or go on without it.",
+                                    call.name, r.why
+                                ),
+                                is_error: true,
+                                media: vec![],
+                            });
+                            certain = true;
+                            continue;
+                        }
                         return Err(Fault::Attempt(
                             format!("`{full}` blocked by {}: {}", r.by(), r.why),
                             turns,
@@ -10585,8 +10634,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     certain = true;
                     calc_now |= full == "leash.calc";
                 }
-                let in_doubt =
-                    is_error && t.requires.contains(&call.name) && self.file.is_once(&full);
+                // One the service refused did nothing.
+                let refused = raw_err.as_deref().is_some_and(crate::failure::refused);
+                let in_doubt = is_error
+                    && !refused
+                    && t.requires.contains(&call.name)
+                    && self.file.is_once(&full);
                 if !is_error {
                     self.gathered(&full, content.clone());
                     if !answered_by.contains(&call.name) {
@@ -11477,7 +11530,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// longer each time in a row, and then tried again. Said once for calls
     /// that find it so together.
     fn tool_gone(&mut self, a: &str, p: &str, full: &str, f: &Failure) {
-        if self.tool_out(full).is_some() {
+        // Of a tool whose address comes with the call, one address is not
+        // there: the others are.
+        if self.tool_out(full).is_some() || crate::web::by_address(self.file, full) {
             return;
         }
         let now = self.clock();
@@ -11588,6 +11643,32 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     && e["data"]["tool"] == full
                     && canonical(&e["data"]["args"]) == args
             })
+        })
+    }
+
+    /// The call with what its tool says of the inputs it leaves out: their
+    /// default, or `none` for one that may be none. A call that leaves none
+    /// out is as it was: nothing.
+    fn with_none(&self, call: &crate::host::ToolCall) -> Option<crate::host::ToolCall> {
+        let full = self.file.full_tool(&call.name)?;
+        let c = self.file.contract(&full)?;
+        let given = call.args.as_object()?;
+        let out = c.inputs.iter().filter(|(n, ty)| {
+            matches!(ty, Type::Optional(_))
+                && !given.contains_key(n)
+                && !c.optional.contains(n)
+                && !c.own.contains(n)
+        });
+        let mut args = given.clone();
+        args.extend(out.map(|(n, _)| (n.clone(), Value::Null)));
+        expr::with_defaults(&mut args, c, self.file);
+        if args.len() == given.len() {
+            return None;
+        }
+        Some(crate::host::ToolCall {
+            id: call.id.clone(),
+            name: call.name.clone(),
+            args: Value::Object(args),
         })
     }
 

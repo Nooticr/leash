@@ -645,7 +645,7 @@ impl TestHost<'_> {
             if let Some(cut) = &script.so_far {
                 req.wrote(&text_in(self.file, cut, req.scope)?);
             }
-            return Err(text_in(self.file, e, req.scope)?);
+            return Err(as_a_service(text_in(self.file, e, req.scope)?));
         }
         let Some(e) = &script.returns else {
             // Put as it is written, a task takes any words for its result:
@@ -858,6 +858,15 @@ impl Host for TestHost<'_> {
         text_in(self.file, &e, scope).ok()
     }
 
+    fn setting(&mut self, name: &str, var: &str, other: Option<String>) -> Option<String> {
+        let given = self.test.steps.iter().find_map(|s| match s {
+            TestStep::Given(n, e) if n == name => eval_in(self.file, e, &Value::Null).ok(),
+            _ => None,
+        });
+        let said = given.as_ref().and_then(Value::as_str).map(String::from);
+        said.or(other).or_else(|| Some(var.to_string()))
+    }
+
     fn id_given(&mut self, name: &str) -> Option<Value> {
         let e = self.test.steps.iter().find_map(|s| match s {
             TestStep::Given(n, e) if n == name => Some(e),
@@ -946,6 +955,11 @@ impl Host for TestHost<'_> {
                     *n += 1;
                     *n - 1
                 };
+                if let Some(line) = at {
+                    let mut parts = self.parts.lock().unwrap();
+                    let got = parts.entry(line).or_insert(0);
+                    *got = nth.max(*got);
+                }
                 let mut said = &says[nth.min(says.len() - 1)];
                 while let ToolSays::Takes(_, then) = said {
                     said = then;
@@ -1356,6 +1370,7 @@ fn given_run(
             "ended": if over { moment(from) } else { Value::Null },
         }),
         from: if after.is_some() { from } else { 0 },
+        after: None,
         begun: w.body.one_per.is_some(),
     })
 }
@@ -2175,7 +2190,7 @@ fn play_run<'f>(
                         if texts.is_empty() || !texts.iter().all(fits) {
                             let why = match drawn {
                                 true => "`random` draws an Int: one, or a list of them for the ones it draws one after the other",
-                                false => "an id is a Text, or a list of them for the ones it makes one after the other",
+                                false => "an id or a setting is a Text, or a list of them for the ones it makes one after the other",
                             };
                             fail(&mut report, format!("given `{name}`: {why}"));
                         }
@@ -2302,10 +2317,27 @@ fn play_run<'f>(
     }
     // The runs of other workflows, as this one finds them.
     let runs = world.runs.clone();
+    // Those an earlier run of the test found, or began, are as this one now says.
+    let earlier = runs.lock().unwrap().runs.len();
     for s in &test.steps {
         if let TestStep::GivenRun(g) = s {
             match given_run(file, g, start) {
-                Ok(one) => runs.lock().unwrap().runs.push(one),
+                Ok(mut one) => {
+                    let runs = &mut runs.lock().unwrap().runs;
+                    let same = |r: &&crate::runtime::others::Given| {
+                        r.workflow == one.workflow && r.which == one.which
+                    };
+                    // A second of the same is the one begun once the first is
+                    // over.
+                    let before = runs[earlier..].iter().filter(same).count();
+                    if before > 0 && one.begun {
+                        let run = one.stands["run"].as_str().unwrap_or("");
+                        one.stands["run"] = json!(format!("{run}-{}", before + 1));
+                        one.after = (one.from > start).then(|| one.from - start);
+                        one.begun = false;
+                    }
+                    runs.push(one)
+                }
                 Err(m) => fail(
                     &mut report,
                     format!(
@@ -3031,6 +3063,12 @@ fn play_run<'f>(
     for t in &unscripted {
         report.failures.push(t.clone());
     }
+    let counted = |tool: &str| {
+        let of = |e: &Expectation| matches!(e, Expectation::CalledTimes(c, _) if c.tool == tool);
+        test.steps
+            .iter()
+            .any(|s| matches!(s, TestStep::Expect(e, ..) if of(e)))
+    };
     for (i, s) in test.steps.iter().enumerate() {
         if let (TestStep::Signal(name, _, _), false) = (s, used[i]) {
             report.failures.push(format!(
@@ -3096,6 +3134,34 @@ fn play_run<'f>(
                         1 => "the last was".to_string(),
                         k => format!("the last {k} were"),
                     }
+                ))
+            }
+            // The same for a tool: no call, with whatever arguments, came as
+            // far as its last answers. (Not where the test counts its calls:
+            // the answer is there to show that nothing asked for it. Nor
+            // where the run failed, and stopped what else was under way.)
+            TestStep::Tool(n, says, _)
+                if played.contains(&i)
+                    && !matches!(state, "failed" | "cancelled")
+                    && !counted(n)
+                    && reached(i).is_some_and(|k| k + 1 < says.len()) =>
+            {
+                let got = reached(i).unwrap_or(0) + 1;
+                report.failures.push(format!(
+                    "`tool {n}` has {} answers in turn (`then`), and {} never asked for: no call was made {} with the same inputs (to show that it is not, count them: `expect called {n} {}`)",
+                    says.len(),
+                    match says.len() - got {
+                        1 => "the last was".to_string(),
+                        k => format!("the last {k} were"),
+                    },
+                    match got {
+                        1 => "twice".to_string(),
+                        k => format!("{} times", k + 1),
+                    },
+                    match got {
+                        1 => "1 time".to_string(),
+                        k => format!("{k} times"),
+                    },
                 ))
             }
             // A line with no `when` answers what the others leave: one that
@@ -3382,6 +3448,9 @@ fn play_run<'f>(
             Expectation::FailedFor(why) if state == "failed" => Some(format!(
                 "expected a failure that says \"{why}\", the run failed ({reason})"
             )),
+            Expectation::FailedFor(_) if !reason.is_empty() => {
+                Some(format!("expected failed, the run is {state} ({reason})"))
+            }
             Expectation::FailedFor(_) => Some(format!("expected failed, the run is {state}")),
             Expectation::Said(text) => {
                 let said: Vec<&str> = journal
@@ -3397,7 +3466,12 @@ fn play_run<'f>(
                 } else if times > 0 {
                     None
                 } else if said.is_empty() {
-                    Some(format!("\"{text}\" was never said: the run said nothing"))
+                    Some(match (state, reason.is_empty()) {
+                        ("failed" | "refused", false) => {
+                            format!("\"{text}\" was never said: the run is {state} ({reason})")
+                        }
+                        _ => format!("\"{text}\" was never said: the run said nothing"),
+                    })
                 } else {
                     let said: Vec<String> = said
                         .iter()

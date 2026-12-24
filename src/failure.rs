@@ -191,6 +191,14 @@ pub fn status_of(msg: &str) -> Option<u16> {
     (100..600).contains(&n).then_some(n)
 }
 
+/// Whether the service said no to the request itself: what it was asked for
+/// was not done. A time-out, a conflict or a service that is busy says no
+/// such thing.
+pub fn refused(msg: &str) -> bool {
+    let no = [400, 401, 403, 404, 405, 406, 410, 411, 413, 414, 415, 422];
+    status_of(msg).is_some_and(|s| no.contains(&s))
+}
+
 /// `(retry after 3600s)`, as the engine writes what a service asked.
 pub fn retry_after_ms(msg: &str) -> Option<u64> {
     let at = msg.find("retry after ")?;

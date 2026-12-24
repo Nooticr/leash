@@ -902,8 +902,8 @@ fn next_num(n: &mut usize) -> usize {
 }
 
 /// What only a route has, of the settings between its braces: how it replies,
-/// the input its body is, and those read from headers.
-type RouteOwn = (Reply, Option<String>, Vec<(String, String)>);
+/// the input its body is, those read from headers, and its page's scripts.
+type RouteOwn = (Reply, Option<String>, Vec<(String, String)>, Vec<String>);
 
 /// What a limit is counted over: its window, per run, its key and its agent;
 /// and whether what goes over it waits.
@@ -1116,7 +1116,7 @@ impl<'s> Parser<'s> {
                 && name.chars().all(|c| c.is_alphanumeric() || c == '_');
             if !ok {
                 return Err(format!(
-                    "line {line}: `\"{name}\"`: a field's name is letters, digits and `_`, the first a letter"
+                    "line {line}: `\"{name}\"`: a field's name is letters, digits and `_`, the first a letter. With names of any kind it is a map: `Map {{ \"{name}\": ... }}`"
                 ));
             }
             self.bump();
@@ -2566,6 +2566,20 @@ impl<'s> Parser<'s> {
         Ok(params)
     }
 
+    /// `max_results: Int = 5`, with its comma: an input of a tool, and what
+    /// it is where a call leaves it out.
+    fn tool_input(&mut self, t: &mut ApiTool) -> PResult<()> {
+        let name = self.ident()?;
+        self.expect_sym(":")?;
+        t.inputs.push((name.clone(), self.ty()?));
+        if self.eat_sym("=") {
+            t.optional.push(name.clone());
+            t.defaults.push((name, self.expr()?));
+        }
+        self.eat_sym(",");
+        Ok(())
+    }
+
     /// `depth: Int = 1`, with its comma, and what `///` says of it: before
     /// it, or after it on its line.
     fn input(&mut self) -> PResult<Param> {
@@ -3049,6 +3063,15 @@ impl<'s> Parser<'s> {
                 "tool_calls" => a.tool_calls = Some(self.ident()?),
                 "max_tokens" => a.max_tokens = Some(self.int()?),
                 "max_turns" => a.max_turns = Some(self.int()?),
+                "tries" => match self.bump() {
+                    Tok::Int(n @ 1..=20) => a.tries = Some(n as u64),
+                    _ => {
+                        return Err(format!(
+                            "line {line}: agent `{}`: `tries` is how many times one request is sent at most while the provider is busy or briefly down: from 1 (sent once, and its failure is the program's) to 20",
+                            a.name
+                        ))
+                    }
+                },
                 // What the model can hold, and what it cannot do: said once
                 // so that the engine can check before it asks.
                 "port" => match self.bump() {
@@ -3089,7 +3112,7 @@ impl<'s> Parser<'s> {
                 "quiet" => a.quiet = Some(self.silence()?),
                 _ => {
                     return Err(format!(
-                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `headers`, `system`, `thinking`, `tool_calls`, `tools`, `skills`, `context`, `max_tokens`, `max_turns`, `temperature`, `top_p`, `stop`, `seed`, `timeout`, `quiet`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `record`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `{key}`{}",
+                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `headers`, `system`, `thinking`, `tool_calls`, `tools`, `skills`, `context`, `max_tokens`, `max_turns`, `tries`, `temperature`, `top_p`, `stop`, `seed`, `timeout`, `quiet`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `record`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `{key}`{}",
                         self.line(),
                         crate::check::near(
                             &key,
@@ -3560,8 +3583,7 @@ impl<'s> Parser<'s> {
                     "line {line}: the header \"{name}\" is written twice"
                 ));
             }
-            const OURS: [&str; 14] = [
-                "accept",
+            const OURS: [&str; 13] = [
                 "authorization",
                 "connection",
                 "content-length",
@@ -4050,10 +4072,7 @@ impl<'s> Parser<'s> {
         if self.eat_sym("(") {
             t.has_input = true;
             while !self.is_sym(")") {
-                let name = self.ident()?;
-                self.expect_sym(":")?;
-                t.inputs.push((name, self.ty()?));
-                self.eat_sym(",");
+                self.tool_input(&mut t)?;
             }
             self.expect_sym(")")?;
             if self.eat_sym("->") {
@@ -4117,10 +4136,7 @@ impl<'s> Parser<'s> {
                 self.bump();
                 t.has_input = true;
                 while !self.is_sym("}") {
-                    let name = self.ident()?;
-                    self.expect_sym(":")?;
-                    t.inputs.push((name, self.ty()?));
-                    self.eat_sym(",");
+                    self.tool_input(&mut t)?;
                 }
                 self.expect_sym("}")?;
             } else if self.resource(&mut t, api)? {
@@ -4473,9 +4489,19 @@ impl<'s> Parser<'s> {
                     }
                 },
                 "quiet" if !handlers => e.quiet = Some(self.silence()?),
+                "paths" if !handlers => match self.ident()?.as_str() {
+                    "any" => e.any_path = true,
+                    "inside" => e.any_path = false,
+                    other => {
+                        return Err(format!(
+                            "line {key_line}: tools `{}`: `paths` is `inside` (an argument that leads out of `root` is refused; so it is when nothing is said) or `any` (arguments are not read for paths: a query, a text), not `{other}`",
+                            e.name
+                        ))
+                    }
+                },
                 _ => {
                     return Err(format!(
-                        "line {}: expected `url`, `ucp`, `command`, `args`, `env`, `key`, `headers {{ ... }}`, `use`, `reads`, `untrusted`, `once`, `timeout`, `quiet`, `allow`, `root` or a `tool`, not `{key}`",
+                        "line {}: expected `url`, `ucp`, `command`, `args`, `env`, `key`, `headers {{ ... }}`, `use`, `reads`, `untrusted`, `once`, `timeout`, `quiet`, `allow`, `root`, `paths` or a `tool`, not `{key}`",
                         self.line()
                     ))
                 }
@@ -4497,9 +4523,15 @@ impl<'s> Parser<'s> {
                 e.line, e.name
             ));
         }
-        if e.command.is_none() && (!e.args.is_empty() || !e.env.is_empty()) {
+        if e.command.is_none() && (!e.args.is_empty() || !e.env.is_empty() && !e.cli) {
             return Err(format!(
-                "line {}: `tools {}` has `args` or `env` without `command`: they are for a server started on this machine",
+                "line {}: `tools {}` has `args` or `env` without `command`: they are for a server started on this machine (`env` for the programs of an `allow` too)",
+                e.line, e.name
+            ));
+        }
+        if e.any_path && !e.cli {
+            return Err(format!(
+                "line {}: `tools {}` has `paths` without `allow`: it is for the arguments of the machine's programs",
                 e.line, e.name
             ));
         }
@@ -6074,6 +6106,12 @@ impl<'s> Parser<'s> {
                     let f = self.ident()?;
                     self.expect_sym(":")?;
                     fields.push((f.clone(), self.ty()?));
+                    if self.is_sym("=") {
+                        return Err(format!(
+                            "line {}: `{f}` of `{vname}` has no value of its own: what a shape carries is said where it is made. Where it may be missing, write `{f}: Text?`",
+                            self.line()
+                        ));
+                    }
                     self.eat_sym(",");
                     of_field.extend(self.doc_after());
                     if !of_field.is_empty() {
@@ -7977,7 +8015,7 @@ impl<'s> Parser<'s> {
         r.method = method;
         let mut own = RouteOwn::default();
         r.door = self.door("route", named, line, Some(&mut own))?;
-        (r.reply, r.body, r.headers) = own;
+        (r.reply, r.body, r.headers, r.scripts) = own;
         // Its own page may post a form back to it.
         r.door.page = r.reply == Reply::Html;
         Ok(r)
@@ -8100,9 +8138,23 @@ impl<'s> Parser<'s> {
                     }
                     self.expect_sym("}")?;
                 }
+                "scripts" if route.is_some() => {
+                    let many = self.eat_sym("[");
+                    while !self.is_sym("]") {
+                        let name = self.ident()?;
+                        route.iter_mut().for_each(|r| r.3.push(name.clone()));
+                        if !many {
+                            break;
+                        }
+                        self.eat_sym(",");
+                    }
+                    if many {
+                        self.expect_sym("]")?;
+                    }
+                }
                 other if route.is_some() => {
                     return Err(format!(
-                        "line {l}: a route takes `describe`, `key`, `open`, `limit`, `origins`, `wait`, `reply`, `body` and `headers`, not `{other}`"
+                        "line {l}: a route takes `describe`, `key`, `open`, `limit`, `origins`, `wait`, `reply`, `body`, `headers` and `scripts`, not `{other}`"
                     ))
                 }
                 "a2a" => e.a2a = self.yes_or_no("a2a", l)?,
@@ -8211,6 +8263,7 @@ impl<'s> Parser<'s> {
             id: None,
             key,
             role,
+            verify: None,
             lines: vec![],
             line,
         };
@@ -8225,6 +8278,10 @@ impl<'s> Parser<'s> {
                 self.bump();
                 self.expect_sym(":")?;
                 h.id = Some(self.string()?);
+            } else if self.is_kw("verify") && h.verify.is_none() {
+                self.bump();
+                self.expect_sym(":")?;
+                h.verify = Some(self.key_name()?);
             } else if self.eat_kw("on") {
                 h.lines.push(self.heard(l)?);
             } else {
@@ -9573,7 +9630,7 @@ impl<'s> Parser<'s> {
                 let tool = self.ident()?;
                 if self.is_sym("(") {
                     return self.stop(&format!(
-                        "a hook's `call` names a handler, with nothing after it: `handlers app {{ url: APP_URL  use: [{tool}] }}` sends your application the hook, the step, the reason and the values the run holds. To undo with a tool what this run did, write after the step that did it: `undo {{ call {tool}(...) -> done: Text }}`"
+                        "a hook's `call` names a handler, with nothing after it: `handlers app {{ url: APP_URL  use: [{tool}] }}` sends your application the hook, the step, the reason and the values the run holds. To undo with a tool what this run did, write after the step that did it: `undo {{ call {tool}(...) -> done: Text }}`, which is played when the run fails or is cancelled; and write the same `call` where the run ends well"
                     ));
                 }
                 v.push(Action::Call(tool));
@@ -9704,6 +9761,8 @@ impl<'s> Parser<'s> {
                 num: next_num(n),
                 def: self.fingerprint(start),
             }))
+        } else if self.is_memory_step() {
+            self.step_memory(n, line)
         } else if (self.is_kw("cancel") || self.is_kw("tell"))
             && matches!(self.peek_n(1), Tok::Ident(_))
             && matches!(self.peek_n(2), Tok::Sym("("))
@@ -10281,6 +10340,61 @@ impl<'s> Parser<'s> {
                 def: self.fingerprint(start),
             }));
         }
+        // `let b = env("BUCKET", "claims")`: a setting of the machine.
+        if self.is_kw("env") && matches!(self.peek_n(1), Tok::Sym("(")) && !self.has_fn("env") {
+            self.bump();
+            self.bump();
+            let var = match self.peek() {
+                Tok::Str(v) => v.clone(),
+                _ => String::new(),
+            };
+            let mut args = vec![];
+            while !self.is_sym(")") {
+                args.push(self.expr()?);
+                if !self.eat_sym(",") {
+                    break;
+                }
+            }
+            self.expect_sym(")")?;
+            if let Some(first) = args.first_mut() {
+                *first = Expr::Lit(Value::from(var.clone()));
+            }
+            if var.is_empty()
+                || args.len() > 2
+                || self.goes_on(0)
+                || ty.as_ref().is_some_and(|t| *t != Type::Text)
+            {
+                return Err(format!(
+                    "line {line}: `env` reads a variable of the machine, named in the program, as a Text, and is a step of its own: `let {name} = env(\"CLAIMS_BUCKET\")`, or `env(\"CLAIMS_BUCKET\", \"claims\")` with what stands for it where it is not set; what is made of it is on the next line"
+                ));
+            }
+            if !crate::ast::is_variable(&var) {
+                return Err(format!(
+                    "line {line}: `env(\"{var}\")`: a variable of the machine is written in capitals, digits and `_` (\"CLAIMS_BUCKET\")"
+                ));
+            }
+            let secret = [
+                "KEY",
+                "TOKEN",
+                "SECRET",
+                "PASSWORD",
+                "PASSWD",
+                "CREDENTIALS",
+            ];
+            if secret.iter().any(|w| var.ends_with(w)) {
+                return Err(format!(
+                    "line {line}: `env(\"{var}\")`: what a workflow reads stands on its record, where a key must not be. A key is named where it is used and read by nobody else: `key: {var}` in an `api`, an `agent` or a `tools` set"
+                ));
+            }
+            return some(Step::Made(Made {
+                name,
+                what: Making::Setting,
+                args,
+                line,
+                num: next_num(n),
+                def: self.fingerprint(start),
+            }));
+        }
         let what = [Making::Id, Making::Moment, Making::Length, Making::Run]
             .into_iter()
             .find(|w| self.is_kw(w.word()) && !self.has_fn(w.word()));
@@ -10369,6 +10483,18 @@ impl<'s> Parser<'s> {
             }));
         }
         Ok(None)
+    }
+
+    /// `recall users...`, `remember users(...)`, `forget users(...)`.
+    fn is_memory_step(&self) -> bool {
+        let verb = matches!(self.peek(), Tok::Ident(k) if matches!(k.as_str(), "recall" | "remember" | "forget"));
+        let kept = matches!(self.peek_n(1), Tok::Ident(_));
+        verb && kept
+            && match self.peek_n(2) {
+                Tok::Sym("(" | "->") => true,
+                Tok::Ident(w) => matches!(w.as_str(), "similar" | "top" | "where"),
+                _ => false,
+            }
     }
 
     /// `(user)`: which run of a workflow is meant, by its id, or by what the

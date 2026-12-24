@@ -306,7 +306,7 @@ engine may send requests to for the program:
 
 ```leash,fragment
 policy {
-  egress allow [<host>, "*.<domain>", ...]
+  egress allow [<host>, "*.<domain>", "http://<host>", ...]
   egress deny private
 }
 policy for <agent> { egress allow [<host>, ...] }
@@ -314,7 +314,8 @@ policy for <agent> { egress allow [<host>, ...] }
 
 - `egress allow` lists hosts by name (`api.crm.example`), or every name
   under a domain, in quotes (`"*.shop.example"`, which does not include
-  `shop.example` itself).
+  `shop.example` itself). An address that comes with a call is held to `https://`; `"http://old.example"` lets that host be
+  asked without it, and `"http://*"` any public one.
 - `egress deny private` refuses loopback, link-local (`169.254.169.254`,
   where clouds serve their credentials), private ranges and the like,
   however the address is written. It is checked again on the address a name

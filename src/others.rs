@@ -199,7 +199,7 @@ pub(crate) fn accept(dir: &Path, run: &crate::runtime::Spawn, now: u64) -> Resul
 
 /// Whether this can be the id of a run: one is the name of a file of the
 /// folder, and nothing said by a program or a caller leads out of it.
-fn an_id(id: &str) -> bool {
+pub(crate) fn an_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 200
         && !id.starts_with('.')

@@ -1695,6 +1695,10 @@ fn stopped(e: &Value) -> crate::host::Stopped {
 pub struct Shared(std::sync::Arc<std::sync::Mutex<Journal>>);
 
 impl Shared {
+    pub fn folder(&self) -> Option<std::path::PathBuf> {
+        self.with(|j| j.folder())
+    }
+
     pub fn new(j: Journal) -> Shared {
         Shared(std::sync::Arc::new(std::sync::Mutex::new(j)))
     }
@@ -1946,11 +1950,24 @@ pub fn fmt_event(ev: &Value) -> String {
             s(&d["key"]),
             d["version"]
         ),
+        "memory.forgotten" => format!(
+            "{} {}{}",
+            s(&d["memory"]),
+            s(&d["key"]),
+            if d["existed"] == true {
+                ""
+            } else {
+                ": nothing was kept of it"
+            }
+        ),
         "memory.recalled" => format!(
-            "{}: {} subject(s) nearest \"{}\" ({})",
+            "{}: {} subject(s){} ({})",
             s(&d["memory"]),
             d["subjects"].as_array().map(|c| c.len()).unwrap_or(0),
-            short(&d["query"], 40),
+            match d["query"].is_null() {
+                true => String::new(),
+                false => format!(" nearest \"{}\"", short(&d["query"], 40)),
+            },
             d["subjects"]
                 .as_array()
                 .into_iter()
@@ -2001,7 +2018,7 @@ pub fn fmt_event(ev: &Value) -> String {
             format!("{}: its steps failed", words(&d["locks"]))
         }
         "lock.released" => words(&d["locks"]),
-        "uuid.made" | "now.read" | "run.named" => s(&d["value"]),
+        "uuid.made" | "now.read" | "run.named" | "env.read" => s(&d["value"]),
         "events.counted" | "random.drawn" => d["value"].to_string(),
         "mandate.signed" => format!(
             "{} for checkout {}: {}",

@@ -9,6 +9,78 @@
 use crate::ast::{File, Type};
 use serde_json::{Map, Value};
 
+/// The fields of a form sent in parts, in order: a text as it is, a file as
+/// `{"name": ..., "data": <base64>}`, the way a caller sends one in JSON. None:
+/// the body is no such form.
+pub fn read(kind: &str, raw: &[u8]) -> Result<Option<Vec<(String, String)>>, String> {
+    let mut said = kind.split(';').map(str::trim);
+    if !said
+        .next()
+        .is_some_and(|k| k.eq_ignore_ascii_case("multipart/form-data"))
+    {
+        return Ok(None);
+    }
+    let of = |s: &str, name: &str| -> Option<String> {
+        let (k, v) = s.split_once('=')?;
+        let v = v.trim();
+        let v = v
+            .strip_prefix('"')
+            .and_then(|v| v.strip_suffix('"'))
+            .unwrap_or(v);
+        k.trim().eq_ignore_ascii_case(name).then(|| v.to_string())
+    };
+    let boundary = said
+        .find_map(|s| of(s, "boundary"))
+        .filter(|b| !b.is_empty());
+    let bad = || "the body is not the form in parts it says it is".to_string();
+    let mark = format!("--{}", boundary.ok_or_else(bad)?).into_bytes();
+    let find = |from: usize, what: &[u8]| -> Option<usize> {
+        let hay = raw.get(from..)?;
+        hay.windows(what.len())
+            .position(|w| w == what)
+            .map(|i| from + i)
+    };
+    let mut out = vec![];
+    let mut at = find(0, &mark).ok_or_else(bad)? + mark.len();
+    // Each mark but the first follows a line's end, which is not the part's.
+    let next = [b"\r\n", &mark[..]].concat();
+    while !raw[at..].starts_with(b"--") {
+        let head = find(at, b"\r\n").ok_or_else(bad)? + 2;
+        // A part with no header at all begins with the empty line.
+        let (end, body) = match raw[head..].starts_with(b"\r\n") {
+            true => (head, head + 2),
+            false => {
+                let end = find(head, b"\r\n\r\n").ok_or_else(bad)?;
+                (end, end + 4)
+            }
+        };
+        let last = find(body.saturating_sub(2), &next).ok_or_else(bad)?;
+        let bytes = raw.get(body..last).unwrap_or_default();
+        at = last + next.len();
+        let head = String::from_utf8_lossy(&raw[head..end]).into_owned();
+        let place = head.lines().find_map(|l| {
+            let (k, v) = l.split_once(':')?;
+            k.trim()
+                .eq_ignore_ascii_case("content-disposition")
+                .then_some(v)
+        });
+        let of_part = |name: &str| place?.split(';').find_map(|s| of(s.trim(), name));
+        let name = of_part("name").ok_or_else(bad)?;
+        let text = match of_part("filename") {
+            // A box for a file with none chosen.
+            Some(f) if f.is_empty() && bytes.is_empty() => continue,
+            Some(f) => {
+                let data = crate::endpoint::base64(bytes);
+                serde_json::json!({"name": f, "data": data}).to_string()
+            }
+            None => String::from_utf8(bytes.to_vec())
+                .map_err(|_| format!("`{name}` is not text in UTF-8"))?,
+        };
+        out.push((name, text));
+    }
+    Ok(Some(out))
+}
+
 /// A file to send: its name, its media type and its bytes.
 pub struct Sent {
     pub name: String,

@@ -606,8 +606,8 @@ fn what_the_compiler_refuses_of_a_route() {
         (
             "f: File",
             "Text",
-            r#"route post "/x" as visitor { open: yes }"#,
-            "a caller sends files to an `expose`",
+            r#"route get "/x" as visitor { open: yes }"#,
+            "make it a `route post`",
         ),
         (
             "id: Text",

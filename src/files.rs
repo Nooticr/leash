@@ -74,7 +74,18 @@ const MOST_CONTEXT: i64 = 20;
 
 /// The place a path names, inside `root`, or why it is refused.
 pub(crate) fn inside(root: &Path, given: &str) -> Result<PathBuf, String> {
-    let rel = Path::new(given);
+    // What the engine kept for the program (a picture that was drawn, a file
+    // a run was sent) is known by its whole path: the same as the path from
+    // the directory it is in.
+    let whole = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let path = Path::new(given);
+    let rel = path
+        .strip_prefix(root)
+        .or_else(|_| path.strip_prefix(&whole));
+    let rel = rel
+        .ok()
+        .filter(|p| path.is_absolute() && !p.as_os_str().is_empty());
+    let rel = rel.unwrap_or(path);
     if given.is_empty() {
         return Err("give a path from the program's directory, like \"notes/today.md\"".into());
     }

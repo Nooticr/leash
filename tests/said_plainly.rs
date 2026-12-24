@@ -151,7 +151,7 @@ fn a_file_inside_the_folder_by_its_whole_path() {
     let read = |path: String| {
         let args: Value = json!({ "args": [path] });
         let time = std::time::Duration::from_secs(5);
-        leash::machine::run(&dir, "cat", &args, time, "k")
+        leash::machine::run(&dir, "cat", &args, time, "k", &Default::default())
     };
     let of = |name: &str| dir.join(name).to_string_lossy().into_owned();
     assert!(read(of("a.txt")).unwrap().to_string().contains("inside"));

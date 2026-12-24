@@ -84,7 +84,7 @@ fn digest(token: &str) -> String {
 }
 
 /// Every byte compared, whatever the first difference.
-fn same(a: &str, b: &str) -> bool {
+pub(crate) fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
 }
 

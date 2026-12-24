@@ -208,8 +208,11 @@ the longer wait that follows.
 
 The two multiply: `retry 1` on a `call` to a service that answers 503 is two attempts of
 six requests each. Where the number of requests matters, because each is paid for or the
-service counts them, say it in the `api`: `tries: 1` sends each attempt once, and what is
+service counts them, say it in the `api` or in the agent: `tries: 1` sends each attempt once, and what is
 tried again is then what your `on fail` says and nothing else.
+
+An answer that breaks off is `transient` too. A model's reply that comes in pieces and stops before its end is not taken for
+the whole of it.
 
 ### A used-up quota: `quota`
 

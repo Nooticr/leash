@@ -212,7 +212,7 @@ pub fn shown(file: &File, folder: &Path) -> Value {
         .filter_map(|a| {
             let (o, _) = a.choices.as_ref()?;
             Some(json!({
-                "name": a.name, "model": a.model, "thinking": a.thinking,
+                "name": a.name, "model": a.model_here(), "thinking": a.thinking,
                 "choices": {"model": o.models, "thinking": o.thinking},
                 "own": used.get(&a.name),
             }))

@@ -438,7 +438,24 @@ fn with_texts(
                 '{' => {
                     if let Some(end) = parser::closing(rest) {
                         let inner = &rest[1..end];
-                        let toks = lexer::lex(inner).unwrap_or_default();
+                        let read = lexer::lex(inner);
+                        // A style, a script: said where it stands, in the
+                        // file it is written in.
+                        let odd = inner.contains([';', ':', '\n', '#']);
+                        let json = inner.trim_start().starts_with('"') || inner.trim().is_empty();
+                        if odd
+                            && !json
+                            && (read.is_err() || parser::parse_condition(inner).is_err())
+                        {
+                            let before = &text[..text.len() - rest.len()];
+                            let line = before.matches('\n').count() + 1;
+                            return Err(vec![format!(
+                                "{}:{line}: {}. A style or a script is easier kept in a file of its own, imported without brackets (`import \"style.css\" as style`): its braces are its own",
+                                target.display(),
+                                "what stands between `{` and `}` in a text is a value, and this is none: a brace meant as itself is written `\\{`"
+                            )]);
+                        }
+                        let toks = read.unwrap_or_default();
                         let items: Vec<&str> = toks
                             .windows(2)
                             .filter_map(|w| match (&w[0].tok, &w[1].tok) {
@@ -1855,10 +1872,16 @@ fn name_models(file: &mut ast::File) -> Vec<String> {
                     a.served = m.serve.clone();
                 }
                 // An environment variable, by its looks.
-                None if name.chars().all(|c| c.is_ascii_uppercase() || c == '_' || c.is_ascii_digit()) => wrong.push(format!(
-                    "line {}: agent `{}`: a model is named by a text in the program, `model: \"gpt-5.5\"`, and not by a variable: `leash run --model NAME` and `leash serve --model NAME` put another in its place",
-                    a.line, a.name
-                )),
+                None if ast::is_variable(name) => match a.provider.as_str() {
+                    "local" => wrong.push(format!(
+                        "line {}: agent `{}`: the model it is served from is named in the program, `model: hub::text::qwen_0_5b`, and not by a variable: a variable names a model of a provider (`anthropic`, `openai`)",
+                        a.line, a.name
+                    )),
+                    _ => {
+                        a.model = name.clone();
+                        a.model_var = Some(name.clone());
+                    }
+                },
                 None => wrong.push(format!(
                     "line {}: agent `{}`: no model `{name}`; name one at the top of a file: `let {name} = await hub::text::qwen_0_5b`",
                     a.line, a.name
@@ -3257,7 +3280,12 @@ pub(crate) fn standing(j: &Journal, journal: &str) -> Result<Value, String> {
     use serde_json::json;
     // A run accepted a moment ago has a journal and nothing in it yet.
     if j.events.is_empty() {
-        return Ok(json!({"state": "starting", "events": 0, "steps": [], "pending": []}));
+        let mut s = json!({"state": "starting", "events": 0, "steps": [], "pending": []});
+        // It will stop before its first step: whoever paused it is told so.
+        if let Some(by) = pause::holding(journal, "") {
+            s["paused"] = by;
+        }
+        return Ok(s);
     }
     if j.events[0]["kind"] != "run.started" {
         return Err(format!("{journal}: not the journal of a run"));
@@ -3276,6 +3304,9 @@ pub(crate) fn standing(j: &Journal, journal: &str) -> Result<Value, String> {
     // What a run that ended took as it was handed in.
     let mut unchecked = Value::Null;
     let mut times: std::collections::HashMap<String, (u64, Option<u64>)> = Default::default();
+    // The `call` steps, which say that they ended and not that they began:
+    // what they ask of a tool does.
+    let mut asked: std::collections::HashSet<String> = Default::default();
     for ev in &j.events {
         let p = ev["path"].as_str().unwrap_or("").to_string();
         match ev["kind"].as_str().unwrap_or("") {
@@ -3319,6 +3350,16 @@ pub(crate) fn standing(j: &Journal, journal: &str) -> Result<Value, String> {
             "workflow.waiting" => "waiting",
             "task.attempt_resumed" => "running",
             "signal.received" | "signal.timeout" | "follow.done" | "watch.done" => "done",
+            "call.done" => "done",
+            "call.failed" => "failed",
+            "tool.called" => {
+                let at = ev["addr"].as_str().unwrap_or("");
+                if state.contains_key(at) && !asked.contains(at) {
+                    continue;
+                }
+                asked.insert(at.to_string());
+                "running"
+            }
             _ => continue,
         };
         // By address: two steps can share a name (the same workflow run
@@ -3342,6 +3383,11 @@ pub(crate) fn standing(j: &Journal, journal: &str) -> Result<Value, String> {
             t.1 = matches!(s, "done" | "failed" | "cancelled").then_some(ts);
         }
         state.insert(addr, (s, p));
+    }
+    // What the end of a run found under way (a tool called to undo a step, a
+    // call that was cut short) is no step that still runs.
+    if matches!(run, "done" | "failed" | "cancelled") {
+        order.retain(|a| !(asked.contains(a) && state.get(a).is_some_and(|s| s.0 == "running")));
     }
     let open = j.pending();
     let pending: Vec<Value> = open.iter().map(|e| e["data"].clone()).collect();
@@ -3947,6 +3993,34 @@ pub struct Need {
     pub required: bool,
 }
 
+/// The variables its workflows read as values: which workflow, the name, and
+/// whether nothing stands in for it.
+fn settings(f: &ast::File) -> Vec<(String, String, bool)> {
+    fn walk(w: &str, steps: &[ast::Step], out: &mut Vec<(String, String, bool)>) {
+        for s in steps {
+            if let ast::Step::Made(u) = s {
+                if let (ast::Making::Setting, Some(ast::Expr::Lit(v))) = (u.what, u.args.first()) {
+                    let var = v.as_str().unwrap_or_default().to_string();
+                    out.push((w.to_string(), var, u.args.len() == 1));
+                }
+            }
+            if let ast::Step::Workflow(inner) = s {
+                walk(w, &inner.body.steps, out);
+            }
+            for b in s.blocks() {
+                walk(w, b, out);
+            }
+        }
+    }
+    let mut out = vec![];
+    for w in &f.workflows {
+        walk(&w.name, &w.body.steps, &mut out);
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
 impl Program {
     /// Every key the program names, and whether this machine has it. Keys
     /// are never in the files: only the names of the variables that hold them.
@@ -3983,6 +4057,16 @@ impl Program {
                     set: has(var),
                     from: from(var),
                     required: a.key.is_some() || !local,
+                });
+            }
+            // The model, kept in a variable.
+            if let Some(var) = &a.model_var {
+                out.push(Need {
+                    what: format!("agent {} (its model)", a.name),
+                    var: var.clone(),
+                    set: has(var),
+                    from: from(var),
+                    required: true,
                 });
             }
             // An address kept in a variable: where the agent is, here.
@@ -4037,6 +4121,28 @@ impl Program {
                 }
             }
         }
+        // What a program of the machine is given beside its arguments.
+        for e in self.file.tools.iter().filter(|e| e.cli) {
+            for var in &e.env {
+                out.push(Need {
+                    what: format!("tools {} (`env`)", e.name),
+                    var: var.clone(),
+                    set: has(var),
+                    from: from(var),
+                    required: true,
+                });
+            }
+        }
+        // What a workflow reads of the machine: `let b = env("BUCKET")`.
+        for (w, var, required) in settings(&self.file) {
+            out.push(Need {
+                what: format!("env in {w}"),
+                set: has(&var),
+                from: from(&var),
+                var,
+                required,
+            });
+        }
         // The key that signs journals: a run is refused without it.
         if let Some(var) = self.file.signing_var() {
             out.push(Need {
@@ -4056,6 +4162,15 @@ impl Program {
                 from: from(&h.key),
                 required: false,
             });
+            if let Some(var) = &h.verify {
+                out.push(Need {
+                    what: format!("webhook {} (`verify`)", h.path),
+                    var: var.clone(),
+                    set: has(var),
+                    from: from(var),
+                    required: false,
+                });
+            }
         }
         // What an endpoint's callers present: the server reads it as it
         // begins, and nothing else needs it.
@@ -4107,20 +4222,20 @@ impl Program {
 
     /// The keys that are named and missing, as one message, or nothing.
     pub fn missing_keys(&self) -> Option<String> {
-        self.missing(true)
+        self.missing(true, None)
     }
 
     /// The same for a run of one workflow: one that asks no model needs no
     /// agent's key.
     pub fn missing_keys_of(&self, workflow: &str) -> Option<String> {
-        self.missing(self.asks_a_model(workflow))
+        self.missing(self.asks_a_model(workflow), Some(workflow))
     }
 
     /// The variables a run of this workflow needs and does not find, each
     /// once, with what needs it.
     pub fn unset_for(&self, workflow: &str) -> Vec<(String, String)> {
         let mut out: Vec<(String, String)> = vec![];
-        for n in self.unset(self.asks_a_model(workflow)) {
+        for n in self.unset(self.asks_a_model(workflow), Some(workflow)) {
             if !out.iter().any(|(var, _)| *var == n.var) {
                 out.push((n.var, n.what));
             }
@@ -4128,14 +4243,22 @@ impl Program {
         out
     }
 
-    fn unset(&self, agents: bool) -> Vec<Need> {
+    /// `played`: the workflow of a run, whose own settings are asked for and
+    /// not another's: one it begins says in its place what it does not find.
+    fn unset(&self, agents: bool, played: Option<&str>) -> Vec<Need> {
         let mut needs = self.needs();
-        needs.retain(|n| n.required && !n.set && (agents || !n.what.starts_with("agent ")));
+        needs.retain(|n| {
+            let other = match (n.what.strip_prefix("env in "), played) {
+                (Some(of), Some(w)) => of != w,
+                _ => false,
+            };
+            n.required && !n.set && !other && (agents || !n.what.starts_with("agent "))
+        });
         needs
     }
 
-    fn missing(&self, agents: bool) -> Option<String> {
-        let needs = self.unset(agents);
+    fn missing(&self, agents: bool, played: Option<&str>) -> Option<String> {
+        let needs = self.unset(agents, played);
         let missing: Vec<String> = needs
             .iter()
             .map(|n| format!("  {} needs the variable {}", n.what, n.var))

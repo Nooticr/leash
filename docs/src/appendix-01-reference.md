@@ -229,6 +229,7 @@ What to notice:
 | `uuid()` | an id nobody else has, the same when the run is played again | [uuid()](#uuid) |
 | `random(a, b)` | a whole number drawn between two, the same when the run is played again | [random()](#random) |
 | `run_id()` | the name of the run itself | [run_id()](#run_id) |
+| `env("NAME")` | a setting of the machine, read once and kept on the run's record | [env()](#env) |
 | `events()` | how much the run has on its record so far | [events()](#events) |
 | `now()` | the moment a step is reached, the same when the run is played again | [now()](#now) |
 | `wait` | do nothing for a while; wait for a signal | [wait](#wait), [wait for signal](#wait-for-signal) |
@@ -1588,7 +1589,7 @@ main(name: Text = "Ana") {
 | Setting | Value | Meaning |
 |---|---|---|
 | `provider:` | `anthropic`, `openai`, `http`, `local`, `remote` | the door the agent plugs in through |
-| `model:` | `"id"`, `hub::text::name`, `hub::text("owner/repo", "file")`, a model `let` | which model |
+| `model:` | `"id"`, `hub::text::name`, `hub::text("owner/repo", "file")`, a model `let`, or the name of a variable that holds the id (`SUPPORT_MODEL`) | which model |
 | `system:` | `"text {input}"`, or an imported text | the system prompt; may read the agent's inputs |
 | `thinking:` | `off`, `low`, `medium`, `high`, `xhigh`, `max` | how much the model thinks; unset keeps its default |
 | `tool_calls:` | `native`, `json` | `json` for servers with no tool calls of their own |
@@ -1596,6 +1597,7 @@ main(name: Text = "Ana") {
 | `skills:` | `[name, ...]`, or `none` | the skills the agent may load (see [skill](#skill)); in an agent written `from` another, they add to the base's |
 | `context:` | a number | tokens the model holds; a task that cannot fit is not sent, and a conversation that grows past it [makes room](ch05-01-declaring.md#a-conversation-that-grows-long) |
 | `max_tokens:`, `max_turns:` | a number | the reply's limit; model turns in one attempt (12 where nothing is said; on the last, the agent is told to hand in what it has) |
+| `tries:` | 1 to 20 | how many times one request is sent at most while the provider is busy or briefly down; 4 where nothing is said |
 | `temperature:`, `top_p:` | `0.2`, `0.9` (three decimals at most) | sent to the provider; [see Model settings](#model-settings) |
 | `stop:`, `seed:` | `["END"]`, `7` | words that end the reply; a seed, for providers that take one |
 | `rules:` | `[maison, rgpd]` | the [house rules](#house-rules) sets this agent holds its tasks to |
@@ -2408,7 +2410,7 @@ api <name> {
   [timeout: <duration>]
   [quiet: <duration>]
   [tries: <N>]
-  tool <name>(<input>: <type>, ...) -> <type> [once [by <input>]] <get|post|put|patch|delete> "<path with {input}>" [body <input>] "<description>"
+  tool <name>(<input>: <type> [= <default>], ...) -> <type> [once [by <input>]] <get|post|put|patch|delete> "<path with {input}>" [body <input>] "<description>"
   tool <name> {
     <get|post|put|patch|delete> "<path>"
     describe: "<description>"
@@ -2430,14 +2432,16 @@ service that asks for money by the call, no more than the tool's `pay: Money`
 JSON answer is read as the value it is. A `post`, `put`, `patch` or
 `delete` acts, unless marked `reads`. A tool whose type is optional
 (`-> Company?`) reads a 404 as none. `tries` is how many times one call is sent at
-most while the service is busy or briefly down (6 if unset).
+most while the service is busy or briefly down (6 if unset). An input with a default may be left out of a call. An answer that is no
+text (a picture, a zip) fails a tool that gives `Text`: say `-> File` or `-> Image`.
 
 An input that is a file (`Image`, `File`…) is sent itself: alone with `body photo`, else as a part of a form
 (`multipart/form-data`).
 
 An `api` with no `url` holds tools whose address comes with the call: `tool tell(to:
 Url, job: Text) -> Text once post "{to}" "..."`. It takes no key, goes to `https://`
-only, and never to this machine or its network but at a host an `egress allow` names.
+only, and never to this machine or its network but at a host an `egress allow` names. A `get` of such a set follows up to five
+redirects, each held to the same.
 
 **Example.**
 
@@ -2634,7 +2638,7 @@ main(mail: Mail = Mail { id: "m1", from: "ana@nord.example", body: "Refund me" }
 
 ```leash,fragment
 policy {
-  egress allow [<host>, "*.<domain>", ...]
+  egress allow [<host>, "*.<domain>", "http://<host>", ...]
   egress deny private
 }
 policy for <agent> { egress allow [<host>, ...] }
@@ -2995,14 +2999,16 @@ test "the answer names its page" {
 ### Programs of the machine
 
 ```leash,fragment
-tools <name> { allow: [<program>, ...]  [root: "<folder>"]  [timeout: <duration>] }
+tools <name> { allow: [<program>, ...]  [root: "<folder>"]  [paths: any]  [env: [<VARIABLE>, ...]]  [timeout: <duration>] }
 ```
 
 **Meaning.** Each program listed is a tool that takes `args: List<Text>` and
 answers what it printed. It is started directly, never through a shell, in
 `root` (a folder inside the program's directory). Paths outside it, `..` and
 links are refused (`v1..v2`, two names, is not a path). Only `PATH`, `HOME`, `LANG`, `TERM` and `TMPDIR` of the
-environment are passed. A set with `allow` has no `url`, `use` or `tool`.
+environment are passed, and the variables `env` names. `paths: any` lets arguments name places outside `root`. A program that ends with an
+error fails the call; one that ends with 1 and prints nothing does too, but for those that look for something (`grep`, `rg`, `diff`…), for which
+that is the answer "none". A set with `allow` has no `url`, `use` or `tool`.
 This keeps mistakes inside the directory; it is not a sandbox.
 `start_process` runs a listed program that keeps running (a dev server);
 `process_output`, `wait_process` and `stop_process` follow it, and every
@@ -4055,7 +4061,8 @@ depth: <2 to 32>                // a setting of a workflow
 through others, and at most so many of it stand inside one another, itself counted. One `run`
 more fails, with that reason; an agent that deep is not offered it. Without `depth`, a workflow
 that runs itself is refused; so is a `depth` on one that does not. Where several workflows run one
-another, one of them says it. It bounds no `spawn` and no signal: a ring of those is refused.
+another, one of them says it. Runs that begin one another with `spawn` are counted the same, from the first of them down.
+A ring that goes through a signal is refused.
 
 **Example.**
 
@@ -4910,6 +4917,31 @@ says it.
 workflow begin_export(what: Text) -> Text {
   let me = run_id()
   return "exporting {what}, ask about {me}"
+}
+```
+
+[SPEC §8, A name nobody else has](https://github.com/nooticr/leash/blob/main/SPEC.md#a-name-nobody-else-has-uuid)
+
+### env()
+
+```leash,fragment
+let <name> = env("<VARIABLE>" [, <text>])
+```
+
+**Meaning.** What a variable of the machine holds, as a `Text`; the second
+text where it is not set. With none, `leash run` and `leash serve` ask for the
+variable before they begin, and `leash doctor` lists it. A step of its own
+(`env.read`), read once: a run played again has the same. A name that ends in
+`KEY`, `TOKEN`, `SECRET`, `PASSWORD` or `CREDENTIALS` is refused: a key is named
+where it is used (`key: NAME`). In a test, `given bucket = "b"` says it; unsaid,
+it is the second text, or the variable's name.
+
+**Example.**
+
+```leash
+workflow kept_at(name: Text) -> Text {
+  let bucket = env("CLAIMS_BUCKET", "claims-test")
+  return "{bucket}/{name}"
 }
 ```
 
@@ -6707,9 +6739,12 @@ personal data out of what is kept; `erase on request` lets `leash memory
 finished journals. `leash memory <program> [list M | show M KEY | erase M KEY]`
 shows what is kept.
 
+Three steps do it with no task: `recall customer(id) -> found` (a `Profile?`), `remember customer(id) { visits: customer.visits + 1 }`
+(the fields named, on the record as it stands) and `forget customer(id)`; they have [an entry of their own](#recall-remember-and-forget).
+
 `recall by` lets a task read the subjects nearest a text in meaning: `reads:
 [cases similar(problem) top 3]` binds `cases`, a `List` of the three nearest,
-recorded as `memory.recalled`. A task that recalls may not write that memory.
+recorded as `memory.recalled`. `where cases.open` after it, or in its place, keeps those the condition holds for. A task that recalls may not write that memory.
 
 **Example.**
 
@@ -6759,6 +6794,50 @@ test "a customer is remembered" {
 ```
 
 [SPEC §8, What is remembered of each subject](https://github.com/nooticr/leash/blob/main/SPEC.md#what-is-remembered-of-each-subject-memory)
+
+### recall, remember and forget
+
+```leash,fragment
+recall <memory>(<key>) -> <name>                                         // T?, none where nobody wrote
+recall <memory> [similar(<text>) top <N>] [where <condition>] [top <N>] -> <name>   // List<T>
+recall <session>(<key>) -> <name>                                        // its turns
+remember <memory>(<key>) { <field>: <value>, ... }
+remember <session>(<key>) { user: <text>, assistant: <text> }
+forget <memory or session>(<key>)
+```
+
+**Meaning.** Steps of a workflow that read, write and erase what a [memory](#memory) or a [session](#session) keeps, with no
+agent. `recall` looks at that moment, each time it is reached; with no key it gives the subjects the `where` holds for, the last
+written first (100 when `top` is not said, 1000 at most), or, with `similar`, the nearest in meaning. `remember` writes the fields it names on
+the record as it stands: within the braces the memory's name is that record, and `visits: people.visits + 1` is worked out again
+on what another run has just written. Where another run has changed a field whose new value was not worked out that way, the step fails and says
+which run. `forget` leaves nothing, and needs no `erase on request`. A field takes text from outside only when it is marked `untrusted`.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+type Person { id: Text, name: Text, visits: Int }
+
+memory people: Person by id { keep 365d }
+
+workflow visit(id: Text, name: Text) -> Text {
+  recall people(id) -> before
+  remember people(id) { name  visits: people.visits + 1 }
+  return if before.exists { "Hello again, {name}." } else { "Hello, {name}." }
+}
+
+test "a visit is counted" {
+  given people("u-1") = Person { id: "u-1", name: "Ana", visits: 2 }
+  run visit(id: "u-1", name: "Ana") as owner
+  expect result == "Hello again, Ana."
+  expect people.first.visits == 3
+}
+```
+
+[SPEC §8, What is remembered of each subject](https://github.com/nooticr/leash/blob/main/SPEC.md#what-is-remembered-of-each-subject-memory),
+[Reading and writing without an agent](ch12-01-memory.md#reading-and-writing-without-an-agent)
 
 ### knowledge
 
@@ -7157,20 +7236,21 @@ route <get | post | put | patch | delete> "<path, with {inputs}>" as <role> {
   [reply: <json | html | text>]
   [body: <input>]
   [headers: { <input>: "<Header-Name>", ... }]
+  [scripts: [<text import>, ...]]
   [describe: "<what it does>"]
 }
 ```
 
 **Meaning.** In a top-level workflow: puts it at a plain address of `leash
 serve`. A request begins a run, and what the workflow returns is the answer: JSON,
-or the `Text` of a page. A workflow that returns `HttpReply { status: Int, body: Text, location: Text? }`, a
-type the program has once it has a route, says the status itself. The
+or the `Text` of a page. A workflow that returns `HttpReply { status: Int, body: Text, location: Text?, type: Text? }`, a
+type the program has once it has a route, says the status itself, and what the body is. The
 inputs come from the path, then the query, then a form or a JSON body; one not of its type is a 400,
 and begins nothing. `body: order` gives the whole body to one input, and `headers: { browser: "User-Agent" }`
 reads an input from a header of the request, and from nowhere else (not `Authorization` nor `Cookie`). A run
 that failed is a 500 with the words of the check's `else`; one not done after
-`wait` is a 202. No script runs in a page. The body is at most 1 MB, with
-no files. A workflow may have several routes.
+`wait` is a 202. In a page run the scripts that `scripts:` names (`import "chat.js" as chat_js`), and no other. The body is at most 1 MB;
+where an input is a file, which a form sends in parts, 16 MB. A workflow may have several routes.
 
 **Example.**
 
@@ -7207,6 +7287,7 @@ test "one nobody placed" {
 webhook "<path>" from <github | stripe | slack | shopify | linear | standard | header "<name>"> key <VARIABLE> as <role> {
   [event: "<header>"]
   [id: "<header>"]
+  [verify: <VARIABLE>]
   on <"<event>" [, "<event>"] | any> <name>: <Type> [where <condition>] emit <signal>(<value>)
   ...
 }
@@ -7218,7 +7299,7 @@ the service documents, made with the key the variable holds; its body is read as
 the type of the first line whose event and `where` fit, and that line says the
 signal, as the role. The delivery's id is the signal's: one sent twice is taken
 once. `event:` and `id:` are for `from header`, and name the headers that hold
-them. All of a body is untrusted text, unless its type marks the fields that are.
+them. `verify:` names the word a service asks with first, by a `GET`, as Meta does (WhatsApp). All of a body is untrusted text, unless its type marks the fields that are.
 `leash webhook` tries one without the service.
 
 **Example.**
@@ -8236,7 +8317,7 @@ Flags of `leash run`:
 | `--view tree\|lines` | the plan as a live tree, or one line an event |
 | `--unchecked fail` | end in failure (4) when the run took a text no check read |
 | `--background yes` | start the run and return at once |
-| `--trace URL` | send the run's trace to an OTLP collector when it ends |
+| `--trace URL` | send the run's trace to an OTLP collector when it ends; the variable `LEASH_TRACE` says it for every `run` and `serve`, and `--trace no` sends none |
 | `--env-file FILE` | where keys come from, before the environment and `.env` |
 
 Exit codes: `0` done, `2` waiting for a person, `3` cancelled, `1` failed or

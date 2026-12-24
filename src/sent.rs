@@ -540,7 +540,7 @@ pub fn a_server(f: &File) {
     SERVING.store(true, Ordering::Relaxed);
     // What a caller is asked for in the middle of a run may be a file too:
     // the types of the program say whether one is ever taken.
-    let door = |w: &Workflow| !w.body.exposes.is_empty();
+    let door = |w: &Workflow| !w.body.exposes.is_empty() || !w.body.routes.is_empty();
     let sends = f.workflows.iter().any(|w| {
         door(w)
             && (w.params.iter().any(|p| holds_a_file(&p.ty, f)) || asks_for_one(&w.body.steps, f))

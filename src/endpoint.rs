@@ -74,6 +74,47 @@ const ANSWERED: [&str; 25] = [
 /// What follows an endpoint's own path.
 const OWN: [&str; 3] = ["runs", "socket", "openapi.json"];
 
+/// `text/xml`, `application/rss+xml; charset=utf-8`: the type of an answer.
+pub fn media_type(t: &str) -> bool {
+    let word = |s: &str| {
+        let ok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '-');
+        !s.is_empty() && s.len() < 100 && s.chars().all(ok)
+    };
+    let (kind, more) = t.split_once(';').unwrap_or((t, "charset=utf-8"));
+    let charset = more.trim().strip_prefix("charset=");
+    charset.is_some_and(word)
+        && kind
+            .split_once('/')
+            .is_some_and(|(a, b)| word(a) && word(b))
+}
+
+/// Whether a text would end the script it is put in, or hide what follows.
+pub fn ends_a_script(text: &str) -> bool {
+    let low = text.to_ascii_lowercase();
+    low.contains("</script") || low.contains("<!--")
+}
+
+/// A page with the program's scripts at its end, and what a browser is told
+/// of them: these run, by what they hold, and may ask this server; nothing
+/// else in the page runs.
+pub fn with_scripts(page: &str, scripts: &[&str]) -> (String, String) {
+    use sha2::{Digest, Sha256};
+    let mut all = String::new();
+    let mut sums = vec![];
+    for s in scripts {
+        all.push_str(&format!("<script>{s}</script>"));
+        sums.push(format!(
+            "'sha256-{}'",
+            base64(&Sha256::digest(s.as_bytes()))
+        ));
+    }
+    let end = page.to_ascii_lowercase().rfind("</body>");
+    let at = end.unwrap_or(page.len());
+    let whole = format!("{}{all}{}", &page[..at], &page[at..]);
+    let rule = format!("; script-src {}; connect-src 'self'", sums.join(" "));
+    (whole, rule)
+}
+
 /// `/sdr`, `/sales/sdr`: a path of plain words.
 pub fn path_ok(path: &str) -> Result<(), String> {
     let Some(rest) = path.strip_prefix('/') else {
@@ -155,7 +196,16 @@ pub fn route_path_ok(r: &Route) -> Result<(), String> {
             "`/{first}` is the server's own: give the route another path (`/app/{first}`)"
         ));
     }
-    match path_ok(&words) {
+    // A route may stand for a file: `/app.js`, `/robots.txt`.
+    if let Some(seg) = words[1..]
+        .split('/')
+        .find(|s| s.starts_with('.') || s.ends_with('.') || s.contains(".."))
+    {
+        return Err(format!(
+            "each part of a path is made of small letters, digits, `-`, `_` and, inside it, `.`: `{seg}` is not"
+        ));
+    }
+    match path_ok(&words.replace('.', "-")) {
         // What an endpoint answers under its own path is free here.
         Err(m) if m.contains("does not end with `") && !m.contains("`/`") => Ok(()),
         other => other,
@@ -406,20 +456,28 @@ fn said_of(
     if matches!(r.method.as_str(), "get" | "delete") {
         return Ok(Value::Object(out));
     }
-    let form = kind.split(';').next().is_some_and(|k| {
-        k.trim()
-            .eq_ignore_ascii_case("application/x-www-form-urlencoded")
-    });
+    // A form in parts, as a page's script sends one (`new FormData(form)`)
+    // and a form that holds a file does.
+    let parts = crate::form::read(kind, raw)?;
+    let form = parts.is_some()
+        || kind.split(';').next().is_some_and(|k| {
+            k.trim()
+                .eq_ignore_ascii_case("application/x-www-form-urlencoded")
+        });
     // JSON is JSON whatever it is called: `curl -d '{...}'` says a form.
     let form = form && !serde_json::from_slice::<Value>(raw).is_ok_and(|v| v.is_object());
     let text = || std::str::from_utf8(raw).map_err(|_| "the body is not text in UTF-8".to_string());
+    let filled = || match &parts {
+        Some(all) => Ok(all.clone()),
+        None => text().map(fields),
+    };
     if let Some(p) = r.body.as_deref().and_then(input) {
         let v = match p.ty.solid() {
             Type::Text => json!(text()?),
             // A form as one value: each field of a record as its type, or
             // every one as a text, of a `Json`.
             solid if form => {
-                let all = fields(text()?);
+                let all = filled()?;
                 let decl = match solid {
                     Type::Named(n) => file.type_decl(n),
                     _ => None,
@@ -452,7 +510,7 @@ fn said_of(
         return Ok(Value::Object(out));
     }
     if form {
-        take(fields(text()?), &mut out)?;
+        take(filled()?, &mut out)?;
         return Ok(Value::Object(out));
     }
     let Ok(Value::Object(body)) = serde_json::from_slice(raw) else {
@@ -479,6 +537,15 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
     if routes(file).is_empty() {
         return vec![];
     }
+    if routes(file).iter().any(|(_, r)| !r.scripts.is_empty()) {
+        for w in &mut file.workflows {
+            w.body.exposes.iter_mut().for_each(|e| e.from_pages = true);
+            w.body
+                .routes
+                .iter_mut()
+                .for_each(|r| r.door.from_pages = true);
+        }
+    }
     match file.types.iter().find(|t| t.name == REPLY) {
         Some(t) if t.line == 0 => return vec![],
         Some(t) => {
@@ -500,6 +567,7 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
             field("status", Type::Int),
             field("body", Type::Text),
             field("location", Type::Optional(Box::new(Type::Text))),
+            field("type", Type::Optional(Box::new(Type::Text))),
         ],
         docs: vec![
             doc("status", "the status of the answer: 200, 303, 404..."),
@@ -507,6 +575,10 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
             doc(
                 "location",
                 "where a browser goes next, with a status of 301 to 308",
+            ),
+            doc(
+                "type",
+                "what `body` is, where `reply` does not say it: \"text/xml\", \"text/csv\"",
             ),
         ],
         choices: vec![],

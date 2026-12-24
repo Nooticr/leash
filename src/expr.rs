@@ -1040,10 +1040,13 @@ pub(crate) fn eval_native(
                 );
             }
             let full = file.full_tool(tool).unwrap_or_else(|| tool.clone());
-            let args = Value::Object(obj);
             // The engine's own call is held to the tool's contract like an
             // agent's: what it takes, and what it answers.
             let contract = file.contract(&full);
+            if let Some(c) = contract {
+                with_defaults(&mut obj, c, file);
+            }
+            let args = Value::Object(obj);
             if let Some(c) = contract {
                 conform_args(&args, c, file)
                     .map_err(|why| format!("`check {tool}` was not made: {why}"))?;
@@ -1950,6 +1953,9 @@ pub fn contract_schema(t: &crate::ast::ApiTool, f: &File) -> Value {
         if let Some((_, d)) = t.about.iter().find(|(n, _)| n == name) {
             describe(&mut s, d);
         }
+        if let (Some(v), Some(o)) = (default_of(t, name, f), s.as_object_mut()) {
+            o.insert("default".into(), v);
+        }
         props.insert(name.clone(), s);
     }
     let names: Vec<&String> = t
@@ -1973,13 +1979,56 @@ pub fn without_inputs(schema: &mut Value, given: &Value) {
     }
 }
 
+/// What an input of a tool is where a call leaves it out: a plain value, as
+/// the check holds it to be.
+fn default_of(t: &crate::ast::ApiTool, name: &str, f: &File) -> Option<Value> {
+    let (_, e) = t.defaults.iter().find(|(n, _)| n == name)?;
+    plain_value(e, f).ok()
+}
+
+/// A value written out, which reads nothing but the program.
+pub fn plain_value(e: &Expr, f: &File) -> Result<Value, String> {
+    let globals = HashMap::new();
+    let env = Env {
+        file: f,
+        globals: &globals,
+        scopes: &[],
+        agents: &[],
+    };
+    eval(e, &env, &[], &mut crate::host::NoHost)
+}
+
+/// The arguments of a call with what the tool's contract says of those it
+/// leaves out.
+pub fn with_defaults(args: &mut Map<String, Value>, t: &crate::ast::ApiTool, f: &File) {
+    for (name, _) in &t.defaults {
+        if !args.contains_key(name) {
+            if let Some(v) = default_of(t, name, f) {
+                args.insert(name.clone(), v);
+            }
+        }
+    }
+}
+
 /// The arguments of a call, held to the tool's contract: all of them, each
 /// of its type, and nothing else.
 pub fn conform_args(args: &Value, t: &crate::ast::ApiTool, f: &File) -> Result<(), String> {
+    conform_told(args, t, f, &|_| true)
+}
+
+/// The same, and what is said of a call that does not fit names only the
+/// inputs `told` lets through: an agent is not told of the others.
+pub fn conform_told(
+    args: &Value,
+    t: &crate::ast::ApiTool,
+    f: &File,
+    told: &dyn Fn(&str) -> bool,
+) -> Result<(), String> {
     let takes = || {
         let all: Vec<String> = t
             .inputs
             .iter()
+            .filter(|(n, _)| told(n))
             .map(|(n, ty)| format!("{n}: {}", type_name(ty)))
             .collect();
         if all.is_empty() {

@@ -17,7 +17,7 @@
 //! read (`memory.written`). Erasing a subject writes a tombstone: a version
 //! that holds nothing.
 
-use crate::ast::{File, MemoryDecl, SessionDecl, Step, Task, Type};
+use crate::ast::{File, Keep, KeepOp, KeptRef, MemoryDecl, SessionDecl, Step, Task, Type};
 use crate::parts::{part, Part};
 use crate::redact::{self, Kind};
 use serde_json::{json, Map, Value};
@@ -421,6 +421,28 @@ pub fn tasks(f: &File) -> Vec<&Task> {
     out
 }
 
+/// The steps of every workflow that read or write what is kept.
+fn keeps(f: &File) -> Vec<&Keep> {
+    fn walk<'a>(steps: &'a [Step], out: &mut Vec<&'a Keep>) {
+        for s in steps {
+            if let Step::Keep(k) = s {
+                out.push(k);
+            }
+            if let Step::Workflow(w) = s {
+                walk(&w.body.steps, out);
+            }
+            for b in s.blocks() {
+                walk(b, out);
+            }
+        }
+    }
+    let mut out = vec![];
+    for w in &f.workflows {
+        walk(&w.body.steps, &mut out);
+    }
+    out
+}
+
 fn tasks_of<'a>(steps: &'a [Step], out: &mut Vec<&'a Task>) {
     for s in steps {
         match s {
@@ -450,11 +472,13 @@ pub fn task_at<'a>(f: &'a File, path: &str) -> Option<&'a Task> {
 /// What the program makes of that name that a test may say: `let id =
 /// uuid()`, `let n = random(1, 6)`, `let me = run_id()`.
 pub fn made(f: &File, name: &str) -> Option<crate::ast::Making> {
-    use crate::ast::Making::{Chance, Id, Run};
+    use crate::ast::Making::{Chance, Id, Run, Setting};
     fn walk(steps: &[Step], name: &str) -> Option<crate::ast::Making> {
         steps.iter().find_map(|s| {
             match s {
-                Step::Made(u) if matches!(u.what, Id | Chance | Run) && u.name == name => {
+                Step::Made(u)
+                    if matches!(u.what, Id | Chance | Run | Setting) && u.name == name =>
+                {
                     return Some(u.what)
                 }
                 Step::Workflow(w) => return walk(&w.body.steps, name),
@@ -666,7 +690,8 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
             _ => {}
         }
     }
-    // What tasks say of them.
+    // What tasks and steps say of them.
+    steps_ok(f, &mut out);
     for t in tasks(f) {
         let k = &t.kept;
         if k.is_empty() {
@@ -690,19 +715,15 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                         )
                     ),
                 ));
-            } else if r.similar.is_some() && f.memory(&r.name).is_none_or(|m| m.recall.is_none()) {
+            } else if r.similar.is_some() && !can_recall(f, r) {
                 out.push((
                     r.line,
-                    match f.memory(&r.name) {
-                        Some(_) => format!(
-                            "task `{}`: `reads: {} similar(...)`: memory `{}` says what compares its subjects by meaning: `recall by <agent>` in its braces, an agent that `does: embedding`",
-                            t.name, r.name, r.name
-                        ),
-                        None => format!(
-                            "task `{}`: `reads: {} similar(...)`: a session is read for its key; only a memory is recalled by meaning",
-                            t.name, r.name
-                        ),
-                    },
+                    format!(
+                        "task `{}`: `reads: {}`: {}",
+                        t.name,
+                        r.shown(),
+                        no_recall(f, r)
+                    ),
                 ));
             } else if r.leaving && !f.session(&r.name).is_some_and(|s| s.summarized) {
                 out.push((
@@ -824,48 +845,7 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                 )),
                 _ => {}
             }
-            let mut seen: Vec<&str> = vec![];
-            for (field, _, _) in &r.fields {
-                if seen.contains(&field.as_str()) {
-                    out.push((
-                        r.line,
-                        format!("`remembers: {}`: `{field}` is written twice", r.name),
-                    ));
-                }
-                seen.push(field);
-            }
-            if let Some(m) = mem {
-                if let Type::Named(base) = &m.ty {
-                    if let Some(d) = f.type_decl(base) {
-                        for (field, _, _) in &r.fields {
-                            if *field == m.by {
-                                out.push((r.line, format!("`remembers: {}`: `{field}` names the subject, which the key already says", r.name)));
-                            } else if !d.fields.iter().any(|(n, _)| n == field) {
-                                out.push((
-                                    r.line,
-                                    format!(
-                                        "`remembers: {}`: `{base}` has no field `{field}`{}",
-                                        r.name,
-                                        crate::check::near(
-                                            field,
-                                            d.fields.iter().map(|(n, _)| n.as_str())
-                                        )
-                                    ),
-                                ));
-                            }
-                        }
-                    }
-                }
-            }
-            if ses.is_some() {
-                let said: Vec<&str> = r.fields.iter().map(|(n, _, _)| n.as_str()).collect();
-                if said.len() != 2 || !said.contains(&"user") || !said.contains(&"assistant") {
-                    out.push((
-                        r.line,
-                        format!("`remembers: {}`: a turn of a session is `{{ user: ..., assistant: ... }}`: what was said, and what the agent answered", r.name),
-                    ));
-                }
-            }
+            fields_ok(f, r, "remembers: ", &mut out);
         }
         for n in &k.knows {
             if f.knowledge_of(&n.source).is_none() {
@@ -894,10 +874,125 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
     out
 }
 
+/// The fields a write names: each once, and of the type; a turn whole.
+fn fields_ok(f: &File, r: &crate::ast::Remembers, how: &str, out: &mut Vec<(usize, String)>) {
+    let mut seen: Vec<&str> = vec![];
+    for (field, _, _) in &r.fields {
+        if seen.contains(&field.as_str()) {
+            out.push((
+                r.line,
+                format!("`{how}{}`: `{field}` is written twice", r.name),
+            ));
+        }
+        seen.push(field);
+    }
+    if let Some(m) = f.memory(&r.name) {
+        if let Type::Named(base) = &m.ty {
+            if let Some(d) = f.type_decl(base) {
+                for (field, _, _) in &r.fields {
+                    if *field == m.by {
+                        out.push((r.line, format!("`{how}{}`: `{field}` names the subject, which the key already says", r.name)));
+                    } else if !d.fields.iter().any(|(n, _)| n == field) {
+                        out.push((
+                            r.line,
+                            format!(
+                                "`{how}{}`: `{base}` has no field `{field}`{}",
+                                r.name,
+                                crate::check::near(field, d.fields.iter().map(|(n, _)| n.as_str()))
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    if f.session(&r.name).is_some() {
+        let said: Vec<&str> = r.fields.iter().map(|(n, _, _)| n.as_str()).collect();
+        if said.len() != 2 || !said.contains(&"user") || !said.contains(&"assistant") {
+            out.push((
+                        r.line,
+                        format!("`{how}{}`: a turn of a session is `{{ user: ..., assistant: ... }}`: what was said, and what the agent answered", r.name),
+                    ));
+        }
+    }
+}
+
+/// Whether several subjects of it may be read as `r` says.
+fn can_recall(f: &File, r: &KeptRef) -> bool {
+    f.memory(&r.name)
+        .is_some_and(|m| r.any || m.recall.is_some())
+}
+
+fn no_recall(f: &File, r: &KeptRef) -> String {
+    match f.memory(&r.name) {
+        Some(_) => format!(
+            "memory `{}` says what compares its subjects by meaning: `recall by <agent>` in its braces, an agent that `does: embedding`",
+            r.name
+        ),
+        None => "a session is read for its key; only a memory is read several subjects at a time".into(),
+    }
+}
+
+/// What steps say of them: `recall`, `remember`, `forget`.
+fn steps_ok(f: &File, out: &mut Vec<(usize, String)>) {
+    let known = |name: &str, verb: &str, line: usize, out: &mut Vec<(usize, String)>| {
+        if f.memory(name).is_some() || f.session(name).is_some() {
+            return true;
+        }
+        let near = crate::check::near(
+            name,
+            (f.memories.iter().map(|m| m.name.as_str()))
+                .chain(f.sessions.iter().map(|s| s.name.as_str())),
+        );
+        out.push((
+            line,
+            format!("`{verb} {name}`: no memory or session of that name{near}. It is declared at the top of a file: `memory {name}: Customer by id {{ keep 365d }}`"),
+        ));
+        false
+    };
+    for k in keeps(f) {
+        match &k.op {
+            KeepOp::Recall { read, .. } => {
+                if known(&read.name, "recall", k.line, out)
+                    && read.similar.is_some()
+                    && !can_recall(f, read)
+                {
+                    out.push((
+                        k.line,
+                        format!("`recall {}`: {}", read.shown(), no_recall(f, read)),
+                    ));
+                }
+            }
+            KeepOp::Remember { write } => {
+                if !known(&write.name, "remember", k.line, out) {
+                    continue;
+                }
+                if f.session(&write.name).is_some_and(|s| s.lessons) {
+                    out.push((
+                        k.line,
+                        format!("`remember {}`: a `lessons` store is written by the engine, from what is refused: a task says `learns: {}`", write.name, write.name),
+                    ));
+                    continue;
+                }
+                fields_ok(f, write, "remember ", out);
+            }
+            KeepOp::Forget { name, .. } => {
+                known(name, "forget", k.line, out);
+            }
+            _ => {}
+        }
+    }
+}
+
 // ---- what a person does: `leash memory` ----
 
 fn now() -> u64 {
     chrono::Utc::now().timestamp_millis().max(0) as u64
+}
+
+/// Whether a person may ask to have it forgotten.
+pub(crate) fn erasable(file: &File, name: &str) -> bool {
+    kind_of(file, name).is_ok_and(|(_, e)| e)
 }
 
 fn kind_of(file: &File, name: &str) -> Result<(bool, bool), String> {
@@ -1030,7 +1125,7 @@ fn is_subject(d: &Value, memory: &str, key: &str) -> bool {
 /// What the journals of finished runs hold of a subject, taken out: the
 /// value on a `memory.read`, a `memory.written` or a `memory.recalled`, and
 /// on what a task proposed to write. The events stay, their order and addresses too.
-fn scrub_journals(dir: &std::path::Path, memory: &str, key: &str) -> usize {
+pub(crate) fn scrub_journals(dir: &std::path::Path, memory: &str, key: &str) -> usize {
     fn journals(dir: &std::path::Path, depth: usize, out: &mut Vec<std::path::PathBuf>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
             return;

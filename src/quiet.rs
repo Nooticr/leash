@@ -74,6 +74,34 @@ impl Quiet {
     }
 }
 
+thread_local! {
+    static TRIES: std::cell::Cell<u64> = const { std::cell::Cell::new(MODEL_TRIES) };
+}
+
+/// How many times a request to a model is sent at most while its service is
+/// busy or briefly down, when its agent does not say.
+const MODEL_TRIES: u64 = 4;
+
+/// While it stands, this thread sends a request to a model at most as many
+/// times as its agent says (`tries: 1`).
+pub(crate) struct Tries(u64);
+
+impl Tries {
+    pub(crate) fn of(said: Option<u64>) -> Tries {
+        Tries(TRIES.replace(said.unwrap_or(MODEL_TRIES)))
+    }
+}
+
+impl Drop for Tries {
+    fn drop(&mut self) {
+        TRIES.set(self.0);
+    }
+}
+
+pub(crate) fn tries() -> u64 {
+    TRIES.get()
+}
+
 impl Drop for Quiet {
     fn drop(&mut self) {
         WATCH.with(|w| {
@@ -304,25 +332,28 @@ const TOO_LONG: &str = "the answer is more than 10 MB, the most a step is given:
 
 /// The same with nobody watching.
 pub(crate) fn body_of(resp: ureq::Response) -> std::io::Result<String> {
-    let read = resp.into_string();
-    read.map_err(
-        |e| match e.to_string().contains("too big for into_string") {
-            true => std::io::Error::other(TOO_LONG),
-            false => e,
-        },
-    )
+    let ctype = resp.header("content-type").unwrap_or("").to_string();
+    let mut all = vec![];
+    resp.into_reader()
+        .take(crate::amount::STEP as u64 + 1)
+        .read_to_end(&mut all)?;
+    match all.len() > crate::amount::STEP {
+        true => Err(std::io::Error::other(TOO_LONG)),
+        false => Ok(crate::web::decoded(all, &ctype)),
+    }
 }
 
 /// A body read to its end, every piece of it a sign of life. The same bound
 /// as `ureq::Response::into_string`: ten megabytes.
 pub(crate) fn body(resp: ureq::Response, pulse: &Pulse) -> std::io::Result<String> {
+    let ctype = resp.header("content-type").unwrap_or("").to_string();
     let mut from = resp.into_reader();
     let mut all = vec![];
     let mut piece = [0u8; 16 * 1024];
     loop {
         pulse.beat();
         match from.read(&mut piece)? {
-            0 => return Ok(String::from_utf8_lossy(&all).into_owned()),
+            0 => return Ok(crate::web::decoded(all, &ctype)),
             n => all.extend_from_slice(&piece[..n]),
         }
         if all.len() > crate::amount::STEP {

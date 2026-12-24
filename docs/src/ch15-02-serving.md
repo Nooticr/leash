@@ -511,7 +511,16 @@ Four things to know:
   twice begins two runs.
 - **To change a secret**, set `GITHUB_WEBHOOK_SECRET_PREVIOUS` to the old one
   beside the new. Both open the door until you take it away.
-- **What it does not hear.** Twilio, Discord and Meta sign in ways of their own,
+- **WhatsApp, Messenger and Instagram** sign as GitHub does, under a header of their own, and first ask with a `GET` whether the
+  address is yours. The word you and Meta agreed on goes into a variable, and `verify:` names it:
+
+  ```leash,fragment
+  webhook "/whatsapp" from header "X-Hub-Signature-256" key META_APP_SECRET as messenger {
+    verify: WHATSAPP_VERIFY
+    on any m: Message emit message_came(m)
+  }
+  ```
+- **What it does not hear.** Twilio and Discord sign in ways of their own,
   which Leash does not check. Put something in front that does, and that says the
   signal with `POST /signals`.
 
@@ -1155,19 +1164,22 @@ never the ticket `new`. As with `expose`, a route says who may call it, `open: y
 and may say `limit:`, `origins:` and `wait:`.
 
 **What it is given.** The inputs that are not in the path are taken from the address
-(`?lang=fr`) or from the body: a form as a browser sends it, or a JSON object, whatever the request calls it. Each is read as
+(`?lang=fr`) or from the body: a form as a browser sends it, with files or without, or a JSON object, whatever the request calls it. Each is read as
 the type of its input, so `count=four` for an `Int` is a 400 that says so, and no run is begun. A field
 the workflow has no input for is passed over: links come with `utm_source`, forms with the name of
 their button. Where the whole body is one value, say which input takes it: `body: payment`. What
 only a header of the request says is read from it: `headers: { browser: "User-Agent" }` gives the input `browser`
 (it is what the caller wrote, and no proof of who they are). An
-input of type `Json` takes any JSON, a `Text` takes the body as it was sent, and a record takes the fields it has.
+input of type `Json` takes any JSON, a `Text` takes the body as it was sent, and a record takes the fields it has. An input that is
+a file (`photo: Image`) takes the file of a form (`<input type=file name=photo>` in a `<form enctype=multipart/form-data>`), as
+[below](#files-sent-and-given).
 
 **What it answers.** `reply: json` (when nothing is said), `html` or `text` says how the result is
 sent. That is a 200. To say more, return a `HttpReply`, a type every program with a route has:
 
 ```leash,fragment
 HttpReply { status: 303  body: ""  location: "/tickets/{id}" }
+HttpReply { status: 200  body: table  type: "text/csv" }
 ```
 
 Under `reply: json`, a `body` that is JSON already is sent as it is (`body: { ok: true }.to_json`); any
@@ -1199,9 +1211,25 @@ What goes into a page may be anybody's text, a model's included. Two methods wri
   address or to a place of the same site; a picture becomes a link to it, since a picture that loads tells whoever
   holds it that the page was opened.
 
-As a second guard, every page is sent with a rule browsers keep (`content-security-policy`): no script runs in it,
-whatever it holds. A page that needs scripts is an application of its own, that calls the
-workflows by `expose`.
+As a second guard, every page is sent with a rule browsers keep (`content-security-policy`): no script written in it runs,
+whatever it holds.
+
+A script of yours is a file beside the program, that the route names. *Listing 15-5c: a page with a script
+(chat/main.leash)*
+
+```leash,fragment
+import "chat.js" as chat_js
+
+workflow chat_page() -> Text {
+  route get "/" as visitor { open: yes  reply: html  scripts: [chat_js] }
+  access { run: [visitor]  decide: [owner] }
+  return "<!doctype html><title>Ask</title><form id=ask><input name=q></form><ul id=said></ul>"
+}
+```
+
+It is put at the end of the page, and the browser runs that text and no other. It may call this server and nowhere else: a
+route of yours with `fetch("/ask", …)`, or an [`expose`](#a-door-for-others-expose) whose answer it shows [as it is
+written](#the-answer-as-it-is-written-streams). `leash analyze` says where a page has a `<script>` that would never run.
 
 ### What to know of routes
 
@@ -1212,8 +1240,8 @@ workflows by `expose`.
 - A `get` may be asked again by a browser, a proxy or a search engine. Let it read, and do in a `post`
   what changes something.
 - A call with an `Idempotency-Key` header, sent twice, is one run with one answer.
-- The body is at most 1 MB, and files are not taken through a route: a caller sends files to an
-  [`expose`](#a-door-for-others-expose).
+- The body is at most 1 MB, or 16 MB where an input is a file.
+- An answer is sent once it is whole. To show one as it is written, use an [`expose`](#a-door-for-others-expose).
 - A test plays the workflow (`run show_ticket(id: "x")`), not the address.
 
 ## Files, sent and given
@@ -1435,8 +1463,8 @@ curl -s localhost:7702/mcp -H "Authorization: Bearer k1" -d '{
    "context":{"show":{"money":"21.00","currency":"EUR"}}}]}}}
 ```
 
-- **The answer is the run**: its `state` and, once it is `done`, its `result`. A
-  run that takes longer than the endpoint's `wait` goes on by itself, and the
+- **The answer is the result**, in `content`, once the run is `done`; the run itself, with its `state`, is in
+  `structuredContent`. A run that takes longer than the endpoint's `wait` goes on by itself, and the
   assistant is told to look at it again with `run_look`, a tool that is there
   beside yours, like `run_answer` and `run_cancel`.
 - **What it asks goes to the person**, when their client can ask them: they are

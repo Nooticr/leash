@@ -13,7 +13,7 @@ fn member_json(m: &Member) -> Value {
     let agents: Vec<Value> = f
         .agents
         .iter()
-        .map(|a| json!({"name": a.name, "provider": a.provider, "model": a.model}))
+        .map(|a| json!({"name": a.name, "provider": a.provider, "model": a.model_here()}))
         .collect();
     // Which agent can start which workflow, as a tool of its task.
     let starts = crate::offered::starts(f);

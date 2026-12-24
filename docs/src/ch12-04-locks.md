@@ -462,13 +462,42 @@ test "the second question" {
 The question is asked on one day and answered on another, and the run is
 played again in between: it is still the question that was drawn.
 
+### A setting of the machine: `env("NAME")`
+
+What differs between your laptop and the server is a variable of the machine:
+the name of a bucket, a region, a team's channel. `env` reads it, and the
+second text stands for it where it is not set:
+
+*Listing 12-27: a name that the machine says (main.leash)*
+
+```leash
+workflow kept_at(name: Text) -> Text {
+  let bucket = env("CLAIMS_BUCKET", "claims-test")
+  let region = env("CLAIMS_REGION")
+  return "https://{bucket}.{region}.example.com/{name}"
+}
+
+test "where a claim is kept" {
+  run kept_at(name: "7.pdf")
+  given region = "eu"
+  expect result == "https://claims-test.eu.example.com/7.pdf"
+}
+```
+
+Without a second text, `leash run` asks for the variable before the run
+begins. A `.env` file beside the program may hold it. It is read once and kept
+on the run's record, so **a key is not read this way**: the compiler refuses a
+name that ends in `KEY`, `TOKEN` or `SECRET`. A key is named where it is used,
+`key: SHOP_KEY`. An address and a model are named in their places too:
+`url: SHOP_URL`, `model: SUPPORT_MODEL`.
+
 ## Testing
 
 `given account("A") held` says that another run holds the lock as the test
 begins; `held shared`, that it only reads; `held for 5m`, that it lets go after
 that long, which a `later` lets go by:
 
-*Listing 12-27: a run that has to wait (main.leash)*
+*Listing 12-28: a run that has to wait (main.leash)*
 
 ```leash
 use roles { owner }

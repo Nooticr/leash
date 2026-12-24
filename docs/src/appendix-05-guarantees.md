@@ -76,6 +76,9 @@ words. What it does with the network and the disk is written down, and held.
   remembered). A model that the lock does not name was let in after it was
   written, and the run does not begin. Commit the lock with the program.
 
+**What it does not read.** The rules on data (`mask`, `deny … to`) are held to words: what is in the bytes of a picture, a PDF or
+any other file that is sent is not looked at. Decide by the tool or the agent which files go where.
+
 **What it sends.** A request that carries a key goes to `https://` or to this
 machine; to plain `http://` on another machine it does not go (the error
 says so, without the key; `LEASH_PLAIN_HTTP=allow` says a private network is
@@ -83,7 +86,8 @@ meant). A redirect is never followed by the engine's own requests: a 3xx
 answer is the tool's failure, with where it pointed, since a key sent to the
 address the program wrote is not meant for the one a service names. The one
 exception is the web's `fetch_page` and `download_file`, which carry no key:
-they follow five redirects at most, each held to the policy (*The web*, [§3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code)). The host
+they follow five redirects at most, each held to the policy (*The web*, [§3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code)), and so does a `get` whose whole address comes with
+the call, which carries none either. The host
 of an address is read as a server reads it (`http://127.0.0.1@evil.example/`
 is `evil.example`). What a service says is read through the keys of the
 machine: a value that a program names as a key (`key: NAME`, or a model's),
@@ -167,8 +171,9 @@ policy for support { egress allow [api.crm.example] }  // narrower, for one agen
   provider address (`api.anthropic.com`) is not an address the program wrote,
   and is not held to the list; an agent that names a `url` is. A host is a
   name (`api.crm.example`, or `"*.shop.example"` for every name below it, not
-  the name itself); a scheme, a path, a port or a name and password is not a
-  host and is refused.
+  the name itself); a path, a port or a name and password is not a
+  host and is refused, and so is a scheme but one: `"http://a.example"` is that host over plain http too, and
+  `"http://*"` any host over it, for a program that reads the pages people name.
 - *A list and a rule.* A host must be on every `egress allow` that holds for
   the call: the program's and, for an agent, its own (and its base's). An
   agent's list narrows the program's and cannot widen it. `egress deny

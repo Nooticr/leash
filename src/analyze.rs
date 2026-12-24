@@ -61,6 +61,14 @@ pub const CODES: &[(&str, &str)] = &[
     ("secret", "what looks like a key, written in the program"),
     ("open-door", "an endpoint anyone may call, with no limit"),
     ("clear-text", "a key sent over plain http"),
+    (
+        "idle-script",
+        "a script in a page, which no browser runs there",
+    ),
+    (
+        "open-input",
+        "text anyone may send reaches a tool that acts",
+    ),
     ("undescribed", "an endpoint that does not say what it does"),
     ("untested", "a workflow no test plays"),
 ];
@@ -1020,6 +1028,16 @@ fn constant(e: &Expr) -> bool {
     }
 }
 
+/// A script a page holds. One that is data, not a program, is read by who
+/// looks for it.
+fn idle_script(text: &str) -> bool {
+    let low = text.to_ascii_lowercase();
+    low.match_indices("<script").any(|(i, _)| {
+        let tag = low[i..].split('>').next().unwrap_or("");
+        !tag.contains("json")
+    })
+}
+
 /// What looks like a key someone pasted: the marks the well-known ones
 /// begin with, followed by enough of what a key is made of.
 fn secret(s: &str) -> bool {
@@ -1142,7 +1160,9 @@ fn lints(f: &ast::File, report: &mut Report) {
             format!("rule `{}` is never asked", last(&d.name)),
         ));
     }
-    for d in f.types.iter().filter(|d| d.origin.is_none()) {
+    // A turn of a `session` has a type that the engine writes.
+    let made = |d: &crate::ast::TypeDecl| f.sessions.iter().any(|s| s.line == d.line);
+    for d in f.types.iter().filter(|d| d.origin.is_none() && !made(d)) {
         let what = if d.variants.is_empty() {
             "type"
         } else {
@@ -1224,6 +1244,10 @@ fn lints(f: &ast::File, report: &mut Report) {
             out.push((line, cols, Severity::Warning, "unused", message));
         }
     }
+
+    let paged = crate::endpoint::routes(f)
+        .iter()
+        .any(|(_, r)| r.reply == ast::Reply::Html);
 
     // An input nothing reads, and a `let` nothing reads.
     let in_texts = |name: &str| f.texts.iter().any(|t| words(&t.content).any(|w| w == name));
@@ -1344,6 +1368,33 @@ fn lints(f: &ast::File, report: &mut Report) {
                         Severity::Warning,
                         "unused",
                         format!("`{name}` is given a value and never read"),
+                    ));
+                }
+            }
+        }
+        // A script written in a page: its browser is told to run none but
+        // those the route names.
+        if paged {
+            let idle = |d: &&ast::FnDecl| match &d.body.value {
+                Expr::Str(parts) => parts
+                    .iter()
+                    .any(|p| matches!(p, ast::Part::Lit(t) if idle_script(t))),
+                _ => false,
+            };
+            let brought = f.fns.iter().filter(idle).map(|d| at(d.line));
+            let brought: Vec<usize> = brought.filter(|(i, _)| *i == idx).map(|l| l.1).collect();
+            for t in &s.toks {
+                let here = matches!(&t.tok, Tok::Str(text) if idle_script(text));
+                let from =
+                    matches!(&t.tok, Tok::Ident(w) if w == "import") && brought.contains(&t.line);
+                if here || from {
+                    let (n, cols) = word_at(idx, s, t);
+                    out.push((
+                        n,
+                        cols,
+                        Severity::Warning,
+                        "idle-script",
+                        "no script written in a page runs: keep it in a file of its own (`import \"page.js\" as page_js`) and name it in the route, `scripts: [page_js]`".to_string(),
                     ));
                 }
             }
@@ -1562,6 +1613,17 @@ fn lints(f: &ast::File, report: &mut Report) {
                 }
             }
         }
+    }
+
+    // What comes in by a door that is open to anyone, and where it goes.
+    for (line, said) in crate::taint::from_anyone(f) {
+        out.push((
+            line,
+            None,
+            Severity::Warning,
+            "open-input",
+            format!("{said}. Mark the input `untrusted`, and the compiler holds it as it holds a web page; or narrow it to a choice type, or say who may call"),
+        ));
     }
 
     // A door to the outside: who may come in, and how often.

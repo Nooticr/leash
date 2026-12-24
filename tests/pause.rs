@@ -319,6 +319,23 @@ fn a_paused_run_may_be_answered_and_does_nothing_with_it_until_it_goes_on() {
     assert_eq!(no, "the run has already ended");
 }
 
+/// A run that was accepted and has written nothing yet: who asks right after
+/// pausing it is told that it is.
+#[test]
+fn a_run_that_has_not_begun_says_that_it_is_paused() {
+    let dir = scratch("early");
+    let j = journal(&dir, "r");
+    std::fs::write(&j, "").unwrap();
+    assert_eq!(leash::status(&j).unwrap()["paused"], json!(null));
+    let by = leash::pause::Of::Run("r".into());
+    leash::pause::pause(&dir, &by, "owner", "a look first").unwrap();
+    let s = leash::status(&j).unwrap();
+    assert_eq!(
+        (&s["state"], &s["paused"]["by"]),
+        (&json!("starting"), &json!("owner"))
+    );
+}
+
 #[test]
 fn a_paused_run_is_stopped_at_once_when_told() {
     let p = Arc::new(accepted(PROGRAM));

@@ -1727,7 +1727,7 @@ fn beginning(file: &File, events: &[Value], w: &mut Writer) -> Result<Vec<String
     let made = |e: &&Value| {
         matches!(
             e["kind"].as_str(),
-            Some("uuid.made" | "random.drawn" | "run.named")
+            Some("uuid.made" | "random.drawn" | "run.named" | "env.read")
         )
     };
     for e in events.iter().filter(made) {

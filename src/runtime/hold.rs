@@ -421,6 +421,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             false => me.own_id(),
                         }))
                     })?,
+                    Making::Setting => {
+                        let var = self.eval(&u.args[0]).map_err(Stop::Failed)?;
+                        let var = expr::text(&var);
+                        let other = match u.args.get(1) {
+                            Some(e) => Some(expr::text(&self.eval(e).map_err(Stop::Failed)?)),
+                            None => None,
+                        };
+                        let held = self.host.setting(&u.name, &var, other);
+                        Value::from(held.ok_or_else(|| {
+                            Stop::Failed(format!(
+                                "`{}` is what the variable {var} of this machine holds, and it is not set",
+                                u.name
+                            ))
+                        })?)
+                    }
                     Making::Chance => {
                         let mut ends = [0i64; 2];
                         for (end, e) in ends.iter_mut().zip(&u.args) {

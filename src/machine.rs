@@ -12,6 +12,7 @@
 //! options let it do, so list only those you would let an agent use, and put
 //! a person's yes on the ones that change things (`owner approves cli.git`).
 
+use crate::ast::Endpoint;
 use crate::quiet::Pulse;
 use serde_json::{json, Value};
 use std::io::Read;
@@ -71,6 +72,19 @@ fn inside(dir: &Path, a: &str) -> Option<String> {
     (!rest.is_empty()).then(|| format!("./{rest}"))
 }
 
+/// The arguments as they are, whatever they say (`paths: any`).
+fn texts(args: &Value) -> Result<Vec<String>, String> {
+    let list = args["args"]
+        .as_array()
+        .ok_or("`args` is a list of texts: [\"-n\", \"TODO\", \"src\"]")?;
+    let text = |a: &Value| match a.as_str() {
+        Some(a) if a.contains('\0') => Err("an argument holds no zero byte".to_string()),
+        Some(a) => Ok(a.to_string()),
+        None => Err(format!("{a} is not a text: every argument is one")),
+    };
+    list.iter().map(text).collect()
+}
+
 /// The same, and no argument names a path through a link of `dir`.
 pub fn arguments_in(args: &Value, dir: Option<&Path>) -> Result<Vec<String>, String> {
     let list = args["args"]
@@ -112,7 +126,7 @@ pub fn arguments_in(args: &Value, dir: Option<&Path>) -> Result<Vec<String>, Str
         let outside = climbs(a) || a.contains('\0') || starts.iter().any(rooted);
         if outside {
             return Err(format!(
-                "`{a}` reaches outside the directory these programs run in: use paths inside it, without `..`"
+                "`{a}` reaches outside the directory these programs run in: use paths inside it, without `..` (`paths: any` in the `tools` set says that what its programs are given is no path)"
             ));
         }
         if let Some(dir) = dir {
@@ -209,8 +223,12 @@ pub(crate) fn command(
     program: &str,
     args: &Value,
     key: &str,
+    set: &Endpoint,
 ) -> Result<(Command, String), String> {
-    let argv = arguments_in(args, Some(dir))?;
+    let argv = match set.any_path {
+        true => texts(args)?,
+        false => arguments_in(args, Some(dir))?,
+    };
     let mut cmd = Command::new(program);
     cmd.args(&argv)
         .current_dir(dir)
@@ -223,9 +241,11 @@ pub(crate) fn command(
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
     }
-    // What a program needs to find others and speak; nothing else of the
-    // engine's own environment, its keys least of all.
-    for name in ["PATH", "HOME", "LANG", "TERM", "TMPDIR"] {
+    // What a program needs to find others and speak, and what the program
+    // names (`env: [GITHUB_READ_TOKEN]`); nothing else of the engine's own
+    // environment, its keys least of all.
+    let basic = ["PATH", "HOME", "LANG", "TERM", "TMPDIR"];
+    for name in basic.into_iter().chain(set.env.iter().map(String::as_str)) {
         if let Ok(v) = std::env::var(name) {
             cmd.env(name, v);
         }
@@ -242,6 +262,18 @@ pub(crate) fn command(
     Ok((cmd, mark))
 }
 
+/// Why a program did not start: the machine says "not found" of the folder it
+/// was to run in as of the program.
+pub(crate) fn not_started(dir: &Path, program: &str, e: &std::io::Error) -> String {
+    if !dir.is_dir() {
+        return format!(
+            "`{program}` could not be started: the folder it runs in (`root`), {}, is not there: make it first (`call make_dir(path: ...)`)",
+            dir.display()
+        );
+    }
+    format!("`{program}` could not be started: {e}")
+}
+
 /// Runs one program, waits for it at most `limit`, and answers what it
 /// printed. Ending with code 1 and nothing on its error output is an answer
 /// (`grep` that finds nothing); any other error, or a death by a signal, is
@@ -252,11 +284,10 @@ pub fn run(
     args: &Value,
     limit: Duration,
     key: &str,
+    set: &Endpoint,
 ) -> Result<Value, String> {
-    let (mut cmd, mark) = command(dir, program, args, key)?;
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("`{program}` could not be started: {e}"))?;
+    let (mut cmd, mark) = command(dir, program, args, key, set)?;
+    let mut child = cmd.spawn().map_err(|e| not_started(dir, program, &e))?;
     let out = child.stdout.take().unwrap();
     let err = child.stderr.take().unwrap();
     // Read on threads that report back, so that output held open by
@@ -339,7 +370,11 @@ pub fn run(
         ));
     }
     let (stdout, stderr) = (text(first), text(second));
-    if status.success() || (status.code() == Some(1) && stderr.trim().is_empty()) {
+    // `diff`, a linter and a test runner end with 1 to say what they found, and
+    // print it; `grep` says so of having found nothing. Any other that ends with
+    // 1 and prints nothing has said no (`test -f`, `false`, a script's `exit 1`).
+    let found = !stdout.trim().is_empty() || finds(program, args);
+    if status.success() || (status.code() == Some(1) && stderr.trim().is_empty() && found) {
         return Ok(json!(stdout));
     }
     let tail: String = {
@@ -352,12 +387,27 @@ pub fn run(
             Some(c) => format!("code {c}"),
             None => "a signal".to_string(),
         },
-        if tail.is_empty() {
-            String::new()
-        } else {
-            format!(": {tail}")
+        match (tail.is_empty(), stdout.trim().is_empty()) {
+            (true, true) => " and printed nothing".to_string(),
+            (true, false) => String::new(),
+            (false, _) => format!(": {tail}"),
         }
     ))
+}
+
+/// Whether a program looks for something, and ends with 1 where there is none.
+fn finds(program: &str, args: &Value) -> bool {
+    let name = std::path::Path::new(program).file_stem();
+    let name = name.and_then(|n| n.to_str()).unwrap_or(program);
+    match name {
+        "git" => args["args"]
+            .as_array()
+            .is_some_and(|l| l.contains(&json!("grep"))),
+        _ => matches!(
+            name,
+            "grep" | "egrep" | "fgrep" | "zgrep" | "rg" | "ag" | "ack" | "pgrep" | "pidof"
+        ),
+    }
 }
 
 /// Whether a program can be found on this machine.

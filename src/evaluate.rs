@@ -365,7 +365,7 @@ pub fn run(p: &Program, ev: &EvalDecl, opts: &Options) -> Result<Value, String> 
             let mut r = report(ev, &mine);
             r["agent"] = json!(name);
             if let Some(a) = p.file.agents.iter().find(|a| &a.name == name) {
-                r["model"] = json!(a.model);
+                r["model"] = json!(a.model_here());
                 r["provider"] = json!(a.provider);
             }
             r

@@ -33,6 +33,7 @@ leash new hello        # a program to start from
 cd hello
 leash run              # plays its workflow `main`
 leash run name=Ana     # with an input
+leash run . "Ana Lee"  # the same, for a workflow of one input: a text that could not be a name
 ```
 
 `leash new hello --agent anthropic` (or `--agent local`) writes a first agent
@@ -453,6 +454,7 @@ agent writer {
                                      // back from the provider's cache, §9)
   max_turns:  8                      // model turns for one attempt
   max_tokens: 16000
+  tries:      2                      // how often one request is sent while the service is busy (four when unsaid; §7)
   url:        "https://…"            // for an endpoint other than the default
   key:        MY_KEY                 // the NAME of a variable, never the key
 }
@@ -558,7 +560,7 @@ agent backed from small {               // its own `on fail`: the base's is not 
 
 - Every setting an agent does not write is its base's: `provider`, `model`,
   `does`, `serve`, `url`, `key`, `system`, `thinking`, `tool_calls`,
-  `max_tokens`, `max_turns`, `timeout`, `quiet`, `voice`, `size`, `language`, the
+  `max_tokens`, `max_turns`, `tries`, `timeout`, `quiet`, `voice`, `size`, `language`, the
   `price` and the `on fail`.
 - What goes together is replaced together. A `model:` is the model whole (its
   file, its place on the hub, what it does): the new agent never has the
@@ -954,6 +956,10 @@ The same program then runs against `127.0.0.1` on a laptop and against
 another host in a container, with nothing rewritten. `leash doctor` lists
 the variable; `run` and `serve` refuse to start without it. The same holds
 for the `url:` of `tools`, `api` and `handlers` (§3).
+
+`model:` takes such a name too, for a model of a provider: `model: SUPPORT_MODEL`.
+The journal says which model answered. Another setting of the machine is read as a value with
+[`env`](#a-name-nobody-else-has-uuid) (§8).
 
 ### A remote agent: a task handed to another program
 
@@ -1379,12 +1385,19 @@ query for `get` and `delete`, in a JSON body for `post`, `put` and `patch`.
 The key goes in `Authorization: Bearer`, or in the header named by `header:
 "X-Api-Key"`. What a service wants said in every request beside it goes in
 `headers { "Notion-Version": "2022-06-28"  "X-Org": ORG_ID }`: a text, or the NAME of a
-variable; an MCP server's `tools` take it too. The key that names the call is sent as `Idempotency-Key`. An
-answer in JSON is read as the value it is; a refusal by the service (a 4xx, a
+variable; an MCP server's `tools` take it too, and so may be said `Accept`, for a service that answers in a form of its own
+(`"Accept": "application/vnd.github+json"`; `application/json` when unsaid). The key that names the call is sent as `Idempotency-Key`. An
+answer in JSON is read as the value it is, and any other text by the letters its `charset` names. A tool that answers a `Text` and is
+sent a picture or a PDF fails, saying to declare `-> Image`, `-> Document` or `-> File`; a refusal by the service (a 4xx, a
 5xx after it was tried again) is the tool's failure, with what it said. What kind of
 failure it is is read from its status and its words; `fails 409 as ok`, in the
 tool's declaration, says that a status or some words are an answer, or another
 kind (§7, failure kinds).
+
+An input may say what it is when nobody says it: `tool search(query: Text, most: Int = 5, topic: Text?) -> Json`. A call
+that leaves `most` out sends 5, and one that leaves `topic` out sends none of it. An agent is told which it may leave out, and what they
+are then. The default is a value written out, of the input's type, a choice (`which: Which = "last"`) included. A `tool` the
+application answers may have them too.
 
 `tries: 2` in an `api` is how many times the engine sends one call at most while the
 service is busy or briefly down (§7, *The engine's own retries*): six when nothing is
@@ -1406,7 +1419,12 @@ The other inputs go in the query or the body, as for any tool. It gets no `key`,
 `oauth` or `x402`: whoever gave the address would be sent the key. It is held to the
 policy's `egress` as any `Url` argument, and further: `https://` only, and never this
 machine or its network by what the name resolves to, but at a host an `egress allow`
-names. One that is refused so fails at once and is not tried again: no other try would be let through.
+names. One that is refused so fails at once and is not tried again: no other try would be let through. A `call` step's
+`on fail { skip }` hears of it, and an agent is told why and may give another. What one address does says nothing of the others: a tool
+whose address comes with the call is never set aside for one that does not answer (§7).
+
+A `get` of this kind follows a redirect, up to five, each held to the same rules, as `fetch_page` does; where it answers a `Text` it
+asks for any type (`Accept: */*`), and what comes back is the source of the page as it is sent.
 An address marked `untrusted` is untrusted text like another, and this tool acts:
 the call is refused until a person approves it, or the program vouches for the address.
 
@@ -2459,8 +2477,8 @@ model's (or a program's value), and is held harder than one the program
 writes:
 
 - `https://`; plain `http://` only to a host an `egress allow` names (by
-  name or pattern, not by `*`), or where `LEASH_PLAIN_HTTP=allow` says so.
-  No other scheme.
+  name or pattern, not by `*`), or where it says so of every host, `egress allow ["http://*"]`,
+  or where `LEASH_PLAIN_HTTP=allow` does. No other scheme.
 - Every `egress` rule of the call, as for any `Url` argument.
 - **Never this machine or its network**, by name (`localhost`,
   `127.0.0.1`, `169.254.169.254`, `10.…`, a number) or by the address the
@@ -2719,13 +2737,15 @@ tools cli { allow: [git, cargo] root: "." timeout: 30s }
 Each one is a tool that takes `args: List<Text>` and answers what it
 printed. It is started directly, never through a shell, so an argument is
 an argument; it runs in `root` (a folder inside the program's directory, reached through no link), with only
-`PATH`, `HOME`, `LANG`, `TERM` and `TMPDIR` of the engine's environment and
+`PATH`, `HOME`, `LANG`, `TERM` and `TMPDIR` of the engine's environment, the variables the set names (`env: [GH_TOKEN]`: needed to
+begin a run, and read as `[secret:GH_TOKEN]` in what is kept) and
 the call's key in `LEASH_CALL_KEY` and a mark of its own in `LEASH_CALL`; an argument that climbs with `..`
 (two names with `..` between them, as in `git log v1..v2`, are not a path), or a path
 from `/` or `~` (also after `=`, `:`, `@`, `,` or anywhere in a cluster of
 one-letter options such as `-uo/x`), or one that goes through a link, is
 refused (a web address, `http://` or `https://`, is not a path: `curl
-http://host/x` is let through; `file:///x` is not); at its `timeout` it is stopped with everything it started, and
+http://host/x` is let through; `file:///x` is not), unless the set says `paths: any`, for a program that works on files that lie
+elsewhere (it may then name any file of the machine); at its `timeout` it is stopped with everything it started, and
 it is read up to 400 KB. A program that leaves its group (`setsid`, a
 daemon) still carries the call's mark: on Linux, the engine finds it by that
 and stops it when the call ends. What runs without the mark is beyond its
@@ -2733,9 +2753,10 @@ reach: a program that drops its environment, and work handed to something
 already running (`sudo` with its own environment, `systemd-run`, `docker
 run -d`, a tmux server). The call still ends at its time; that program keeps
 running. A set with `allow` lists programs and nothing
-else. Ending well is an answer, and so is ending with 1 and nothing on the
-error output (`grep` finding nothing); anything else, a signal included, is
-a failure. This keeps mistakes
+else. Ending well is an answer, and so is ending with 1 where it printed
+something and nothing on the error output (`diff`, a linter), or where it is a program that looks for something and found
+nothing (`grep`, `rg`, `pgrep`, `git grep`); anything else, a signal included, is
+a failure: `test -f`, `false` and a script's `exit 1` that says nothing ended "with code 1 and printed nothing". This keeps mistakes
 inside the directory; it is not a sandbox: a program listed does what its
 options let it do. List `bash` and an agent can do anything the engine can.
 
@@ -3537,6 +3558,9 @@ words. What it does with the network and the disk is written down, and held.
   remembered). A model that the lock does not name was let in after it was
   written, and the run does not begin. Commit the lock with the program.
 
+**What it does not read.** The rules on data (`mask`, `deny … to`) are held to words: what is in the bytes of a picture, a PDF or
+any other file that is sent is not looked at. Decide by the tool or the agent which files go where.
+
 **What it sends.** A request that carries a key goes to `https://` or to this
 machine; to plain `http://` on another machine it does not go (the error
 says so, without the key; `LEASH_PLAIN_HTTP=allow` says a private network is
@@ -3544,7 +3568,8 @@ meant). A redirect is never followed by the engine's own requests: a 3xx
 answer is the tool's failure, with where it pointed, since a key sent to the
 address the program wrote is not meant for the one a service names. The one
 exception is the web's `fetch_page` and `download_file`, which carry no key:
-they follow five redirects at most, each held to the policy (*The web*, §3). The host
+they follow five redirects at most, each held to the policy (*The web*, §3), and so does a `get` whose whole address comes with
+the call, which carries none either. The host
 of an address is read as a server reads it (`http://127.0.0.1@evil.example/`
 is `evil.example`). What a service says is read through the keys of the
 machine: a value that a program names as a key (`key: NAME`, or a model's),
@@ -3624,8 +3649,9 @@ policy for support { egress allow [api.crm.example] }  // narrower, for one agen
   provider address (`api.anthropic.com`) is not an address the program wrote,
   and is not held to the list; an agent that names a `url` is. A host is a
   name (`api.crm.example`, or `"*.shop.example"` for every name below it, not
-  the name itself); a scheme, a path, a port or a name and password is not a
-  host and is refused.
+  the name itself); a path, a port or a name and password is not a
+  host and is refused, and so is a scheme but one: `"http://a.example"` is that host over plain http too, and
+  `"http://*"` any host over it, for a program that reads the pages people name.
 - *A list and a rule.* A host must be on every `egress allow` that holds for
   the call: the program's and, for an agent, its own (and its base's). An
   agent's list narrows the program's and cannot widen it. `egress deny
@@ -6319,7 +6345,9 @@ workflow support(user: Text) -> Text {
     after the other, and for different ones side by side;
   - **`spawn`** gives the id of the run that lives, and `POST /runs` answers `200` with
     `{"id", "new": false, "lives": true}`; `leash run`, a schedule, and an endpoint asked under
-    another key are refused, and say which run lives.
+    another key are refused, and say which run lives. Where the run that lives was told to stop and is still ending (its
+    `on cancel` is at work), the next one waits for that, a minute at most, and takes its place: `cancel account(user) "newer"
+    -> _` and then `spawn account(user) -> id` replaces a run by another.
 
   A run lives until it is done, failed or cancelled; one that waits, is paused, or is begun and not
   played yet, lives, and so does the one a `begin again` goes on in. It holds across the processes and
@@ -6333,7 +6361,8 @@ workflow support(user: Text) -> Text {
   a run that begins again shows the last of the one before until it says something new.
 - **`let a = account.status(which)`**: how a run stands, read from its journal at that moment, and
   recorded by the run that asks (`run.looked`): played again, it reads the same. `which` is what the
-  run is of, or, for a workflow that is not `one per` anything, the id that `spawn` gave. The record:
+  run is of, or the id that `spawn` gave, which is what names a run of a workflow that is not `one per` anything. By its
+  id, a run is that run, also once another has taken its place. The record:
 
   | Field | |
   |---|---|
@@ -6870,7 +6899,7 @@ on fail { retry 2  notify owner "…"  abort }          // every other failure, 
 
 | Kind | What it is | Read from |
 |---|---|---|
-| `transient` | passing: asked again later it works | 408, 425, any 5xx; a timeout, a dropped or reset connection, "try again", "overloaded"; what went `quiet`, or was not done `within` its time (§3) |
+| `transient` | passing: asked again later it works | 408, 425, any 5xx; a timeout, a dropped or reset connection, a model's answer that broke off before its end, "try again", "overloaded"; what went `quiet`, or was not done `within` its time (§3) |
 | `auth` | the credential is missing, expired or refused | 401, 403, 407; "unauthorized", "forbidden", "invalid api key", "token expired", "reconnect" |
 | `quota` | a limit is reached; there is room later, not now | 402, 429; "rate limit", "quota", "too many requests", "payment required". A 402 that names a price (x402) is `validation` |
 | `validation` | the call was malformed: the same call fails the same way | 400, 409, 413, 415, 422; "invalid argument", "missing required", "bad request" |
@@ -7015,7 +7044,7 @@ answered by the engine without reaching the tool (`tool.denied` with
 
 **The engine's own retries.** A service that answers 429, 500, 502, 503 or
 529 is asked again by the engine itself before the run hears of it (up to six
-tries of an `api` tool, or as many as its `tries:` says; four of a model; waiting
+tries of an `api` tool, four of a model, or as many as the `tries:` of the `api` or of the `agent` says, 1 to 20; waiting
 `Retry-After`, or 2s, 4s, ... , at most 20 seconds a try). So one attempt of a program
 may be several requests: `retry 1` on a `call` whose service answers 503 is twelve,
 and with `tries: 1` two. That is the transport's patience and it is
@@ -9175,6 +9204,13 @@ says what it is; a number the step could not draw fails the test.
 answers it, `status`, `cancel` and `tell` take it), or its journal's (`run.named`). It is what an outside system is
 told, to speak of this run later. In a test `given me = "run-1"` says it.
 
+`let bucket = env("CLAIMS_BUCKET", "claims")` reads a variable of the machine, as a `Text`: what differs
+from one place the program runs in to the next. The second text stands for it where it is not set; with none, `leash run` and
+`leash serve` ask for the variable before they begin, and `leash doctor` lists it. It is read once and stands on the
+journal (`env.read`), so a run taken up on another machine goes on with what it had. **A key is no setting**: a name that ends in
+`KEY`, `TOKEN`, `SECRET`, `PASSWORD` or `CREDENTIALS` is refused, and is named where it is used (`key: NAME`). A test reads
+nothing of the machine: the value is what `given bucket = "b"` says, else the second text, else the variable's name.
+
 To name a thing by what it *is*, so that two runs come to the same name, use
 its key (`"{store}-{day}"`) and not an id.
 
@@ -9183,7 +9219,7 @@ its key (`"{store}-{day}"`) and not an id.
 A note belongs to a workflow, and a queue holds work. What a program learns
 about one customer, one order, one repository, and needs the next time it
 meets that subject, is a `memory`: one record per subject, kept between runs,
-read by the task that needs it, written by the engine once that task is done.
+read by the task that needs it, written by the engine once that task is done; or read and written by a step (*By a step*, below).
 
 ```
 type Lang  = "en" | "de" | "fr"
@@ -9335,12 +9371,41 @@ An erasure takes the subject's value out of a finished run's
 many thousands of subjects is a knowledge source behind a tool, not a
 memory.
 
-What cannot be done, on purpose: no step reads a memory except through a
-task that names it, so that every read and write is on the task's line and
-its version; a model cannot write a memory (it proposes a value of the
-record's type, and the program's own expressions say which field it fills);
-and a subject cannot be read for a key the task has not said, except as one
-of the nearest to a text a task recalls.
+`where` picks among them first, by what each holds: `cases similar(problem) top 3 where cases.kind == "print"`. The condition is a
+`Bool`, and reads the subject by the memory's name. Without `similar`, `reads: [cases where cases.open top 20]` gives those it holds for,
+the last written first.
+
+What cannot be done, on purpose: a model cannot write a memory (it proposes a value of the
+record's type, and the program's own expressions say which field it fills).
+
+**By a step.** Not everything that is remembered is made by an agent, nor read by one: a button that forgets a preference, a lookup before a
+branch, a counter. Three steps do it, and call no model:
+
+```
+recall customer(id) -> found                                   // Profile?: none where nobody wrote, or it was forgotten
+recall cases similar(problem) top 3 where cases.open -> near   // List<Case>: the nearest first (`recall by`, as for a task)
+recall cases where cases.owner == user top 20 -> mine          // List<Case>: the last written first; 100 when unsaid, 1000 at most
+recall chat(ticket) -> turns                                   // the turns of a `session`
+
+remember customer(id) { language: "de"  visits: customer.visits + 1 }   // the fields named; the others stay as they are
+remember chat(ticket) { user: words  assistant: answer }                // one more turn
+forget customer(id)
+```
+
+- **`recall`** asks the store at that moment, each time it is reached, where a task reads back what its run has seen. What it gives is on
+  the journal (`memory.read`, or `memory.recalled` with the subjects found): a run played again reads it there.
+- **`remember`** puts the fields into the record as it stands when it is written. The memory's name between the braces is that record, or
+  the blank where there is none; `name` alone is the variable of that name. A field that is worked out from it is worked out again on what
+  another run left, so `visits: customer.visits + 1` counts every run, however many come at once. A field that is not, and that another run
+  has changed since this run read the record, fails the step, which says who changed it: a value decided on what is no longer so is not written
+  over it. The fields are values of the program: a tool is called before. The write is `memory.written`, once, whenever the run is killed.
+- A **`session`** takes a turn after the others, in the order they come: two messages at once are two turns.
+- **`forget`** is the erasure below, said by the program (`memory.forgotten`): it needs no `erase on request`. Where the memory says that, what
+  was forgotten also leaves the journals of finished runs; the run that forgets keeps on its own what it had read.
+- **Text from outside** is held as for a task: it does not name the subject, and goes only into fields marked `untrusted`; and what is read
+  from such a field is untrusted text again.
+- `lessons` (below) are written by what grades them, and by no step.
+- In a test the store is the test's own; `given customer("c-42") = Profile { … }` says what it holds.
 
 ### What is said in a conversation: `session`
 
@@ -9743,7 +9808,9 @@ Other runs a program looks at, stops or speaks to (§6, *One run for each*) are 
 nothing is played: `given account("ana") running shows State { balance: 40 }`, or `waiting`, `done returns
 12`, `failed "the bank is closed"`, `cancelled "asked"`; `done after 10m returns "red"` runs until the
 test's `wait`s come to that. Between the brackets is what the run is of, or, where the workflow is not `one
-per` anything, its id: then a `spawn` of it is given the runs said, in their order. What is said of no run
+per` anything, its id: then a `spawn` of it is given the runs said, in their order. Said twice of the same, the second is the run
+that a `spawn` begins once the first is over or was cancelled. A run the test's own run begins and says nothing of runs for ever: a
+loop that waits for its end by `wait`s ends the test after 10,000 of them, saying which line is missing. What is said of no run
 finds none (`"none"`), and one the test's own run spawned runs. `expect cancelled account("ana") "why"` and
 `expect told account("ana") "text"` hold if it was stopped, or told, with that in the words; `!` and `2
 times` go with them.
@@ -9769,7 +9836,7 @@ before and after the answer.
 Each item of a `for` and each round of a `repeat` begins the sequence again,
 so a result refused once is refused once an item.
 An answer that was written and never asked for fails the test: *`task write` has 2 answers in turn (`then`), and the last was
-never asked for: its first answer was taken*. (Those of a `tool` may be left.) A task whose text is sent as it is written
+never asked for: its first answer was taken*. An answer said of a `tool` and never asked for fails the test too, where it follows a `then`, unless the run failed, or the test counts the calls: `tool charge fails "declined" then returns "ok"` with `expect called charge 1 time` shows that it is not tried again. A task whose text is sent as it is written
 (`prompt:`), and that calls tools, says what it answers after them: `task write calls look() then returns "..."`.
 
 `expect called` reads the calls that went out, to a tool or to a handler of the
@@ -9862,7 +9929,7 @@ by without being judged), so that a test can play a run that is passed over. `ex
 `task.attempt_failed`, `task.failed`, `ensure.failed`, `ensure.passed`, `should.asked`, `should.unmet`, `judge.voted`,
 `judge.sampled`, `task.candidate`, `candidate.dropped`, `candidate.picked`,
 `output.rejected`, `output.fixed`, `output.taken`, `tool.called`, `tool.denied`,
-`context.trimmed`, `task.reused`, `gate.blocked`, `notify.sent`, `branch.taken`, `memory.read`,
+`context.trimmed`, `task.reused`, `gate.blocked`, `notify.sent`, `branch.taken`, `memory.read`, `memory.forgotten`,
 `memory.written`, `knowledge.retrieved`, `data.masked`, `data.denied`,
 `spotlight.applied`, `task.made`, `workflow.made`, `made.refused`. `expect told describe "text"` holds if the agent of task
 `describe` was sent that text in its first message of any attempt, or as the answer to a
@@ -11845,6 +11912,10 @@ characters of the program's fingerprint, so that a trace says which version
 of the program played it. Span and trace ids are made from the run's id and
 the events' keys, so exporting a journal again gives the same trace.
 
+**Always on.** `LEASH_TRACE=http://localhost:4318` in the environment is `--trace`
+for every `run` and `serve` whose command line does not say it; `--trace no` sends
+none. A run that keeps no journal is traced as one that does.
+
 **From a server.** `leash serve --trace URL` sends what its runs do while they
 do it: a span goes out some seconds after its step ends, once, and the run's
 own when the run ends. A run that waits a week for a person has the spans of
@@ -12300,7 +12371,10 @@ outside. No server of yours stands between.
 - *Once.* A service that has no answer in time sends the call again. The delivery's
   id is the signal's: the second is a `duplicate` and begins nothing. With
   `from header` and no `id:`, each call is a new one.
-- *Slack* asks that an address prove itself (`url_verification`): it is answered.
+- *Whose address it is.* Slack asks that an address prove itself (`url_verification`): it is answered. Meta (WhatsApp, Messenger,
+  Instagram) asks with a `GET` that gives a word the two agreed on: `verify: WHATSAPP_VERIFY`, among the lines of the webhook, names the
+  variable that holds it. The right word is answered with the challenge, another with a `403`. Its calls are signed as `from header
+  "X-Hub-Signature-256" key META_APP_SECRET` reads them.
   What a command answers is shown to whoever typed it: the answer is empty, and
   the workflow says the rest in its own time.
 - *What is in it is a stranger's.* The signature says that the service sent the
@@ -12643,7 +12717,8 @@ tenant), which an endpoint of the program cannot take then:
   `run_answer` and `run_cancel` look at a run, answer it and stop it, by its
   `id`.
 - *The answer* is the run as its caller sees it, as JSON and in text: its `id`,
-  its `state` and, once it is `done`, its `result`. A call is held as long as the
+  its `state` and, once it is `done`, its `result`. In words (`content`), a run that is done is its result alone, as the answer of any
+  tool; the run is in `structuredContent`. A call is held as long as the
   endpoint's `wait`; a run still under way then goes on by itself, and the answer
   says to look at it again. The files a run gives are in the answer of its end, as
   pictures, recordings and embedded files, up to 11 MB together. A refused input, a run that `failed` and a `limit`
@@ -12742,6 +12817,7 @@ workflow show_ticket(id: Text, browser: Text?) -> HttpReply {
     origins:  ["https://app.example.com"]    // pages that may call; or  any
     wait:     20s                            // 0s to 10m: how long a request is held
     reply:    html                           // json (when unsaid), html or text
+    scripts:  [ticket_js]                    // for a page: the scripts of the program that run in it
     headers:  { browser: "User-Agent" }      // an input read from a header of the request
     describe: "One ticket, as a page"
   }
@@ -12757,7 +12833,7 @@ workflow's result is the answer**. A workflow may have several routes, and an
 `expose` beside them.
 
 **The address.** A method (`get post put patch delete`; a `HEAD` is a `get`
-without its body) and a path whose parts are words or whole inputs, `{id}`.
+without its body) and a path whose parts are words (`chat.js`, `v1.2`) or whole inputs, `{id}`.
 The first part is a word; `"/"` alone is the front page. No two routes answer
 one method and one path, none is under an `expose`, and none begins with a
 word the server answers under itself (`/runs`, `/health`, `/pause`, `/view`,
@@ -12765,12 +12841,13 @@ word the server answers under itself (`/runs`, `/health`, `/pause`, `/view`,
 an input is taken, from the left.
 
 **The inputs.** From the path; then, for those not in it, from the query; then
-from the body: the fields of a form (`application/x-www-form-urlencoded`) or
-of a JSON object. An input in the path or the query is a `Text`, `Int`,
+from the body: the fields of a form (`application/x-www-form-urlencoded`, or in parts, `multipart/form-data`, as a page sends one that
+has a file) or of a JSON object. An input in the path or the query is a `Text`, `Int`,
 `Number`, `Bool`, `Url`, `Money` or a choice of words, and a list of these in
 a form, its name given several times. Each is read as its type; an input
 missing without a default, or not of its type, is a 400 that says which and why, and
-no run is begun. An empty field of a form is a field left out. A field no input
+no run is begun. An input that is a file (`photo: Image`, `note: File`) comes from a body: a part of a form that has a file, or, in JSON,
+`{"name": "n.txt", "data": "<base64>"}`; it is looked at and kept as for an `expose`, and a path is a 400. An empty field of a form is a field left out. A field no input
 is named after is passed over. One given twice with two values, in the path and in the body, is a 400.
 A JSON object is read as one even where the request calls it a form, as `curl -d '{...}'` does.
 `headers: { browser: "User-Agent" }` reads the input `browser` from that header and from nowhere
@@ -12783,8 +12860,8 @@ Text a caller sends is untrusted, as an exposed workflow's is.
 
 **The answer.** The result, as `reply:` says: JSON, or a `Text` sent as
 `text/html` or `text/plain`. A workflow that returns `HttpReply { status: Int, body: Text,
-location: Text? }`, a type the program has once it has a route, says the status itself, from 200
-to 599, and where a `3xx` leads. `location` is a path of this server or an `https` address of a host in the policy's `egress
+location: Text?, type: Text? }`, a type the program has once it has a route, says the status itself, from 200
+to 599, where a `3xx` leads, and what the body is where `reply:` does not say it (`type: "text/csv"`; not a page, which `reply: html` is). `location` is a path of this server or an `https` address of a host in the policy's `egress
 allow`; any other makes the answer a 500, and is not sent. Under `reply: json`, a body that is JSON already is sent as it
 is, and any other text as a JSON text.
 
@@ -12800,16 +12877,19 @@ is, and any other text as a JSON text.
 | 202 | the run was not done after `wait`; it goes on. `wait: 0s` answers so at once |
 
 A page (`reply: html`) is sent with `content-security-policy: default-src
-'none'` and what lets it have styles, pictures and its own forms: **no script runs in it**,
-whatever text it was made of. Its own form may post back to this server; a page of another
+'none'` and what lets it have styles, pictures and its own forms: **no script written in it runs**,
+whatever text it was made of. What runs is what the route names: `import "ticket.js" as ticket_js` at the top of the file, and `scripts:
+[ticket_js]`, puts that file at the end of the page and lets the browser run it, by what it holds, and no other. Such a script may ask this
+server and no other place, so a page may call the program's own routes and follow the events of an `expose`. `leash analyze` says where a
+page has a script of its own that nobody will run. Its own form may post back to this server; a page of another
 site may not, unless `origins` names it. Nothing is cached (`cache-control: no-store`).
 
 **The run.** It is a run like any other: its journal is written, for a `get` too, and it is played
 again from it after a crash. The connection that asked is gone by then, and
 nobody hears its answer. `keep journals last 1000` keeps so many of them.
 
-**Limits.** 1 MB of body; no files (an `expose` takes them); no scripts in a page, and no
-answer in pieces; `leash test` plays the workflow, not the address.
+**Limits.** 1 MB of body, 16 MB where the route takes a file; no
+answer in pieces (an `expose` sends one as it is written); `leash test` plays the workflow, not the address.
 
 **Text in a page.** `text.escape_html` writes `& < > " '` so that they are shown. `text.to_html`
 reads Markdown (headings, paragraphs, lists, quotes, tables, code, rules; bold, italic, struck out,
@@ -12975,6 +13055,8 @@ characters of the line it is about.
 | warning | `secret` | what looks like a key, written in the program |
 | warning | `open-door` | an endpoint that is `open` and has no `limit` |
 | warning | `clear-text` | an agent whose key goes over plain `http` to another network |
+| warning | `open-input` | what comes in where anyone may call (`open: yes`) reaches a tool that acts, a note or whose memory is read, and the input is not marked `untrusted`: marked, the compiler holds it (§3) |
+| warning | `idle-script` | a `<script>` written in a page: a browser runs only those the route names (`scripts: [...]`, §12) |
 | warning | `unchecked` | a task that writes no check: whatever comes back is its result, and the run says so at its end (§5). `unchecked: ok` in the task says it is meant |
 | hint | `undescribed` | an endpoint with no `describe` |
 | hint | `untested` | a workflow no test plays, alone or through another; a program with no test |
@@ -13730,13 +13812,12 @@ prints the command if it is not; `leash deploy` never stores credentials.
   Standard Webhooks'), Slack's and GitHub's against the examples they publish, and
   none by the service itself. GitHub and Shopify sign neither a time nor the
   delivery's id: who holds an old call could send it again under another id. A
-  service that signs another way (Twilio, Discord, one that asks for a `GET` first,
-  as Meta does, or Standard Webhooks with a public key) is not heard: something
+  service that signs another way (Twilio, Discord, or Standard Webhooks with a public key) is not heard: something
   else must hear it, and say the signal.
 - **Agent2Agent** is spoken over JSON-RPC, not gRPC or plain HTTP, in versions
   1.0 and 0.3. It was tried both ways against the protocol's own Python
-  library in both versions, and against no agent in service. No file goes over
-  or comes back, nobody is called back, a card's signature is not checked, and
+  library in both versions, and against no agent in service. Files go over and
+  come back (11 MB at most). Nobody is called back, a card's signature is not checked, and
   what an agent says while it works is not kept: its result is.
 - **Untrusted text** is followed by what is written: names, fields, types,
   `fn`s. It is not followed through what a tool does with it behind the

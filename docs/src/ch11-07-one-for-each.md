@@ -238,10 +238,14 @@ ok    and one that does not end is stopped  (14 events)
   that nobody hears fails the step, so that it is not lost in silence.
 - `cancel` stops the run and plays its [`undo`s](ch10-03-undo.md). `stopped` is `false` when there was
   nothing left to stop.
+- To put a new run in the place of one that lives, cancel it and spawn: `cancel account(user) "newer" -> _`, then `spawn
+  account(user) -> id`. The new one waits until the old one has wound up, a minute at most.
+- `report.status(id)` with the id that `spawn` gave is that very run, also once another has taken its place.
 
 The tests say how the other run goes, and play nothing of it: `given report("r1") done after 15m returns
 "..."` runs for a quarter of an hour of the test's time, then has given that. Each `spawn report` takes the next
-`given report(...)`, in the order they are written. For a workflow that is `one per` something, what stands in
+`given report(...)`, in the order they are written. A second one with the same words in the brackets is the run that is begun once the
+first is over, or was cancelled. For a workflow that is `one per` something, what stands in
 the brackets is what it is of: `given account("ana") running shows State { ... }`.
 
 ## What is refused

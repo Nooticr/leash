@@ -459,6 +459,7 @@ fn steps(
                     Making::Length => "events  ",
                     Making::Chance => "random  ",
                     Making::Run => "run_id  ",
+                    Making::Setting => "env     ",
                 },
                 match u.what {
                     Making::Id => "a name nothing else has, made once",
@@ -466,6 +467,7 @@ fn steps(
                     Making::Length => "how much the run has on its record so far",
                     Making::Chance => "a whole number, drawn once",
                     Making::Run => "the name the run goes by",
+                    Making::Setting => "a setting of the machine, read once",
                 }
                 .into(),
                 depth,
@@ -782,8 +784,8 @@ fn touched(events: &[Value]) -> Vec<(String, &'static str)> {
             "undo.ready" | "call.done" | "said" | "signal.emitted" | "wait.done"
             | "run.spawned" | "metric.posted" | "note.written" | "follow.done" | "watch.done"
             | "lock.released" | "lock.timeout" | "uuid.made" | "now.read" | "events.counted"
-            | "random.drawn" | "run.named" | "run.shown" | "run.looked" | "run.stopped"
-            | "run.spoken" => "done",
+            | "random.drawn" | "run.named" | "env.read" | "run.shown" | "run.looked"
+            | "run.stopped" | "run.spoken" => "done",
             k if k.starts_with("queue.") => "done",
             _ => continue,
         };

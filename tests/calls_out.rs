@@ -640,7 +640,10 @@ main(n: Int) -> Text {
         ""
     );
     let wrong = told("given id = 3\n  expect done");
-    assert!(wrong.contains("given `id`: an id is a Text"), "{wrong}");
+    assert!(
+        wrong.contains("given `id`: an id or a setting is a Text"),
+        "{wrong}"
+    );
     let wrong = told("given ids = \"x\"\n  expect done");
     assert!(wrong.contains("nor something the program makes"), "{wrong}");
 }

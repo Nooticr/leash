@@ -3458,7 +3458,8 @@ fn read_request(
     // What a stranger sends is smaller than what the application does, or
     // another service, which says all it knows of what happened.
     let door = door(path);
-    let most = if door == Door::Route || door == Door::Endpoint && !crate::sent::are_taken() {
+    let outside = matches!(door, Door::Route | Door::Endpoint);
+    let most = if outside && !crate::sent::are_taken() {
         1024 * 1024
     } else {
         16 * 1024 * 1024
@@ -4979,6 +4980,20 @@ fn called(
     // A tenant with no key of its own has no door here.
     if keys.is_empty() {
         return respond(stream, 404, &json!({"error": "no such endpoint"}));
+    }
+    // A service that looks whether the address is ours, before it sends
+    // anything there.
+    if let ("GET", Some(var)) = (req.method.as_str(), &hook.verify) {
+        let word = std::env::var(var).unwrap_or_default();
+        return match webhook::proof(word.trim(), &req.query) {
+            Some(Ok(text)) => respond_text(stream, 200, "text/plain; charset=utf-8", &text, &[]),
+            Some(Err(m)) => respond(stream, 403, &json!({"error": m})),
+            None => respond(
+                stream,
+                400,
+                &json!({"error": "a GET here asks for the proof of the address: `?hub.mode=subscribe&hub.verify_token=...&hub.challenge=...`"}),
+            ),
+        };
     }
     if req.method != "POST" {
         return respond_with(
@@ -7055,7 +7070,8 @@ fn may_send(req: &Request, read: &str) -> String {
 /// address" too. It has no key: so where there is none to have, only a name
 /// the server is known by will do, `localhost`, or an address in figures.
 fn of_its_page(e: &Expose, req: &Request) -> bool {
-    let (true, Some(origin)) = (e.page, req.headers.get("origin")) else {
+    let page = e.page || e.from_pages;
+    let (true, Some(origin)) = (page, req.headers.get("origin")) else {
         return false;
     };
     let from_elsewhere = req
@@ -7322,7 +7338,7 @@ fn asked_wait(e: &Expose, req: &Request) -> Duration {
 
 /// What a browser may do with a page a route answers: show it, and send its
 /// form back here. It runs nothing: its text may be anybody's.
-const PAGE: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' https: data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+const PAGE: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' https: data:; media-src 'self' https: data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 
 /// An answer of a route, as its `reply` says it: a page, a text, or JSON.
 fn reply(
@@ -7332,22 +7348,47 @@ fn reply(
     text: &str,
     headers: &[(&'static str, String)],
 ) -> std::io::Result<()> {
-    let kind = match how {
+    reply_as(stream, status, how, None, &[], text, headers)
+}
+
+/// The same, with the type the run gave its answer, and the program's own
+/// scripts, which run in its page.
+fn reply_as(
+    stream: &Conn,
+    status: u16,
+    how: Reply,
+    own: Option<&str>,
+    scripts: &[&str],
+    text: &str,
+    headers: &[(&'static str, String)],
+) -> std::io::Result<()> {
+    let own = own.map(|t| match t.contains("charset") || !t.starts_with("text/") {
+        true => t.to_string(),
+        false => format!("{t}; charset=utf-8"),
+    });
+    let page = own.is_none() && how == Reply::Html;
+    let kind = own.as_deref().unwrap_or(match how {
         Reply::Html => "text/html; charset=utf-8",
         Reply::Text => "text/plain; charset=utf-8",
         Reply::Json => "application/json",
+    });
+    let (whole, more) = match page && !scripts.is_empty() {
+        true => endpoint::with_scripts(text, scripts),
+        false => (text.to_string(), String::new()),
     };
+    let rule = format!("{PAGE}{more}");
     let mut all: Vec<(&str, &str)> = vec![
         ("x-content-type-options", "nosniff"),
         ("cache-control", "no-store"),
     ];
-    if how == Reply::Html {
-        all.push(("content-security-policy", PAGE));
+    // Of a type the run named, a browser may make a page too.
+    if how == Reply::Html || own.is_some() {
+        all.push(("content-security-policy", &rule));
         // `no-referrer` would have its form come from nowhere.
         all.push(("referrer-policy", "same-origin"));
     }
     all.extend(headers.iter().map(|(k, v)| (*k, v.as_str())));
-    respond_text(stream, status, kind, text, &all)
+    respond_text(stream, status, kind, &whole, &all)
 }
 
 /// What went wrong, in the form the route answers in.
@@ -7498,6 +7539,12 @@ fn routed(
         Value::String(s) if how != Reply::Json => s.clone(),
         v => v.to_string(),
     };
+    let scripts: Vec<&str> = r
+        .scripts
+        .iter()
+        .filter_map(|n| file.texts.iter().find(|t| t.name == *n))
+        .map(|t| t.content.as_str())
+        .collect();
     match v["state"].as_str().unwrap_or("") {
         "done" => {
             let own =
@@ -7507,7 +7554,8 @@ fn routed(
                 if result.is_null() {
                     return respond_with(stream, 204, &Value::Null, &headers);
                 }
-                return reply(stream, 200, how, &said(result), &headers);
+                let page = said(result);
+                return reply_as(stream, 200, how, None, &scripts, &page, &headers);
             }
             let status = result["status"].as_i64().unwrap_or(0);
             if !(200..=599).contains(&status) {
@@ -7524,12 +7572,18 @@ fn routed(
                 }
                 headers.push(("location", to.to_string()));
             }
+            let own = result["type"].as_str();
+            if own.is_some_and(|t| !endpoint::media_type(t)) {
+                eprintln!("leash: `{}`: a run answered with the type {}: it is written as in \"text/xml\"", e.path, result["type"]);
+                return reply_no(stream, 500, how, "something went wrong here", &headers);
+            }
             // JSON the workflow wrote itself is sent as it is.
             let body = match result["body"].as_str() {
+                Some(t) if own.is_some() => t.into(),
                 Some(t) if serde_json::from_str::<Value>(t).is_ok() => t.into(),
                 _ => said(&result["body"]),
             };
-            reply(stream, status as u16, how, &body, &headers)
+            reply_as(stream, status as u16, how, own, &scripts, &body, &headers)
         }
         "failed" => {
             // In the program's own words, where it has some; the rest is for
@@ -7587,7 +7641,7 @@ fn exposed(
     // asks first only for some requests, and sends the others unasked.
     if let (Some(origin), true) = (req.headers.get("origin"), headers.is_empty()) {
         // Its own page, at a name nobody told the server of.
-        let own = e.page
+        let own = (e.page || e.from_pages)
             && req
                 .headers
                 .get("sec-fetch-site")
@@ -8142,6 +8196,14 @@ fn tool_message(
     }
 }
 
+/// What the program is called outside: the folder that holds it.
+fn program_name(server: &Server) -> String {
+    let dir = &server.program.root;
+    let whole = dir.canonicalize().unwrap_or_else(|_| dir.clone());
+    let name = whole.file_name().map(|n| n.to_string_lossy().to_string());
+    name.unwrap_or_default()
+}
+
 fn tool_answer(
     server: &Arc<Server>,
     req: &Request,
@@ -8149,9 +8211,9 @@ fn tool_answer(
     call: &mcp::Call,
 ) -> (u16, Value) {
     let done = match call.method.as_str() {
-        "initialize" if !call.now => Ok(mcp::greeted(&call.params)),
+        "initialize" if !call.now => Ok(mcp::greeted(&program_name(server), &call.params)),
         "ping" if !call.now => Ok(json!({})),
-        "server/discover" if call.now => Ok(mcp::discovered()),
+        "server/discover" if call.now => Ok(mcp::discovered(&program_name(server))),
         "tools/list" => Ok(mcp::listed(&server.program.file, tools)),
         "tools/call" => tool_called(server, req, tools, call),
         "prompts/list" => Ok(mcp::prompts(&server.program.file, tools)),

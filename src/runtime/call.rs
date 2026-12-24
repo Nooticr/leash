@@ -98,6 +98,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if kind == FailKind::Output && f["once"] == true {
                 r.count = 0;
             }
+            // No other try of it would be let through.
+            if f["reason"].as_str().is_some_and(|w| w.starts_with(NO_WAY)) {
+                r.count = 0;
+            }
             // Past its retries, a section that says nothing more leaves the
             // end to the plain policy.
             let sect = match nth > r.count && failure::hands_on(sect) {
@@ -162,6 +166,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let given: R<Vec<_>> = given.collect();
         self.scopes.pop();
         args.extend(given?);
+        if let Some(contract) = self.file.contract(&full) {
+            expr::with_defaults(&mut args, contract, self.file);
+        }
         let args = Value::Object(args);
         // Held to the tool's contract like an agent's call: a
         // value worked out at run time may not be what the tool
@@ -305,6 +312,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     n,
                     json!({"tool": full, "reason": r.reason, "why": r.why, "kinds": r.kinds}),
                 );
+                // An address that came with the call: the step may be done
+                // without it (`skip`), and is not tried again.
+                if r.reason == "egress" && crate::web::by_address(self.file, &full) {
+                    return Ok(Err(no_way(&full, &r.why)));
+                }
                 return Err(Stop::Failed(format!(
                     "`call {}` blocked by {}: {}",
                     c.tool,
@@ -500,10 +512,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // other try would be let through either.
             Err(m) if crate::web::refused(&m).is_some() => {
                 let why = crate::web::refused(&m).unwrap_or_default();
-                return Err(Stop::Failed(format!(
-                    "`call {}` blocked by egress: {why}",
-                    c.tool
-                )));
+                return Ok(Err(no_way(&full, why)));
             }
             Err(m) => return Ok(Err(Failure::of_tool(&full, &m, &rules))),
         };
@@ -528,6 +537,15 @@ fn misshapen(full: &str, why: String) -> Failure {
     (f.kind, f.status, f.wait_ms) = (FailKind::Output, None, None);
     f
 }
+
+/// An address that came with the call, and that the engine will not speak to.
+fn no_way(full: &str, why: &str) -> Failure {
+    let mut f = Failure::of_tool(full, &format!("{NO_WAY}{why}"), &[]);
+    (f.kind, f.status, f.wait_ms) = (FailKind::Validation, None, None);
+    f
+}
+
+const NO_WAY: &str = "blocked by egress: ";
 
 /// What a `call` step says when it was not let through: that nobody answered,
 /// or that a person refused it, and why.

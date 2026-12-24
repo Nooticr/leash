@@ -1672,6 +1672,14 @@ fn cmd_tools_check(program: &str) -> Result<i32, String> {
 
 /// The name a trace's spans come under: `--service`, or what an OpenTelemetry
 /// exporter reads.
+/// Where the traces of runs go: `--trace URL`, or the variable `LEASH_TRACE`
+/// where the command line says nothing; `--trace no` sends none.
+fn trace_to(flags: &HashMap<String, String>) -> Option<String> {
+    let own = || std::env::var("LEASH_TRACE").ok();
+    let to = flags.get("trace").cloned().or_else(own)?;
+    (!matches!(to.trim(), "" | "no")).then_some(to)
+}
+
 fn trace_service(flags: &HashMap<String, String>) -> String {
     let own = std::env::var("OTEL_SERVICE_NAME").ok();
     let own = own.filter(|v| !v.is_empty());
@@ -2929,6 +2937,9 @@ fn cmd_doctor(path: &str, flags: &HashMap<String, String>) -> Result<i32, String
             (false, false) if n.what.starts_with("endpoint ") => {
                 "not set (`leash serve` needs it: its callers present it)"
             }
+            (false, false) if n.what.starts_with("env in ") => {
+                "not set: what the program puts in its place"
+            }
             (false, false) => "not set (a local model may not need it)",
         };
         println!("{:<24} {:<26} {state}", n.what, n.var);
@@ -2955,7 +2966,11 @@ fn cmd_doctor(path: &str, flags: &HashMap<String, String>) -> Result<i32, String
             "agent {:<18} {} {}{}",
             a.name,
             a.provider,
-            a.model,
+            match &a.model_var {
+                Some(var) if a.model_here() == *var => format!("the model ${var} names"),
+                Some(var) => format!("{} (${var})", a.model_here()),
+                None => a.model.clone(),
+            },
             a.url
                 .as_deref()
                 .map(|u| format!(" at {u}"))
@@ -4570,8 +4585,26 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
     let mut named = flags.get("workflow").cloned();
     let mut inputs = json_flag(flags, "input")?;
     let mut given: Vec<(String, String)> = vec![];
+    // A text that is no name, after the program or the workflow: what goes in
+    // its one input (`leash run . "find me errors"`).
+    let word = |s: &str| {
+        let fits = |c: char| c.is_ascii_alphanumeric() || "_:.-".contains(c);
+        !s.is_empty() && s.chars().all(fits)
+    };
+    let alone = |named: Option<&str>| {
+        let its = program.startable(named).ok()?;
+        let [p] = &its.params[..] else { return None };
+        Some(p.name.clone())
+    };
     for w in words {
-        match w.split_once('=') {
+        let pair = w.split_once('=').filter(|(k, _)| word(k));
+        if pair.is_none() && !word(w) && given.is_empty() {
+            if let Some(input) = alone(named.as_deref()) {
+                given.push((input, w.clone()));
+                continue;
+            }
+        }
+        match pair {
             // `report=@notes/q3.md`: the text of a file, for an input too
             // long to write on a line. A text that begins with `@` is
             // written `@@`.
@@ -4763,6 +4796,7 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
         .filter(|d| !d.as_os_str().is_empty())
         .unwrap_or_else(|| std::path::PathBuf::from("."));
     let env_file = flags.get("env-file").cloned();
+    let on_model = flags.get("model").cloned();
     let folder = beside.clone();
     // The runs this one begins, or wakes, look for its locks where it does.
     if let Some(t) = flags.get("transport") {
@@ -4824,7 +4858,10 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
             (beside.clone(), program_path.clone(), env_file.clone());
         let (stop_dir, stop_path, stop_env) =
             (beside.clone(), program_path.clone(), env_file.clone());
+        let on_model = on_model.clone();
         let seen = view.clone();
+        let traced = trace_to(flags);
+        let went_by = std::sync::Arc::new(std::sync::Mutex::new(Vec::<serde_json::Value>::new()));
         let mut engine = Engine::live(&program)
             .print_events(!quiet && !tree)
             .on_event(move |ev| {
@@ -4881,6 +4918,9 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
                 if let Some(f) = &env_file {
                     args.extend(["--env-file".to_string(), f.clone()]);
                 }
+                if let Some(m) = &on_model {
+                    args.extend(["--model".to_string(), m.clone()]);
+                }
                 detached(&args, &journal.with_extension("log").to_string_lossy())
             });
         if let Some(said) = flags.get("trial") {
@@ -4891,6 +4931,10 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
         }
         if let Some(j) = &journal {
             engine = engine.journal(j);
+        } else if traced.is_some() {
+            // Kept nowhere: what is traced is what went by.
+            let went_by = went_by.clone();
+            engine = engine.on_event(move |ev| went_by.lock().unwrap().push(ev.clone()));
         }
         if let Some(t) = &tenant {
             engine = engine.tenant(t);
@@ -4975,9 +5019,13 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
         }
         // A run that has ended is sent to the collector named: a trace of a
         // run still waiting on a person is sent when it ends.
-        if let (Some(to), Some(j)) = (flags.get("trace"), journal.as_deref()) {
+        if let Some(to) = &traced {
             if !matches!(run.outcome, Outcome::Waiting) {
-                let sent = leash::trace::read(j)
+                let events = match journal.as_deref() {
+                    Some(j) => leash::trace::read(j),
+                    None => Ok(std::mem::take(&mut *went_by.lock().unwrap())),
+                };
+                let sent = events
                     .and_then(|ev| {
                         leash::trace::otlp_with(&ev, &trace_service(flags), trace_words(flags)?)
                     })
@@ -6767,7 +6815,7 @@ fn set_max_runs(flags: &HashMap<String, String>) -> Result<(), String> {
         .get("view")
         .is_some_and(|v| !matches!(v.as_str(), "no" | "false" | "off"));
     leash::serve_ops::set_view(view);
-    if let Some(url) = flags.get("trace") {
+    if let Some(url) = trace_to(flags) {
         leash::trace_out::begin(leash::trace_out::To {
             url: url.clone(),
             service: trace_service(flags),

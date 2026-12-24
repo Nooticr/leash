@@ -195,6 +195,10 @@ struct Info {
     said: bool,
 }
 
+/// How deep a type is followed into those it holds: one that holds itself has
+/// no end.
+const DEEP: usize = 12;
+
 struct Taint<'f> {
     f: &'f File,
     /// The workflows' inputs: what comes in from outside, and from `run`.
@@ -303,6 +307,43 @@ pub fn analyze(f: &File) -> Vec<String> {
     });
     errs.dedup();
     errs
+}
+
+/// Where what anyone may write reaches a tool that acts: the text a workflow
+/// is given at an address that is `open`, and that the program does not mark.
+/// Each with its line, for a program the compiler accepts.
+pub fn from_anyone(f: &File) -> Vec<(usize, String)> {
+    let mut g = f.clone();
+    let mut any = false;
+    for w in &mut g.workflows {
+        let open =
+            (w.body.exposes.iter().any(|e| e.open)) || w.body.routes.iter().any(|r| r.door.open);
+        for p in w.params.iter_mut().filter(|p| open && !p.untrusted) {
+            (p.untrusted, any) = (true, true);
+        }
+    }
+    if !any {
+        return vec![];
+    }
+    let parts = |e: String| {
+        let (n, said) = e.strip_prefix("line ")?.split_once(": ")?;
+        let said = said.split(". ").next()?;
+        said.contains("the input `").then(|| {
+            (
+                n.parse().ok(),
+                said.replace("marked untrusted", "which anyone may write (`open: yes`)"),
+            )
+        })
+    };
+    let mut out: Vec<(usize, String)> = run(&g, false)
+        .0
+        .into_iter()
+        .filter_map(parts)
+        .filter_map(|(n, said)| Some((n?, said)))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// The pass over the program, following untrusted text (`private` false) or
@@ -555,7 +596,7 @@ impl<'f> Taint<'f> {
                 self.vars.clear();
                 self.ambient.clear();
                 self.line = l.line;
-                let marked = self.marks(&l.ty, 0).is_some();
+                let marked = self.marks(&l.ty).is_some();
                 let t = if self.private || marked || self.closed(&l.ty, 0) {
                     T::default()
                 } else {
@@ -672,7 +713,7 @@ impl<'f> Taint<'f> {
     /// `Bool`, one of a few texts, and what is made of those alone. Text
     /// that came in cannot be one of these but by being one of the few.
     fn closed(&self, t: &Type, depth: usize) -> bool {
-        if depth > 6 {
+        if depth > DEEP {
             return false;
         }
         match t {
@@ -696,20 +737,29 @@ impl<'f> Taint<'f> {
 
     /// The first field, in a type or those it holds, that is marked, with
     /// the kinds of private data every marked field of the type holds.
-    fn marks(&self, t: &Type, depth: usize) -> Option<(String, u8, Option<Spot>)> {
-        if depth > 6 {
-            return None;
-        }
+    fn marks(&self, t: &Type) -> Option<(String, u8, Option<Spot>)> {
+        self.marks_of(t, &mut vec![])
+    }
+
+    /// `seen`: the types looked at already, each once however deep it is, and
+    /// though it holds itself.
+    fn marks_of(&self, t: &Type, seen: &mut Vec<String>) -> Option<(String, u8, Option<Spot>)> {
         match t {
-            Type::List(i) | Type::Map(i) | Type::Optional(i) => self.marks(i, depth + 1),
+            Type::List(i) | Type::Map(i) | Type::Optional(i) => self.marks_of(i, seen),
             Type::Tuple(parts) => {
                 let mut found: Option<(String, u8, Option<Spot>)> = None;
-                for m in parts.iter().filter_map(|p| self.marks(p, depth + 1)) {
-                    merge_mark(&mut found, m);
+                for p in parts {
+                    if let Some(m) = self.marks_of(p, seen) {
+                        merge_mark(&mut found, m);
+                    }
                 }
                 found
             }
             Type::Named(n) => {
+                if seen.contains(n) {
+                    return None;
+                }
+                seen.push(n.clone());
                 let d = self.f.type_decl(n)?;
                 let mut found: Option<(String, u8, Option<Spot>)> = None;
                 for (name, ty) in &d.fields {
@@ -735,7 +785,7 @@ impl<'f> Taint<'f> {
                     .iter()
                     .chain(d.variants.iter().flat_map(|v| v.fields.iter()))
                 {
-                    if let Some(m) = self.marks(ty, depth + 1) {
+                    if let Some(m) = self.marks_of(ty, seen) {
                         merge_mark(&mut found, m);
                     }
                 }
@@ -802,19 +852,26 @@ impl<'f> Taint<'f> {
     /// The marks a type puts on its values, part by part: what a value carries
     /// into a place whose type does not say what is there (the `T` of a
     /// `Page<T>`).
-    fn spelled(&self, t: &Type, depth: usize) -> T {
-        if depth > 6 {
-            return match self.marks(t, 0) {
+    fn spelled(&self, t: &Type) -> T {
+        self.spelled_in(t, &mut vec![])
+    }
+
+    /// `within`: the types it is a part of. One that holds itself is spelled
+    /// twice, and then spoken of whole.
+    fn spelled_in(&self, t: &Type, within: &mut Vec<String>) -> T {
+        let again = |n: &String| within.iter().filter(|w| *w == n).count() > 1;
+        if within.len() > DEEP || matches!(t, Type::Named(n) if again(n)) {
+            return match self.marks(t) {
                 Some((o, kinds, spot)) => T::of(o).with(kinds, spot),
                 None => T::default(),
             };
         }
         match t {
-            Type::List(i) | Type::Map(i) | Type::Optional(i) => self.spelled(i, depth + 1),
+            Type::List(i) | Type::Map(i) | Type::Optional(i) => self.spelled_in(i, within),
             Type::Tuple(parts) => {
                 let mut out = T::default();
                 for (n, p) in parts.iter().enumerate() {
-                    out.join(&self.spelled(p, depth + 1).under(n.to_string()));
+                    out.join(&self.spelled_in(p, within).under(n.to_string()));
                 }
                 out
             }
@@ -822,13 +879,14 @@ impl<'f> Taint<'f> {
                 let Some(d) = self.f.type_decl(n) else {
                     return T::default();
                 };
+                within.push(n.clone());
                 let mut out = T::default();
                 let shapes = d.variants.iter().flat_map(|v| v.fields.iter());
                 for (name, ty) in d.fields.iter().chain(shapes) {
                     if self.closed(ty, 0) {
                         continue;
                     }
-                    let mut part = self.spelled(ty, depth + 1);
+                    let mut part = self.spelled_in(ty, within);
                     if let Some((kinds, spot)) = source_of(self.private, d, name) {
                         let word = if self.private { "private" } else { "untrusted" };
                         part.join(
@@ -838,6 +896,7 @@ impl<'f> Taint<'f> {
                     }
                     out.join(&part.under(name));
                 }
+                within.pop();
                 out
             }
             _ => T::default(),
@@ -849,7 +908,7 @@ impl<'f> Taint<'f> {
     fn put(&self, declared: Option<&Type>, v: &V) -> T {
         match (declared, &v.ty) {
             (Some(t), _) if !is_open(t) => self.as_said(t, v),
-            (_, Some(ty)) => v.t.clone().joined(&self.spelled(ty, 0)),
+            (_, Some(ty)) => v.t.clone().joined(&self.spelled(ty)),
             _ => v.t.clone(),
         }
     }
@@ -932,7 +991,7 @@ impl<'f> Taint<'f> {
     fn whole(&self, v: &V) -> T {
         let mut t = v.t.clone();
         if t.whole.is_none() {
-            if let Some((o, kinds, spot)) = v.ty.as_ref().and_then(|ty| self.marks(ty, 0)) {
+            if let Some((o, kinds, spot)) = v.ty.as_ref().and_then(|ty| self.marks(ty)) {
                 t.whole = Some(Rc::from(o));
                 t.kinds |= kinds;
                 t.spot = t.spot.or(spot);
@@ -1018,7 +1077,7 @@ impl<'f> Taint<'f> {
                 // What its answer holds, by what it says and by the type it
                 // answers.
                 let (untrusted, kinds, spot, typed) = if self.private {
-                    let out = c.output.as_ref().and_then(|t| self.marks(t, 0));
+                    let out = c.output.as_ref().and_then(|t| self.marks(t));
                     (
                         c.labels.private(),
                         bits_of(&c.labels),
@@ -2075,7 +2134,7 @@ impl<'f> Taint<'f> {
         depth: usize,
         add: &mut dyn FnMut(Vec<String>, Option<Spot>),
     ) {
-        if depth > 6 {
+        if depth > DEEP {
             return;
         }
         match ty.solid() {
@@ -2119,14 +2178,8 @@ impl<'f> Taint<'f> {
             let key = self.ev(&r.key, &mut vec![]);
             // A recall by meaning only reads: what it is compared with
             // chooses nothing that is written.
-            if let Some(o) = self.whole(&key).origin().filter(|_| r.similar.is_none()) {
-                self.err(
-                    r.line,
-                    format!(
-                        "`reads: {}({})`: the key is untrusted text: {o}. Whoever wrote it chooses which subject is read, and written: name the subject by a value the program holds (an id from its own data), narrow the text to a choice type, or say why it is safe with `.vouch(\"...\")`",
-                        r.name, r.src
-                    ),
-                );
+            if r.similar.is_none() {
+                self.subject(&key, &format!("reads: {}({})", r.name, r.src), r.line);
             }
             if let Some(ty) = crate::memory::read_type(self.f, &r.name) {
                 let ty = match r.similar {
@@ -2180,6 +2233,16 @@ impl<'f> Taint<'f> {
         }
     }
 
+    /// The subject of what is read or written is not chosen by an outsider.
+    fn subject(&mut self, key: &V, shown: &str, line: usize) {
+        if let Some(o) = self.whole(key).origin() {
+            self.err(
+                line,
+                format!("`{shown}`: the key is untrusted text: {o}. Whoever wrote it chooses which subject is read, and written: name the subject by a value the program holds (an id from its own data), narrow the text to a choice type, or say why it is safe with `.vouch(\"...\")`"),
+            );
+        }
+    }
+
     /// The first thing kept that a task reads and that marks it, as written.
     fn kept_untrusted(&self, t: &Task) -> Option<String> {
         let marks = |r: &&crate::ast::KeptRef| {
@@ -2205,30 +2268,34 @@ impl<'f> Taint<'f> {
     /// a field marked `untrusted`.
     fn remembers(&mut self, t: &Task) {
         for r in &t.kept.remembers {
-            let Some(m) = self.f.memory(&r.name) else {
+            self.written(r, "remembers: ");
+        }
+    }
+
+    fn written(&mut self, r: &crate::ast::Remembers, how: &str) {
+        let Some(m) = self.f.memory(&r.name) else {
+            return;
+        };
+        let Type::Named(base) = &m.ty else { return };
+        let Some(decl) = self.f.type_decl(base) else {
+            return;
+        };
+        for (field, e, _) in &r.fields {
+            let v = self.ev(e, &mut vec![]);
+            let Some((_, ty)) = decl.fields.iter().find(|(n, _)| n == field) else {
                 continue;
             };
-            let Type::Named(base) = &m.ty else { continue };
-            let Some(decl) = self.f.type_decl(base) else {
+            let Some(o) = self.beyond(&v, ty) else {
                 continue;
             };
-            for (field, e, _) in &r.fields {
-                let v = self.ev(e, &mut vec![]);
-                let Some((_, ty)) = decl.fields.iter().find(|(n, _)| n == field) else {
-                    continue;
-                };
-                let Some(o) = self.beyond(&v, ty) else {
-                    continue;
-                };
-                if !decl.untrusted.contains(field) && !self.closed(ty, 0) {
-                    self.err(
+            if !decl.untrusted.contains(field) && !self.closed(ty, 0) {
+                self.err(
                         r.line,
                         format!(
-                            "`remembers: {}` writes untrusted text into `{field}`: {o}. A memory is read by a later run as the program's own: mark `{field}` `untrusted` in `{base}`, narrow the text to a choice type, or say why it is safe with `.vouch(\"...\")`",
+                            "`{how}{}` writes untrusted text into `{field}`: {o}. A memory is read by a later run as the program's own: mark `{field}` `untrusted` in `{base}`, narrow the text to a choice type, or say why it is safe with `.vouch(\"...\")`",
                             r.name
                         ),
                     );
-                }
             }
         }
     }
@@ -2515,6 +2582,44 @@ impl<'f> Taint<'f> {
             return;
         }
         match &k.op {
+            KeepOp::Recall { read, bind } => {
+                let key = self.ev(&read.key, &mut vec![]);
+                if read.similar.is_none() {
+                    self.subject(&key, &format!("recall {}", read.shown()), k.line);
+                }
+                // Each of its fields is what its type says of it.
+                let ty =
+                    crate::memory::read_type(self.f, &read.name).map(|ty| match read.similar {
+                        Some(_) => Type::List(Box::new(ty)),
+                        None => ty,
+                    });
+                self.bind(
+                    bind,
+                    V {
+                        t: T::default(),
+                        ty: ty.filter(|_| read.vouched.is_none()),
+                    },
+                );
+            }
+            KeepOp::Remember { write } => {
+                let key = self.ev(&write.key, &mut vec![]);
+                let shown = format!("remember {}({})", write.name, write.src);
+                self.subject(&key, &shown, k.line);
+                let v = V {
+                    t: T::default(),
+                    ty: crate::memory::read_type(self.f, &write.name),
+                };
+                let old = self.vars.insert(write.name.clone(), v);
+                self.written(write, "remember ");
+                match old {
+                    Some(v) => self.vars.insert(write.name.clone(), v),
+                    None => self.vars.remove(&write.name),
+                };
+            }
+            KeepOp::Forget { name, key, src } => {
+                let v = self.ev(key, &mut vec![]);
+                self.subject(&v, &format!("forget {name}({src})"), k.line);
+            }
             KeepOp::Note {
                 set, name, value, ..
             } => {

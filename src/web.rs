@@ -44,7 +44,7 @@ const FILE_TIME: Duration = Duration::from_secs(120);
 /// How many characters of a page an agent is given.
 const MOST_TEXT: usize = 100_000;
 /// How many redirects are followed.
-const MOST_HOPS: usize = 5;
+pub(crate) const MOST_HOPS: usize = 5;
 /// How many results a search answers.
 const RESULTS: usize = 8;
 
@@ -94,8 +94,8 @@ thread_local! {
 
 /// Kept by the fence of a call, for a redirect to be held to the rules the
 /// first address was.
-pub fn hold(full: &str, rules: &Rules) {
-    if is_web(full) {
+pub fn hold(f: &File, full: &str, rules: &Rules) {
+    if by_address(f, full) {
         HELD.with(|h| *h.borrow_mut() = Some((full.to_string(), rules.clone())));
     }
 }
@@ -106,8 +106,14 @@ fn is_web(full: &str) -> bool {
         .is_some_and(|n| NAMES.contains(&n))
 }
 
+/// Whether the address of a call comes with it: a web tool's, or that of a
+/// `get "{page}"`.
+pub fn by_address(f: &File, full: &str) -> bool {
+    is_web(full) || f.contract(full).is_some_and(|t| t.addressed_by().is_some())
+}
+
 /// The rules of this call: those its fence held, or the program's.
-fn rules_for(f: &File, full: &str) -> Rules {
+pub(crate) fn rules_for(f: &File, full: &str) -> Rules {
     HELD.with(|h| match h.borrow_mut().take() {
         Some((tool, r)) if tool == full => r,
         _ => crate::egress::rules(f, None),
@@ -147,9 +153,9 @@ pub fn refusal(rules: &Rules, url: &str) -> Option<String> {
         return Some(format!("{shown} has no host"));
     }
     if lower.starts_with("http://") {
-        if !rules.names_host(&host, false) && !crate::net::plain_http_allowed() {
+        if !rules.allows_plain(&host) && !crate::net::plain_http_allowed() {
             return Some(format!(
-                "{shown} is plain http: an address that comes with a call is https, and http only at a host an `egress allow` of the policy names"
+                "{shown} is plain http: an address that comes with a call is https, and http only at a host an `egress allow` of the policy names (`egress allow [\"http://*\"]`: at any)"
             ));
         }
     } else if !lower.starts_with("https://") {
@@ -246,6 +252,23 @@ fn get(rules: &Rules, url: &str, most: u64, limit: Duration) -> Result<Got, Stri
     )
 }
 
+/// Where a redirect leads, from the address that sent it on.
+pub(crate) fn next(rules: &Rules, at: &str, to: &str) -> Result<String, String> {
+    let shown = crate::net::hide(at);
+    let none = |e| format!("{shown} sent the request on to an address that is none: {e}");
+    let at = url::Url::parse(at.trim()).map_err(none)?;
+    let next = at.join(to).map_err(none)?;
+    // https to http is a step down: what was private is in the clear.
+    let down = at.scheme() == "https" && next.scheme() != "https";
+    if down && !rules.says_plain(next.host_str().unwrap_or_default()) {
+        return Err(format!(
+            "{shown} sent the request on to {}, which is not https: not followed",
+            crate::net::hide(next.as_str())
+        ));
+    }
+    Ok(next.into())
+}
+
 fn got(
     rules: &Rules,
     url: &str,
@@ -289,16 +312,8 @@ fn got(
             let Some(to) = resp.header("location") else {
                 return Err(format!("{shown} answered {status} and said nowhere to go"));
             };
-            let next = at.join(to).map_err(|e| {
-                format!("{shown} sent the request on to an address that is none: {e}")
-            })?;
-            // https to http is a step down: what was private is in the clear.
-            if at.scheme() == "https" && next.scheme() != "https" {
-                return Err(format!(
-                    "{shown} sent the request on to {}, which is not https: not followed",
-                    crate::net::hide(next.as_str())
-                ));
-            }
+            let next = next(rules, at.as_str(), to)?;
+            let next = url::Url::parse(&next).map_err(|e| format!("{shown}: {e}"))?;
             at = next;
             continue;
         }
@@ -370,7 +385,8 @@ fn readable(got: &Got) -> Result<String, String> {
         return crate::files::text_of(&shown, got.bytes.clone());
     }
     if ctype.contains("html") || (ctype.is_empty() && looks_html) {
-        return Ok(html_text(&got.bytes, &got.url));
+        let page = decoded(got.bytes.clone(), &got.ctype);
+        return Ok(html_text(page.as_bytes(), &got.url));
     }
     let textual = ctype.is_empty()
         || ctype.starts_with("text/")
@@ -387,7 +403,54 @@ fn readable(got: &Got) -> Result<String, String> {
     match String::from_utf8(got.bytes.clone()) {
         Ok(t) => Ok(t),
         Err(_) if ctype.is_empty() => Err(format!("{shown} is not text")),
-        Err(e) => Ok(String::from_utf8_lossy(e.as_bytes()).into_owned()),
+        Err(e) => Ok(decoded(e.into_bytes(), &got.ctype)),
+    }
+}
+
+/// The bytes of an answer as text, by the letters it says they are in: those
+/// of older pages of Western Europe (`iso-8859-1`, `windows-1252`, which are
+/// read as one, as browsers do), else UTF-8. A page may say so itself.
+pub(crate) fn decoded(bytes: Vec<u8>, ctype: &str) -> String {
+    let bytes = match String::from_utf8(bytes) {
+        Ok(text) => return text,
+        Err(e) => e.into_bytes(),
+    };
+    let start = String::from_utf8_lossy(&bytes[..bytes.len().min(1024)]).to_ascii_lowercase();
+    let said = |text: &str| {
+        let (_, after) = text.split_once("charset=")?;
+        let after = after.trim_start_matches(['"', '\'', ' ']);
+        let end = after.find(|c: char| !(c.is_ascii_alphanumeric() || "-_".contains(c)));
+        Some(after[..end.unwrap_or(after.len())].to_string())
+    };
+    let named = said(&ctype.to_ascii_lowercase()).or_else(|| said(&start));
+    let western = [
+        "iso-8859-1",
+        "iso8859-1",
+        "latin1",
+        "latin-1",
+        "windows-1252",
+        "cp1252",
+        "us-ascii",
+    ];
+    match named.as_deref().is_some_and(|n| western.contains(&n)) {
+        true => bytes.iter().map(|b| western_letter(*b)).collect(),
+        false => String::from_utf8_lossy(&bytes).into_owned(),
+    }
+}
+
+/// A byte of `windows-1252`: Latin-1, with marks of writing where Latin-1
+/// has none.
+fn western_letter(b: u8) -> char {
+    const MARKS: [char; 32] = [
+        '\u{20ac}', '\u{81}', '\u{201a}', '\u{192}', '\u{201e}', '\u{2026}', '\u{2020}',
+        '\u{2021}', '\u{2c6}', '\u{2030}', '\u{160}', '\u{2039}', '\u{152}', '\u{8d}', '\u{17d}',
+        '\u{8f}', '\u{90}', '\u{2018}', '\u{2019}', '\u{201c}', '\u{201d}', '\u{2022}', '\u{2013}',
+        '\u{2014}', '\u{2dc}', '\u{2122}', '\u{161}', '\u{203a}', '\u{153}', '\u{9d}', '\u{17e}',
+        '\u{178}',
+    ];
+    match b {
+        0x80..=0x9f => MARKS[usize::from(b - 0x80)],
+        _ => char::from(b),
     }
 }
 

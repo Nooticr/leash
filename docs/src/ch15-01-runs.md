@@ -745,6 +745,8 @@ stopped by a person, one ended by an `ensure` of the program or a person's no, a
 printed, written with `--out`, or sent to a collector with `--to
 http://collector:4318`; `leash run --trace URL` sends it when the run ends,
 and `leash serve --trace URL` [while its runs go on](ch15-02-serving.md#traces).
+With `LEASH_TRACE=http://collector:4318` in the environment, both do so without being told; `--trace no` leaves
+one run out.
 What a model was sent and answered stays in the journal, unless you add
 `--trace-words yes`.
 

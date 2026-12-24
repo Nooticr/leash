@@ -133,6 +133,7 @@ impl Target {
             Target::Name(m) => {
                 a.model = m.clone();
                 a.model_ref = None;
+                a.model_var = None;
             }
             Target::Url(url) => {
                 a.provider = "openai".into();

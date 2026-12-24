@@ -442,6 +442,13 @@ pub trait Host: Send {
     fn id_given(&mut self, _name: &str) -> Option<Value> {
         None
     }
+    /// What a variable of the machine holds, for `let name = env("VAR")`,
+    /// or what the program puts in its place. A test does not read the
+    /// machine: what `given name = "..."` says, or the variable's own name.
+    fn setting(&mut self, _name: &str, var: &str, other: Option<String>) -> Option<String> {
+        let held = std::env::var(var).ok().filter(|v| !v.is_empty());
+        held.or(other)
+    }
     /// In a test: a call that was not waited for to its end was made all the
     /// same, and the next has the next answer of its line.
     fn tool_was_late(&mut self, _full: &str, _args: &Value) {}

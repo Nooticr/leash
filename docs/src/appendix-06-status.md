@@ -305,13 +305,12 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   Standard Webhooks'), Slack's and GitHub's against the examples they publish, and
   none by the service itself. GitHub and Shopify sign neither a time nor the
   delivery's id: who holds an old call could send it again under another id. A
-  service that signs another way (Twilio, Discord, one that asks for a `GET` first,
-  as Meta does, or Standard Webhooks with a public key) is not heard: something
+  service that signs another way (Twilio, Discord, or Standard Webhooks with a public key) is not heard: something
   else must hear it, and say the signal.
 - **Agent2Agent** is spoken over JSON-RPC, not gRPC or plain HTTP, in versions
   1.0 and 0.3. It was tried both ways against the protocol's own Python
-  library in both versions, and against no agent in service. No file goes over
-  or comes back, nobody is called back, a card's signature is not checked, and
+  library in both versions, and against no agent in service. Files go over and
+  come back (11 MB at most). Nobody is called back, a card's signature is not checked, and
   what an agent says while it works is not kept: its result is.
 - **Untrusted text** is followed by what is written: names, fields, types,
   `fn`s. It is not followed through what a tool does with it behind the

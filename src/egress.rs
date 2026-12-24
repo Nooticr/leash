@@ -67,8 +67,13 @@ pub fn rules(f: &File, agent: Option<&str>) -> Rules {
 /// Whether a pattern of an `egress allow` list names a host: an exact name,
 /// or `*.example.com` for every host below `example.com` (not the name
 /// itself), or `*` for any.
+///
+/// `http://` before it says that the host may be spoken to in the clear too.
 pub fn host_matches(pattern: &str, host: &str) -> bool {
-    let (p, h) = (pattern.to_ascii_lowercase(), host.to_ascii_lowercase());
+    let (p, h) = (
+        bare(pattern).to_ascii_lowercase(),
+        host.to_ascii_lowercase(),
+    );
     if p == "*" {
         return true;
     }
@@ -78,8 +83,14 @@ pub fn host_matches(pattern: &str, host: &str) -> bool {
     }
 }
 
+/// A pattern without the `http://` that may stand before it.
+fn bare(pattern: &str) -> &str {
+    pattern.strip_prefix("http://").unwrap_or(pattern)
+}
+
 /// What a pattern of an `egress allow` list must look like.
 pub fn pattern_problem(p: &str) -> Option<String> {
+    let p = bare(p);
     if p.is_empty() {
         return Some("an empty host".into());
     }
@@ -169,7 +180,7 @@ impl Rules {
         !self.lists.is_empty()
             && self.lists.iter().all(|(list, _, _)| {
                 list.iter().any(|p| {
-                    let p = p.trim_matches(['[', ']']).to_ascii_lowercase();
+                    let p = bare(p).trim_matches(['[', ']']).to_ascii_lowercase();
                     p != "*"
                         && if exact {
                             p == host
@@ -178,6 +189,19 @@ impl Rules {
                         }
                 })
             })
+    }
+
+    /// Whether every `egress allow` list lets the host be spoken to over plain
+    /// http: it names the host, or says `http://` of a pattern that covers it
+    /// (`"http://*"`, of any).
+    pub fn allows_plain(&self, host: &str) -> bool {
+        self.names_host(host, false) || self.says_plain(host)
+    }
+
+    /// Whether every list says `http://` of the host, or of all.
+    pub fn says_plain(&self, host: &str) -> bool {
+        let said = |p: &String| p.starts_with("http://") && host_matches(p, host);
+        !self.lists.is_empty() && self.lists.iter().all(|(list, ..)| list.iter().any(said))
     }
 
     /// Why a host may not be spoken to, by its name alone.

@@ -367,6 +367,145 @@ main.leash:3:8: memory `customer` names its subjects by `customer_id`, and `Prof
 A task that is open (`explore`) may not `remembers`: remember what the picked
 candidate says, in a task after it.
 
+## Reading and writing without an agent
+
+`reads` and `remembers` belong to a task, and a task asks a model. Much of what a program remembers has no
+model in it: a page counts a visit, a button takes a preference back, a workflow looks somebody up to choose a
+branch. Three steps do that: `recall`, `remember` and `forget`.
+
+*Listing 12-5a: visits, likes, and who comes often (main.leash)*
+
+```leash
+use roles { owner, customer_app }
+
+type Person {
+  id:     Text
+  name:   Text
+  visits: Int
+  likes:  List<Text>
+}
+
+memory people: Person by id {
+  keep 365d
+  erase on request
+}
+
+session chat by person { window 20 turns }
+
+// A page that somebody opens: no agent has a part in it.
+workflow visit(id: Text, name: Text) -> Text {
+  recall people(id) -> before
+  remember people(id) { name  visits: people.visits + 1 }
+  return match before {
+    none   => "Hello, {name}. Your first visit."
+    person => "Hello again, {name}. Visit {person.visits + 1}."
+  }
+}
+
+workflow likes(id: Text, what: Text) -> Int {
+  remember people(id) { likes: (people.likes + [what]).unique }
+  recall people(id) -> now
+  return now?.likes?.len ?? 0
+}
+
+workflow regulars() -> List<Text> {
+  recall people where people.visits >= 3 top 50 -> often
+  return often.map(p => p.name)
+}
+
+workflow forget_me(id: Text) -> Text {
+  forget people(id)
+  return "Nothing is kept of you."
+}
+
+test "a visit is counted" {
+  given people("u-1") = Person { id: "u-1", name: "Ana", visits: 2, likes: [] }
+  run visit(id: "u-1", name: "Ana") as owner
+  expect result == "Hello again, Ana. Visit 3."
+  expect people.first.visits == 3
+}
+
+test "a stranger is one" {
+  run visit(id: "u-9", name: "Bo") as owner
+  expect result == "Hello, Bo. Your first visit."
+}
+
+test "a thing is liked once" {
+  given people("u-1") = Person { id: "u-1", name: "Ana", visits: 2, likes: ["tea"] }
+  run likes(id: "u-1", what: "tea") as owner
+  expect result == 1
+}
+
+test "who comes often" {
+  given people("u-1") = Person { id: "u-1", name: "Ana", visits: 9, likes: [] }
+  given people("u-2") = Person { id: "u-2", name: "Bo", visits: 1, likes: [] }
+  run regulars() as owner
+  expect result == ["Ana"]
+}
+
+test "nothing is left" {
+  given people("u-1") = Person { id: "u-1", name: "Ana", visits: 9, likes: [] }
+  run forget_me(id: "u-1") as owner
+  expect people.len == 0
+}
+```
+
+```bash
+leash run . visit id=u-1 name=Ana --runs runs
+leash run . visit id=u-1 name=Ana --runs runs
+```
+
+```text
+"Hello, Ana. Your first visit."
+"Hello again, Ana. Visit 2."
+```
+
+**`recall people(id) -> before`** looks the subject up at that moment. The answer is a `Person?`: `none` where nobody
+wrote, or where the subject was forgotten. A task's `reads` gives a blank record there; a step lets you tell the two
+apart. Reached again, in a loop, it looks again.
+
+**`recall people where people.visits >= 3 top 50 -> often`** goes over all of them, and gives those the condition
+holds for, the last written first. In the condition, `people` is the subject looked at. Without `top` it is 100 at most.
+Where the memory says `recall by`, `recall cases similar(problem) top 3 -> near` finds the nearest in meaning, and the two go
+together: `similar(problem) top 3 where cases.open`. A task's `reads` takes a `where` in the same way.
+
+**`remember people(id) { … }`** writes the fields it names and leaves the others as they are. Inside the braces,
+`people` is the record as it stands: `visits: people.visits + 1` adds to what is there. Should another run write between the
+reading and the writing, the sum is worked out again on what that run left. Twenty runs at once count twenty visits, without a
+lock.
+
+That holds for a field worked out inside the braces. A value your workflow decided on earlier, from a record it had
+recalled, is another matter: where somebody changed that field meanwhile, the step fails and says which run did, and
+nothing is written over it. Put a [lock](ch12-04-locks.md) around the two where that may happen.
+
+**`forget people(id)`** leaves nothing of the subject: the next `recall` finds `none`. It is the program that decides, so the memory
+need not say `erase on request`. When it does, the subject also leaves the journals of finished runs, as in
+[Forgetting a customer](#forgetting-a-customer).
+
+A session has the same three: `recall chat(id) -> turns`, `remember chat(id) { user: words, assistant: answer }` adds a turn, and
+`forget chat(id)`.
+
+Each is on the journal, so a run that was stopped and goes on reads there what it had read, and writes nothing twice. What
+came from outside is held as in a task: it is written only to fields marked `untrusted`, and names no subject.
+
+A memory is not a value, and the compiler says what to write when it is used as one:
+
+*Listing 12-5b: a memory used as a value (main.leash)*
+
+```leash,fails
+use roles { owner }
+type Person { id: Text, name: Text, visits: Int }
+memory people: Person by id { keep 365d }
+workflow main(id: Text) -> Text {
+  let person = people(id)
+  return person.name
+}
+```
+
+```text
+main.leash:5:16: `people` is what the program remembers, and is read by a step of its own: `recall people(...) -> found`, then `found`; a task reads it with `reads: [people(...)]`
+```
+
 ## Recalling by meaning
 
 A memory is read for a key: the customer whose ticket this is. Sometimes the
@@ -590,6 +729,7 @@ the window and write a memory; the engine does not do it for you.
 - A task `reads` them before its model is asked, and `remembers` what to
   keep; the engine writes it only after every `ensure` passed, held to the
   version read.
+- `recall`, `remember` and `forget` are steps that do the same without a model.
 - Untrusted text is kept only in fields marked `untrusted`.
 - `keep`, `redact` and `erase on request` say what is kept, and for how
   long; `leash memory` shows and erases.
