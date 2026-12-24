@@ -638,6 +638,12 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                 let open = t.calls.entry((addr.to_string(), tool)).or_default();
                 if !open.is_empty() {
                     let s = open.remove(0);
+                    // One that was sent together with others is on record
+                    // when its place comes, and was made before that.
+                    let took = d["ms"].as_u64().unwrap_or(0);
+                    let parent = t.owner(addr);
+                    let from = t.spans[parent].start.max(ts.saturating_sub(took));
+                    t.spans[s].start = t.spans[s].start.min(from);
                     t.close(s, ts);
                     if t.words {
                         let said = match &d["result"] {

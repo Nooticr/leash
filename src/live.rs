@@ -3607,7 +3607,7 @@ impl Host for LiveHost {
     fn embed(&mut self, a: &AgentDecl, texts: &[String]) -> Result<Vec<Vec<f32>>, String> {
         // Where it is, and which model, may be kept in variables: with one
         // not set, nothing is sent, least of all to somebody else.
-        if let Some(why) = crate::agent_lacks(a) {
+        if let Some(why) = crate::agent_lacks(a, self.file.agents_chosen.contains(&a.name)) {
             return Err(format!("agent `{}`: {why}", a.name));
         }
         let a = &a.here();
@@ -3723,7 +3723,9 @@ impl Host for LiveHost {
     }
 
     fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
-        if let Some(why) = crate::agent_lacks(req.agent) {
+        if let Some(why) =
+            crate::agent_lacks(req.agent, self.file.agents_chosen.contains(&req.agent.name))
+        {
             return Err(why);
         }
         if let Some(kind) = req.agent.does {

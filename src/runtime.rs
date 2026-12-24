@@ -34,6 +34,7 @@ mod race;
 mod reuse;
 mod room;
 mod rubric;
+mod together;
 mod turnstile;
 use turnstile::Pass;
 mod undo;
@@ -1199,6 +1200,9 @@ pub struct Runtime<'a, 'h> {
     /// made of what somebody said in the round. The task that makes one is
     /// told nothing of the loop: it says what is so.
     round_measures: Vec<Vec<String>>,
+    /// The workflows begun beside the others of their turn, by the key of the
+    /// call: that they are begun is on the journal (`together.rs`).
+    begun_ahead: Vec<String>,
     /// Added to the clock: a test moves time forward with it.
     pub skew_ms: u64,
     /// In a test: the moment the clock stands at when the run begins, in
@@ -1368,6 +1372,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             seen: None,
             rounds: vec![],
             round_measures: vec![],
+            begun_ahead: vec![],
             skew_ms: 0,
             frozen: None,
             no_sleep: false,
@@ -1671,6 +1676,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             seen: self.seen.clone(),
             rounds: self.rounds.clone(),
             round_measures: self.round_measures.clone(),
+            begun_ahead: vec![],
             round_reads: self.round_reads.clone(),
             judge_turns: vec![],
             judge_at: (String::new(), 0),
@@ -9553,7 +9559,37 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let mut handed_in: Vec<(String, String)> = vec![];
             // The calls allowed already, where one ahead of them still waits.
             let mut ahead: Option<Vec<usize>> = None;
+            // What the calls that only read were answered, sent together; and
+            // the first of the turn that was not looked at for it yet.
+            let mut together = HashMap::new();
+            let mut unsent = 0;
             'calls: for (i, call) in reply.calls.iter().enumerate() {
+                if i >= unsent && self.picking.kept.is_none() && !sieve.masker.active() {
+                    let turned = together::Turned {
+                        a,
+                        p,
+                        task: &t.name,
+                        agent: &agent.name,
+                        attempt,
+                        tools: &task_tools,
+                        fixed: &fixed,
+                        fence: &fence,
+                        asked: &asked,
+                        fell: &fell,
+                        unfit: &unfit_calls,
+                    };
+                    let calls = &reply.calls;
+                    let had = |me: &Self, i: usize, full: &str, args: &Value| {
+                        let nth = (calls[..i].iter())
+                            .filter(|c| c.name == calls[i].name && c.args == calls[i].args)
+                            .count();
+                        let turn = (key.as_str(), print.as_str());
+                        replayed.is_some() && me.answered_in(a, turn, full, args, nth).is_some()
+                    };
+                    let (sent, upto) = self.sent_ahead(t, &turned, calls, i, had);
+                    together.extend(sent);
+                    unsent = upto;
+                }
                 if ahead.as_ref().is_some_and(|allowed| !allowed.contains(&i)) {
                     continue;
                 }
@@ -10521,12 +10557,32 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }
                     // Not twice for a call a test has take its time.
                     let there = format!("{a}#answer.{key}");
-                    if self.journal.recorded(&there, "wait.started", 0).is_none() {
+                    let told = self.journal.recorded(&there, "wait.started", 0).is_some()
+                        && self.journal.with(|j| {
+                            let its = |e: &&Value| {
+                                e["kind"] == "tool.called" && e["data"]["key"] == key.as_str()
+                            };
+                            j.at(a).any(|e| its(&e))
+                        });
+                    if !told {
                         self.emit(a, p, "tool.called", attempt, called);
                     }
                 }
                 let began = Instant::now();
-                let own = if self.host.answers_for(&full) {
+                // Its answer is here already, if it went out with the others.
+                let (mut early, mut early_ms) = (None, None);
+                if let Some(ahead) = together.remove(&key) {
+                    match ahead.got {
+                        together::Got::Said(said) => early = Some(said),
+                        together::Got::Ended => {}
+                        together::Got::Waits => return Err(Fault::Waiting),
+                        together::Got::Stopped => return Err(Fault::Cancelled),
+                    }
+                    early_ms = Some(ahead.ms);
+                }
+                let own = if early.is_some() {
+                    early
+                } else if self.host.answers_for(&full) {
                     None
                 } else {
                     crate::builtin::call_reading_in(
@@ -10700,7 +10756,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 } else if answered_unfit {
                     unfit_calls.insert(same, content.clone());
                 }
-                let ms = began.elapsed().as_millis() as i64;
+                let ms = early_ms.unwrap_or_else(|| began.elapsed().as_millis() as i64);
                 self.charge(0, ms);
                 let failure: Option<Failure> = raw_err
                     .as_ref()
@@ -11089,21 +11145,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         })
     }
 
-    /// The same, for a workflow offered as a tool (`made` is None) or one an
-    /// agent made (`made` says what it made: its place is `made1`, not
-    /// `tool1`, and `workflow.called` carries what is said there).
-    #[allow(clippy::too_many_arguments)]
-    fn workflow_at(
-        &mut self,
-        wf: &'a Workflow,
-        full: &str,
-        args: &Value,
-        (a, p, task, agent): (&str, &str, &str, &str),
-        key: &str,
-        (attempt, fell): (u32, usize),
-        made: Option<&Value>,
-    ) -> R<Value> {
-        let (done, open, open_count) = self.journal.with(|j| {
+    /// How the call of this key to a workflow stands: what it gave, or the
+    /// place of the one begun and not ended; and how many were begun here.
+    fn stands_at(&self, a: &str, key: &str, made: bool) -> (Option<Value>, Option<String>, usize) {
+        self.journal.with(|j| {
             let mine = || j.at(a);
             let done = mine()
                 .filter(|e| {
@@ -11122,7 +11167,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .map(|e| &e["data"]["child"])
                 .find(|c| !ended.contains(c))
                 .and_then(|c| c.as_str().map(String::from));
-            let slot = if made.is_some() { "made" } else { "tool" };
+            let slot = if made { "made" } else { "tool" };
             let count = mine()
                 .filter(|e| e["kind"] == "workflow.called")
                 .filter(|e| {
@@ -11133,8 +11178,50 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 })
                 .count();
             (done, open, count)
-        });
-        let count = open_count;
+        })
+    }
+
+    /// Whether a workflow may be started as a tool from the task at `a`, or
+    /// why not.
+    fn may_begin(&self, wf: &Workflow, full: &str, a: &str, p: &str) -> Result<(), String> {
+        // How deep workflows started as tools stand inside one another.
+        let depth = a.matches(".tool").count();
+        crate::deep::may(wf, p, &self.line())?;
+        if depth >= crate::offered::DEPTH && wf.body.depth.is_none() {
+            return Err(format!(
+                "`{full}` is not started: {depth} workflows started as tools are open inside one another already, and {} is the most",
+                crate::offered::DEPTH
+            ));
+        }
+        // It runs as whoever started this run: its own `access` holds.
+        if let Some(acc) = wf.body.access.as_ref().filter(|x| !x.run.is_empty()) {
+            if !self.role.is_empty() && !acc.run.contains(&self.role) {
+                return Err(format!(
+                    "`{full}` is not started: this run is `{}`'s, and only {} may run `{}`",
+                    self.role,
+                    acc.run.join(", "),
+                    wf.name
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The same, for a workflow offered as a tool (`made` is None) or one an
+    /// agent made (`made` says what it made: its place is `made1`, not
+    /// `tool1`, and `workflow.called` carries what is said there).
+    #[allow(clippy::too_many_arguments)]
+    fn workflow_at(
+        &mut self,
+        wf: &'a Workflow,
+        full: &str,
+        args: &Value,
+        (a, p, task, agent): (&str, &str, &str, &str),
+        key: &str,
+        (attempt, fell): (u32, usize),
+        made: Option<&Value>,
+    ) -> R<Value> {
+        let (done, open, count) = self.stands_at(a, key, made.is_some());
         if let Some(output) = done {
             return Ok(output);
         }
@@ -11143,30 +11230,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if let Some(why) = self.fallen(a, key).into_iter().nth(fell) {
             return Err(Stop::Failed(why));
         }
-        let name = crate::offered::short(&wf.name);
-        // How deep workflows started as tools stand inside one another.
-        let depth = a.matches(".tool").count();
-        crate::deep::may(wf, p, &self.line()).map_err(Stop::Failed)?;
-        if depth >= crate::offered::DEPTH && wf.body.depth.is_none() {
-            return Err(Stop::Failed(format!(
-                "`{full}` is not started: {depth} workflows started as tools are open inside one another already, and {} is the most",
-                crate::offered::DEPTH
-            )));
-        }
-        // It runs as whoever started this run: its own `access` holds.
-        if let Some(acc) = wf.body.access.as_ref().filter(|x| !x.run.is_empty()) {
-            if !self.role.is_empty() && !acc.run.contains(&self.role) {
-                return Err(Stop::Failed(format!(
-                    "`{full}` is not started: this run is `{}`'s, and only {} may run `{}`",
-                    self.role,
-                    acc.run.join(", "),
-                    wf.name
-                )));
-            }
-        }
+        self.may_begin(wf, full, a, p).map_err(Stop::Failed)?;
         let slot = if made.is_some() { "made" } else { "tool" };
         let child = open.unwrap_or_else(|| format!("{a}.{slot}{}", count + 1));
-        let cp = format!("{p}/{name}");
+        let cp = format!("{p}/{}", crate::offered::short(&wf.name));
         let mut said = json!({"workflow": wf.name, "tool": full, "key": key, "child": child, "args": args,
                    "task": task, "agent": agent});
         if let Some(Value::Object(m)) = made {
@@ -11174,7 +11241,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 said[k] = v.clone();
             }
         }
-        self.emit(a, p, "workflow.called", attempt, said);
+        if !self.begun_ahead.iter().any(|k| k == key) {
+            self.emit(a, p, "workflow.called", attempt, said);
+        }
         // What it is given: the call's arguments, held to its inputs, and
         // the defaults of those the call leaves out, worked out in turn.
         let saved = std::mem::replace(&mut self.scopes, vec![HashMap::new()]);

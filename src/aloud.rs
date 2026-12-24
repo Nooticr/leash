@@ -418,12 +418,13 @@ impl<'a> Feed<'a> {
                     .and_then(|k| k.split('|').nth(2)?.parse().ok());
                 let attempt: u64 = attempt.unwrap_or(0);
                 let ends_run = matches!(kind, "run.done" | "run.failed" | "run.cancelled");
-                let ends = matches!(kind, "task.done" | "task.failed" | "task.attempt_failed");
+                // An attempt that was refused, or whose server died: another
+                // begins, and nothing of this one comes after that.
+                let cut = matches!(kind, "task.attempt_failed" | "task.attempt_interrupted");
+                let ends = cut || matches!(kind, "task.done" | "task.failed");
                 if ends_run || (ours && ends) {
                     let (now, later): (Vec<Bit>, Vec<Bit>) = bits.into_iter().partition(|b| {
-                        ends_run
-                            || (b.path == path
-                                && (kind != "task.attempt_failed" || b.attempt <= attempt))
+                        ends_run || (b.path == path && (!cut || b.attempt <= attempt))
                     });
                     bits = later;
                     old = old.min(bits.len());
@@ -436,7 +437,7 @@ impl<'a> Feed<'a> {
                     "task.started" if ours => {
                         self.open.insert(path.to_string(), attempt.max(1));
                     }
-                    "task.attempt_failed" if ours => {
+                    _ if cut && ours => {
                         self.open.insert(path.to_string(), attempt + 1);
                         if !had && self.sent.get(path).is_some_and(|s| s.attempt == attempt) {
                             shown = Some(self.at("taken_back", path, attempt));
@@ -544,5 +545,70 @@ impl<'a> Feed<'a> {
             }
         }
         out.into_iter().map(|v| (None, v)).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A server that died in the middle of an answer: the next one begins the
+    /// answer again. Who reads it from the top reads the two in their order.
+    #[test]
+    fn what_a_dead_attempt_wrote_comes_before_the_next_and_is_taken_back() {
+        let src = r#"use roles { owner }
+agent a { provider: openai  model: "m"  key: K }
+main() -> Text {
+  expose "/x" as owner { key: DOOR  streams: [say] }
+  agent: a
+  task say -> r: Text { prompt: "Say"  ensure r.exists }
+  return r
+}
+"#;
+        let p = crate::Program::parse(src).unwrap_or_else(|e| panic!("{e:?}"));
+        let dir = std::env::temp_dir().join(format!("leash-aloud-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let at = dir.join("dead.jsonl").to_string_lossy().to_string();
+        let event = |kind: &str, n: u64, data: Value| {
+            json!({"addr": "1.1", "path": "main/say", "kind": kind,
+                "k": format!("1.1|{kind}|{n}|0"), "data": data})
+            .to_string()
+        };
+        let piece = |attempt: u64, text: &str| {
+            json!({"path": "main/say", "task": "say", "attempt": attempt, "turn": 0,
+                "kind": "text", "text": text})
+            .to_string()
+        };
+        let journal = [
+            event("task.started", 1, json!({"attempt": 1})),
+            event("task.attempt_interrupted", 1, json!({"attempt": 1})),
+            event("task.started", 2, json!({"attempt": 2})),
+        ];
+        std::fs::write(&at, journal.join("\n") + "\n").unwrap();
+        let pieces = [piece(1, "The mo"), piece(2, "The "), piece(2, "sun")];
+        std::fs::write(format!("{at}.stream"), pieces.join("\n") + "\n").unwrap();
+        let wf = &p.file.workflows[0];
+        let read = |after: usize| -> Vec<String> {
+            let mut feed = Feed::new(&p.file, (wf, &wf.body.exposes[0]), &at, "r", after);
+            let all = feed.more().into_iter().chain(feed.more());
+            all.map(|(_, v)| {
+                let said = v["text"].as_str().or(v["state"].as_str()).unwrap_or("");
+                format!("{} {} {said}", v["type"].as_str().unwrap(), v["attempt"])
+            })
+            .collect()
+        };
+        assert_eq!(
+            read(0),
+            [
+                "step null started",
+                "token 1 The mo",
+                "taken_back 1 ",
+                "step null started",
+                "token 2 The sun"
+            ]
+        );
+        // One who had read as far as the crash is sent the new answer alone.
+        assert_eq!(read(2), ["step null started", "token 2 The sun"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1896,6 +1896,7 @@ pub fn fmt_event(ev: &Value) -> String {
         "run.done" => short(&d["output"], 70),
         "task.started" => format!("attempt {}  agent {}", d["attempt"], s(&d["agent"])),
         "tool.called" => format!("{}({})", s(&d["tool"]), short(&d["args"], 50)),
+        "tools.together" => words(&d["tools"]),
         "signal.emitted" => format!(
             "{}  -> {}",
             short(&d["value"], 60),

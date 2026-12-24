@@ -613,6 +613,13 @@ impl View {
                 }
                 st.tool = Some(tool);
             }
+            // The calls that only read, sent together: each is on record
+            // when its place in the turn comes.
+            "tools.together" => {
+                let names = d["tools"].as_array().into_iter().flatten().map(&s);
+                let names: Vec<String> = names.collect();
+                self.steps.entry(addr).or_default().tool = Some(names.join(", "));
+            }
             "tool.returned" => {
                 if let Some(c) = self.steps.entry(addr).or_default().calls.last_mut() {
                     c.1 = Some(d["ok"] == true);

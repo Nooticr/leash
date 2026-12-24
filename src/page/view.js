@@ -538,6 +538,7 @@ function one(id) {
       case "task.attempt_failed": return p(el("b", { class: "wrong" }, `Try ${d.attempt} failed`), el("pre", null, words(d.reason)));
       case "task.failed": case "workflow.failed": return p(el("b", { class: "wrong" }, "Failed"), el("pre", null, words(d.reason)));
       case "task.done": return p(el("b", null, "Handed in"), el("pre", null, words(d.output)));
+      case "tools.together": return p("Called together: ", el("b", null, (d.tools || []).join(", ")));
       case "tool.called": return p("Called ", el("b", null, d.tool), el("pre", null, words(d.args)));
       case "tool.returned": return p(el("b", { class: d.ok === false && "wrong" }, d.tool), d.ok === false ? " failed" : " answered", el("pre", null, words(d.result ?? d.content ?? d.error ?? "")));
       case "tool.denied": return p(el("b", { class: "wrong" }, `${d.tool} was not called`), el("pre", null, words(d.why || d.contract || d)));

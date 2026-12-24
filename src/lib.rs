@@ -4060,13 +4060,17 @@ fn agent_needs(a: &ast::AgentDecl) -> Vec<(String, String, bool)> {
 }
 
 /// Why nothing can be asked of this agent here: a variable it needs is not
-/// set. One that is chosen in the run is looked at when it is.
-pub(crate) fn agent_lacks(a: &ast::AgentDecl) -> Option<String> {
+/// set. Its key is looked at only for one that is `chosen` in the run: of the
+/// others it was asked before the run began, or the program's host lets them
+/// go without.
+pub(crate) fn agent_lacks(a: &ast::AgentDecl, chosen: bool) -> Option<String> {
     let set = |v: &str| std::env::var(v).is_ok_and(|x| !x.is_empty());
-    let lacks = agent_needs(a).into_iter().find(|n| n.2 && !set(&n.1))?;
+    let its_key = format!("agent {}", a.name);
+    let (_, var, _) = agent_needs(a)
+        .into_iter()
+        .find(|(what, var, must)| *must && !set(var) && (chosen || *what != its_key))?;
     Some(format!(
-        "the variable {}, which it needs, is not set: nothing was asked of it",
-        lacks.1
+        "`{var}` is not set, and this agent needs it: nothing was asked of it"
     ))
 }
 

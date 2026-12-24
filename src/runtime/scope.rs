@@ -15,7 +15,7 @@ use crate::policy_scope as ps;
 
 impl<'a, 'h> Runtime<'a, 'h> {
     /// Whether a gate of the policy that speaks of this tool reads the clock.
-    fn reads_clock(&self, full: &str, agent: Option<&str>) -> bool {
+    pub(super) fn reads_clock(&self, full: &str, agent: Option<&str>) -> bool {
         let file: &'a File = self.file;
         let speaks = |h: &Hook| match h {
             Hook::Gate(pattern, e, _) => tool_matches(pattern, full) && !ps::hours_in(e).is_empty(),
@@ -142,7 +142,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
     /// What the run's journal says a limit has counted, for the calls of
     /// this run alone.
-    fn run_used(&self, c: &Counted, full: &str, key: &str, args: &Value) -> i64 {
+    pub(super) fn run_used(&self, c: &Counted, full: &str, key: &str, args: &Value) -> i64 {
         let file: &'a File = self.file;
         let want = ps::subject(file, c, args);
         self.journal.with(|j| {

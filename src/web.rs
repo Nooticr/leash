@@ -106,6 +106,11 @@ fn is_web(full: &str) -> bool {
         .is_some_and(|n| NAMES.contains(&n))
 }
 
+/// The web tools whose answer is all they leave: a download is a file.
+pub(crate) fn reads_the_web(full: &str) -> bool {
+    is_web(full) && !full.ends_with(".download_file")
+}
+
 /// Whether the address of a call comes with it: a web tool's, or that of a
 /// `get "{page}"`.
 pub fn by_address(f: &File, full: &str) -> bool {

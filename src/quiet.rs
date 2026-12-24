@@ -71,6 +71,20 @@ thread_local! {
     };
 }
 
+/// What ends the waits of this thread, for the threads that work for it.
+pub(crate) fn carried() -> Carried {
+    Carried(WATCH.with(|w| w.borrow().clone()))
+}
+
+#[derive(Clone)]
+pub(crate) struct Carried(Watch);
+
+impl Carried {
+    pub(crate) fn here(self) {
+        WATCH.with(|w| *w.borrow_mut() = self.0);
+    }
+}
+
 /// While it stands, a request to a model, or one that only reads, may be
 /// left behind once its race is over.
 pub(crate) struct Racing;
