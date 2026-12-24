@@ -123,7 +123,7 @@ fn a_run_with_failures_and_a_person_is_written_as_it_went() {
     { id: "A-3", cents: 4000, say: "Too small" }
   ]
   tool refund when order == "A-2"
-    fails "HTTP 422 from POST http://127.0.0.1:9482/orders/A-2/refund: \{\"error\": \"the order is being packed\"\}"
+    fails "HTTP 503 from POST http://127.0.0.1:9482/orders/A-2/refund: \{\"error\": \"the order is being packed\"\}"
     then returns "R-A-2"
   tool refund returns "R-A-1"
   tool state returns "refunded"

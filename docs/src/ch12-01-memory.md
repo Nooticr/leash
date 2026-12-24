@@ -621,6 +621,8 @@ The form:
 ```leash,fragment
 session <name> by <key> {
   window <N> turns
+  calls
+  summarized
   keep <duration>
   redact <kinds> after <duration>
   erase on request
@@ -649,6 +651,55 @@ Both sides of a turn are untrusted: what a customer wrote, and what a model
 made after reading it. A task that reads a session is a task that reads
 untrusted text, and is not offered a tool that acts without a person's
 approval ([Untrusted text and acting tools](ch08-02-untrusted.md)).
+
+### What its tools answered: `calls`
+
+A turn holds what was said and what was answered, and nothing of how the agent came to it. Asked *"which of
+them was the cheapest?"*, an agent that had looked up five prices and named one has only the one. Say `calls`, and each
+turn keeps what the agent called for it and what came back:
+
+*Listing 12-2a: a second question on what was looked up (main.leash)*
+
+```leash
+use roles { owner }
+
+agent clerk { provider: anthropic  model: "claude-haiku-5-5" }
+
+api shop {
+  url: "https://shop.example"
+  tool price(of: Text) -> Text untrusted reads get "/prices" "The price of a thing."
+}
+
+session chat by person { window 10 turns  calls }
+
+workflow talk(person: Text, text: Text) -> Text {
+  agent: clerk
+  task reply -> answer: Text {
+    reads:     [chat(person)]
+    remembers: chat(person) { user: text, assistant: answer }
+    history:   chat
+    goal:      "{text}"
+    tools:     [price]
+    ensure answer.words <= 80
+  }
+  return answer
+}
+
+test "the second question knows what the first one found" {
+  run talk(person: "ana", text: "What is the best lamp?") as owner
+  tool price when of == "tall lamp" returns "40 EUR"
+  tool price when of == "small lamp" returns "15 EUR"
+  task reply calls price(of: "tall lamp") calls price(of: "small lamp") then returns "The tall lamp."
+
+  run talk(person: "ana", text: "And which is the cheapest?") as owner
+  task reply returns "The small lamp, at 15 euros."
+  expect told reply "15 EUR"
+}
+```
+
+The turn has a third field for it, `calls: Text?`, a line for each call. The engine writes it, cuts what is long (1000 characters of
+one answer, 8000 of a turn), and `history: chat` sends it with the turn. It is what a service said: untrusted, like the
+rest of the turn, and kept, redacted and erased with it. A `remember` step says it itself, `calls: work(reply).log`, or leaves it out.
 
 ### Summarizing what leaves the window
 

@@ -1050,13 +1050,16 @@ fn as_it_stands(
         })
         .collect();
     let mut said: Vec<Value> = vec![];
-    let mut held_up = String::new();
+    let (mut held_up, mut given) = (String::new(), vec![]);
     for l in std::fs::read_to_string(journal).unwrap_or_default().lines() {
         let Ok(e) = serde_json::from_str::<Value>(l) else {
             continue;
         };
         match e["kind"].as_str() {
             Some("said") => said.push(e["data"]["text"].clone()),
+            Some("fail.given") => {
+                given.push(e["data"]["reason"].as_str().unwrap_or("").to_string());
+            }
             Some("ensure.failed") => {
                 held_up = e["data"]["ensure"].as_str().unwrap_or("").to_string();
             }
@@ -1089,7 +1092,13 @@ fn as_it_stands(
         let reason = s["reason"].as_str().unwrap_or("");
         let words = (!held_up.is_empty())
             .then(|| crate::steps::else_words(reason, &held_up))
-            .flatten();
+            .flatten()
+            // Or those of its `fail "…"`.
+            .or_else(|| {
+                given
+                    .into_iter()
+                    .rfind(|w| !w.is_empty() && reason.ends_with(w))
+            });
         if let Some(words) = words {
             v["why"] = json!(words);
         }

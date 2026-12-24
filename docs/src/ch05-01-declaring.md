@@ -168,7 +168,7 @@ the provider's or the model's own default stands.
 |---|---|---|
 | `price { ... }` | `input`, `output`, optional `cached`, `currency` | Per million tokens, so that runs report money and money limits can hold. |
 | `on fail { ... }` | actions | What happens when a task of this agent runs out of attempts. |
-| `timeout:` | a duration | For a `remote` agent only: how long a task waits (10m if unset). |
+| `timeout:` | a duration | How long one whole answer of the model may take. For a `remote` agent, how long a task waits (10m if unset). |
 | `tries:` | 1 to 20 | How many times one request is sent at most while the provider is busy or briefly down; 4 where nothing is said. |
 
 **Rules and trust**, each with a section below: `rules:` and the house-rule

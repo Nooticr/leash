@@ -214,6 +214,11 @@ tried again is then what your `on fail` says and nothing else.
 An answer that breaks off is `transient` too. A model's reply that comes in pieces and stops before its end is not taken for
 the whole of it.
 
+**A retry goes on where the model was lost.** An agent that has made nine calls and loses its provider before
+the tenth does not begin again: the next attempt has the conversation as it stood, from the run's record, and asks only for the turn that was
+lost. No tool is called a second time, and the model is told nothing of it. So it is with every failure of the model itself (`transient`,
+`quota`, `auth`, `unavailable`). After a result that the checks refused, or with another agent (`escalate`), the attempt starts anew.
+
 ### A used-up quota: `quota`
 
 Port 7812 answers `429` with `rate limit reached`:
@@ -612,7 +617,7 @@ same to a program that only waits. Three limits tell them apart:
 | | Written on | How long |
 |---|---|---|
 | `quiet` | an `agent`, a `tools`, an `api`, a `task`, between the braces of a `call` | nothing at all may come |
-| `timeout` | a `tools`, an `api` | one call may take |
+| `timeout` | an `agent`, a `tools`, an `api` | one whole answer of the model, or one call, may take |
 | `within` | a `task`, between the braces of a `call` | one attempt of the task, or one try of the call, may take |
 
 *Listing 10-27: films, each in its own time (main.leash)*
@@ -685,7 +690,8 @@ ok    the long one has more time than the short one  (23 events)
 - **`within: s.seconds * 20s`** is worked out for each film as its call begins:
   a scene of three seconds has a minute, one of thirty has ten. On a task,
   `within: 2m` is for one attempt, its turns and its tools together.
-- **`timeout: 10m`** stays the most that any call to this service may take.
+- **`timeout: 10m`** stays the most that any call to this service may take. On an agent it is the most that one
+  whole answer of its model may take: `quiet` lets a model write for an hour, `timeout: 3m` does not.
 
 Whichever limit is passed, the failure is `transient`, and what the program
 says of that kind is played: here, one retry, then the owner is told. The

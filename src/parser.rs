@@ -3118,7 +3118,7 @@ impl<'s> Parser<'s> {
                             &key,
                             [
                                 "provider", "model", "does", "serve", "url", "key", "headers", "system",
-                                "thinking", "tool_calls", "tools", "skills", "context", "max_tokens", "max_turns", "timeout", "quiet",
+                                "thinking", "tool_calls", "tools", "skills", "context", "max_tokens", "max_turns", "timeout", "quiet", "tries",
                                 "price", "choices", "voice", "size", "language", "takes", "hears", "max_file", "max_turn_files", "temperature", "top_p", "stop", "seed", "rules", "quarantined", "spotlight", "record"
                             ]
                             .into_iter()
@@ -8152,18 +8152,14 @@ impl<'s> Parser<'s> {
                         self.expect_sym("]")?;
                     }
                 }
-                other if route.is_some() => {
-                    return Err(format!(
-                        "line {l}: a route takes `describe`, `key`, `open`, `limit`, `origins`, `wait`, `reply`, `body`, `headers` and `scripts`, not `{other}`"
-                    ))
-                }
-                "a2a" => e.a2a = self.yes_or_no("a2a", l)?,
-                "mcp" => e.mcp = self.yes_or_no("mcp", l)?,
-                "page" => e.page = self.yes_or_no("page", l)?,
-                "files" => {
+                "streams" => {
                     let many = self.eat_sym("[");
                     while !self.is_sym("]") {
-                        e.files.push(self.string()?);
+                        let mut name = self.ident()?;
+                        if self.eat_sym(".") {
+                            name = format!("{name}.{}", self.ident()?);
+                        }
+                        e.streams.push(name);
                         if !many {
                             break;
                         }
@@ -8173,14 +8169,18 @@ impl<'s> Parser<'s> {
                         self.expect_sym("]")?;
                     }
                 }
-                "streams" => {
+                other if route.is_some() => {
+                    return Err(format!(
+                        "line {l}: a route takes `describe`, `key`, `open`, `limit`, `origins`, `wait`, `reply`, `streams`, `body`, `headers` and `scripts`, not `{other}`"
+                    ))
+                }
+                "a2a" => e.a2a = self.yes_or_no("a2a", l)?,
+                "mcp" => e.mcp = self.yes_or_no("mcp", l)?,
+                "page" => e.page = self.yes_or_no("page", l)?,
+                "files" => {
                     let many = self.eat_sym("[");
                     while !self.is_sym("]") {
-                        let mut name = self.ident()?;
-                        if self.eat_sym(".") {
-                            name = format!("{name}.{}", self.ident()?);
-                        }
-                        e.streams.push(name);
+                        e.files.push(self.string()?);
                         if !many {
                             break;
                         }

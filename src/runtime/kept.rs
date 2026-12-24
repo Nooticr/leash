@@ -615,19 +615,32 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// What the task proposes to write, worked out from its result and what
     /// it read: for each memory, the whole record as it would be; for each
     /// session, the turns as they would be.
-    pub(super) fn kept_proposals(&mut self, t: &Task, out: &Value) -> Result<Vec<Value>, String> {
+    pub(super) fn kept_proposals(
+        &mut self,
+        t: &Task,
+        a: &str,
+        out: &Value,
+    ) -> Result<Vec<Value>, String> {
         if t.kept.remembers.is_empty() {
             return Ok(vec![]);
         }
         self.scopes
             .push(HashMap::from([(t.out_name.clone(), out.clone())]));
-        let r = self.proposals_inner(t);
+        let r = self.proposals_inner(t, a);
         self.scopes.pop();
         r
     }
 
-    fn proposals_inner(&mut self, t: &Task) -> Result<Vec<Value>, String> {
+    fn proposals_inner(&mut self, t: &Task, a: &str) -> Result<Vec<Value>, String> {
         let mut out = vec![];
+        let calls = |s: &crate::ast::SessionDecl| s.calls;
+        let made = t
+            .kept
+            .remembers
+            .iter()
+            .any(|r| self.file.session(&r.name).is_some_and(calls))
+            .then(|| self.journal.with(|j| crate::work::calls(j, a)))
+            .flatten();
         for r in &t.kept.remembers {
             let shown = format!("`remembers: {}({})`", r.name, r.src);
             let key_v = self.eval(&r.key).map_err(|m| format!("{shown}: {m}"))?;
@@ -642,7 +655,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .ok_or_else(|| {
                     format!("{shown}: the task has not read `{}` for `{key}`", r.name)
                 })?;
-            let value = self.proposed(r, &shown, &stored)?;
+            let value = self.proposed(r, &shown, &stored, made.as_deref())?;
             let kind = match self.file.session(&r.name) {
                 Some(_) => "session",
                 None => "memory",
@@ -676,8 +689,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
     }
 
     /// What would be kept once `r` is written over `stored`: the record with
-    /// its new fields, or the turns with one more.
-    fn proposed(&mut self, r: &Remembers, shown: &str, stored: &Value) -> Result<Value, String> {
+    /// its new fields, or the turns with one more. `made`: the calls of the
+    /// task it is a turn of.
+    fn proposed(
+        &mut self,
+        r: &Remembers,
+        shown: &str,
+        stored: &Value,
+        made: Option<&str>,
+    ) -> Result<Value, String> {
         let mut values = vec![];
         for (field, e, src) in &r.fields {
             let v = self
@@ -723,8 +743,26 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
             }
             let mut turns = stored["turns"].as_array().cloned().unwrap_or_default();
-            turns.push(json!({"user": user, "assistant": assistant}));
+            let mut turn = json!({"user": user, "assistant": assistant});
+            let calls = match get("calls") {
+                Value::Null => json!(made),
+                said => said,
+            };
+            if s.calls && calls.as_str().is_some_and(|c| !c.is_empty()) {
+                turn["calls"] = calls;
+            }
+            turns.push(turn);
             let from = turns.len().saturating_sub(s.window);
+            // What was called long ago goes before what was said.
+            let mut weight = json!({"turns": turns[from..]}).to_string().len();
+            for turn in &mut turns[from..] {
+                if weight <= crate::memory::LIMIT {
+                    break;
+                }
+                if let Some(calls) = turn.as_object_mut().and_then(|t| t.remove("calls")) {
+                    weight -= calls.to_string().len() + r#""calls":,"#.len();
+                }
+            }
             if s.summarized {
                 // What leaves the window waits beside it for the task
                 // that summarizes it, up to a bound past which the
@@ -888,7 +926,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 None => stored.clone(),
             };
             self.scopes.push(HashMap::from([(w.name.clone(), now)]));
-            let value = self.proposed(w, &shown, &stored);
+            let value = self.proposed(w, &shown, &stored, None);
             self.scopes.pop();
             let value = value.map_err(Stop::Failed)?;
             let put = Mop::Put {

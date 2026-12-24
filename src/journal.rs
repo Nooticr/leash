@@ -879,10 +879,13 @@ impl Journal {
                 *self.failed.entry(addr.clone()).or_default() += 1;
                 *self.cost.entry(addr.clone()).or_default() += d["cost"].as_i64().unwrap_or(0);
                 let reason = d["reason"].as_str().unwrap_or("").to_string();
-                self.errs
-                    .entry(addr.clone())
-                    .or_default()
-                    .push(reason.clone());
+                // What its service did is no refusal of what it wrote.
+                if d["goes_on"].is_null() {
+                    self.errs
+                        .entry(addr.clone())
+                        .or_default()
+                        .push(reason.clone());
+                }
                 self.last_err.insert(addr.clone(), reason);
                 self.kinds
                     .entry(addr.clone())
@@ -1383,6 +1386,20 @@ impl Journal {
             .map_or(0, |(i, _)| i + 1)
     }
 
+    /// How many of the last attempts at this step, one after the other, ended
+    /// because the model of this agent could not be had: the next of its
+    /// attempts takes up the conversation where the first of them began.
+    pub fn unanswered(&self, addr: &str, agent: &str) -> u32 {
+        self.at(addr)
+            .rev()
+            .filter(|e| {
+                e["kind"] == "task.attempt_failed"
+                    || e["kind"] == "task.attempt_interrupted" && fell(e)
+            })
+            .take_while(|e| e["data"]["goes_on"] == agent)
+            .count() as u32
+    }
+
     /// Says no to a question nobody answered in time, in the engine's name.
     pub fn time_out(&mut self, id: &str) {
         let Some(ask) = self.pending().into_iter().find(|e| e["data"]["id"] == id) else {
@@ -1721,6 +1738,9 @@ impl Shared {
     pub fn failed(&self, addr: &str) -> u32 {
         self.with(|j| j.failed(addr))
     }
+    pub fn unanswered(&self, addr: &str, agent: &str) -> u32 {
+        self.with(|j| j.unanswered(addr, agent))
+    }
     pub fn recorded(&self, addr: &str, kind: &str, n: u32) -> Option<Value> {
         self.with(|j| j.recorded(addr, kind, n))
     }
@@ -1822,8 +1842,10 @@ impl Shared {
 /// before them: a resumed run does not walk the same road as the first.
 /// Whether this ends an attempt that was refused: in this run, or in the one
 /// it goes on from (`fork --failed`).
+/// (An attempt whose model could not be had was not refused: the next one goes
+/// on from its last turn, `goes_on`.)
 pub fn fell(e: &Value) -> bool {
-    e["kind"] == "task.attempt_failed"
+    e["kind"] == "task.attempt_failed" && e["data"]["goes_on"].is_null()
         || e["kind"] == "task.attempt_interrupted" && e["data"]["failed"] == true
 }
 
@@ -2123,6 +2145,7 @@ pub fn fmt_event(ev: &Value) -> String {
             )
         }
         "judge.sampled" => format!("{}: {}", s(&d["decision"]), short(&d["why"], 70)),
+        "fail.given" => short(&d["reason"], 90),
         "candidate.dropped" => format!("candidate {}: {}", d["candidate"], short(&d["reason"], 70)),
         "candidate.picked" => format!(
             "candidate {} of {}: {}",

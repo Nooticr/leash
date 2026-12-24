@@ -37,6 +37,9 @@ struct Try {
     calls: Vec<(String, Value)>,
     /// Where in `calls` those of each turn after the first begin.
     turns: Vec<usize>,
+    /// How many of its turns it was given back: those of the attempt before
+    /// it, whose model could not be had.
+    given: usize,
     /// Its answer never came: another way of a race did first.
     lost: bool,
     /// What it had written when it was stopped, or stopped by itself.
@@ -48,6 +51,7 @@ impl Try {
     /// What it calls on that turn, the first being 0. None once it has called
     /// all it does.
     fn turn(&self, n: usize) -> Option<&[(String, Value)]> {
+        let n = n.checked_sub(self.given)?;
         let from = match n {
             0 => 0,
             n => *self.turns.get(n - 1)?,
@@ -192,6 +196,8 @@ impl Tape {
         // The calls of an attempt that is gone through again, once a person
         // said yes to one of them: those it had made are not others.
         let mut again: HashMap<String, Vec<(String, Value)>> = HashMap::new();
+        // The steps whose attempt goes on from the turns of the one before.
+        let mut went_on: HashSet<String> = HashSet::new();
         let raced = events
             .iter()
             .any(|e| e["kind"] == "race.won" || e["kind"] == "race.failed");
@@ -227,6 +233,9 @@ impl Tape {
                     let Some(now) = tries.last_mut() else {
                         continue;
                     };
+                    if d["replayed"] == true && went_on.contains(&path) {
+                        now.given += 1;
+                    }
                     let had = now.calls.len();
                     // A `prompt:` is answered in words.
                     let calls = d["reply"]["calls"].as_array();
@@ -333,6 +342,10 @@ impl Tape {
                         && !text(&d["source"]).is_empty()
                         && d["kind"] != "output";
                     let was = open.insert(path.clone(), false).unwrap_or(false);
+                    match d["goes_on"].is_string() {
+                        true => went_on.insert(path.clone()),
+                        false => went_on.remove(&path),
+                    };
                     if model {
                         let why = text(&d["reason"]);
                         let why = why

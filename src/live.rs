@@ -3703,6 +3703,9 @@ impl Host for LiveHost {
         let _race = Racing::with(req.halt);
         let _quiet = Quiet::of(req.agent.quiet.as_deref());
         let _tries = crate::quiet::Tries::of(req.agent.tries);
+        // (Of a remote agent it is how long its run is waited for.)
+        let whole = req.agent.timeout.as_deref();
+        let _whole = crate::quiet::Answer::of(whole.filter(|_| req.agent.provider != "remote"));
         match req.agent.provider.as_str() {
             "anthropic" => self.anthropic(req),
             "openai" => self.openai(req),

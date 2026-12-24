@@ -217,6 +217,41 @@ pub fn of(j: &crate::journal::Journal, at: &str) -> Value {
     read(j.at(at).chain(&cut).chain(&left))
 }
 
+/// The most one answer, and the calls of one turn together, say in the
+/// conversation kept of them.
+const KEPT_ANSWER: usize = 1_000;
+const KEPT_CALLS: usize = 8_000;
+
+/// The calls made for a task, one line each, as a `session` that keeps them
+/// (`calls`) does. None: it made none.
+pub fn calls(j: &crate::journal::Journal, at: &str) -> Option<String> {
+    let work = of(j, at);
+    let calls = work["calls"].as_array()?;
+    let mut lines: Vec<String> = vec![];
+    for c in calls {
+        let said = |k: &str| c[k].as_str().unwrap_or("");
+        let how = match c["ok"] == true {
+            true => "answered",
+            false => "failed,",
+        };
+        lines.push(format!(
+            "- {} with {}: {how} {}",
+            said("tool"),
+            expr::one_line(&expr::short(&json!(said("input")), KEPT_ANSWER)),
+            expr::short(&json!(said("answer")), KEPT_ANSWER)
+        ));
+    }
+    let mut out = 0;
+    while lines[out..].iter().map(String::len).sum::<usize>() > KEPT_CALLS {
+        out += 1;
+    }
+    let mut kept = lines.split_off(out);
+    if out > 0 {
+        kept.insert(0, format!("- ({out} before these are left out)"));
+    }
+    (!kept.is_empty()).then(|| kept.join("\n"))
+}
+
 /// What is on record of a task, from the events of its place.
 pub fn read<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
     let mut calls: Vec<Value> = vec![];

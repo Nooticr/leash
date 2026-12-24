@@ -1,4 +1,4 @@
-//! `streams: [answer]` in an `expose`: the caller is sent what those tasks
+//! `streams: [answer]` in an `expose` or a `route`: the caller is sent what those tasks
 //! write while they write it, before the answer is whole and before its
 //! checks have read it.
 //!
@@ -73,6 +73,29 @@ fn named<'a>(file: &'a File, wf: &'a Workflow, name: &str) -> Result<&'a Task, S
     })
 }
 
+/// What is wrong with a route that streams, besides the names it says.
+pub fn wrong_route(file: &File, wf: &Workflow, r: &crate::ast::Route) -> Vec<String> {
+    use crate::ast::{Reply, Type};
+    let names = &r.door.streams;
+    if names.is_empty() {
+        return vec![];
+    }
+    if r.reply == Reply::Html {
+        return vec!["a page is sent whole (`reply: html`): stream to the script in it, from a route with `reply: text`, or with `reply: json`, whose events it reads".into()];
+    }
+    let of_text = |name: &&String| {
+        named(file, wf, name).is_ok_and(|t| !matches!(t.out_type.solid(), Type::Text))
+    };
+    let other = names
+        .iter()
+        .find(of_text)
+        .filter(|_| r.reply == Reply::Text);
+    other
+        .map(|name| format!("`{name}` gives no Text, and `reply: text` sends the words as they are written: with `reply: json` the caller is sent events, with what there is of the value"))
+        .into_iter()
+        .collect()
+}
+
 /// What is wrong with the names an `expose` says.
 pub fn wrong(file: &File, wf: &Workflow, e: &Expose) -> Vec<String> {
     let mut out = vec![];
@@ -138,11 +161,12 @@ pub fn any(file: &File) -> bool {
 }
 
 fn doors(file: &File) -> impl Iterator<Item = (&Workflow, &Expose)> {
-    let of = |w: &'_ Workflow| w.body.exposes.iter().any(|e| !e.streams.is_empty());
     file.workflows
         .iter()
-        .filter(move |w| of(w))
-        .flat_map(|w| w.body.exposes.iter().map(move |e| (w, e)))
+        .flat_map(|w| {
+            let routes = w.body.routes.iter().map(|r| &r.door);
+            w.body.exposes.iter().chain(routes).map(move |e| (w, e))
+        })
         .filter(|(_, e)| !e.streams.is_empty())
 }
 

@@ -27,6 +27,18 @@ that takes a file, nor one whose agents are shown a caller's text and can see pi
 - `POST /desk` with `Accept: text/event-stream` begins the run and is answered with its events: one request, not two.
 - A page of an allowed origin may send headers of its own to an endpoint.
 
+**So does whoever calls an address of your own: `route post "/api/chat" as visitor { … streams: answer  reply: text }`.**
+The body is the words, as they are written: what a page reads with `fetch` alone. An answer that a check refuses after it has begun, or a
+run that fails, breaks the body off without its end, so nobody takes half an answer for a whole one. With `reply: json` the caller is sent
+the same events as from an `expose`.
+
+**A model that was lost is asked again where it was.** An agent that had made nine calls and lost its provider before the tenth began its task
+anew on the next attempt, calls and all. It goes on now: `on fail transient { retry 3 }` asks for the turn that was lost, with the
+conversation as it stood. **`timeout: 3m` on an agent** is the most that one whole answer of its model may take, where `quiet` only sees silence.
+
+**A conversation may keep what the agent looked up: `session chat by person { window 10 turns  calls }`.** Each turn holds the
+tools that were called for it and what they answered, and `history: chat` sends them with it: a second question can be about what the first one found.
+
 **A failed run goes on from what failed: `leash fork . run.jsonl --failed --to again.jsonl`.** Every step that ended is
 kept, also those beside the one that failed, in other items of a loop or in a workflow it ran; those that failed have
 their attempts anew. A call whose outcome is not known is sent again under the key it had, so nothing is charged twice. Over
@@ -120,6 +132,12 @@ runs a run begins. `leash status` lists the `call` steps, and says that a run is
 **Tests that waited for nothing.** An answer after `then` that no call asked for fails the test, for tools as for tasks: they are counted for each set of arguments, and
 some of the programs in `compare/published` had it wrong. Where it stands there to show that nothing asked for it, count the
 calls: `expect called charge 1 time`. A test that waits without end stops after 10,000 waits and says why.
+
+**The words of a `fail "…"` reach the caller of a `route`**, as those after the `else` of a check did: they were replaced by "something went
+wrong here". The run's record has them apart, as `fail.given`.
+
+**A plain refusal is an answer.** Where a service refuses a `once` call with a 4xx, nothing was done, and the agent is told so. It was taken for a
+call whose outcome is not known, and set aside.
 
 **Smaller.** `leash run . "Ana Lee"` gives a text to a workflow of one input. An assistant that uses a program over MCP is given the result, where it
 had the whole run as text. A variable set in one branch only is optional after a `hold`, as after an `if`. A choice between words may stand in a path.

@@ -1,6 +1,8 @@
 // A shop's orders, sorted and refunded: `run.jsonl` is one run of it, kept as
 // it was written down. The model and the shop were stand-ins on this machine:
-// the model was down for one order, and the shop refused a refund once.
+// the model was down for one order, and the shop could not say once whether a
+// refund was made. (It had answered 422, which is a plain refusal by now: 503
+// was put in its place.)
 use roles { owner, clerk }
 
 type Order { id: Text, cents: Int, say: Text }

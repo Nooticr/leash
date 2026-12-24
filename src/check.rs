@@ -99,7 +99,7 @@ pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 141] = [
+pub const EVENT_KINDS: [&str; 142] = [
     "run.shown",
     "run.looked",
     "run.stopped",
@@ -217,6 +217,7 @@ pub const EVENT_KINDS: [&str; 141] = [
     "judge.sampled",
     "task.candidate",
     "candidate.dropped",
+    "fail.given",
     "candidate.picked",
     "loop.expanded",
     "item.failed",
@@ -2478,6 +2479,11 @@ impl<'a> Checker<'a> {
                 continue;
             }
             self.door(w, &r.door, &what);
+            let mut wrong = crate::aloud::wrong(self.f, w, &r.door);
+            wrong.extend(crate::aloud::wrong_route(self.f, w, r));
+            for why in wrong {
+                self.err(line, format!("{what}: {why}"));
+            }
             let mut said: Vec<&str> = vec![];
             for (name, _) in r.parts().filter(|(_, is)| *is) {
                 match input(name) {
@@ -3653,10 +3659,10 @@ impl<'a> Checker<'a> {
             }
             let gives = |setting: &str| a.given.iter().any(|(k, _)| k == setting);
             if let Some(t) = &a.timeout {
-                if a.provider != "remote" {
+                if a.does.is_some() {
                     self.err(
                         a.line,
-                        format!("agent `{}`: `timeout` is how long a task waits for a `remote` agent's run; a model's turn has its own", a.name),
+                        format!("agent `{}`: `timeout` is how long one answer of a model may take, and one with `does` has its own limit: `within:` on the task holds the whole of it", a.name),
                     );
                 } else if !crate::expr::duration_ms(t)
                     .is_some_and(|ms| (1_000..=86_400_000).contains(&ms))

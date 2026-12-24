@@ -3376,7 +3376,7 @@ call render(scene: s.id) -> file: Url { within: s.seconds * 20s  quiet: 15s  on 
 | | Written on | Bounds |
 |---|---|---|
 | `quiet` | an `agent`, a `tools`, an `api`; a `task`, a `call` | how long nothing at all may come |
-| `timeout` | a `tools`, an `api`, a `remote` agent | one call, from its start to its end |
+| `timeout` | an `agent`, a `tools`, an `api` | one answer of the model, one call: from its start to its end |
 | `within` | a `task`, a `call` | one attempt of the task, or one try of the call |
 
 - **`quiet: 20s`** (1 second to 24 hours) tells what has stopped from what takes long. Any sign
@@ -3390,6 +3390,10 @@ call render(scene: s.id) -> file: Url { within: s.seconds * 20s  quiet: 15s  on 
 - **On a step**, `quiet` stands in the place of what its agent and its tools say: a task that thinks
   long may have more, one item of a loop its own (`quiet: item.pages * 10s`), and every `call` of a
   workflow the same (`calls { quiet: 20s }`).
+- **`timeout: 2m`** on an agent (1 second to 24 hours) is for one whole answer of its model, its
+  thinking and its tool calls included, however lively it is: a model that writes without end is stopped by it, not
+  by `quiet`. A task of several turns has the time anew for each. On a `remote` agent it is how long the run on the other side is waited for (10m
+  when unsaid). Refused on an agent that hears, speaks or draws (`does`), which has a limit of its own.
 - **`within: 2m`** (1 second to 1 day), or a number of the run's times a duration (`within: n *
   1s`), worked out as each attempt begins: an item of a loop has the time that is its own. The
   time a person takes to approve a call is not counted, and the attempt has its time again after
@@ -3398,7 +3402,7 @@ call render(scene: s.id) -> file: Url { within: s.seconds * 20s  quiet: 15s  on 
   its connection closed: the service sees it go, and a model stops writing what nobody reads. The tools of the engine
   that go out (`fetch_page`, `web_search`) are held to `within` and `quiet` like the others.
 - **What it is, when it is over.** A failure of kind `transient` (§7): *it went quiet: nothing came for 20s*,
-  *it was not done within 2m*. The engine does not ask again by itself after one: `on fail
+  *it was not done within 2m*, *its answer was not done within 2m (`timeout`)*. The engine does not ask again by itself after one: `on fail
   transient { retry 2 }` does. A call that does its thing `once` goes again under the same key. That a call was
   given up does not say that nothing was done: the service may have done it.
 - In a test, `task film takes 20m returns …` and `tool render takes 1h returns …` go past a `within`, and
@@ -6955,6 +6959,13 @@ holds.
 - `wait` and `backoff` are written only in a section for a kind
   (`on fail transient { retry 3 backoff 2s }`); the plain `on fail` refuses
   them.
+- **A retry goes on where the model was lost.** Where the model itself did not answer (`transient`, `quota`, `auth`, `unavailable`:
+  its provider was down, its answer broke off or took longer than `timeout`), the next attempt keeps the conversation: what
+  the agent had said, the tools it had called and what they answered are read from the journal, and only the
+  turn that was lost is asked for again. Nothing is told to the model of it: it did nothing wrong. The attempt has its
+  turns, its `within` and its limits anew. It begins from the beginning after any other failure (a result
+  refused, a tool, a limit), with another agent (`escalate`), once its own `within` is over, for an
+  agent whose words are not kept (`record: result`), and for a candidate of a `best of`. `task.attempt_failed` says so (`goes_on`, with the agent).
 - `wait` and `backoff` hold the work **before each retry**. The wait before
   retry *n* is the `wait`, plus the `backoff` doubled each time
   (`backoff 2s` is 2s, 4s, 8s, ...; at most an hour for the backoff, or as long as the
@@ -9445,6 +9456,15 @@ for a memory. In a test, a session is given as the list of its turns
 (`given chat("t-1") = [ChatTurn { user: "Hi", assistant: "Hello" }]`), and
 `expect chat.first.len == 2` reads the turns of its first conversation.
 
+**The tools of earlier turns: `calls`.** A turn holds what was said and what was answered. An agent asked
+"which of them was cheapest?" has only its own words of what it looked up. With `calls` in the
+braces of the session, a turn has a third field, `calls: Text?`: what the agent called for it, with what, and what
+came back, a line each (1000 characters of an answer at most, 8000 of a turn, the oldest left out first). The engine
+writes it when a task's `remembers` adds the turn; a step says it itself (`remember chat(id) { user: q
+assistant: a  calls: work(reply).log }`), or leaves it out. `history: chat` sends it with the turn, on the user's side: it is
+what came from outside. It is untrusted, as the turn is, and is the first to go where a conversation weighs too much (64
+KB). What the tools of a customer's turn answered is kept as long as the turn: `keep`, `redact` and `erase` hold for it.
+
 A conversation that grows past its window loses its oldest turns, unless the
 session says `summarized`: then the turns that leave wait beside the window
 (`"leaving"` in what is kept) for a task that reads them as `chat(t)
@@ -9929,7 +9949,7 @@ by without being judged), so that a test can play a run that is passed over. `ex
 `task.attempt_failed`, `task.failed`, `ensure.failed`, `ensure.passed`, `should.asked`, `should.unmet`, `judge.voted`,
 `judge.sampled`, `task.candidate`, `candidate.dropped`, `candidate.picked`,
 `output.rejected`, `output.fixed`, `output.taken`, `tool.called`, `tool.denied`,
-`context.trimmed`, `task.reused`, `gate.blocked`, `notify.sent`, `branch.taken`, `memory.read`, `memory.forgotten`,
+`context.trimmed`, `task.reused`, `gate.blocked`, `notify.sent`, `branch.taken`, `fail.given`, `memory.read`, `memory.forgotten`,
 `memory.written`, `knowledge.retrieved`, `data.masked`, `data.denied`,
 `spotlight.applied`, `task.made`, `workflow.made`, `made.refused`. `expect told describe "text"` holds if the agent of task
 `describe` was sent that text in its first message of any attempt, or as the answer to a
@@ -12817,6 +12837,7 @@ workflow show_ticket(id: Text, browser: Text?) -> HttpReply {
     origins:  ["https://app.example.com"]    // pages that may call; or  any
     wait:     20s                            // 0s to 10m: how long a request is held
     reply:    html                           // json (when unsaid), html or text
+    streams:  [answer]                       // tasks whose words are sent as they are written (not with html)
     scripts:  [ticket_js]                    // for a page: the scripts of the program that run in it
     headers:  { browser: "User-Agent" }      // an input read from a header of the request
     describe: "One ticket, as a page"
@@ -12864,6 +12885,14 @@ location: Text?, type: Text? }`, a type the program has once it has a route, say
 to 599, where a `3xx` leads, and what the body is where `reply:` does not say it (`type: "text/csv"`; not a page, which `reply: html` is). `location` is a path of this server or an `https` address of a host in the policy's `egress
 allow`; any other makes the answer a 500, and is not sent. Under `reply: json`, a body that is JSON already is sent as it
 is, and any other text as a JSON text.
+
+**An answer that comes as it is written: `streams`.** It names tasks, as for an `expose`. With `reply: text` the body
+is their words, plain, as a model writes them (`transfer-encoding: chunked`), a blank line between two turns: what
+`fetch` reads piece by piece, or `curl -N` prints. With `reply: json` it is the events that an `expose` sends (§ above:
+`token`, `partial`, `taken_back`, `done`). A page is sent whole (`reply: html` with `streams` is refused), and a
+script in it reads such a route. What was sent as text cannot be taken back: where a check refuses an answer already begun, or the run
+fails after it, the body **breaks off without its end**, and the client sees a failed request, never an answer that
+looks whole. A run that wrote nothing by its end, or by `wait`, is answered as by any route. The run goes on if its caller leaves.
 
 | Status | When |
 |---|---|

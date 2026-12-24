@@ -3069,6 +3069,14 @@ fn play_run<'f>(
             .iter()
             .any(|s| matches!(s, TestStep::Expect(e, ..) if of(e)))
     };
+    let made = |tool: &str| {
+        journal.events.iter().any(|e| {
+            let full = e["data"]["tool"].as_str().unwrap_or("");
+            e["kind"] == "tool.called"
+                && e["data"]["by"] != "ensure"
+                && (full == tool || full.rsplit('.').next() == Some(tool))
+        })
+    };
     for (i, s) in test.steps.iter().enumerate() {
         if let (TestStep::Signal(name, _, _), false) = (s, used[i]) {
             report.failures.push(format!(
@@ -3139,11 +3147,13 @@ fn play_run<'f>(
             // The same for a tool: no call, with whatever arguments, came as
             // far as its last answers. (Not where the test counts its calls:
             // the answer is there to show that nothing asked for it. Nor
-            // where the run failed, and stopped what else was under way.)
+            // where the run failed, and stopped what else was under way; nor
+            // of a tool that only checks: `expect called` does not see it.)
             TestStep::Tool(n, says, _)
                 if played.contains(&i)
                     && !matches!(state, "failed" | "cancelled")
                     && !counted(n)
+                    && made(n)
                     && reached(i).is_some_and(|k| k + 1 < says.len()) =>
             {
                 let got = reached(i).unwrap_or(0) + 1;

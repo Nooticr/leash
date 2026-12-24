@@ -7527,13 +7527,19 @@ fn routed(
         }
     };
     let path = format!("{}/{id}.jsonl", server.runs);
-    let v = view_after(
-        file,
-        &path,
-        &id,
-        e,
-        Duration::from_millis(endpoint::wait_ms(e)),
-    );
+    let mut wait = Duration::from_millis(endpoint::wait_ms(e));
+    if !e.streams.is_empty() {
+        let feed = crate::aloud::Feed::new(file, (wf, e), &path, &id, 0);
+        if how == Reply::Json {
+            return caller_events(stream, feed, None, &headers);
+        }
+        if words_as_written(stream, feed, wait, &headers)? {
+            return Ok(());
+        }
+        // Nothing was written that it could be sent: it is answered whole.
+        wait = Duration::ZERO;
+    }
+    let v = view_after(file, &path, &id, e, wait);
     let said = |v: &Value| match v {
         Value::Null => String::new(),
         Value::String(s) if how != Reply::Json => s.clone(),
@@ -8801,7 +8807,7 @@ fn tasks_listed(
 fn stream_head(headers: &[(&str, String)]) -> String {
     crate::serve_ops::streaming(200);
     let mut head = format!(
-        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncache-control: no-cache\r\nconnection: close\r\n{}",
+        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncache-control: no-cache\r\nx-accel-buffering: no\r\nconnection: close\r\n{}",
         request_id_header()
     );
     for (k, v) in headers {
@@ -8880,6 +8886,64 @@ fn task_events(
             write!(stream, ": waiting\n\n")?;
             stream.flush()?;
         }
+    }
+}
+
+/// What the tasks a route `streams` write, as they write it: a plain text
+/// that comes in pieces. False: the run ended, asked somebody, or was waited
+/// for long enough, before there was any, and nothing was sent.
+///
+/// What was sent cannot be taken back. Where a check refuses an answer that
+/// was begun, or the run fails, the text is broken off without its end: the
+/// caller sees that the request failed, and not an answer that looks whole.
+fn words_as_written(
+    mut stream: &Conn,
+    mut feed: crate::aloud::Feed,
+    wait: Duration,
+    headers: &[(&str, String)],
+) -> std::io::Result<bool> {
+    let until = std::time::Instant::now() + wait;
+    let mut began = false;
+    let mut of = Value::Null;
+    loop {
+        for (_, ev) in feed.more() {
+            match ev["type"].as_str().unwrap_or("") {
+                "token" => {
+                    let mut text = ev["text"].as_str().unwrap_or("").to_string();
+                    if text.is_empty() {
+                        continue;
+                    }
+                    if !began {
+                        let head = stream_head(headers)
+                            .replacen("text/event-stream", "text/plain; charset=utf-8", 1)
+                            .replacen("\r\n\r\n", "\r\nx-content-type-options: nosniff\r\ntransfer-encoding: chunked\r\n\r\n", 1);
+                        stream.write_all(head.as_bytes())?;
+                    } else if ev["begins"] == true || ev["path"] != of {
+                        // Another turn, or another task.
+                        text.insert_str(0, "\n\n");
+                    }
+                    began = true;
+                    of = ev["path"].clone();
+                    write!(stream, "{:x}\r\n{text}\r\n", text.len())?;
+                    stream.flush()?;
+                }
+                "taken_back" | "failed" | "cancelled" if began => {
+                    crate::serve_ops::close_after();
+                    return Ok(true);
+                }
+                "done" | "ask" | "waiting" if began => {
+                    stream.write_all(b"0\r\n\r\n")?;
+                    stream.flush()?;
+                    return Ok(true);
+                }
+                "ask" => return Ok(false),
+                _ => {}
+            }
+        }
+        if feed.over || (!began && std::time::Instant::now() >= until) {
+            return Ok(false);
+        }
+        std::thread::sleep(feed.pace());
     }
 }
 

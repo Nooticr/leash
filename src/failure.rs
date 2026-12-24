@@ -112,6 +112,9 @@ pub struct Failure {
     pub reason: String,
     /// What the service asked us to wait, from `Retry-After`.
     pub wait_ms: Option<u64>,
+    /// The agent whose model could not be had in the middle of its work: its
+    /// next attempt goes on from there.
+    pub goes_on: Option<Box<str>>,
 }
 
 impl Failure {
@@ -123,6 +126,7 @@ impl Failure {
             status: None,
             reason: reason.to_string(),
             wait_ms: None,
+            goes_on: None,
         }
     }
 
@@ -136,6 +140,7 @@ impl Failure {
             status,
             reason: msg.to_string(),
             wait_ms: retry_after_ms(msg),
+            goes_on: None,
         }
     }
 
@@ -148,7 +153,16 @@ impl Failure {
             status,
             reason: msg.to_string(),
             wait_ms: retry_after_ms(msg),
+            goes_on: None,
         }
+    }
+
+    /// Whether the model was not there to answer, whatever it was asked.
+    pub fn unanswered(&self) -> bool {
+        matches!(
+            self.kind,
+            FailKind::Transient | FailKind::Quota | FailKind::Auth | FailKind::Unavailable
+        )
     }
 
     /// As it goes on the `task.attempt_failed` event.
@@ -165,6 +179,9 @@ impl Failure {
         }
         if let Some(w) = self.wait_ms {
             d["wait_ms"] = w.into();
+        }
+        if let Some(agent) = &self.goes_on {
+            d["goes_on"] = agent.as_ref().into();
         }
         d
     }
@@ -280,6 +297,8 @@ fn by_words(msg: &str) -> FailKind {
             "was not done within",
             "connection reset",
             "connection closed",
+            "body closed before",
+            "the stream broke off",
             "broken pipe",
             "unexpected eof",
             "overloaded",

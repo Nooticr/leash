@@ -10,6 +10,9 @@ use serde_json::Value;
 /// several models refuse a conversation the agent begins.
 const BEFORE: &str = "(What was said before this is not shown.)";
 
+/// What stands before the calls an agent made in an earlier turn.
+const CALLED: &str = "(What you called then, before you answered:)";
+
 /// Who says it, in a record of a conversation.
 const ROLES: [&str; 2] = ["user", "assistant"];
 
@@ -84,7 +87,15 @@ pub fn messages(v: &Value) -> (Vec<Msg>, Option<String>) {
         match turn["role"].as_str() {
             Some(role) => add(role == "assistant", &turn["text"]),
             None => {
-                add(false, &turn["user"]);
+                // What its tools answered came to it from that side too.
+                match turn["calls"].as_str().filter(|c| !c.trim().is_empty()) {
+                    Some(calls) => {
+                        let user = turn["user"].as_str().unwrap_or("").trim_end();
+                        let said = format!("{user}\n\n{CALLED}\n{calls}");
+                        add(false, &Value::String(said.trim_start().to_string()))
+                    }
+                    None => add(false, &turn["user"]),
+                }
                 add(true, &turn["assistant"]);
             }
         }

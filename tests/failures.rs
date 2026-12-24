@@ -1438,7 +1438,7 @@ test "check" { run by_check(who: "a") as app
 test "beside" { run beside(who: "a") as app
   tool charge when who == "a" fails "HTTP 422: no" then returns "charged"
   tool charge when who == "b" returns "charged"
-  answer ok with approve  expect result == "paid=1 refused=1" }
+  answer ok with approve  expect called charge(who: "a") 1 time  expect result == "paid=1 refused=1" }
 test "refused" { run turned(who: "a") as app
   tool charge returns "charged"
   answer ok with reject  signal go("1")  expect result == "paid=0 refused=1" }
@@ -1457,10 +1457,10 @@ workflow through(who: Text) -> Text {
 workflow pay(who: Text) -> Text { call charge(who: who) -> r: Text  return r }
 test "first" { run charged_first(who: "a") as app
   tool charge fails "HTTP 422: no" then returns "charged"
-  signal go("1")  expect result == "paid=0 refused=1" }
+  signal go("1")  expect called charge 1 time  expect result == "paid=0 refused=1" }
 test "through" { run through(who: "a") as app
   tool charge fails "HTTP 422: no" then returns "charged"
-  signal go("1")  expect result == "paid=0 refused=1" }
+  signal go("1")  expect called charge 1 time  expect result == "paid=0 refused=1" }
 "#;
     played(src);
 }
@@ -1489,7 +1489,7 @@ test "a server that is down" { run w()  tool t fails "500 x"  expect result == "
 test "an answer of another shape" { run w()  tool t returns { wrong: 1 }  expect result == "skipped" }
 test "the second is right" { run w()  tool t returns { wrong: 1 } then returns R { id: "7" }  expect result == "7" }
 test "what is done once is not asked again" { run once_only()
-  tool o returns { wrong: 1 } then returns R { id: "7" }  expect result == "skipped" }
+  tool o returns { wrong: 1 } then returns R { id: "7" }  expect called o 1 time  expect result == "skipped" }
 test "held back" { run held()  tool t returns { wrong: 1 } then returns R { id: "7" }  expect result == R { id: "7" } }
 test "and with nothing said" { run held()  tool t returns { wrong: 1 }  expect failed "what it answered is not a R" }
 "#;

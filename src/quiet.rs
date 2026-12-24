@@ -31,11 +31,13 @@ pub(crate) struct Watch {
     step: Option<Duration>,
     /// When the time is over, and how long it was.
     due: Option<(Instant, Duration)>,
+    /// The same of the one answer of a model under way (`timeout` of its agent).
+    answer: Option<(Instant, Duration)>,
 }
 
 thread_local! {
     static WATCH: std::cell::RefCell<Watch> = const {
-        std::cell::RefCell::new(Watch { race: None, quiet: None, step: None, due: None })
+        std::cell::RefCell::new(Watch { race: None, quiet: None, step: None, due: None, answer: None })
     };
 }
 
@@ -71,6 +73,27 @@ impl Quiet {
             w.quiet = w.step.or(quiet);
         });
         Quiet
+    }
+}
+
+/// While it stands, one answer of a model is not waited for any longer than
+/// its agent says (`timeout: 2m`).
+pub(crate) struct Answer;
+
+impl Answer {
+    pub(crate) fn of(said: Option<&str>) -> Answer {
+        let due = said.and_then(crate::expr::duration_ms).map(|ms| {
+            let long = Duration::from_millis(ms.max(0) as u64);
+            (Instant::now() + long, long)
+        });
+        WATCH.with(|w| w.borrow_mut().answer = due);
+        Answer
+    }
+}
+
+impl Drop for Answer {
+    fn drop(&mut self) {
+        WATCH.with(|w| w.borrow_mut().answer = None);
     }
 }
 
@@ -162,10 +185,13 @@ pub(crate) fn allowed() -> Option<u64> {
 /// `limit`, or what is left of the time of the step under way when that is
 /// less.
 pub(crate) fn at_most(limit: Duration) -> Duration {
-    let due = WATCH.with(|w| w.borrow().due);
-    due.map_or(limit, |(at, _)| {
-        limit.min(at.saturating_duration_since(Instant::now()))
-    })
+    let (due, answer) = WATCH.with(|w| (w.borrow().due, w.borrow().answer));
+    [due, answer]
+        .into_iter()
+        .flatten()
+        .fold(limit, |l, (at, _)| {
+            l.min(at.saturating_duration_since(Instant::now()))
+        })
 }
 
 /// Why the step under way is over, if the time it had is.
@@ -177,6 +203,14 @@ pub(crate) fn overdue() -> Option<String> {
 pub(crate) fn late(ms: u64) -> String {
     let long = crate::runtime::spelled(ms);
     format!("it was not done within {long}, and it was not waited for any longer")
+}
+
+/// What a model whose answer took longer than its agent allows failed with.
+fn late_answer(ms: u64) -> String {
+    let long = crate::runtime::spelled(ms);
+    format!(
+        "its answer was not done within {long} (`timeout`), and it was not waited for any longer"
+    )
 }
 
 /// How long the wait under way may hear nothing, if the program says.
@@ -194,7 +228,7 @@ pub(crate) fn said(quiet: Duration) -> String {
 pub(crate) fn watched() -> Option<Watch> {
     WATCH.with(|w| {
         let w = w.borrow();
-        (w.race.is_some() || w.quiet.is_some() || w.due.is_some()).then(|| w.clone())
+        (w.race.is_some() || w.quiet.is_some() || w.ends()).then(|| w.clone())
     })
 }
 
@@ -202,7 +236,7 @@ impl Watch {
     /// Whether something else than a silence may end the wait: another way of
     /// its race, or the time its step has.
     pub(crate) fn ends(&self) -> bool {
-        self.race.is_some() || self.due.is_some()
+        self.race.is_some() || self.due.is_some() || self.answer.is_some()
     }
 
     pub(crate) fn lost(&self) -> bool {
@@ -219,8 +253,13 @@ impl Watch {
     }
 
     fn overdue(&self) -> Option<String> {
-        let (at, long) = self.due?;
-        (Instant::now() >= at).then(|| late(long.as_millis() as u64))
+        let over = |due: Option<(Instant, Duration)>| {
+            due.filter(|(at, _)| Instant::now() >= *at)
+                .map(|(_, long)| long.as_millis() as u64)
+        };
+        over(self.due)
+            .map(late)
+            .or_else(|| over(self.answer).map(late_answer))
     }
 
     /// Why to stop asking again, whatever the last try gave.
@@ -237,10 +276,13 @@ impl Watch {
             None => Duration::from_secs(1),
         };
         let quiet = self.quiet.map(|q| q.saturating_sub(silent));
-        let due = self
-            .due
-            .map(|(at, _)| at.saturating_duration_since(Instant::now()));
-        let next = [quiet, due].into_iter().flatten().fold(soon, Ord::min);
+        let left = |due: Option<(Instant, Duration)>| {
+            due.map(|(at, _)| at.saturating_duration_since(Instant::now()))
+        };
+        let next = [quiet, left(self.due), left(self.answer)]
+            .into_iter()
+            .flatten()
+            .fold(soon, Ord::min);
         next.max(Duration::from_millis(1))
     }
 }

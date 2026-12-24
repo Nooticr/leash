@@ -1201,6 +1201,56 @@ allow`: a stranger who chooses part of an address cannot send your visitors else
 What a visitor may get wrong is worth an answer of its own: return a 400 with your words, and keep
 `ensure` for what should not happen.
 
+### An answer that comes as it is written
+
+A person who waits for a long answer would rather read it as it comes. `streams` names the tasks whose words the caller is
+sent while a model writes them:
+
+*Listing 15-5d: a chat at an address of your own (chat/main.leash)*
+
+```leash
+use roles { owner, visitor }
+
+agent clerk { provider: anthropic  model: "claude-haiku-5-5" }
+
+workflow chat(question: Text) -> Text {
+  route post "/api/chat" as visitor {
+    open:    yes
+    limit:   20 per minute
+    origins: ["https://app.example.com"]
+    streams: answer
+    reply:   text
+  }
+  agent: clerk
+  task answer -> a: Text {
+    goal: "Answer: {question}"
+    ensure a.words <= 300
+  }
+  return a
+}
+
+test "it answers" {
+  run chat(question: "Are you open on Sunday?") as visitor
+  task answer returns "Yes, from ten to four."
+  expect result == "Yes, from ten to four."
+}
+```
+
+With `reply: text` the body is the words themselves, piece by piece. A page reads it with nothing but the browser's own:
+
+```js,fragment
+const r = await fetch("/api/chat", { method: "POST", body: JSON.stringify({ question }) });
+const words = r.body.pipeThrough(new TextDecoderStream()).getReader();
+for (let p; !(p = await words.read()).done; ) out.textContent += p.value;
+```
+
+What was sent cannot be taken back. Where a check refuses an answer that has begun, or the run fails, the body **breaks off
+without its end**: the last `read()` above throws, and the page can say so and ask again. It never takes half an
+answer for a whole one. To show the second try in place of the first, leave `reply` out: the caller is
+then sent [events](#the-answer-as-it-is-written-streams), `taken_back` among them, at this same address.
+
+A run that wrote nothing that could be sent (it returned before it asked a model) is answered as by any other route. A page (`reply: html`) is sent whole.
+
 ### Writing HTML safely
 
 What goes into a page may be anybody's text, a model's included. Two methods write it so that it cannot become part of the page:

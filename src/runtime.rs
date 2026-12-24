@@ -4547,6 +4547,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let why = self
                         .text_of(text, "the reason of this `fail`")
                         .map_err(Stop::Failed)?;
+                    // Its words are the program's own, and may be told to
+                    // whoever asked: they are kept apart from the reasons the
+                    // engine gives.
+                    if self.journal.recorded(addr, "fail.given", 0).is_none() {
+                        let d = json!({ "reason": why });
+                        self.emit(addr, path, "fail.given", 0, d);
+                    }
                     return Err(Stop::Failed(why));
                 }
                 Step::Say(say) => {
@@ -8889,7 +8896,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             0 => String::new(),
             c => format!("c{c}"),
         };
-        let turn_key = format!("{}:{a}:{}{ctag}", self.run_id, self.journal.failed(a));
+        // An attempt whose model could not be had goes on in this one: its
+        // turns are read back, and the one nobody answered is asked again.
+        let before = self.journal.failed(a) - self.journal.unanswered(a, &agent.name);
+        let turn_key = format!("{}:{a}:{before}{ctag}", self.run_id);
         let mut turns = 0i64;
 
         // An agent that says it calls no tools is not given a task that
@@ -9274,6 +9284,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         let mut f = Failure::of_model(&agent.name, &said);
                         // A model answers for its provider, not a tool set.
                         f.source = agent.provider.clone();
+                        // Not past the time the attempt has: another begins
+                        // from the beginning. Nor where its words are not
+                        // kept, or are one candidate of several.
+                        let goes_on = f.unanswered()
+                            && !agent.unrecorded
+                            && self.picking.cand == 0
+                            && crate::quiet::overdue().is_none();
+                        f.goes_on = goes_on.then(|| agent.name.as_str().into());
                         Fault::Kinded(f, turns)
                     })
             };
@@ -13718,7 +13736,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         // What the task proposes to write to memory, worked out now from
         // its result, and written once its line is on the record.
-        let remembers = match self.kept_proposals(t, &v) {
+        let remembers = match self.kept_proposals(t, a, &v) {
             Ok(r) => r,
             Err(m) => return self.task_failed(a, p, &m),
         };

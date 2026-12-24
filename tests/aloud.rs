@@ -124,6 +124,21 @@ workflow desk(q: Text) -> Text {
   return a
 }
 
+workflow chat(q: Text) -> Text {
+  route post "/chat" as visitor { open: yes  streams: say  reply: text  origins: ["https://app.example.com"] }
+  route get "/chat/{q}" as visitor { open: yes  streams: say }
+  agent: clerk
+  on fail { retry 1  notify owner "x"  abort }
+  if q == "short" { return "Nothing was asked of a model." }
+  if q == "wrong" { fail "that is not it" }
+  task say -> a: Text {
+    prompt: "{q} ;"
+    ensure !a.contains("not know") else "say yes"
+  }
+  if a.contains("ask") { ask owner -> ok: Approval { label: "This?" } }
+  return a
+}
+
 workflow spotted() -> Whales {
   expose "/whales" as visitor { open: yes  streams: spot }
   expose "/kept" as visitor { key: ALOUD_TEST_KEY }
@@ -479,6 +494,88 @@ fn another_agent_is_sent_it_as_an_artifact_that_grows() {
     assert_eq!(text, "Yes, it is", "{all:?}");
 }
 
+/// What a route that `streams` sends, piece by piece, and whether it was
+/// ended or broken off.
+fn words(q: &str) -> (u16, String, Vec<String>, bool) {
+    let (base, _) = server();
+    let mut s = TcpStream::connect(base.trim_start_matches("http://")).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    let body = json!({ "q": q }).to_string();
+    write!(s, "POST /chat HTTP/1.1\r\nhost: x\r\norigin: https://app.example.com\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}", body.len()).unwrap();
+    let mut r = BufReader::new(s);
+    let (mut head, mut line) = (String::new(), String::new());
+    while r.read_line(&mut line).unwrap() > 2 {
+        head.push_str(&line);
+        line.clear();
+    }
+    let status = head.split(' ').nth(1).unwrap().parse().unwrap();
+    let head = head.to_ascii_lowercase();
+    if !head.contains("transfer-encoding: chunked") {
+        let n = head.split("content-length: ").nth(1).unwrap();
+        let mut whole = vec![0; n.split("\r\n").next().unwrap().parse().unwrap()];
+        r.read_exact(&mut whole).unwrap();
+        return (status, head, vec![String::from_utf8(whole).unwrap()], true);
+    }
+    let mut out = vec![];
+    loop {
+        line.clear();
+        if r.read_line(&mut line).unwrap_or(0) == 0 {
+            return (status, head, out, false);
+        }
+        let n = usize::from_str_radix(line.trim(), 16).unwrap();
+        let mut piece = vec![0; n + 2];
+        r.read_exact(&mut piece).unwrap();
+        if n == 0 {
+            return (status, head, out, true);
+        }
+        out.push(String::from_utf8(piece[..n].to_vec()).unwrap());
+    }
+}
+
+#[test]
+fn a_route_sends_the_words_themselves() {
+    let (status, head, said, ended) = words("say: Good| morning|, José| and| all");
+    assert_eq!((status, ended), (200, true), "{head}");
+    assert!(said.len() >= 2, "in pieces: {said:?}");
+    assert_eq!(said.concat(), "Good morning, José and all");
+    assert!(head.contains("content-type: text/plain; charset=utf-8"));
+    assert!(head.contains("access-control-allow-origin: https://app.example.com"));
+    // One that asks somebody has said what it had to say.
+    let (_, _, said, ended) = words("say: I| ask");
+    assert_eq!((said.concat().as_str(), ended), ("I ask", true));
+    // Nothing was written: it is answered as any route.
+    let (status, head, said, _) = words("short");
+    assert_eq!(status, 200, "{head}");
+    assert_eq!(said, ["Nothing was asked of a model."]);
+    let (status, _, said, _) = words("wrong");
+    assert_eq!((status, said.concat().as_str()), (500, "that is not it"));
+}
+
+/// What was sent cannot be taken back: the text has no end, and no client
+/// takes it for a whole one.
+#[test]
+fn an_answer_refused_after_it_was_sent_is_broken_off() {
+    let (status, _, said, ended) = words("first: I| would| not| know ;\nsay: Yes|, it| is");
+    assert_eq!((status, ended), (200, false), "{said:?}");
+    assert_eq!(said.concat(), "I would not know");
+}
+
+#[test]
+fn a_route_that_answers_with_json_sends_events() {
+    let (base, _) = server();
+    let r = ureq::get(&format!(
+        "{base}/chat/first:%20I%7C%20not%20know%20;say:%20Yes%7C,%20it%20is"
+    ))
+    .timeout(Duration::from_secs(20))
+    .call()
+    .unwrap();
+    assert_eq!(r.header("content-type"), Some("text/event-stream"));
+    let all: Vec<Value> = events(r, |_| false).into_iter().map(|(_, v)| v).collect();
+    assert!(kinds(&all).contains(&"taken_back"), "{all:?}");
+    assert_eq!(held(&all)["say"], "Yes, it is");
+    assert_eq!(all.last().unwrap()["result"], "Yes, it is");
+}
+
 #[test]
 fn a_page_is_let_send_the_headers_it_asks_for() {
     let (base, _) = server();
@@ -524,6 +621,16 @@ fn what_streams_names_is_held_to_what_can_be_sent() {
     let e = with(list, "[jot]");
     assert!(e.contains("`note.jot`"), "{e}");
     assert!(with(list, "[answer, answer]").contains("twice"));
+    let route = "streams: say  reply: text";
+    let e = with(route, "streams: sya  reply: text");
+    assert!(e.contains("route post") && e.contains("`sya`"), "{e}");
+    let e = with(route, "streams: say  reply: html");
+    assert!(e.contains("a page is sent whole"), "{e}");
+    let e = with(
+        "expose \"/kept\"",
+        "route get \"/seen\" as visitor { open: yes  reply: text  streams: spot }\n  expose \"/kept\"",
+    );
+    assert!(e.contains("`spot` gives no Text"), "{e}");
     let e = with(
         "task spot -> w: Whales {",
         "task spot -> w: Whales {\n    by: quiet",

@@ -49,11 +49,17 @@ impl<'s> Parser<'s> {
             // `lessons copy_lessons { window 5  keep 90d }`: a session the
             // engine writes, one turn for each result refused.
             let name = self.ident()?;
-            let (keep, redact, erasable, window, _, summarized) =
+            let (keep, redact, erasable, window, _, (summarized, calls)) =
                 self.kept_body(line, &name, true)?;
-            if summarized {
+            if summarized || calls {
                 return Err(format!(
-                    "line {line}: `summarized` is for a session: a lessons store keeps examples, and lets the oldest go"
+                    "line {line}: `{}` is for a session: a lessons store keeps examples{}",
+                    if calls { "calls" } else { "summarized" },
+                    if calls {
+                        ", and no conversation"
+                    } else {
+                        ", and lets the oldest go"
+                    },
                 ));
             }
             f.sessions.push(SessionDecl {
@@ -64,6 +70,7 @@ impl<'s> Parser<'s> {
                 redact,
                 erasable,
                 summarized: false,
+                calls: false,
                 lessons: true,
                 line,
             });
@@ -71,7 +78,7 @@ impl<'s> Parser<'s> {
             let name = self.ident()?;
             self.expect_kw("by")?;
             let by = self.ident()?;
-            let (keep, redact, erasable, window, _, summarized) =
+            let (keep, redact, erasable, window, _, (summarized, calls)) =
                 self.kept_body(line, &name, true)?;
             f.sessions.push(SessionDecl {
                 name,
@@ -81,6 +88,7 @@ impl<'s> Parser<'s> {
                 redact,
                 erasable,
                 summarized,
+                calls,
                 lessons: false,
                 line,
             });
@@ -149,12 +157,12 @@ impl<'s> Parser<'s> {
         bool,
         Option<usize>,
         Option<String>,
-        bool,
+        (bool, bool),
     )> {
         let (mut keep, mut redact, mut erasable, mut window) = (None, vec![], false, None);
-        let (mut recall, mut summarized) = (None, false);
+        let (mut recall, mut summarized, mut calls) = (None, false, false);
         if !self.eat_sym("{") {
-            return Ok((keep, redact, erasable, window, recall, summarized));
+            return Ok((keep, redact, erasable, window, recall, (false, false)));
         }
         while !self.is_sym("}") {
             let l = self.line();
@@ -217,12 +225,15 @@ impl<'s> Parser<'s> {
                 // summarize them (`reads: [chat(t) leaving]`).
                 self.bump();
                 summarized = true;
+            } else if session && self.is_kw("calls") {
+                self.bump();
+                calls = true;
             } else {
                 return Err(format!(
                     "line {l}: {} `{name}` takes {}, found {}",
                     if session { "session" } else { "memory" },
                     if session {
-                        "`window 20 turns`, `summarized`, `keep 30d`, `redact emails after 7d` and `erase on request`"
+                        "`window 20 turns`, `calls`, `summarized`, `keep 30d`, `redact emails after 7d` and `erase on request`"
                     } else {
                         "`keep 365d`, `redact emails after 30d`, `erase on request` and `recall by <agent>`"
                     },
@@ -233,7 +244,7 @@ impl<'s> Parser<'s> {
         }
         let _ = line;
         self.expect_sym("}")?;
-        Ok((keep, redact, erasable, window, recall, summarized))
+        Ok((keep, redact, erasable, window, recall, (summarized, calls)))
     }
 
     /// `reads: [ticket, customer(c.id)]`: names of values, and memories or

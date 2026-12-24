@@ -323,7 +323,7 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
     let mut wrong = vec![];
     for s in &file.sessions {
         match file.types.iter().find(|t| t.name == s.turn_type()) {
-            Some(t) if t.line == s.line && t.fields.len() == if s.lessons { 4 } else { 2 } => continue,
+            Some(t) if t.line == s.line && t.fields.len() == turn_of(s).fields.len() => continue,
             Some(_) => wrong.push(format!(
                 "line {}: session `{}` gives its turns a type, `{}`, and the program already has a type of that name: choose another name for the session",
                 s.line,
@@ -366,7 +366,7 @@ fn turn_of(s: &SessionDecl) -> crate::ast::TypeDecl {
             line: s.line,
         };
     }
-    crate::ast::TypeDecl {
+    let mut turn = crate::ast::TypeDecl {
         name: s.turn_type(),
         params: vec![],
         labels: vec![],
@@ -385,7 +385,16 @@ fn turn_of(s: &SessionDecl) -> crate::ast::TypeDecl {
         untrusted: vec!["user".to_string(), "assistant".to_string()],
         variants: vec![],
         line: s.line,
+    };
+    if s.calls {
+        let calls = "calls".to_string();
+        turn.fields
+            .push((calls.clone(), Type::Optional(Box::new(Type::Text))));
+        let doc = "the calls the agent made for it, and what they answered";
+        turn.docs.push((calls.clone(), doc.into()));
+        turn.untrusted.push(calls);
     }
+    turn
 }
 
 /// The type a name of the kept kind has where a task reads it: a memory is
@@ -907,7 +916,11 @@ fn fields_ok(f: &File, r: &crate::ast::Remembers, how: &str, out: &mut Vec<(usiz
         }
     }
     if f.session(&r.name).is_some() {
-        let said: Vec<&str> = r.fields.iter().map(|(n, _, _)| n.as_str()).collect();
+        let mut said: Vec<&str> = r.fields.iter().map(|(n, _, _)| n.as_str()).collect();
+        // Those of the task are the engine's to write; a step may say them.
+        if how == "remember " && f.session(&r.name).is_some_and(|s| s.calls) {
+            said.retain(|n| *n != "calls");
+        }
         if said.len() != 2 || !said.contains(&"user") || !said.contains(&"assistant") {
             out.push((
                         r.line,

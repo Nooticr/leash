@@ -3022,6 +3022,9 @@ pub struct SessionDecl {
     /// until a task that reads them (`chat(t) leaving`) has passed its
     /// checks, instead of being let go.
     pub summarized: bool,
+    /// `calls`: a turn holds beside what was said the calls that its agent
+    /// made, and what they answered.
+    pub calls: bool,
     /// Declared as `lessons NAME { ... }`: its turns are examples of what
     /// was refused, kept by the engine for the task that learns from them,
     /// keyed by the task's name.
@@ -4202,8 +4205,9 @@ pub struct AgentDecl {
     /// `max_turn_files: "32 MB"`: the most the files shown in one turn may
     /// weigh together, in bytes.
     pub max_turn_files: Option<u64>,
+    /// The most one whole answer of its model may take, as written (`3m`).
     /// For a `remote` agent: how long a task waits for the run it began on
-    /// the other side, as written (`10m`). Ten minutes if unset.
+    /// the other side, ten minutes if unset.
     pub timeout: Option<String>,
     /// `quiet: 30s`: a turn of its model from which nothing comes for that
     /// long is given up.

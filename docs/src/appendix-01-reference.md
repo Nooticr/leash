@@ -1605,7 +1605,7 @@ main(name: Text = "Ana") {
 | `url:` | `"https://…"`, or a VARIABLE | an endpoint other than the default |
 | `key:` | a VARIABLE | the name of the variable that holds the key |
 | `headers { … }` | `"X-Team": "growth"`, or a VARIABLE | said in every request to the model or to the `remote` agent, beside the key; those of the agent it starts `from` too |
-| `timeout:` | a duration, 1s to 24h | for a `remote` agent only (10m if unset) |
+| `timeout:` | a duration, 1s to 24h | how long one whole answer of the model may take; past it, the turn is given up, a `transient` failure. For a `remote` agent, how long its run is waited for (10m if unset). Not on one that `does:` |
 | `quiet:` | a duration, 1s to 24h | how long the model may say nothing at all; past it, the turn is given up, a `transient` failure ([a step that has stopped](ch10-02-kinds.md#a-step-that-takes-too-long-and-one-that-has-stopped)). Not on a `remote` agent, nor one that `does:` |
 | `does:` | `speech_to_text`, `text_to_speech`, `text_to_image` | a model that hears, speaks or draws |
 | `serve:` | `"cmd … {model} … {port}"` | the command that serves a `local` model |
@@ -5456,7 +5456,7 @@ on event <event name> { <actions> }
 **Meaning.** Listens to what happens inside the workflow, by the journal's
 event names: `task.done`, `task.attempt_failed`, `task.failed`,
 `ensure.failed`, `ensure.passed`, `should.asked`, `should.unmet`, `judge.voted`, `judge.sampled`, `candidate.dropped`, `candidate.picked`, `output.rejected`, `output.fixed`, `output.taken`,
-`tool.called`, `tool.denied`, `context.trimmed`, `task.reused`, `gate.blocked`, `notify.sent`, `branch.taken`
+`tool.called`, `tool.denied`, `context.trimmed`, `task.reused`, `gate.blocked`, `notify.sent`, `branch.taken`, `fail.given`
 and others. It does not see the run begin or end (use `before workflow`,
 `on finalize`, `on error`, `on cancel`). An event that does not exist is
 refused.
@@ -6918,6 +6918,7 @@ test "an answer cites what it was given" {
 ```leash,fragment
 session <name> by <key> {
   window <N> turns
+  calls                                                // a turn keeps what its agent's tools answered
   summarized                                           // what leaves the window waits for a summary
   keep <duration>
   redact <kinds> after <duration>
@@ -6933,6 +6934,10 @@ r.text }` to add one, once every `ensure` has passed. The turns are text that
 someone outside wrote and a model made from it: a task that reads a session is
 a task that reads untrusted text. Versions, `keep`, `redact`, `erase on
 request` and `leash memory <program>` are as for a [memory](#memory).
+
+With `calls`, a turn has a third field, `calls: Text?`: the tools its agent
+called and what they answered, a line each. The engine writes it, and
+`history: chat` sends it to the model with the turn.
 
 With `summarized`, the turns that leave the window are kept beside it (at most
 1000, and within what a conversation may weigh) until a task reads them with
@@ -7234,6 +7239,7 @@ route <get | post | put | patch | delete> "<path, with {inputs}>" as <role> {
   [origins: ["<scheme://host>", ...] | any]
   [wait: <duration, 0s to 10m>]
   [reply: <json | html | text>]
+  [streams: <task> | [<task>, <workflow>.<task>, ...]]
   [body: <input>]
   [headers: { <input>: "<Header-Name>", ... }]
   [scripts: [<text import>, ...]]
@@ -7249,7 +7255,9 @@ inputs come from the path, then the query, then a form or a JSON body; one not o
 and begins nothing. `body: order` gives the whole body to one input, and `headers: { browser: "User-Agent" }`
 reads an input from a header of the request, and from nowhere else (not `Authorization` nor `Cookie`). A run
 that failed is a 500 with the words of the check's `else`; one not done after
-`wait` is a 202. In a page run the scripts that `scripts:` names (`import "chat.js" as chat_js`), and no other. The body is at most 1 MB;
+`wait` is a 202. `streams: answer` sends the words of that task as they are written: plain text with `reply: text`, broken off
+where a check refuses what was begun; events with `reply: json` ([An answer that comes as it is
+written](ch15-02-serving.md#an-answer-that-comes-as-it-is-written)). In a page run the scripts that `scripts:` names (`import "chat.js" as chat_js`), and no other. The body is at most 1 MB;
 where an input is a file, which a form sends in parts, 16 MB. A workflow may have several routes.
 
 **Example.**
