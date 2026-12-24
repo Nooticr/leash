@@ -506,7 +506,13 @@ pub fn preflight(
 ) -> Result<(), String> {
     if let Some(acc) = &wf.body.access {
         if !acc.run.is_empty() && !acc.run.iter().any(|r| r == role) {
-            return Err(format!("role `{role}` may not run `{}`", wf.name));
+            let who = match (role, acc.run.first()) {
+                ("", Some(r)) => {
+                    format!(": nobody is said to run it, `run {}(...) as {r}`", wf.name)
+                }
+                _ => String::new(),
+            };
+            return Err(format!("role `{role}` may not run `{}`{who}", wf.name));
         }
     }
     for name in &file.context {

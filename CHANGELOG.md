@@ -57,6 +57,9 @@ on its record. Say `untrusted` after the list where anyone may write (`github.co
 **A `call` whose answer nobody reads needs no name: `call post_note(text: "Deployed")`.** With `-> name: Type` left out, whatever the tool answers is
 kept in the journal and read by no step. It is a failure when the tool fails, as before.
 
+**A test says when its run was never let in.** With `access` and no `as owner` on its `run` line, an `expect` that read a note said that the note was not
+defined. It says now that the run was refused, and how to say who runs it.
+
 **A page to talk on: `expose "/guide" as visitor { … page: chat }`.** Each message begins a run, and its answer, its questions and its files stand under
 it. An input `thread: Text` is given the name of the conversation, for a `session`; an input that is a list of turns is given what was said. Nothing else to write.
 

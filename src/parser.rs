@@ -4654,7 +4654,10 @@ impl<'s> Parser<'s> {
         let text = |n: usize| matches!(self.peek_n(at + n), Tok::Str(_));
         let said = self.is_kw_at(at, "said") && text(1);
         let told = self.is_kw_at(at, "told") && text(2);
-        let named = matches!(self.peek_n(at + 1), Tok::Ident(_));
+        // Its name stands on its line: `expect !notified` says nobody's, and
+        // what comes below it is another line.
+        let there = |n: usize| self.toks.get(self.pos + n).map(|t| t.line);
+        let named = matches!(self.peek_n(at + 1), Tok::Ident(_)) && there(at) == there(at + 1);
         // `cancelled account("ana")`, `told account("ana") "..."`: another run.
         let to_run = matches!(self.peek_n(at + 2), Tok::Sym("("));
         let of = ["event", "begun", "emitted", "notified", "loaded"]

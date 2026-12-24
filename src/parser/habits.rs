@@ -143,6 +143,7 @@ pub(crate) fn value(name: &str) -> Option<String> {
         "True" | "TRUE" => meant("true"),
         "False" | "FALSE" => meant("false"),
         "or" => Some(": `or` is written `||`".into()),
+        "notified" => Some(": in a test, who was told stands beside it, `expect notified owner`, `expect !notified owner`".into()),
         "now" | "Date" | "datetime" | "DateTime" | "Instant" => Some(format!(": {THE_TIME}")),
         _ => None,
     }

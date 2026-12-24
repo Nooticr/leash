@@ -3585,7 +3585,13 @@ fn play_run<'f>(
                     })
                 }
                 Ok(v) => Some(format!("expected {src}, it is {v}")),
-                Err(m) => Some(format!("expected {src}: {m}")),
+                // What it reads was never there: the run did not get so far.
+                Err(m) => Some(match (state, reason.is_empty()) {
+                    ("failed" | "refused", false) => {
+                        format!("expected {src}: {m} (the run is {state}: {reason})")
+                    }
+                    _ => format!("expected {src}: {m}"),
+                }),
             },
             Expectation::Told(task, text) => {
                 let told: Vec<&Exchange> = report.said.iter().filter(|x| &x.task == task).collect();
