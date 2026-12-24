@@ -2635,6 +2635,11 @@ impl<'s> Parser<'s> {
     /// an agent and what it is given, in order or by name.
     fn agent_ref(&mut self) -> PResult<AgentRef> {
         let line = self.line();
+        if matches!(self.peek(), Tok::Ident(k) if matches!(k.as_str(), "match" | "if"))
+            && !matches!(self.peek_n(1), Tok::Sym("(" | "."))
+        {
+            return self.stop(habits::AN_AGENT_CHOSEN);
+        }
         let name = self.ident()?;
         let (mut args, mut names, mut path) = (vec![], vec![], vec![]);
         if self.is_sym("(") {
@@ -3941,6 +3946,9 @@ impl<'s> Parser<'s> {
             self.bump();
             self.bump();
             match key.as_str() {
+                "token" if matches!(self.peek(), Tok::Ident(_)) => {
+                    return self.stop("`token` is the address of the sign-in service, in quotes: `token: \"https://auth.example.com/oauth/token\"`. A token you already hold is a key: `key: THE_VARIABLE`, and no `oauth`")
+                }
                 "token" => o.token = address(self)?,
                 "resource" => o.resource = Some(address(self)?),
                 "scopes" => {
@@ -3956,7 +3964,7 @@ impl<'s> Parser<'s> {
                     let k = self.key_var()?;
                     match key.as_str() {
                         "client" => o.client = k,
-                        "secret" => o.secret = k,
+                        "secret" => o.secret = Some(k),
                         _ => o.refresh = Some(k),
                     }
                 }
@@ -3967,7 +3975,12 @@ impl<'s> Parser<'s> {
         for (what, missing) in [
             ("token: \"https://...\"", o.token.is_empty()),
             ("client: MY_CLIENT_ID", o.client.var.is_empty()),
-            ("secret: MY_CLIENT_SECRET", o.secret.var.is_empty()),
+            // A client that keeps no secret may hold a token it was given;
+            // one that asks in its own name is known by its secret.
+            (
+                "secret: MY_CLIENT_SECRET",
+                o.secret.is_none() && o.refresh.is_none(),
+            ),
         ] {
             if missing {
                 return Err(format!(
@@ -4071,6 +4084,23 @@ impl<'s> Parser<'s> {
                 "the inputs of `{}` that its address does not name are the fields of the JSON it sends, each under its own name: leave `body {{ ... }}` out. `body NAME` sends one input as the whole body",
                 t.name
             ));
+        }
+        if self.is_kw("as") {
+            let line = self.line();
+            self.bump();
+            if !self.eat_kw("form") {
+                return Err(format!(
+                    "line {line}: tool `{}`: a body is JSON unless the program says `as form` (`post \"/charges\" as form \"...\"`): the fields of a form",
+                    t.name
+                ));
+            }
+            t.form = Some(match self.eat_sym("[") {
+                true => {
+                    self.expect_sym("]")?;
+                    Repeats::Brackets
+                }
+                false => Repeats::Name,
+            });
         }
         Ok(())
     }
@@ -6222,6 +6252,11 @@ impl<'s> Parser<'s> {
         let name = self.ident()?;
         let generics = self.generics(false)?;
         let params: Vec<String> = generics.into_iter().map(|g| g.name).collect();
+        if self.is_sym("=") {
+            return self.stop(&format!(
+                "an `enum` holds its shapes between braces: `enum Outcome {{ Won {{ at: Date }}, Lost }}`; one of a few texts is a `type`: `type {name} = \"new\" | \"known\"`"
+            ));
+        }
         self.expect_sym("{")?;
         self.type_params = params.clone();
         let mut variants = vec![];
@@ -8440,11 +8475,15 @@ impl<'s> Parser<'s> {
             if self.is_kw("from") && from.is_none() {
                 self.bump();
                 let who = self.ident()?;
-                if who == "header" {
+                if matches!(who.as_str(), "header" | "token") {
                     if !matches!(self.peek(), Tok::Str(_)) {
                         return Err(format!(
-                            "line {}: `from header` names the header the signature is in: `from header \"X-Acme-Signature\"`",
-                            self.line()
+                            "line {}: {}",
+                            self.line(),
+                            match who.as_str() {
+                                "header" => "`from header` names the header the signature is in: `from header \"X-Acme-Signature\"`",
+                                _ => "`from token` names the header the key itself is in: `from token \"X-Gitlab-Token\"`",
+                            }
                         ));
                     }
                     header = self.string()?;
@@ -8757,6 +8796,11 @@ impl<'s> Parser<'s> {
                     });
                 } else if self.eat_kw("signal") {
                     let signal = self.ident()?;
+                    if !self.is_kw("as") {
+                        return self.stop(&format!(
+                            "`on signal {signal}` says as whom the run is begun, and what it does not hear: `on signal {signal} as owner skip s when s.amount < 10`"
+                        ));
+                    }
                     self.expect_kw("as")?;
                     let role = self.ident()?;
                     let (mut gather, mut cap, mut skip, mut urgent) = (None, None, None, None);
@@ -9817,6 +9861,11 @@ impl<'s> Parser<'s> {
                     _ => 1,
                 };
                 v.push(Action::Retry(n));
+                if self.is_kw("in") && self.is_kw_at(1, "place") {
+                    self.bump();
+                    self.bump();
+                    v.push(Action::InPlace);
+                }
                 if self.eat_kw("backoff") {
                     v.push(self.backoff()?);
                 }
@@ -10144,8 +10193,11 @@ impl<'s> Parser<'s> {
         while !self.eat_sym("}") {
             if !(self.is_kw("on") && self.is_kw_at(1, "fail")) {
                 return self.err(&format!(
-                    "between the braces of `{what}` stands what is done when it fails: `{what}(...) -> {} {{ on fail {{ skip }} }}`",
-                    run.out_name
+                    "between the braces of `{what}` stands what is done when it fails: `{what}(...){} {{ on fail {{ skip }} }}`",
+                    match run.out_name.starts_with('\u{b7}') {
+                        true => String::new(),
+                        false => format!(" -> {}", run.out_name),
+                    }
                 ));
             }
             self.bump();
@@ -10153,9 +10205,14 @@ impl<'s> Parser<'s> {
             self.fail_into(&mut acts, &format!("`{what}`"), line)?;
         }
         if !matches!(acts.as_deref(), Some([Action::Skip])) {
+            // One that gives nothing has a name that no program can write.
+            let none = match run.out_name.starts_with('\u{b7}') {
+                true => String::new(),
+                false => format!(", and `{}` is none", run.out_name),
+            };
             return Err(format!(
-                "line {line}: `{what}`: what is done here when it fails is `skip`, to go on without it, and `{}` is none: what it tries again and whom it tells is said in `{}` itself, by its `on fail`",
-                run.out_name, run.target
+                "line {line}: `{what}`: what is done here when it fails is `skip`, to go on without it{none}: what it tries again and whom it tells is said in `{}` itself, by its `on fail`",
+                run.target
             ));
         }
         let out = run.out_name.clone();
@@ -13006,6 +13063,9 @@ impl<'s> Parser<'s> {
                 let l = self.line();
                 a.teaches = Some((self.ident()?, l));
             } else if self.eat_kw("timeout") {
+                if self.is_sym(":") {
+                    return self.stop("a question's `timeout` is written with no `:`, and says what is done then: `timeout 24h then abort`");
+                }
                 let d = match self.bump() {
                     Tok::Dur(d) => d,
                     _ => return self.err("expected a duration after `timeout`"),

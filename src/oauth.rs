@@ -21,7 +21,9 @@ pub struct Asks {
     /// The sign-in address (the token endpoint).
     pub at: String,
     pub client: String,
-    pub secret: String,
+    /// None: a client that keeps none, and is known by its name alone (a
+    /// public client, OAuth 2.1).
+    pub secret: Option<String>,
     pub refresh: Option<String>,
     pub scopes: Vec<String>,
     /// The service the token is for (RFC 8707).
@@ -44,7 +46,7 @@ fn name_of(a: &Asks) -> String {
     for part in [
         a.at.as_str(),
         &a.client,
-        &a.secret,
+        a.secret.as_deref().unwrap_or(""),
         a.refresh.as_deref().unwrap_or(""),
         &scopes,
         a.resource.as_deref().unwrap_or(""),
@@ -143,18 +145,18 @@ pub fn token(
     // The client's name and secret go in a header, as every server must take
     // them (RFC 6749, 2.3.1); some only read them in the form.
     use base64::Engine as _;
-    let basic = format!(
-        "Basic {}",
-        base64::engine::general_purpose::STANDARD.encode(format!(
-            "{}:{}",
-            encoded(&a.client),
-            encoded(&a.secret)
-        ))
-    );
-    let mut said = post(&written(&form), Some(&basic))?;
-    if matches!(said.0, 400 | 401) {
+    let basic = a.secret.as_ref().map(|secret| {
+        let both = format!("{}:{}", encoded(&a.client), encoded(secret));
+        let both = base64::engine::general_purpose::STANDARD.encode(both);
+        format!("Basic {both}")
+    });
+    if basic.is_none() {
         form.push(("client_id", &a.client));
-        form.push(("client_secret", &a.secret));
+    }
+    let mut said = post(&written(&form), basic.as_deref())?;
+    if let Some(secret) = a.secret.as_ref().filter(|_| matches!(said.0, 400 | 401)) {
+        form.push(("client_id", &a.client));
+        form.push(("client_secret", secret));
         let again = post(&written(&form), None)?;
         if again.0 < 300 || said.0 == 401 {
             said = again;

@@ -35,7 +35,7 @@
 //! values live where `keep` and `redact` already govern.
 
 use crate::ast::*;
-use crate::host::{Msg, ToolResult};
+use crate::host::{EarlierCall, Msg, ToolResult};
 use crate::redact::Kind;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
@@ -529,9 +529,22 @@ impl Sieve {
         for m in messages {
             out.push(match m {
                 Msg::User(t) => Msg::User(text(self, t)),
-                Msg::Earlier { agent, text: t } => Msg::Earlier {
+                Msg::Earlier {
+                    agent,
+                    text: t,
+                    calls,
+                } => Msg::Earlier {
                     agent: *agent,
                     text: text(self, t),
+                    calls: calls
+                        .iter()
+                        .map(|c| EarlierCall {
+                            tool: c.tool.clone(),
+                            args: self.masker.value(&c.args),
+                            answer: text(self, &c.answer),
+                            failed: c.failed,
+                        })
+                        .collect(),
                 },
                 Msg::Assistant { .. } => m.clone(),
                 Msg::ToolResults(rs) => Msg::ToolResults(
@@ -569,8 +582,13 @@ impl Sieve {
             add(count_in_value(&sent.given, &self.deny));
             for m in &sent.messages {
                 match m {
-                    Msg::User(t) | Msg::Earlier { text: t, .. } => {
-                        add(count_in_text(t, &self.deny))
+                    Msg::User(t) => add(count_in_text(t, &self.deny)),
+                    Msg::Earlier { text, calls, .. } => {
+                        add(count_in_text(text, &self.deny));
+                        for c in calls {
+                            add(count_in_value(&c.args, &self.deny));
+                            add(count_in_text(&c.answer, &self.deny));
+                        }
                     }
                     Msg::ToolResults(rs) => {
                         for r in rs {
@@ -618,9 +636,11 @@ pub fn prompt_of(messages: &[Msg], from: usize) -> String {
     for m in &messages[from.min(messages.len())..] {
         match m {
             Msg::User(t) => out.push(t.clone()),
-            Msg::Earlier { agent, text } => {
-                out.push(format!("[{}] {text}", crate::history::side(*agent)))
-            }
+            Msg::Earlier { agent, text, calls } => out.push(format!(
+                "[{}] {}",
+                crate::history::side(*agent),
+                crate::history::whole(text, calls)
+            )),
             Msg::ToolResults(rs) => {
                 for r in rs {
                     out.push(format!("[{}] {}", r.name, r.content));

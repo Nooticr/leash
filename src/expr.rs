@@ -2779,7 +2779,7 @@ pub fn measurable(e: &Expr, out: &mut Vec<(String, Expr)>) {
             "==" | "!=" | "<" | "<=" | ">" | ">=" => {
                 for side in [l, r] {
                     if let Some(name) = named(side).or_else(|| named_or(side)) {
-                        if !out.iter().any(|(n, _)| *n == name) {
+                        if name != "none" && !out.iter().any(|(n, _)| *n == name) {
                             out.push((name, (**side).clone()));
                         }
                     }

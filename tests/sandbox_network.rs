@@ -312,3 +312,47 @@ workflow main(mail: Mail) -> Text {{
     // A person who sees each call stands in front of it.
     assert_eq!(why(net, "policy { owner approves leash.run_python }"), "");
 }
+
+/// A piece of code does not outlive the engine that ran it: what it does would
+/// be done twice, by it and by the run that is taken up again.
+#[test]
+fn code_ends_with_an_engine_that_is_killed() {
+    if !here() {
+        return;
+    }
+    let d = project("killed", &program("root: \"work\"", ""));
+    std::fs::create_dir_all(format!("{d}/work")).unwrap();
+    let script = "(while true; do echo x >> beside.txt; sleep 0.05; done) &\nwhile true; do echo x >> own.txt; sleep 0.05; done";
+    let play = |script: &str| {
+        let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_leash"));
+        c.args(["run", &d, &format!("script={script}"), "--quiet", "yes"]);
+        c.stdout(std::process::Stdio::piped());
+        c.spawn().unwrap()
+    };
+    let size = |name: &str| {
+        let at = std::path::Path::new(&d).join("work").join(name);
+        std::fs::metadata(at).map_or(0, |m| m.len())
+    };
+    let wait = |what: &dyn Fn() -> bool| {
+        (0..400).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            what()
+        })
+    };
+    let still = |name: &str| {
+        let was = size(name);
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        size(name) == was
+    };
+    let mut engine = play(script);
+    assert!(wait(&|| size("own.txt") > 4 && size("beside.txt") > 4));
+    engine.kill().unwrap();
+    engine.wait().unwrap();
+    // The code itself goes with it.
+    assert!(wait(&|| still("own.txt")), "it goes on");
+    // What it had begun beside itself goes before the next engine runs any.
+    let out = play("echo done").wait_with_output().unwrap();
+    let out = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(out.contains("done"), "{out}");
+    assert!(still("beside.txt"), "what it began goes on");
+}

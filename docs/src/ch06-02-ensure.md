@@ -235,11 +235,13 @@ part is cut here.) Three things to notice:
   writes, every condition its result must meet, each with its `else` words,
   the fix, and what `short` means. A model cannot meet a condition it was
   never shown.
-- **The refusal is part of the next request.** Attempt 2 is the same
-  conversation with every earlier refusal added, so the model knows what to
-  change. It is told all of them, not only the last.
+- **The refusal is part of the next request.** Attempt 2 is a new
+  conversation: the same task, with every earlier refusal added, so the model knows what to
+  change. It is told all of them, not only the last. What its tools answered is not in it, and it calls again
+  the ones it needs. `retry 2 in place` in the `on fail` keeps the conversation instead, as
+  [Retry in the same conversation](ch10-01-on-fail.md#retry-in-the-same-conversation-in-place) shows.
 - **What was done stands.** A reply that was sent, a file that was written: attempt 2 is told what attempt 1 did outside
-  the program, call by call, and not to do it again. What it only read, it reads again. A model that called its tools
+  the program, call by call, and not to do it again. A model that called its tools
   and ended without a word is asked for the words in the same conversation, before any of this.
 - **The `else` words carry the meaning.** Small models follow
   `"the quote is copied word for word from the page"` far better than

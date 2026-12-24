@@ -1564,7 +1564,12 @@ impl<'a> Checker<'a> {
                         }
                         None => {
                             let names = t.inputs.iter().map(|(n, _)| n.as_str());
-                            format!("it has no input `{body}`{}", near(body, names))
+                            let hint = match body.as_str() {
+                                "form" => ": to send its inputs as the fields of a form, `as form`"
+                                    .to_string(),
+                                _ => near(body, names),
+                            };
+                            format!("it has no input `{body}`{hint}")
                         }
                         _ if in_path.iter().any(|(n, _)| n == body) => {
                             format!("`{body}` is in its path already")
@@ -1579,6 +1584,29 @@ impl<'a> Checker<'a> {
                             t.line,
                             format!("tool `{}`: `body {body}` sends one of its inputs as the whole body of its request, and {why}", t.name),
                         );
+                    }
+                }
+                if t.form.is_some() {
+                    let whole = t.whole.as_ref();
+                    let whole = whole.and_then(|b| t.inputs.iter().find(|(n, _)| n == b));
+                    let holds = |ty: &Type| crate::sent::holds_a_file(ty, self.f);
+                    let named = |ty: &Type| {
+                        !matches!(
+                            ty.solid(),
+                            Type::List(_) | Type::Int | Type::Bool | Type::Number | Type::Money
+                        )
+                    };
+                    let why = if matches!(t.method.as_str(), "get" | "delete") {
+                        format!("a `{}` has no body", t.method)
+                    } else if t.inputs.iter().any(|(_, ty)| holds(ty)) {
+                        "such a form carries no file: without `as form`, a tool that is given one sends its inputs as the parts of a form".to_string()
+                    } else if let Some((n, _)) = whole.filter(|(_, ty)| !named(ty)) {
+                        format!("`{n}` has no fields with names")
+                    } else {
+                        String::new()
+                    };
+                    if !why.is_empty() {
+                        self.err(t.line, format!("tool `{}`: `as form`: {why}", t.name));
                     }
                 }
                 // A file goes in a body: its path is of no use elsewhere.
@@ -2360,25 +2388,33 @@ impl<'a> Checker<'a> {
                 }
             }
             let known = crate::webhook::SENDERS;
-            if h.from != "header" && !known.contains(&h.from.as_str()) {
+            let own = matches!(h.from.as_str(), "header" | "token");
+            if !own && !known.contains(&h.from.as_str()) {
                 let hint = near(&h.from, known.iter().copied());
                 self.err(
                     h.line,
                     format!(
-                        "{what}: `{}` is not a service whose signature is known by name{hint}. These are: {}. For another that signs the body with HMAC-SHA256: `from header \"X-Acme-Signature\"`",
+                        "{what}: `{}` is not a service whose signature is known by name{hint}. These are: {}. For another that signs the body with HMAC-SHA256: `from header \"X-Acme-Signature\"`; for one that sends the key itself: `from token \"X-Gitlab-Token\"`",
                         h.from,
                         known.map(|k| format!("`{k}`")).join(", ")
                     ),
                 );
             }
-            if h.from != "header" && (h.event.is_some() || h.id.is_some()) {
+            if !own && (h.event.is_some() || h.id.is_some()) {
                 self.err(
                     h.line,
-                    format!("{what}: where `{}` says the event and the delivery is known: `event:` and `id:` are for `from header`", h.from),
+                    format!("{what}: where `{}` says the event and the delivery is known: `event:` and `id:` are for `from header` and `from token`", h.from),
                 );
             }
             for (word, name) in [
-                ("from header", (h.from == "header").then_some(&h.header)),
+                (
+                    if h.from == "token" {
+                        "from token"
+                    } else {
+                        "from header"
+                    },
+                    own.then_some(&h.header),
+                ),
                 ("event", h.event.as_ref()),
                 ("id", h.id.as_ref()),
             ] {
@@ -3506,7 +3542,8 @@ impl<'a> Checker<'a> {
 
     /// What a hook tells people names things that exist. `known` is what
     /// could be read where the hook is played.
-    fn words(&mut self, acts: &[Action], known: &Scopes, line: usize, reads: &str) {
+    /// `of` is what it reads of a failure: nothing, where none has happened.
+    fn words(&mut self, acts: &[Action], known: &Scopes, line: usize, reads: &str, of: &[&str]) {
         for act in acts {
             let mut read = vec![];
             let what = match act {
@@ -3532,9 +3569,19 @@ impl<'a> Checker<'a> {
             for name in read {
                 // What a failure says of itself, for a program that has no
                 // name of its own by it (SPEC section 7, failure kinds).
-                if known.iter().any(|s| s.contains(&name))
-                    || crate::failure::NAMES.contains(&name.as_str())
+                if known.iter().any(|s| s.contains(&name)) || of.contains(&name.as_str()) {
+                    continue;
+                }
+                if crate::failure::NAMES.contains(&name.as_str()) || name == crate::failure::STOPPED
                 {
+                    let there = match of {
+                        [] => "nothing has failed where it is played: `on fail { notify ... }` reads it, and so do `on error` and `on finalize`".to_string(),
+                        _ => format!(
+                            "here it reads {} of what happened, and an `on fail` the rest",
+                            of.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(" and ")
+                        ),
+                    };
+                    self.err(line, format!("{what} reads `{name}`: {there}"));
                     continue;
                 }
                 let of_it = [
@@ -3546,7 +3593,9 @@ impl<'a> Checker<'a> {
                     "exception",
                     "failure_message",
                 ];
-                let hint = match of_it.contains(&name.as_str()) {
+                let told = of.contains(&crate::failure::REASON);
+                let hint = match of_it.contains(&name.as_str()) && told {
+                    true if !of.contains(&"failure") => " (what it failed or was stopped for is `failure_reason`)".into(),
                     true => " (why it failed is `failure_reason`, and what kind of failure it is, `failure`)".into(),
                     false => near(&name, known.iter().flatten().map(String::as_str)),
                 };
@@ -3880,6 +3929,7 @@ impl<'a> Checker<'a> {
                         "an agent's `on fail` reads what the agent is given (`{}`)",
                         a.signature()
                     ),
+                    &crate::failure::NAMES,
                 );
                 if acts
                     .iter()
@@ -4905,6 +4955,24 @@ impl<'a> Checker<'a> {
                             let Some(task) = of.find(|t| t.name == *n) else {
                                 continue;
                             };
+                            // What it takes, where the program says: a call
+                            // with another name is refused, and a test that
+                            // wrote it so would show that and nothing else.
+                            let takes: Option<Vec<&str>> = match self.f.offered_workflow(tool) {
+                                Some(w) => Some(w.params.iter().map(|i| i.name.as_str()).collect()),
+                                None => (self.f.contract(tool))
+                                    .filter(|t| t.has_input || !t.inputs.is_empty())
+                                    .map(|t| t.inputs.iter().map(|(n, _)| n.as_str()).collect()),
+                            };
+                            let strange = |n: &str| takes.as_ref().is_some_and(|k| !k.contains(&n));
+                            for (name, _) in args.iter().filter(|(n, _)| strange(n)) {
+                                let known = takes.iter().flatten().copied();
+                                let hint = near(name, known);
+                                self.err(
+                                    t.line,
+                                    format!("test \"{}\": `{n}` calls `{tool}`, which has no input `{name}`{hint}", t.name),
+                                );
+                            }
                             for (name, _) in args.iter().filter(|(name, _)| own(task, name)) {
                                 self.err(
                                     t.line,
@@ -5177,11 +5245,16 @@ impl<'a> Checker<'a> {
         }
         let mut stage = 0;
         let (mut retries, mut backoffs, mut waits) = (0, 0, 0);
+        let mut in_place = false;
         for a in acts {
             let (this, name) = match a {
                 Action::Retry(_) => {
                     retries += 1;
                     (0, "retry")
+                }
+                Action::InPlace => {
+                    in_place = true;
+                    continue;
                 }
                 Action::Backoff(..) => {
                     backoffs += 1;
@@ -5224,6 +5297,13 @@ impl<'a> Checker<'a> {
                 );
             }
             stage = this.max(stage);
+        }
+        // It is the result that is mended where it was handed in.
+        let of_a_result = |s: &crate::failure::Section| {
+            s.kinds.is_empty() || s.kinds.contains(&crate::failure::FailKind::Output)
+        };
+        if in_place && !of.is_some_and(of_a_result) {
+            self.err(line, format!("{what}: `in place` is for a result that was refused, which its agent mends in the same conversation (`on fail output {{ retry 2 in place }}`): after any other failure there is nothing to mend"));
         }
         for (n, w) in [(retries, "retry"), (backoffs, "backoff"), (waits, "wait")] {
             if n > 1 {
@@ -5308,6 +5388,7 @@ impl<'a> Checker<'a> {
                     (0, "retry")
                 }
                 Action::Retry(_) => (0, "retry"),
+                Action::InPlace => continue,
                 Action::Escalate(_) => (1, "escalate"),
                 Action::Notify(..) => (2, "notify"),
                 Action::Ask(..) => (3, "ask"),
@@ -5328,7 +5409,7 @@ impl<'a> Checker<'a> {
                 Action::Wait(_) | Action::Backoff(..) => {
                     self.err(
                         line,
-                        "`wait` and `backoff` belong in an `on fail` for a kind of failure (`on fail transient { retry 3 backoff 2s }`)".into(),
+                        "a plain `on fail` is for an answer that was refused, which waiting does not mend: `wait` and `backoff` belong in an `on fail` for a kind of failure, `on fail transient { retry 3 backoff 2s }` for a service that is down or busy".into(),
                     );
                     continue;
                 }
@@ -5516,7 +5597,7 @@ impl<'a> Checker<'a> {
                     // Given once, as the workflow begins: from what it
                     // reads then.
                     self.escalation_values(acts, scopes);
-                    self.words(acts, &known, *line, &reads);
+                    self.words(acts, &known, *line, &reads, &crate::failure::NAMES);
                     inh.has_fail = true;
                 }
                 Hook::Before(_, acts)
@@ -5536,7 +5617,7 @@ impl<'a> Checker<'a> {
                         Hook::OnCancel(_) => self.observers(acts, "on cancel"),
                         _ => self.observers(acts, "on finalize"),
                     }
-                    self.words(acts, &known, w.line, &reads);
+                    self.words(acts, &known, w.line, &reads, crate::failure::told_to(h));
                 }
                 Hook::Gate(pattern, cond, _) => {
                     // Read at every tool call below: only what exists here.
@@ -6022,6 +6103,7 @@ impl<'a> Checker<'a> {
                             scopes,
                             a.line,
                             "what a `timeout` tells people reads what the step can read",
+                            &[],
                         );
                         if acts.is_empty() {
                             self.err(a.line, "`timeout` needs what to do then: `then notify ...` or `then abort`".into());
@@ -6268,6 +6350,7 @@ impl<'a> Checker<'a> {
                                 "the `on fail` of `call {}` reads what the step can read",
                                 c.tool
                             ),
+                            &crate::failure::NAMES,
                         );
                     }
                     self.bind(scopes, &c.out_name, c.line);
@@ -7102,6 +7185,7 @@ impl<'a> Checker<'a> {
                         "the `on fail` of task `{}` reads what the task can read",
                         t.name
                     ),
+                    &crate::failure::NAMES,
                 );
             }
             (None, Some(acts)) => self.escalations(acts, inh, t.line),

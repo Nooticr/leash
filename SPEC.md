@@ -1453,6 +1453,22 @@ A `Text` goes as `text/plain`, a file as itself (below), and any other value as 
 query (`?kind=done`). It is refused for a `get` or a `delete`, which have no body, and of an input
 that may be none, or that is in the path.
 
+**As the fields of a form.** Stripe, Twilio and many older services take no JSON. `as form` after the path sends the inputs as
+`application/x-www-form-urlencoded`:
+
+```
+api stripe {
+  url: "https://api.stripe.com/v1"  key: STRIPE_KEY
+  tool charge(amount: Int, currency: Text, metadata: Json) -> Json  once post "/payment_intents" as form "Takes a payment."
+  tool tag(id: Text, tags: List<Text>) -> Json  post "/items/{id}/tags" as form[]  "Tags an item."
+  tool submit(answers: Answers) -> Text  post "/form" body answers as form  "Sends a form in."
+}
+```
+
+A field inside another is written with its way in brackets, `metadata[order]=A-1`, `items[0][price]=p_1`. A list of plain values
+is its name once for each (`tags=a&tags=b`); `as form[]` writes the brackets that PHP and Rails read (`tags[]=a`). What is none is left out, and an amount
+is one field (`18.50 EUR`). It is refused for a `get` or a `delete`, and for a file, which goes as `multipart/form-data` anyway.
+
 **A file is sent itself.** An input that is an `Image`, an `Audio`, a `Video`, a `Document`, a `Model3D` or a `File`
 is held in a run as the path of a file of this machine, which means nothing to another. What goes is the file:
 
@@ -1474,9 +1490,10 @@ api store {
   other it is told no. Under `leash serve`, a file is one of the program's folder, one the engine made, or one of `LEASH_FILES`.
 - The compiler refuses a file in a `get` or a `delete`, and one that is a field of a record: it is an input of its own.
 
-What goes into the path is one segment of it: a value is percent-encoded, and
+What goes into the path is one segment of it: a value is percent-encoded, a `/` in it too, and
 `.` or `..` is refused, since a server folds them into the path and the call
-would land on a route the program never wrote. The key goes only where the
+would land on a route the program never wrote. `{+path}` keeps the slashes, for a service whose address holds a path
+(`get "/repos/{repo}/contents/{+path}"`): each part between two is encoded, and one that is `.` or `..` is refused. The key goes only where the
 program addressed it (see *What the engine fetches, sends and keeps*, §3): to
 `https://`, or to this machine; and a redirect is not followed, so the service
 that answered does not choose where the key goes next.
@@ -1504,6 +1521,8 @@ the client credentials grant, or the refresh token grant when there is a
 names, and asks for the next a minute before it runs out. A service that
 answers 401 is sent another token once. Steps side by side share one.
 
+- **A client that has no secret** leaves `secret:` out: an application that somebody signed in to with no more than its name (a
+  public client, as MCP servers and command lines register) has a `refresh:`, and its `client` is sent beside it.
 - **A token is a key.** It is held in memory, never written to a journal nor
   shown to a model, and taken out of an error that repeats it. `client`,
   `secret` and `refresh` are listed by `leash doctor`; each may be `per tenant`.
@@ -4270,7 +4289,9 @@ plan: Plan = task produce {
   `///` lines just above its declaration (or its `label:`; a workflow offered
   with neither is refused), followed by one sentence: *Calling it starts a
   workflow of this program: it may take a while, and may wait for a person's
-  approval.* Its arguments are the workflow's inputs, as a JSON schema of
+  approval.* (Not one that is done at once, in steps that ask nobody
+  anything: no task, question or wait, and no call a policy may hold for a
+  person. That is a tool like another.) Its arguments are the workflow's inputs, as a JSON schema of
   their types (an input with a default may be left out), and its answer is
   the workflow's result, as JSON:
 
@@ -6199,12 +6220,13 @@ It is a `TaskWork`, a type the compiler makes as it makes a session's turn:
 | Field | What it holds |
 |---|---|
 | `so_far: Text` | the answer: whole, or as far as it had been written when the task was stopped or its model failed; empty when nothing had come |
-| `calls: List<TaskCall>` | the calls the agent made, in every attempt, in order: `tool` (`"books.find_invoice"`), `input` (what it was given, as JSON), `answer` (what the agent was told: its first 20,000 characters, then `…`, as much as the journal keeps of one), `ok` |
+| `calls: List<TaskCall>` | the calls the agent made, in every attempt, in order: `tool` (`"books.find_invoice"`), `input` (what it was given, as JSON), `answer` (what the agent was told: its first 20,000 characters, then `…`, as much as the journal keeps of one), `ok`, `failed` (a `Text?`: why it did not, in full, where the agent may have been told only that it failed) |
+| `called: Text?` | the same calls and their answers as a text, one line each, cut as a session's `calls` are and without what the program gave a tool by itself; none when it made none. A session that a step writes keeps it: `calls: work(reply).called` |
 | `failed: Text?` | why it gave nothing: the reason of its last failure, where the program went on without it (`skip`); none when it gave its result |
 | `attempts: Int` | how often it was tried |
 | `turns: Int` | how many times its model answered, over all its attempts; 0 of a `call` |
 | `tokens_in: Int`, `tokens_out: Int` | what its model was sent, the part its server had kept included, and what it wrote, over all its turns, as the provider counts them; 0 in `leash test` |
-| `log: Text` | what the agent said, what it called and what was answered, in order, as a text for the next agent; an answer longer than 4,000 characters is cut there with `…`, and `calls` has more of it |
+| `log: Text` | what the agent said, what it called and what was answered, in order, as a text for the next agent, with all each call was made with; an answer longer than 4,000 characters is cut there with `…`, and `calls` has more of it |
 
 - **Stopped is not lost.** When another way of a `race` comes in first, a limit on time or
   silence ends an attempt, or a model's connection breaks, what the model had
@@ -7127,6 +7149,16 @@ The program has the type once it has such a tool, or a route.
   turns, its `within` and its limits anew. It begins from the beginning after any other failure (a result
   refused, a tool, a limit), with another agent (`escalate`), once its own `within` is over, for an
   agent whose words are not kept (`record: result`), and for a candidate of a `best of`. `task.attempt_failed` says so (`goes_on`, with the agent).
+- **A refused result can be mended where it was handed in: `retry 2 in place`.** Without the two words, the attempt after a refusal
+  is a new conversation: the task, what was refused before and why, and nothing of what its tools answered. With them the conversation
+  goes on: the agent is told `x was refused` and why, as the answer to what it handed in, and has before it all that it
+  said and all that its tools answered. It asks for nothing twice, and more words are read again at each attempt.
+  Each refusal is an attempt all the same (`task.attempt_failed`, with `goes_on` and `handed`), and counts in the `retry`; the attempt has its `max_turns` and
+  its `within` anew, and `errors` in a condition counts it. An agent the task is handed up to begins anew, and is told all
+  that was refused. It is for a result: written in the plain `on fail` of a task, an agent or a workflow, or in a section for `output`, and refused in one for
+  another kind. `retry 2 in place  escalate to senior` is the usual line. A run cut after a refusal goes on in the same conversation. An
+  agent whose words are not kept, a candidate of a `best of`, one that `does` something else than write, and one with a single turn begin
+  anew. Without the two words nothing changes: a new conversation is the default.
 - `wait` and `backoff` hold the work **before each retry**. The wait before
   retry *n* is the `wait`, plus the `backoff` doubled each time
   (`backoff 2s` is 2s, 4s, 8s, ...; at most an hour for the backoff, or as long as the
@@ -7180,7 +7212,10 @@ contract: the next attempt is told what failed and, for a tool the program
 declares, what the tool takes. A model that fails (its provider answered an
 error) always ends the attempt, and has its kind.
 
-**What a message reads.** The `notify` and `ask` of an `on fail`, plain or by
+**What a message reads.** A hook that plays as a workflow ends reads less, and no more than this: `failure` and `failure_reason` in
+`on error`, `failure_reason` (the reason given) in `on cancel`, `failure_reason` and `stopped` in `on finalize`. One of these names where the
+engine gives none (`before`, `after`, `on event`, a question's `timeout`) is refused, unless the program has a value by it.
+The `notify` and `ask` of an `on fail`, plain or by
 kind, and the condition of a section, can read: `failure` (the kind, as text: `auth`), `source` (the tool set,
 `crm`, or the agent's provider for a model), `failed_tool` (`crm.add_note`,
 empty for a model), `failure_status` (the HTTP status, empty if none) and
@@ -8858,8 +8893,9 @@ kept is held to it again when it is read.
   the sets its workflow uses (it names them, in its steps or in the workflows
   nested in them) as it begins, and they go on its first line, under
   `shared`, with the version of each note; a workflow that uses none reads
-  none. A workflow another `run`s may not use them, as it may not keep notes
-  of its own. The set's name is one name of the program: no workflow, queue,
+  none. A workflow another `run`s may use them too, though it may not keep notes
+  of its own: it reads them as it begins, under the run that plays it, on a line
+  `notes.read`. The set's name is one name of the program: no workflow, queue,
   figure, signal, memory, input or note may have it. In a test, `given
   care.last_run = "2026-12-13"` and `expect care.week == 0`.
 - *Untrusted text.* What was written by someone outside does not become the
@@ -9626,8 +9662,10 @@ for a memory. In a test, a session is given as the list of its turns
 braces of the session, a turn has a third field, `calls: Text?`: what the agent called for it, with what, and what
 came back, a line each (1000 characters of an answer at most, 8000 of a turn, the oldest left out first). The engine
 writes it when a task's `remembers` adds the turn; a step says it itself (`remember chat(id) { user: q
-assistant: a  calls: work(reply).log }`), or leaves it out. `history: chat` sends it with the turn, on the user's side: it is
-what came from outside. It is untrusted, as the turn is, and is the first to go where a conversation weighs too much (512
+assistant: a  calls: work(reply).called }`), or leaves it out. `history: chat` sends the calls of a turn as calls, each with its answer,
+in the way the provider has for them (`tool_use` and `tool_result`, `tool_calls` and the role `tool`), where the task has tools; to
+a model of another kind, to a task with none, and of a turn whose lines the program wrote itself, they are words beside
+the turn, on the user's side: they are what came from outside. The answers are untrusted, as the turn is, and is the first to go where a conversation weighs too much (512
 KB). What the tools of a customer's turn answered is kept as long as the turn: `keep`, `redact` and `erase` hold for it.
 
 A conversation that grows past its window loses its oldest turns, unless the
@@ -12565,9 +12603,15 @@ outside. No server of yours stands between.
 | `shopify` | `X-Shopify-Hmac-Sha256` | `X-Shopify-Topic` | `X-Shopify-Webhook-Id` |
 | `linear` | `Linear-Signature`, held to the time in the body | `Linear-Event` | `Linear-Delivery` |
 | `standard` | the Standard Webhooks headers, held to their time (keys `whsec_…`) | the body's `type` | `webhook-id` |
+| `gitlab` | the Standard Webhooks headers for a signing token (`whsec_…`); else the secret token itself, in `X-Gitlab-Token` | `X-Gitlab-Event` (`"Push Hook"`) | `webhook-id`, or `Idempotency-Key` |
+| `telegram` | the `secret_token` itself, in `X-Telegram-Bot-Api-Secret-Token` | what the update holds: `"message"`, `"callback_query"` | the update's `update_id` |
 | `from header "X-…"` | that header: HMAC-SHA256 of the body, in hexadecimal or base 64, with or without `sha256=` before it | the header `event:` names | the header `id:` names |
+| `from token "X-…"` | nothing: that header holds the key itself | the header `event:` names | the header `id:` names |
 
-  A call that is not signed with the key is a `401`, and so is one whose time is
+  A key sent as it is says who calls, and nothing of the body: whoever reads one call can make another. Take a signature where the
+  service has one.
+
+  A call that is not signed with the key, or does not hold it, is a `401`, and so is one whose time is
   more than five minutes away, for the services that sign one. The signature is of
   the bytes as they came, compared in constant time. A server does not begin while
   a `key` is not set. To change a key with no call lost, set `<KEY>_PREVIOUS` to
@@ -12581,7 +12625,7 @@ outside. No server of yours stands between.
   `{"heard": false}`: a service that hears an error sends again, and then stops.
 - *Once.* A service that has no answer in time sends the call again. The delivery's
   id is the signal's: the second is a `duplicate` and begins nothing. With
-  `from header` and no `id:`, each call is a new one.
+  `from header` or `from token` and no `id:`, each call is a new one.
 - *Whose address it is.* Slack asks that an address prove itself (`url_verification`): it is answered. Meta (WhatsApp, Messenger,
   Instagram) asks with a `GET` that gives a word the two agreed on: `verify: WHATSAPP_VERIFY`, among the lines of the webhook, names the
   variable that holds it. The right word is answered with the challenge, another with a `403`. Its calls are signed as `from header

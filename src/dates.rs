@@ -255,10 +255,10 @@ pub fn call(name: &str, t: &str, args: &[Value]) -> Result<Value, String> {
         "formatted" => Value::String(formatted(date(t, name)?, text(0)?)),
         "is_moment" => Value::Bool(DateTime::parse_from_rfc3339(t.trim()).is_ok()),
         "add_ms" | "add_seconds" => {
-            let n = bounded(int(0)?, 300_000_000_000)?;
+            let n = int(0)?;
             let by = match name {
-                "add_ms" => Duration::milliseconds(n),
-                _ => Duration::seconds(n),
+                "add_ms" => Duration::milliseconds(bounded(n, 300_000_000_000_000)?),
+                _ => Duration::seconds(bounded(n, 300_000_000_000)?),
             };
             stamp(moment(t, name)?.checked_add_signed(by).ok_or_else(far)?)
         }

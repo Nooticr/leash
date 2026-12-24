@@ -175,6 +175,44 @@ fn play(p: &Program, host: &Studio, j: &str, d: &Path) -> Outcome {
 
 // ------------------------------------------------- what the agent is shown
 
+/// A workflow done in steps that ask nobody anything is a tool like another:
+/// the model is not told that it may wait for a person.
+#[test]
+fn a_workflow_done_at_once_is_a_tool_like_another() {
+    let src = |policy: &str, body: &str| {
+        format!(
+            r#"use roles {{ owner }}
+agent a {{ provider: anthropic  model: "m"  key: K }}
+api shop {{ url: "https://shop.example"  tool look(q: Text) -> Text reads get "/x" "Looks." }}
+{policy}
+/// Doubles a number.
+workflow double(n: Int) -> Int {{ {body} }}
+main() -> Int {{
+  agent: a
+  on fail {{ notify owner "x" then abort }}
+  task t -> out: Int {{ goal: "g"  tools: [double]  ensure out > 0 }}
+  return out
+}}"#
+        )
+    };
+    let at_once = |policy: &str, body: &str| {
+        let p = accepted(&src(policy, body));
+        leash::offered::at_once(&p.file, p.file.workflow("double").unwrap())
+    };
+    let held = "policy { approve tool_call shop.look by owner }";
+    let calls = "call look(q: \"{n}\") -> said: Text  return said.len";
+    assert!(at_once("", "return n * 2"));
+    assert!(at_once("", "if n > 2 { fail \"too many\" }  return n * 2"));
+    assert!(at_once("", calls));
+    assert!(!at_once(held, calls));
+    assert!(at_once(held, "return n * 2"));
+    assert!(!at_once("", "wait 5m  return n"));
+    assert!(!at_once(
+        "",
+        "ask owner -> ok: Approval { label: \"Go?\" }  return n"
+    ));
+}
+
 #[test]
 fn the_agent_is_offered_the_workflow_as_a_tool_with_a_schema_of_its_inputs() {
     let p = accepted(STUDIO);

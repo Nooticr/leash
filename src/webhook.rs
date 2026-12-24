@@ -16,7 +16,26 @@ use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
 /// The services whose way of signing is known by name.
-pub const SENDERS: [&str; 6] = ["github", "stripe", "slack", "shopify", "linear", "standard"];
+pub const SENDERS: [&str; 8] = [
+    "github", "stripe", "slack", "shopify", "linear", "gitlab", "telegram", "standard",
+];
+
+/// The header that holds the key itself, for a service that sends it so and
+/// signs nothing.
+fn plain(hook: &Webhook) -> Option<&str> {
+    match hook.from.as_str() {
+        "gitlab" => Some("X-Gitlab-Token"),
+        "telegram" => Some("X-Telegram-Bot-Api-Secret-Token"),
+        "token" => Some(&hook.header),
+        _ => None,
+    }
+}
+
+/// Whether a key of a service that may send it plain is one it signs with:
+/// GitLab does either, and a key of the second kind is written `whsec_...`.
+fn signs(hook: &Webhook, key: &str) -> bool {
+    hook.from == "gitlab" && key.trim().starts_with("whsec_")
+}
 
 /// How far from now the moment a call says it was signed at may be, in
 /// seconds: a call kept by someone and sent again later is refused.
@@ -54,7 +73,8 @@ fn header<'h>(headers: &'h Headers, name: &str) -> Option<&'h str> {
 /// The bytes a service signs with, from its key as the service shows it.
 fn key_bytes(from: &str, key: &str) -> Result<Vec<u8>, String> {
     let key = key.trim();
-    if from != "standard" {
+    let standard = from == "standard" || from == "gitlab" && key.starts_with("whsec_");
+    if !standard {
         return Ok(key.as_bytes().to_vec());
     }
     // `whsec_` and the key in base64.
@@ -173,7 +193,7 @@ fn signed(hook: &Webhook, headers: &Headers, body: &[u8]) -> Result<Signed, Stri
                 .and_then(|b| b["webhookTimestamp"].as_i64())
                 .map(|ms| ms / 1000),
         }),
-        "standard" => {
+        "standard" | "gitlab" => {
             // The names of the standard, or those Svix gave them before it.
             let of = |name: &str| {
                 header(headers, &format!("webhook-{name}"))
@@ -214,6 +234,20 @@ pub fn verify(
     body: &[u8],
     now: i64,
 ) -> Result<(), String> {
+    if let Some(name) = plain(hook) {
+        let said = header(headers, name);
+        let whole = || keys.iter().filter(|k| !k.trim().is_empty());
+        let mut told = whole().filter(|k| !signs(hook, k));
+        if said.is_some_and(|said| told.any(|k| crate::access::same(said, k.trim()))) {
+            return Ok(());
+        }
+        if !whole().any(|k| signs(hook, k)) {
+            return Err(match said {
+                Some(_) => format!("`{name}` does not hold the key"),
+                None => format!("the call does not say the key: it has no `{name}`"),
+            });
+        }
+    }
     let s = signed(hook, headers, body)?;
     let held = keys
         .iter()
@@ -282,6 +316,21 @@ pub fn sign(
             h("Linear-Delivery", id.to_string()),
             h("Linear-Signature", as_hex(over(String::new()))),
         ],
+        "telegram" => vec![h("X-Telegram-Bot-Api-Secret-Token", key.trim().into())],
+        "gitlab" if !signs(hook, key) => vec![
+            h("X-Gitlab-Event", event.to_string()),
+            h("Idempotency-Key", id.to_string()),
+            h("X-Gitlab-Token", key.trim().to_string()),
+        ],
+        "gitlab" => vec![
+            h("X-Gitlab-Event", event.to_string()),
+            h("webhook-id", id.to_string()),
+            h("webhook-timestamp", now.to_string()),
+            h(
+                "webhook-signature",
+                format!("v1,{}", as_b64(over(format!("{id}.{now}.")))),
+            ),
+        ],
         "standard" => vec![
             h("webhook-id", id.to_string()),
             h("webhook-timestamp", now.to_string()),
@@ -291,7 +340,10 @@ pub fn sign(
             ),
         ],
         _ => {
-            let mut out = vec![h(&hook.header, as_hex(over(String::new())))];
+            let mut out = vec![match hook.from.as_str() {
+                "token" => h(&hook.header, key.trim().to_string()),
+                _ => h(&hook.header, as_hex(over(String::new()))),
+            }];
             out.extend(hook.event.iter().map(|n| h(n, event.to_string())));
             out.extend(hook.id.iter().map(|n| h(n, id.to_string())));
             out
@@ -306,7 +358,8 @@ pub fn event_header(hook: &Webhook) -> Option<&str> {
         "github" => Some("X-GitHub-Event"),
         "shopify" => Some("X-Shopify-Topic"),
         "linear" => Some("Linear-Event"),
-        "header" => hook.event.as_deref(),
+        "gitlab" => Some("X-Gitlab-Event"),
+        "header" | "token" => hook.event.as_deref(),
         _ => None,
     }
 }
@@ -358,6 +411,18 @@ pub fn read(hook: &Webhook, headers: &Headers, body: &[u8]) -> Result<Event, Str
         ),
         "shopify" => (head("X-Shopify-Topic"), head("X-Shopify-Webhook-Id")),
         "linear" => (head("Linear-Event"), head("Linear-Delivery")),
+        "gitlab" => (
+            head("X-Gitlab-Event"),
+            head("webhook-id").or_else(|| head("Idempotency-Key")),
+        ),
+        // What an update holds beside its number: a `message`, a
+        // `callback_query`...
+        "telegram" => (
+            (body.as_object().into_iter().flatten())
+                .map(|(k, _)| k.clone())
+                .find(|k| k != "update_id"),
+            body["update_id"].as_i64().map(|n| n.to_string()),
+        ),
         "standard" => (
             said(&body["type"]),
             head("webhook-id").or_else(|| head("svix-id")),
@@ -719,17 +784,62 @@ mod tests {
         assert!(verify(&hook("standard"), &keys, &h, body, 1731705121 - 301).is_err());
     }
 
+    /// Those that sign nothing send the key itself.
+    #[test]
+    fn a_key_sent_as_it_is() {
+        for from in ["telegram", "gitlab", "token"] {
+            let w = hook(from);
+            let body = br#"{"update_id": 7, "callback_query": {"id": "4"}}"#;
+            let h: Headers = sign(&w, "s3cret", "Push Hook", "d1", body, 1000)
+                .unwrap()
+                .into_iter()
+                .map(|(k, v)| (k.to_ascii_lowercase(), v))
+                .collect();
+            let ok = |keys: &[&str], h: &Headers| {
+                let keys: Vec<String> = keys.iter().map(|k| k.to_string()).collect();
+                verify(&w, &keys, h, body, 1000)
+            };
+            ok(&["s3cret"], &h).unwrap();
+            ok(&["another", "s3cret"], &h).unwrap();
+            let sent_as_it_is = ok(&["whsec_czNjcmV0"], &h).is_err();
+            assert!(
+                sent_as_it_is,
+                "{from}: a key that signs is not one to be said"
+            );
+            for keys in [&["another"][..], &[], &[""], &["s3cre"]] {
+                assert!(ok(keys, &h).is_err(), "{from}: {keys:?}");
+            }
+            assert!(ok(&["s3cret"], &Headers::new()).is_err(), "{from}: unsaid");
+            let e = read(&w, &h, body).unwrap();
+            let is = |name: &str, id: &str| {
+                assert_eq!(
+                    (e.name.as_str(), e.id.as_deref()),
+                    (name, Some(id)),
+                    "{from}"
+                )
+            };
+            match from {
+                "telegram" => is("callback_query", "7"),
+                "gitlab" => is("Push Hook", "d1"),
+                _ => is("Push Hook", "d1"),
+            }
+        }
+    }
+
     /// Each way of signing, by our own hand, and what is not to be let in.
     #[test]
     fn what_is_signed_here_holds_and_nothing_else_does() {
         for from in SENDERS.iter().chain(["header"].iter()) {
             let w = hook(from);
-            let key = if *from == "standard" {
+            if *from == "telegram" {
+                continue;
+            }
+            let key = if matches!(*from, "standard" | "gitlab") {
                 "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
             } else {
                 "s3cret"
             };
-            let other = if *from == "standard" {
+            let other = if matches!(*from, "standard" | "gitlab") {
                 "whsec_plJ3nmyCDGBKInavdOK15jsl"
             } else {
                 "another"

@@ -583,6 +583,126 @@ fn an_input_is_the_whole_body_of_a_request() {
     }
 }
 
+/// `as form`: a body is the fields of a form, as Stripe, Twilio and a sign-in
+/// address take it; `as form[]` writes the lists as Stripe reads them.
+#[test]
+fn a_body_is_the_fields_of_a_form() {
+    let (port, asked) = service();
+    let api = |tool: &str| {
+        format!("use roles {{ owner }}\ntype Card {{ number: Text, months: List<Int>, name: Text? }}\napi out {{ url: \"http://127.0.0.1:{port}\"  {tool} }}\n")
+    };
+    let src = api("tool sms(To: Text, Body: Text, MediaUrl: List<Text>, Tag: Text?) -> Text once post \"/said\" as form \"Sends.\"  tool pay(id: Int, amount: Money, card: Card, expand: List<Text>, lines: List<Card>) -> Text once post \"/pay/{id}\" as form[] \"Pays.\"  tool trade(code: Json) -> Text once post \"/token\" body code as form \"Trades.\"  tool written(words: Text) -> Text once post \"/token\" body words as form \"Trades.\"")
+        + r#"main() -> Text {
+  let card = Card { number: "42 42", months: [1, 2], name: none }
+  call sms(To: "+33 6", Body: "Près de 5 & plus = \"oui\"", MediaUrl: ["https://a.example/1?x=1", "https://a.example/2"], Tag: none) -> a: Text
+  call pay(id: 3, amount: 18.50 EUR, card: card, expand: ["customer"], lines: [card]) -> b: Text
+  call trade(code: { "grant_type": "authorization_code", "scope": ["a", "b"] }) -> c: Text
+  call written(words: "grant_type=x&code=1") -> d: Text
+  return a
+}
+"#;
+    let out = play(&src, json!({}));
+    let Outcome::Done(Value::String(said)) = out else {
+        panic!("{out:?}")
+    };
+    let said = said.to_ascii_lowercase();
+    assert!(
+        said.contains("content-type: application/x-www-form-urlencoded\r\n"),
+        "{said}"
+    );
+    let sent = asked.lock().unwrap().clone();
+    let of = |n: usize| -> Vec<(String, String)> {
+        url::form_urlencoded::parse(sent[n].1.as_bytes())
+            .into_owned()
+            .collect()
+    };
+    let are = |n: usize, want: &[(&str, &str)]| {
+        let mut want: Vec<(String, String)> = want
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let mut has = of(n);
+        want.sort();
+        has.sort();
+        assert_eq!(has, want);
+    };
+    are(
+        0,
+        &[
+            ("To", "+33 6"),
+            ("Body", "Près de 5 & plus = \"oui\""),
+            ("MediaUrl", "https://a.example/1?x=1"),
+            ("MediaUrl", "https://a.example/2"),
+        ],
+    );
+    assert_eq!(sent[1].0, "POST /pay/3");
+    are(
+        1,
+        &[
+            ("amount", "18.50 EUR"),
+            ("card[number]", "42 42"),
+            ("card[months][]", "1"),
+            ("card[months][]", "2"),
+            ("expand[]", "customer"),
+            ("lines[0][number]", "42 42"),
+            ("lines[0][months][]", "1"),
+            ("lines[0][months][]", "2"),
+        ],
+    );
+    are(
+        2,
+        &[
+            ("grant_type", "authorization_code"),
+            ("scope", "a"),
+            ("scope", "b"),
+        ],
+    );
+    assert_eq!(sent[3].1, "grant_type=x&code=1");
+    let main = "main { return \"x\" }";
+    for (tool, why) in [
+        (
+            "tool t(a: Json) -> Text get \"/x\" as form \"T.\"",
+            "a `get` has no body",
+        ),
+        (
+            "tool t(a: File) -> Text once post \"/x\" as form \"T.\"",
+            "carries no file",
+        ),
+        (
+            "tool t(a: List<Text>) -> Text once post \"/x\" body a as form \"T.\"",
+            "`a` has no fields with names",
+        ),
+        (
+            "tool t(a: Text) -> Text once post \"/x\" body form \"T.\"",
+            "to send its inputs as the fields of a form, `as form`",
+        ),
+        (
+            "tool t(a: Text) -> Text once post \"/x\" as xml \"T.\"",
+            "a body is JSON unless the program says `as form`",
+        ),
+    ] {
+        refused(&(api(tool) + main), why);
+    }
+}
+
+/// `{+path}` keeps the slashes of a path, and lets it climb out of nothing.
+#[test]
+fn a_path_keeps_its_slashes() {
+    let (port, asked) = service();
+    let src = format!("use roles {{ owner }}\napi out {{ url: \"http://127.0.0.1:{port}\"  tool file(repo: Text, path: Text) -> Text get \"/repos/{{repo}}/contents/{{+path}}?ref=main\" \"A file.\" }}\nmain(path: Text) -> Text {{ call file(repo: \"a/b\", path: path) -> t: Text  return t }}\n");
+    play(&src, json!({"path": "docs/a b/x?.md"}));
+    assert_eq!(
+        lines(&asked),
+        ["GET /repos/a%2Fb/contents/docs/a%20b/x%3F.md?ref=main"]
+    );
+    let out = play(&src, json!({"path": "docs/../../../admin"}));
+    let Outcome::Failed(why) = out else {
+        panic!("{out:?}")
+    };
+    assert!(why.contains("climbs out of the path"), "{why}");
+    assert_eq!(lines(&asked).len(), 1);
+}
+
 /// What every request to an agent's model says beside: a gateway in front of
 /// it asks for the name of a team, a trace, a key of its own.
 #[test]

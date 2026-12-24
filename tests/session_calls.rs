@@ -191,7 +191,7 @@ workflow words(text: Text) -> Text {
     ensure answer.words <= 80
   }
   let first = work(reply).calls.first
-  return "{work(reply).log} // {first?.input}"
+  return "{work(reply).called ?? ""} // {first?.input}"
 }
 
 test "the program reads all of it, and what is made to be sent again has none" {

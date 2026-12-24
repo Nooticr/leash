@@ -2407,14 +2407,14 @@ main(site: Text = "https://nord.example/about") {
 ```leash,fragment
 api <name> {
   url: "<base address>" | <VARIABLE>
-  [key: <VARIABLE> [per tenant] | oauth { token: "<sign-in address>" client: <VARIABLE> secret: <VARIABLE> [refresh: <VARIABLE>] [scopes: ["<scope>", ...]] }]
+  [key: <VARIABLE> [per tenant] | oauth { token: "<sign-in address>" client: <VARIABLE> [secret: <VARIABLE>] [refresh: <VARIABLE>] [scopes: ["<scope>", ...]] }]
   [x402 { wallet: <VARIABLE> network: "<network>" asset: "<token>" currency: <CODE> }]
   [header: "<header name>" | query: "<name>"]
   [headers { "<header name>": "<text>" | <VARIABLE> ... }]
   [timeout: <duration>]
   [quiet: <duration>]
   [tries: <N>]
-  tool <name>(<input>: <type> [= <default>], ...) -> <type> [once [by <input>]] <get|post|put|patch|delete> "<path with {input}>" [body <input>] "<description>"
+  tool <name>(<input>: <type> [= <default>], ...) -> <type> [once [by <input>]] <get|post|put|patch|delete> "<path with {input}>" [body <input>] [as form | as form[]] "<description>"
   tool <name> {
     <get|post|put|patch|delete> "<path>"
     describe: "<description>"
@@ -2426,9 +2426,11 @@ api <name> {
 
 **Meaning.** Tools that are plain HTTP requests, for a service with no MCP
 server. Each tool is one request. What the path names (`{email}`) goes into
-the path, percent-encoded as one segment; other inputs go in the query for
+the path, percent-encoded as one segment (`{+path}` keeps the slashes of a path); other inputs go in the query for
 `get` and `delete`, and in a JSON body for `post`, `put` and `patch`. `body payload` sends that
-one input as the whole body, as it is, and the others in the query. The key
+one input as the whole body, as it is, and the others in the query. `as form` sends the fields of a form
+(`application/x-www-form-urlencoded`) in place of JSON, for services such as Stripe and Twilio: `metadata[order]=A-1` for what is inside another, a list as
+its name once for each, or with `as form[]` as `tags[]=a`. The key
 is sent as `Authorization: Bearer …`, in the header `header:` names, or in the address under the name `query:` gives (`...?api_key=…`,
 shown nowhere). A `///` beside an input says what it is for, to the agent. A path that is empty or begins with `?` is the `url` itself. `headers` are said in every
 request beside it. With `oauth`, the engine signs in for a token and sends that. With `x402`, it pays a
@@ -4562,6 +4564,7 @@ main(text: Text = "Leash runs agents.", steps: List<Text> = ["Translate to Frenc
 ```leash,fragment
 work(<task>).log
 work(<task>).calls
+work(<task>).called
 work(<task>).so_far
 work(<task or call>).failed
 work(<task or call>).attempts
@@ -4572,7 +4575,8 @@ work(<task>).tokens_out
 
 **Meaning.** What the agent of a task did, read in the steps after the one the task is
 in. `log` is a text of all of it for the next agent: what it said, what it called, what was
-answered. `calls` is a `List<TaskCall>`, each with `tool`, `input`, `answer` and `ok`.
+answered. `calls` is a `List<TaskCall>`, each with `tool`, `input`, `answer`, `ok` and `failed` (why, or none).
+`called` (a `Text?`) is a line for each of them, as a session with `calls` keeps them.
 `so_far` is the answer, or as much of it as was written when the task was stopped or its model
 failed. `failed` (a `Text?`) is why it gave nothing, none when it gave its result, and
 `attempts` how often it was tried: of a task, or of a `call`, by the name it gives. `turns` is how
@@ -5293,16 +5297,17 @@ main(price: Int = 500) {
 
 ```leash,fragment
 on fail {
-  [retry [<N>]]
+  [retry [<N>] [in place]]
   [escalate to <agent>] ...
   [notify <role> "<message>"] ...
   [ask <role> "<message>" { retry | provide | abort } | abort]
 }
-on fail <kind>[, <kind>] { [retry <N | unlimited>] [backoff <duration> [by <N>] [up to <duration>] [jitter]] [wait [<duration>]] [notify ...] [ask ... | abort] }
+on fail <kind>[, <kind>] { [retry <N | unlimited> [in place]] [backoff <duration> [by <N>] [up to <duration>] [jitter]] [wait [<duration>]] [notify ...] [ask ... | abort] }
 ```
 
-**Meaning.** What happens when a task fails (its attempts are refused, a
-tool or a model fails). It is written in a workflow, a task or an agent. A
+**Meaning.** What happens when a task fails (its attempts are refused, or its
+model fails). A tool that fails is told to the agent, which goes on, unless a section for
+that [kind of failure](#failure-kinds) ends the attempt. It is written in a workflow, a task or an agent. A
 task plays the nearest: its own, else its agent's, else the workflows' around
 it, the nearest first. Actions are written in the order they are played:
 `retry`, then any `escalate to`, then the `notify`s, then one `ask` or
@@ -5310,6 +5315,10 @@ it, the nearest first. Actions are written in the order they are played:
 `on fail` must tell or ask someone. With no `on fail` anywhere, the engine's
 own holds: `retry 2`, then the run fails and whoever started it is told. A
 [call](#call) takes one of its own, which ends with `abort` or `skip`.
+
+`retry 2 in place` has the agent mend a refused result in the same conversation, with all that its tools answered
+still before it; without the two words, the next attempt is a new conversation, told what was refused. It is for a result: in the
+plain `on fail`, or in a section for `output`.
 
 `retry unlimited` goes on until it works. It stands in a section for a kind, and says how long it waits: `on fail
 transient { retry unlimited backoff 2s up to 5m }`.
@@ -5560,10 +5569,10 @@ on cancel   { <log | notify | call> }
 workflows inside it).
 
 - `on error`: the workflow ends failed. It observes the failure; it does not
-  turn it into a success.
-- `on finalize`: the workflow ends, done, failed or stopped.
+  turn it into a success. Its messages read `failure` and `failure_reason`.
+- `on finalize`: the workflow ends, done, failed or stopped. Its messages read `failure_reason` and `stopped`.
 - `on cancel`: the run was told to stop while this workflow was under way.
-  It holds only `log`, `notify` and `call`. `on finalize` plays after it;
+  It holds only `log`, `notify` and `call`, and its messages read `failure_reason`, the reason given. `on finalize` plays after it;
   `on error` does not.
 
 `on error` and `on finalize` do not fire while the workflow waits for a
@@ -7009,7 +7018,7 @@ request` and `leash memory <program>` are as for a [memory](#memory).
 
 With `calls`, a turn has a third field, `calls: Text?`: the tools its agent
 called and what they answered, a line each. The engine writes it, and
-`history: chat` sends it to the model with the turn.
+`history: chat` sends them to the model as the calls they were, each with its answer.
 
 With `summarized`, the turns that leave the window are kept beside it (at most
 1000, and within what a conversation may weigh) until a task reads them with
@@ -7375,7 +7384,7 @@ test "one nobody placed" {
 ### webhook
 
 ```leash,fragment
-webhook "<path>" from <github | stripe | slack | shopify | linear | standard | header "<name>"> key <VARIABLE> as <role> {
+webhook "<path>" from <github | stripe | slack | shopify | linear | gitlab | telegram | standard | header "<name>" | token "<name>"> key <VARIABLE> as <role> {
   [event: "<header>"]
   [id: "<header>"]
   [verify: <VARIABLE>]
@@ -7389,8 +7398,9 @@ service calls to say that something happened. The call is held to the signature
 the service documents, made with the key the variable holds; its body is read as
 the type of the first line whose event and `where` fit, and that line says the
 signal, as the role. The delivery's id is the signal's: one sent twice is taken
-once. `event:` and `id:` are for `from header`, and name the headers that hold
-them. `verify:` names the word a service asks with first, by a `GET`, as Meta does (WhatsApp). All of a body is untrusted text, unless its type marks the fields that are.
+once. `event:` and `id:` are for `from header` and `from token`, and name the headers that hold
+them. `from header` is for a service that signs its body; `from token` for one that sends the key itself in that header, as GitLab (with a secret token) and
+Telegram do. `verify:` names the word a service asks with first, by a `GET`, as Meta does (WhatsApp). All of a body is untrusted text, unless its type marks the fields that are.
 `leash webhook` tries one without the service.
 
 **Example.**

@@ -774,8 +774,9 @@ Shared notes are notes in all else, held to the same rules:
 - `leash notes <program> care`, `GET /notes/care` and `PUT
   /notes/care/{name}` show and edit them; `given care.week = 12` and `expect
   care.week == 0` in a test.
-- A workflow that another `run`s may not use them, and the set's name is a
-  name of the program: no workflow, queue, figure, signal, input or note may
+- A workflow that another `run`s may use them too: it reads them as it
+  begins, on a line `notes.read`. (It may not keep notes of its own.)
+- The set's name is a name of the program: no workflow, queue, figure, signal, input or note may
   have it.
 
 ### Whose work it is: `owned by`

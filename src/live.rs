@@ -3,8 +3,10 @@
 //! `anthropic`, `openai` (any endpoint that speaks that protocol) and `http`
 //! (any agent behind a URL that answers one turn at a time).
 
-use crate::ast::{AgentDecl, ApiTool, Endpoint, File, KeyVar, OAuth, Type};
-use crate::host::{open_spec, Call, Host, Msg, ToolCall, ToolResult, ToolSpec, Turn, TurnRequest};
+use crate::ast::{AgentDecl, ApiTool, Endpoint, File, KeyVar, OAuth, Repeats, Type};
+use crate::host::{
+    open_spec, Call, EarlierCall, Host, Msg, ToolCall, ToolResult, ToolSpec, Turn, TurnRequest,
+};
 use crate::quiet::{attended, watched, Quiet, Racing, LOST};
 use crate::wire::Wire;
 use crate::work::Handing;
@@ -581,7 +583,26 @@ impl LiveHost {
             url.push_str(if url.contains('?') { "&" } else { "?" });
             url.push_str(&q.join("&"));
         }
+        let form = |lists: Repeats| -> Result<_, String> {
+            let text = match &whole {
+                None => crate::form::fields(&left, lists),
+                Some(Value::Object(all)) => crate::form::fields(all, lists),
+                // Written as a form already.
+                Some(Value::String(text)) if as_text => text.clone(),
+                Some(_) => {
+                    return Err(format!(
+                        "`{}` sends a form, which is made of fields with names, and what it was given has none",
+                        tool.name
+                    ))
+                }
+            };
+            Ok((
+                Some(text.into_bytes()),
+                "application/x-www-form-urlencoded".to_string(),
+            ))
+        };
         let (body, kind): (Option<Vec<u8>>, String) = match (alone, &whole) {
+            _ if tool.form.is_some() => form(tool.form.unwrap_or(Repeats::Name))?,
             (Some(f), _) => (Some(f.bytes), f.mime),
             (None, Some(Value::String(text))) if as_text => (
                 Some(text.clone().into_bytes()),
@@ -1722,13 +1743,32 @@ impl LiveHost {
             }
             _ => "",
         };
+        // Calls are sent as calls only beside the tools of the request: the
+        // API refuses them where it has none.
+        let tooled = req
+            .tools
+            .iter()
+            .any(|t| shape.is_none() || t.name != "submit");
         let messages: Vec<Value> = req
             .messages
             .iter()
             .enumerate()
             .map(|(i, m)| match m {
-                Msg::Earlier { agent, text } => {
+                Msg::Earlier { agent, text, calls } if calls.is_empty() || !tooled => {
+                    let text = crate::history::whole(text, calls);
                     json!({"role": crate::history::side(*agent), "content": text})
+                }
+                // What it called to answer then goes back as the calls they
+                // were, each with its answer: three messages.
+                Msg::Earlier { agent, text, calls } => {
+                    let id = |n: usize| crate::history::id_of(i, n);
+                    let made = |(n, c): (usize, &EarlierCall)| json!({"type": "tool_use", "id": id(n), "name": crate::history::name_of(&c.tool), "input": c.args});
+                    let had = |(n, c): (usize, &EarlierCall)| json!({"type": "tool_result", "tool_use_id": id(n), "content": c.answer, "is_error": c.failed});
+                    json!([
+                        {"role": crate::history::side(*agent), "content": text},
+                        {"role": "assistant", "content": calls.iter().enumerate().map(made).collect::<Vec<_>>()},
+                        {"role": "user", "content": calls.iter().enumerate().map(had).collect::<Vec<_>>()},
+                    ])
                 }
                 Msg::User(t) if i == opens && !opening.is_empty() => json!({"role": "user", "content": [
                     {"type": "text", "text": opening},
@@ -1766,7 +1806,14 @@ impl LiveHost {
                     json!({"type": "tool_result", "tool_use_id": r.id, "content": content, "is_error": r.is_error})
                 }).collect::<Vec<_>>()}),
             })
+            .flat_map(|m| match m {
+                Value::Array(several) => several,
+                one => vec![one],
+            })
             .collect();
+        // Where the task's own message stands among them: an earlier turn
+        // with its calls is three.
+        let opens = opens + messages.len() - req.messages.len();
         let mut body = json!({
             "model": a.model,
             "max_tokens": a.max_tokens.unwrap_or(16000),
@@ -1999,8 +2046,21 @@ impl LiveHost {
         let opens = crate::history::opens_at(req.messages);
         for (i, m) in req.messages.iter().enumerate() {
             match m {
-                Msg::Earlier { agent, text } => {
-                    messages.push(json!({"role": crate::history::side(*agent), "content": text}))
+                Msg::Earlier { agent, text, calls } => {
+                    messages.push(json!({"role": crate::history::side(*agent), "content": text}));
+                    if calls.is_empty() {
+                        continue;
+                    }
+                    // What it called to answer then, as the calls they were.
+                    let id = |n: usize| crate::history::id_of(i, n);
+                    let made = |(n, c): (usize, &EarlierCall)| {
+                        json!({"id": id(n), "type": "function",
+                        "function": {"name": crate::history::name_of(&c.tool), "arguments": c.args.to_string()}})
+                    };
+                    let calls = calls.iter().enumerate();
+                    messages.push(json!({"role": "assistant", "content": null,
+                        "tool_calls": calls.clone().map(made).collect::<Vec<_>>()}));
+                    messages.extend(calls.map(|(n, c)| json!({"role": "tool", "tool_call_id": id(n), "content": c.answer})));
                 }
                 Msg::User(t) if i == opens && !req.media.is_empty() => {
                     let mut blocks = vec![json!({"type": "text", "text": t})];
@@ -2159,7 +2219,8 @@ impl LiveHost {
         }
         for m in req.messages {
             match m {
-                Msg::Earlier { agent, text } => {
+                Msg::Earlier { agent, text, calls } => {
+                    let text = crate::history::whole(text, calls);
                     messages.push(json!({"role": crate::history::side(*agent), "content": text}))
                 }
                 Msg::User(t) => messages.push(json!({"role": "user", "content": t})),
@@ -2448,7 +2509,8 @@ impl LiveHost {
             .iter()
             .enumerate()
             .map(|(i, m)| match m {
-                Msg::Earlier { agent, text } => {
+                Msg::Earlier { agent, text, calls } => {
+                    let text = crate::history::whole(text, calls);
                     json!({"role": crate::history::side(*agent), "text": text, "earlier": true})
                 }
                 // The files the agent is shown (`takes:`), each with its
@@ -2628,10 +2690,13 @@ impl LiveHost {
                 match m {
                     // Another program is handed one text: who said what is
                     // said in it.
-                    Msg::Earlier { agent, text } => told.push(match agent {
-                        true => format!("Before this, you answered:\n{text}"),
-                        false => format!("Before this, the user said:\n{text}"),
-                    }),
+                    Msg::Earlier { agent, text, calls } => {
+                        let text = crate::history::whole(text, calls);
+                        told.push(match agent {
+                            true => format!("Before this, you answered:\n{text}"),
+                            false => format!("Before this, the user said:\n{text}"),
+                        })
+                    }
                     Msg::User(t) => told.push(
                         t.replace(&how, "")
                             .replace("\n\nWhat you can read:\n{}", ""),
@@ -3580,7 +3645,7 @@ impl LiveHost {
         Ok(crate::oauth::Asks {
             at: o.token.clone(),
             client: held(&o.client)?,
-            secret: held(&o.secret)?,
+            secret: o.secret.as_ref().map(held).transpose()?,
             refresh: o.refresh.as_ref().map(held).transpose()?,
             scopes: o.scopes.clone(),
             // An MCP server's token is asked for that server (its
@@ -5062,7 +5127,8 @@ fn keep_conversation(messages: &mut [Value], sent: &[Msg], tools: &[ToolSpec]) {
         .rposition(|m| matches!(m, Msg::Assistant { .. }))
     {
         if i > 0 {
-            marks.push(i - 1);
+            // (An earlier turn with its calls is several messages.)
+            marks.push(i - 1 + messages.len().saturating_sub(sent.len()));
         }
     }
     for i in marks {

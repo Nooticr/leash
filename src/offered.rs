@@ -456,6 +456,48 @@ pub fn offers<'a>(file: &'a File) -> Vec<(&'a Workflow, &'a Task, &'a Workflow)>
     out
 }
 
+/// Whether a run of this workflow is done at once, in steps that ask nobody
+/// anything: no task, no question, no wait, and no call that a policy may
+/// hold for a person. It is a tool like any other, and nothing is said of it
+/// beside its own words.
+pub fn at_once(file: &File, workflow: &Workflow) -> bool {
+    fn all(f: &File, held: bool, steps: &[Step], seen: &mut Vec<String>) -> bool {
+        steps.iter().all(|s| {
+            let here = match s {
+                Step::Let(..)
+                | Step::Return(..)
+                | Step::Yield(..)
+                | Step::Break(_)
+                | Step::Continue(_)
+                | Step::Fail(..)
+                | Step::Say(_)
+                | Step::If(_)
+                | Step::For(_)
+                | Step::Repeat(_)
+                | Step::Parallel(..)
+                | Step::Made(_)
+                | Step::Seq(_) => true,
+                Step::Ensure(e, ..) => !matches!(e, crate::ast::Ensure::Judge(..)),
+                Step::Call(c) => !held && c.on_fail.is_none(),
+                Step::Run(r) => named(f, held, &r.target, seen),
+                _ => false,
+            };
+            here && s.blocks().into_iter().all(|b| all(f, held, b, seen))
+        })
+    }
+    fn named(f: &File, held: bool, name: &str, seen: &mut Vec<String>) -> bool {
+        if seen.iter().any(|n| n == name) {
+            return true;
+        }
+        seen.push(name.to_string());
+        let w = f.workflow(name);
+        w.is_some_and(|w| all(f, held, &w.body.steps, seen))
+    }
+    let lines = format!("{:?}{:?}", file.policy, file.agent_policies);
+    let held = lines.contains("Approve(") || !file.autonomy_rules.is_empty();
+    all(file, held, &workflow.body.steps, &mut vec![])
+}
+
 /// What the model is told of a workflow offered as a tool: its `///` words,
 /// then that calling it starts a workflow.
 pub fn described(words: &str) -> String {

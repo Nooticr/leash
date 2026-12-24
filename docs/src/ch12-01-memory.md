@@ -705,8 +705,9 @@ test "the second question knows what the first one found" {
 ```
 
 The turn has a third field for it, `calls: Text?`, a line for each call. The engine writes it, cuts what is long (1000 characters of
-one answer, 8000 of a turn), and `history: chat` sends it with the turn. It is what a service said: untrusted, like the
-rest of the turn, and kept, redacted and erased with it. A `remember` step says it itself, `calls: work(reply).log`, or leaves it out.
+one answer, 8000 of a turn), and `history: chat` sends the calls back as the calls they were, each with its answer: the model
+sees its own work, and not a report of it. (Where the task has no tools, they are words beside the turn.) It is what a service said: untrusted, like the
+rest of the turn, and kept, redacted and erased with it. A `remember` step says it itself, `calls: work(reply).called`, or leaves it out.
 
 ### Summarizing what leaves the window
 

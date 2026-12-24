@@ -636,6 +636,13 @@ fn what_a_webhook_must_say_is_asked_for_by_the_compiler() {
         "from header \"X-Acme-Signature\" key K as robot",
         &format!("event: \"X-Acme-Event\"\n  id: \"X-Acme-Id\"\n  {line}"),
     ));
+    accepted(&one("from token \"X-Acme-Token\" key K as robot", line));
+    accepted(&one("from telegram key K as robot", line));
+    accepted(&one("from gitlab key K as robot", line));
+    refused(
+        &one("from token key K as robot", line),
+        "`from token` names the header the key itself is in",
+    );
     refused(
         &one("from githib key K as robot", line),
         "did you mean `github`?",

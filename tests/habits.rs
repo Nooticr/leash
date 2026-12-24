@@ -1176,3 +1176,65 @@ fn the_reason_of_a_failure_is_from_outside_where_the_service_is() {
         assert_eq!(said(&steps), Vec::<String>::new(), "{steps}");
     }
 }
+
+/// What fresh readers of the book wrote first, and were answered badly.
+#[test]
+fn a_line_in_the_wrong_place_is_answered_with_its_own() {
+    let agents = "agent a { provider: anthropic  model: \"m\"  key: K }\n\
+                  agent b { provider: anthropic  model: \"m\"  key: K }\n";
+    let done = "\nmain() { return \"ok\" }\n";
+    for (name, src, why) in [
+        (
+            "door-at-the-top",
+            "§expose§ \"/x\" as owner { describe: \"x\" }",
+            "`expose` stands inside the workflow it opens",
+        ),
+        (
+            "schedule-at-the-top",
+            "§schedule§ cron \"0 9 * * *\" as owner",
+            "`schedule` stands inside the workflow it begins",
+        ),
+        (
+            "memory-with-braces",
+            "§memory§ news { x: Text }",
+            "`memory cases: Case by id`",
+        ),
+        (
+            "enum-of-words",
+            "enum Kind §=§ \"new\" | \"known\"",
+            "`type Kind = \"new\" | \"known\"`",
+        ),
+        (
+            "token-in-hand",
+            "api s { url: \"https://x.example\"  oauth { token: §TOK§ }  tool look(q: Text) -> Text reads get \"/x\" \"Looks.\" }",
+            "A token you already hold is a key: `key: THE_VARIABLE`",
+        ),
+        (
+            "agent-by-a-match",
+            "workflow w(s: Text) -> Text { agent: §match§ s { \"x\" => a, else => b }  return s }",
+            "`let who: Agent = match kind",
+        ),
+        (
+            "worker-by-a-match",
+            "workflow w(s: Text) -> Text { t: Text = task go { by: §match§ s { \"x\" => a, else => b }  goal: \"g\"  ensure t.exists }  return t }",
+            "`let who: Agent = match kind",
+        ),
+        (
+            "signal-when",
+            "signal news: Text\nworkflow w() -> Text { on signal news §when§ news == \"a\"  return \"x\" }",
+            "`on signal news as owner skip s when",
+        ),
+    ] {
+        points(name, &format!("{agents}{src}{done}"), why);
+    }
+    in_main(
+        "timeout-with-a-colon",
+        "ask owner -> ok: Approval { label: \"Go?\"  timeout§:§ 24h }",
+        "`timeout 24h then abort`",
+    );
+    in_main(
+        "recall-all",
+        "§recall§ cases all -> old",
+        "`recall cases top 100 -> last`",
+    );
+}

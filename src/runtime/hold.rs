@@ -119,6 +119,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         Some(m) => Ok(m.let_go(&id, || self.clock()).err()),
                         None => self.lock_op(None, Lop::Go { id: id.clone() }).map(|_| None),
                     };
+                    if gone.is_ok() {
+                        crate::bell::let_go(&self.house(at.as_ref()), &on);
+                    }
                     match gone {
                         Ok(unsaid) => {
                             let mut d = json!({"locks": slots(&on), "ended": out.is_ok(),
@@ -157,6 +160,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         self.active.with(|l| l.remove(&id));
         out
+    }
+
+    /// What its locks belong to, for those of this process that wait for them.
+    fn house(&self, at: Option<&Meet>) -> String {
+        match at {
+            Some(_) => "the workspace".to_string(),
+            None => {
+                let folder = self.journal.with(|j| j.folder());
+                folder.map_or(String::new(), |f| f.display().to_string())
+            }
+        }
     }
 
     /// Whose hold it is: the run; for one a test plays, which has no name,
@@ -274,6 +288,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let mut taken = self.journal.recorded(a, "lock.taken", n).is_some();
         let began = Instant::now();
         let (mut nap, mut beat) = (20, Instant::now());
+        let mut line: Option<crate::bell::Place> = None;
         let mut idle = HashSet::new();
         loop {
             let now = self.clock();
@@ -361,11 +376,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
             }
             self.stop_here()?;
-            std::thread::sleep(Duration::from_millis(if self.no_sleep {
-                1
-            } else {
-                nap.min(until - now)
-            }));
+            match self.no_sleep {
+                true => std::thread::sleep(Duration::from_millis(1)),
+                // Woken when a run of this process lets go of one: what it
+                // was told before it had its place, it asks for itself.
+                false => {
+                    let long = Duration::from_millis(nap.min(until - now));
+                    match &line {
+                        Some(place) => place.nap(long),
+                        None => {
+                            line = Some(crate::bell::Place::of(&self.house(at), on));
+                            continue;
+                        }
+                    }
+                }
+            }
             nap = (nap * 2).min(1000);
             if beat.elapsed().as_secs() >= 30 {
                 beat = Instant::now();

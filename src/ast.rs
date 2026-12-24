@@ -479,6 +479,10 @@ pub enum Action {
     Wait(Option<String>),
     /// `retry 3 backoff 2s`: what is waited before each retry.
     Backoff(Backoff),
+    /// `retry 2 in place`: a task whose result was refused is tried again in
+    /// the conversation it stood in: the agent reads why, with all it said and
+    /// all its tools answered before it, and mends what it handed in.
+    InPlace,
     /// `skip`: the run goes on without it, its value `none`.
     Skip,
 }
@@ -1324,10 +1328,12 @@ impl Route {
 pub struct Webhook {
     /// `/github`: where the service sends its calls.
     pub path: String,
-    /// Whose way of signing it is: one of `webhook::SENDERS`, or `header`
-    /// for a service that signs the body under a header of its own.
+    /// Whose way of signing it is: one of `webhook::SENDERS`; `header`
+    /// for a service that signs the body under a header of its own; `token`
+    /// for one that signs nothing, and sends the key itself in a header.
     pub from: String,
-    /// `from header "X-Acme-Signature"`: where the signature is.
+    /// `from header "X-Acme-Signature"`, `from token "X-Gitlab-Token"`: where
+    /// the signature is, or the key.
     pub header: String,
     /// `event: "X-Acme-Event"`, of a `from header`: the header that names
     /// what happened. Unsaid, it is the `type` of the body.
@@ -4421,7 +4427,8 @@ pub struct OAuth {
     /// program's to say, never the service's.
     pub token: String,
     pub client: KeyVar,
-    pub secret: KeyVar,
+    /// None: a client that keeps none, given a refresh token.
+    pub secret: Option<KeyVar>,
     pub refresh: Option<KeyVar>,
     pub scopes: Vec<String>,
     pub resource: Option<String>,
@@ -4582,7 +4589,7 @@ impl Endpoint {
     /// The names of the variables that hold the set's keys.
     pub fn keys(&self) -> Vec<&str> {
         let o = self.oauth.iter().flat_map(|o| {
-            [Some(&o.client), Some(&o.secret), o.refresh.as_ref()]
+            [Some(&o.client), o.secret.as_ref(), o.refresh.as_ref()]
                 .into_iter()
                 .flatten()
                 .map(|k| k.var.as_str())
@@ -4656,6 +4663,15 @@ pub struct Guard {
     pub line: usize,
 }
 
+/// How a list is written in a form.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Repeats {
+    /// `as form`: its name once for each item, `tag=a&tag=b`.
+    Name,
+    /// `as form[]`: with brackets, `tag[]=a&tag[]=b`.
+    Brackets,
+}
+
 /// One tool of an `api`: a request to make, and what it takes.
 #[derive(Debug, Clone, Default)]
 pub struct ApiTool {
@@ -4671,6 +4687,9 @@ pub struct ApiTool {
     /// `post "/hook" body payload`: the input that is the whole body of its
     /// request, as it is; the others go in the query.
     pub whole: Option<String>,
+    /// `post "/charges" as form`: its body is the fields of a form
+    /// (`application/x-www-form-urlencoded`), not JSON.
+    pub form: Option<Repeats>,
     pub describe: String,
     pub inputs: Vec<(String, Type)>,
     /// `input { ... }` was written, even empty: the tool's arguments are
@@ -4740,12 +4759,10 @@ impl ApiTool {
         while let Some(i) = rest.find('{') {
             let j = i + rest[i..].find('}')?;
             let name = &rest[i + 1..j];
-            all.push(
-                match name.strip_prefix('+').filter(|_| self.is_resource()) {
-                    Some(n) => (n, true),
-                    None => (name, false),
-                },
-            );
+            all.push(match name.strip_prefix('+') {
+                Some(n) => (n, true),
+                None => (name, false),
+            });
             rest = &rest[j + 1..];
         }
         Some(all)

@@ -130,6 +130,7 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
             vec![
                 field("so_far", Type::Text),
                 field("calls", Type::List(Box::new(Type::Named(CALL.into())))),
+                field("called", Type::Optional(Box::new(Type::Text))),
                 field("log", Type::Text),
                 field("failed", Type::Optional(Box::new(Type::Text))),
                 field("attempts", Type::Int),
@@ -143,6 +144,10 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
                     "its answer: whole, or as far as it had been written when the task was stopped",
                 ),
                 doc("calls", "the calls its agent made, in order"),
+                doc(
+                    "called",
+                    "the same calls and their answers, one line each, as a session with `calls` keeps them; none when it made none",
+                ),
                 doc(
                     "log",
                     "what it said, what it called and what was answered, in order, as a text",
@@ -164,12 +169,17 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
                 field("input", Type::Text),
                 field("answer", Type::Text),
                 field("ok", Type::Bool),
+                field("failed", Type::Optional(Box::new(Type::Text))),
             ],
             vec![
                 doc("tool", "the tool, as the policy names it: `crm.find`"),
                 doc("input", "what it was given, as JSON"),
                 doc("answer", "what the agent was answered"),
                 doc("ok", "whether the tool did what it was asked"),
+                doc(
+                    "failed",
+                    "why it did not, in full, for the program: its agent may have been told less; none when it did",
+                ),
             ],
         ),
     ];
@@ -238,7 +248,12 @@ const KEPT_CALLS: usize = 8_000;
 /// (`calls`) does. None: it made none.
 pub fn calls(j: &crate::journal::Journal, at: &str) -> Option<String> {
     let work = whole(j, at);
-    let calls = work["calls"].as_array()?;
+    work["called"].as_str().map(String::from)
+}
+
+/// The same, of the calls themselves: what the program gave a tool by itself
+/// is not said.
+fn called_as_kept(calls: &[Value]) -> Option<String> {
     let mut lines: Vec<String> = vec![];
     for c in calls {
         let said = |k: &str| c[k].as_str().unwrap_or("");
@@ -250,7 +265,9 @@ pub fn calls(j: &crate::journal::Journal, at: &str) -> Option<String> {
             "- {} with {}: {how} {}",
             said("tool"),
             expr::one_line(&expr::short(&json!(said("told")), KEPT_ANSWER)),
-            expr::short(&json!(said("answer")), KEPT_ANSWER)
+            // Between quotes, whatever stands in it: an answer of several
+            // lines cannot say that another call was made.
+            json!(expr::short(&json!(said("answer")), KEPT_ANSWER))
         ));
     }
     let mut out = 0;
@@ -262,6 +279,38 @@ pub fn calls(j: &crate::journal::Journal, at: &str) -> Option<String> {
         kept.insert(0, format!("- ({out} before these are left out)"));
     }
     (!kept.is_empty()).then(|| kept.join("\n"))
+}
+
+/// Those calls, read back from what is kept of them, and how many before them
+/// were left out. None where it is not written as above: a program may put
+/// what it likes in its place.
+pub fn calls_kept(said: &str) -> Option<(usize, Vec<crate::host::EarlierCall>)> {
+    let mut left_out = 0;
+    let mut calls = vec![];
+    for line in said.lines() {
+        let line = line.strip_prefix("- ")?;
+        if let Some(n) = line.strip_suffix(" before these are left out)") {
+            left_out = n.strip_prefix('(')?.parse().ok()?;
+            continue;
+        }
+        let (tool, rest) = line.split_once(" with ")?;
+        let mut read = serde_json::Deserializer::from_str(rest).into_iter::<Value>();
+        let args = read.next()?.ok().filter(Value::is_object)?;
+        let rest = rest.get(read.byte_offset()..)?.strip_prefix(": ")?;
+        let (how, answer) = rest.split_once(' ')?;
+        let failed = match how {
+            "answered" => false,
+            "failed," => true,
+            _ => return None,
+        };
+        calls.push(crate::host::EarlierCall {
+            tool: tool.to_string(),
+            args,
+            answer: serde_json::from_str(answer).ok()?,
+            failed,
+        });
+    }
+    (!calls.is_empty()).then_some((left_out, calls))
 }
 
 /// The arguments of a call, but for those of these names.
@@ -287,8 +336,9 @@ pub fn read<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
 /// the program to read, and is never told to an agent.
 fn read_whole<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
     let mut calls: Vec<Value> = vec![];
-    // Those that wait for their answer: by tool, the first first.
-    let mut open: Vec<usize> = vec![];
+    // Those that wait for their answer, each by its key: by tool, the first
+    // first.
+    let mut open: Vec<(usize, Value)> = vec![];
     let mut log: Vec<String> = vec![];
     let mut so_far = String::new();
     let mut attempt = 1;
@@ -333,8 +383,10 @@ fn read_whole<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
                     }
                 }
             }
+            // Written again as a run that waited in it goes on: one call.
+            "tool.called" if open.iter().any(|(_, k)| k.is_string() && *k == d["key"]) => {}
             "tool.called" => {
-                open.push(calls.len());
+                open.push((calls.len(), d["key"].clone()));
                 let mut told = d["args"].clone();
                 let own = d["own"].as_array().into_iter().flatten();
                 without(&mut told, own.filter_map(Value::as_str));
@@ -344,6 +396,7 @@ fn read_whole<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
                     "told": told.to_string(),
                     "answer": "",
                     "ok": false,
+                    "failed": null,
                 }));
             }
             "tool.returned" | "tool.denied" => {
@@ -351,13 +404,16 @@ fn read_whole<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
                 let told = ["whole", "answer", "result", "why", "reason"];
                 let told = told.iter().map(|k| &d[*k]).find(|v| !v.is_null());
                 let mut answer = told.map(words).unwrap_or_default();
+                // Said for people, where the agent was not shown it.
+                let why = d["contract"].as_str().map(String::from);
+                let why = why.unwrap_or_else(|| answer.clone());
                 // The journal keeps no more of one answer.
                 if answer.chars().count() >= crate::runtime::WHOLE_CHARS {
                     answer.push('…');
                 }
                 let ok = d["ok"].as_bool().unwrap_or(false);
-                let at = match open.iter().position(|i| calls[*i]["tool"] == tool) {
-                    Some(n) => open.remove(n),
+                let at = match open.iter().position(|(i, _)| calls[*i]["tool"] == tool) {
+                    Some(n) => open.remove(n).0,
                     // One that was refused before it was made.
                     None => {
                         let input = d["args"].to_string();
@@ -365,7 +421,7 @@ fn read_whole<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
                         calls.len() - 1
                     }
                 };
-                let input = calls[at]["told"].as_str().unwrap_or("");
+                let input = calls[at]["input"].as_str().unwrap_or("");
                 log.push(match d["stopped"].as_bool() {
                     Some(true) => format!("called {tool} with {input}: {STOPPED}"),
                     _ => format!(
@@ -376,6 +432,10 @@ fn read_whole<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
                 });
                 calls[at]["answer"] = json!(answer);
                 calls[at]["ok"] = json!(ok);
+                calls[at]["failed"] = match ok {
+                    true => Value::Null,
+                    false => json!(why),
+                };
             }
             "turn.dropped" => {
                 let cut = d["so_far"].as_str().unwrap_or("").trim_end();
@@ -406,7 +466,8 @@ fn read_whole<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
             _ => {}
         }
     }
-    json!({"so_far": so_far, "calls": calls, "log": log.join("\n"),
+    let called = called_as_kept(&calls);
+    json!({"so_far": so_far, "calls": calls, "called": called, "log": log.join("\n"),
         "failed": failed, "attempts": tried, "turns": turns,
         "tokens_in": tokens_in, "tokens_out": tokens_out})
 }

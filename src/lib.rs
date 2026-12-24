@@ -17,6 +17,7 @@ pub mod ap2;
 pub mod ast;
 pub mod audit;
 pub mod autonomy;
+mod bell;
 pub mod board;
 pub mod builtin;
 mod by_provider;
@@ -4290,10 +4291,11 @@ impl Program {
         named(&self.file, workflow, &mut vec![])
     }
 
-    /// The agents nothing a run of this workflow plays, or begins, says the
-    /// name of: another workflow's own. None is, where an agent may be handed
-    /// to one of them.
-    fn agents_of_others(&self, workflow: &str) -> Vec<&str> {
+    /// What needs a key and that nothing names of what is played: an agent, a
+    /// set of tools. `workflow`: of what a run of it plays or begins; none for
+    /// a server, which may play all of them. None is left out where a run may
+    /// be handed an agent.
+    fn not_named(&self, workflow: Option<&str>) -> Vec<String> {
         fn walk(f: &ast::File, steps: &[ast::Step], met: &mut Vec<String>) {
             for s in steps {
                 match s {
@@ -4318,37 +4320,57 @@ impl Program {
                 }
             }
         }
-        let mut met = vec![];
-        named(&self.file, workflow, &mut met);
-        let (played, others): (Vec<_>, Vec<_>) =
-            (self.file.workflows.iter()).partition(|w| met.contains(&w.name));
-        let given = |w: &&ast::Workflow| {
+        let f = &self.file;
+        // As the program is spelled out: whatever of it says the name (a
+        // policy, another agent, a queue) counts as a use of it.
+        let mut rest = ast::File::clone(f);
+        if let Some(w) = workflow {
+            let mut met = vec![];
+            named(f, w, &mut met);
+            rest.workflows.retain(|w| met.contains(&w.name));
+            if rest.workflows.is_empty() {
+                return vec![];
+            }
+        }
+        let handed = |w: &ast::Workflow| {
             let mut inputs = w.params.iter();
-            inputs.any(|p| expr::holds_agent(&p.ty, &self.file))
+            inputs.any(|p| expr::holds_agent(&p.ty, f))
         };
-        if played.is_empty() || played.iter().any(given) {
+        if rest.workflows.iter().any(handed) {
             return vec![];
         }
-        // As the program is spelled out: whatever else of it names the agent
-        // (a policy, another agent, a queue) counts as a use of it.
-        let says =
-            |all: &dyn std::fmt::Debug, a: &str| format!("{all:?}").contains(&format!("{a:?}"));
-        let mut rest = ast::File::clone(&self.file);
-        rest.workflows.clear();
         rest.tests.clear();
         rest.evals.clear();
         rest.agents.clear();
         rest.agents_chosen.clear();
-        let agents = self.file.agents.iter();
-        agents
-            .filter(|a| others.iter().any(|w| says(w, &a.name)))
-            .filter(|a| !played.iter().any(|w| says(w, &a.name)) && !says(&rest, &a.name))
-            .filter(|a| {
-                let mut all = self.file.agents.iter();
-                !all.any(|b| b.name != a.name && says(b, &a.name))
-            })
-            .map(|a| a.name.as_str())
-            .collect()
+        rest.tools.clear();
+        let rest = format!("{rest:?}");
+        let agents = f.agents.iter().map(|a| (&a.name, format!("{a:?}")));
+        let tools = f.tools.iter().map(|t| (&t.name, format!("{t:?}")));
+        let sets: Vec<(&String, String)> = agents.chain(tools).collect();
+        // `"name"`, or `"name.` of a tool in full, by any but its own
+        // declaration.
+        let says = |said: &str, own: &str| {
+            rest.contains(said)
+                || sets
+                    .iter()
+                    .any(|(n, whole)| n.as_str() != own && whole.contains(said))
+        };
+        let idle_agents = f
+            .agents
+            .iter()
+            .filter(|a| !says(&format!("{:?}", a.name), &a.name))
+            .map(|a| format!("agent {}", a.name));
+        let idle_tools = f.tools.iter().filter(|e| {
+            let whole = format!("\"{}.", e.name);
+            let mut names = e.names.iter().chain([&e.name]);
+            // (A server that lists no tool of its own may be asked for any.)
+            !e.names.is_empty()
+                && !says(&whole, &e.name)
+                && !names.any(|n| says(&format!("{n:?}"), &e.name))
+        });
+        let idle_tools = idle_tools.map(|e| format!("tools {}", e.name));
+        idle_agents.chain(idle_tools).collect()
     }
 
     /// The keys that are named and missing, as one message, or nothing.
@@ -4378,18 +4400,16 @@ impl Program {
     /// not another's: one it begins says in its place what it does not find.
     fn unset(&self, agents: bool, played: Option<&str>) -> Vec<Need> {
         let mut needs = self.needs();
-        let not_asked = match (agents, played) {
-            (true, Some(w)) if needs.iter().any(|n| n.required && !n.set) => {
-                self.agents_of_others(w)
-            }
-            _ => vec![],
+        let idle = match needs.iter().any(|n| n.required && !n.set) {
+            true => self.not_named(played),
+            false => vec![],
         };
         needs.retain(|n| {
-            let whose = n
-                .what
-                .strip_prefix("agent ")
-                .and_then(|w| w.split(' ').next());
-            if whose.is_some_and(|w| not_asked.contains(&w)) {
+            let its = |of: &String| {
+                let rest = n.what.strip_prefix(of.as_str());
+                rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+            };
+            if idle.iter().any(its) {
                 return false;
             }
             let other = match (n.what.strip_prefix("env in "), played) {

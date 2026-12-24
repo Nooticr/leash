@@ -7,7 +7,7 @@ mod scope;
 
 use crate::ast::*;
 use crate::expr::{self, conform, Env};
-use crate::failure::{self, FailKind, Failure};
+use crate::failure::{self, FailKind, Failure, GoesOn};
 use crate::host::{Call, Host, Msg, Said, ToolResult, ToolSpec, TurnRequest};
 use crate::journal::{as_it_was, key_of, Journal, Shared};
 use serde_json::{json, Value};
@@ -3971,6 +3971,24 @@ impl<'a, 'h> Runtime<'a, 'h> {
         new
     }
 
+    /// What the message of a hook at the end of a workflow reads of it.
+    fn what_ended_it(&self, end: &Value) -> HashMap<String, Value> {
+        if end.is_null() {
+            return HashMap::new();
+        }
+        let why = end["reason"].as_str().unwrap_or("");
+        let kind = match why {
+            "" => "",
+            _ => self.kind_of_failure(why),
+        };
+        let stopped = end["status"] == "cancelled";
+        HashMap::from([
+            ("failure".to_string(), json!(kind)),
+            (failure::REASON.to_string(), json!(why)),
+            (failure::STOPPED.to_string(), json!(stopped)),
+        ])
+    }
+
     fn actions(&mut self, acts: &'a [Action], addr: &str, path: &str, origin: &str, end: &Value) {
         // What a failure's own hooks say reaches a person about it.
         if matches!(origin, "on error" | "timeout")
@@ -3991,7 +4009,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     json!({"hook": origin, "log": name}),
                 ),
                 Action::Notify(role, msg) => {
+                    // What it ended for, under the program's own names,
+                    // which win.
+                    let ended = self.what_ended_it(end);
+                    self.scopes.insert(0, ended);
                     let m = self.render(msg);
+                    self.scopes.remove(0);
                     self.note(addr, path, role, &m);
                 }
                 Action::Call(name) => {
@@ -7567,6 +7590,18 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     data["attempt"] = attempt.into();
                     data["reason"] = m.into();
                     data["cost"] = turns.into();
+                    // `retry 2 in place`: the next attempt of this agent goes
+                    // on from the turn that handed the refused result in.
+                    if let Some(GoesOn::Refused(turn)) = f.goes_on.as_deref() {
+                        let acts = match self.in_charge(&levels, &data)? {
+                            Some(c) => c.acts,
+                            None => failure::plain(policy),
+                        };
+                        if failure::in_place(acts) {
+                            data["goes_on"] = json!(agent.name);
+                            data["handed"] = json!(turn);
+                        }
+                    }
                     self.emit(&a, &p, "task.attempt_failed", attempt, data)
                 }
             }
@@ -8303,13 +8338,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // A workflow of the program: the model is told it is one, in
                 // a sentence after what it does.
                 // (Not beside a `prompt:`: nothing is added to that.)
-                Some(c) if self.file.offered_workflow(&full).is_some() && !t.exact => ToolSpec {
-                    name: crate::offered::shown(short),
-                    description: crate::offered::described(&expr::described(c)),
-                    schema: expr::contract_schema(c, self.file),
-                },
+                Some(c)
+                    if !t.exact
+                        && (self.file.offered_workflow(&full))
+                            .is_some_and(|w| !crate::offered::at_once(self.file, w)) =>
+                {
+                    ToolSpec {
+                        name: crate::offered::shown(short),
+                        description: crate::offered::described(&expr::described(c)),
+                        schema: expr::contract_schema(c, self.file),
+                    }
+                }
                 Some(c) if !c.describe.trim().is_empty() => ToolSpec {
-                    name: short.clone(),
+                    name: match self.file.offered_workflow(&full).is_some() && !t.exact {
+                        true => crate::offered::shown(short),
+                        false => short.clone(),
+                    },
                     description: expr::described(c),
                     schema: expr::contract_schema(c, self.file),
                 },
@@ -8452,11 +8496,19 @@ impl<'a, 'h> Runtime<'a, 'h> {
             raw.dedup_by(|x, y| x.0 == y.0);
             let mut g = goal.clone();
             // And in what the person said before, as in the goal.
-            let before = earlier.iter_mut().filter_map(|m| match m {
-                Msg::Earlier { agent: false, text } => Some(text),
-                _ => None,
-            });
-            let mut places: Vec<&mut String> = before.chain(&mut just_said).collect();
+            let mut before: Vec<&mut String> = vec![];
+            for m in &mut earlier {
+                if let Msg::Earlier {
+                    agent: false,
+                    text,
+                    calls,
+                } = m
+                {
+                    before.push(text);
+                    before.extend(calls.iter_mut().map(|c| &mut c.answer));
+                }
+            }
+            let mut places: Vec<&mut String> = before.into_iter().chain(&mut just_said).collect();
             places.push(&mut g);
             for (text, mode) in raw {
                 if text.trim().chars().count() < 4 {
@@ -8747,7 +8799,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         // Every refusal so far, not the last alone: told only the last, an
         // agent mends one rule and breaks the one it had mended before.
-        let refused = self.journal.errors(a);
+        // (One refused in place is read where it was handed in, further on.)
+        let mut refused = self.journal.errors(a);
+        let here = |j: &mut Journal| j.refused_in_place(a, &agent.name);
+        refused.truncate(refused.len().saturating_sub(self.journal.with(here)));
         if !refused.is_empty() {
             prompt.push_str("\n\nYour earlier attempts at this task were rejected:");
             for (i, why) in refused.iter().enumerate() {
@@ -8758,7 +8813,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             prompt.push_str("\nThe result must get past all of these at once.");
             // Too long, it is told what to shorten: starting from nothing, a
             // model writes another text as long (433 words, then 533).
-            match self.refused_as_long(a) {
+            match self.refused_as_long(a, &agent.name) {
                 // One who answers in words reads the words, and no JSON.
                 Some(Value::String(said)) if in_words => prompt.push_str(&format!(
                     "\nIt was too long. Do not write it anew: shorten your last answer, which is this, leaving out what matters least:\n\n{said}"
@@ -8774,7 +8829,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // told which call was let through, to make that one and not another.
         // An attempt that waited for the answer goes on instead, and what it
         // is told then is what it was told before (`unsaid`, below).
-        let from = self.journal.with(|j| j.attempt_from(a));
+        let from = self.journal.with(|j| j.attempt_from(a, &agent.name));
         let (decided, lately): (Vec<_>, Vec<_>) = self
             .journal
             .approvals(a)
@@ -9108,7 +9163,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         } else {
             12
         };
-        let max_turns = agent.max_turns.unwrap_or(by_default).max(1) as u32;
+        let its_turns = agent.max_turns.unwrap_or(by_default).max(1) as u32;
+        // Counted anew from each result refused in place.
+        let mut max_turns = its_turns;
         // The same when a dead process plays the attempt again, another
         // once the attempt has failed.
         // Each candidate of a `best of` is a run of its own: its turns are
@@ -9520,7 +9577,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             && !agent.unrecorded
                             && self.picking.cand == 0
                             && crate::quiet::overdue().is_none();
-                        f.goes_on = goes_on.then(|| agent.name.as_str().into());
+                        f.goes_on = goes_on.then(|| Box::new(GoesOn::Lost(agent.name.clone())));
                         Fault::Kinded(f, turns)
                     })
             };
@@ -10967,7 +11024,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // not those of a service it asked.
                     (Err(m), Some(_)) if self.file.offered_workflow(&full).is_some() => {
                         let said = match self.not_of_the_program(a, &key, &m) {
-                            Some(whose) => format!("`{}` failed: {whose}. What was said is not shown; it is on record for the people who follow the run.", call.name),
+                            Some(whose) => {
+                                unfit = Some(m);
+                                format!("`{}` failed: {whose}. What was said is not shown; it is on record for the people who follow the run.", call.name)
+                            }
                             None => format!("`{}` failed: {m}", call.name),
                         };
                         (said, true)
@@ -11191,6 +11251,40 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
             }
             if let Some(handed) = submitted {
+                // Refused by an attempt before this one, which goes on from
+                // there (`retry 2 in place`): it reads why, and mends it.
+                let turn_at = format!("{turn_key}:{turn}");
+                if let Some(why) = self.journal.with(|j| j.refused_at(a, &turn_at)) {
+                    let mut said = refused_said(&t.out_name, &why);
+                    if in_words {
+                        said = in_its_words(&said);
+                    }
+                    if as_text || handed_in.is_empty() {
+                        messages.push(Msg::User(said));
+                    } else {
+                        for (id, name) in handed_in {
+                            results.push(ToolResult {
+                                id,
+                                name,
+                                content: said.clone(),
+                                is_error: true,
+                                media: vec![],
+                            });
+                        }
+                        messages.push(Msg::ToolResults(results));
+                    }
+                    (formal, words_asked) = (false, false);
+                    max_turns = turn + 1 + its_turns;
+                    continue;
+                }
+                // Where it could go on from, if this one is refused too. Not
+                // where its words are not kept, nor one candidate of several,
+                // nor a model that answers once whatever it is asked.
+                let goes_on = !agent.unrecorded && self.picking.cand == 0 && its_turns > 1;
+                let of_output = |m: &str| Failure {
+                    goes_on: goes_on.then(|| Box::new(GoesOn::Refused(turn_at.clone()))),
+                    ..Failure::of_output(m)
+                };
                 // A record sent as text (its JSON, or the parts of a tool
                 // call) is that record, when it is one of the type.
                 let handed = expr::read_as(&handed, &t.out_type, self.file).unwrap_or(handed);
@@ -11291,14 +11385,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // Refused for what it became, not for what was written:
                     // the agent is told which.
                     Err(m) if output != handed => Err(Fault::Kinded(
-                        Failure::of_output(&format!(
+                        of_output(&format!(
                             "{m} (the task's `fix` had made `{}` into {})",
                             t.out_name,
                             expr::short(&output, 200)
                         )),
                         turns,
                     )),
-                    Err(m) => Err(Fault::Kinded(Failure::of_output(&m), turns)),
+                    Err(m) => Err(Fault::Kinded(of_output(&m), turns)),
                 };
             }
             // The very calls that had just failed, made again as they were:
@@ -11360,10 +11454,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .collect();
         Err(Fault::Kinded(
             Failure::of_output(&if never.is_empty() {
-                format!("no result after {max_turns} turns")
+                format!("no result after {its_turns} turns")
             } else {
                 format!(
-                    "no result after {max_turns} turns: {} never answered, and the task requires it",
+                    "no result after {its_turns} turns: {} never answered, and the task requires it",
                     never.join(" and ")
                 )
             }),
@@ -13540,13 +13634,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
     /// What the last failed attempt handed in, when it was refused as too
     /// long: kept with its refusal, so an attempt played again reads the same.
-    fn refused_as_long(&self, a: &str) -> Option<Value> {
+    fn refused_as_long(&self, a: &str, agent: &str) -> Option<Value> {
         self.journal.with(|j| {
+            let ended = |e: &Value| crate::journal::ended(e, agent);
             j.at(a)
                 .rev()
-                .skip_while(|e| !crate::journal::fell(e))
+                .skip_while(|e| !ended(e))
                 .skip(1)
-                .take_while(|e| !crate::journal::fell(e))
+                .take_while(|e| !ended(e))
                 .find(|e| e["kind"] == "ensure.failed" && !e["data"]["whole"].is_null())
                 .map(|e| as_it_was(e)["data"]["whole"].clone())
         })
@@ -15174,6 +15269,10 @@ fn in_its_words(said: &str) -> String {
         .replace("hand it in with `submit`", "answer with it")
         .replace("call `submit`", "answer with it")
         .replace(
+            "Then hand it in again, whole, with `submit`.",
+            "Then write it again, whole, and nothing else.",
+        )
+        .replace(
             "Call no other tool: hand it in again, whole, with `submit`.",
             "Call no tool: write it again, whole, and nothing else.",
         )
@@ -15191,6 +15290,15 @@ fn again_said(out: &str, unmet: &[Unmet]) -> String {
     }
     said.push_str("\nMend the result you have just handed in, do not write another: where it is too long, leave out what matters least. Call no other tool: hand it in again, whole, with `submit`.");
     said
+}
+
+/// What the agent reads where a result it handed in was refused, and it goes
+/// on from there.
+fn refused_said(out: &str, why: &str) -> String {
+    format!(
+        "`{out}` was refused: {}\nMend what you handed in: keep what is right in it, and put this right. What your tools answered still stands: call one again only for what you do not know yet. Then hand it in again, whole, with `submit`.",
+        expr::one_line(why)
+    )
 }
 
 /// `calc` asked for `total = quantity * unit` or `total == ...`, where

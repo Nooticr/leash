@@ -213,3 +213,33 @@ main() -> Text {{
         "is named in the program",
     );
 }
+
+/// Nobody is asked for a key that nothing they play makes use of.
+#[test]
+fn only_the_keys_of_what_is_played_are_asked_for() {
+    let p = program(
+        r#"use roles { owner }
+agent writer { provider: openai  model: "m"  key: UNPLAYED_WRITER }
+agent nobody { provider: openai  model: "m"  key: UNPLAYED_NOBODY }
+api shop { url: "http://127.0.0.1:9"  key: UNPLAYED_SHOP  tool look(q: Text) -> Text reads get "/x" "Looks." }
+api bank { url: "http://127.0.0.1:9"  key: UNPLAYED_BANK  tool pay(q: Text) -> Text once post "/x" "Pays." }
+workflow plain(name: Text) -> Text { return "Hi {name}" }
+workflow asks(name: Text) -> Text {
+  agent: writer
+  on fail { notify owner "x" then abort }
+  task t -> said: Text { goal: "say {name}"  tools: [look]  ensure said.words > 1 }
+  return said
+}
+workflow begins(name: Text) -> Text {
+  run asks(name: name) -> r
+  return r
+}
+"#,
+    );
+    assert_eq!(p.missing_keys_of("plain"), None);
+    let said = [p.missing_keys(), p.missing_keys_of("begins")];
+    for said in said.map(Option::unwrap) {
+        assert!(said.contains("UNPLAYED_WRITER") && said.contains("UNPLAYED_SHOP"));
+        assert!(!said.contains("UNPLAYED_NOBODY") && !said.contains("UNPLAYED_BANK"));
+    }
+}

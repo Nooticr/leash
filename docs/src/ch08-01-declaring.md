@@ -242,6 +242,21 @@ they cannot reach themselves, so more is refused here than for a `url:` you wrot
 - with an `egress allow`, no host but those it names. [Protecting data](ch08-03-data.md)
   says more of `egress`.
 
+### A service that takes a form: `as form`
+
+Stripe, Twilio and many older services take no JSON, but the fields of a form. `as form` after the path sends them so:
+
+```leash,fragment
+api stripe {
+  url: "https://api.stripe.com/v1"  key: STRIPE_KEY
+  tool charge(amount: Int, currency: Text, metadata: Json) -> Json  once post "/payment_intents" as form "Takes a payment."
+}
+```
+
+What is inside another value is written with its way in brackets, as these services read it: `metadata[order]=A-1`. A list of
+plain values is its name once for each (`tag=a&tag=b`); `as form[]` writes `tag[]=a&tag[]=b`. With `body answers as form`, the fields are those of that one
+input.
+
 ### A file that is sent
 
 A run holds a picture, a recording or a document as the path of a file. To the service, that path
@@ -913,7 +928,7 @@ test "the page is read, then the question answered" {
 - **It is a tool like any other**: offered to an agent, called by the program,
   named in the policy, answered for by a test. It only reads.
 - **The address** takes each input in its place, made fit for an address. For a
-  path with slashes in it, write `{+path}`. A value that would climb out of the
+  path with slashes in it, write `{+path}` (in an `api` too: `get "/repos/{repo}/contents/{+path}"`). A value that would climb out of the
   address (`../secret`) is refused, and nothing is sent.
 - **The type** is held as for any tool: the server's JSON is read as your
   `List<Price>`, and a picture or a PDF is kept as a file, of which you get the

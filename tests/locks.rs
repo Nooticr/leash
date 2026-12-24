@@ -354,6 +354,26 @@ fn one_run_at_a_time_for_each_key() {
     o.whole("pay3");
 }
 
+/// The next in line begins when the one before it ends, however long it has
+/// waited: it is woken, and does not only look again from time to time.
+#[test]
+fn the_next_in_line_begins_at_once() {
+    let o = Office::new("handover");
+    let b = bank(1600);
+    std::thread::scope(|s| {
+        s.spawn(|| done(o.go(&b, "first", "pay", json!({"id": "A"}))));
+        std::thread::sleep(Duration::from_millis(100));
+        s.spawn(|| done(o.go(&b, "second", "pay", json!({"id": "A"}))));
+    });
+    let at = |run: &str, kind: &str| {
+        let e = o.events(run, "lock.");
+        let e = e.iter().find(|e| e["kind"] == kind).unwrap();
+        e["ts"].as_i64().unwrap()
+    };
+    let gap = at("second", "lock.taken") - at("first", "lock.released");
+    assert!(gap < 300, "{gap} ms");
+}
+
 /// `both` holds A and B; a run for A, and one for B, wait for it. It is told
 /// the two in either order, and nobody waits for ever.
 #[test]

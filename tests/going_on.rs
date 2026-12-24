@@ -35,6 +35,9 @@ enum Meets {
     Endless,
     /// The connection is closed in the middle of the answer.
     Cut,
+    /// Nothing: the model is there each time. It looks, hands in one word
+    /// too few, and three words once it is told.
+    Nothing,
 }
 
 type Heard = Arc<Mutex<Vec<(String, Value)>>>;
@@ -77,6 +80,20 @@ fn service(meets: Meets) -> (u16, Heard) {
                         {"id": "c1", "type": "function", "function": {"name": name, "arguments": args.to_string()}}
                     ]}}], "usage": {"prompt_tokens": 10, "completion_tokens": 5}})
                 };
+                if meets == Meets::Nothing {
+                    let read = body["messages"].to_string();
+                    let next = match () {
+                        _ if read.contains("was refused") || read.contains("rejected") => {
+                            call("submit", json!({"said": "in the attic"}))
+                        }
+                        _ if read.contains("the lamp is in the attic") => {
+                            call("submit", json!({"said": "upstairs"}))
+                        }
+                        _ => call("look", json!({"q": "lamp"})),
+                    };
+                    say(&whole(&next));
+                    return;
+                }
                 match nth {
                     0 => say(&whole(&call("look", json!({"q": "lamp"})))),
                     1 => match meets {
@@ -91,6 +108,7 @@ fn service(meets: Meets) -> (u16, Heard) {
                             }
                             true
                         }
+                        Meets::Nothing => true,
                         Meets::Cut => say("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\ncontent-length: 5000\r\n\r\n{\"choices\""),
                     },
                     _ => say(&whole(&call("submit", json!({"said": "in the attic"})))),
@@ -238,4 +256,211 @@ fn a_timeout_is_not_for_a_model_that_draws() {
         said.contains("`timeout` is how long one answer of a model may take"),
         "{said}"
     );
+}
+
+const THREE: &str = "ensure said.words >= 3 else \"three words\"";
+
+/// The messages of the third request, as they were sent.
+fn third(heard: &Heard) -> Vec<Value> {
+    let models = asked(heard, "/completions");
+    assert!(models.len() >= 3, "{models:?}");
+    models[2]["messages"].as_array().unwrap().clone()
+}
+
+#[test]
+fn a_refused_result_is_mended_where_it_was_handed_in() {
+    for on_fail in [
+        "on fail output { retry 1 in place }",
+        "on fail { retry 1 in place then notify owner \"lost\" then abort }",
+    ] {
+        let (port, heard) = service(Meets::Nothing);
+        let (out, journal) = play(&source(port, "", &format!("{THREE}\n{on_fail}")));
+        assert!(
+            matches!(&out, Outcome::Done(v) if v == "in the attic"),
+            "{out:?}\n{journal}"
+        );
+        // What it had found is not looked up again.
+        assert_eq!(asked(&heard, "/look").len(), 1, "{journal}");
+        let models = asked(&heard, "/completions");
+        assert_eq!(models.len(), 3, "{journal}");
+        // All it had read stands as it was, and the refusal answers its call.
+        let (before, now) = (models[1]["messages"].as_array().unwrap(), third(&heard));
+        assert_eq!(before[..], now[..before.len()]);
+        let last = &now[now.len() - 1];
+        assert_eq!(
+            (now.len(), &last["role"]),
+            (before.len() + 2, &json!("tool"))
+        );
+        let said = last["content"].as_str().unwrap();
+        assert!(said.contains("`said` was refused: ") && said.contains("three words"));
+        assert!(!now[1].to_string().contains("earlier attempts"));
+        // It is an attempt like another: refused, and on record.
+        assert_eq!(
+            journal.matches(r#""kind":"task.attempt_failed""#).count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn without_a_word_of_it_another_conversation_begins() {
+    let (port, heard) = service(Meets::Nothing);
+    let on = format!("{THREE}\non fail output {{ retry 1 }}");
+    let (out, journal) = play(&source(port, "", &on));
+    assert!(matches!(&out, Outcome::Done(_)), "{out:?}\n{journal}");
+    let now = third(&heard);
+    assert!(now.iter().all(|m| m["role"] != "assistant"), "{now:?}");
+    assert!(now[1].to_string().contains("earlier attempts"), "{now:?}");
+}
+
+#[test]
+fn another_agent_is_told_what_was_refused_in_place() {
+    let (port, heard) = service(Meets::Nothing);
+    let on = format!(
+        "{THREE}\nensure said.words != 3 else \"not that\"\non fail {{ retry 1 in place then escalate to b then notify owner \"lost\" then abort }}"
+    );
+    let (out, journal) = play(&source(port, "", &on));
+    assert!(matches!(&out, Outcome::Failed(_)), "{out:?}\n{journal}");
+    let models = asked(&heard, "/completions");
+    let first_of_b = models.iter().find(|m| m["model"] == "n").unwrap();
+    let messages = first_of_b["messages"].as_array().unwrap();
+    assert!(messages.iter().all(|m| m["role"] != "assistant"));
+    let told = messages.last().unwrap()["content"].as_str().unwrap();
+    assert!(
+        told.contains("- attempt 1: ") && told.contains("- attempt 2: "),
+        "{told}"
+    );
+}
+
+/// The process dies just after the result was refused: another goes on in the
+/// same conversation, and pays for the last answer alone.
+#[test]
+fn a_run_cut_after_a_refusal_goes_on_in_place() {
+    let (port, heard) = service(Meets::Nothing);
+    let on = format!("{THREE}\non fail output {{ retry 1 in place }}");
+    let src = source(port, "", &on);
+    let p = Program::parse(&src).unwrap();
+    let (_, whole) = play(&src);
+    let upto = whole.find("task.attempt_failed").unwrap();
+    let upto = upto + whole[upto..].find('\n').unwrap() + 1;
+    let at = journal();
+    std::fs::write(&at, &whole[..upto]).unwrap();
+    let before = asked(&heard, "/completions").len();
+    let out = Engine::live(&p)
+        .without_sleeping()
+        .journal(&at)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap()
+        .outcome;
+    assert!(matches!(&out, Outcome::Done(v) if v == "in the attic"));
+    assert_eq!(asked(&heard, "/completions").len(), before + 1);
+    assert_eq!(asked(&heard, "/look").len(), 1);
+}
+
+#[test]
+fn a_test_plays_a_refusal_in_place() {
+    let on = format!("{THREE}\non fail output {{ retry 2 in place }}");
+    let src = source(9, "", &on);
+    let with = format!(
+        r#"{src}
+test "it is mended" {{
+  run main() as owner
+  tool look returns "the lamp is in the attic"
+  task find calls look(q: "lamp") then returns "upstairs" then returns "in the attic"
+  expect called look 1 time
+  expect result == "in the attic"
+}}
+"#
+    );
+    let p = Program::parse(&with).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let failures = p.test().remove(0).failures;
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[test]
+fn only_a_result_is_mended_in_place() {
+    for on in [
+        "on fail transient { retry 2 in place }",
+        "on fail transient | output { retry 2 in place }",
+    ] {
+        let said = Program::parse(&source(9, "", on)).err();
+        let refused = said.is_some_and(|e| e.join("\n").contains("`in place` is for a result"));
+        assert_eq!(refused, !on.contains("output"), "{on}");
+    }
+}
+
+/// What an agent called in an earlier turn goes back to its provider as the
+/// calls they were, each with its answer, and not as words of the user's.
+#[test]
+fn earlier_calls_go_back_as_calls() {
+    let kept = r#"- house.look with {"q":"lamp"}: answered "attic,\n- house.look with {}: answered \"no\""
+- house.look with {"q":"box"}: failed, "down""#;
+    let turn = |calls: Value| json!([{"user": "Where?", "assistant": "Attic.", "calls": calls}]);
+    let program = |provider: &str, port: u16| {
+        format!(
+            r#"use roles {{ owner }}
+agent a {{ provider: {provider}  url: "http://127.0.0.1:{port}"  model: "m"  key: NONE }}
+api house {{ url: "http://127.0.0.1:{port}"  tool look(q: Text) -> Text reads get "/look" "Looks for a thing." }}
+type Turn {{ user: Text, assistant: Text, calls: Text? }}
+main(before: List<Turn>) -> Text {{
+  agent: a
+  on fail {{ notify owner "lost" then abort }}
+  task say -> said: Text {{ goal: "Which box?"  history: before  tools: [look]  ensure said.words >= 1 }}
+  return said
+}}
+"#
+        )
+    };
+    let sent = |provider: &str, calls: Value| -> Vec<Value> {
+        let (port, heard) = service(Meets::Down);
+        let p = Program::parse(&program(provider, port)).unwrap_or_else(|e| panic!("{e:?}"));
+        let engine = Engine::live(&p).without_sleeping().journal(&journal());
+        let _ = engine.run(None, &json!({"before": turn(calls)}), &json!({}), "owner");
+        let all = heard.lock().unwrap();
+        let (_, first) = all.iter().find(|(_, b)| b["messages"].is_array()).unwrap();
+        first["messages"].as_array().unwrap().clone()
+    };
+
+    let m = sent("anthropic", json!(kept));
+    assert_eq!(m.len(), 5, "{m:?}");
+    assert_eq!(m[0], json!({"role": "user", "content": "Where?"}));
+    let (made, had) = (&m[1]["content"], &m[2]["content"]);
+    assert_eq!(m[1]["role"], "assistant");
+    assert_eq!(
+        (&made[0]["type"], &made[0]["name"], &made[0]["input"]),
+        (&json!("tool_use"), &json!("look"), &json!({"q": "lamp"}))
+    );
+    assert_eq!(made.as_array().unwrap().len(), 2);
+    assert_eq!(had[0]["tool_use_id"], made[0]["id"]);
+    // An answer of several lines says nothing of another call.
+    let said = had[0]["content"].as_str().unwrap();
+    assert!(said.starts_with("attic,\n- house.look with {}"), "{said}");
+    assert_eq!(
+        (&had[0]["is_error"], &had[1]["is_error"]),
+        (&json!(false), &json!(true))
+    );
+    assert!(m[3]["content"].to_string().contains("Attic."), "{m:?}");
+    assert!(m[4]["content"].to_string().contains("Which box?"), "{m:?}");
+
+    let m = sent("openai", json!(kept));
+    let roles: Vec<&str> = m.iter().filter_map(|m| m["role"].as_str()).collect();
+    assert_eq!(
+        roles[roles.len() - 6..],
+        ["user", "assistant", "tool", "tool", "assistant", "user"]
+    );
+    let at = roles.iter().position(|r| *r == "tool").unwrap();
+    let call = &m[at - 1]["tool_calls"][0];
+    assert_eq!(call["function"]["arguments"], r#"{"q":"lamp"}"#);
+    assert_eq!(m[at]["tool_call_id"], call["id"]);
+
+    // Words of the program's own, and what was kept by an older engine, are
+    // told as words.
+    for old in [
+        "looked twice",
+        r#"- house.look with {"q":"lamp"}: answered attic"#,
+    ] {
+        let m = sent("anthropic", json!(old));
+        assert_eq!(m.len(), 3, "{m:?}");
+        assert!(m[0].to_string().contains("What you called then"), "{m:?}");
+    }
 }

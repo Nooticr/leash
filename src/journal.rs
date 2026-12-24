@@ -894,7 +894,8 @@ impl Journal {
                         d["kind"].as_str(),
                         Some("transient" | "quota" | "auth" | "unavailable")
                     );
-                if d["goes_on"].is_null() && !(of_model && theirs) {
+                let refused = d["goes_on"].is_null() || d["handed"].is_string();
+                if refused && !(of_model && theirs) {
                     self.errs
                         .entry(addr.clone())
                         .or_default()
@@ -1409,11 +1410,33 @@ impl Journal {
     /// Where, among the events, the attempt under way at this step begins:
     /// after the last one that failed, in this run or the one it goes on from. One that waited, or that a process died
     /// in, goes on: it is the same attempt, and its turns are read back.
-    pub fn attempt_from(&self, addr: &str) -> usize {
+    ///
+    /// `agent`: who makes the attempt. One that goes on where the attempts
+    /// before it stood begins where the first of them did; another agent
+    /// begins its own.
+    pub fn attempt_from(&self, addr: &str, agent: &str) -> usize {
         self.placed(addr)
             .rev()
-            .find(|(_, e)| fell(e))
+            .find(|(_, e)| ended(e, agent))
             .map_or(0, |(i, _)| i + 1)
+    }
+
+    /// How many of this agent's results were refused in the conversation it
+    /// stands in: it has read why, each at its place.
+    pub fn refused_in_place(&self, addr: &str, agent: &str) -> usize {
+        self.at(addr)
+            .rev()
+            .take_while(|e| !ended(e, agent))
+            .filter(|e| e["kind"] == "task.attempt_failed" && e["data"]["handed"].is_string())
+            .count()
+    }
+
+    /// Why the result handed in on this turn was refused, where the agent
+    /// goes on from it.
+    pub fn refused_at(&self, addr: &str, turn: &str) -> Option<String> {
+        self.at(addr)
+            .find(|e| e["kind"] == "task.attempt_failed" && e["data"]["handed"] == turn)
+            .and_then(|e| e["data"]["reason"].as_str().map(String::from))
     }
 
     /// How many of the last attempts at this step, one after the other, ended
@@ -1900,6 +1923,12 @@ pub fn fell(e: &Value) -> bool {
         || e["kind"] == "task.attempt_interrupted" && e["data"]["failed"] == true
 }
 
+/// Whether this ends the conversation an attempt of `agent` could go on in:
+/// an attempt that fell, or one that another agent was to go on from.
+pub fn ended(e: &Value, agent: &str) -> bool {
+    fell(e) || e["kind"] == "task.attempt_failed" && e["data"]["goes_on"] != agent
+}
+
 pub fn key_of(parts: &[&str]) -> u32 {
     let mut h: u32 = 2166136261;
     for part in parts {
@@ -2369,6 +2398,10 @@ pub fn fmt_event(ev: &Value) -> String {
         "tool.denied" if d["reason"].is_string() => {
             format!("{}: {} ({})", s(&d["tool"]), s(&d["why"]), s(&d["reason"]))
         }
+        "tool.denied" if d["contract"].is_string() || d["why"].is_string() => {
+            let why = d["contract"].as_str().or(d["why"].as_str());
+            format!("{} was not called: {}", s(&d["tool"]), why.unwrap_or(""))
+        }
         "data.masked" => format!(
             "{} {} masked before the model of {} read them ({} different)",
             d["n"],
@@ -2681,7 +2714,7 @@ mod tests {
             }
             j.emit("1.2[3].1", "main.say", "task.attempt_failed", 1, json!({}));
             j.emit("1.2[3].1", "main.say", "task.done", 2, json!({"output": 1}));
-            assert_eq!(j.attempt_from("1.2[3].1"), j.events.len() - 1);
+            assert_eq!(j.attempt_from("1.2[3].1", "a"), j.events.len() - 1);
             assert_eq!(j.done_event("1.2[3].1").unwrap()["data"]["output"], 1);
             assert!(j.done_event("1.2[4].1").is_none() && j.ended().is_none());
         }

@@ -1588,7 +1588,7 @@ use roles { owner }
 workflow w() -> Text {
   agent: claude
   on fail { retry 0 then notify owner "x" then abort }
-  task t -> out: Text { goal: "g" tools: [] ensure out.exists }
+  task t -> out: Text { goal: "g" tools: [fetch] ensure out.exists }
   ensure out.exists
   return out
 }"#,

@@ -2517,7 +2517,7 @@ fn cmd_webhook(path: &str, at: &str, flags: &HashMap<String, String>) -> Result<
         if let Some(h) = webhook::event_header(hook) {
             return Err(format!(
                 "--event NAME is required: {} says what happened in the header `{h}`, not in the call itself",
-                if hook.from == "header" { "this service" } else { &hook.from }
+                if matches!(hook.from.as_str(), "header" | "token") { "this service" } else { &hook.from }
             ));
         }
     }

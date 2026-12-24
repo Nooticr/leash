@@ -487,7 +487,9 @@ make_banner: Draws one banner for a campaign, at the size given
   {"theme": string, "size"?: string}
 ```
 
-The last sentence tells the model this is not a tool that answers at once. `leash explain` shows
+The last sentence tells the model this is not a tool that answers at once. It
+is left out for a workflow that does: one with no task, no question and no
+wait in it, and no call a person may have to approve. `leash explain` shows
 the tools as the model gets them. When it calls the
 tool, the engine plays the workflow inside the run, as `run` would, and hands
 its result back; a workflow that fails is a tool error the agent reads, and

@@ -773,9 +773,10 @@ impl Host for TestHost<'_> {
             .iter()
             .flat_map(|m| match m {
                 Msg::User(text) => vec![("engine", text.clone())],
-                Msg::Earlier { agent, text } => {
-                    vec![(crate::history::side(*agent), text.clone())]
-                }
+                Msg::Earlier { agent, text, calls } => vec![(
+                    crate::history::side(*agent),
+                    crate::history::whole(text, calls),
+                )],
                 Msg::Assistant { text, calls, .. } => {
                     let mut said: Vec<String> = vec![];
                     if !text.trim().is_empty() {

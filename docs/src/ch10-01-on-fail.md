@@ -85,7 +85,8 @@ on fail {
 Each line is an action, and every action but one is optional:
 
 - `retry <N>` gives the task `N` more attempts after the first. `retry` with
-  no number is one more.
+  no number is one more. `retry <N> in place` has them in the
+  [same conversation](#retry-in-the-same-conversation-in-place).
 - `escalate to <agent>` hands the task to another, usually larger, agent once
   these attempts are spent. Several may follow each other, each the next one
   up.
@@ -179,6 +180,65 @@ main.leash:5:21: `notify owner`: its message reads `nam`, and nothing by that na
 
 A name that exists but has no value yet at the moment of the failure (the
 result of a later step) is shown as `{?}`.
+
+## Retry in the same conversation: `in place`
+
+An attempt after a refusal is a new conversation. The agent is given the task and told what
+was refused, but not what its tools answered: an agent that read six files to write a page
+reads them again to correct one line of it. With `in place`, it goes on where it was:
+
+*Listing 10-4b: a refused answer, mended where it was handed in (main.leash)*
+
+```leash
+use roles { owner }
+
+agent clerk { provider: anthropic  model: "claude-haiku-5-5"  key: ANTHROPIC_API_KEY }
+
+api house {
+  url: "https://house.example"
+  tool look(thing: Text) -> Text  reads get "/things/{thing}"  "Says where a thing of the house is."
+}
+
+main(thing: Text = "lamp") -> Text {
+  agent: clerk
+  on fail { retry 2 in place  notify owner "Nobody finds the {thing}"  abort }
+  task find -> said: Text {
+    goal:  "Tell a guest where the {thing} is"
+    tools: [look]
+    ensure said.words >= 4 else "a whole sentence"
+  }
+  return said
+}
+
+test "a word is refused, and mended where it was handed in" {
+  run main() as owner
+  tool look returns "attic"
+  task find calls look(thing: "lamp") then returns "attic"
+            then returns "The lamp is in the attic."
+  expect result == "The lamp is in the attic."
+  expect called look 1 time
+}
+```
+
+`leash explain .` shows what the agent is sent. After its first answer:
+
+```text
+main/find  (agent clerk, attempt 2, turn 3)
+  then, of what it handed in
+    | `said` was refused: ensure failed: said.words >= 4 (said.words is 1): a whole sentence
+    | Mend what you handed in: keep what is right in it, and put this right. What your tools answered still stands: call one again only for what you do not know yet. Then hand it in again, whole, with `submit`.
+```
+
+It is an attempt like another: it counts, it is on the journal, and it has its turns anew. What
+changes is what the agent has in front of it. Which to take:
+
+- **`in place`** when its tools are slow or cost money, or when the answer is long and little is wrong with it.
+- **A new conversation** (`retry 2`, as before) when a first answer goes wrong from the start: a model
+  that has its own bad answer in front of it tends to hold on to it. It is also the shorter one to read again.
+
+The two go together: `retry 2 in place  escalate to senior` has the small model mend its work twice, and then gives
+the larger one a clean start. `in place` is for an answer that was refused. A service that is down is not mended by
+the agent, and `on fail transient { retry 3 in place }` is refused.
 
 ## No failure is silent
 

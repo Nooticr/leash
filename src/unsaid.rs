@@ -647,6 +647,9 @@ fn said_kind(sect: &[Action]) -> String {
         }) {
             t.push_str(&format!(", {w} before each"));
         }
+        if crate::failure::in_place(sect) {
+            t.push_str(", in the same conversation");
+        }
         parts.push(t);
     }
     for a in sect {
@@ -676,6 +679,9 @@ fn said_plain(acts: &[Action]) -> String {
     for a in acts {
         match a {
             Action::Retry(_) | Action::Log(_) => {}
+            Action::InPlace => {
+                parts[0].push_str(", a refused result mended in the same conversation")
+            }
             Action::Notify(role, _) => parts.push(format!("`{role}` is told")),
             Action::Escalate(r) => parts.push(format!("the task goes to agent `{}`", r.name)),
             Action::Ask(role, _, _) => parts.push(format!("`{role}` is asked what to do")),

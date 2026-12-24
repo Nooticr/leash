@@ -60,7 +60,12 @@ pub fn chars(system: &str, messages: &[Msg], tools: &[ToolSpec], spot: &Spotligh
         .iter()
         .map(|m| match m {
             Msg::User(s) => spot.size(s),
-            Msg::Earlier { text, .. } => spot.size(text),
+            Msg::Earlier { text, calls, .. } => {
+                let of = |c: &crate::host::EarlierCall| {
+                    c.args.to_string().chars().count() + spot.size(&c.answer)
+                };
+                spot.size(text) + calls.iter().map(of).sum::<usize>()
+            }
             Msg::Assistant { text, calls, raw } => {
                 text.chars().count()
                     + crate::by_provider::weight(raw)

@@ -500,8 +500,11 @@ untrusted`, the number is taken for GitHub's own.
 | `from` | Who |
 |---|---|
 | `github`, `stripe`, `slack`, `shopify`, `linear` | that service. For `slack`, the event is the inner event's type, or the command typed: `on "/deploy" c: Command`; the value is the whole of what Slack posts, so a joiner is in `event.user`; the challenge Slack sends when you give it the address is answered |
+| `gitlab` | GitLab: a signing token (`whsec_…`) or the older secret token. The event is what `X-Gitlab-Event` says: `on "Push Hook" p: Push` |
+| `telegram` | a bot's updates, with the `secret_token` you gave to `setWebhook`. The event is what the update holds: `"message"`, `"callback_query"` |
 | `standard` | the many that follow [Standard Webhooks](https://www.standardwebhooks.com/) (a key that begins with `whsec_`) |
 | `from header "X-Acme-Signature"` | one that signs the body with HMAC-SHA256 in a header of its own; `event: "X-Acme-Event"` and `id: "X-Acme-Delivery"`, inside the braces, name its other two |
+| `from token "X-Acme-Token"` | one that signs nothing and sends the key itself in a header. Whoever reads one such call can make another: take a signature where there is one |
 
 Four things to know:
 

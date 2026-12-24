@@ -517,6 +517,24 @@ fn a_token_is_asked_for_once_and_sent_as_a_key() {
     }
 }
 
+/// A client that keeps no secret (an application anybody can take apart) is
+/// known by its name, and by the refresh token it was given.
+#[test]
+fn a_client_may_have_no_secret() {
+    let (at, asked) = serve(|a| {
+        assert_eq!(a.header("authorization"), "");
+        assert!(!a.body.contains("secret"), "{}", a.body);
+        ok(json!({"access_token": "token-number-1", "expires_in": 3600}))
+    });
+    let (service, _) = guarded(&["token-number-1"]);
+    let src = signed("api", &service, &at, "refresh: COMMERCE_REFRESH_TOKEN");
+    let src = src.replace("secret: COMMERCE_CLIENT_SECRET", "");
+    assert_eq!(run(&src), Ok(json!("let in; let in")));
+    let asked = asked.lock().unwrap();
+    let form = "grant_type=refresh_token&refresh_token=the-refresh&client_id=the-client";
+    assert_eq!((asked.len(), asked[0].body.as_str()), (1, form));
+}
+
 #[test]
 fn a_token_that_is_refused_or_ran_out_is_asked_for_again() {
     // Taken back: the service only knows the second one.

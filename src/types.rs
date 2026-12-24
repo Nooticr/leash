@@ -5560,6 +5560,7 @@ impl<'a> Typer<'a> {
             crate::failure::NAMES
                 .iter()
                 .map(|n| (n.to_string(), Some(Type::Text)))
+                .chain([(crate::failure::STOPPED.to_string(), Some(Type::Bool))])
                 .collect(),
         );
         let scopes = &scopes;
@@ -6122,6 +6123,8 @@ impl<'a> Typer<'a> {
                         .map(|(_, ty)| ty.clone()),
                     _ => None,
                 },
+                // A turn in which nothing was called says so.
+                (None, Some(_)) if field == "calls" => Some(Type::Optional(Box::new(Type::Text))),
                 (None, Some(_)) => Some(Type::Text),
                 _ => None,
             };

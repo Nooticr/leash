@@ -56,6 +56,9 @@ pub(super) const A_RANGE: &str = "there is no `1..5`: `range(1, 5)` is the whole
 /// An arm of a `match`, or a side of an `if`, that does something.
 pub(super) const AN_ARM: &str = "an arm that does something holds its steps between braces, and hands its value out with `yield`: `\"billing\" => { run bill(q) -> said  yield said }`";
 
+/// An agent picked by a `match` where one is named.
+pub(super) const AN_AGENT_CHOSEN: &str = "an agent is named here; one chosen as the run goes is a value first: `let who: Agent = match kind { \"hard\" => senior, else => junior }`, then `by: who`";
+
 /// A brace of a text that holds no value.
 pub(super) const A_BRACE: &str = "What stands between `{` and `}` in a text is a value; a brace meant as itself is written `\\{`, and in a raw text, `r\"...\"`, every one is";
 
@@ -529,6 +532,8 @@ impl Parser<'_> {
                 ),
                 _ => "`call` is written `call tool(input: value) -> name: Type`".into(),
             },
+            "recall" => "`recall` says what it looks for, and names it: `recall cases where cases.open top 20 -> found`, `recall cases(id) -> one`, or `recall cases top 100 -> last`".into(),
+            "agent" | "by" if matches!((next, self.peek_n(2)), (Tok::Sym(":"), Tok::Ident(k)) if matches!(k.as_str(), "match" | "if")) => AN_AGENT_CHOSEN.into(),
             "fail" => "`fail` says why, in quotes: `fail \"nothing to send\"`, or `fail \"{why}\"` for a value".into(),
             "wait" => "`wait` is given a time, `wait 5m` or `wait n * 30s`, a moment, `wait until day`, or a signal, `wait for signal answered timeout 3d -> answer`".into(),
             "emit" => "`emit` is written `emit signal(value)`".into(),
@@ -792,6 +797,11 @@ impl Parser<'_> {
             ),
             "pub" | "export" => format!("`{w}` is written `public`"),
             "signal" => "a signal is named by a word, and says what it carries: `signal message_received: Message`".into(),
+            "memory" => "a memory says what it holds and by which of its fields: `memory cases: Case by id`, `Case` being a `type`".into(),
+            "expose" => "`expose` stands inside the workflow it opens: `workflow hello(name: Text) -> Text { expose \"/hello\" as owner { describe: \"...\" }  ... }`".into(),
+            "schedule" | "every" | "on" => format!(
+                "`{w}` stands inside the workflow it begins, among its first lines: `main {{ {w} ... }}`"
+            ),
             "mutex" | "rwlock" | "semaphore" => format!(
                 "`{w}` is written `lock`: `lock account(id: Text)`, or `lock gpu at most 2`, held in a workflow by `hold account(id) {{ ... }}`"
             ),

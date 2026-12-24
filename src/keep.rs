@@ -317,7 +317,8 @@ pub fn moment(text: &str, zone: Option<&str>) -> Option<u64> {
     } else {
         return None;
     };
-    u64::try_from(ms).ok()
+    // One before 1970 is long past, and nothing more.
+    Some(u64::try_from(ms).unwrap_or(0))
 }
 
 /// One change to what is kept, or one question of it.

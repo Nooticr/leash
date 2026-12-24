@@ -73,6 +73,38 @@ An input that is `none` is left out of a query: it was sent as the word "none". 
 are the workflow's inputs; the words of the tasks in `streams` are the messages, `show` is the state, and an `ask` is a question the page draws, or a tool of the page's
 that it calls. Tried with the protocol's own client, `@ag-ui/client` 1.0.7.
 
+**A refused answer is mended where it was handed in: `on fail { retry 2 in place … }`.** The next attempt was always a new conversation, told what
+was refused; an agent that had read six files read them again to correct one line. With `in place` it is told why as the answer to what it handed in, with all that its
+tools answered still before it. It is an attempt all the same, and `escalate to` still gives another agent a clean start. Without the two words nothing changes.
+
+**An agent's earlier calls go back to it as calls.** With `calls` in a `session`, what the agent had looked up for a turn was told to the model as lines of text on the
+person's side. Claude and OpenAI models are sent them as the tool calls they were, each with its answer. In `work(t).called` and in what the session keeps, the
+answer of a tool now stands between quotes (`answered "40"`). **A test that looks for it as it was must be changed.**
+
+**A service that takes the fields of a form: `post "/payment_intents" as form "…"`**, for Stripe, Twilio and those like them. What is inside another value is `metadata[order]=A-1`; a list
+is its name once for each, or, with `as form[]`, `tags[]=a`. `{+path}` keeps the slashes of a path in an `api` too (`get "/repos/{repo}/contents/{+path}"`).
+
+**Webhooks of GitLab and Telegram: `webhook "/bot" from telegram key TG_SECRET as robot { on "message" u: Update … }`**, and `from token "X-Acme-Token"` for any service that signs nothing and
+sends its key in a header. `oauth` takes a client with no `secret:`, for a `refresh:` token that a public client was given.
+
+**A server asks only for the keys that something in the program uses.** `leash serve` did not begin while a key was missing, though no workflow named the agent or the `api` it was for;
+`leash run` asked for the key of an `api` that only another workflow calls.
+
+**The next in line for a lock is let in at once**, and not when it next looks: sixty runs that take turns at one lock are through in 2 seconds where it took nearly 7.
+
+**What the tenth readers met.** They wrote twelve published workflows from the book alone, and judged again what the ninth had found not the same.
+- Code an agent writes ended with its agent's turn, and went on where the engine was killed: a server that began again ran it twice, side by side. It ends with its engine.
+- A message of `before`, `after`, `on event` or a question's `timeout` that named `failure_reason`, `source` and the like showed `{?}`. It is refused, and `on error`, `on cancel` and
+  `on finalize` are told what they can read.
+- A test whose script gives a tool an input that it does not have is refused by `leash check`: the test passed, and the run would not have.
+- A workflow used as a tool that fails says the whole reason to the program (`work(t).calls[].failed`), as the agent is told only that it failed.
+- A tool that a contract refuses is said to be refused for that (`was not called: …`), where `--view` said that the task did not have it.
+- `work(charge).called` of a `call` that waited for a person counted it twice, and it is a `Text?`: none where nothing was called, so **a program that reads it as a text says what it takes
+  then** (`work(reply).called ?? ""`). A moment before 1970, and `add_ms` of many years, are read as what they are.
+- A workflow offered as a tool that is done at once, with no task, no question and no wait, is no longer said to *take a while and wait for a person*.
+- **Clearer answers to what a newcomer writes**: `expose` or `schedule` outside a workflow, `enum Kind = "a" | "b"`, `by: match …`, `timeout: 24h` on a question, `on signal x when …`,
+  `recall news all`, `oauth { token: MY_TOKEN }`, `memory news { … }`, `on fail { retry 2 backoff 1s }`. Each names what to write.
+
 **A value under a name, for a program that follows the run: `say progress: { at: 2, of: 5 }`.** A caller is sent an event of that name. What a workflow shows (`show`) is
 sent as it changes too, as `shown`: before, a caller had to ask for the run again to see it.
 

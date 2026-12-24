@@ -337,7 +337,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:5:21: `wait` and `backoff` belong in an `on fail` for a kind of failure (`on fail transient { retry 3 backoff 2s }`)
+main.leash:5:3: a plain `on fail` is for an answer that was refused, which waiting does not mend: `wait` and `backoff` belong in an `on fail` for a kind of failure, `on fail transient { retry 3 backoff 2s }` for a service that is down or busy
 ```
 
 And for `output`, the failure is the model's own answer: waiting would not
@@ -449,6 +449,9 @@ values that describe the failure:
 | `failed_tool` | the tool, `crm.find`; empty for a model |
 | `failure_status` | the HTTP status, empty if there was none |
 | `failure_reason` | what the service said |
+
+The hooks at a workflow's end read less: `on error` has `failure` and `failure_reason`, `on cancel` has `failure_reason` (the
+reason that was given), and `on finalize` has `failure_reason` and `stopped`. The other hooks have none of them, and `leash check` says so.
 
 In Listing 10-23, `{source}` became `openai` and `{failure_reason}` the
 words of the refused connection. If the program has a value of its own by

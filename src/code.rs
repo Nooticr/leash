@@ -455,11 +455,69 @@ fn run_by(
 /// How the folder of a piece of code is called.
 const OWN: &str = "leash-code-";
 
+/// How the mark of a piece of code begins; the engine that runs it follows.
+const MARK: &str = "code-";
+
+/// This engine, as the mark of its code names it: its number, and when it
+/// began, for a number is given again.
+fn engine() -> String {
+    let me = std::process::id();
+    format!("{me}.{}", began(me).unwrap_or(0))
+}
+
+/// When a process began, as the kernel counts it: none when there is no such
+/// process.
+fn began(pid: u32) -> Option<u64> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The name of the program stands in brackets, and may hold anything.
+    let (_, rest) = stat.rsplit_once(')')?;
+    rest.split_whitespace().nth(19)?.parse().ok()
+}
+
+/// The code of an engine that is gone, stopped: the run it was for is taken
+/// up by another, which runs it again. Once in a process, before it runs
+/// anything.
+#[cfg(target_os = "linux")]
+pub fn stop_left_running() {
+    let Ok(all) = std::fs::read_dir("/proc") else {
+        return;
+    };
+    // Numbers mean something among those that share them.
+    let ours = std::fs::read_link("/proc/self/ns/pid").ok();
+    for e in all.flatten() {
+        let Some(pid) = (e.file_name().to_str()).and_then(|n| n.parse::<i32>().ok()) else {
+            continue;
+        };
+        let Ok(env) = std::fs::read(e.path().join("environ")) else {
+            continue;
+        };
+        let mark = format!("LEASH_CALL={MARK}");
+        let mut vars = env.split(|b| *b == 0);
+        let of = vars.find_map(|v| v.strip_prefix(mark.as_bytes()));
+        let of = of.and_then(|v| std::str::from_utf8(v).ok()?.split('-').next());
+        let Some((engine, start)) = of.and_then(|v| v.split_once('.')) else {
+            continue;
+        };
+        let (Ok(engine), Ok(start)) = (engine.parse(), start.parse()) else {
+            continue;
+        };
+        let here = std::fs::read_link(e.path().join("ns/pid")).ok();
+        if here == ours && began(engine) != Some(start) {
+            unsafe {
+                libc::kill(pid, libc::SIGKILL);
+            }
+        }
+    }
+}
+#[cfg(not(target_os = "linux"))]
+pub fn stop_left_running() {}
+
 /// The folders an engine left that was killed while its code ran: once in a
 /// process, those no code can still be in.
 fn clear_away() {
     static DONE: std::sync::Once = std::sync::Once::new();
     DONE.call_once(|| {
+        stop_left_running();
         let Ok(all) = std::fs::read_dir(std::env::temp_dir()) else {
             return;
         };
@@ -555,7 +613,7 @@ fn run_in(
             cmd.arg(own.join("run.js"));
         }
     }
-    let mark = format!("code-{}-{}", std::process::id(), stamp());
+    let mark = format!("{MARK}{}-{}", engine(), stamp());
     cmd.current_dir(folder.unwrap_or(own))
         .env_clear()
         .env("PATH", "/usr/local/bin:/usr/bin:/bin")
@@ -853,6 +911,8 @@ fn confine(
             if libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNET | mounts) != 0 {
                 return Err(std::io::Error::last_os_error());
             }
+            // It goes with the engine that runs it, were that one killed.
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0);
             if let Some(still) = &still {
                 still.hold()?;
             }

@@ -232,6 +232,17 @@ impl Attachment {
     }
 }
 
+/// A call an agent made in an earlier turn of a conversation, as the session
+/// kept it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EarlierCall {
+    /// In full, `house.look`.
+    pub tool: String,
+    pub args: Value,
+    pub answer: String,
+    pub failed: bool,
+}
+
 /// The conversation of one attempt, in a shape no provider owns.
 #[derive(Debug, Clone)]
 pub enum Msg {
@@ -240,6 +251,10 @@ pub enum Msg {
     Earlier {
         agent: bool,
         text: String,
+        /// What the agent called to answer what was said, and was answered
+        /// (`calls` in a session). A provider's own form shows them as the
+        /// calls they were; where it has none, `history::whole` says them.
+        calls: Vec<EarlierCall>,
     },
     User(String),
     /// `raw` is the provider's own form of the turn, handed back to it

@@ -43,8 +43,8 @@ main -> Text {
     unchecked: ok
     on fail other { retry 0 }
   }
-  let broken = work(video).calls.filter(c => !c.ok && c.answer.contains("`analyze_video` failed"))
-  if !broken.is_empty { fail "{broken.at(1).answer}" }
+  let broken = work(video).calls.filter(c => c.failed != none)
+  if !broken.is_empty { fail "`analyze_video` failed: {broken.at(1).failed ?? ""}" }
   return "Response: {output}"
 }
 

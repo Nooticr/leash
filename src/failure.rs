@@ -112,9 +112,18 @@ pub struct Failure {
     pub reason: String,
     /// What the service asked us to wait, from `Retry-After`.
     pub wait_ms: Option<u64>,
+    /// Where another attempt can go on, and not from the beginning.
+    pub goes_on: Option<Box<GoesOn>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum GoesOn {
     /// The agent whose model could not be had in the middle of its work: its
     /// next attempt goes on from there.
-    pub goes_on: Option<Box<str>>,
+    Lost(String),
+    /// The turn, by its key, whose result was refused: the agent could mend
+    /// it there (`retry 2 in place`).
+    Refused(String),
 }
 
 impl Failure {
@@ -189,8 +198,8 @@ impl Failure {
         if let Some(w) = self.wait_ms {
             d["wait_ms"] = w.into();
         }
-        if let Some(agent) = &self.goes_on {
-            d["goes_on"] = agent.as_ref().into();
+        if let Some(GoesOn::Lost(agent)) = self.goes_on.as_deref() {
+            d["goes_on"] = agent.as_str().into();
         }
         d
     }
@@ -206,6 +215,19 @@ pub const STOPPED: &str = "stopped";
 /// The names an `on fail` message can read, besides the program's own. They
 /// give way to a program's own name of the same spelling.
 pub const NAMES: [&str; 5] = ["failure", "source", "failed_tool", "failure_status", REASON];
+
+/// What a hook's message reads of what happened: why the workflow failed or
+/// was stopped, once it has. Nothing has failed where the others are played.
+pub fn told_to(h: &crate::ast::Hook) -> &'static [&'static str] {
+    use crate::ast::Hook;
+    match h {
+        Hook::OnFail(..) => &NAMES,
+        Hook::OnError(_) => &["failure", REASON],
+        Hook::OnCancel(_) => &[REASON],
+        Hook::OnFinalize(_) => &[REASON, STOPPED],
+        _ => &[],
+    }
+}
 
 /// The HTTP status a message carries: the engine writes `HTTP 429 from ...`.
 pub fn status_of(msg: &str) -> Option<u16> {
@@ -517,7 +539,12 @@ pub fn merge(list: &mut Vec<Action>, head: Option<Head>, acts: Vec<Action>) -> R
 /// Gives a list that says nothing of trying again the retries of another,
 /// for the kinds it has no section of: how it ends stays its own.
 pub fn tries_of(own: &mut Vec<Action>, all: &[Action]) {
-    let tries = |a: &&Action| matches!(a, Action::Retry(_) | Action::Backoff(..) | Action::Wait(_));
+    let tries = |a: &&Action| {
+        matches!(
+            a,
+            Action::Retry(_) | Action::InPlace | Action::Backoff(..) | Action::Wait(_)
+        )
+    };
     if own.iter().any(|a| tries(&a)) {
         return;
     }
@@ -606,7 +633,11 @@ pub fn hands_on(sect: &[Action]) -> bool {
     let tries = |a: &Action| {
         matches!(
             a,
-            Action::Retry(_) | Action::Wait(_) | Action::Backoff(..) | Action::Log(_)
+            Action::Retry(_)
+                | Action::InPlace
+                | Action::Wait(_)
+                | Action::Backoff(..)
+                | Action::Log(_)
         )
     };
     sect.iter().all(tries)
@@ -615,6 +646,12 @@ pub fn hands_on(sect: &[Action]) -> bool {
 /// Whether what failed is gone on without: `on fail { ... skip }`.
 pub fn skips(acts: &[Action]) -> bool {
     acts.iter().any(|a| matches!(a, Action::Skip))
+}
+
+/// `retry 2 in place`: whether a refused result is mended in the conversation
+/// it was handed in in. `list`: a section, or the plain part of a policy.
+pub fn in_place(list: &[Action]) -> bool {
+    list.iter().any(|a| matches!(a, Action::InPlace))
 }
 
 /// `retry unlimited`: tried again until it works.

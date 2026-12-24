@@ -1326,7 +1326,7 @@ fn build_for(
             return Err(format!(
                 "webhook \"{}\": {} signs its calls with the key `{}` holds, and `{}` is not set",
                 h.path,
-                if h.from == "header" {
+                if matches!(h.from.as_str(), "header" | "token") {
                     "the service"
                 } else {
                     &h.from
@@ -1419,7 +1419,7 @@ fn start_member(server: &Arc<Server>, addr: &str) {
                 format!("/members/{}", server.me)
             },
             h.path,
-            if h.from == "header" {
+            if matches!(h.from.as_str(), "header" | "token") {
                 "a service"
             } else {
                 &h.from
@@ -1911,6 +1911,9 @@ fn parked_on_locks(server: &Arc<Server>, id: &str, status: &Value) {
         let run = (id.to_string(), w["workspace"] == true);
         Some((w["hold"].as_str()?.to_string(), run))
     }));
+    if !parked.is_empty() {
+        crate::bell::parked(true);
+    }
 }
 
 /// Of the runs parked on a lock, plays those that would have it now, in one
@@ -3048,6 +3051,8 @@ fn begin_at_start(server: &Arc<Server>, tag: &str) {
 /// thousand threads). Each keeps what it remembers of a tenant by id, and
 /// drops it when the tenant is no longer served.
 fn start_loops(root: &Arc<Server>, tag: &str) {
+    // Before the runs of a server that was killed are taken up again.
+    crate::code::stop_left_running();
     let file = &root.program.file;
     let (every, full_every) = sweep_times();
     let hourly = (3600 / every.as_secs().max(1)).max(1) as u32;
@@ -3057,7 +3062,18 @@ fn start_loops(root: &Arc<Server>, tag: &str) {
     std::thread::spawn(move || {
         let mut states: std::collections::HashMap<String, SweepState> = Default::default();
         loop {
-            std::thread::sleep(every);
+            // A lock that a run here lets go of is not left for the next
+            // look: the first of the runs parked on it has it at once.
+            let next = std::time::Instant::now() + every;
+            loop {
+                let left = next.saturating_duration_since(std::time::Instant::now());
+                if left.is_zero() || !crate::bell::freed_within(left) {
+                    break;
+                }
+                for server in &looked_after(&sweeper) {
+                    look_at_locks(server);
+                }
+            }
             crate::footprint::give_back();
             // A server that stops begins nothing more: the next one looks.
             if crate::serve_ops::draining() {
@@ -3069,6 +3085,7 @@ fn start_loops(root: &Arc<Server>, tag: &str) {
                 let st = states.entry(server.tenant.clone()).or_default();
                 sweep_once(server, st, full_every, hourly);
             }
+            crate::bell::parked(all.iter().any(|s| !lock(&s.for_locks).is_empty()));
         }
     });
     let clock = root.clone();
