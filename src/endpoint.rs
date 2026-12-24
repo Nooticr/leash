@@ -774,6 +774,9 @@ pub fn card(file: &File, wf: &Workflow, e: &Expose, plan: &str) -> Value {
     if e.page {
         card["calls"]["page"] = json!({"method": "GET", "path": p, "accept": "text/html"});
     }
+    if e.chat {
+        card["chat"] = crate::ag_ui::Hears::of(file, wf, e).card();
+    }
     if e.mcp {
         card["calls"]["mcp"] =
             json!({"method": "POST", "path": crate::mcp::PATH, "tool": e.name()});

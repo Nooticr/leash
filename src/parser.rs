@@ -8233,7 +8233,14 @@ impl<'s> Parser<'s> {
                 "a2a" => e.a2a = self.yes_or_no("a2a", l)?,
                 "ag_ui" => e.ag_ui = self.yes_or_no("ag_ui", l)?,
                 "mcp" => e.mcp = self.yes_or_no("mcp", l)?,
-                "page" => e.page = self.yes_or_no("page", l)?,
+                "page" if self.is_kw("chat") => {
+                    self.bump();
+                    (e.page, e.chat) = (true, true);
+                }
+                "page" => {
+                    e.page = (self.yes_or_no("page", l))
+                        .map_err(|_| format!("line {l}: `page` is `yes`, `no` or `chat`"))?
+                }
                 "files" => {
                     let many = self.eat_sym("[");
                     while !self.is_sym("]") {

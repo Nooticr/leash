@@ -1162,6 +1162,8 @@ pub struct Expose {
     /// `page: yes`: a browser sent to its path is given a page to use it on:
     /// a form for its inputs, what the run says and asks, and its result.
     pub page: bool,
+    /// `page: chat`: that page is a conversation, each message a run.
+    pub chat: bool,
     /// `files: ["reports"]`: folders of the program whose files its runs may
     /// hand their caller, beside those the engine made.
     pub files: Vec<String>,

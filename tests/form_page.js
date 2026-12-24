@@ -79,6 +79,33 @@ workflow tells(of: Text) -> Text {
   return a
 }
 
+/// Remembers by the name of the conversation
+session told by thread { window 5 turns }
+workflow guide(question: Text, /// what you want to know
+  thread: Text, place: Text = "Lyon", map: File?) -> Text {
+  label: "City guide"
+  expose "/guide" as client { open: yes  page: chat }
+  access { run: [owner, client]  decide: [owner, client] }
+  if question == "fail" { fail "we do not speak of that" }
+  if question == "ask" {
+    ask client -> which: Text { label: "Which street?" }
+    return "Then {which}"
+  }
+  recall told(thread) -> before
+  let n = before.map(t => t.user).join(", ")
+  remember told(thread) { user: question  assistant: "yes" }
+  let with = if map.exists { " with a map" } else { "" }
+  return "{question} in {place}{with}, after: {n}"
+}
+type Side = "user" | "assistant"
+type Line { role: Side  text: Text }
+workflow echo(said: Text, before: List<Line> = []) -> Text {
+  expose "/echo" as client { open: yes  page: chat }
+  access { run: [owner, client]  decide: [owner, client] }
+  let all = before.map(l => "{l.role}: {l.text}").join(" / ")
+  return "[{all}] {said}"
+}
+
 type Kept { photo: Image  papers: List<File>  signed: Document }
 workflow papers(photo: Image, papers: List<File> = [], other: File?) -> Kept {
   expose "/papers" as client { key: HELLO_KEY  page: yes }
@@ -324,6 +351,67 @@ async function main() {
     await locked.getByText("Done", { exact: true }).waitFor();
     assert.equal(await writing.locator("*").count(), 0);
     await locked.locator(".result").getByText("pulls.").waitFor();
+
+    // A conversation: each message is a run, which is told whose it is.
+    const chat = await open({ viewport: { width: 800, height: 700 } });
+    await chat.goto(`${base}/guide?question=${encodeURIComponent("Where to eat?")}`);
+    await chat.getByRole("heading", { name: "City guide" }).waitFor();
+    const say = chat.getByLabel("Question", { exact: true }), answers = chat.locator(".talk > li .result");
+    assert.equal(await say.inputValue(), "Where to eat?");
+    assert.equal(await chat.getByText("Thread").count(), 0);
+    await chat.getByText("What you want to know.").waitFor();
+    await say.press("Enter");
+    await chat.getByText("Where to eat? in Lyon, after: ", { exact: true }).waitFor();
+    assert.equal(await say.inputValue(), "");
+    assert.equal(await say.evaluate((e) => e === document.activeElement), true);
+    await chat.getByText("More").click();
+    await chat.getByLabel("Place").fill("Nice");
+    await chat.getByLabel("Map").setInputFiles({ name: "m.txt", mimeType: "text/plain", buffer: Buffer.from("x") });
+    await say.fill(`one\ntwo ${HOSTILE}`);
+    await chat.getByRole("button", { name: "Send" }).click();
+    await chat.getByText("in Nice with a map, after: Where to eat?").waitFor();
+    assert.equal(await chat.locator(".mine").nth(1).textContent(), `You: one\ntwo ${HOSTILE}`);
+    assert.equal(await chat.locator(".talk img").count(), 0);
+    // A question of the run is answered where it stands; the file went once.
+    await say.fill("ask");
+    await say.press("Enter");
+    await chat.getByRole("heading", { name: "Which street?" }).waitFor();
+    assert.equal(await chat.getByRole("button", { name: "Send" }).last().isDisabled(), true);
+    await shot(chat, "chat-asks");
+    // Loaded again meanwhile, it is the same conversation.
+    await chat.reload();
+    await chat.getByLabel("Your answer").fill("Rue Neuve");
+    await chat.locator(".ask").getByRole("button", { name: "Send" }).click();
+    await chat.getByText("Then Rue Neuve").waitFor();
+    assert.equal(await answers.count(), 3);
+    // What failed says why, and can be said again.
+    await say.fill("fail");
+    await say.press("Enter");
+    await chat.getByText("We do not speak of that.").waitFor();
+    assert.equal(await say.inputValue(), "fail");
+    await say.fill("And then?");
+    await say.press("Enter");
+    await chat.getByText("And then? in Lyon, after: Where to eat?, one").waitFor();
+    assert.equal(await chat.evaluate(() => innerHeight + scrollY >= document.documentElement.scrollHeight - 2), true, "the end is in view");
+    await shot(chat, "chat");
+    // Another conversation knows nothing of this one.
+    await chat.getByRole("link", { name: "New conversation" }).click();
+    await chat.locator(".mine").first().waitFor({ state: "detached" });
+    assert.equal(await say.inputValue(), "");
+    await say.fill("Hello");
+    await say.press("Enter");
+    await chat.getByText("Hello in Lyon, after: ", { exact: true }).waitFor();
+    assert.equal(await answers.count(), 1);
+    // One that takes what was said is given it, and not what failed.
+    await chat.goto(`${base}/echo`);
+    const more = chat.getByLabel("Said", { exact: true });
+    for (const [i, t] of ["a", "b"].entries()) { await more.fill(t); await more.press("Enter"); await answers.nth(i).waitFor(); }
+    assert.equal(await answers.nth(1).innerText(), "[user: a / assistant: [] a] b");
+    const small = await open({ viewport: { width: 340, height: 600 }, colorScheme: "dark" });
+    await small.goto(`${base}/guide`);
+    for (const t of ["Tell me of the old town and what there is to see on a rainy day", "And for children?"]) { await small.getByLabel("Question", { exact: true }).fill(t); await small.getByLabel("Question", { exact: true }).press("Enter"); await small.getByText(`${t} in Lyon`).waitFor(); }
+    assert.equal(await small.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "wider than a phone");
+    await shot(small, "chat-phone");
 
     const next = await locked.context().newPage();
     await next.goto(`${base}/hello`);

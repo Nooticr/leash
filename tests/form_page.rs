@@ -333,7 +333,41 @@ fn a_page_is_yes_or_no() {
     assert_eq!(refused("page: yes"), None);
     assert_eq!(refused("page: no"), None);
     let why = refused("page: \"/form\"").unwrap();
-    assert!(why.contains("`page` is `yes` or `no`"), "{why}");
+    assert!(why.contains("`page` is `yes`, `no` or `chat`"), "{why}");
+}
+
+#[test]
+fn a_page_to_talk_on_is_told_what_was_said_before() {
+    let talk = |inputs: &str| {
+        format!(
+            "use roles {{ owner, client }}\ntype Side = \"user\" | \"assistant\"\ntype Line {{ role: Side  text: Text }}\ntype Turn {{ user: Text  assistant: Text }}\nworkflow a({inputs}) -> Text {{\n  expose \"/a\" as client {{ open: yes  page: chat }}\n  access {{ run: [owner, client] }}\n  return \"x\"\n}}\n"
+        )
+    };
+    let hears = |inputs: &str| {
+        let p = Program::parse(&talk(inputs)).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+        let (w, e) = leash::endpoint::all(&p.file).remove(0);
+        leash::endpoint::card(&p.file, w, e, "plan")["chat"].clone()
+    };
+    assert_eq!(
+        hears("style: Text = \"\", asked: Text, thread: Text"),
+        json!({"message": "asked", "thread": "thread", "talk": null})
+    );
+    assert_eq!(
+        hears("said: Text = \"\", before: List<Turn> = []"),
+        json!({"message": "said", "thread": null, "talk": {"name": "before", "by_role": false}})
+    );
+    assert_eq!(
+        hears("said: Text, before: List<Line> = []")["talk"]["by_role"],
+        true
+    );
+    let refused = |inputs: &str| Program::parse(&talk(inputs)).err().unwrap().join("\n");
+    let why = refused("asked: Text");
+    assert!(
+        why.contains("tells it what was said before: `thread: Text`"),
+        "{why}"
+    );
+    let why = refused("n: Int, thread: Text");
+    assert!(why.contains("takes what the person says"), "{why}");
 }
 
 /// The page itself, in a browser: `node tests/form_page.js <leash>`.

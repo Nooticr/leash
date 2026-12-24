@@ -258,11 +258,14 @@ function sign() {
 function show() {
   if (shown) shown.end();
   shown = null;
-  const id = /^#([\w.-]+)$/.exec(location.hash);
-  if (id && id[1] !== "main") shown = one(id[1]); else filling();
+  const id = /^#([\w.-]+)$/.exec(location.hash), talk = /^#~([0-9a-f]{32})$/.exec(location.hash);
+  if (id && id[1] !== "main") shown = one(id[1]);
+  else if (card.chat) shown = conversation(talk && talks.read(talk[1]) ? talk[1] : fresh());
+  else filling();
   scrollTo(0, 0);
 }
 const name = () => card.title || title(card.name);
+const fresh = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
 const head = () => [el("h1", null, name()), card.describe && card.describe !== card.title && el("p", null, sentence(card.describe))];
 
 /// The form, as it was left: a run that failed is begun again with little.
@@ -271,30 +274,38 @@ function filling() {
   if (!form) form = boxes();
   fill($("main"), head(), form);
 }
-function boxes() {
-  // `?depth=2` in the address fills a box; nothing is begun by it.
-  const said = {};
-  const given = new URLSearchParams(location.search);
+/// `?depth=2` in the address fills a box; nothing is begun by it.
+function addressed() {
+  const said = {}, given = new URLSearchParams(location.search);
   for (const k of Object.keys(card.input.properties)) {
     const all = given.getAll(k);
     if (all.length) said[k] = card.input.properties[k].type === "array" ? all : all[0];
   }
-  const all = parts(card.input, said, true);
+  return said;
+}
+/// Begins a run. Sent again after an answer that never came, it is the same.
+function beginner() {
+  let sent = "", once = "";
+  return async (inputs) => {
+    const now = JSON.stringify(inputs);
+    if (now !== sent || !once) { sent = now; once = fresh(); }
+    const run = await ask(here, { inputs }, { "idempotency-key": once });
+    once = "";
+    return run;
+  };
+}
+function boxes() {
+  const all = parts(card.input, addressed(), true);
   const bad = el("p", { class: "wrong", role: "alert", hidden: true });
   const go = el("button", { class: "main" }, "Start");
-  let sent = "", once = "";
+  const start = beginner();
   return el("form", { onsubmit: async (ev) => {
     ev.preventDefault();
     const got = taken(() => together(all, true), bad);
     if (!got) return;
-    // Sent again after an answer that never came, it begins no second run.
-    const now = JSON.stringify(got.value);
-    if (now !== sent || !once) { sent = now; once = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join(""); }
     go.disabled = true;
     try {
-      const run = await ask(here, { inputs: got.value }, { "idempotency-key": once });
-      once = "";
-      location.hash = run.id;
+      location.hash = (await start(got.value)).id;
     } catch (e) {
       if (e.status === 401) return sign();
       bad.textContent = e.message;
@@ -304,6 +315,116 @@ function boxes() {
     }
   } }, all.map((f) => f.node), bad, el("div", { class: "row" }, go));
 }
+
+// ---- a conversation (`page: chat`) ----------------------------------------------------
+
+/// What was said on this page, for as long as the tab is open.
+const talks = {
+  at: (id) => `leash.chat ${here} ${id}`,
+  read(id) { try { return JSON.parse(sessionStorage.getItem(this.at(id))); } catch (e) { return null; } },
+  keep(id, talk) { try { sessionStorage.setItem(this.at(id), JSON.stringify(talk)); } catch (e) { /* no room: it is on the page */ } },
+};
+const spoken = (v) => (typeof v === "string" ? v : v === null || v === undefined ? "" : JSON.stringify(v));
+
+/// Each message begins a run, which is given the conversation's name, or what
+/// was said before, or both; what the run says and asks stands under it.
+function conversation(id) {
+  const c = card.chat, kept = talks.read(id) || { turns: [] };
+  const log = el("ol", { class: "talk", "aria-label": "The conversation" });
+  const ours = [c.message, c.thread, c.talk && c.talk.name];
+  const input = { ...card.input, properties: Object.fromEntries(Object.entries(card.input.properties).filter(([k]) => !ours.includes(k))) };
+  const said = addressed(), all = parts(input, said, true), start = beginner();
+  let live = null, atEnd = true;
+
+  const bad = el("p", { class: "wrong", role: "alert", hidden: true }), go = el("button", { class: "main" }, "Send");
+  const about = card.input.properties[c.message].description;
+  const box = el("textarea", { id: "message", rows: 1, required: true, "aria-describedby": about && "message-about", onkeydown: (ev) => {
+    if (ev.key !== "Enter" || ev.shiftKey || ev.isComposing) return;
+    ev.preventDefault();
+    form.requestSubmit();
+  } });
+  // What the address says is asked once, not of every conversation.
+  if (said[c.message] && !conversation.begun) box.value = said[c.message];
+  conversation.begun = true;
+  const needs = (f) => f.must && !f.none, asked = all.filter(needs), rest = all.filter((f) => !needs(f));
+  const form = el("form", { class: "say", onsubmit: (ev) => { ev.preventDefault(); send(); } },
+    all.length > 0 && el("div", { class: "with" }, asked.map((f) => f.node), rest.length > 0 && el("details", null, el("summary", null, "More"), rest.map((f) => f.node))),
+    el("label", { for: "message" }, title(c.message)), about && el("p", { class: "quiet", id: "message-about" }, sentence(about)),
+    el("div", { class: "row" }, box, go), bad);
+  const anew = el("a", { class: "button", href: "#", hidden: !kept.turns.length }, "New conversation");
+
+  /// What was answered before, as the workflow takes it.
+  const before = () => kept.turns.filter((t) => t.state === "done").flatMap((t) => (c.talk.by_role
+    ? [{ role: "user", text: t.said }, { role: "assistant", text: spoken(t.result) }]
+    : [{ user: t.said, assistant: spoken(t.result) }]));
+  async function send() {
+    const text = box.value.trim();
+    if (live) return tell("It is still answering.");
+    if (!text) return box.focus();
+    const got = taken(() => together(all, true), bad);
+    if (!got) return;
+    go.disabled = true;
+    try {
+      const run = await start({ ...got.value, [c.message]: text, ...(c.thread && { [c.thread]: id }), ...(c.talk && { [c.talk.name]: before() }) });
+      const turn = { said: text, run: run.id };
+      kept.turns.push(turn);
+      talks.keep(id, kept);
+      history.replaceState(null, "", `#~${id}`);
+      box.value = "";
+      anew.hidden = false;
+      // A file goes with the message it was chosen for.
+      all.forEach((f, i) => {
+        if (!f.node.querySelector("input[type=file]")) return;
+        [all[i]] = parts({ ...input, properties: { [f.name]: input.properties[f.name] } }, {}, true);
+        f.node.replaceWith(all[i].node);
+      });
+      atEnd = true;
+      put(turn);
+    } catch (e) {
+      if (e.status === 401) return sign();
+      bad.textContent = e.message;
+      bad.hidden = false;
+    }
+    go.disabled = Boolean(live);
+  }
+  function put(turn) {
+    const place = el("div", { class: "theirs" });
+    log.append(el("li", null, el("p", { class: "mine" }, el("span", { class: "unseen" }, "You: "), turn.said), place));
+    if (!turn.state) {
+      live = one(turn.run, place, (run) => {
+        const mine = live;
+        Object.assign(turn, { state: run.state, result: run.result, why: run.why || run.error, files: run.files });
+        talks.keep(id, kept);
+        live = null;
+        go.disabled = false;
+        // The boxes for a question went with it.
+        if (document.activeElement === document.body) box.focus({ preventScroll: true });
+        if (run.state === "failed" && !box.value) box.value = turn.said;
+        mine.end();
+      });
+      return;
+    }
+    (turn.files || []).forEach((f) => files.set(f.href, f));
+    fill(place, ended(turn));
+  }
+
+  const scrolled = () => { atEnd = innerHeight + scrollY >= document.documentElement.scrollHeight - 48; };
+  const grows = new ResizeObserver(() => { if (atEnd && kept.turns.length) scrollTo(0, document.documentElement.scrollHeight); });
+  addEventListener("scroll", scrolled, { passive: true });
+  grows.observe(log);
+  document.title = name();
+  fill($("main"), head(), el("p", { class: "row" }, anew), log, form);
+  kept.turns.forEach(put);
+  go.disabled = Boolean(live);
+  box.focus({ preventScroll: true });
+  return { end() { if (live) live.end(); grows.disconnect(); removeEventListener("scroll", scrolled); } };
+}
+/// What a turn that is over left.
+const ended = (run) => [
+  run.state === "done" && run.result !== null && run.result !== undefined && el("div", { class: "result" }, drawn(run.result)),
+  run.state === "failed" && el("p", { class: "wrong" }, sentence(run.why || "") || "It did not say why."),
+  run.state === "cancelled" && el("p", { class: "quiet" }, "Stopped."),
+];
 
 // ---- one run ------------------------------------------------------------------------
 
@@ -348,7 +469,9 @@ function drawn(v) {
 }
 const again = (text) => el("p", { class: "row" }, el("a", { class: "button", href: "#" }, text));
 
-function one(id) {
+/// A run by itself on the page, or in its `place` in a conversation, which is
+/// told when it is over (`ends`).
+function one(id, place, ends) {
   const path = `${here}/runs/${encodeURIComponent(id)}`;
   const how = el("p", { class: "state", role: "status" }), said = el("ul", { class: "said", "aria-live": "polite" });
   const says = el("div"), writing = el("div", { class: "writing" }), questions = el("div"), ending = el("div"), stop = stopping();
@@ -356,14 +479,14 @@ function one(id) {
   const cards = new Map();
   let was = {}, over = false, timer, turns = 0;
   const heard = new AbortController(), written = new Map();
-  fill($("main"), head(), how, wrong, says, said, writing, questions, ending, stop);
+  fill(place || $("main"), !place && head(), how, wrong, says, said, writing, questions, ending, stop);
   const changed = (what, v) => { const now = JSON.stringify(v); if (was[what] === now) return false; was[what] = now; return true; };
 
   function draw(run) {
     (run.files || []).forEach((f) => files.set(f.href, f));
     const live = run.state === "running" || run.state === "waiting";
     const words = { running: "Working", waiting: run.asks.length ? "It asks you something" : "Waiting for somebody else", done: "Done", failed: "It could not be done", cancelled: "Stopped" };
-    document.title = `${words[run.state]}: ${name()}`;
+    if (!place) document.title = `${words[run.state]}: ${name()}`;
     how.className = `state ${run.state}`;
     if (changed("state", [run.state, run.asks.length, run.cancelling])) how.textContent = run.cancelling ? "Stopping" : words[run.state];
     run.said.slice(said.childElementCount).forEach((t) => said.append(el("li", null, typeof t === "string" ? t : drawn(t))));
@@ -383,7 +506,11 @@ function one(id) {
     stop.hidden = !live || Boolean(run.cancelling);
     // What was written on the way gives its place to the result.
     if (!live) { heard.abort(); writing.replaceChildren(); }
-    if (!live && changed("end", run.state)) {
+    if (!live && place && changed("end", run.state)) {
+      how.hidden = true;
+      fill(ending, ended({ ...run, why: run.why || run.error }));
+      ends(run);
+    } else if (!live && changed("end", run.state)) {
       const text = typeof run.result === "string" ? run.result : JSON.stringify(run.result, null, 2);
       fill(ending, run.state === "done" && run.result !== null && run.result !== undefined && [
         el("div", { class: "result", tabindex: "-1" }, drawn(run.result)),
@@ -447,6 +574,13 @@ function one(id) {
       await new Promise((ok) => setTimeout(ok, 1000));
     }
   }
+  function gone() {
+    if (!place) return fill(ending, again("Start one"));
+    wrong.hidden = true;
+    const run = { state: "failed", why: "This answer is not kept any more" };
+    fill(ending, ended(run));
+    ends(run);
+  }
   /// Asked less often as it goes on, and not while nobody looks.
   async function look() {
     clearTimeout(timer);
@@ -461,7 +595,7 @@ function one(id) {
       if (e.status === 401) return sign();
       wrong.textContent = e.status === 404 ? "There is no such run here." : e.message;
       wrong.hidden = false;
-      if (e.status === 404) { how.textContent = ""; stop.hidden = true; fill(ending, again("Start one")); return; }
+      if (e.status === 404) { how.textContent = ""; stop.hidden = true; return gone(); }
     }
     if (over || !live || mine !== turns) return;
     timer = setTimeout(look, turns < 30 ? 1000 : turns < 120 ? 2000 : 5000);

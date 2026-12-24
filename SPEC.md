@@ -12787,6 +12787,16 @@ the program already says, with nothing to write for it:
   only: a site could otherwise point a name of its own at a server that only its
   visitors can reach. Behind a name, set `LEASH_PUBLIC_URL`; the refusal says so.
 
+- *A conversation: `page: chat`.* The page is then a talk: a message begins a run,
+  what the run writes, says, asks and gives stands under it, and the box is there for the next. The
+  message goes to the first `Text` input that must be given (or else the first
+  `Text`), `thread: Text` is given the name of the conversation, 32 figures made
+  at random by the page, and an input that is a list of turns (`history:`, §4) what was said and
+  answered so far, without what failed. The other inputs have their boxes above the message and are
+  sent with each; a file goes with one. A workflow with no such text, or neither `thread` nor such a list, is refused
+  by `leash check`: it would not know what was said. The card says which they are (`chat`). What was said is kept in the browser until the
+  tab is closed; the program keeps what its `session` keeps.
+
 It is for a workflow that somebody begins and answers in one sitting. A page of
 an application's own, with its words, its colours and its steps, is written
 against the endpoint.

@@ -2797,6 +2797,13 @@ impl<'a> Checker<'a> {
                 if let Some(why) = e.ag_ui.then(|| crate::ag_ui::wrong(self.f, w, e)).flatten() {
                     self.err(e.line, why);
                 }
+                if let Some(why) = e
+                    .chat
+                    .then(|| crate::ag_ui::forgets(self.f, w, e))
+                    .flatten()
+                {
+                    self.err(e.line, why);
+                }
                 for why in crate::aloud::wrong(self.f, w, e) {
                     self.err(e.line, format!("{what}: {why}"));
                 }

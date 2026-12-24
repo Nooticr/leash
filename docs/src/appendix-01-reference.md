@@ -7232,7 +7232,7 @@ expose "<path>" as <role> {
   [a2a: <yes | no>]
   [ag_ui: <yes | no>]
   [mcp: <yes | no>]
-  [page: <yes | no>]
+  [page: <yes | no | chat>]
   [streams: <task> | [<task>, <workflow>.<task>, ...]]
 }
 ```
@@ -7254,7 +7254,8 @@ Interaction protocol](https://docs.ag-ui.com) talks to it at its path
 that an assistant is given over the [Model Context
 Protocol](https://modelcontextprotocol.io), at the server's `/mcp`. With `page: yes`
 a person who opens the path in a browser is given a form for the inputs, the run as it goes, its
-questions and its result ([A page for people](ch15-02-serving.md#a-page-for-people-page)). `streams` names
+questions and its result ([A page for people](ch15-02-serving.md#a-page-for-people-page)), and with `page: chat`
+one to talk on: a message begins a run ([A page to talk on](ch15-02-serving.md#a-page-to-talk-on-page-chat)). `streams` names
 the tasks whose words the caller is sent while they are written, before their checks have read
 them ([The answer as it is written](ch15-02-serving.md#the-answer-as-it-is-written-streams)). A workflow
 that reads context cannot be exposed.

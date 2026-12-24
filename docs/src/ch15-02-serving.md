@@ -1223,6 +1223,62 @@ A program that calls the same address is given the card, as before: a browser sa
 It is made for one person who begins something and sees it through. When you want your own words, colours or
 steps, write a page of your own over the same endpoint.
 
+### A page to talk on: `page: chat`
+
+With `page: chat` the page is a conversation. What the person writes begins a run, its answer stands under it, and
+the box is there for the next:
+
+*Listing 15-5f: a guide one can talk to (guide/main.leash)*
+
+```leash
+use roles { owner, visitor }
+
+session talk by thread {
+  window 20 turns
+  keep 7d
+}
+
+agent guide {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  on fail { retry 1 then notify owner "The guide did not answer" then abort }
+}
+
+workflow visit(
+  /// What you want to know of the town
+  question: Text,
+  thread: Text,
+  language: Text = "English",
+) -> Text {
+  label: "Town guide"
+  expose "/guide" as visitor { open: yes  limit: 30 per hour  page: chat  streams: [reply] }
+  access { run: [visitor, owner]  decide: [visitor, owner] }
+
+  task reply -> answer: Text {
+    by:        guide
+    reads:     [talk(thread)]
+    history:   talk
+    remembers: talk(thread) { user: question, assistant: answer }
+    prompt:    "{question}\n\nAnswer in {language}."
+    ensure answer.words <= 200 else "at most two hundred words"
+  }
+  return answer
+}
+```
+
+Each message is a run of its own, with its own limits, journal and cost. The page finds the inputs by what they are:
+
+- **The message** goes to the first `Text` that must be given: here `question`.
+- **`thread: Text`** is given the name of the conversation, the same for each of its messages and one that nobody can
+  guess. It is the key of a `session`, which gives the agent what was said before.
+- **A list of turns** (records of `user` and `assistant`, or of `role` and `text`) is given what was said and answered on
+  the page so far, for a workflow that keeps nothing.
+- **The other inputs** have their boxes above the message, those that may be left out under *More*, and hold for each message.
+
+`leash check` refuses `page: chat` on a workflow that has no such text, or nothing to tell it what was said before. A
+question of the run (`ask visitor`) is answered where it stands. A message that failed says why and goes back into the box, and is no part of what
+the agent is told later. The conversation stays on the page until its tab is closed; *New conversation* begins another.
+
 ## A chat page you have already: `ag_ui`
 
 Some front ends are made to talk to any agent: they draw the conversation, the state beside it and the buttons,

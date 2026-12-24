@@ -54,6 +54,9 @@ and refuses the others by name, under your policy's `egress`. Never to an addres
 agent installs a package and uses it: `run_python` finds what is in `work/.venv`, `run_js` what is in `work/node_modules`. What a call spoke to is
 on its record. Say `untrusted` after the list where anyone may write (`github.com`). Folders left by an engine that was killed while its code ran are now cleared.
 
+**A page to talk on: `expose "/guide" as visitor { … page: chat }`.** Each message begins a run, and its answer, its questions and its files stand under
+it. An input `thread: Text` is given the name of the conversation, for a `session`; an input that is a list of turns is given what was said. Nothing else to write.
+
 **A browser follows one run without your key: a pass.** `POST /desk/runs/{id}/pass` gives one, good for ten minutes or as many as you say, that opens
 that run to look at (`…/events?pass=…`) and does nothing else. `use tools { pass }`, then `call pass(run: id, at: "/desk") -> p: Text`, has the program give it.
 

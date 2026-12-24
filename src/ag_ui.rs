@@ -30,6 +30,69 @@ pub fn wrong(file: &File, wf: &Workflow, e: &Expose) -> Option<String> {
     })
 }
 
+/// What is wrong with `page: chat` on a workflow.
+pub fn forgets(file: &File, wf: &Workflow, e: &Expose) -> Option<String> {
+    let hears = Hears::of(file, wf, e);
+    let lacks = match (&hears.message, &hears.thread, &hears.talk) {
+        (None, ..) => "takes what the person says: a `Text`",
+        (_, None, None) => "tells it what was said before: `thread: Text`, the name of the conversation (the key of a `session`), or a list of turns, records of `user` and `assistant`, or of `role` (\"user\" or \"assistant\") and `text`",
+        _ => return None,
+    };
+    Some(format!(
+        "`page: chat`: each message begins a run, and `{}` has no input that {lacks}",
+        wf.name
+    ))
+}
+
+/// The inputs of a workflow that a conversation is heard by.
+pub struct Hears {
+    /// What the person said last: the first text that must be given, or else
+    /// the first text.
+    pub message: Option<String>,
+    /// `thread: Text`: the name of the conversation.
+    pub thread: Option<String>,
+    /// What was said before it: its name, and whether each is a `role` and a
+    /// `text` (or a `user` and an `assistant`).
+    pub talk: Option<(String, bool)>,
+}
+
+impl Hears {
+    pub fn of(file: &File, wf: &Workflow, e: &Expose) -> Hears {
+        let known = crate::endpoint::caller_inputs(file, wf, e);
+        let texts = || {
+            known.iter().filter(|p| {
+                p.ty.solid() == &Type::Text
+                    && !["state", "context", "thread"].contains(&p.name.as_str())
+            })
+        };
+        let must = texts().find(|p| p.default.is_none() && !matches!(p.ty, Type::Optional(_)));
+        let talk = known.iter().find(|p| is_talk(&p.ty, file));
+        let thread = (known.iter()).find(|p| p.name == "thread" && p.ty.solid() == &Type::Text);
+        Hears {
+            message: must.or_else(|| texts().next()).map(|p| p.name.clone()),
+            thread: thread.map(|p| p.name.clone()),
+            talk: talk.map(|p| (p.name.clone(), by_role(&p.ty, file))),
+        }
+    }
+
+    /// The same, for the page.
+    pub fn card(&self) -> Value {
+        let talk = |(name, by_role): &(String, bool)| json!({"name": name, "by_role": by_role});
+        json!({"message": self.message, "thread": self.thread, "talk": self.talk.as_ref().map(talk)})
+    }
+}
+
+/// Whether a list of turns is one of records with a `role`.
+fn by_role(ty: &Type, file: &File) -> bool {
+    let Type::List(item) = ty.solid() else {
+        return false;
+    };
+    let Type::Named(n) = &**item else {
+        return false;
+    };
+    (file.type_decl(n)).is_some_and(|d| d.fields.iter().any(|(f, _)| f == "role"))
+}
+
 fn is_talk(ty: &Type, file: &File) -> bool {
     crate::history::problem(ty.solid(), file).is_none()
 }
@@ -78,16 +141,7 @@ fn talk(ty: &Type, file: &File, said: &[Value]) -> Value {
         .map(|m| (m["role"] == "assistant", words(m)))
         .filter(|(_, t)| !t.trim().is_empty())
         .collect();
-    let by_role = match ty.solid() {
-        Type::List(item) => match &**item {
-            Type::Named(n) => file
-                .type_decl(n)
-                .is_some_and(|d| d.fields.iter().any(|(f, _)| f == "role")),
-            _ => false,
-        },
-        _ => false,
-    };
-    if by_role {
+    if by_role(ty, file) {
         return said
             .into_iter()
             .map(|(agent, t)| json!({"role": crate::history::side(agent), "text": t}))
