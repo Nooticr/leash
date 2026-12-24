@@ -232,15 +232,35 @@ fn runs_begun(
     ))
 }
 
+/// Whether a `given` of this name says what a step makes (`let id = uuid()`),
+/// and not what a note or a figure of the team holds.
+fn made_by_a_step(file: &File, wf: &Workflow, name: &str) -> bool {
+    use crate::ast::Making::{Chance, Id, Run, Version};
+    file.metric(name).is_none()
+        && !wf.body.notes.iter().any(|n| n.name == name)
+        && matches!(
+            crate::memory::made(file, name),
+            Some(Id | Chance | Run | Version)
+        )
+}
+
+/// The call that went out and is not answered yet (`takes 10s`), of the wait
+/// for its answer: it is on record as called once it is.
+fn on_its_way<'e>(events: &[Value], ev: &'e Value) -> Option<&'e Value> {
+    let call = ev["data"].get("call")?;
+    let there = |e: &Value| e["kind"] == "wait.done" && e["addr"] == ev["addr"];
+    (ev["kind"] == "wait.started" && !events.iter().any(there)).then_some(call)
+}
+
 /// What is wrong with the calls a test looks for, if anything. A call asked
 /// again after it failed is one call, as it is for a limit.
 fn calls_seen(file: &File, e: &Expectation, events: &[Value], scope: &Value) -> Option<String> {
     let mut keys = std::collections::HashSet::new();
-    let sent = events
-        .iter()
-        .filter(|ev| ev["kind"] == "tool.called" && ev["data"]["by"] != "ensure");
-    let call = |ev: &'_ Value| -> (String, Value) {
-        let d = &ev["data"];
+    let sent = events.iter().filter_map(|ev| match &ev["kind"] {
+        k if k == "tool.called" && ev["data"]["by"] != "ensure" => Some(&ev["data"]),
+        _ => on_its_way(events, ev),
+    });
+    let call = |d: &'_ Value| -> (String, Value) {
         (
             d["tool"].as_str().unwrap_or("").to_string(),
             d["args"].clone(),
@@ -248,11 +268,7 @@ fn calls_seen(file: &File, e: &Expectation, events: &[Value], scope: &Value) -> 
     };
     let tries: Vec<(String, Value)> = sent.clone().map(call).collect();
     let made: Vec<(String, Value)> = sent
-        .filter(|ev| {
-            ev["data"]["key"]
-                .as_str()
-                .is_none_or(|k| keys.insert(k.to_string()))
-        })
+        .filter(|d| d["key"].as_str().is_none_or(|k| keys.insert(k.to_string())))
         .map(call)
         .collect();
     let mut want: Vec<(&CallSeen, Vec<(&str, Value)>)> = vec![];
@@ -362,6 +378,29 @@ fn times(n: usize) -> String {
 
 pub(crate) fn eval_in(file: &File, e: &Expr, vars: &Value) -> Result<Value, String> {
     eval_with(file, e, vars, &mut NoHost)
+}
+
+/// A `when` as it is asked of one call: an input that was left out is `none`
+/// there, and equal to nothing else. (Between two values of a program, the
+/// compiler has said it: a test reads its lines as if all were given.)
+fn as_given(cond: &Expr, scope: &Value) -> Expr {
+    fn go(e: &mut Expr, scope: &Value) {
+        if let Expr::Binary(l, "==" | "!=", r) = e {
+            for side in [l, r] {
+                let left_out =
+                    matches!(&**side, Expr::Var(n) if scope.get(n).is_some_and(Value::is_null));
+                if left_out {
+                    **side = Expr::Lit(Value::Null);
+                }
+            }
+        }
+        for (inner, _) in e.inner_mut() {
+            go(inner, scope);
+        }
+    }
+    let mut cond = cond.clone();
+    go(&mut cond, scope);
+    cond
 }
 
 /// Why a scripted tool or model fails, as a text.
@@ -479,7 +518,7 @@ impl TestHost<'_> {
         lines.sort_by_key(|(i, _)| !self.test.own.contains(i));
         for (i, when) in &lines {
             let Some(cond) = when else { continue };
-            match eval_in(self.file, cond, scope) {
+            match eval_in(self.file, &as_given(cond, scope), scope) {
                 Ok(Value::Bool(true)) => {
                     let mut played = self.played.lock().unwrap();
                     if !played.contains(i) {
@@ -1108,6 +1147,7 @@ fn given_kept(
     name: &str,
     key: &Expr,
     value: &Expr,
+    at: u64,
 ) -> Result<(), String> {
     use crate::keep::Op;
     use crate::memory::Mop;
@@ -1153,7 +1193,7 @@ fn given_kept(
             expect: got["version"].as_u64().unwrap_or(0),
             run: "a test".into(),
         }),
-        0,
+        at,
     )?;
     Ok(())
 }
@@ -1821,7 +1861,7 @@ fn wake(asleep: &mut [Asleep], with: &With, skew: u64) -> Vec<String> {
             open: Arc::default(),
             tape: None,
         };
-        let empty = Journal::open(None, with.plan, false).expect("an in-memory journal");
+        let empty = Journal::of_a_test(with.plan, vec![]);
         let mut journal = std::mem::replace(&mut one.journal, empty);
         journal.rewind();
         let mut rt = Runtime::new(with.file, &mut host, journal, vec![]);
@@ -2194,9 +2234,13 @@ fn play_run<'f>(
         .unwrap_or_else(|_| wf.name.clone());
     // The team's board for this test: its own, begun from what the test gives.
     let board = world.board.clone();
+    let mut given_at = 0;
     for s in &test.steps {
         if let TestStep::GivenKept(name, key, value) = s {
-            if let Err(m) = given_kept(file, &*board, name, key, value) {
+            // Each written after the one above it: a `recall` gives the last
+            // first.
+            given_at += 1;
+            if let Err(m) = given_kept(file, &*board, name, key, value, given_at) {
                 fail(&mut report, format!("given `{name}(...)`: {m}"));
             }
         }
@@ -2487,8 +2531,7 @@ fn play_run<'f>(
     if test.fork().is_some_and(|f| f.failed) {
         *world.stands.lock().unwrap() = tried(forked.as_deref().unwrap_or(&[]));
     }
-    let mut journal =
-        Journal::holding(plan, forked.unwrap_or_default()).expect("an in-memory journal");
+    let mut journal = Journal::of_a_test(plan, forked.unwrap_or_default());
     let mut called = vec![];
     let mut skew = 0u64;
     let mut unscripted: Vec<String> = vec![];
@@ -2563,8 +2606,15 @@ fn play_run<'f>(
     let mut by_themselves = 0usize;
     // What was on record when a moment was last looked for.
     let mut due_at: Option<usize> = None;
+    // The signals that nobody took in the days they are kept.
+    let mut let_go: Vec<String> = vec![];
     // Run, answer what the test answers, resume: as a real run would be.
     loop {
+        let too_old = (start + skew).saturating_sub(crate::inbox::KEPT_MS);
+        let_go.extend(own_inbox.let_go(too_old));
+        for a in &world.asleep {
+            a.inbox.let_go((too_old + start).saturating_sub(a.began));
+        }
         // The runs before this one whose time has come go on first.
         for t in wake(&mut world.asleep, &with, skew) {
             if !unscripted.contains(&t) {
@@ -2621,7 +2671,7 @@ fn play_run<'f>(
         // the same tools, board and clock.
         for req in queued_asked.lock().unwrap().drain(..) {
             if !children.iter().any(|c| c.0.id == req.id) {
-                let j = Journal::open(None, plan, false).expect("an in-memory journal");
+                let j = Journal::of_a_test(plan, vec![]);
                 children.push((req, j, Outcome::Waiting));
             }
         }
@@ -2642,10 +2692,7 @@ fn play_run<'f>(
                 open: Arc::default(),
                 tape: tape.clone(),
             };
-            let j = std::mem::replace(
-                &mut child.1,
-                Journal::open(None, plan, false).expect("an in-memory journal"),
-            );
+            let j = std::mem::replace(&mut child.1, Journal::of_a_test(plan, vec![]));
             let mut rt = Runtime::new(file, &mut host, j, vec![]);
             rt.spawner(spawner.clone());
             rt.given_runs(runs.clone());
@@ -3286,6 +3333,28 @@ fn play_run<'f>(
                     },
                 ))
             }
+            // What an id is, for a run that made none of that name (or not so
+            // many): the test speaks of another way through the program.
+            TestStep::Given(n, e) if !file.context.contains(n) && made_by_a_step(file, wf, n) => {
+                let many = match eval_in(file, e, &Value::Null) {
+                    Ok(Value::Array(all)) => all.len(),
+                    _ => 1,
+                };
+                let had = asked
+                    .lock()
+                    .unwrap()
+                    .get(&format!("given\u{0}{n}"))
+                    .copied();
+                let had = had.unwrap_or(0);
+                if had < many {
+                    report.failures.push(match had {
+                        0 => {
+                            format!("`given {n}` was never used: no step made a `{n}` in this run")
+                        }
+                        k => format!("`given {n}` says {many} of them, and this run made {k}"),
+                    });
+                }
+            }
             // A line with no `when` answers what the others leave: one that
             // never did was written for a run that went elsewhere.
             // A task the run reached and stopped before its model was asked
@@ -3746,6 +3815,37 @@ fn play_run<'f>(
             Expectation::Called(_) | Expectation::CalledTimes(..) | Expectation::NotCalled(_) => {
                 calls_seen(file, e, &journal.events, &scope_now())
             }
+            Expectation::Asked(agent, task) => {
+                let within = |ev: &Value| {
+                    let at = step_name(ev["path"].as_str().unwrap_or(""));
+                    task.as_ref().is_none_or(|t| at == t)
+                };
+                let asks = |ev: &Value| {
+                    ev["kind"] == "task.started"
+                        || ev["kind"] == "agent.turn" && ev["data"]["judge"] == true
+                };
+                let place = task
+                    .as_ref()
+                    .map_or(String::new(), |t| format!(" in `{t}`"));
+                let m = counted(
+                    &format!("agent `{agent}` was"),
+                    &format!("asked{place}"),
+                    &|ev| asks(ev) && within(ev) && ev["data"]["agent"] == agent.as_str(),
+                );
+                let all = journal.events.iter().chain(child_events.iter());
+                let mut others: Vec<String> = all
+                    .filter(|ev| asks(ev) && within(ev))
+                    .filter_map(|ev| ev["data"]["agent"].as_str())
+                    .filter(|a| a != agent)
+                    .map(|a| format!("`{a}`"))
+                    .collect();
+                others.sort();
+                others.dedup();
+                m.map(|m| match others.is_empty() {
+                    true => m,
+                    false => format!("{m} ({} was)", others.join(", ")),
+                })
+            }
             Expectation::Loaded(n) | Expectation::ReadSkill(n, _) => {
                 let want = match e {
                     Expectation::ReadSkill(_, path) => path.as_str(),
@@ -3782,8 +3882,10 @@ fn play_run<'f>(
                     Some(s) => format!(" in `{s}`"),
                     None => String::new(),
                 };
+                let out =
+                    |ev: &Value| kind == "tool.called" && on_its_way(&journal.events, ev).is_some();
                 let m = counted(&format!("`{kind}`"), &format!("happened{place}"), &|ev| {
-                    ev["kind"] == kind.as_str()
+                    (ev["kind"] == kind.as_str() || out(ev))
                         && step
                             .as_ref()
                             .is_none_or(|s| step_name(ev["path"].as_str().unwrap_or("")) == s)
@@ -3801,6 +3903,17 @@ fn play_run<'f>(
             }
             report.failures.push(format!("line {line}: {m}"));
         }
+    }
+    if !report.failures.is_empty() {
+        let_go.sort();
+        let_go.dedup();
+        for name in &let_go {
+            report.failures.push(format!("a signal `{name}` was let go of before a run asked for it: one that nobody takes is kept for 7 days"));
+        }
+    }
+    // What a test says is printed, where a key of this machine is not.
+    for f in &mut report.failures {
+        *f = crate::redact::text(f);
     }
     if !world.last {
         world.above = journal.events.clone();

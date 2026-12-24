@@ -22,7 +22,8 @@ workflow main(name: Text = "world") -> Text {
 Read it from the top:
 
 - `workflow main` declares a workflow named `main`. `leash run` plays the
-  workflow named `main` when you name no other.
+  workflow named `main` when you name no other. A program with one workflow of another name plays that one; with
+  several and no `main`, it asks which.
 - `(name: Text = "world")` is the list of its **inputs**. Each has a name and
   a type, and may have a default after `=`. An input with no default must be
   given by whoever starts the workflow.

@@ -216,7 +216,7 @@ workflow view(key: Text) -> HttpReply {
 // ---- tests -------------------------------------------------------------------------------------
 
 test "a large document: the journal has its key, the answer its sources" {
-  given id = "k-1"
+  given key = "k-1"
   run main(document: "report.bin", filename: "report.txt", mime_type: "text/plain", question: "What was sold?") as client
   tool mkdir returns ""
   tool wc returns "281332 report.bin\n"

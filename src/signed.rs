@@ -171,6 +171,16 @@ pub fn person(
     })
 }
 
+/// The place answers: one that did not a moment ago is asked for its keys
+/// again now.
+pub fn answers(issuer: &str) {
+    let place = place(issuer);
+    let mut held = place.lock().unwrap_or_else(|e| e.into_inner());
+    if held.keys.as_ref().is_none_or(|k| k.read.elapsed() >= FRESH) {
+        held.asked = None;
+    }
+}
+
 /// Whether the keys of a place can be read: they are, and kept.
 pub fn ready(issuer: &str, get: &dyn Fn(&str) -> Answer) -> Result<(), String> {
     let place = place(issuer);

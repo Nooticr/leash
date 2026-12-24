@@ -1,0 +1,9 @@
+<!doctype html><title>Message queue</title>
+<style>body{font:16px sans-serif;max-width:42em;margin:2em auto}.user{font-weight:bold}.error{color:#a00}
+li{animation:in .3s}#messages p{animation:in .3s}@keyframes in{from{opacity:0;transform:translateY(12px)}}</style>
+<div id=messages></div>
+<div id=panel hidden><b id=count></b> <button id=clear>Clear all</button> <span id=warn></span><ol id=queue></ol></div>
+<form id=ask><input id=text size=44 autofocus><button>Send</button>
+<label><input type=checkbox id=interrupt> interrupt</label> <label><input type=checkbox id=local> queue in this page only</label></form>
+<button id=stop>Stop</button> <button id=follow>Ask about quantum computing</button> <button id=fresh>New conversation</button>
+<p id=status></p><p id=error></p>

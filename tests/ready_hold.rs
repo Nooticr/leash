@@ -239,9 +239,17 @@ fn a_listener_whose_runs_fail_is_held_back_across_a_restart_and_let_go_by_new_wo
         failed(&runs, &work_runs(&runs)[1])
     });
     // Held again, now after two in a row.
-    wait_for("the second hold said", 25, || {
-        served.said().contains("the last 2 run(s) of `work`")
-    });
+    let until = Instant::now() + Duration::from_secs(25);
+    while !served.said().contains("the last 2 run(s) of `work`") {
+        assert!(
+            Instant::now() < until,
+            "the second hold is not said:\n{}\n{:?}\n{}",
+            served.said(),
+            work_runs(&runs),
+            http(port, "GET", "/listeners", "")
+        );
+        std::thread::sleep(Duration::from_millis(250));
+    }
     std::thread::sleep(Duration::from_secs(12));
     assert_eq!(work_runs(&runs).len(), 2, "held again:\n{}", served.said());
 

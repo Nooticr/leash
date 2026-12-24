@@ -1,0 +1,176 @@
+use roles { owner, visitor }
+use tools { pass }
+
+import "chat.js" as chat_js
+import "page.html" as page_html
+
+type Role = "user" | "assistant"
+type Message { role: Role, text: Text untrusted }
+
+// What was said, kept whether anybody looks at it or not: a record for each message, since one holds
+// 64 KB at most. An id is a uuid, which sorts in the order they were made.
+type Kept { id: Text, thread: Text, role: Role?, text: Text untrusted }
+memory kept: Kept by id { keep 30d }
+fn in_order(all: List<Kept>) -> List<Message> =
+  all.sort_by(k => k.id).map(k => Message { role: k.role ?? "user", text: k.text })
+
+lock door(thread: Text)
+
+agent guide {
+  provider: openai
+  url:      MODEL_URL
+  key:      MODEL_KEY
+  model:    "stand-in"
+  system:   "You answer in plain words."
+}
+
+/// One message and its answer. It goes on with nobody looking.
+workflow answer(thread: Text, text: Text untrusted) -> Text {
+  one per thread
+  agent: guide
+  expose "/chat" as visitor { key: CHAT_KEY  streams: [reply] }
+  access { run: [visitor, owner]  decide: [owner] }
+  on fail { retry 1  notify owner "No answer in {thread}"  abort }
+
+  recall kept where kept.thread == thread top 1000 -> before
+  let asked = uuid()
+  remember kept(asked) { thread  role: "user"  text }
+  task reply -> words: Text {
+    history: in_order(before)
+    prompt:  "{text}"
+    ensure words.words <= 4000 else "at most four thousand words"
+  }
+  let answered = uuid()
+  remember kept(answered) { thread  role: "assistant"  text: words }
+  return words
+}
+
+type Begun { thread: Text, run: Text, events: Text }
+
+/// A message of the person. With no thread, it makes one and says its id.
+workflow submit(text: Text untrusted, thread: Text = "") -> HttpReply {
+  route post "/messages" as visitor { open: yes  limit: 600 per hour }
+  access { run: [visitor, owner]  decide: [owner] }
+  if text.is_blank { return HttpReply { status: 400  body: { error: "Write something first" }.to_json } }
+  if text.len > 30000 { return HttpReply { status: 413  body: { error: "At most 30,000 characters" }.to_json } }
+  let made = uuid()
+  let id = if thread == "" { made } else { thread }
+  recall kept where kept.thread == id top 1 -> any_said
+  if thread != "" && any_said.is_empty {
+    return HttpReply { status: 404  body: { error: "No such conversation" }.to_json }
+  }
+  // `spawn` gives the id of a run that lives already, and does not say so: one message at a time.
+  hold door(id) {
+    let now_on = answer.status(id)
+    if now_on.alive {
+      return HttpReply { status: 409  body: { error: "It is still answering" }.to_json }
+    }
+    spawn answer(thread: id, text: text) -> run
+  }
+  call pass(run: run, at: "/chat", minutes: 60) -> p: Text
+  return HttpReply { status: 201  body: Begun { thread: id, run: run, events: "/chat/runs/{run}/events?pass={p}" }.to_json }
+}
+
+type Seen { thread: Text, messages: List<Message>, loading: Bool, run: Text?, events: Text? }
+
+/// The thread as it stands, and the way into its running run.
+workflow look(thread: Text) -> HttpReply {
+  route get "/threads/{thread}" as visitor { open: yes }
+  access { run: [visitor, owner]  decide: [owner] }
+  recall kept where kept.thread == thread top 1000 -> all
+  if all.is_empty {
+    return HttpReply { status: 404  body: { error: "No such conversation" }.to_json }
+  }
+  let now_on = answer.status(thread)
+  if now_on.alive {
+    call pass(run: now_on.run ?? "", at: "/chat", minutes: 60) -> p: Text
+    return HttpReply { status: 200  body: Seen {
+        thread: thread, messages: in_order(all), loading: true, run: now_on.run
+        events: "/chat/runs/{now_on.run ?? ""}/events?pass={p}"
+      }.to_json }
+  }
+  return HttpReply { status: 200  body: Seen { thread: thread, messages: in_order(all), loading: false }.to_json }
+}
+
+/// Stop is not leaving: the run ends.
+workflow stop(thread: Text) -> Text {
+  route post "/threads/{thread}/stop" as visitor { open: yes }
+  access { run: [visitor, owner]  decide: [owner] }
+  cancel answer(thread) "stopped by the person" -> stopped
+  return if stopped { "stopped" } else { "nothing was running" }
+}
+
+workflow page() -> Text {
+  route get "/" as visitor { open: yes  reply: html  scripts: [chat_js] }
+  access { run: [visitor, owner]  decide: [owner] }
+  return page_html
+}
+
+test "a message is answered, and both are kept" {
+  run answer(thread: "t-1", text: "Hello") as visitor
+  given kept("m1") = Kept { id: "m1", thread: "t-1", role: "user", text: "One" }
+  given kept("m2") = Kept { id: "m2", thread: "t-1", role: "assistant", text: "Two" }
+  given asked = "m3"
+  given answered = "m4"
+  task reply returns "Good day."
+  expect done
+  expect kept.sort_by(k => k.id).map(k => k.text) == ["One", "Two", "Hello", "Good day."]
+  expect told reply "One"
+}
+
+test "leaving does not stop it: who comes back finds the answer" {
+  run answer(thread: "t-1", text: "Tell me") as visitor
+  task reply takes 5m returns "It is long."
+  later 5m
+  expect done
+  run look(thread: "t-1") as visitor
+  expect result.status == 200
+  expect result.body.contains("It is long.")
+  expect json_at(result.body, "loading") == "false"
+}
+
+test "coming back while it works gives the way into its run" {
+  run look(thread: "t-1") as visitor
+  given kept("m1") = Kept { id: "m1", thread: "t-1", role: "user", text: "Tell me" }
+  given answer("t-1") running
+  expect result.status == 200
+  expect json_at(result.body, "loading") == "true"
+  expect (json_at(result.body, "events") ?? "").contains("?pass=")
+}
+
+test "stop ends the run, and keeps what the person said" {
+  run answer(thread: "t-1", text: "Tell me") as visitor
+  task reply takes 5m returns "It is long."
+  later 1m
+  cancel as owner "stopped by the person"
+  expect cancelled
+  expect kept.len == 1
+}
+
+test "stop, from the page" {
+  given answer("t-1") running
+  run stop(thread: "t-1") as visitor
+  expect cancelled answer("t-1")
+  expect result == "stopped"
+}
+
+test "a first message makes a thread and tells its id" {
+  given made = "t-new"
+  run submit(text: "Hello") as visitor
+  expect result.status == 201
+  expect json_at(result.body, "thread") == "t-new"
+  expect begun answer(thread: "t-new", text: "Hello")
+}
+
+test "a model that fails is said, and the message stays" {
+  run answer(thread: "t-1", text: "Hello") as visitor
+  task reply fails "400 bad request"
+  expect failed
+  expect notified owner "No answer in t-1"
+  expect kept.len == 1
+}
+
+test "a conversation nobody has" {
+  run look(thread: "gone") as visitor
+  expect result.status == 404
+}

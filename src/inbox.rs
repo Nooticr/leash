@@ -195,6 +195,19 @@ impl MemoryInbox {
     pub fn new() -> Self {
         Self::default()
     }
+
+    /// Lets go of what was put there before `limit`, and says its names.
+    pub fn let_go(&self, limit: u64) -> Vec<String> {
+        let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut gone = vec![];
+        all.retain(|s| {
+            if s.at < limit {
+                gone.push(s.name.clone());
+            }
+            s.at >= limit
+        });
+        gone
+    }
 }
 
 impl Inbox for MemoryInbox {

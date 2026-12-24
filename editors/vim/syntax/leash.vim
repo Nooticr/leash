@@ -90,7 +90,7 @@ syn match   leashOperator    "->\|=>\|==\|!=\|>=\|<=\|&&\|||\|??\|?\.\|+=\|[<>!+
 syn match   leashOperator    "::"
 
 " Strings, with `{value}` inside them read as code.
-syn match   leashEscape      contained +\\[nt"\\{}]+
+syn match   leashEscape      contained +\\\%([ntr"\\{}]\|u{\x\+}\)+
 syn region  leashInterp      contained matchgroup=leashInterpDelim start="{" end="}" contains=@leashCode,leashInterpBrace
 syn region  leashInterpBrace contained transparent start="{" end="}" contains=@leashCode,leashInterpBrace
 syn region  leashString      start=+"+ skip=+\\\\\|\\"+ end=+"+ contains=leashEscape,leashInterp,@Spell

@@ -37,6 +37,13 @@ struct Typer<'a> {
     /// of them): the one thing that can stand where one of a few texts is
     /// wanted without being of that type.
     lit: Option<Vec<String>>,
+    /// Of an `if` or a `match` (by address) whose ways are of one kind of
+    /// choice or texts written out: the kind, and those texts. And of the
+    /// expression typed last, as `lit`.
+    few_ways: HashMap<usize, (Type, Vec<String>)>,
+    few: Option<(Type, Vec<String>)>,
+    /// What the arms of the `match` typed last give, each its own.
+    arms_give: Vec<Ty>,
     /// Lists and `+`s (by address) that hold two kinds of choice: texts
     /// wherever texts will do, refused where one kind is wanted. A name
     /// bound to one is marked in its own scope (`mixed_key`), so that it
@@ -453,6 +460,9 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         yield_mix: vec![],
         surely: HashSet::new(),
         lit: None,
+        few_ways: HashMap::new(),
+        few: None,
+        arms_give: vec![],
         mixed: HashMap::new(),
         kinds: HashMap::new(),
         free: Default::default(),
@@ -2012,7 +2022,10 @@ impl<'a> Typer<'a> {
                     return;
                 }
                 let name = type_name(inner_w);
-                match (&self.lit, choices_of(inner_g)) {
+                // One of them each way, or a text written out.
+                let few = self.few.as_ref().filter(|(k, _)| k == inner_w);
+                let lit = few.map(|(_, texts)| texts).or(self.lit.as_ref());
+                match (lit, choices_of(inner_g)) {
                     (_, Some(_)) => self.err(
                         line,
                         format!(
@@ -3289,6 +3302,7 @@ impl<'a> Typer<'a> {
         }
         // Said last, so that it speaks of this expression and not of one
         // inside it.
+        self.few = self.few_ways.get(&(e as *const Expr as usize)).cloned();
         self.lit = self.texts_of(e, scopes, locals, &[]);
         if self.lit.is_some()
             && !matches!(e, Expr::Str(_) | Expr::Lit(_))
@@ -3368,12 +3382,16 @@ impl<'a> Typer<'a> {
                 locals.extend(there);
                 let b = self.block(els, scopes, locals, line);
                 locals.truncate(before);
+                self.note_ways(e, &[a.clone(), b.clone()], scopes, locals);
                 let t = self.one_type(vec![a, b], line, "the two branches of the `if`");
                 self.mark_mixed(e);
                 t
             }
             Expr::Match(of, arms, ruled) => {
+                self.arms_give = vec![];
                 let t = self.matched(of, arms, *ruled, scopes, locals, line);
+                let gives = std::mem::take(&mut self.arms_give);
+                self.note_ways(e, &gives, scopes, locals);
                 self.mark_mixed(e);
                 t
             }
@@ -4857,6 +4875,46 @@ impl<'a> Typer<'a> {
         }
     }
 
+    /// `if s == "queued" { "running" } else { s }`: a State one way, and the
+    /// other a text written out, which is held to be one where a State is
+    /// wanted.
+    fn note_ways(&mut self, e: &Expr, types: &[Ty], scopes: &Scopes, locals: &[(String, Ty)]) {
+        let all = ways(e, &[]);
+        if all.len() != types.len() {
+            return;
+        }
+        let mut kind: Option<Type> = None;
+        let mut texts = vec![];
+        for ((value, hidden), ty) in all.iter().zip(types) {
+            if none_written(value) {
+                continue;
+            }
+            let Some(ty) = ty.as_ref().map(Type::solid) else {
+                return;
+            };
+            let its = if choices_of(ty).is_some() {
+                Some(ty.clone())
+            } else if let Some(said) = self.texts_of(value, scopes, locals, hidden) {
+                texts.extend(said);
+                None
+            } else if let Some((k, said)) = self.few_ways.get(&(*value as *const Expr as usize)) {
+                texts.extend(said.iter().cloned());
+                Some(k.clone())
+            } else {
+                return;
+            };
+            match (&kind, its) {
+                (Some(k), Some(its)) if *k != its => return,
+                (None, Some(its)) => kind = Some(its),
+                _ => {}
+            }
+        }
+        if let Some(kind) = kind.filter(|_| !texts.is_empty()) {
+            self.few_ways
+                .insert(e as *const Expr as usize, (kind, texts));
+        }
+    }
+
     /// The one type several values have, when one or the other is given:
     /// optional as soon as one of them may be none.
     fn one_type(&mut self, types: Vec<Ty>, line: usize, what: &str) -> Ty {
@@ -5400,6 +5458,7 @@ impl<'a> Typer<'a> {
                 None => None,
             };
         }
+        self.arms_give = gives.clone();
         self.one_type(gives, line, "the arms of the `match`")
     }
 
@@ -6731,7 +6790,8 @@ impl<'a> Typer<'a> {
                             let to_few = choices_of(it).is_some();
                             // Written out, or one of a few already: held
                             // now, like anywhere else.
-                            if to_few && (self.lit.is_some() || choices_of(ig).is_some()) {
+                            let few = self.few.as_ref().is_some_and(|(k, _)| k == it);
+                            if to_few && (few || self.lit.is_some() || choices_of(ig).is_some()) {
                                 self.fits(&got, t, *line, &format!("`{name}`"));
                             }
                             let via_text = to_few

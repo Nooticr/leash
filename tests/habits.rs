@@ -1190,6 +1190,21 @@ fn a_line_in_the_wrong_place_is_answered_with_its_own() {
             "`expose` stands inside the workflow it opens",
         ),
         (
+            "route-at-the-top",
+            "§route§ post \"/x\" as owner { open: yes }",
+            "`route` stands inside the workflow it opens",
+        ),
+        (
+            "page-at-the-top",
+            "§page§ \"/x\" as owner",
+            "a page is what a workflow's `expose` or `route` shows",
+        ),
+        (
+            "access-at-the-top",
+            "§access§ { run: [owner] }",
+            "`access` is a setting of a workflow",
+        ),
+        (
             "schedule-at-the-top",
             "§schedule§ cron \"0 9 * * *\" as owner",
             "`schedule` stands inside the workflow it begins",

@@ -446,6 +446,7 @@ fn probe(file: &File) -> Vec<String> {
         allow_empty: false,
         exact: false,
         unchecked_ok: false,
+        untraced: false,
         reuse: None,
         ensures: vec![exists(OUT)],
         best: None,

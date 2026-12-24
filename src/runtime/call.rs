@@ -199,27 +199,28 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let limit = self.limits_of(c.within.as_ref(), c.quiet.as_ref())?;
         let ms = self.host.tool_takes(&full, &args);
         let due = crate::quiet::Due::of(limit);
-        match self.answer_after(&at, p, ms, None) {
+        let once = self.file.once_of(&full).flatten();
+        let once = once.and_then(|by| {
+            let value = crate::once::value_text(&args[by])?;
+            Some(json!({ by: value }))
+        });
+        let its = match once {
+            Some(of) => call_key(&self.run_id, "once", &full, &of, 0),
+            None => call_key(self.asks_as(a), a, &full, &args, 0),
+        };
+        let out = self.on_its_way(None, &full, &args, &its);
+        match self.answer_after(&at, p, ms, None, out) {
             Ok(()) => {}
             Err(Fault::Kinded(f, _)) => {
                 self.host.tool_was_late(&full, &args);
                 let f = Failure::of_tool(&full, &f.reason, &[]);
                 // On record as a call that was made and not answered in time.
-                let once = self.file.once_of(&full).flatten();
-                let once = once.and_then(|by| {
-                    let value = crate::once::value_text(&args[by])?;
-                    Some(json!({ by: value }))
-                });
-                let key = match once {
-                    Some(of) => call_key(&self.run_id, "once", &full, &of, 0),
-                    None => call_key(self.asks_as(a), a, &full, &args, n),
-                };
                 self.emit(
                     a,
                     p,
                     "tool.called",
                     n,
-                    json!({"tool": full, "args": args, "key": key}),
+                    json!({"tool": full, "args": args, "key": its}),
                 );
                 self.emit(
                     a,

@@ -155,7 +155,7 @@ fn events_like(kind: &str) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 144] = [
+pub const EVENT_KINDS: [&str; 145] = [
     "tool.resent",
     "run.shown",
     "run.looked",
@@ -203,6 +203,7 @@ pub const EVENT_KINDS: [&str; 144] = [
     "events.counted",
     "random.drawn",
     "run.named",
+    "version.read",
     "env.read",
     "payment.signed",
     "mandate.signed",
@@ -1586,7 +1587,6 @@ impl<'a> Checker<'a> {
                 if t.form.is_some() {
                     let whole = t.whole.as_ref();
                     let whole = whole.and_then(|b| t.inputs.iter().find(|(n, _)| n == b));
-                    let holds = |ty: &Type| crate::sent::holds_a_file(ty, self.f);
                     let named = |ty: &Type| {
                         !matches!(
                             ty.solid(),
@@ -1595,8 +1595,6 @@ impl<'a> Checker<'a> {
                     };
                     let why = if matches!(t.method.as_str(), "get" | "delete") {
                         format!("a `{}` has no body", t.method)
-                    } else if t.inputs.iter().any(|(_, ty)| holds(ty)) {
-                        "such a form carries no file: without `as form`, a tool that is given one sends its inputs as the parts of a form".to_string()
                     } else if let Some((n, _)) = whole.filter(|(_, ty)| !named(ty)) {
                         format!("`{n}` has no fields with names")
                     } else {
@@ -1620,6 +1618,8 @@ impl<'a> Checker<'a> {
                     }
                     let why = if !bodied {
                         format!("is a file, which is sent in the body of a request, and a `{}` has none. (The address of a file is a `Url`, and its name a `Text`.)", t.method)
+                    } else if let Some(b) = t.whole.as_ref().filter(|b| *b != name) {
+                        format!("is a file, and the body of the request is `{b}` alone (`body {b}`): what else it takes goes in the address, which holds no file. Without `body {b}`, its inputs go as the parts of a form, the file with them")
                     } else if !alone(ty) {
                         "holds a file inside another value: a file is sent as an input of its own"
                             .to_string()
@@ -3155,6 +3155,10 @@ impl<'a> Checker<'a> {
                     "`{name}` is the agent this workflow is handed: give this value another name"
                 ),
             );
+        }
+        // `_` names nothing, however often it is written.
+        if name == "_" {
+            return;
         }
         if !scopes.last_mut().unwrap().insert(name.to_string()) {
             self.err(
@@ -4786,6 +4790,28 @@ impl<'a> Checker<'a> {
                                     ),
                                 )
                             }
+                            Expectation::Asked(n, task) => {
+                                if self.f.agent(n).is_none() {
+                                    self.err(
+                                        *line,
+                                        format!(
+                                            "test \"{}\": `expect asked {n}`: no agent `{n}`{}",
+                                            t.name,
+                                            near(n, self.f.agents.iter().map(|a| a.name.as_str()))
+                                        ),
+                                    )
+                                }
+                                if let Some(st) = task.as_ref().filter(|s| !tasks.contains(s.as_str())) {
+                                    self.err(
+                                        *line,
+                                        format!(
+                                            "test \"{}\": `expect asked {n} in {st}`: no task `{st}`{}",
+                                            t.name,
+                                            near(st, tasks.iter().map(|s| &**s))
+                                        ),
+                                    );
+                                }
+                            }
                             Expectation::ReadSkill(n, path)
                                 if self.f.skill(n).is_some_and(|s| s.file(path).is_none()) =>
                             {
@@ -5120,6 +5146,21 @@ impl<'a> Checker<'a> {
                 None => m.to_string(),
             };
             self.err(line, format!("test \"{}\": {m}", t.name));
+        }
+    }
+
+    /// A `where` over a signal reads it by the name that stands after `->`,
+    /// further on in the line: said where another was not found.
+    fn the_signal_is(&mut self, before: usize, name: &str) {
+        for e in &mut self.errs[before..] {
+            // (Whatever other name was guessed to be meant.)
+            let said = "` is read before anything produces it";
+            if let Some(i) = e.find(said) {
+                e.truncate(i + said.len());
+                e.push_str(&format!(
+                    ": the signal is `{name}` here, the name after `->`"
+                ));
+            }
         }
     }
 
@@ -5740,7 +5781,7 @@ impl<'a> Checker<'a> {
         self.steps(&b.steps, scopes, &inh, false);
         let ends = crate::ast::ends(&b.steps);
         match &w.out_name {
-            None if !crate::ast::returns(&b.steps) => self.err(
+            None if !ends && !crate::ast::returns(&b.steps) => self.err(
                 w.line,
                 format!("workflow `{}` never returns its output", w.name),
             ),
@@ -6233,7 +6274,9 @@ impl<'a> Checker<'a> {
                         // step gives its result, and what the run has.
                         let mut inner = scopes.clone();
                         inner.push(HashSet::from([w.out_name.clone()]));
+                        let before = self.errs.len();
                         self.names(c, &inner, &mut vec![], w.line);
+                        self.the_signal_is(before, &w.out_name);
                     }
                     self.bind(scopes, &w.out_name, w.line);
                 }
@@ -6254,7 +6297,9 @@ impl<'a> Checker<'a> {
                         if let Some(c) = &w.cond {
                             let mut inner = scopes.clone();
                             inner.push(HashSet::from([w.bind.clone()]));
+                            let before = self.errs.len();
                             self.names(c, &inner, &mut vec![], f.line);
+                            self.the_signal_is(before, &w.bind);
                         }
                     }
                     scopes.push(HashSet::new());

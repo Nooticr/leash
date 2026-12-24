@@ -300,8 +300,8 @@ test "one goal that cannot be looked at does not stop the others, nor the next h
 }
 
 test "two goals that moved in one hour make one message" {
-  given kept("U1/a") = a_goal("a", "active", none)
   given kept("U1/b") = a_goal("b", "active", none)
+  given kept("U1/a") = a_goal("a", "active", none)
   run heartbeat(person: "U1", channel: "D1") as person
   later 1h
   task look when g.slug == "a" returns Check { status: "active", state: "moving", next_step: "wait", next_check: none, message: "A moves on.", question: none }

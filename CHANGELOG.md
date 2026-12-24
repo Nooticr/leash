@@ -118,6 +118,31 @@ that the server no longer lists. With a `tools.lock`, a tool added since is offe
 `/mcp/sse`, beside `/mcp`: the same tools, keys and limits. A `tools` set whose `url:` is the SSE address of an older server is called there, on one stream a run; an address that its stream
 names on another server is not followed, and no key goes there. Tried against the official Python library, both ways.
 
+**A failure in a `parallel` loop stops the other items' later steps.** A loop that is not `isolated` failed as a whole when one item failed, but the items under way went on to their
+end: one could still pay after the loop had failed. They stop now as the branches of a `parallel` do: a wait, a question or a model's answer ends there, a call under way is let finish, and
+no later step of theirs begins.
+
+**What the twelfth readers met.** They wrote twelve published workflows, drawn at random from the pages not tried yet, from the book alone.
+- **A list of runs says which one each is.** Of a workflow that is `one per user`, `leash runs` writes `account("ana")`, and `GET /runs`, `GET /runs/{id}` and the first line of the journal have it as `of`.
+- **How often a model was asked again is on record**: `resent` and `provider` in the journal; `leash.tries`, `leash.tried_again_for` and `gen_ai.provider.name` in the traces.
+- An agent of your own (`provider: http`) says what its turn used, `"usage": {"input_tokens": …}`, and the costs and the limits count it.
+- **A form with a file in it**: `post "/files" as form` sends its parts, a nested field under the name it has in a form (`metadata[order]`). It was refused.
+- A character by its number in a text: `"\u{E9}"`. An input that a `body x` or an address would lose, a file above all, is refused by `leash check`.
+- `leash run`, and `POST /runs`, of a program with several workflows and no `main` ask which one. The first was begun.
+- `expect asked writer in draft 2 times`: whose model a test asked. `leash test --from` writes a run that was cancelled in the middle of a task, says where another run had
+  changed what this one read, and names no run that this one only met.
+- A choice type may be given by an `if` or a `match` whose ways are its words. `_` may name several things that nobody reads.
+- What a failure says to a visitor who holds only a pass is cut as it is for a stranger: they were shown the model provider's own words.
+- A key that stands in a program's test is hidden in what `leash test` prints.
+- `trace: no`, in a task, leaves it out of the traces, with its turns and its calls. `let v = run_version()` is the version of the program that the run is of.
+- A record of a `memory` holds 512 KB, and not 64: a long message and its answer.
+- **One run told of thousands of things stays quick.** Each signal read the whole journal four times over, to see whether the run lived and to go on with it. A cart given 600 things one after another
+  took 75 seconds, and takes 10; 1,500 from sixteen callers at once are all taken, where nine were refused.
+- A signal, or a run of a workflow that is `one per …`, that finds its place busy for half a minute is answered 503 with `retry-after`, and not 400: nothing was kept, and the same sent again is taken. Every 503 says `retry-after`.
+- **Work that came in the very instant `on ready` looked began two runs**, one after the other, where the first had failed: it counted as work the first had not seen.
+- `leash serve --trace URL` says at its start where the traces go.
+- **Clearer answers** to a signal's name that no workflow declares, to `require a and b`, to a workflow that can only fail, to a path of the machine in an answer, and to doors with no key.
+
 **What the eleventh readers met.** They judged again what the tenth had found not the same, 49 things of twelve published workflows.
 - **`expect waiting` above a `later` passed for a run that had ended.** It holds only of one that was waiting there: **a test that passed may fail now**, and it was wrong.
 - **A workflow used as a tool that fails of a service plays its caller's `on fail <kind>`**, as a tool of that service would. It was no failure of any kind.
@@ -249,7 +274,11 @@ chosen, and not for every agent the program has.
 **What a program meets in tests is closer to a run.** These may turn a test that passed into one that fails, and each names the line:
 - a run that failed, where no line of the test says that it does (`expect failed "…"`), fails the test;
 - a 404 is `none` for a tool whose answer may be `none`;
-- a wait between two tries of more than 100 seconds is passed with `later`; a step tried a thousand times ends the test.
+- a wait between two tries of more than 100 seconds is passed with `later`; a step tried a thousand times ends the test;
+- a signal that nobody took is let go of after seven days, as the inbox does;
+- a `given id = …`, a number or a run's id that no step made fails the test;
+- a call whose answer is still to come (`takes 10s`) counts as called;
+- the last `given` of a memory is the newest, so a `recall` gives it first.
 
 **An endpoint refuses what it would not read.** A body with a field beside `inputs`, or an input the workflow has none of, is a `400` at an `expose` and at `POST /runs`:
 it was passed over in silence. Where anybody may call (`open: yes`), a run that failed no longer repeats what a service answered.

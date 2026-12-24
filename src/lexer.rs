@@ -217,6 +217,17 @@ fn read(src: &str, out: &mut Vec<Token>) -> Result<(), String> {
                         i += 1;
                         break;
                     }
+                    // `\u{1F600}`: a character by its number.
+                    b'\\' if b.get(i + 1) == Some(&b'u') => {
+                        let (c, long) = numbered(&src[i + 2..])
+                            .map_err(|(long, m)| fault::at(src, (i, i + 2 + long), line, m))?;
+                        s.push(match c {
+                            '{' => OPEN,
+                            '}' => CLOSE,
+                            c => c,
+                        });
+                        i += 2 + long;
+                    }
                     b'\\' => {
                         match b.get(i + 1) {
                             Some(b'n') => s.push('\n'),
@@ -236,7 +247,7 @@ fn read(src: &str, out: &mut Vec<Token>) -> Result<(), String> {
                                     src,
                                     (i, i + long),
                                     line,
-                                    "unknown escape in string (use \\n, \\t, \\r, \\\", \\\\, \\{ or \\})",
+                                    "unknown escape in string (use \\n, \\t, \\r, \\\", \\\\, \\{, \\} or \\u{E9}, a character by its number)",
                                 ));
                             }
                         }
@@ -395,6 +406,27 @@ pub fn text_close(b: &[u8], from: usize) -> Option<usize> {
         }
     }
     None
+}
+
+/// What `\u` is followed by: the character, and how long it is written. Or
+/// how much of it is wrong, and why.
+fn numbered(rest: &str) -> Result<(char, usize), (usize, &'static str)> {
+    let within = rest.strip_prefix('{').and_then(|r| r.split_once('}'));
+    let (Some((hex, _)), false) = (within, rest.starts_with("{}")) else {
+        return Err((
+            0,
+            "`\\u` is followed by the number of a character between braces: \\u{E9} is é",
+        ));
+    };
+    let long = hex.len() + 2;
+    let digits = hex.len() <= 6 && hex.bytes().all(|c| c.is_ascii_hexdigit());
+    let c = digits.then(|| u32::from_str_radix(hex, 16).ok()).flatten();
+    match c.and_then(char::from_u32).filter(|c| *c != '\0') {
+        // The two that stand in for braces are no character of a text.
+        Some(c) if c != OPEN && c != CLOSE => Ok((c, long)),
+        // A long wrong one is not underlined whole: it may hold the line's end.
+        _ => Err((long.min(rest.find('\n').unwrap_or(long)), "no character has this number: \\u{E9} takes one to six digits, from 0 to 9 and from A to F")),
+    }
 }
 
 /// Where the value begun by the `{` at `i` ends, just after its `}`, when

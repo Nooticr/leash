@@ -466,6 +466,9 @@ three words, and an answer that is none of them is refused and asked for
 again, which is what made the support desk of
 [Chapter 2](ch02-00-support-desk.md) safe to branch on.
 
+Where a `Kind` is wanted, one of its words may be written out, also as one way of an `if` or a `match`:
+`let next: Kind = if kind == "question" { "complaint" } else { kind }`.
+
 The compiler knows the words, so a typo in a comparison is caught before
 anything runs:
 

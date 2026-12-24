@@ -458,6 +458,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             false => me.own_id(),
                         }))
                     })?,
+                    Making::Version => {
+                        self.said_or(u, |me| Ok(Value::from(me.journal.with(|j| j.plan.clone()))))?
+                    }
                     Making::Setting => {
                         let var = self.eval(&u.args[0]).map_err(Stop::Failed)?;
                         let var = expr::text(&var);

@@ -16,7 +16,7 @@
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// The events of a span: when, what, and their attributes.
 type SpanEvents = Vec<(u64, String, Vec<(String, Value)>)>;
@@ -105,6 +105,8 @@ struct Tracer {
     waits: HashMap<String, usize>,
     /// address -> the model it was told to use
     models: HashMap<String, String>,
+    /// And the provider of each.
+    providers: HashMap<String, String>,
     /// The place a workflow started as a tool is played at -> its
     /// `workflow.called` line, and once begun, its span.
     called: HashMap<String, Value>,
@@ -121,6 +123,9 @@ struct Tracer {
     /// span of a call -> the id the model gave it
     ids: HashMap<usize, String>,
     last_ts: u64,
+    /// The spans of the tasks that say `trace: no`: neither they nor what is
+    /// under them are given.
+    left_out: HashSet<String>,
 }
 
 /// A text of a trace: a collector takes a few megabytes at once.
@@ -325,6 +330,7 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
         ask_addrs: HashMap::new(),
         waits: HashMap::new(),
         models: HashMap::new(),
+        providers: HashMap::new(),
         called: HashMap::new(),
         offered: HashMap::new(),
         within: String::new(),
@@ -333,6 +339,7 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
         asked: HashMap::new(),
         ids: HashMap::new(),
         last_ts: t0,
+        left_out: HashSet::new(),
     };
     // Two runs may stand under one call: each has spans of its own.
     let key: &[&str] = match under {
@@ -483,12 +490,19 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                             t.attr(s, "leash.item", &addr[i..]);
                         }
                         t.tasks.insert(addr.to_string(), s);
+                        if d["trace"] == false {
+                            t.left_out.insert(t.spans[s].id.clone());
+                        }
                         s
                     }
                 };
                 if let Some(m) = d["model"].as_str().filter(|m| !m.is_empty()) {
                     t.models.insert(addr.to_string(), m.to_string());
                     t.attr(task, "gen_ai.request.model", m);
+                }
+                if let Some(who) = d["provider"].as_str() {
+                    t.providers.insert(addr.to_string(), who.to_string());
+                    t.attr(task, "gen_ai.provider.name", who);
                 }
                 let at = t.span(
                     &["attempt", addr, &attempt.to_string(), &ts.to_string()],
@@ -556,7 +570,13 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                     .get(&(addr.to_string(), attempt))
                     .copied()
                     .unwrap_or_else(|| t.owner(addr));
-                let model = t.models.get(addr).cloned().unwrap_or_default();
+                // A judge says its own: it is not the agent it judges.
+                let own = |k: &str, of: &HashMap<String, String>| match d[k].as_str() {
+                    Some(own) => own.to_string(),
+                    None => of.get(addr).cloned().unwrap_or_default(),
+                };
+                let model = own("model", &t.models);
+                let provider = own("provider", &t.providers);
                 let name = if d["judge"] == true { "judge" } else { "chat" };
                 let n = d["turn"].as_u64().unwrap_or(0).to_string();
                 let s = t.span(
@@ -579,6 +599,13 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                 );
                 t.attr(s, "gen_ai.operation.name", "chat");
                 t.attr(s, "gen_ai.request.model", model);
+                if !provider.is_empty() {
+                    t.attr(s, "gen_ai.provider.name", provider);
+                }
+                if d["resent"].is_object() {
+                    t.attr(s, "leash.tries", d["resent"]["times"].clone());
+                    t.attr(s, "leash.tried_again_for", d["resent"]["why"].clone());
+                }
                 t.attr(s, "gen_ai.usage.input_tokens", d["input_tokens"].clone());
                 t.attr(s, "gen_ai.usage.output_tokens", d["output_tokens"].clone());
                 t.attr(s, "leash.cache_read_tokens", d["cache_read"].clone());
@@ -929,10 +956,17 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
             s.attrs.push(("leash.open".into(), json!(true)));
         }
     }
+    // A span is made after the one it stands under.
+    for s in &t.spans {
+        if s.parent.as_ref().is_some_and(|p| t.left_out.contains(p)) {
+            t.left_out.insert(s.id.clone());
+        }
+    }
     let plan = first["plan"].as_str().unwrap_or("");
     let spans: Vec<Value> = t
         .spans
         .iter()
+        .filter(|s| !t.left_out.contains(&s.id))
         .map(|s| {
             let mut v = json!({
                 "traceId": t.trace,

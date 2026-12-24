@@ -42,6 +42,7 @@ struct Held {
     more: Value,
     /// What it says of itself besides.
     says: Value,
+    away: bool,
 }
 
 struct Place {
@@ -133,6 +134,12 @@ impl Place {
         r.read_exact(&mut body)?;
         let body = form(&String::from_utf8_lossy(&body));
         let url = &self.url;
+        if self.held.lock().unwrap().away {
+            return write!(
+                r.get_mut(),
+                "HTTP/1.1 503 X\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+            );
+        }
         let (status, said) = match first.split(' ').nth(1).unwrap_or("") {
             "/.well-known/openid-configuration" => {
                 let mut all = json!({"issuer": url, "jwks_uri": format!("{url}/keys"),
@@ -923,4 +930,24 @@ fn a_place_that_is_away_is_said() {
         "{}",
         s.log()
     );
+}
+
+#[test]
+fn a_place_that_came_back_is_believed_at_once() {
+    let place = place();
+    place.held.lock().unwrap().away = true;
+    let s = serve("later", &place.url, &[]);
+    for _ in 0..200 {
+        if s.log().contains("cannot be read") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(s.log().contains("cannot be read"), "{}", s.log());
+    place.held.lock().unwrap().away = false;
+    let desk = format!("{}/desk", s.url);
+    let mut ana = Browser::default();
+    let home = ana.signs_in(&place, &desk, json!({"sub": "u-1"}));
+    assert_eq!(home.status, 303, "{}", s.log());
+    assert_eq!(ana.calls("GET", &desk, None).status, 200);
 }

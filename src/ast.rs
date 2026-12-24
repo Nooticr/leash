@@ -2948,6 +2948,9 @@ pub struct Task {
     /// `empty: ok`: a text with nothing in it is a result this task may
     /// hand in. Without it, it is not.
     pub allow_empty: bool,
+    /// `trace: no`: nothing of it is in the run's trace, which goes to a
+    /// service of somebody else's. The journal has it.
+    pub untraced: bool,
     /// `unchecked: ok`: what this task hands in is meant to be taken as it
     /// comes. Without it, a run says at its end which texts no check read.
     pub unchecked_ok: bool,
@@ -3591,6 +3594,8 @@ pub enum Making {
     Chance,
     /// `run_id()`: the name the run goes by, as in `/runs/ID`.
     Run,
+    /// `run_version()`: the plan of the program the run is of.
+    Version,
     /// `env("CLAIMS_BUCKET", "claims")`: a setting of the machine it runs on.
     Setting,
 }
@@ -3603,6 +3608,7 @@ impl Making {
             Making::Length => "events",
             Making::Chance => "random",
             Making::Run => "run_id",
+            Making::Version => "run_version",
             Making::Setting => "env",
         }
     }
@@ -3614,6 +3620,7 @@ impl Making {
             Making::Length => "events.counted",
             Making::Chance => "random.drawn",
             Making::Run => "run.named",
+            Making::Version => "version.read",
             Making::Setting => "env.read",
         }
     }
@@ -4937,6 +4944,9 @@ pub enum Expectation {
     /// `expect rule refunds auto`: the last call this rule of the policy
     /// weighed was let through at this level.
     Rule(String, String),
+    /// `expect asked claude in answer`: an attempt of a task (this one, when
+    /// it is named) was this agent's, or it was asked as a judge.
+    Asked(String, Option<String>),
     /// `expect loaded refunds`: the run loaded this skill, by its program name.
     Loaded(String),
     /// `expect read refunds "references/windows.md"`: the run read this file

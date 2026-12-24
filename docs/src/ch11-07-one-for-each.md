@@ -111,10 +111,10 @@ $ leash runs
 ```
 
 ```text
-run                                              began (UTC)       workflow  state    cost
-runs/sig-command-f125eb269ff72d8b-account.jsonl  2026-12-23 11:21  account   running  -     {"balance":30,"doing":"moving 12"}
-runs/sig-command-c6b3c94a64ce5cb0-account.jsonl  2026-12-23 11:20  account   done     -     5
-runs/sig-command-716f6704ddb68e23-account.jsonl  2026-12-23 11:20  account   done     -     30
+run                                              began (UTC)       workflow        state    cost
+runs/sig-command-f125eb269ff72d8b-account.jsonl  2026-12-23 11:21  account("ana")  running  -     {"balance":30,"doing":"moving 12"}
+runs/sig-command-c6b3c94a64ce5cb0-account.jsonl  2026-12-23 11:20  account("bo")   done     -     5
+runs/sig-command-716f6704ddb68e23-account.jsonl  2026-12-23 11:20  account("ana")  done     -     30
 ```
 
 So for each account the commands are done one at a time and in the order they came, while different
@@ -131,6 +131,10 @@ with it (`"lives": true`), and `leash run` stops:
 ```text
 -- failed: `account` has one run at a time for each `first.user`, and run `sig-command-716f6704ddb68e23-account` lives for this one
 ```
+
+**What such a `spawn` or request was given is not kept.** The run that lives has inputs of its own and never reads
+these. A message, an order, a command: whatever has to be done even if a run lives is sent as a signal
+(`emit command(...)`), which waits its turn.
 
 A run lives until it is done, has failed or was cancelled. One that waits for a month lives.
 
@@ -165,7 +169,7 @@ gave is on record: played again, the run that asked reads the same.
 every state or a `_`, so that a new one cannot be forgotten.
 
 What a run shows is also in `leash status`, `leash runs`, `GET /runs/{id}` and on the page of
-[`leash serve --view`](ch15-02-serving.md).
+[`leash serve --view`](ch15-02-serving.md). Each says which one it is too: `account("ana")` in the lists, and `of` in the JSON.
 
 ## Hurry it, or stop it
 
@@ -285,8 +289,9 @@ own word. (A goal may hold it, where it is marked as what somebody else wrote.)
 
 ## Summary
 
-- `one per x` keeps one run at a time for each `x`, with notes of its own. What comes meanwhile is heard by it, or
-  is done after it, in order. `one per "drive"`, a fixed text, keeps one of the workflow.
+- `one per x` keeps one run at a time for each `x`, with notes of its own. A **signal** that comes meanwhile is heard by it, or
+  begins the next run after it, in order. A `spawn` or a request that comes meanwhile is told which run lives, and its
+  inputs go nowhere: what must not be lost comes by a signal. `one per "drive"`, a fixed text, keeps one of the workflow.
 - It holds for runs: a workflow that is `one per` something is begun by a signal, a request or `spawn`. The compiler refuses to
   play it inside another with `run`, or as an agent's tool, where it would be no run of its own. For a part of a run, hold a
   [lock](ch12-04-locks.md).

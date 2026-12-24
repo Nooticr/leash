@@ -97,7 +97,14 @@ pub fn arguments_in(args: &Value, dir: Option<&Path>) -> Result<Vec<String>, Str
         };
         // A file the run was sent is known by its whole path: one inside the
         // directory is the same as the path from it.
-        let from_here = dir.and_then(|d| inside(d, a));
+        // So is one that stands after `=`, `:`, `@` or `,` (`video=@/…/a.mp4`).
+        let after = |d: &Path| {
+            a.match_indices(['=', ':', '@', ',']).find_map(|(i, _)| {
+                let from = inside(d, &a[i + 1..])?;
+                Some(format!("{}{from}", &a[..=i]))
+            })
+        };
+        let from_here = dir.and_then(|d| inside(d, a).or_else(|| after(d)));
         let a = from_here.as_deref().unwrap_or(a);
         // Every place a path can start in an argument: the argument itself,
         // after `=`, `:`, `@` or `,`, and anywhere in a cluster of
@@ -377,10 +384,13 @@ pub fn run(
     if status.success() || (status.code() == Some(1) && stderr.trim().is_empty() && found) {
         return Ok(json!(stdout));
     }
-    let tail: String = {
-        let all: Vec<char> = stderr.trim().chars().collect();
+    let end = |text: &str| -> String {
+        let all: Vec<char> = text.trim().chars().collect();
         all[all.len().saturating_sub(2000)..].iter().collect()
     };
+    // Why it failed is not always where errors go: `curl --fail-with-body`
+    // prints what the service answered.
+    let (tail, printed) = (end(&stderr), end(&stdout));
     Err(format!(
         "`{program}` ended with {}{}",
         match status.code() {
@@ -389,8 +399,9 @@ pub fn run(
         },
         match (tail.is_empty(), stdout.trim().is_empty()) {
             (true, true) => " and printed nothing".to_string(),
-            (true, false) => String::new(),
-            (false, _) => format!(": {tail}"),
+            (true, false) => format!(", and printed: {printed}"),
+            (false, true) => format!(": {tail}"),
+            (false, false) => format!(": {tail}\nit printed: {printed}"),
         }
     ))
 }

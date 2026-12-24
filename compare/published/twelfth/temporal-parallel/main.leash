@@ -1,0 +1,125 @@
+use roles { owner }
+
+// The activity: one item in, one text out, on a worker behind HTTP.
+api worker {
+  url:     WORKER_URL
+  key:     WORKER_KEY
+  timeout: 30s
+  tries:   1
+  tool process(item: Text) -> Text once post "/process" "Processes one item."
+}
+
+policy {
+  // Throttling, for all the runs together.
+  limit tool_call worker.process to 200 per sliding 1s else wait
+}
+
+type Result { item: Text, output: Text?, error: Text? }
+
+/// One activity for each item, all at once; the first that fails for good fails the run.
+workflow basic(items: List<Text>) -> List<Text> {
+  run together(items) -> results
+  return results
+}
+
+/// All of them at once: a loop runs 1,000 at a time at most, so the loops are side by side too.
+workflow together(items: List<Text>) -> List<Text> {
+    calls { within: 30s  on fail transient, unavailable, quota { retry unlimited backoff 1s up to 100s } }
+  parts = for part in items.chunks(1000) parallel 1000 {
+    outs = for item in part parallel 1000 {
+      call process(item: item) -> out: Text
+      yield out
+    }
+    yield outs
+  }
+  return parts.flatten
+}
+
+/// Batches of `max_parallel`: one starts when the whole one before it has ended.
+workflow batch(items: List<Text>, max_parallel: Int) -> List<Text> {
+  require max_parallel >= 1 else "max_parallel is at least 1"
+  results = for part in items.chunks(max_parallel) {
+    run together(part) -> outs
+    yield outs
+  }
+  return results.flatten
+}
+
+/// Every item is tried; the answer says of each what came, or why it did not.
+workflow resilient(items: List<Text>) -> List<Result> {
+    calls { within: 30s  on fail transient, unavailable, quota { retry 5 backoff 1s up to 100s } }
+  parts = for part in items.chunks(1000) parallel 1000 {
+    results = for item in part parallel 1000 {
+      call process(item: item) -> out: Text? { on fail { skip } }
+      yield Result { item: item, output: out, error: work(out).failed }
+    }
+    yield results
+  }
+  return parts.flatten
+}
+
+test "all of them, in the order of the items" {
+  run basic(items: ["a", "b", "c"]) as owner
+  tool process when item == "a" takes 9s returns "A"
+  tool process when item == "b" takes 1s returns "B"
+  tool process when item == "c" takes 5s returns "C"
+  later 9s
+  expect done
+  expect result == ["A", "B", "C"]
+  expect called process 3 times
+}
+
+test "basic: the first failure for good fails the whole" {
+  run basic(items: ["a", "b"]) as owner
+  tool process when item == "a" returns "A"
+  tool process when item == "b" fails "422 no such item"
+  expect failed "no such item"
+}
+
+test "a passing failure is tried again" {
+  run basic(items: ["a"]) as owner
+  tool process fails "503 busy" then returns "A"
+  later 5s
+  expect done
+  expect result == ["A"]
+  expect event tool.returned 2 times
+}
+
+test "batch: a chunk waits for the whole one before it" {
+  run batch(items: ["a", "b", "c", "d", "e"], max_parallel: 2) as owner
+  // Nothing is scripted for c, d and e: a call of one of them would fail the test.
+  tool process when item == "a" takes 10s returns "A"
+  tool process when item == "b" returns "B"
+  later 5s
+  expect waiting
+}
+
+test "batch: in order, the last chunk is shorter" {
+  run batch(items: ["a", "b", "c"], max_parallel: 2) as owner
+  tool process when item == "a" takes 10s returns "A"
+  tool process when item == "b" returns "B"
+  tool process when item == "c" returns "C"
+  later 10s
+  expect done
+  expect result == ["A", "B", "C"]
+}
+
+test "resilient: what fails does not stop the others" {
+  run resilient(items: ["a", "b", "c"]) as owner
+  tool process when item == "a" returns "A"
+  tool process when item == "b" fails "422 no such item"
+  tool process when item == "c" returns "C"
+  expect done
+  expect result.map(r => r.item) == ["a", "b", "c"]
+  expect result.at(1).output == "A"
+  expect result.at(2).output == none
+  expect (result.at(2).error ?? "").contains("no such item")
+  expect result.at(3).error == none
+}
+
+test "nothing to do" {
+  run resilient(items: []) as owner
+  expect result.is_empty
+  run basic(items: []) as owner
+  expect result.is_empty
+}

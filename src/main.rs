@@ -4721,7 +4721,7 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
     // A new run is started from outside the program; a run already begun
     // goes on with what it began as.
     let wf = if begun.is_none() {
-        program.startable(named.as_deref())?
+        program.to_begin(named.as_deref())?
     } else {
         program.workflow(named.as_deref())?
     };
@@ -6970,11 +6970,25 @@ fn set_max_runs(flags: &HashMap<String, String>) -> Result<(), String> {
         .is_some_and(|v| !matches!(v.as_str(), "no" | "false" | "off"));
     leash::serve_ops::set_says(says);
     if let Some(url) = trace_to(flags) {
+        let (service, words) = (trace_service(flags), trace_words(flags)?);
+        // The address alone: what stands before an `@` or behind a `?` may be
+        // a password or a key.
+        let (scheme, rest) = url.split_once("://").unwrap_or(("", &url));
+        let shown = rest.split(['?', '#']).next().unwrap_or(rest);
+        let shown = shown.rsplit('@').next().unwrap_or(shown);
+        let said = format!(
+            "leash: the runs' traces are sent to {scheme}://{shown}, as the service `{service}`{}",
+            match words {
+                true => ", with what the models and the tools said",
+                false => "",
+            }
+        );
         leash::trace_out::begin(leash::trace_out::To {
             url: url.clone(),
-            service: trace_service(flags),
-            words: trace_words(flags)?,
+            service,
+            words,
         })?;
+        println!("{said}");
     } else if flags.contains_key("trace-words") {
         return Err("--trace-words goes with --trace".into());
     }
@@ -7765,7 +7779,14 @@ fn cmd_runs(dir: Option<&str>, flags: &HashMap<String, String>) -> Result<i32, S
         rows.push([
             text(&r["journal"]),
             began.unwrap_or_default(),
-            text(&r["workflow"]),
+            match &r["of"] {
+                Value::Null => text(&r["workflow"]),
+                // As the commands take it: `account("ana")`.
+                of => {
+                    let of = Value::String(of.to_string());
+                    format!("{}({})", text(&r["workflow"]), leash::expr::short(&of, 40))
+                }
+            },
             text(&r["state"]),
             if cost.is_empty() {
                 "-".into()

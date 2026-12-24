@@ -250,7 +250,9 @@ task, its address and attempt, the system prompt, the conversation so far,
 the values the task reads and the tools it may call. It answers with what the
 model would have said: `{"text": "...", "calls": [{"id", "name", "args"}]}`.
 Handing in the result is a call to the tool `submit`, with the result under
-its name: `{"name": "submit", "args": {"note": "..."}}`.
+its name: `{"name": "submit", "args": {"note": "..."}}`. A program that knows what the turn used says it
+beside that, `"usage": {"input_tokens": 412, "output_tokens": 38}` (or the two fields alone): the costs, the
+limits on tokens and the traces count it.
 
 Here is a run against a small script that hands in `"Ana"` first, then a
 sentence:

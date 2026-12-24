@@ -79,7 +79,7 @@ pub fn list(dir: &Path, w: &Wanted) -> (Vec<Value>, usize) {
         {
             continue;
         }
-        out.push(json!({
+        let mut run = json!({
             "id": path.file_stem().and_then(|n| n.to_str()).unwrap_or(""),
             "journal": journal,
             "workflow": s["workflow"],
@@ -89,7 +89,11 @@ pub fn list(dir: &Path, w: &Wanted) -> (Vec<Value>, usize) {
             "cost": s["cost"],
             "goes_on": s["goes_on"],
             "why": why(&s),
-        }));
+        });
+        if !s["of"].is_null() {
+            run["of"] = s["of"].clone();
+        }
+        out.push(run);
     }
     (out, left)
 }

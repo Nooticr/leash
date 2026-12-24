@@ -1,0 +1,225 @@
+// The approval pattern: a run that waits for a person's decision, with a time limit.
+// Three workflows: one decision, a chain of three levels, and one that escalates.
+
+use roles { requester, approver }
+
+type Decision = "APPROVED" | "REJECTED" | "ESCALATED"
+type Level = "L1" | "L2" | "L3"
+
+type ApprovalData {
+  request: Text
+  approver: Text
+  decision: Decision
+  comments: Text
+  timestamp: Int
+}
+
+type LevelApproval {
+  request: Text
+  level: Level
+  approver: Text
+  decision: Text
+  comments: Text
+}
+
+signal submit_approval: ApprovalData
+signal submit_escalating_approval: ApprovalData
+signal submit_level_approval: LevelApproval
+
+api mail {
+  url: MAIL_URL
+  timeout: 10s
+  tool send_escalation_email(request: Text) -> Text once post "/escalations" "Tell the manager that a request had no answer."
+}
+
+/// One decision, or a timeout.
+workflow approval(request_id: Text, timeout_seconds: Int) -> Text {
+  access { run: [requester]  watch: [requester, approver]  decide: [requester] }
+  one per request_id
+  shows Text                       // PENDING, then the decision, or TIMEOUT
+  show "PENDING"
+  wait for signal submit_approval where data.request == request_id timeout timeout_seconds * 1s -> data
+  if data == none {
+    show "TIMEOUT"
+    return "Request {request_id} timed out"
+  }
+  show data.decision
+  return "Request {request_id} {data.decision} by {data.approver}"
+}
+
+/// How a request stands, whoever asks, whenever.
+workflow get_status(request_id: Text) -> Text {
+  access { run: [requester, approver] }
+  let a = approval.status(request_id)
+  return a.shown ?? "no such request"
+}
+
+/// Where a chain stands: what was answered, whose turn it is, until when, and how it ended.
+type Chain { got: List<LevelApproval>, turn: Int, until: Text, end: Text }
+
+fn levels() -> List<Level> = ["L1", "L2", "L3"]
+
+/// Goes past every level that has its answer. The first answer for a level counts.
+fn settled(c: Chain, at: Text, seconds: Int) -> Chain {
+  if c.turn > levels().len {
+    Chain { ...c, end: "Fully approved through all levels" }
+  } else {
+    let level = levels().at(c.turn)
+    let first = c.got.find(a => a.level == level)
+    if first == none { c }
+    else if first.decision == "REJECTED" { Chain { ...c, end: "Rejected at {level} by {first.approver}" } }
+    else { settled(Chain { ...c, turn: c.turn + 1, until: at.add_seconds(seconds) }, at, seconds) }
+  }
+}
+
+/// Three levels, one after the other, each with its own time. Every answer is taken
+/// as it comes, whatever its level: a signal nobody takes is lost after seven days.
+workflow multi_level_approval(request_id: Text, timeout_per_level_seconds: Int) -> Text {
+  access { run: [requester]  watch: [requester, approver]  decide: [requester] }
+  one per request_id
+  let begun = now()
+  chain = repeat until next.end != "" {
+    let before = previous(next) ?? Chain { got: [], turn: 1, until: begun.add_seconds(timeout_per_level_seconds), end: "" }
+    came = race {
+      wait for signal submit_level_approval where a.request == request_id -> a
+      yield [a]
+    } or {
+      wait until before.until
+      yield []
+    }
+    let at = now()
+    let next = if came.is_empty {
+      Chain { ...before, end: "Timeout at {levels().at(before.turn)}" }
+    } else {
+      settled(Chain { ...before, got: before.got + came }, at, timeout_per_level_seconds)
+    }
+    yield next
+  }
+  return chain.end
+}
+
+/// A first wait, an email to the manager, then a day more.
+workflow escalating_approval(request_id: Text, initial_timeout_seconds: Int) -> Text {
+  access { run: [requester]  watch: [requester, approver]  decide: [requester] }
+  one per request_id
+  wait for signal submit_escalating_approval where first.request == request_id timeout initial_timeout_seconds * 1s -> first
+  if first != none { return "{first.decision} by {first.approver}" }
+  call send_escalation_email(request: request_id) -> sent: Text
+  wait for signal submit_escalating_approval where second.request == request_id timeout 24h -> second
+  if second == none { return "Escalation timeout - auto-rejected" }
+  return "{second.decision} by {second.approver} (escalated)"
+}
+
+// ---- one decision ----
+
+test "a decision in time comes back with who took it" {
+  run approval(request_id: "R-1", timeout_seconds: 7200) as requester
+  signal submit_approval(ApprovalData { request: "R-9", approver: "bo", decision: "REJECTED", comments: "not this one", timestamp: 1 })
+  signal submit_approval(ApprovalData { request: "R-1", approver: "ana", decision: "APPROVED", comments: "fine", timestamp: 2 })
+  expect done
+  expect result == "Request R-1 APPROVED by ana"
+}
+
+test "nobody answers: timed out, and done" {
+  run approval(request_id: "R-1", timeout_seconds: 7200) as requester
+  later 2h
+  expect done
+  expect result == "Request R-1 timed out"
+}
+
+test "an escalated decision ends it like the two others" {
+  run approval(request_id: "R-1", timeout_seconds: 7200) as requester
+  signal submit_approval(ApprovalData { request: "R-1", approver: "ana", decision: "ESCALATED", comments: "too big for me", timestamp: 2 })
+  expect result == "Request R-1 ESCALATED by ana"
+}
+
+test "one who withdraws it stops the wait" {
+  run approval(request_id: "R-1", timeout_seconds: 7200) as requester
+  later 10s
+  cancel as requester "withdrawn"
+  expect cancelled
+}
+
+test "the status of a request that waits" {
+  given approval("R-1") waiting shows "PENDING"
+  run get_status(request_id: "R-1") as approver
+  expect result == "PENDING"
+}
+
+test "the status once it timed out" {
+  run approval(request_id: "R-1", timeout_seconds: 7200) as requester
+  later 2h
+  run get_status(request_id: "R-1") as approver
+  expect result == "TIMEOUT"
+}
+
+// ---- three levels ----
+
+test "three levels in order" {
+  run multi_level_approval(request_id: "R-1", timeout_per_level_seconds: 7200) as requester
+  signal submit_level_approval(LevelApproval { request: "R-1", level: "L1", approver: "ana", decision: "APPROVED", comments: "" })
+  signal submit_level_approval(LevelApproval { request: "R-1", level: "L2", approver: "bo", decision: "ESCALATED", comments: "" })
+  signal submit_level_approval(LevelApproval { request: "R-1", level: "L3", approver: "cy", decision: "APPROVED", comments: "" })
+  expect result == "Fully approved through all levels"
+}
+
+test "the top levels answer first: kept until their turn" {
+  run multi_level_approval(request_id: "R-1", timeout_per_level_seconds: 7200) as requester
+  signal submit_level_approval(LevelApproval { request: "R-1", level: "L3", approver: "cy", decision: "APPROVED", comments: "" })
+  signal submit_level_approval(LevelApproval { request: "R-1", level: "L2", approver: "bo", decision: "REJECTED", comments: "no" })
+  signal submit_level_approval(LevelApproval { request: "R-1", level: "L2", approver: "bo", decision: "APPROVED", comments: "changed my mind" })
+  signal submit_level_approval(LevelApproval { request: "R-1", level: "L1", approver: "ana", decision: "APPROVED", comments: "" })
+  expect result == "Rejected at L2 by bo"
+}
+
+test "each level has its own time" {
+  run multi_level_approval(request_id: "R-1", timeout_per_level_seconds: 7200) as requester
+  later 100m
+  signal submit_level_approval(LevelApproval { request: "R-1", level: "L1", approver: "ana", decision: "APPROVED", comments: "" })
+  later 100m
+  expect waiting
+  later 30m
+  expect result == "Timeout at L2"
+}
+
+test "an answer kept for ten days still counts" {
+  run multi_level_approval(request_id: "R-1", timeout_per_level_seconds: 1728000) as requester
+  signal submit_level_approval(LevelApproval { request: "R-1", level: "L2", approver: "bo", decision: "REJECTED", comments: "" })
+  later 10d
+  signal submit_level_approval(LevelApproval { request: "R-1", level: "L1", approver: "ana", decision: "APPROVED", comments: "" })
+  expect result == "Rejected at L2 by bo"
+}
+
+// ---- escalation ----
+
+test "answered at once: no email" {
+  run escalating_approval(request_id: "R-1", initial_timeout_seconds: 7200) as requester
+  signal submit_escalating_approval(ApprovalData { request: "R-1", approver: "ana", decision: "APPROVED", comments: "", timestamp: 1 })
+  expect result == "APPROVED by ana"
+  expect !called send_escalation_email
+}
+
+test "answered after the email" {
+  run escalating_approval(request_id: "R-1", initial_timeout_seconds: 7200) as requester
+  tool send_escalation_email returns "sent"
+  later 2h
+  later 23h
+  signal submit_escalating_approval(ApprovalData { request: "R-1", approver: "mo", decision: "REJECTED", comments: "", timestamp: 1 })
+  expect result == "REJECTED by mo (escalated)"
+  expect called send_escalation_email 1 times
+}
+
+test "nobody at all: rejected by the clock" {
+  run escalating_approval(request_id: "R-1", initial_timeout_seconds: 7200) as requester
+  tool send_escalation_email returns "sent"
+  later 26h
+  expect done
+  expect result == "Escalation timeout - auto-rejected"
+}
+
+test "the email cannot be sent: the run fails, and says so" {
+  run escalating_approval(request_id: "R-1", initial_timeout_seconds: 7200) as requester
+  tool send_escalation_email fails "400 no such mailbox"
+  later 2h
+  expect failed "no such mailbox"
+}

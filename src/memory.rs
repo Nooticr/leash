@@ -22,8 +22,9 @@ use crate::parts::{part, Part};
 use crate::redact::{self, Kind};
 use serde_json::{json, Map, Value};
 
-/// What a memory may hold of one subject, as JSON.
-pub const LIMIT: usize = 64 * 1024;
+/// What a memory may hold of one subject, as JSON: a long message and its
+/// answer, as a conversation holds them.
+pub const LIMIT: usize = TALK;
 
 /// What the turns of one conversation may weigh, as JSON; those that left its
 /// window and wait to be summarized may weigh as much again. Past it the
@@ -529,12 +530,13 @@ pub fn task_at<'a>(f: &'a File, path: &str) -> Option<&'a Task> {
 /// What the program makes of that name that a test may say: `let id =
 /// uuid()`, `let n = random(1, 6)`, `let me = run_id()`.
 pub fn made(f: &File, name: &str) -> Option<crate::ast::Making> {
-    use crate::ast::Making::{Chance, Id, Run, Setting};
+    use crate::ast::Making::{Chance, Id, Run, Setting, Version};
     fn walk(steps: &[Step], name: &str) -> Option<crate::ast::Making> {
         steps.iter().find_map(|s| {
             match s {
                 Step::Made(u)
-                    if matches!(u.what, Id | Chance | Run | Setting) && u.name == name =>
+                    if matches!(u.what, Id | Chance | Run | Version | Setting)
+                        && u.name == name =>
                 {
                     return Some(u.what)
                 }

@@ -14,6 +14,8 @@ const at = { member: "", tenant: "", roles: [], workflows: [], role: "", shown: 
 
 const state = (s) => el("span", { class: "state " + s }, s);
 
+// What a run is, and of what: account("ana").
+const named = (r) => (r.workflow || "") + (r.of === undefined ? "" : `(${JSON.stringify(r.of).slice(0, 60)})`);
 function long(ms) {
   if (ms === null || ms === undefined || ms < 0) return "";
   if (ms < 1000) return `${ms} ms`;
@@ -192,7 +194,7 @@ function all() {
     none, more);
   const row = (r) => el("tr", null,
     el("td", null, state(r.state)),
-    el("td", null, el("a", { href: `#/runs/${encodeURIComponent(r.id)}` }, r.workflow || "a run"), " ", el("span", { class: "mono" }, r.id),
+    el("td", null, el("a", { href: `#/runs/${encodeURIComponent(r.id)}` }, named(r) || "a run"), " ", el("span", { class: "mono" }, r.id),
       r.waiting_on > 0 && el("div", { class: "asks" }, many(r.waiting_on, "question") + " open")),
     el("td", null, when(r.started_at)),
     el("td", { class: "n", "data-is": "took" }, r.ended_at ? long(r.ended_at - r.started_at) : ""),
@@ -283,7 +285,7 @@ function one(id) {
     document.title = `${run.workflow || "Run"}: ${run.state}`;
     if (changed("head", [run.state, run.cost, run.ended_at, run.cancelling, run.wakes_at, run.waits_for, run.waits_lock, run.paused, run.newest, run.at_work, run.told, run.goes_on, run.shown, start && start.data.by])) {
       const tokens = run.cost ? run.cost.input_tokens + run.cost.output_tokens : 0;
-      fill(head, el("h1", null, run.workflow || id), el("div", { class: "facts" },
+      fill(head, el("h1", null, named(run) || id), el("div", { class: "facts" },
         state(run.state), el("span", { class: "mono" }, id),
         el("span", null, `began ${new Date(run.started_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" })}${start && start.data.by ? ` by ${start.data.by}` : ""}`),
         run.ended_at && el("span", null, "took ", long(run.ended_at - run.started_at)),

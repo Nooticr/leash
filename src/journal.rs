@@ -83,6 +83,55 @@ pub(crate) fn fits_question(context: &Value, given: &Value) -> Result<(), String
     }
 }
 
+/// Whether a line's value is an event, and not something else that happens to
+/// be JSON.
+fn is_event(v: &Value) -> bool {
+    v.is_object() && v["kind"].is_string()
+}
+
+/// The kinds that say a run is over.
+const ENDS: [&str; 3] = ["run.done", "run.failed", "run.cancelled"];
+
+/// How a run stands, as far as whether it goes on is concerned.
+pub struct Ending {
+    /// The last event that says the run is over, if one does.
+    pub over: Option<Value>,
+    /// The moment of its last event.
+    pub last_at: u64,
+}
+
+/// What `Journal::over` and `Journal::last_at` say of the run at `path`, from
+/// its last lines: whether a run lives is asked at each signal sent to it,
+/// and one told of thousands of things has a long journal.
+pub fn ending(path: &std::path::Path) -> std::io::Result<Ending> {
+    let bytes = std::fs::read(path)?;
+    let text = String::from_utf8_lossy(&bytes);
+    let complete = text.rfind('\n').map(|i| i + 1).unwrap_or(0);
+    let event = |line: &str| {
+        serde_json::from_str::<Value>(line)
+            .ok()
+            .filter(is_event)
+    };
+    // Only a line that has one of the words is read as JSON.
+    let may_end = |line: &str| {
+        line.match_indices("\"run.").any(|(i, _)| {
+            ENDS.iter()
+                .any(|k| line[i + 1..].starts_with(k) && line[i + 1 + k.len()..].starts_with('"'))
+        })
+    };
+    let lines = || text[..complete].lines().rev();
+    Ok(Ending {
+        over: lines()
+            .filter(|l| may_end(l))
+            .filter_map(event)
+            .find(|e| ENDS.iter().any(|k| e["kind"] == *k)),
+        last_at: lines()
+            .find_map(event)
+            .and_then(|e| e["ts"].as_u64())
+            .unwrap_or(0),
+    })
+}
+
 /// Where the chain of a journal stands: the file read up to `pos`, the hash
 /// of the last line that has one, and the lines before the first that has.
 #[derive(Default)]
@@ -100,16 +149,18 @@ impl Tail {
     /// next line follows.
     fn read(&mut self, text: &str) {
         for line in text.lines() {
-            let is_event = serde_json::from_str::<Value>(line)
-                .is_ok_and(|e| e.is_object() && e["kind"].is_string());
-            if !is_event {
-                continue;
+            if serde_json::from_str::<Value>(line).is_ok_and(|e| is_event(&e)) {
+                self.follow(line);
             }
-            match crate::chain::hash_of(line) {
-                Some(h) => self.prev = Some(h),
-                None if self.prev.is_none() => self.legacy.add(line),
-                None => {}
-            }
+        }
+    }
+
+    /// One more line, known to be an event.
+    fn follow(&mut self, line: &str) {
+        match crate::chain::hash_of(line) {
+            Some(h) => self.prev = Some(h),
+            None if self.prev.is_none() => self.legacy.add(line),
+            None => {}
         }
     }
 
@@ -428,6 +479,8 @@ pub struct Journal {
     /// path and the call's key), so that grep or jq finds them all.
     offered_calls: Vec<(String, Value)>,
     pub events: Vec<Value>,
+    /// That of a test: in memory, and read by nobody else.
+    of_a_test: bool,
     pub loaded: usize,
     pub print: bool,
     /// When the run was asked for, if its journal was made then and is still
@@ -440,6 +493,7 @@ impl Journal {
     pub fn open(path: Option<&str>, plan: &str, print: bool) -> Result<Journal, String> {
         let mut j = Journal {
             moment: None,
+            of_a_test: false,
             wrote: None,
             held: None,
             unread: 0,
@@ -494,7 +548,6 @@ impl Journal {
                 // process is still writing. `play` cuts it, under its mark.
                 let complete = text.rfind('\n').map(|i| i + 1).unwrap_or(0);
                 j.ragged = complete < text.len();
-                j.tail.read(&text[..complete]);
                 j.tail.pos = complete as u64;
                 for line in text[..complete].lines() {
                     if line.trim().is_empty() {
@@ -507,10 +560,11 @@ impl Journal {
                         j.unread += 1;
                         continue;
                     };
-                    if !ev.is_object() || !ev["kind"].is_string() {
+                    if !is_event(&ev) {
                         j.unread += 1;
                         continue;
                     }
+                    j.tail.follow(line);
                     j.read_in(ev);
                 }
             }
@@ -532,13 +586,14 @@ impl Journal {
 
     /// The journal of a run whose events are at hand, kept in memory: played,
     /// it goes on from the last of them.
-    pub fn holding(plan: &str, events: Vec<Value>) -> Result<Journal, String> {
-        let mut j = Journal::open(None, plan, false)?;
+    pub fn of_a_test(plan: &str, events: Vec<Value>) -> Journal {
+        let mut j = Journal::open(None, plan, false).expect("a journal in memory");
+        j.of_a_test = true;
         for ev in events {
             j.read_in(ev);
         }
         j.loaded = j.events.len();
-        Ok(j)
+        j
     }
 
     /// One more event of the run, as it was recorded.
@@ -776,8 +831,7 @@ impl Journal {
     /// The last event that says the run is over, if one does.
     fn over(&self) -> Option<&Value> {
         let last = |kind: &str| self.by_kind.get(kind).and_then(|sits| sits.last());
-        let ends = ["run.done", "run.failed", "run.cancelled"];
-        let at = ends.into_iter().filter_map(last).max()?;
+        let at = ENDS.into_iter().filter_map(last).max()?;
         Some(&self.events[*at])
     }
 
@@ -957,7 +1011,12 @@ impl Journal {
         // A key is never written down, whoever said it: not the service that
         // echoed it in an error, not a model that was shown it.
         let mut data = data;
-        let keys = crate::redact::take_out(&mut data);
+        // (A test writes nothing down and is given no key: a word of its own
+        // is that word, whatever this machine holds under a key's name.)
+        let keys = match self.of_a_test {
+            true => vec![],
+            false => crate::redact::take_out(&mut data),
+        };
         // How a journal is signed is said on its first line.
         if self.seq == 1 {
             if let Some(s) = &self.signer {
@@ -2130,6 +2189,7 @@ pub fn fmt_event(ev: &Value) -> String {
         }
         "lock.released" => words(&d["locks"]),
         "uuid.made" | "now.read" | "run.named" | "env.read" => s(&d["value"]),
+        "version.read" => s(&d["value"]).chars().take(12).collect(),
         "events.counted" | "random.drawn" => d["value"].to_string(),
         "mandate.signed" => format!(
             "{} for checkout {}: {}",
@@ -2282,10 +2342,18 @@ pub fn fmt_event(ev: &Value) -> String {
         ),
         "agent.turn" => {
             let calls = list(&d["calls"]);
-            if calls.is_empty() {
+            let said = if calls.is_empty() {
                 short(&d["text"], 60)
             } else {
                 format!("turn {} -> {calls}", d["turn"])
+            };
+            match d["resent"].is_object() {
+                true => format!(
+                    "{said}  (asked {} times: {})",
+                    d["resent"]["times"],
+                    short(&d["resent"]["why"], 60)
+                ),
+                false => said,
             }
         }
         "tool.returned" if d["kind"].is_string() => {
@@ -2733,6 +2801,61 @@ mod tests {
         as_read_whole(&j);
         assert_eq!(j.ended(), Some(Err("no".to_string())));
         assert!(j.cancelled().is_none() && j.pending().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Whether a run is over, read from its last lines, is what the whole
+    /// journal says.
+    #[test]
+    fn the_ending_read_from_the_last_lines_is_that_of_the_journal() {
+        let dir = std::env::temp_dir().join(format!("leash-ending-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("r.jsonl");
+        let line = |ts: u64, kind: &str, data: Value| {
+            json!({"ts": ts, "addr": "1", "kind": kind, "data": data}).to_string()
+        };
+        let shown = line(
+            2,
+            "run.shown",
+            json!({"value": "a \"run.done\" said, run.failed too"}),
+        );
+        let twice = line(
+            3,
+            "run.shown",
+            json!({"value": ["run.done", "run.cancelled"]}),
+        );
+        let started = line(1, "run.started", json!({"id": "r"}));
+        let failed = line(4, "run.failed", json!({"reason": "no"}));
+        let over = line(6, "run.done", json!({"output": 3, "goes_on": "next"}));
+        let stopped = line(7, "run.cancelled", json!({"by": "owner", "reason": "x"}));
+        let all: Vec<Vec<&str>> = vec![
+            vec![],
+            vec![&started],
+            vec![&started, &shown, &twice],
+            vec![&started, &failed],
+            vec![&started, &failed, &twice, &shown],
+            vec![&started, &failed, &shown, &over],
+            vec![&started, &over, "not json", "{\"run.done\": 1}"],
+            vec![&started, &over, &stopped],
+        ];
+        for lines in all {
+            for half in ["", "{\"ts\": 9, \"kind\": \"run.done\""] {
+                let mut text = lines.join("\n");
+                if !text.is_empty() {
+                    text.push('\n');
+                }
+                text.push_str(half);
+                std::fs::write(&path, &text).unwrap();
+                let j = Journal::existing(&path.to_string_lossy()).unwrap();
+                let e = ending(&path).unwrap();
+                assert_eq!(e.last_at, j.last_at(), "{text}");
+                let kind = |e: &Value| e["kind"].clone();
+                assert_eq!(e.over.as_ref().map(kind), j.over().map(kind), "{text}");
+                let next = e.over.as_ref().and_then(|o| o["data"]["goes_on"].as_str());
+                assert_eq!(next, j.goes_on(), "{text}");
+            }
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

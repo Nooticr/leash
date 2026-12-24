@@ -70,7 +70,7 @@ to, and how to hold it to more, is §4.
 
 `leash run [program] [workflow] [name=value …]` runs a program as any language
 does: with no program, the one in this directory; with no workflow, the one
-named `main` (or the first); inputs written `name=value`; as the first role
+named `main`, or the only one there is (of several with no `main`, which one has to be said, to `POST /runs` too); inputs written `name=value`; as the first role
 that may run it (the first of its `access { run: [...] }`, else the first of
 `use roles { ... }` as written: not the role a signal or ready work begins
 it as), unless `--as` says who; a program with no roles is run by nobody in
@@ -1467,7 +1467,8 @@ api stripe {
 
 A field inside another is written with its way in brackets, `metadata[order]=A-1`, `items[0][price]=p_1`. A list of plain values
 is its name once for each (`tags=a&tags=b`); `as form[]` writes the brackets that PHP and Rails read (`tags[]=a`). What is none is left out, and an amount
-is one field (`18.50 EUR`). It is refused for a `get` or a `delete`, and for a file, which goes as `multipart/form-data` anyway.
+is one field (`18.50 EUR`). It is refused for a `get` or a `delete`. With a file among the inputs the form goes as
+`multipart/form-data`, and its fields keep these names (`metadata[order]`, `tags[]`).
 
 **A file is sent itself.** An input that is an `Image`, an `Audio`, a `Video`, a `Document`, a `Model3D` or a `File`
 is held in a run as the path of a file of this machine, which means nothing to another. What goes is the file:
@@ -1488,7 +1489,8 @@ api store {
 - What is sent is looked at first: an `Image` that is no picture, a file that is not there, one that holds keys (`.env`) or a run
   fails the call. An agent sends a file of the program, or one its task was given or a tool of this machine named; for any
   other it is told no. Under `leash serve`, a file is one of the program's folder, one the engine made, or one of `LEASH_FILES`.
-- The compiler refuses a file in a `get` or a `delete`, and one that is a field of a record: it is an input of its own.
+- The compiler refuses a file in a `get` or a `delete`, one that is a field of a record (it is an input of its own), and one
+  beside `body note`: the body is that input alone, and an address holds no file.
 
 What goes into the path is one segment of it: a value is percent-encoded, a `/` in it too, and
 `.` or `..` is refused, since a server folds them into the path and the call
@@ -2551,7 +2553,7 @@ as `moderation { … }` names its own:
 | `url: "https://…"`, or the NAME of a variable that holds it | where the service is: https, or this machine |
 | `key: NAME` | the variable that holds its key; never on record |
 | `protocol: brave` | the Brave Search API: a GET with `q` and `count`, the key in `X-Subscription-Token`, the results read from `web.results` |
-| `protocol: searxng` | a SearXNG instance's JSON (`/search`): a GET with `q` and `format=json`, a key if given as `Authorization: Bearer`, the results read from `results` |
+| `protocol: searxng` | a SearXNG instance's JSON, `url:` being the whole address of its search (`https://searx.example/search`): a GET with `q` and `format=json`, a key if given as `Authorization: Bearer`, the results read from `results` |
 | `protocol: tavily` | the Tavily API: a POST of `{"query", "max_results"}`, the key as `Authorization: Bearer`, the results read from `results` |
 | `timeout: 20s` | how long it may take (60 seconds unsaid) |
 | `allow: ["docs.python.org"]` | results from these sites and what is under them, and no other. Asked of the service (`site:` words; `include_domains` for Tavily), and what it sends from elsewhere is left out |
@@ -3954,7 +3956,7 @@ with the choices. It is a text wherever a text goes (`kind.upper`,
 shown the choices as the shape of what it hands in.
 
 Only the type itself, or one of its choices written out, stands where it is
-wanted: any other text could be anything. A text becomes one of the few
+wanted, and so does an `if` or a `match` whose every way is one of the two (`if s == "queued" { "running" } else { s }`): any other text could be anything. A text becomes one of the few
 through a task, an `ask`, a tool's contract, an input, or a `let` that says
 so, which holds it to the type when the run gets there:
 
@@ -4897,7 +4899,7 @@ itself names `Number` is used in place of this one.
 | `padded(n, width)` | `Text`: zeros in front up to the width: `padded(7, 3)` is `"007"` |
 | `json(value)` | `Text`: any value written as JSON, a text quoted and escaped |
 | `json_at(text, path)` | `Text?`: what a JSON text holds at a path: `json_at(rates, "to_eur_per_100.USD")` is `"92"` |
-| `csv_rows(text)`, `csv_header(text)` | `List<List<Text>>`, `List<Text>`: a CSV file's rows under its header (quoted fields read), and its header |
+| `csv_rows(text)`, `csv_header(text)` | `List<List<Text>>`, `List<Text>`: a CSV file's rows under its header, which is left out (quoted fields read), and its header |
 | `labelled(text, label)` | `Text?`: what follows a label, whole, and its `:` (or `=`) on the first line that has them: `labelled("From: a\nReceived: 2027-03-09", "Received")` is `"2027-03-09"`; `"Received by: Ana"` is not that label |
 | `read(path)` | `Text`: a file of the program's directory, read where it is needed: a text file as it is, a PDF by the text it shows, a Word `.docx` by its paragraphs. Kept to the program's directory, as the engine's file tools are |
 | `files(pattern)`, `file_exists(path)` | `List<Text>`, `Bool`: the program's files that match a pattern (`files("data/invoices/*.pdf")`), and whether one exists |
@@ -4999,8 +5001,8 @@ cannot begin a value is a brace without the backslash: one at the end
 (`text.contains("{")`), one before a `}` (`"{}"`, `"{ }"`), and one before a
 JSON key (`"{\"for\": \"applicants\", \"n\": {n}}"` holds `n`'s value and
 its own braces). A brace opened elsewhere and never closed is still refused.
-The other escapes are `\"`, `\\`, `\n` (a new line), `\t` (a tab) and `\r` (a carriage return); any
-other backslash is refused.
+The other escapes are `\"`, `\\`, `\n` (a new line), `\t` (a tab), `\r` (a carriage return) and `\u{E9}` (a character by its
+number, in one to six hexadecimal digits: é); any other backslash is refused.
 
 **A raw text**, `r"..."`, is read as it is written: no escape and no value
 between braces, as Rust's and Python's raw strings. Patterns are written
@@ -5692,7 +5694,8 @@ of the run, an `Int` read as the loop begins: `for lead in leads parallel
 asked.at_once { … }` (under 1 or over 1 000, the workflow fails and says so).
 Results are gathered in the order of the list, whatever order they finish in. An item
 waiting for a person does not hold the others back; a failure stops the loop:
-no new item is begun, unless the loop is `isolated` (below). A host that panics
+no new item is begun, and those under way stop as the branches of a `parallel` do (a wait, a question or a model's answer
+ends there, a call under way is let finish, and no later step of theirs begins), unless the loop is `isolated` (below). A host that panics
 in an item stops the loop in every case, `isolated` or not: the other items
 under way end, no new one is begun, and the panic reaches whoever ran the
 program.
@@ -6576,10 +6579,12 @@ workflow support(user: Text) -> Text {
     after the other, and for different ones side by side;
   - **`spawn`** gives the id of the run that lives, and `POST /runs` answers `200` with
     `{"id", "new": false, "lives": true}`; `leash run`, a schedule, and an endpoint asked under
-    another key are refused, and say which run lives. Where the run that lives was told to stop and is still ending (its
+    another key are refused, and say which run lives. The inputs of such a `spawn` or request are not kept: what must be done
+    whether a run lives or not comes by a signal. Where the run that lives was told to stop and is still ending (its
     `on cancel` is at work), the next one waits for that, a minute at most, and takes its place: `cancel account(user) "newer"
     -> _` and then `spawn account(user) -> id` replaces a run by another.
 
+  Its first line says what it is of (`of`), and so do `leash runs` (`account("ana")`), `GET /runs` and `GET /runs/{id}`.
   A run lives until it is done, failed or cancelled; one that waits, is paused, or is begun and not
   played yet, lives, and so does the one a `begin again` goes on in. It holds across the processes and
   servers that share a folder of runs. Its own `notes` are kept for each (`account("ana")`), and so
@@ -6587,7 +6592,7 @@ workflow support(user: Text) -> Text {
   `leash notes main.leash account` lists them. `on signal … gather` is refused beside it: what is
   gathered may be of several. A fixed text, `one per "drive"`, is of nothing but itself: one run of the workflow at a time.
 - **`shows T`** and **`show value`**: what others may see of a run while it goes on, held to its type,
-  each `show` in place of the one before. `leash status`, `leash runs`, `GET /runs/{id}` (`shown`), the
+  each `show` in place of the one before. `leash status`, `leash runs`, `GET /runs` and `GET /runs/{id}` (`shown`), the
   page, and the caller of an endpoint that began the run read it. It is on record (`run.shown`), and
   a run that begins again shows the last of the one before until it says something new.
 - **`let a = account.status(which)`**: how a run stands, read from its journal at that moment, and
@@ -6906,6 +6911,8 @@ can do both.
   same signal reaches a run once, however often it is played, and a second
   wait of the same run does not take it again. The same signal is taken
   separately by each run whose wait it fits.
+- **Or not at all.** `POST /signals` answers `503`, with `retry-after`, where the runs of one thing (`one per`) stayed busy for
+  half a minute: nothing was kept, and the same signal is to be sent again.
 - **In the order they came.** Of several signals that a wait may take, it takes the one that came first; so does a `race`
   between two of them, whichever way is written first, and a loop on it hears them as they were sent.
 - **A signal just before the wait** is kept: a run takes the signals that
@@ -9464,7 +9471,8 @@ and a run played again reads the same one, so what was sent under it before a
 crash is found under it after. That is why it is written in a `let` of its
 own, and refused inside an `fn`, a rule or another value. In a test it is the
 same each time the test is played, and differs from one step to another; `given id =
-"t-1"` says what it is, and `given id = ["a", "b"]` what the first ones made under that name are. A
+"t-1"` says what it is, and `given id = ["a", "b"]` what the first ones made under that name are; one that
+no step made fails the test, which speaks of another way through the program. A
 program that has an `fn uuid` of its own keeps it.
 
 `let at = now()` is made the same way: the moment the step is reached, a text in
@@ -9481,6 +9489,10 @@ says what it is; a number the step could not draw fails the test.
 `let me = run_id()` is the name of the run itself: the id a server gave it (`POST /runs`
 answers it, `status`, `cancel` and `tell` take it), or its journal's (`run.named`). It is what an outside system is
 told, to speak of this run later. In a test `given me = "run-1"` says it.
+
+`let v = run_version()` is the version of the program that the run is of: the plan, 64 hexadecimal digits, that `leash serve` and `leash status` print the
+first of, that stands on each line of the journal, and that `GET /runs` gives as `plan` (`version.read`). Two runs with the same one were played by
+the same program, word for word. In a test `given v = "v1"` says it.
 
 `let bucket = env("CLAIMS_BUCKET", "claims")` reads a variable of the machine, as a `Text`: what differs
 from one place the program runs in to the next. The second text stands for it where it is not set; with none, `leash run` and
@@ -9532,7 +9544,9 @@ to `customer(...)` is the value of that field. A subject nobody has written
 about is read as the *blank* of its type: nothing in a text, 0, false, an
 empty list, none, and its own key in `by`; so every other field of the type
 is a `Text`, an `Int`, a `Bool`, a list, an optional type, or a record of
-those, and a field that is one of a few texts is written `Lang?`. A memory
+those, and a field that is one of a few texts is written `Lang?`. A record is at most 512 KB as JSON, and the step or the task
+that would write more fails: what grows without end (the messages of a conversation) is a record for each, under a key of its
+own (`uuid()`), recalled with `where` and `top`. A memory
 shares no name with an input, a note, a queue, a figure or a value of the
 program.
 
@@ -9615,7 +9629,7 @@ promised is what the people who read it saw.
 | one subject, with its version | `leash memory <program> show customer c-42` | `GET /memory/customer/c-42` |
 | forget one | `leash memory <program> erase customer c-42` | `DELETE /memory/customer/c-42` |
 
-**In a test.** `given customer("c-42") = Profile { ... }` sets what a memory
+**In a test.** (Each `given` is written after the one above it: a `recall` gives the last of them first.) `given customer("c-42") = Profile { ... }` sets what a memory
 held before the run; an `expect` reads each memory as the list of what it
 holds of its subjects (`expect customer.first.visits == 4`), and `expect event
 memory.written in reply` reads the journal.
@@ -10092,6 +10106,7 @@ test "a note that is too long goes up to the owner" {
   expect called refund 2 times                      // how many; `expect !called refund`: none
   expect said "sent to Ana"                         // a `say` whose text holds this
   expect notified owner "not charged"               // a `notify` to this role, with this in it
+  expect asked writer in draft 2 times              // whose model was asked: attempts of that task, or of any; `expect !asked big`
   expect event tool.denied in research
   expect !event run.failed                          // none; so for `emitted`, `begun`, `notified`
   expect emitted paid 2 times                       // and so many of each
@@ -10143,6 +10158,9 @@ so a result refused once is refused once an item.
 An answer that was written and never asked for fails the test: *`task write` has 2 answers in turn (`then`), and the last was
 never asked for: its first answer was taken*. An answer said of a `tool` and never asked for fails the test too, where it follows a `then`, unless the run failed, or the test counts the calls: `tool charge fails "declined" then returns "ok"` with `expect called charge 1 time` shows that it is not tried again. A task whose text is sent as it is written
 (`prompt:`), and that calls tools, says what it answers after them: `task write calls look() then returns "..."`.
+
+`expect asked` reads whose agent each attempt was, and a judge's questions: for a program that chooses its agent, or hands a
+task on.
 
 `expect called` reads the calls that went out, to a tool or to a handler of the
 application (`call archive_run` in a hook): with the inputs named, those that have
@@ -10206,7 +10224,7 @@ overloaded"` what it had when it failed: what `work(draft).so_far` gives then.
 
 `signal` lines are sent one at a time, in the order written, each once the run waits
 again, so a `race` or a loop hears them in that order; and a run hears the signals it
-emits itself. `uuid()`, `random(a, b)` and `run_id()` give the same each time a test is played.
+emits itself. `uuid()`, `random(a, b)`, `run_id()` and `run_version()` give the same each time a test is played.
 
 A `when` is typed by what stands there: `tool send when block.at("text")?.text == "hi"` reads the
 `Json` the tool is given. An `expect` that reads the `result` of a run that is not done fails, and says how the run
@@ -12217,9 +12235,9 @@ Tempo, Honeycomb, Logfire or Datadog beside the rest of a service.
 | `run <workflow>` | the whole run | `leash.run.id`, `leash.run.status` (`done`, `failed`, `cancelled`, `waiting`), `gen_ai.usage.input_tokens` and `output_tokens` summed |
 | `workflow <name>` | a workflow, nested under its parent | `leash.addr`; the events below |
 | `workflow <name>` started as a tool | a workflow an agent started (§4, *A workflow offered as a tool*), under the `execute_tool workflow.<name>` span of the call, its steps under it | `leash.offered`, `leash.workflow` (its path), `leash.call.key`, `leash.call.tool`, `leash.call.task`, `gen_ai.agent.name`, `leash.call.outcome` (`done`, `failed`, `waiting`, `running`), `leash.call.waiting_on_person`; an event `leash.workflow.waiting` when it parks on a person |
-| `invoke_agent <task>` | a task, from its first attempt to its end | `gen_ai.operation.name`, `gen_ai.agent.name`, `gen_ai.request.model`, `leash.item` (`[2]`, the third item of a loop) |
+| `invoke_agent <task>` | a task, from its first attempt to its end | `gen_ai.operation.name`, `gen_ai.provider.name`, `gen_ai.agent.name`, `gen_ai.request.model`, `leash.item` (`[2]`, the third item of a loop) |
 | `attempt N` | each attempt of a task | the reason it was refused, as the span's error |
-| `chat <model>` | each model turn, a judge's too | `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `leash.cache_read_tokens`, `leash.money`, `leash.replayed` |
+| `chat <model>` | each model turn, a judge's too | `gen_ai.provider.name`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `leash.cache_read_tokens`, `leash.money`, `leash.replayed`; where the model had to be asked again, `leash.tries` (how often in all) and `leash.tried_again_for` (`HTTP 529`) |
 | `execute_tool <tool>` | each tool call, `ensure`'s checks too | `gen_ai.tool.name`; an error when the tool failed |
 | `ask <role>` | a question to a person, from asked to answered | `leash.ask.message`, `leash.ask.answer`, `leash.ask.by`: how long people take is the span's length |
 | `wait <time>` | a `wait`, parked or not | |
@@ -12265,6 +12283,10 @@ and the run `leash.inputs`. They are what the journal has: masked where a
 policy masks, absent for an agent of `record: result`. A text is cut at
 20,000 characters. The names of a service's own: `--service`, or
 `OTEL_SERVICE_NAME`.
+
+**A task that is not in it.** `trace: no`, in a task, leaves the task out of every trace of its runs, with its attempts, its
+model turns and the tools they called: not one span says that it was. The journal has it, and so have `leash status` and
+`leash costs`, and the run's own figures count what it used.
 
 ### Going back: a run's history, and a run forked from it
 
@@ -13028,7 +13050,7 @@ the program already says, with nothing to write for it:
   that person's, as those of a token of theirs are: the same inputs, runs and limits. The browser holds the name of a session in a cookie that no script reads
   (`HttpOnly`, `SameSite=Strict`, and over HTTPS `Secure` and of this host alone), and it counts in a call of the page itself only, not in one that another page makes.
   The session is kept beside the runs (`.signed-in`, for the server's user alone): who they are, how they are called and the claims that the program reads. Every server that shares the
-  folder knows it, *Sign out* ends it, and deleting the folder signs everybody out. *Sign out* does not sign anybody out at `ISSUER`; signing in again asks who they are where that place says it can ask (`prompt_values_supported`).
+  folder knows it, *Sign out* ends it, and deleting the folder signs everybody out. *Sign out* does not sign anybody out at `ISSUER`; to sign in again after it asks the place to ask who they are (`prompt=login`).
   A person who is taken off there stays signed in here until `lasts` is over: let it be short where that matters. A tenant's page (`/tenants/{id}/orders`) has an address
   of its own to come back to, and is there once the tenant is (`PUT /tenants/{id}`).
 
@@ -14499,8 +14521,8 @@ prints the command if it is not; `leash deploy` never stores credentials.
   rules, are played by the engine's recursion and stop at 200 deep,
   whatever the policy says. The journal of a loop with many rounds is not compacted
   (one line a round, kept for the audit), and a run resumed walks it again
-  from the first round. `repeat until` has no `while` beside it, and no
-  workflow may run itself.
+  from the first round. `repeat until` has no `while` beside it, and a
+  workflow runs itself only where it says how deep (`depth: 4`, §6).
 - **A tuple** holds two values or more, and no agent.
 - **A type that holds itself** is described to a model two levels down, then
   in words.

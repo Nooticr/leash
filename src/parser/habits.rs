@@ -806,6 +806,11 @@ impl Parser<'_> {
             "signal" => "a signal is named by a word, and says what it carries: `signal message_received: Message`".into(),
             "memory" => "a memory says what it holds and by which of its fields: `memory cases: Case by id`, `Case` being a `type`".into(),
             "expose" => "`expose` stands inside the workflow it opens: `workflow hello(name: Text) -> Text { expose \"/hello\" as owner { describe: \"...\" }  ... }`".into(),
+            "route" => "`route` stands inside the workflow it opens: `workflow hello(name: Text) -> Text { route get \"/hello/{name}\" as owner { open: yes }  ... }`".into(),
+            "page" => "a page is what a workflow's `expose` or `route` shows: `workflow hello(name: Text) -> Text { expose \"/hello\" as owner { page: yes }  ... }`".into(),
+            "access" | "limits" | "shows" | "one" => format!(
+                "`{w}` is a setting of a workflow, and stands among its first lines: `main {{ {w} ... }}`"
+            ),
             "schedule" | "every" | "on" => format!(
                 "`{w}` stands inside the workflow it begins, among its first lines: `main {{ {w} ... }}`"
             ),

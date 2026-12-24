@@ -120,6 +120,14 @@ pub fn locked<T>(
     out
 }
 
+/// Whether what `hold` said is that the lock stayed busy: nothing was done,
+/// and the same thing asked again a moment later may well be.
+pub fn busy(m: &str) -> bool {
+    m.contains(BUSY)
+}
+
+const BUSY: &str = "is locked by another writer";
+
 /// The same lock, held until the file is let go of.
 pub fn hold(lock: &Path, wait: Duration, what: &str) -> Result<std::fs::File, String> {
     if let Some(dir) = lock.parent().filter(|d| !d.as_os_str().is_empty()) {
@@ -138,10 +146,7 @@ pub fn hold(lock: &Path, wait: Duration, what: &str) -> Result<std::fs::File, St
             Ok(()) => break,
             Err(std::fs::TryLockError::WouldBlock) => {
                 if began.elapsed() > wait {
-                    return Err(format!(
-                        "{what} is locked by another writer (for more than {}s)",
-                        wait.as_secs()
-                    ));
+                    return Err(format!("{what} {BUSY} (for more than {}s)", wait.as_secs()));
                 }
                 std::thread::sleep(Duration::from_millis(15));
             }
@@ -163,5 +168,24 @@ pub fn sync_dir(dir: &Path) -> std::io::Result<()> {
     {
         let _ = dir;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod busy_tests {
+    use super::*;
+
+    #[test]
+    fn a_lock_that_stays_busy_is_told_from_what_is_wrong() {
+        let dir = std::env::temp_dir().join(format!("leash-busy-{}", std::process::id()));
+        let lock = dir.join("a.lock");
+        let held = hold(&lock, Duration::from_millis(1), "the runs of one").unwrap();
+        let m = hold(&lock, Duration::from_millis(40), "the runs of one").unwrap_err();
+        assert!(busy(&m), "{m}");
+        drop(held);
+        assert!(hold(&lock, Duration::from_millis(40), "it").is_ok());
+        let m = hold(&dir, Duration::from_millis(1), "it").unwrap_err();
+        assert!(!busy(&m), "{m}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -616,7 +616,17 @@ impl LiveHost {
                 "application/x-www-form-urlencoded".to_string(),
             ))
         };
+        // With a file among them, its inputs are the parts of a form, under
+        // the names that `as form` writes where it stands there.
+        let in_parts = match &whole {
+            None if !in_query => crate::form::of(&left, &tool.inputs, tool.form, &self.file)?,
+            _ => None,
+        };
         let (body, kind): (Option<Vec<u8>>, String) = match (alone, &whole) {
+            _ if in_parts.is_some() => {
+                let (kind, body) = in_parts.unwrap_or_default();
+                (Some(body), kind)
+            }
             _ if tool.form.is_some() => form(tool.form.unwrap_or(Repeats::Name))?,
             (Some(f), _) => (Some(f.bytes), f.mime),
             (None, Some(Value::String(text))) if as_text => (
@@ -625,13 +635,10 @@ impl LiveHost {
             ),
             (None, Some(v)) => (Some(v.to_string().into_bytes()), "application/json".into()),
             (None, None) if in_query => (None, String::new()),
-            (None, None) => match crate::form::of(&left, &tool.inputs, &self.file)? {
-                Some((kind, body)) => (Some(body), kind),
-                None => (
-                    Some(Value::Object(left.clone()).to_string().into_bytes()),
-                    "application/json".into(),
-                ),
-            },
+            (None, None) => (
+                Some(Value::Object(left.clone()).to_string().into_bytes()),
+                "application/json".into(),
+            ),
         };
         let body: Option<std::sync::Arc<[u8]>> = body.map(Into::into);
         let mut key_set = self.key_for(ep)?;
@@ -1105,6 +1112,7 @@ impl LiveHost {
                     let wait = r.header("retry-after").and_then(|v| v.parse::<u64>().ok());
                     let long = self.hold_waits && wait.is_some_and(|w| w > OWN_WAIT_SECS);
                     if matches!(code, 429 | 500 | 502 | 503 | 529) && tries < most && !long {
+                        self.goes_again(tries, &format!("HTTP {code}"));
                         wait.unwrap_or(tries * 2).min(OWN_WAIT_SECS)
                     } else {
                         return Ok(Err(Turned {
@@ -1114,7 +1122,10 @@ impl LiveHost {
                         }));
                     }
                 }
-                Err(e) if tries < most.saturating_sub(1) && !nobody_home(url, &e) => tries * 2,
+                Err(e) if tries < most.saturating_sub(1) && !nobody_home(url, &e) => {
+                    self.goes_again(tries, &crate::net::hide_in(&unreachable(url, &e)));
+                    tries * 2
+                }
                 Err(e) => return Err(crate::redact::text(&unreachable(url, &e))),
             };
             self.nap(again);
@@ -2580,11 +2591,13 @@ impl LiveHost {
         }
         headers.extend(beside(a)?);
         let v = self.post_json(a.url.as_deref().unwrap_or(""), &headers, &body)?;
+        // Beside the text, or in a `usage`, as the models' own services have it.
+        let used = |k: &str| (v[k].as_u64().or(v["usage"][k].as_u64())).unwrap_or(0);
         let mut turn = Turn {
             raw: v.clone(),
             text: v["text"].as_str().unwrap_or("").to_string(),
-            input_tokens: v["input_tokens"].as_u64().unwrap_or(0),
-            output_tokens: v["output_tokens"].as_u64().unwrap_or(0),
+            input_tokens: used("input_tokens"),
+            output_tokens: used("output_tokens"),
             ..Default::default()
         };
         for (i, c) in v["calls"].as_array().into_iter().flatten().enumerate() {

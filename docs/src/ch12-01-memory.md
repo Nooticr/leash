@@ -78,6 +78,11 @@ it for a year does not make it the program's own. So the field says
 `untrusted`, and a later task that reads the memory is treated as reading
 untrusted text.
 
+A record holds what the next run must know, **512 KB at most** as JSON: a long message and its answer; a task or a step that would write more fails, and says so.
+A list that grows with every message does not belong in one record: keep a record for each message, under a key of its own
+(`remember message(uuid()) { thread  text }`), and read them back with
+[`recall message where message.thread == thread`](#reading-and-writing-without-an-agent).
+
 ### The declaration
 
 The form:
@@ -756,7 +761,8 @@ The tests use three lines that exist for memories and sessions:
 
 - `given customer("c-42") = Profile { … }` sets what the memory held before
   the run; `given chat("t-1") = [ChatTurn { … }]` the turns of a
-  conversation.
+  conversation. Each `given` is written after the one above it, so a `recall` that gives the newest first gives the last of them
+  first.
 - `task reply when customer.visits == 3 && chat.len == 1 returns …` answers
   only if the task was given what we expect: the test fails if the read went
   wrong.

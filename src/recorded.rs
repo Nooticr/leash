@@ -40,7 +40,8 @@ struct Try {
     /// How many of its turns it was given back: those of the attempt before
     /// it, whose model could not be had.
     given: usize,
-    /// Its answer never came: another way of a race did first.
+    /// Its answer never came: another way of a race did first, or a word to
+    /// stop.
     lost: bool,
     /// What it had written when it was stopped, or stopped by itself.
     so_far: Option<String>,
@@ -113,7 +114,8 @@ enum Outside {
 #[derive(Default)]
 pub(crate) struct Tape {
     tasks: HashMap<String, Vec<Try>>,
-    /// Tasks whose every try was left behind by a race.
+    /// Tasks whose every try was left behind by a race, or was under way when
+    /// the run was told to stop.
     lost: HashSet<String>,
     /// What the model of a task had written when it was stopped.
     so_far: HashMap<String, String>,
@@ -201,6 +203,7 @@ impl Tape {
         let raced = events
             .iter()
             .any(|e| e["kind"] == "race.won" || e["kind"] == "race.failed");
+        let stopped = events.iter().any(|e| e["kind"] == "run.cancelled");
         for e in events {
             let (kind, addr) = (text(&e["kind"]), text(&e["addr"]).to_string());
             let path = text(&e["path"]).to_string();
@@ -378,7 +381,7 @@ impl Tape {
                 "task.failed" => {
                     done.insert(path);
                 }
-                "task.started" if raced => {
+                "task.started" if raced || stopped => {
                     tape.tasks.entry(path).or_default();
                 }
                 "tool.called" if d["by"].is_null() || d["by"] == "ensure" => {
@@ -534,7 +537,7 @@ impl Tape {
                     "the calls the run queued ({}) are runs of their own: the test does not answer them (`answer queued ...` does)",
                     text(&d["tool"])
                 )),
-                "memory.recalled" => tape.problem(
+                "memory.recalled" if !d["query"].is_null() => tape.problem(
                     "what the run recalled from a memory by likeness is not in the test".into(),
                 ),
                 _ => {}
@@ -546,8 +549,14 @@ impl Tape {
                 tape.outside.insert(at, time);
             }
         }
-        // What a race left behind never answered.
-        if raced {
+        // What a race left behind never answered, nor what was under way
+        // when the run was told to stop.
+        if raced || stopped {
+            let why = match (raced, stopped) {
+                (true, true) => "nobody waited for it",
+                (true, false) => "another way of the race came first",
+                (false, _) => "the run was told to stop first",
+            };
             let left: Vec<String> = tape
                 .tasks
                 .iter()
@@ -562,7 +571,7 @@ impl Tape {
                     }
                     if let Some(last) = all.last_mut() {
                         last.lost = true;
-                        last.says = Says::Fails("another way of the race came first".into());
+                        last.says = Says::Fails(why.into());
                     }
                     tape.lost.insert(step_name(&p).to_string());
                 }
@@ -912,18 +921,30 @@ fn runs_met(file: &File, events: &[Value], w: &mut Writer) -> Vec<String> {
     let mut met: Vec<(String, Value, Vec<&Value>)> = vec![];
     for e in events {
         let d = &e["data"];
-        let (workflow, which) = match text(&e["kind"]) {
-            "run.looked" | "run.stopped" | "run.spoken" => (text(&d["workflow"]), &d["which"]),
-            // The next of them that a `spawn` is given.
-            "run.spawned" => (text(&d["workflow"]), &d["run"]),
+        let workflow = text(&d["workflow"]);
+        let which = match text(&e["kind"]) {
+            "run.looked" | "run.stopped" | "run.spoken" => d["which"].clone(),
+            "run.spawned" => {
+                let wf = file.workflow(workflow);
+                let of = wf.and_then(|w| crate::others::subject(file, w, &d["inputs"]).ok()?);
+                // Of nothing, it goes by its id: the next of them that a
+                // `spawn` is given.
+                of.unwrap_or_else(|| d["child"].clone())
+            }
             _ => continue,
         };
-        match met.iter_mut().find(|(m, x, _)| m == workflow && x == which) {
+        match met
+            .iter_mut()
+            .find(|(m, x, _)| m == workflow && *x == which)
+        {
             Some((_, _, all)) => all.push(e),
-            None => met.push((workflow.to_string(), which.clone(), vec![e])),
+            None => met.push((workflow.to_string(), which, vec![e])),
         }
     }
-    let looked = |all: &[&Value]| all.iter().any(|e| e["kind"] != "run.spawned");
+    // One that a `spawn` found alive was there before this run.
+    let looked = |all: &[&Value]| {
+        (all.iter()).any(|e| e["kind"] != "run.spawned" || e["data"]["lives"] == true)
+    };
     let asked: HashSet<String> = met
         .iter()
         .filter(|(_, _, all)| looked(all))
@@ -961,7 +982,23 @@ fn runs_met(file: &File, events: &[Value], w: &mut Writer) -> Vec<String> {
             .iter()
             .find(|(at, s)| over(s) && stopped.is_none_or(|t| *at < t));
         let heard = all.iter().any(|e| e["data"]["heard"] == true);
-        let begun = all.iter().any(|e| e["kind"] == "run.spawned");
+        // The first of something that this run began is not there before it.
+        let own = wf.body.one_per.is_some();
+        let begun = (all.iter())
+            .any(|e| e["kind"] == "run.spawned" && (!own || e["data"]["lives"] == true));
+        // One that this run began itself, and only saw going on: so it does
+        // in a test that says nothing of it.
+        let its_own = own
+            && all[0]["kind"] == "run.spawned"
+            && all[0]["data"]["lives"] != true
+            && end.is_none()
+            && !heard
+            && looks.iter().all(|(_, s)| {
+                matches!(text(&s["state"]), "starting" | "running") && s["shown"].is_null()
+            });
+        if its_own {
+            continue;
+        }
         let said = match (end, last_alive) {
             (Some((at, s)), before) => {
                 let mut line = text(&s["state"]).to_string();
@@ -1740,7 +1777,7 @@ fn beginning(file: &File, events: &[Value], w: &mut Writer) -> Result<Vec<String
     let made = |e: &&Value| {
         matches!(
             e["kind"].as_str(),
-            Some("uuid.made" | "random.drawn" | "run.named" | "env.read")
+            Some("uuid.made" | "random.drawn" | "run.named" | "version.read" | "env.read")
         )
     };
     for e in events.iter().filter(made) {
@@ -1797,8 +1834,25 @@ fn beginning(file: &File, events: &[Value], w: &mut Writer) -> Result<Vec<String
     let mut left_out: Vec<String> = vec![];
     let mut rules: Vec<String> = vec![];
     let mut queues: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    // What a memory held of each, by its version, as this run last knew it.
+    let mut versions: HashMap<(String, String), u64> = HashMap::new();
+    let mut changed: Vec<String> = vec![];
     for e in events {
         let d = &e["data"];
+        let own = e["kind"] == "memory.written";
+        if own || e["kind"] == "memory.read" || e["kind"] == "memory.recalled" {
+            let name = text(&d["memory"]);
+            let one = [d.clone()];
+            let all = d["subjects"].as_array().map_or(&one[..], |a| &a[..]);
+            for s in all {
+                let (key, now) = (text(&s["key"]), s["version"].as_u64().unwrap_or(0));
+                let had = versions.insert((name.into(), key.into()), now);
+                let said = format!("`{name}({})`", quoted(key));
+                if !own && had.is_some_and(|had| now > had) && !changed.contains(&said) {
+                    changed.push(said);
+                }
+            }
+        }
         match text(&e["kind"]) {
             // What a memory held of someone when it was first read.
             "memory.read" if d["cached"] != true => {
@@ -1813,6 +1867,22 @@ fn beginning(file: &File, events: &[Value], w: &mut Writer) -> Result<Vec<String
                     false => &d["value"],
                 };
                 given(format!("{name}({})", quoted(key)), v, ty.as_ref());
+            }
+            // What a memory held of those a `where` found, the last written
+            // first: the test writes them in their order.
+            "memory.recalled" => {
+                let name = text(&d["memory"]);
+                let ty = crate::memory::read_type(file, name);
+                for s in d["subjects"].as_array().into_iter().flatten().rev() {
+                    let key = text(&s["key"]);
+                    // Its own, or read already.
+                    if s["value"]["erased"] != true && kept.insert(format!("{name}\u{0}{key}")) {
+                        given(format!("{name}({})", quoted(key)), &s["value"], ty.as_ref());
+                    }
+                }
+            }
+            "memory.written" => {
+                kept.insert(format!("{}\u{0}{}", text(&d["memory"]), text(&d["key"])));
             }
             // Done earlier in this very run, the test does it too.
             "once.found" if !d["input"].is_null() && d["run"] != first["data"]["id"] => {
@@ -1893,6 +1963,12 @@ fn beginning(file: &File, events: &[Value], w: &mut Writer) -> Result<Vec<String
             )),
             _ => {}
         }
+    }
+    if !changed.is_empty() {
+        left_out.push(format!(
+            "another run changed {} while this one went on: the test has it as this one read it first",
+            changed.join(", ")
+        ));
     }
     w.notes.extend(left_out);
     out.extend(held);
@@ -1982,7 +2058,14 @@ fn ending(events: &[Value]) -> (&'static str, Value) {
 }
 
 /// The lines that say what must be true of the run at its end.
-fn expected(file: &File, events: &[Value], played: &[Value], w: &mut Writer) -> Vec<String> {
+/// `given`: those that say what was there before it.
+fn expected(
+    file: &File,
+    events: &[Value],
+    played: &[Value],
+    given: &[String],
+    w: &mut Writer,
+) -> Vec<String> {
     let (state, result) = ending(events);
     let (_, again) = ending(played);
     let mut out = vec![format!("expect {state}")];
@@ -2041,7 +2124,19 @@ fn expected(file: &File, events: &[Value], played: &[Value], w: &mut Writer) -> 
             "ask.timeout" | "signal.timeout" | "race.won" | "context.trimmed" => {
                 format!("expect event {kind}")
             }
-            "run.spawned" => format!("expect begun {}", text(&e["data"]["workflow"])),
+            "run.spawned" => {
+                // Given to the test as there already, it is not begun.
+                let d = &e["data"];
+                let name = text(&d["workflow"]);
+                let one = file.workflow(name).filter(|w| w.body.one_per.is_some());
+                let of = one.and_then(|w| crate::others::subject(file, w, &d["inputs"]).ok()?);
+                let there = of.and_then(|of| lit(&of, None, file, 2).ok());
+                let there = there.map(|of| format!("given {name}({of}) "));
+                if there.is_some_and(|g| given.iter().any(|l| l.starts_with(&g))) {
+                    continue;
+                }
+                format!("expect begun {name}")
+            }
             "signal.emitted" => format!("expect emitted {}", text(&e["data"]["signal"])),
             "handler.called" => format!("expect called {}", text(&e["data"]["handler"])),
             "run.stopped" | "run.spoken" if e["data"]["heard"] == true => {
@@ -2194,14 +2289,14 @@ pub fn written(
             .map(|e| crate::testing::plan_order(text(&e["addr"])))
     });
 
-    let mut lines = begin;
+    let mut lines = begin.clone();
     let mut said = vec![];
     w.tools(&tape, &mut said);
     w.tasks(&tape, &mut said);
     w.judges(&tape, &mut said);
     lines.extend(said);
     lines.extend(tape.lines.iter().cloned());
-    lines.extend(expected(file, events, &played.journal, &mut w));
+    lines.extend(expected(file, events, &played.journal, &begin, &mut w));
     let test = block(&name, &lines);
     let test = crate::format::format(&test).unwrap_or(test);
 

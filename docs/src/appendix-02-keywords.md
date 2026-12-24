@@ -289,7 +289,7 @@ the places listed.
 | `tenant` | the profile of the client business the run is for | in a program that declares tenants |
 | `received` | the signals that began the run: `id`, `at`, `by`, `priority` | in a workflow that listens for a signal ([Waiting](ch11-02-waiting.md)) |
 
-`uuid()`, `random(a, b)`, `run_id()`, `env("NAME")` and `now()` are steps, written `let id = uuid()` and `let at = now()`:
+`uuid()`, `random(a, b)`, `run_id()`, `run_version()`, `env("NAME")` and `now()` are steps, written `let id = uuid()` and `let at = now()`:
 what they give is written on the run's journal, and is the same when the run is
 played again ([Locks and unique ids](ch12-04-locks.md), [Side by
 side](ch11-05-side-by-side.md#what-time-it-is-now)).

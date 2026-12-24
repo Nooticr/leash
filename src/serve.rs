@@ -3434,7 +3434,11 @@ fn begin_ready(
                 continue;
             }
         }
-        let id = format!("{prefix}{now}");
+        // Named for the moment it begins, and not for the moment this look
+        // did: work added while the queues were read is work this run sees,
+        // and must not count as newer than it (`ready_hold`).
+        let begins = chrono::Utc::now().timestamp_millis().max(0) as u64;
+        let id = format!("{prefix}{}", begins.max(now));
         let origin = json!({"ready": queue});
         let ahead = server.program.file.workflow(&wf).is_some_and(|w| {
             w.body
@@ -3818,6 +3822,9 @@ fn respond_with(
         // One header, one line, whatever a value holds.
         let v: String = v.chars().filter(|c| !c.is_control()).collect();
         head.push_str(&format!("{k}: {v}\r\n"));
+    }
+    if status == 503 && !headers.iter().any(|(k, _)| *k == "retry-after") {
+        head.push_str("retry-after: 1\r\n");
     }
     // One write: a connection kept open is not left waiting on a piece.
     head.push_str("\r\n");
@@ -4350,6 +4357,11 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                     "waiting_on": s["pending"].as_array().map(|p| p.len()).unwrap_or(0), "cost": s["cost"],
                     "started_at": s["started_at"], "ended_at": s["ended_at"],
                 });
+                for k in ["of", "shown"] {
+                    if !s[k].is_null() {
+                        run[k] = s[k].clone();
+                    }
+                }
                 if let Some(name) = &called {
                     let calls: Vec<Value> = crate::trace::read(&path)
                         .map(|evs| crate::offered::calls(&evs))
@@ -5061,12 +5073,12 @@ fn post_signal(
         by,
         id,
     ) {
-        Err(m) => (400, json!({"error": m})),
+        Err(m) => (asked_code(&m), json!({"error": m})),
         // The one workflow it was for cannot take it.
         Ok(received) if received.nobody() && !received.refused.is_empty() => {
             let (w, why) = &received.refused[0];
             (
-                400,
+                asked_code(why),
                 json!({"error": format!("`{w}` does not begin: {why}")}),
             )
         }
@@ -5732,7 +5744,7 @@ fn start(server: &Arc<Server>, stream: &Conn, req: &Request) -> std::io::Result<
     if let Some(m) = beside_inputs(b, &known) {
         return respond(stream, 400, &json!({"error": m}));
     }
-    let wf = match server.program.startable(b["workflow"].as_str()) {
+    let wf = match server.program.to_begin(b["workflow"].as_str()) {
         Ok(w) => w,
         Err(m) => return respond(stream, 400, &json!({"error": m})),
     };
@@ -5937,7 +5949,8 @@ fn forked(server: &Arc<Server>, from: &str, path: &str, b: &Value) -> Result<Val
     let mut code = None;
     let mut may = |inputs: &Value| {
         code = Some(400);
-        if let Some(run) = one_lives(server, &wf.name, inputs, &id)? {
+        let living = one_lives(server, &wf.name, inputs, &id);
+        if let Some(run) = living.inspect_err(|m| code = Some(asked_code(m)))? {
             code = Some(409);
             return Err(crate::others::taken(wf, &run));
         }
@@ -5978,7 +5991,7 @@ fn answer_living(
             200,
             &json!({"id": run, "workflow": wf.name, "plan": server.program.plan, "new": false, "lives": true}),
         )),
-        Err(m) => Some(respond(stream, 400, &json!({"error": m}))),
+        Err(m) => Some(respond(stream, asked_code(&m), &json!({"error": m}))),
     }
 }
 
@@ -6201,6 +6214,16 @@ fn one_lives(
     )
 }
 
+/// The status of a refusal of what was asked: the asker's to put right (400),
+/// but for a place that stayed busy (503), where the same thing sent again is
+/// taken.
+fn asked_code(m: &str) -> u16 {
+    match crate::durable::busy(m) {
+        true => 503,
+        false => 400,
+    }
+}
+
 /// The status a refusal to begin a run is answered with: a tenant over its
 /// quota is told to wait (429), one with no usable profile cannot be served
 /// (422), anything else is the server's.
@@ -6211,6 +6234,8 @@ fn begin_code(m: &str) -> u16 {
         } else {
             422
         }
+    } else if crate::durable::busy(m) {
+        503
     } else {
         500
     }
@@ -7376,10 +7401,12 @@ fn shut_out(
 ) -> (u16, String) {
     let Some(s) = &e.signed_in else {
         headers.push(("www-authenticate", "Bearer".into()));
-        return (
-            401,
-            "takes a bearer token: `Authorization: Bearer ...`".into(),
-        );
+        // Which of the two is no secret: whoever asks knows what it sent.
+        let why = match req.token {
+            None => "takes a bearer token: `Authorization: Bearer ...`",
+            Some(_) => "takes another bearer token than the one it was sent",
+        };
+        return (401, why.into());
     };
     let issuer = crate::net::hide(&s.issuer.now().unwrap_or_default());
     match shut {
@@ -7922,7 +7949,7 @@ fn start_exposed(
                 None,
             ))
         }
-        Err(m) => return Err((400, m, None)),
+        Err(m) => return Err((asked_code(&m), m, None)),
     }
     // Counted here: looking at a run costs nothing, beginning one does.
     if let Err(secs) = lock(&server.limiter).take(e, who) {

@@ -294,11 +294,12 @@ fn lives(dir: &Path, id: &str, since: u64, now: u64) -> bool {
             young || PathBuf::from(format!("{}.launch", path.display())).exists()
         }
         // One whose journal cannot be read is not known to be over.
-        Ok(_) => match crate::journal::Journal::existing(&path.to_string_lossy()) {
-            Ok(j) => match j.goes_on() {
+        Ok(_) => match crate::journal::ending(&path) {
+            Ok(e) => match e.over.as_ref().map(|o| o["data"]["goes_on"].as_str()) {
                 // It hands over: the next one takes its place as it begins.
-                Some(next) => next != id && lives(dir, next, since.max(j.last_at()), now),
-                None => j.ended().is_none() && j.cancelled().is_none(),
+                Some(Some(next)) => next != id && lives(dir, next, since.max(e.last_at), now),
+                Some(None) => false,
+                None => true,
             },
             Err(_) => true,
         },

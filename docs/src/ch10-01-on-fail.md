@@ -651,7 +651,8 @@ test "an order the shop does not know" {
 `stock` has an `on fail` of its own, which says how it ends and nothing of trying again: it has
 the retries of `calls` first, and then goes on without. One that says its own (`on fail { retry 1
 skip }`) has those alone. It says
-nothing of time, so its `within` is the 20 seconds of the others. `skip` cannot stand in
+nothing of time, so its `within` is the 20 seconds of the others. Those 20 seconds are for one try of the program's, all in all: the
+engine asks a busy service again by itself within them ([`tries:`](ch08-01-declaring.md)). `skip` cannot stand in
 `calls`: going on without an answer is for each call to say, since its type is
 optional then.
 

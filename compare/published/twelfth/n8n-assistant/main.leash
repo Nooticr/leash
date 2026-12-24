@@ -1,0 +1,372 @@
+// A personal assistant: every weekday at eight it reads the mail, the calendar and Slack,
+// and sends one briefing. Four agents, one after the other; only the program writes.
+
+import "prompts/email.md" as email_brief
+import "prompts/follow_up.md" as follow_up_brief(now: Text)
+import "prompts/slack.md" as slack_brief
+import "prompts/orchestrator.md" as orchestrator_brief(now: Text, email_report: Text, follow_up_report: Text, slack_report: Text)
+
+zone "Europe/London"
+use roles { owner }
+
+// ---- the agents ----
+
+agent sonnet(brief: Text) {
+  provider:   anthropic
+  url:        ANTHROPIC_URL
+  key:        ANTHROPIC_API_KEY
+  model:      "claude-sonnet-5-5"
+  max_tokens: 16384
+  system:     brief
+  on fail { notify owner "The briefing stopped: {failure_reason}"  abort }
+}
+
+agent slack_assistant from sonnet { max_turns: 20 }
+
+agent follow_up_assistant(brief: Text) {
+  provider:  anthropic
+  url:       ANTHROPIC_URL
+  key:       ANTHROPIC_API_KEY
+  model:     "claude-opus-4-8"
+  max_turns: 50
+  system:    brief
+  on fail { notify owner "The briefing stopped: {failure_reason}"  abort }
+}
+
+/// The last fifty exchanges of the email assistant, kept from one day to the next.
+session inbox by who { window 50 turns  keep 365d }
+
+/// Two runs on the same day take turns to read and add to it.
+lock mind(who: Text)
+
+// ---- Gmail ----
+
+type Header { name: Text, value: Text }
+type Payload { headers: List<Header> }
+type Mail { id: Text, threadId: Text, labelIds: List<Text>?, snippet: Text, payload: Payload? }
+type MailRef { id: Text }
+type MailPage { messages: List<MailRef>?, nextPageToken: Text? }
+type Box = "fyi" | "to_respond" | "sent"
+
+api gmail {
+  url: GMAIL_URL
+  oauth { token: "https://oauth2.googleapis.com/token"  client: GOOGLE_CLIENT  secret: GOOGLE_SECRET  refresh: GOOGLE_REFRESH }
+  tool list_fyi(maxResults: Int, pageToken: Text?) -> MailPage get "/messages?labelIds=Label_5151750749488724401&labelIds=Label_7518716752151077752&q=is:unread" "Unread mail, FYI."
+  tool list_to_respond(maxResults: Int, pageToken: Text?) -> MailPage get "/messages?labelIds=Label_5151750749488724401&labelIds=UNREAD&q=is:unread" "Unread mail to answer."
+  tool list_sent(q: Text, maxResults: Int, pageToken: Text?) -> MailPage get "/messages?labelIds=SENT" "Sent mail."
+  tool read_mail(id: Text) -> Mail untrusted get "/messages/{id}?format=metadata" "One message."
+}
+
+/// The messages of one box: a first page of fifty, or all of them.
+workflow mails(box: Box, q: Text, all: Bool) -> List<Mail> {
+  let most = if all { 500 } else { 50 }
+  found = repeat until !all || token == none {
+    let at = previous(token)
+    page = match box {
+      "fyi" => { call list_fyi(maxResults: most, pageToken: at) -> p: MailPage  yield p }
+      "to_respond" => { call list_to_respond(maxResults: most, pageToken: at) -> p: MailPage  yield p }
+      "sent" => { call list_sent(q: q, maxResults: most, pageToken: at) -> p: MailPage  yield p }
+    }
+    let token = page.nextPageToken
+    let refs = (previous(refs) ?? []) + (page.messages ?? [])
+    yield refs
+  }
+  read = for r in found parallel 8 {
+    call read_mail(id: r.id) -> m: Mail
+    yield m
+  }
+  return read
+}
+
+/// Unread emails labelled FYI.
+workflow unread_emails_fyi(return_all: Bool) -> List<Mail> {
+  run mails(box: "fyi", q: "", all: return_all) -> found
+  return found
+}
+
+/// Unread emails labelled To Respond.
+workflow unread_emails_to_respond(return_all: Bool) -> List<Mail> {
+  run mails(box: "to_respond", q: "", all: return_all) -> found
+  return found
+}
+
+/// One email, by its message id.
+workflow get_email(message_id: Text) -> Mail {
+  call read_mail(id: message_id) -> m: Mail
+  return m
+}
+
+/// The emails Max sent to an address.
+workflow check_sent(email: Text) -> List<Mail> {
+  run mails(box: "sent", q: "to:{email}", all: false) -> found
+  return found
+}
+
+// ---- Google Calendar ----
+
+type EventPage { items: List<Json>?, nextPageToken: Text? }
+
+api calendar {
+  url: CALENDAR_URL
+  oauth { token: "https://oauth2.googleapis.com/token"  client: GOOGLE_CLIENT  secret: GOOGLE_SECRET  refresh: GOOGLE_REFRESH }
+  tool list_events(timeMin: Text, timeMax: Text, maxResults: Int, pageToken: Text?) -> EventPage untrusted get "/events?singleEvents=true" "Events between two moments."
+}
+
+/// `2024-05-14 11:35:31`, or a moment as Google writes one.
+fn moment_of(t: Text) -> Text {
+  let day = t.to_date ?? ""
+  let hour = t.capture(r"(\d{2}:\d{2})(:\d{2})?") ?? "00:00"
+  let seconds = t.capture(r"\d{2}:\d{2}:(\d{2})")?.int ?? 0
+  if t.is_moment { t } else { day.moment_at(hour, "Europe/London").add_seconds(seconds) }
+}
+
+/// The meetings of Max's calendar between two moments (`YYYY-MM-DD HH:MM:SS`).
+workflow google_calendar(after: Text, before: Text, return_all: Bool) -> List<Json> {
+  if after.to_date == none || before.to_date == none { fail "write the two moments as YYYY-MM-DD HH:MM:SS" }
+  let most = if return_all { 2500 } else { 50 }
+  found = repeat until !return_all || token == none {
+    call list_events(timeMin: moment_of(after), timeMax: moment_of(before), maxResults: most, pageToken: previous(token)) -> page: EventPage
+    let token = page.nextPageToken
+    let events_so_far = (previous(events_so_far) ?? []) + (page.items ?? [])
+    yield events_so_far
+  }
+  return found
+}
+
+// ---- Fireflies ----
+
+api fireflies {
+  url: FIREFLIES_URL
+  key: FIREFLIES_TOKEN
+  tool graphql(query: Text, variables: Json) -> Json untrusted reads post "/graphql" "Asks Fireflies."
+}
+
+/// Use this to fetch my call recordings and transcripts from my FireFlies account. Add the participant email to fetch the transcript.
+///
+/// When using the Fetch FireFlies tool ensure you add the participant email from the meeting you get via the Google Calender tool.
+workflow fetch_fireflies(email: Text) -> Json {
+  call graphql(
+    query: "query Transcripts($participantEmail: String) \{ transcripts(participant_email: $participantEmail) \{ id title date duration participants host_email organizer_email transcript_url summary \{ action_items keywords overview short_summary \} \} \}",
+    variables: { participantEmail: email }
+  ) -> found: Json
+  return found
+}
+
+// ---- Slack ----
+
+api slack {
+  url: SLACK_URL
+  tries: 1      // Slack knows no Idempotency-Key: a message asked for again is a second message
+  key: SLACK_TOKEN
+  tool search_messages(query: Text) -> Json untrusted get "/search.messages" "Searches Slack."
+  tool users_info(user: Text) -> Json untrusted get "/users.info" "One person on Slack."
+  tool post_message(channel: Text, text: Text) -> Json once post "/chat.postMessage" "Sends a message."
+}
+
+/// The messages that mention Max.
+workflow check_slack_mentions(max: Text) -> Json {
+  call search_messages(query: "@{max}") -> found: Json
+  return found
+}
+
+/// What Max wrote in one channel, by the channel's id.
+workflow check_thread_mentions(channel_id: Text) -> Json {
+  call search_messages(query: "in:<#{channel_id}> from:me") -> found: Json
+  return found
+}
+
+/// A Slack user, by id.
+workflow get_user(user: Text) -> Json {
+  call users_info(user: user) -> found: Json
+  return found
+}
+
+// ---- the To-Do's sheet ----
+
+api sheet {
+  url: TODO_SHEET_URL
+  tries: 1      // nor does Google Sheets: a row asked for again is a second row
+  oauth { token: "https://oauth2.googleapis.com/token"  client: GOOGLE_CLIENT  secret: GOOGLE_SECRET  refresh: GOOGLE_REFRESH }
+  tool previous_to_do() -> Json untrusted get "/values/Sheet1" "Every row of the To-Do's sheet."
+  tool add_row(values: List<List<Text>>) -> Json once post "/values/Sheet1:append?valueInputOption=USER_ENTERED" "Adds a row to the To-Do's sheet."
+}
+
+// ---- the day ----
+
+fn two(n: Int) -> Text { if n < 10 { "0{n}" } else { "{n}" } }
+
+/// The moment as a clock in London shows it, with its distance from UTC: `2027-07-01T09:00:00+01:00`.
+fn local(at: Text) -> Text {
+  let wall = "{at.day_in("Europe/London")}T{at.time_in("Europe/London")}"
+  let there = "{at.day_in("UTC")}T{at.time_in("UTC")}:00Z"
+  let ahead = there.minutes_until("{wall}:00Z")
+  let seconds = at.capture(r"T\d{2}:\d{2}:(\d{2})") ?? "00"
+  "{wall}:{seconds}+{two(ahead / 60)}:{two(ahead % 60)}"
+}
+
+workflow main(max: Text = "U057SEMAP6J") -> Text {
+  label: "Email - PA"
+  schedule cron "0 8 * * 1-5" as owner
+
+  hold mind("1") {
+    task triage -> email_report: Text {
+      by:        sonnet(email_brief)
+      prompt:    "Run the task. "
+      history:   inbox
+      reads:     [inbox("1")]
+      remembers: inbox("1") { user: "Run the task. ", assistant: email_report }
+      tools:     [get_email, unread_emails_fyi, unread_emails_to_respond, check_sent]
+      ensure email_report.exists
+    }
+  }
+
+  let then = now()
+  task follow_up -> follow_up_report: Text {
+    by:     follow_up_assistant(follow_up_brief(now: local(then)))
+    prompt: "Run the task."
+    tools:  [google_calendar, check_sent, fetch_fireflies]
+    ensure follow_up_report.exists
+  }
+
+  task slack_triage -> slack_report: Text {
+    by:     slack_assistant(slack_brief)
+    prompt: "Run the task."
+    tools:  [check_slack_mentions(max: max), check_thread_mentions, get_user]
+    ensure slack_report.exists
+  }
+
+  let at = now()
+  task orchestrate -> briefing: Text {
+    by:     sonnet(orchestrator_brief(local(at), email_report, follow_up_report, slack_report))
+    prompt: "Run the task."
+    tools:  [previous_to_do]
+    ensure briefing.exists
+  }
+
+  let stamped = now()
+  let safe = briefing.vouch("it goes to Max alone, in their own sheet and their own Slack")
+  call add_row(values: [[local(stamped), safe]]) -> row: Json
+  call post_message(channel: max, text: "Hi Max,  \n\n{safe}") -> sent: Json
+  if !(sent.at("ok")?.bool ?? false) { fail "Slack did not take the message: {sent.at("error")?.text ?? "no reason given"}" }
+  return briefing
+}
+
+// ---- tests ----
+
+fn a_mail(id: Text, from: Text, about: Text) -> Mail {
+  Mail { id: id, threadId: "t-{id}", labelIds: ["SENT"], snippet: about, payload: Payload { headers: [Header { name: "From", value: from }, Header { name: "Subject", value: about }] } }
+}
+
+test "a whole day: four agents, one row, one message" {
+  clock "2027-01-11T08:00:00Z"
+  run main() as owner
+  tool list_fyi when pageToken == none returns MailPage { messages: [MailRef { id: "m1" }], nextPageToken: "p2" }
+  tool list_fyi when pageToken == "p2" returns MailPage { messages: [MailRef { id: "m2" }] }
+  tool list_to_respond returns MailPage {}
+  tool list_sent when q == "to:bo@nord.example" returns MailPage { messages: [MailRef { id: "s1" }] }
+  tool read_mail when id == "m1" returns a_mail("m1", "bo@nord.example", "Partnership?")
+  tool read_mail when id == "m2" returns a_mail("m2", "cy@sud.example", "Newsletter")
+  tool read_mail when id == "s1" returns a_mail("s1", "max@trigify.io", "Re: hello")
+  task triage
+    calls unread_emails_fyi(return_all: true) calls unread_emails_to_respond(return_all: false)
+    then calls check_sent(email: "bo@nord.example")
+    then returns "HIGH: Bo asks about a partnership."
+  tool list_events returns EventPage { items: [{ summary: "Sales Call for Trigify", attendees: [{ email: "bo@nord.example" }] }] }
+  tool graphql returns { data: { transcripts: [] } }
+  task follow_up
+    calls google_calendar(after: "2027-01-08 00:00:00", before: "2027-01-11 23:59:59", return_all: true)
+    then calls fetch_fireflies(email: "bo@nord.example")
+    then returns "Potential Issue: no Fireflies transcript was found."
+  tool search_messages when query == "@U057SEMAP6J" returns { ok: true, messages: { matches: [{ user: "U1", text: "ping", channel: { id: "C1" } }] } }
+  tool search_messages when query == "in:<#C1> from:me" returns { ok: true, messages: { matches: [] } }
+  tool users_info returns { ok: true, user: { name: "graham" } }
+  task slack_triage
+    calls check_slack_mentions()
+    then calls check_thread_mentions(channel_id: "C1") calls get_user(user: "U1")
+    then returns "HIGH PRIORITY: Graham, DocuSign."
+  tool previous_to_do returns { values: [["Date", "To-Do"]] }
+  task orchestrate calls previous_to_do() then returns "🚨 Sign DocuSign."
+  tool add_row returns { updates: { updatedRows: 1 } }
+  tool post_message returns { ok: true }
+  expect done
+  expect told triage "Run the task. "
+  expect told orchestrate "Run the task."
+  expect called list_events(timeMin: "2027-01-08T00:00:00Z", timeMax: "2027-01-11T23:59:59Z")
+  expect called graphql(variables: { participantEmail: "bo@nord.example" })
+  expect called add_row(values: [["2027-01-11T08:00:00+00:00", "🚨 Sign DocuSign."]]) then post_message
+  expect called post_message(channel: "U057SEMAP6J", text: "Hi Max,  \n\n🚨 Sign DocuSign.")
+  expect called read_mail 3 times
+}
+
+test "an agent that fails stops the day: no row, no message" {
+  run main() as owner
+  task triage returns "Nothing urgent."
+  task follow_up fails "400 bad request"
+  expect failed
+  expect !called add_row
+  expect !called post_message
+}
+
+test "no row, no message" {
+  run main() as owner
+  task triage returns "Nothing urgent."
+  task follow_up returns "Nothing to follow."
+  task slack_triage returns "Nothing unanswered."
+  task orchestrate returns "A quiet day."
+  tool add_row fails "403 the sheet is locked"
+  expect failed "locked"
+  expect !called post_message
+}
+
+test "Slack says no with a 200: the run says so" {
+  run main() as owner
+  task triage returns "Nothing urgent."
+  task follow_up returns "Nothing to follow."
+  task slack_triage returns "Nothing unanswered."
+  task orchestrate returns "A quiet day."
+  tool add_row returns {}
+  tool post_message returns { ok: false, error: "channel_not_found" }
+  expect failed "channel_not_found"
+}
+
+test "the email assistant remembers yesterday, and the others do not" {
+  run main() as owner
+  task triage returns "Bo waits for a contract."
+  task follow_up returns "Nothing to follow."
+  task slack_triage returns "Nothing unanswered."
+  task orchestrate returns "A quiet day."
+  tool add_row returns {}
+  tool post_message returns { ok: true }
+  later 1d
+  run main() as owner
+  task triage when inbox.len == 1 returns "Bo still waits."
+  expect told triage "Bo waits for a contract."
+  expect !told slack_triage "Bo waits for a contract."
+  expect told orchestrate "Run the task."
+  expect inbox.first.len == 2
+}
+
+test "a tool that fails is told to the agent, which goes on" {
+  run main() as owner
+  tool read_mail fails "404 not found"
+  task triage calls get_email(message_id: "gone") then returns "One email could not be read."
+  task follow_up calls google_calendar(after: "last week", before: "now", return_all: false) then returns "Nothing to follow."
+  task slack_triage returns "Nothing unanswered."
+  task orchestrate returns "A quiet day."
+  tool add_row returns {}
+  tool post_message returns { ok: true }
+  expect done
+  expect !called list_events
+}
+
+test "in summer the row holds London's time" {
+  clock "2027-07-01T07:00:09Z"
+  run main() as owner
+  task triage returns "Nothing urgent."
+  task follow_up returns "Nothing to follow."
+  task slack_triage returns "Nothing unanswered."
+  task orchestrate returns "A quiet day."
+  tool add_row returns {}
+  tool post_message returns { ok: true }
+  expect called add_row(values: [["2027-07-01T08:00:09+01:00", "A quiet day."]])
+}

@@ -1,0 +1,174 @@
+// A CSV import begun by an event; its status and output are asked over HTTP by the
+// event's id, the way Inngest's REST API answers.
+
+use roles { owner, app }
+
+policy {
+  limit rounds unlimited                       // the wait for an output has no end of its own
+  egress allow ["s3.amazonaws.com", "http://s3.amazonaws.com", "api.inngest.com", "127.0.0.1", "http://127.0.0.1"]
+}
+
+// ---- what is sent, and what comes back
+
+type Event    { name: Text, data: Json }
+type Sent     { ids: List<Text> }
+type Upload   { file: Url, userId: Text }
+type Uploaded { id: Text, data: Json }
+type Counts   { status: Text, processedItems: Int, failedItems: Int }
+
+type RunView {
+  run_id: Text, run_started_at: Text?, function_id: Text, function_version: Int
+  environment_id: Text, event_id: Text, status: Text, ended_at: Text?, output: Json?
+}
+type Runs { data: List<RunView> }
+
+signal csv_uploaded: Uploaded
+
+// ---- the function
+
+api files { tool download(to: Url) -> Text untrusted get "{to}" "The CSV file at its address." }
+
+workflow process_csv(event: Uploaded) -> Counts {
+  on signal csv_uploaded as app
+  one per event.id
+  let upload = Upload.from_json(event.data.to_json)
+  call download(to: upload.file) -> csv: Text
+  let columns = csv_header(csv).len
+  let (good, bad) = csv_rows(csv).partition(r => r.len == columns && r.all(c => !c.is_blank))
+  return Counts { status: "success", processedItems: good.len, failedItems: bad.len }
+}
+
+// ---- sending an event
+
+workflow send_event(event: Event) -> Sent {
+  route post "/e" as app { key: INNGEST_EVENT_KEY  body: event }
+  let id = uuid()
+  if event.name == "imports/csv.uploaded" {
+    emit csv_uploaded(Uploaded { id: id, data: event.data })
+  }
+  return Sent { ids: [id] }
+}
+
+// ---- its runs, by the event's id
+
+fn shown_as(state: Text) -> Text = match state {
+  "done" => "Completed"
+  "failed" => "Failed"
+  "cancelled" => "Cancelled"
+  _ => "Running"
+}
+
+workflow list_event_runs(event_id: Text) -> Runs {
+  route get "/v1/events/{event_id}/runs" as app { key: INNGEST_SIGNING_KEY }
+  let r = process_csv.status(event_id)
+  if r.state == "none" { return Runs { data: [] } }
+  return Runs { data: [RunView {
+        run_id: r.run ?? "", run_started_at: r.began, function_id: "process-csv-upload", function_version: 1
+        environment_id: "production", event_id: event_id, status: shown_as(r.state)
+        ended_at: r.ended, output: r.result
+    }] }
+}
+
+// ---- the caller's side
+
+api inngest {
+  url: INNGEST_API
+  key: INNGEST_SIGNING_KEY
+  tool get_runs(event_id: Text) -> Runs get "/v1/events/{event_id}/runs" "The runs an event began."
+}
+
+api events {
+  url: INNGEST_API
+  key: INNGEST_EVENT_KEY
+  tool send(event: Event) -> Sent post "/e" body event "Sends an event."
+}
+
+workflow run_output(event_id: Text) -> RunView {
+  last = repeat until first.status == "Completed" {
+    if round > 1 { wait 1s }
+    call get_runs(event_id: event_id) -> got: Runs
+    let first = got.data.at(1)
+    if round > 1 && (first.status == "Failed" || first.status == "Cancelled") { fail "Function run {first.status}" }
+    yield first
+  }
+  return last
+}
+
+main(file: Url = "http://s3.amazonaws.com/acme-uploads/user_0xp3wqz7vumcvajt/JVLO6YWS42IXEIGO.csv", user: Text = "user_0xp3wqz7vumcvajt") -> Json? {
+  call send(event: Event { name: "imports/csv.uploaded", data: { file: file, userId: user } }) -> sent: Sent
+  run run_output(sent.ids.at(1)) -> ended
+  say ended.output
+  return ended.output
+}
+
+// ---- tests
+
+test "an import counts what it took and what it could not" {
+  run process_csv(event: Uploaded { id: "e-1", data: { file: "http://s3.amazonaws.com/a.csv", userId: "u" } }) as app
+  tool download returns "sku,price\nA,10\nB,\nC,12\nD\n"
+  expect result == Counts { status: "success", processedItems: 2, failedItems: 2 }
+}
+
+test "an event is taken at once, and its id given back" {
+  run send_event(event: Event { name: "imports/csv.uploaded", data: { file: "http://s3.amazonaws.com/a.csv", userId: "u" } }) as app
+  given id = "01HWAV"
+  expect result.ids == ["01HWAV"]
+  expect begun process_csv
+}
+
+test "an event nobody listens to has no runs" {
+  run send_event(event: Event { name: "imports/other", data: {} }) as app
+  expect !begun process_csv
+}
+
+test "the runs of an event that is done" {
+  given process_csv("01HWAV") done returns Counts { status: "success", processedItems: 98, failedItems: 2 }
+  run list_event_runs(event_id: "01HWAV") as app
+  expect result.data.len == 1
+  expect result.data.at(1).status == "Completed"
+  expect result.data.at(1).output?.at("processedItems")?.int == 98
+}
+
+test "an event with no run has an empty list" {
+  run list_event_runs(event_id: "nobody") as app
+  expect result.data == []
+}
+
+fn seen(status: Text, output: Json?) -> Runs = Runs { data: [RunView {
+      run_id: "r", run_started_at: none, function_id: "f", function_version: 12, environment_id: "e"
+      event_id: "01HWAV", status: status, ended_at: none, output: output
+  }] }
+
+test "it is triggered, and its output waited for, a second at a time" {
+  run main() as owner
+  tool send returns Sent { ids: ["01HWAV"] }
+  tool get_runs returns seen("Running", none) then returns seen("Running", none)
+    then returns seen("Completed", { status: "success", processedItems: 98, failedItems: 2 })
+  later 1s
+  later 1s
+  expect done
+  expect called get_runs 3 times
+  expect result?.at("processedItems")?.int == 98
+}
+
+test "a run that failed is an error, told at the second look" {
+  run run_output(event_id: "01HWAV") as owner
+  tool get_runs returns seen("Failed", none)
+  later 1s
+  expect failed "Function run Failed"
+  expect called get_runs 2 times
+}
+
+test "a run that was cancelled is an error too" {
+  run run_output(event_id: "01HWAV") as owner
+  tool get_runs returns seen("Running", none) then returns seen("Cancelled", none)
+  later 1s
+  expect failed "Function run Cancelled"
+}
+
+test "an event with no run fails the caller at once" {
+  run run_output(event_id: "nobody") as owner
+  tool get_runs returns Runs { data: [] }
+  expect failed
+  expect called get_runs 1 times
+}

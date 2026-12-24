@@ -108,7 +108,7 @@ const AGENT: [&str; 38] = [
 ];
 
 /// What a task is given.
-const TASK: [&str; 22] = [
+const TASK: [&str; 23] = [
     "label",
     "by",
     "system",
@@ -124,6 +124,7 @@ const TASK: [&str; 22] = [
     "example",
     "empty",
     "unchecked",
+    "trace",
     "best",
     "ensure",
     "should",

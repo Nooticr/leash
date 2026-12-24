@@ -665,10 +665,6 @@ fn a_body_is_the_fields_of_a_form() {
             "a `get` has no body",
         ),
         (
-            "tool t(a: File) -> Text once post \"/x\" as form \"T.\"",
-            "carries no file",
-        ),
-        (
             "tool t(a: List<Text>) -> Text once post \"/x\" body a as form \"T.\"",
             "`a` has no fields with names",
         ),

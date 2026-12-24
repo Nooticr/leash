@@ -1,14 +1,14 @@
 # Published workflows, written by readers of the book
 
 The other pages of this folder were written by whoever knows Leash best. This one asks what
-somebody else can do with it. In ten rounds, AI agents that had never seen Leash were given the book, the
+somebody else can do with it. In twelve rounds, AI agents that had never seen Leash were given the book, the
 compiler and the pages where other projects show their workflows, and told to read nothing
 of this repository. What they found missing or broken was then repaired, and the next round began with others.
-Here are the 158 programs they wrote, of 113 workflows, with their verdicts.
+Here are the 170 programs they wrote, of 125 workflows, with their verdicts.
 
-**In short.** All 158 run, and none of the workflows was out of reach as a whole. Few are the original in everything: of what
-somebody outside can notice, the last round found 82% the same or as good as the same, on pages nobody had tried and after a second reader
-of six of the twelve, and called one thing in 263 not possible.
+**In short.** All 170 run, and none of the workflows was out of reach as a whole. Few are the original in everything: of what
+somebody outside can notice, the last round found 89% the same or as good as the same, on pages nobody had tried and after a second reader
+of six of the twelve, and called one thing in 279 not possible. For the six that were read twice it is 82%, and that is the figure to go by.
 
 ## The first and the second round
 
@@ -26,7 +26,7 @@ These are their words, and not ours. No verdict was changed after something was 
 | First readers, three of them | 24 | 7 | 17 | 0 | 41 times |
 | Another reader, after the repairs, on ten of those seventeen | 10 | 5 | 5 | 0 | 21 times |
 
-The 1084 tests of all ten rounds are played by this project's own (`tests/published.rs`).
+The 1183 tests of all these rounds are played by this project's own (`tests/published.rs`).
 
 ### What each found
 
@@ -112,7 +112,8 @@ said of each of those things whether it is
 
 The pages were not chosen: they were drawn at random, by a number written down beforehand, from the workflows the seven
 projects publish. In the seventh round, only from the 122 that no reader had tried before, in the eighth from the 106 that were left, in the ninth
-from 90, and in the tenth from 73. One page of the ninth was no longer there (404), and the next number took its place.
+from 90, in the tenth from 73, and in the twelfth from 61. One page of the ninth and one of the twelfth were no longer there (404), and the next number took their place.
+(The eleventh round judged the tenth's programs again, and wrote none.)
 
 | | Workflows | Things | Same | Same or by another road | Not possible |
 |---|---|---|---|---|---|
@@ -126,6 +127,8 @@ from 90, and in the tenth from 73. One page of the ninth was no longer there (40
 | Ninth, after a second reader | 16 | 342 | 68% | 85% | 4 |
 | Tenth, as the readers gave them | 12 | 245 | 76% | 90% | 1 |
 | Tenth, after a second reader | 12 | 263 | 71% | 82% | 1 |
+| Twelfth, as the readers gave them | 12 | 265 | 90% | 96% | 1 |
+| Twelfth, after a second reader | 12 | 279 | 85% | 89% | 1 |
 
 **These figures are kinder than the truth.** In the fifth round, ten of the twenty programs were read again by somebody who
 had not written them. The second readers found 13 things that the first had not listed, 25 verdicts that were too kind and one that was
@@ -133,9 +136,10 @@ too harsh, and the share fell from 82% to 75% with half of the programs read. In
 17 verdicts too kind, 3 too harsh, and for these six the share fell from 92% to 77%. Most of the 17 were the program's doing (a check that the page does not have,
 a wait with an end), and not something that Leash could not say; but the program is what somebody meets. In the ninth, eight were read again: 14 things not listed, 17 verdicts too
 kind (two of them only the same where it is another road), 3 too harsh, and for these eight the share fell from 91% to 81%. In the tenth, six were read again: 18 things not listed, 16 verdicts too kind,
-2 too harsh, and for these six the share fell from 89% to 75%. The sixth and the seventh were not read a second time.
+2 too harsh, and for these six the share fell from 89% to 75%. In the twelfth, six were read again: 14 things not listed, 10 verdicts too kind,
+none too harsh, and for these six the share fell from 95% to 82%. The sixth and the seventh were not read a second time.
 **Nor do the rounds make a curve**: the sixth had pages that earlier rounds had led to repairs for, and those after it had none
-of those. It is these four that say what a page nobody has looked at will find.
+of those. It is these five that say what a page nobody has looked at will find.
 
 ### The fifth
 
@@ -301,7 +305,7 @@ twelve programs then did all that their page does; six did it but for these nine
 | How many times a call with wrong arguments is sent back cannot be set | no |
 | A trace has no address nor status of a call that went well | no |
 | What a model wrote before it was redacted stands so in the run's record | no |
-| A page to talk on asks nobody to sign in with their account of the company | no |
+| A page to talk on asks nobody to sign in with their account of the company | **added**: `signed_in: LOGIN_URL for "desk"  page: chat { client: PAGE_CLIENT }` |
 | A workflow of n8n's is begun through its webhook, and not by n8n as a part of its own | no: n8n has no such call from outside |
 | Nobody hosts it for you | no |
 | Not possible: MCP over its old transport (SSE), for a client that speaks no other | **added**: such a client is given `/mcp/sse` |
@@ -309,6 +313,26 @@ twelve programs then did all that their page does; six did it but for these nine
 The readers call these a little thing to those who use the originals, but for the last, which is a lot to who has such a client. They also found three faults that no list had asked for, and
 these were mended: a test that said `expect waiting` passed for a run that had ended; a failure of a service inside a workflow used as a tool was of no kind; and with 300 runs
 waiting for one lock, its turns slowed down to one a second.
+
+### The twelfth
+
+A star marks a program that was read a second time; its figures are the second reader's.
+
+| Workflow | Same | Another road | Different | Left out | Cannot | What somebody would notice |
+|---|---|---|---|---|---|---|
+| [Approval](https://docs.temporal.io/design-patterns/approval) (Temporal): [program](twelfth/temporal-approval/main.leash)\* | 24 | · | 5 | · | · | A decision for a request that is not there is taken and wakes nobody (a route could say so: `approval.status(id).alive`). Where the letter to the manager cannot be sent, the run fails instead of trying on. The first decision counts, and not the last |
+| [Signal with start, a cart](https://docs.temporal.io/design-patterns/signal-with-start) (Temporal): [program](twelfth/temporal-signal-with-start/main.leash)\* | 13 | · | 3 | 1 | · | A list of the runs did not say whose cart each is (**since:** `cart("c1")`). Each asking of `get_items` is a run in that list (`GET /runs/cart("c1")` is not). Adding grew slow with the cart, and nine of 1,500 additions sent by sixteen callers at once were refused (**since:** all are taken, in a tenth of the time) |
+| [Personal assistant](https://n8n.io/workflows/4723) (n8n): [program](twelfth/n8n-assistant/main.leash)\* | 29 | · | 3 | · | · | An agent may take 12 rounds, and its answer be longer, where the page leaves both at the other project's defaults. The date in the sheet has no milliseconds |
+| [Search in a documentation](https://pydantic.dev/docs/ai/examples/data-analytics/rag/) (Pydantic AI): [program](twelfth/pydantic-rag/main.leash) | 18 | 4 | 1 | · | · | A word the program does not know is answered with the engine's own list of workflows |
+| [The status of a run, and what it gave](https://www.inngest.com/docs/examples/fetch-run-status-and-output) (Inngest): [program](twelfth/inngest-run-status/main.leash)\* | 16 | · | 2 | · | · | The version a run is of was a text of the program's (**since:** `run_version()`). Moments are to the second. A service that is down for an instant is asked again, where the original gives up |
+| [Early return](https://docs.temporal.io/design-patterns/early-return) (Temporal): [program](twelfth/temporal-early-return/main.leash) | 22 | 1 | · | · | · | |
+| [What each model call used](https://www.inngest.com/docs/examples/ai-metadata-quickstart) (Inngest): [program](twelfth/inngest-ai-metadata/main.leash)\* | 13 | 2 | 4 | · | 1 | The trace did not name the provider (**since:** it does). What a run used is always on its record. One call alone could not be left out of the trace (**since:** `trace: no`). The server did not say at its start that it sends traces (**since:** it does). A Google model has no price unless the program gives one |
+| [Films made by a model, and put on YouTube](https://n8n.io/workflows/4846) (n8n): [program](twelfth/n8n-veo3-youtube/main.leash) | 24 | 2 | 1 | 1 | · | A row that failed did not stop the others (**since:** it does). Left out: a column that the original may empty |
+| [Messages sent while it answers](https://docs.langchain.com/oss/python/langchain/frontend/message-queues) (LangChain): [program](twelfth/langchain-message-queues/main.leash) | 24 | · | 1 | · | · | A message of more than 30,000 characters was refused (**since:** a record of a memory holds 512 KB, and not 64) |
+| [Playbooks](https://docs.langchain.com/langsmith/python/managed-agents-playbooks) (LangSmith): [program](twelfth/langsmith-playbooks/main.leash) | 25 | 2 | · | · | · | |
+| [Parallel execution](https://docs.temporal.io/design-patterns/parallel-execution) (Temporal): [program](twelfth/temporal-parallel/main.leash) | 15 | · | 1 | · | · | More than 2,000 activities at once are refused by the original, and here they are done |
+| [Leave, and come back to an answer](https://docs.langchain.com/oss/python/langchain/frontend/join-rejoin) (LangChain): [program](twelfth/langchain-join-rejoin/main.leash)\* | 15 | · | 6 | · | · | As above, a message of more than 30,000 characters (**since:** 512 KB). The page this reader wrote loses its place when one leaves before having written, and does not ask again when the feed is refused; an answer of more than 4,000 words is refused by a check the original does not have |
+| **12 workflows, 279 things** | **238** | **11** | **27** | **2** | **1** | |
 
 ## What it was worth
 
@@ -340,6 +364,8 @@ have besides is a run that goes on after a crash, and a check before it starts.
   `seventh/temporal-weather-mcp` said that its tool may answer nothing (`-> Json?`), and then an address that is not there (404)
   is that nothing, in a run and now in a test too: it says `-> Json`, and is asked again as its page has it.
   `eighth/temporal-fast-slow-retries` returned `slow ?? ""` where `slow` is never none, which is refused now: it returns `slow`.
+  `fifth/temporal-claim-check` and `fifth/inngest-coding-agent` gave an id that no step makes, and `ninth/langsmith-goals` kept two records in the order in which they
+  would be read, where the last kept is now the newest.
   `seventh/pydantic-sql-gen` sent a history whose `role` was any text, which was always refused and had slipped through: it has a type of two now.
 - The texts, prompts and styles in these programs are those of the pages they follow, and belong to their authors.
 

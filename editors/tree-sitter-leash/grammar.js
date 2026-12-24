@@ -631,7 +631,7 @@ module.exports = grammar({
       '"""',
     ),
 
-    escape_sequence: _ => token.immediate(/\\./),
+    escape_sequence: _ => token.immediate(/\\(u\{[0-9a-fA-F]+\}|.)/),
 
     interpolation: $ => seq('{', $._expression, '}'),
 

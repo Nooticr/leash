@@ -359,6 +359,12 @@ sent again under the same id, it is a `duplicate` and begins nothing. `leash
 emit . refund_asked --as shop --value '{...}'` does the same from the command
 line.
 
+With `begun`, `woke` and `lives` all empty, nobody has heard it yet: the run it was meant for has ended, or
+never was, or comes later (a signal is kept for seven days). Where a caller should be told, give them a
+[`route`](#pages-and-calls-of-your-own-route) that asks first, and says the signal itself:
+`let asked = approval.status(got.request)`, `if !asked.alive { return HttpReply { status: 404  body: "no such request" } }`, then `emit decided(got)`. A `503` means that a run of
+the same thing was busy ending or beginning: nothing was kept, and the same signal is to be sent again.
+
 ## What another service says: `webhook`
 
 GitHub, Stripe, Slack and most services say that something happened by calling
@@ -711,6 +717,8 @@ the collector asks for.
   the models and the tools were given, and what they answered. That is your
   customers' text, going to another system. What a policy masks stays masked,
   and an agent of `record: result` has nothing to send.
+- **A task that nobody outside should know of** says `trace: no`: neither it, nor its model turns, nor the tools it called are in
+  the trace. They are in the journal, which stays with you.
 - **A call from your own service joins its trace.** Where a request has a
   `traceparent` header, as an instrumented client sends it, the run it begins
   is shown under the call.

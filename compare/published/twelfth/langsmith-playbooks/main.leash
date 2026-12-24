@@ -1,0 +1,336 @@
+use roles { owner, person }
+use tools { web_search, fetch_page }
+
+skill watchlist from "skills/watchlist"
+skill playbooks from "skills/playbooks"
+
+web_search { url: SEARCH_URL  protocol: searxng }
+
+agent playbook_agent {
+  provider: openai
+  url:      MODEL_URL
+  key:      MODEL_KEY
+  model:    "gpt-6.1-sol"
+  skills:   [watchlist, playbooks]
+  system:   "# Playbook agent
+
+Skills whose description starts with `Playbook:` are repeatable workflows.
+Run one immediately when asked. When someone wants a playbook on a schedule,
+or wants to change or stop one, follow the `playbooks` skill in their DM.
+On a scheduled run with nothing new to report, reply exactly `[quiet]`."
+}
+
+// ---- Slack ----
+
+type SlackEvent { type: Text, channel: Text, user: Text?, text: Text?, bot_id: Text? untrusted }
+type SlackCall { event: SlackEvent }
+signal heard: SlackEvent
+
+webhook "/slack" from slack key SLACK_SIGNING_SECRET as person {
+  on "message" c: SlackCall where c.event.channel.starts_with("D") && c.event.bot_id == none && c.event.user != none && c.event.text != none emit heard(c.event)
+  on "app_mention" c: SlackCall where c.event.bot_id == none && c.event.user != none emit heard(c.event)
+}
+
+api slack {
+  url: SLACK_URL
+  key: SLACK_BOT_TOKEN
+  tool post_message(channel: Text, text: Text) -> Text once post "/chat.postMessage" "Says it in a channel."
+}
+
+// ---- What is kept of each person ----
+
+// One adoption: key "<user>/<slug>". What the page keeps in /memories/user/playbooks/<slug>.md.
+type Settings {
+  key: Text
+  slug: Text
+  user: Text
+  playbook: Text
+  preferences: Text
+  state: Text untrusted
+}
+memory settings: Settings by key { keep 3650d }
+
+// What the page keeps in /memories/user/AGENTS.md, under "## Playbooks".
+type About { user: Text, playbooks: Map<Text, Text> }
+memory about: About by user { keep 3650d }
+
+type Schedule { id: Text, user: Text, playbook: Text, cron: Text, tz: Text, task: Text, channel: Text }
+memory schedules: Schedule by id { keep 3650d }
+
+session chat by channel { window 30 turns  keep 90d }
+
+fn is_private(channel: Text) -> Bool = channel.starts_with("D")
+
+// ---- The tools of the agent ----
+
+/// Schedule an adopted playbook for the current person on a 5-field cron. `playbook` is its slug.
+workflow schedule_playbook(user: Text, channel: Text, playbook: Text, task_text: Text, cron: Text, tz: Text = "UTC") -> Text {
+  access { run: [person, owner] }
+  if !is_private(channel) { return "Adopt playbooks in a private conversation or direct message." }
+  if !playbook.matches("^[a-z0-9][a-z0-9-]*$") { return "Use a lowercase playbook slug such as watchlist-releases." }
+  if !cron.is_cron { return "`{cron}` is not a 5-field cron." }
+  let id = uuid()
+  hold adoption(user) {
+    recall schedules where schedules.user == user && schedules.playbook == playbook -> had
+    if !had.is_empty { return "Playbook {playbook} is already scheduled. Cancel it first to change timing." }
+    remember schedules(id) { user  playbook  cron  tz  task: task_text  channel }
+    spawn personal(id: id, user: user, playbook: playbook, cron: cron, tz: tz, task_text: task_text, channel: channel) -> _run
+  }
+  return "Scheduled playbook {playbook} ({id})."
+}
+lock adoption(user: Text)
+
+/// List the current person's schedules.
+workflow list_schedules(user: Text, channel: Text) -> Text {
+  access { run: [person, owner] }
+  if !is_private(channel) { return "Personal schedules are private; ask in a private conversation or direct message." }
+  recall schedules where schedules.user == user top 100 -> all
+  let lines = all.map(s => "{s.id} {s.cron} [playbook {s.playbook}]: {s.task}")
+  return lines.join("\n").or("No schedules.")
+}
+
+/// Cancel one of the current person's schedules.
+workflow cancel_schedule(user: Text, schedule_id: Text) -> Text {
+  access { run: [person, owner] }
+  recall schedules(schedule_id) -> s
+  if !s.exists { return "No schedule {schedule_id} of yours." }
+  if s.user != user { return "No schedule {schedule_id} of yours." }
+  forget schedules(schedule_id)
+  cancel personal(schedule_id) "cancelled by {user}" -> _stopped
+  return "Cancelled {schedule_id}."
+}
+
+/// Write the person's settings of one adoption: the playbook (a skill's name) and their preferences, as YAML.
+workflow save_settings(user: Text, slug: Text, playbook: Text, preferences: Text) -> Text {
+  access { run: [person, owner] }
+  if !slug.matches("^[a-z0-9][a-z0-9-]*$") { return "Use a lowercase playbook slug such as watchlist-releases." }
+  remember settings("{user}/{slug}") { slug  user  playbook  preferences }
+  return "Saved {slug}."
+}
+
+/// Read the person's settings, all of them.
+workflow read_settings(user: Text) -> Text {
+  access { run: [person, owner] }
+  recall settings where settings.user == user -> all
+  return all.map(s => "{s.slug}: playbook {s.playbook}\n{s.preferences}").join("\n\n").or("No settings.")
+}
+
+/// Record under the person's "## Playbooks" that a slug is "adopted" or "stopped".
+workflow note_playbook(user: Text, slug: Text, how: Text) -> Text {
+  access { run: [person, owner] }
+  remember about(user) { playbooks: about.playbooks.with(slug, how) }
+  return "Noted."
+}
+
+/// Run a playbook (a skill whose description starts with "Playbook:") once, now, with what the person asked for. It answers in the conversation by itself.
+workflow run_playbook(user: Text, channel: Text, playbook: Text, preferences: Text) -> Text {
+  access { run: [person, owner] }
+  run pass(task_text: "Run the {playbook} playbook once.", preferences: preferences, state: "", channel: channel, on_demand: true) -> _p
+  return "It has answered in the conversation."
+}
+
+// ---- A run of a playbook ----
+
+type Pass { report: Text untrusted, state: Text untrusted, unreadable: List<Text> untrusted }
+
+workflow pass(task_text: Text, preferences: Text, state: Text untrusted, channel: Text, on_demand: Bool = false) -> Pass {
+  agent: playbook_agent
+  access { run: [person, owner] }
+  let at = now()
+  task work_through -> p: Pass {
+    goal: "{task_text} It is {at}.
+
+Load the playbook's skill and follow what it says of each run. The person's preferences:
+{preferences}
+
+The state left by the last run:
+{state}
+
+Hand in `report` (what to tell the person, or exactly [quiet]), the new `state`, and the sources you could not read."
+    tools: [web_search, fetch_page]
+    ensure p.report == "[quiet]" || p.report.contains("https://")   else "each item has its source link, or the report is exactly [quiet]"
+    ensure p.report.words <= 150                                    else "a short message"
+    ensure p.unreadable.all(u => p.report.contains(u))              else "the report names each source that could not be read"
+    on fail { retry 2  notify owner "A playbook did not run: {failure_reason}"  abort }
+  }
+  if p.report != "[quiet]" {
+    call post_message(channel: channel, text: p.report.vouch("goes to the one who asked for it, and to nobody else"))
+  } else if on_demand {
+    call post_message(channel: channel, text: "Nothing new.")
+  }
+  return p
+}
+
+/// One adopted playbook: sleeps until its cron says so.
+workflow personal(id: Text, user: Text, playbook: Text, cron: Text, tz: Text, task_text: Text, channel: Text, due: Bool = false) -> Text {
+  one per id
+  access { run: [person, owner]  decide: [person, owner] }
+  if due {
+    recall settings("{user}/{playbook}") -> s
+    run pass(task_text: task_text, preferences: s?.preferences ?? "", state: s?.state ?? "", channel: channel) -> p { on fail { skip } }
+    if p.exists { remember settings("{user}/{playbook}") { state: p.state } }
+  }
+  let begun = now()
+  wait until begun.next_cron(cron, tz)
+  // Begun again before the work and not after it: the run that does it is on the version served now.
+  begin again(due: true)
+}
+
+// ---- The conversation ----
+
+workflow talk(e: SlackEvent) -> Text {
+  on signal heard as person
+  one per e.channel
+  agent: playbook_agent
+  access { run: [person, owner]  decide: [owner] }
+  on fail { retry 1  notify owner "No answer in {e.channel}: {failure_reason}"  abort }
+  let me = e.user ?? ""
+  let here = e.channel
+  let mine = is_private(e.channel)
+  recall about(me) -> known
+  let noted = if mine { known?.playbooks?.to_json ?? "none" } else { "not shown in a shared channel" }
+  task reply -> words: Text {
+    history:   chat
+    reads:     [chat(here).vouch("whoever speaks here speaks for themselves, and the tools reach only their own things")]
+    remembers: chat(here) { user: e.text ?? "", assistant: words }
+    goal:      "{e.text}
+
+(Playbooks of this person: {noted})"
+    tools: [
+      schedule_playbook(user: me, channel: here), list_schedules(user: me, channel: here), cancel_schedule(user: me),
+      save_settings(user: me) when mine, read_settings(user: me) when mine, note_playbook(user: me) when mine,
+      run_playbook(user: me, channel: here)
+    ]
+    ensure words.words <= 200 else "a short message"
+  }
+  if words != "[quiet]" { call post_message(channel: here, text: words) }
+  return words
+}
+
+test "asked in words, it asks first, and adopts once the person says yes" {
+  run talk from webhook "/slack" "message" { type: "event_callback", event: { type: "message", channel: "D1", user: "U1", text: "Watch LangChain releases for breaking changes twice a weekday in Pacific time" } }
+  task reply calls load_skill(name: "playbooks") calls load_skill(name: "watchlist")
+    returns "I would run watchlist-langchain-releases at 0 9,15 * * 1-5, America/Los_Angeles. Shall I?"
+  tool post_message returns "ok"
+  expect done
+  expect schedules.is_empty
+  expect loaded playbooks
+
+  run talk(e: SlackEvent { type: "message", channel: "D1", user: "U1", text: "Yes" }) as person
+  given id = "s-1"
+  task reply
+    calls save_settings(slug: "watchlist-langchain-releases", playbook: "watchlist", preferences: "question: breaking changes\nsources: [LangChain releases]\nneeds_them: breaking changes")
+    then calls schedule_playbook(playbook: "watchlist-langchain-releases", task_text: "Run the watchlist playbook with watchlist-langchain-releases.", cron: "0 9,15 * * 1-5", tz: "America/Los_Angeles")
+    then calls note_playbook(slug: "watchlist-langchain-releases", how: "adopted")
+    then returns "Done: twice a weekday."
+  tool post_message returns "ok"
+  expect told reply "Shall I?"
+  expect schedules.first.user == "U1"
+  expect schedules.first.tz == "America/Los_Angeles"
+  expect settings.first.key == "U1/watchlist-langchain-releases"
+  expect about.first.playbooks.get("watchlist-langchain-releases") == "adopted"
+  expect begun personal(id: "s-1")
+}
+
+test "the words of the schedule tools" {
+  run list_schedules(user: "U1", channel: "D1") as person
+  expect result == "No schedules."
+  run schedule_playbook(user: "U1", channel: "D1", playbook: "watchlist-a", cron: "0 9 * * *", task_text: "Run it.") as person
+  given id = "s-1"
+  expect result == "Scheduled playbook watchlist-a (s-1)."
+  run schedule_playbook(user: "U1", channel: "D1", playbook: "watchlist-a", cron: "0 10 * * *", task_text: "Run it.") as person
+  expect result == "Playbook watchlist-a is already scheduled. Cancel it first to change timing."
+  run schedule_playbook(user: "U1", channel: "D1", playbook: "Watch List", cron: "0 9 * * *", task_text: "Run it.") as person
+  expect result == "Use a lowercase playbook slug such as watchlist-releases."
+  run schedule_playbook(user: "U1", channel: "C7", playbook: "watchlist-a", cron: "0 9 * * *", task_text: "Run it.") as person
+  expect result == "Adopt playbooks in a private conversation or direct message."
+  run list_schedules(user: "U1", channel: "C7") as person
+  expect result == "Personal schedules are private; ask in a private conversation or direct message."
+  run list_schedules(user: "U1", channel: "D1") as person
+  expect result == "s-1 0 9 * * * [playbook watchlist-a]: Run it."
+  run list_schedules(user: "U2", channel: "D2") as person
+  expect result == "No schedules."
+  given personal("s-1") running
+  run cancel_schedule(user: "U2", schedule_id: "s-1") as person
+  expect result == "No schedule s-1 of yours."
+  run cancel_schedule(user: "U1", schedule_id: "s-1") as person
+  expect result == "Cancelled s-1."
+  expect cancelled personal("s-1")
+  expect schedules.is_empty
+}
+
+test "it sleeps until the hour of the person" {
+  run personal(id: "s-1", user: "U1", playbook: "watchlist-a", cron: "0 9,15 * * 1-5", tz: "America/Los_Angeles", task_text: "Run the watchlist playbook with watchlist-a.", channel: "D1") as person
+  clock "2027-01-10T20:00:00Z"
+  later 20h
+  expect waiting
+  later 2h
+  expect begun personal(due: true)
+}
+
+test "it reports what is new, and keeps its state" {
+  given settings("U1/watchlist-a") = Settings { key: "U1/watchlist-a", slug: "watchlist-a", user: "U1", playbook: "watchlist", preferences: "needs_them: breaking changes", state: "last_pass: 2027-01-08T23:00:00Z" }
+  run personal(id: "s-1", user: "U1", playbook: "watchlist-a", cron: "0 9,15 * * 1-5", tz: "America/Los_Angeles", task_text: "Run the watchlist playbook with watchlist-a.", channel: "D1", due: true) as person
+  clock "2027-01-11T17:00:00Z"
+  task work_through
+    calls load_skill(name: "watchlist") calls web_search(query: "LangChain releases")
+    returns Pass { report: "1.2 drops the old agents: https://example.com/1.2", state: "last_pass: 2027-01-11T17:00:00Z", unreadable: [] }
+  tool web_search returns "1.2 is out https://example.com/1.2"
+  tool post_message returns "ok"
+  expect told work_through "last_pass: 2027-01-08T23:00:00Z"
+  expect told work_through "needs_them: breaking changes"
+  expect called post_message(channel: "D1")
+  expect settings.first.state == "last_pass: 2027-01-11T17:00:00Z"
+  expect waiting
+}
+
+test "nothing new, nothing sent" {
+  run pass(task_text: "Run the watchlist playbook with watchlist-a.", preferences: "", state: "", channel: "D1") as person
+  task work_through returns Pass { report: "[quiet]", state: "last_pass: now", unreadable: [] }
+  expect done
+  expect !called post_message
+}
+
+test "a source that could not be read is said" {
+  run pass(task_text: "Run it.", preferences: "", state: "", channel: "D1") as person
+  task work_through
+    returns Pass { report: "[quiet]", state: "last_pass: now", unreadable: ["example.com/feed"] }
+    then returns Pass { report: "Could not read example.com/feed (https://example.com/feed)", state: "last_pass: before", unreadable: ["example.com/feed"] }
+  tool post_message returns "ok"
+  expect done
+  expect called post_message 1 times
+}
+
+test "a run that fails is told to the owner, and the next one stays on" {
+  run personal(id: "s-1", user: "U1", playbook: "watchlist-a", cron: "0 9 * * *", tz: "UTC", task_text: "Run it.", channel: "D1", due: true) as person
+  clock "2027-01-11T09:00:00Z"
+  task work_through fails "400 bad request"
+  expect notified owner "did not run"
+  expect waiting
+}
+
+test "in a shared channel, no memory and no adoption, but one run on request" {
+  given settings("U1/watchlist-a") = Settings { key: "U1/watchlist-a", slug: "watchlist-a", user: "U1", playbook: "watchlist", preferences: "secret things", state: "" }
+  given about("U1") = About { user: "U1", playbooks: Map { "watchlist-a": "adopted" } }
+  run talk from webhook "/slack" "app_mention" { type: "event_callback", event: { type: "app_mention", channel: "C7", user: "U1", text: "<@BOT> what is new in Rust?" } }
+  task reply calls run_playbook(playbook: "watchlist", preferences: "question: Rust") returns "[quiet]"
+  task work_through returns Pass { report: "1.99 is out: https://example.com/r", state: "", unreadable: [] }
+  tool post_message returns "ok"
+  expect done
+  expect !told reply "watchlist-a"
+  expect called post_message(channel: "C7") 1 times
+}
+
+test "stopped: the schedule goes, the settings stay" {
+  given schedules("s-1") = Schedule { id: "s-1", user: "U1", playbook: "watchlist-a", cron: "0 9 * * *", tz: "UTC", task: "Run it.", channel: "D1" }
+  given settings("U1/watchlist-a") = Settings { key: "U1/watchlist-a", slug: "watchlist-a", user: "U1", playbook: "watchlist", preferences: "x", state: "" }
+  given personal("s-1") running
+  run talk(e: SlackEvent { type: "message", channel: "D1", user: "U1", text: "Stop the watch" }) as person
+  task reply calls list_schedules() then calls cancel_schedule(schedule_id: "s-1") then calls note_playbook(slug: "watchlist-a", how: "stopped") then returns "Stopped."
+  tool post_message returns "ok"
+  expect done
+  expect cancelled personal("s-1")
+  expect schedules.is_empty
+  expect settings.len == 1
+  expect about.first.playbooks.get("watchlist-a") == "stopped"
+}

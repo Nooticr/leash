@@ -2059,6 +2059,27 @@ impl Program {
         Ok(wf)
     }
 
+    /// The workflow that a new run is of. One that no name was given for is
+    /// `main`, or the only one there is: which of several is not guessed.
+    pub fn to_begin(&self, name: Option<&str>) -> Result<&ast::Workflow, String> {
+        let first = self.startable(name)?;
+        if name.is_some() || first.name == "main" {
+            return Ok(first);
+        }
+        let all: Vec<&str> = (self.file.workflows.iter())
+            .filter(|w| w.not_startable().is_none())
+            .filter(|w| !w.name.contains("::") || self.file.public.contains(&w.name))
+            .map(|w| w.name.as_str())
+            .collect();
+        match all.len() {
+            0 | 1 => Ok(first),
+            n => Err(format!(
+                "which workflow? The program has no `main`, and {n} that could begin: `{}`",
+                all.join("`, `")
+            )),
+        }
+    }
+
     /// Every step with the address it keeps for the whole run.
     pub fn plan_text(&self, workflow: Option<&str>) -> Result<String, String> {
         Ok(plan::render(&self.file, self.workflow(workflow)?))
@@ -3784,6 +3805,11 @@ pub(crate) fn standing(j: &Journal, journal: &str) -> Result<Value, String> {
     }
     if let Some(v) = others::shown(&j.events) {
         shown["shown"] = v;
+    }
+    // Of a workflow that is `one per` something: which.
+    let of = &j.events[0]["data"]["of"];
+    if !of.is_null() {
+        shown["of"] = of.clone();
     }
     Ok(shown)
 }

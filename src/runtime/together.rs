@@ -253,7 +253,8 @@ impl<'a> Runtime<'a, '_> {
             let ms = self.host.tool_takes(&k.full, &k.args);
             let at = format!("{}#answer.{}", turn.a, k.key);
             // Whether it is there is asked again in its place.
-            let _ = self.answer_after(&at, turn.p, ms, None);
+            let out = self.on_its_way(Some(turn.agent), &k.full, &k.args, &k.key);
+            let _ = self.answer_after(&at, turn.p, ms, None, out);
         }
         out
     }

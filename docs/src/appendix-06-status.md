@@ -485,8 +485,8 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   rules, are played by the engine's recursion and stop at 200 deep,
   whatever the policy says. The journal of a loop with many rounds is not compacted
   (one line a round, kept for the audit), and a run resumed walks it again
-  from the first round. `repeat until` has no `while` beside it, and no
-  workflow may run itself.
+  from the first round. `repeat until` has no `while` beside it, and a
+  workflow runs itself only where it says how deep (`depth: 4`, [§6](https://github.com/nooticr/leash/blob/main/SPEC.md#6-order-loops-and-branches)).
 - **A tuple** holds two values or more, and no agent.
 - **A type that holds itself** is described to a model two levels down, then
   in words.

@@ -252,6 +252,9 @@ The list is oldest first. Its records say what was said and what was answered (`
 `text`); they may have other fields. The turns of a [session](ch12-01-memory.md) are such a
 list, so `history: chat` is all a conversation kept by the engine needs.
 
+Models take the two sides in turns. Two records in a row of the same side (a person who wrote twice before
+the answer came) are sent as one message, the second text under the first.
+
 A record may hold what its agent called as well, in a field `calls`. Made of
 `work(look).calls`, a `List<TaskCall>`, it is sent as the calls they were, each with its
 answer: the desk that takes over reads what the first one looked up, and does not ask

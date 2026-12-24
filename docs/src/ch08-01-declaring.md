@@ -56,7 +56,9 @@ api <name> {
   a key written in quotes is refused. The key is sent as `Authorization:
   Bearer ...`, or in the header `header:` names (`header: "X-Api-Key"`). A service that
   takes its key in the address says under which name: `query: "api_key"` sends
-  `...?q=tea&api_key=...`. That address is shown nowhere, neither in a message nor in the journal.
+  `...?q=tea&api_key=...`. That address is shown nowhere, neither in a message nor in the journal. A service that wants
+  another word than `Bearer` before it (`Authorization: Token ...`, `Bot ...`) has the word in the variable: with
+  `header: "Authorization"`, what `SHOP_KEY` holds is sent as it is.
 - `headers { "Notion-Version": "2022-06-28" }` is what the service wants said in every
   request, whatever the call: a text, or the NAME of a variable (`"X-Org": ORG_ID`). `"Accept": "text/plain"` asks for
   another form of the answer, where the service offers several.
@@ -255,7 +257,7 @@ api stripe {
 
 What is inside another value is written with its way in brackets, as these services read it: `metadata[order]=A-1`. A list of
 plain values is its name once for each (`tag=a&tag=b`); `as form[]` writes `tag[]=a&tag[]=b`. With `body answers as form`, the fields are those of that one
-input.
+input. With a file among the inputs, the form goes in parts (`multipart/form-data`), each field under the same name.
 
 ### A file that is sent
 
@@ -449,6 +451,12 @@ send_reply]` (see [the short contract](ch08-02-untrusted.md)).
 `leash check` warns of each task that can be tried again and is offered a
 tool that acts and is not `once`, with the retry it comes from and the line
 to write. `retries idempotent only` in the policy makes it an error.
+
+`once` rests on the service: the engine sends the same `Idempotency-Key` with every try of a call, and a service that reads
+it does the work once. Many do not (a spreadsheet's rows, a chat's messages). There, an answer that comes too late has the
+call sent again, and the row is there twice. For such a service say `tries: 1` in its `api`: the call is sent once, and
+an answer that does not come is a failure of the program's to deal with (`on fail { skip }`, or a question to a person), with no
+`retry`. Only a run whose process died in the middle of the call sends it again: nobody can say then whether it was done.
 
 ## Conditions on the arguments: `require`
 

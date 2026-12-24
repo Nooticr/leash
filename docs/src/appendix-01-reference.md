@@ -229,6 +229,7 @@ What to notice:
 | `uuid()` | an id nobody else has, the same when the run is played again | [uuid()](#uuid) |
 | `random(a, b)` | a whole number drawn between two, the same when the run is played again | [random()](#random) |
 | `run_id()` | the name of the run itself | [run_id()](#run_id) |
+| `run_version()` | the version of the program that the run is of | [run_version()](#run_version) |
 | `env("NAME")` | a setting of the machine, read once and kept on the run's record | [env()](#env) |
 | `events()` | how much the run has on its record so far | [events()](#events) |
 | `now()` | the moment a step is reached, the same when the run is played again | [now()](#now) |
@@ -580,7 +581,8 @@ main {
 written in. `\{` and `\}` write braces. A brace that cannot start a value is
 a plain brace: one at the end, one before `}` (`"{}"`), one before a JSON key
 (`"{\"n\": {n}}"`). A value inside braces may hold a text of its own, on the
-same line: `"{note ?? "none given"}"`. `\n` is a new line, `\"` a quote.
+same line: `"{note ?? "none given"}"`. `\n` is a new line, `\"` a quote, `\u{E9}` the character
+of that number (é).
 
 A value that may be `none` shows as `none`. An agent shows as its name.
 
@@ -843,7 +845,7 @@ main {
 | `padded(n, width)` | `Text`: `padded(7, 3)` is `"007"` |
 | `json(value)` | `Text`: the value as JSON |
 | `json_at(text, path)` | `Text?`: what a JSON text holds at a dotted path |
-| `csv_rows(text)`, `csv_header(text)` | `List<List<Text>>`, `List<Text>` |
+| `csv_rows(text)`, `csv_header(text)` | `List<List<Text>>`: the rows under the header, which is left out; `List<Text>`: the header |
 | `labelled(text, label)` | `Text?`: what follows `Label:` (the whole label, then `:` or `=`) on the first line that has it |
 | `read(path)` | `Text`: a file of the program's directory (text, PDF or `.docx`) |
 | `files(pattern)`, `file_exists(path)` | `List<Text>`, `Bool` |
@@ -2980,7 +2982,8 @@ web_search { tool: <set.tool> }
 web_search { protocol: anthropic  [most: <searches a turn>]  [allow: [<site>]]  [deny: [<site>]] }
 ```
 
-**Meaning.** The engine's `web_search` tool takes `query: Text` and answers
+**Meaning.** `url:` is the whole address that is asked, its path included: `https://api.search.brave.com/res/v1/web/search`,
+`https://searx.example/search`, `https://api.tavily.com/search`. The engine's `web_search` tool takes `query: Text` and answers
 the first results as text: for each, its title, its address and a few words
 of it. It asks the service this block names, in the protocol it names, or
 the tool it names (one that takes `query: Text` and answers a `Text`, such as
@@ -3146,7 +3149,8 @@ workflow <name>(<input>: <type> [untrusted] [= <default>], ...) -> <type> {
 is fixed before anything runs, and the engine walks it in the order of the
 text. It ends `done` (it returned a value and every `ensure` held), `failed`,
 `cancelled`, or stays `waiting` for a person, a time or a signal. A workflow
-does not start itself, directly or not. The compiler refuses a step after
+runs itself, directly or not, only where it says how deep it may go
+([`depth: 4`](ch04-03-calling.md#a-workflow-that-runs-itself-depth)). The compiler refuses a step after
 `return`, a name read before it is given, and a workflow that does not
 produce its result. With no `->`, a workflow is refused (only `main` may
 leave it out).
@@ -3172,7 +3176,7 @@ main(<input>: <type>, ...) -> <type> { <steps> }
 ```
 
 **Meaning.** `main` is `workflow main`, the one `leash run` plays when no
-workflow is named. Without `->` it hands back a `Text` (an empty one when it
+workflow is named. (A program with no `main` and one workflow plays that; with several, it asks which.) Without `->` it hands back a `Text` (an empty one when it
 has no `return`). Inputs come from the command line as `name=value`, read as
 the type the input declares; `name=@file` gives a file's text.
 
@@ -3507,7 +3511,7 @@ main(name: Text = "Ana") {
 | `tools: [refund(customer: order.customer)]` | the program gives that input: the agent is not told of it, and the call that is checked, asked about and sent holds it ([Declaring tools](ch08-01-declaring.md#what-the-program-gives-itself-refundcustomer-ordercustomer)) |
 | `tools: [refund when verified]` | the tool is offered only where the condition holds, read as each attempt begins; it may read `attempt` ([Under a condition](ch08-01-declaring.md#a-tool-under-a-condition-refund-when-verified)) |
 | `without: [Handoff when hops >= 2]` | shapes of an enum, or choices, the agent may not hand in here, always or under a condition ([Leaving a shape out](ch07-02-enums.md#leaving-a-shape-out-without)) |
-| `history: turns` | what was said before, sent as the messages they were: a list of records with `user` and `assistant` (a session's turns), or with `role` and `text`, oldest first; a record's `calls` are sent as the calls they were ([What was said before](ch05-03-variants.md#what-was-said-before-history)) |
+| `history: turns` | what was said before, sent as the messages they were: a list of records with `user` and `assistant` (a session's turns), or with `role` and `text`, oldest first; a record's `calls` are sent as the calls they were; two in a row of the same side are sent as one message, since a model takes them in turns ([What was said before](ch05-03-variants.md#what-was-said-before-history)) |
 | `reads: [x, y]` | more values for the agent to read; `customer(c.id)` reads a [memory](#memory) or a [session](#session) for one subject; an `Image` (or a list of them) is shown to a model that can see, as the picture itself |
 | `remembers: customer(c.id) { f, g: expr }` | what the task proposes to write to a [memory](#memory), kept once every `ensure` has passed |
 | `knows: [policies top 4]` | passages of a [knowledge](#knowledge) source, found by the engine before the model is asked |
@@ -3523,6 +3527,7 @@ main(name: Text = "Ana") {
 | `within: 2m` | how long one attempt may take, its turns and its tools together (1s to 1 day; `within: n * 1s` is worked out); past it, a `transient` failure |
 | `quiet: 20s` | how long its model, or a tool it calls, may say nothing at all (1s to 1 day; `quiet: n * 1s` is worked out), in the place of what they say themselves; past it, a `transient` failure |
 | `reuse: 30d` | its result is given again, to any run, for as long, when the task, its agent and all it reads are the same; the agent is not asked (`task.reused` on the journal). Refused with a tool that acts. `leash reuse <program>` lists and clears what is kept |
+| `trace: no` | the task, its turns and its tool calls are left out of the run's [trace](ch15-02-serving.md#traces), whoever it is sent to; the journal has them |
 | `autonomy: <auto \| notify \| ask>` | for this task only |
 | `explore: N` and `pick: "…"` | see [explore and pick](#explore-and-pick) |
 | `best of N by <agent> "…"` | see [best of](#best-of) |
@@ -3924,7 +3929,8 @@ ends the workflow. With one, the tool is asked again under the same key, and
 `skip` goes on without it: the step gives `none`, so its type, if it has one, is optional
 ([A `call` that fails](ch10-01-on-fail.md#a-call-that-fails)). `within:` is how
 long one try may take ([a step that takes too
-long](ch10-02-kinds.md#a-step-that-takes-too-long-and-one-that-has-stopped)), and
+long](ch10-02-kinds.md#a-step-that-takes-too-long-and-one-that-has-stopped)), the times the engine sends it again
+while the service is busy (`tries:`) and the pauses between them included, and
 `quiet:` how long nothing at all may come of it.
 `retry unlimited`, with a `backoff` or a `wait`, tries until it works ([Until it
 works](ch10-02-kinds.md#until-it-works-retry-unlimited)).
@@ -4387,7 +4393,7 @@ yields, in the order of the list, whatever order they finish in.
   person does not hold the others back.
 - `first N`: the loop gives the first N items that yield, and stops the rest as
   a [race](#race) stops its other ways. Fewer, when the list ends before.
-- Without `isolated`, a failure stops the loop and the run.
+- Without `isolated`, a failure stops the loop and the run: no new item is begun, and those under way end where they are, before their next step.
 - `isolated as lost`: an item that fails is set aside; the others go on.
   The loop gives what the others yielded, and `lost` is a
   `List<(Int, Text)>`: the position (from 1) and the reason of each failed
@@ -4453,7 +4459,8 @@ Its value is what the last round yielded.
   condition, the round number, and what earlier rounds made.
 - `repeat until …`: no ceiling of its own. The policy's `limit rounds` holds
   it (1 000 rounds if it calls a model, a tool or a person; 1 000 000 if it
-  only computes).
+  only computes): past it, the run fails. A loop over more than a thousand things says `policy { limit rounds 5000 }`, or
+  goes over them with `for`, which has no such limit.
 - `untold`: its tasks are told nothing of the loop, nor are those of a workflow it runs. Without it, a workflow
   that the body runs is told what a task in its place would be.
 
@@ -4998,6 +5005,28 @@ says it.
 workflow begin_export(what: Text) -> Text {
   let me = run_id()
   return "exporting {what}, ask about {me}"
+}
+```
+
+[SPEC §8, A name nobody else has](https://github.com/nooticr/leash/blob/main/SPEC.md#a-name-nobody-else-has-uuid)
+
+### run_version()
+
+```leash,fragment
+let <name> = run_version()
+```
+
+**Meaning.** The version of the program that the run is of, as a `Text` of 64
+characters: its plan, the one `leash serve` and `leash status` print the beginning of, that stands on every line
+of the journal, and that `GET /runs` gives as `plan`. Two runs that read the same one were played by the same program. A step of its
+own (`version.read`). In a test, `given v = "v1"` says it.
+
+**Example.**
+
+```leash
+workflow report(what: Text) -> Text {
+  let version = run_version()
+  return "{what}, made by version {version.first_chars(12)}"
 }
 ```
 
@@ -6824,7 +6853,8 @@ after every `ensure` of the task has passed, and only if nobody wrote that
 subject since the task read it. A subject nobody wrote about reads as the
 blank of its type, so each field is a text, a number, a `Bool`, a list or
 optional (`Lang?`). Text that someone outside wrote may be kept only in a
-field marked `untrusted`; the compiler refuses the rest.
+field marked `untrusted`; the compiler refuses the rest. A record is at most 512 KB as JSON: what grows without end (the
+messages of a conversation) is kept as a record for each.
 
 `keep` drops a subject nobody wrote about for that long; `redact` takes
 personal data out of what is kept; `erase on request` lets `leash memory
@@ -7473,7 +7503,7 @@ never asked for.
 |---|---|
 | `run wf(a: v) [as role]` | the run to play (required) |
 | `given name = value` | a context value, a team metric or a note, as the run begins |
-| `given id = "t-1"` | what `let id = uuid()` gives, or a `random` or a `run_id()`; a list for the ones made one after the other |
+| `given id = "t-1"` | what `let id = uuid()` gives, or a `random`, a `run_id()` or a `run_version()`; a list for the ones made one after the other. One that no step made fails the test |
 | `given tool("value") = answer` | a tool done `once by` an input was done for that value before the run, with that answer |
 | `given <workflow>(<which>) running \| waiting [shows v]` | another run there is: by what it is `one per` of, or by its id, which a `spawn` is then given |
 | `given <workflow>(<which>) done [after <duration>] returns v`, `failed "<why>"`, `cancelled "<why>"` | one that is over, or will be after so long |
@@ -7515,6 +7545,7 @@ never asked for.
 | `expect begun <workflow>[(<input>: <value>, ...)]` | a `spawn`, a signal or a `begin again` began that workflow, with these inputs |
 | `expect told <task> "text"`, `expect !told <task> "text"` | the agent of that task was sent this text in its first message (what it is shown of `lessons`, a rubric's criteria), or when a result it handed in was not taken, or was not |
 | `expect cancelled <workflow>(<which>) ["<why>"]`, `expect told <workflow>(<which>) "<text>"` | the run stopped that other one, or said this to its agents; `!` and `<N> times` as for a call |
+| `expect asked <agent> [in <task>] [<N> times]`, `expect !asked <agent>` | an attempt of a task, of that one when it is named, was that agent's, or it was asked as a judge; so many times, or not at all |
 | `expect loaded <skill> [<N> times]`, `expect !loaded <skill>` | the run loaded that skill (`load_skill`), so many times, or not at all |
 | `expect read <skill> "<path>" [<N> times]`, `expect !read …` | the run read that file of the skill (`read_skill_file`), or did not |
 | `expect emitted <signal>[(<field>: <value>, ...)]` | the run said that signal, with this in it, whoever listens (in a workspace, another member) |

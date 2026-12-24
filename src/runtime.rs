@@ -2125,6 +2125,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 if let Some(at) = asked.into_iter().flatten().min() {
                     data["asked"] = json!(at);
                 }
+                // What it is the run of: `account("ana")`.
+                if let Ok(Some(of)) = crate::others::subject(self.file, wf, inputs) {
+                    data["of"] = of;
+                }
                 if !shared.is_empty() {
                     data["shared"] = Value::Object(shared);
                 }
@@ -5505,13 +5509,23 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         let mut workers: Vec<Runtime> =
                             forks.iter_mut().map(|h| self.worker(&mut **h)).collect();
                         let beside = self.beside || workers.len() > 1;
-                        workers.iter_mut().for_each(|w| w.beside = beside);
+                        // The first failure that ends the loop ends the
+                        // items under way too, as it does the branches of
+                        // a `parallel` (and in a test, as there, they go
+                        // on to where they end or wait).
+                        let stops = !self.no_sleep;
+                        let over = crate::host::Finish::default();
+                        for w in workers.iter_mut() {
+                            w.beside = beside;
+                            w.halt = w.halt.clone().or(over.halt());
+                        }
                         let starts = self.skew_ms;
                         std::thread::scope(|sc| {
                             for w in workers.iter_mut() {
                                 let (next, stop, slots, cancelled, run_wide, breaker) =
                                     (&next, &stop, &slots, &cancelled, &run_wide, &breaker);
                                 let (front, begun, begun_then) = (&front, &begun, &begun_then);
+                                let over = &over;
                                 sc.spawn(move || {
                                     // A worker that panics leaves its item's
                                     // slot empty and the front where it is:
@@ -5596,6 +5610,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                             }
                                             if !isolated || run_wide.load(Ordering::SeqCst) {
                                                 stop.store(true, Ordering::SeqCst);
+                                                if stops {
+                                                    over.over();
+                                                }
                                             }
                                         }
                                         // Cancelled: with a breaker, no new item
@@ -5671,7 +5688,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         not_begun = count - begun_at.len();
                         if cancelled.load(Ordering::SeqCst) {
                             self.yields.pop();
-                            return Err(Stop::Cancelled);
+                            // One of them, failing, stopped the others: that
+                            // is how the loop ends, unless the run was told
+                            // to stop as well.
+                            let ended = slots.into_iter().find_map(|s| {
+                                let (r, _) = s.into_inner().unwrap_or(None)?;
+                                matches!(r, Err(Stop::Failed(_))).then_some(r)
+                            });
+                            return match ended {
+                                Some(failed) if self.halted().is_none() => failed,
+                                _ => Err(Stop::Cancelled),
+                            };
                         }
                         // Read back in the order of the list, whatever order they ended in.
                         for (i, slot) in slots.into_iter().enumerate() {
@@ -6385,7 +6412,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             });
             if let Some(d) = back {
                 let again = json!({
-                    "judge": true, "agent": j.name, "key": key, "text": prompt, "calls": [], "ms": 0,
+                    "judge": true, "agent": j.name, "model": j.model, "provider": j.provider, "key": key, "text": prompt, "calls": [], "ms": 0,
                     "verdict": d["verdict"], "why": d["why"], "sure": d["sure"], "replayed": true,
                     "input_tokens": 0, "output_tokens": 0, "money": money(j, 0, 0),
                 });
@@ -6479,7 +6506,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             None => (None, String::new(), None),
         };
         let mut turn = json!({
-            "judge": true, "agent": j.name, "key": key, "text": prompt, "calls": [], "ms": ms,
+            "judge": true, "agent": j.name, "model": j.model, "provider": j.provider, "key": key, "text": prompt, "calls": [], "ms": ms,
             "verdict": verdict, "why": why,
             "held_back": held_back.as_ref().map(|c| c.keys().map(|k| k.word()).collect::<Vec<_>>()),
             "input_tokens": input, "output_tokens": output_tokens,
@@ -6924,6 +6951,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let reads = self.file.contract(full).map(|c| !crate::taint::acts(c));
         let race = (reads == Some(true)).then(|| crate::quiet::Racing::with(&self.halt));
         let whole = crate::amount::Whole::when(agent.is_none());
+        // What was sent again before is of another call.
+        self.host.resent();
         let answer = self.host.tool_keyed(full, args, key);
         drop((race, whole));
         let beside = [
@@ -7705,7 +7734,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             true => self.host.so_far((a, &t.name), attempt, scope),
             false => None,
         };
-        let there = self.answer_after(&at, p, ms, so_far.as_deref());
+        let there = self.answer_after(&at, p, ms, so_far.as_deref(), None);
         if let (Err(Fault::Kinded(..)), Some(so_far)) = (&there, so_far) {
             let d = json!({"turn": 0, "ms": ms, "so_far": so_far});
             self.emit(a, p, "turn.dropped", attempt, d);
@@ -7721,6 +7750,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         p: &str,
         ms: u64,
         so_far: Option<&str>,
+        call: Option<Value>,
     ) -> Result<(), Fault> {
         // Not waited for past the time the step has (`within: 2m`).
         let late = crate::quiet::allowed().filter(|most| ms > *most);
@@ -7736,16 +7766,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
             return there;
         }
         let now = self.clock();
-        self.emit(
-            at,
-            p,
-            "wait.started",
-            0,
-            match so_far {
-                None => json!({"for": format!("{ms}ms"), "until": now + ms, "parked": true, "why": "answer", "ms": ms}),
-                Some(s) => json!({"for": format!("{ms}ms"), "until": now + ms, "parked": true, "why": "answer", "ms": ms, "so_far": s}),
-            },
-        );
+        let mut said = json!({"for": format!("{ms}ms"), "until": now + ms, "parked": true, "why": "answer", "ms": ms});
+        if let Some(s) = so_far {
+            said["so_far"] = json!(s);
+        }
+        // The call that is out: a test counts it while it is.
+        if let Some(call) = call {
+            said["call"] = call;
+        }
+        self.emit(at, p, "wait.started", 0, said);
         let begun = self.journal.recorded(at, "wait.started", 0);
         let until = begun.and_then(|e| e["data"]["until"].as_u64()).unwrap_or(0);
         if now < until {
@@ -7753,6 +7782,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         self.emit(at, p, "wait.done", 0, json!({"why": "answer"}));
         there
+    }
+
+    /// The call that a tool of a test takes its time to answer, as it stands
+    /// on record: none where the policy has a say in it (a yes of a person, a
+    /// gate, a limit), which is asked once the answer is there.
+    fn on_its_way(
+        &mut self,
+        agent: Option<&str>,
+        full: &str,
+        args: &Value,
+        key: &str,
+    ) -> Option<Value> {
+        let held = !crate::policy_scope::needs(self.file, agent, full).is_empty()
+            || !crate::autonomy::rules_for_agent(self.file, full, agent).is_empty()
+            || self.gate_for(full, agent).is_some();
+        (!held).then(|| json!({"tool": full, "args": args, "key": key}))
     }
 
     /// An attempt of a task with `best of N by expert "..."`: the agent makes
@@ -7911,7 +7956,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if let Some(d) = back {
             let idx = d["pick"].as_u64().unwrap_or(1) as usize - 1;
             let again = json!({
-                "judge": true, "agent": j.name, "key": key, "text": prompt, "calls": [], "ms": 0,
+                "judge": true, "agent": j.name, "model": j.model, "provider": j.provider, "key": key, "text": prompt, "calls": [], "ms": 0,
                 "pick": d["pick"], "why": d["why"], "replayed": true,
                 "input_tokens": 0, "output_tokens": 0, "money": money(&j, 0, 0),
             });
@@ -7968,7 +8013,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             })
             .unwrap_or_default();
         let mut turn = json!({
-            "judge": true, "agent": j.name, "key": key, "text": prompt_m, "calls": [], "ms": ms,
+            "judge": true, "agent": j.name, "model": j.model, "provider": j.provider, "key": key, "text": prompt_m, "calls": [], "ms": ms,
             "why": why, "candidates": kept.iter().map(|(k, _)| *k).collect::<Vec<_>>(),
             "input_tokens": input, "output_tokens": output_tokens,
             "money": money(&j, input, output_tokens),
@@ -8146,9 +8191,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let fixed = self.fixed_inputs(t).map_err(|m| Fault::Attempt(m, 0))?;
         // A task that makes candidates begins once, with its first.
         if self.picking.cand <= 1 {
-            let mut said = json!({"attempt": attempt, "agent": agent.name, "model": agent.model, "system": system, "goal": as_written, "tools": task_tools});
+            let mut said = json!({"attempt": attempt, "agent": agent.name, "model": agent.model, "provider": agent.provider, "system": system, "goal": as_written, "tools": task_tools});
             if let Some(l) = &t.label {
                 said["label"] = json!(l);
+            }
+            if t.untraced {
+                said["trace"] = json!(false);
             }
             if !fixed.is_empty() {
                 said["fixed"] = json!(fixed);
@@ -9541,6 +9589,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
                 _ => self.file.asked.contains(&t.name).then(Default::default),
             };
+            self.host.resent();
             let reply = if let Some(r) = &replayed {
                 Ok(turn_of(r))
             } else {
@@ -9704,6 +9753,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
                 if self.scoped {
                     taken["agent"] = json!(agent.name);
+                }
+                if let Some(again) = self.host.resent() {
+                    taken["resent"] = again;
                 }
                 // The pictures it was shown, by file name, as for a judge;
                 // and every file it read, by its path, type, size and digest.
@@ -10951,7 +11003,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         if self.no_sleep {
                             let ms = self.host.tool_takes(&full, &call.args);
                             let at = format!("{a}#answer.{key}");
-                            let there = self.answer_after(&at, p, ms, None);
+                            let out = self.on_its_way(Some(&agent.name), &full, &call.args, &key);
+                            let there = self.answer_after(&at, p, ms, None, out);
                             if matches!(there, Err(Fault::Kinded(..))) {
                                 self.host.tool_was_late(&full, &call.args);
                             }

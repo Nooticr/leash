@@ -515,9 +515,9 @@ pub trait Host: Send {
     fn paid(&mut self) -> Option<Value> {
         None
     }
-    /// How often the tool call just made was sent, when its service was busy or
-    /// briefly down and it was sent again, and why: asked once after each, for
-    /// the journal.
+    /// How often what was just asked of a service was sent (a tool's call, a
+    /// model's turn), when it was busy or briefly down and it was sent again,
+    /// and why: asked once after each, for the journal.
     fn resent(&mut self) -> Option<Value> {
         None
     }

@@ -179,7 +179,6 @@ test "a branch of another name, and a workflow file, are refused, and the agent 
 }
 
 test "a command that fails is answered with what it printed" {
-  given id = "r1"
   run work_run(id: "r1", repo: "acme/web", command: "npm test") as app
   tool file_exists returns true
   tool rm returns ""

@@ -542,7 +542,8 @@ run                  when             workflow                       task       
 `GET /runs?called=make_banner`.
 
 A workflow may be offered to its own agent, which then hands parts of its work to others like
-it, each with a context of its own. It says how deep, as one that runs itself does:
+it, each with a context of its own. It says how deep, as one that runs itself does. (`SEARCH_URL` holds the whole address of the
+search, `https://searx.example/search`.)
 
 *Listing 4-20b: an agent that hands questions to its like (main.leash)*
 

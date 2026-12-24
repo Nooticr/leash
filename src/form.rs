@@ -150,10 +150,13 @@ fn is_here(v: &Value, ty: &Type) -> bool {
 }
 
 /// The body of a request that carries a file: its media type and its bytes.
-/// `None` where none of these inputs is one, and JSON is sent.
+/// `None` where none of these inputs is one, and JSON is sent. `named` is
+/// how the parts are called that are no file (`as form`); without it, each
+/// input is one part, a list or a record as the JSON it is.
 pub fn of(
     left: &Map<String, Value>,
     inputs: &[(String, Type)],
+    named: Option<Repeats>,
     f: &File,
 ) -> Result<Option<(String, Vec<u8>)>, String> {
     if !(inputs.iter()).any(|(n, t)| left.get(n).is_some_and(|v| is_here(v, t))) {
@@ -172,45 +175,63 @@ pub fn of(
             (t, v) => (t, vec![v]),
         };
         for v in all {
-            parts.push((
-                name.as_str(),
-                match v {
-                    Value::String(s) if is_here(v, ty) => Part::File(file(s, ty, f)?),
-                    v => Part::Text(crate::expr::text(v)),
-                },
-            ));
+            match (v, named) {
+                (Value::String(s), _) if is_here(v, ty) => {
+                    let several = matches!(named, Some(Repeats::Brackets)) && is_list(inputs, name);
+                    let called = match several {
+                        true => format!("{name}[]"),
+                        false => name.clone(),
+                    };
+                    parts.push((called, Part::File(file(s, ty, f)?)))
+                }
+                (v, Some(lists)) => {
+                    let mut out = vec![];
+                    put(name.clone(), v, lists, &mut out);
+                    parts.extend(out.into_iter().map(|(n, t)| (n, Part::Text(t))));
+                }
+                (v, None) => parts.push((name.clone(), Part::Text(crate::expr::text(v)))),
+            }
         }
     }
     Ok(Some(multipart(&parts)))
+}
+
+/// Whether an input takes a list.
+fn is_list(inputs: &[(String, Type)], name: &str) -> bool {
+    inputs
+        .iter()
+        .any(|(n, t)| n == name && matches!(t.solid(), Type::List(_)))
+}
+
+/// A value as the fields of a form, each with the way to it in brackets.
+fn put(name: String, v: &Value, lists: Repeats, out: &mut Vec<(String, String)>) {
+    match v {
+        Value::Null => {}
+        // An amount is one value: `18.50 EUR`.
+        v if crate::money::Money::read(v).is_ok() => out.push((name, crate::expr::text(v))),
+        Value::Object(fields) => {
+            for (k, v) in fields {
+                put(format!("{name}[{k}]"), v, lists, out);
+            }
+        }
+        Value::Array(items) => {
+            for (i, v) in items.iter().enumerate() {
+                let of = match (v.is_object() || v.is_array(), lists) {
+                    (true, _) => format!("{name}[{i}]"),
+                    (false, Repeats::Brackets) => format!("{name}[]"),
+                    (false, Repeats::Name) => name.clone(),
+                };
+                put(of, v, lists, out);
+            }
+        }
+        v => out.push((name, crate::expr::text(v))),
+    }
 }
 
 /// `application/x-www-form-urlencoded`: the fields of an object, each under
 /// its name. What is inside another value has the names on the way to it, in
 /// brackets: `card[number]=…`, `items[0][price]=…`. None is no field.
 pub fn fields(all: &serde_json::Map<String, Value>, lists: Repeats) -> String {
-    fn put(name: String, v: &Value, lists: Repeats, out: &mut Vec<(String, String)>) {
-        match v {
-            Value::Null => {}
-            // An amount is one value: `18.50 EUR`.
-            v if crate::money::Money::read(v).is_ok() => out.push((name, crate::expr::text(v))),
-            Value::Object(fields) => {
-                for (k, v) in fields {
-                    put(format!("{name}[{k}]"), v, lists, out);
-                }
-            }
-            Value::Array(items) => {
-                for (i, v) in items.iter().enumerate() {
-                    let of = match (v.is_object() || v.is_array(), lists) {
-                        (true, _) => format!("{name}[{i}]"),
-                        (false, Repeats::Brackets) => format!("{name}[]"),
-                        (false, Repeats::Name) => name.clone(),
-                    };
-                    put(of, v, lists, out);
-                }
-            }
-            v => out.push((name, crate::expr::text(v))),
-        }
-    }
     let mut out = vec![];
     for (k, v) in all {
         put(k.clone(), v, lists, &mut out);
@@ -221,7 +242,7 @@ pub fn fields(all: &serde_json::Map<String, Value>, lists: Repeats) -> String {
 }
 
 /// `multipart/form-data`: its media type and its bytes.
-pub fn multipart<'a>(parts: &'a [(&str, Part)]) -> (String, Vec<u8>) {
+pub fn multipart<'a, N: AsRef<str>>(parts: &'a [(N, Part)]) -> (String, Vec<u8>) {
     let bytes = |p: &'a Part| -> &'a [u8] {
         match p {
             Part::Text(t) => t.as_bytes(),
@@ -240,6 +261,10 @@ pub fn multipart<'a>(parts: &'a [(&str, Part)]) -> (String, Vec<u8>) {
     }
     let mut body = vec![];
     for (name, part) in parts {
+        // As a browser writes a name (a key of a map may be any text).
+        let name = (name.as_ref().replace('"', "%22"))
+            .replace('\r', "%0D")
+            .replace('\n', "%0A");
         let more = match part {
             Part::Text(_) => String::new(),
             Part::File(s) => format!("; filename=\"{}\"\r\ncontent-type: {}", s.name, s.mime),

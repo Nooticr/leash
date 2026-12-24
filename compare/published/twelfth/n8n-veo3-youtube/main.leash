@@ -1,0 +1,212 @@
+// Videos asked for in a Google Sheet (PROMPT, DURATION, VIDEO, YOUTUBE_URL), made by Veo3, kept on
+// Drive, titled by gpt-4o-mini, put on YouTube, and written back in the row that asked for them.
+
+use roles { owner }
+
+policy {
+  limit rounds unlimited                          // a video is waited for as long as it takes
+}
+
+type Sheet  { values: List<List<Text>>? }         // Google leaves `values` out of an empty sheet
+type Row    { number: Int, prompt: Text, duration: Text }
+type Asked  { request_id: Text }
+type State  { status: Text }
+type Clip   { url: Url, file_name: Text }
+type Made   { video: Clip }
+type Stored { id: Text }
+type OnYoutube { video_id: Text }
+type Results   { youtube: OnYoutube }
+type Uploaded  { results: Results }
+
+api sheets {
+  url: SHEETS_URL                                 // https://sheets.googleapis.com
+  oauth { token: "https://oauth2.googleapis.com/token"  client: GOOGLE_CLIENT  secret: GOOGLE_SECRET  refresh: GOOGLE_REFRESH }
+  tries: 1
+  tool read_sheet(sheet: Text, range: Text) -> Sheet  get "/v4/spreadsheets/{sheet}/values/{range}"  "Read cells."
+  tool write_cell(sheet: Text, cell: Text, values: List<List<Text>>) -> Json
+  put "/v4/spreadsheets/{sheet}/values/{cell}?valueInputOption=USER_ENTERED"  "Write one cell."
+}
+
+api drive {
+  url: DRIVE_URL                                  // https://www.googleapis.com
+  oauth { token: "https://oauth2.googleapis.com/token"  client: GOOGLE_CLIENT  secret: GOOGLE_SECRET  refresh: GOOGLE_REFRESH }
+  tries: 1
+  tool store_file(file: File) -> Stored  post "/upload/drive/v3/files?uploadType=media" body file  "Store a file."
+  tool name_file(id: Text, folder: Text, name: Text) -> Json
+  patch "/drive/v3/files/{id}?addParents={folder}"  "Name a stored file, and put it in a folder."
+}
+
+api fal {
+  url: FAL_URL                                    // https://queue.fal.run
+  key: FAL_AUTHORIZATION  header: "Authorization"   // `Key ...`, the whole value
+  tries: 1
+  tool create_video(prompt: Text) -> Asked  post "/fal-ai/veo3"                      "Ask for a video."
+  tool get_status(id: Text) -> State        get  "/fal-ai/veo3/requests/{id}/status" "How far a video is."
+  tool get_made(id: Text) -> Made           get  "/fal-ai/veo3/requests/{id}"        "The video that was made."
+}
+
+api web {
+  tries: 1
+  tool download(at: Url) -> File  get "{at}"  "Download a file."
+}
+
+// Upload-Post wants a field called `platform[]` beside the file, a name no input of an `api` can have:
+// curl sends that form. The key stays in the environment; curl reads it there (8.3 or later).
+tools machine { allow: [curl]  paths: any  env: [UPLOAD_POST_AUTHORIZATION, UPLOAD_POST_URL]  timeout: 10m }
+
+agent seo {
+  provider: openai
+  url:      OPENAI_URL
+  model:    "gpt-4o-mini"
+  key:      OPENAI_API_KEY
+  tries:    1
+  system: """
+    You are a YouTube SEO expert specialized in creating engaging and optimized titles.
+
+    Your task is to generate an effective title for a YouTube video based on the user's video description.
+
+    GUIDELINES:
+    - Maximum 60 characters to avoid truncation
+    - Use relevant keywords for SEO
+    - Make the title catchy and clickable
+    - Avoid excessive or misleading clickbait
+    - Consider the target audience of the content
+    - Use numbers, questions, or power words when appropriate
+    - IMPORTANT: Generate the title in the same language as the input description
+
+    OUTPUT FORMAT:
+    Provide only the title, without additional explanations.
+
+    EXAMPLE:
+    Input: "Tutorial video on how to cook perfect pasta carbonara"
+    Output: "PERFECT Carbonara in 10 Minutes - Chef's Secrets"
+    """
+  on fail { notify owner "No title: {failure_reason}"  abort }
+}
+
+fn cell_of(row: List<Text>, column: Int) -> Text { row.skip(column - 1).first ?? "" }
+
+/// Where a column is, by its heading, as people move them.
+fn column(rows: List<List<Text>>, name: Text) -> Int { rows.at(1).position(h => h == name) ?? 0 }
+
+fn letter(column: Int) -> Text { "ABCDEFGHIJKLMNOPQRSTUVWXYZ".to_chars.at(column) }
+
+/// The rows whose VIDEO is empty, with their number in the sheet.
+fn new_rows(rows: List<List<Text>>) -> List<Row> {
+  rows.enumerate.skip(1)
+    .filter((n, row) => cell_of(row, column(rows, "VIDEO")).is_empty)
+    .map((n, row) => Row { number: n, prompt: cell_of(row, column(rows, "PROMPT")), duration: cell_of(row, column(rows, "DURATION")) })
+}
+
+main(sheet: Text = "1pcoY9N_vQp44NtSRR5eskkL5Qd0N0BGq7Jh_4m-7VEQ", tab: Text = "Foglio1",
+  folder: Text = "1aHRwLWyrqfzoVC8HoB-YMrBvQ4tLC-NZ", user: Text = "YOUR_USERNAME") -> List<Text> {
+  schedule every 5m as owner overlap allow
+  agent: seo
+  call read_sheet(sheet: sheet, range: tab) -> read: Sheet
+  let rows = read.values ?? []
+  published = for row in new_rows(rows) parallel 1000 {
+    call create_video(prompt: "{row.prompt}\n\nDuration of the video: {row.duration}") -> asked: Asked
+    repeat until state.status == "COMPLETED" {
+      wait 60s
+      call get_status(id: asked.request_id) -> state: State
+    }
+    call get_made(id: asked.request_id) -> made: Made
+    title: Text = task title {
+      prompt: "Input: {row.prompt}"
+      empty:     ok                               // used whatever it is, as the original does
+      unchecked: ok
+      ensure title.len >= 0
+    }
+    call download(at: made.video.url) -> file: File
+    let at = now()
+    call store_file(file: file) -> stored: Stored
+    call name_file(id: stored.id, folder: folder, name: "{at.digits}-{made.video.file_name}")
+    call write_cell(sheet: sheet, cell: "{tab}!{letter(column(rows, "VIDEO"))}{row.number}", values: [[made.video.url]])
+    call curl(args: ["--silent", "--show-error", "--fail-with-body",
+        "--variable", "%UPLOAD_POST_AUTHORIZATION", "--expand-header", "Authorization: \{\{UPLOAD_POST_AUTHORIZATION\}\}",
+        "--form-string", "title={title}", "--form-string", "user={user}", "--form-string", "platform[]=youtube",
+        "--form", "video=@{file}",
+        "--variable", "%UPLOAD_POST_URL", "--expand-url", "\{\{UPLOAD_POST_URL\}\}/api/upload"]) -> answer: Text
+    let up = Uploaded.from_json(answer)
+    let link = "https://youtu.be/{up.results.youtube.video_id}"
+    call write_cell(sheet: sheet, cell: "{tab}!{letter(column(rows, "YOUTUBE_URL"))}{row.number}", values: [[link]])
+    yield link
+  }
+  return published
+}
+
+fn sheet_of(videos: List<Text>) -> Sheet {
+  Sheet { values: [["PROMPT", "DURATION", "VIDEO", "YOUTUBE_URL"]] + videos.enumerate.map((n, v) => ["Prompt {n}", "8s", v]) }
+}
+
+fn made_of(name: Text) -> Made { Made { video: Clip { url: "https://v3.fal.media/{name}.mp4", file_name: "{name}.mp4" } } }
+
+test "a row is made, kept, published and written back; a row already done is left alone" {
+  clock "2027-03-02T10:00:07Z"
+  run main() as owner
+  tool read_sheet returns sheet_of(["https://old", ""])
+  tool create_video returns Asked { request_id: "r1" }
+  later 60s
+  tool get_status returns State { status: "IN_PROGRESS" } then returns State { status: "COMPLETED" }
+  later 60s
+  tool get_made returns made_of("fox")
+  task title returns "A Fox in the Snow"
+  tool download returns "fox.mp4"
+  tool store_file returns Stored { id: "d1" }
+  tool name_file returns {}
+  tool write_cell returns {}
+  tool curl returns "\{\"results\": \{\"youtube\": \{\"video_id\": \"abc\"\}\}\}"
+  expect called create_video(prompt: "Prompt 2\n\nDuration of the video: 8s") 1 times
+  expect called get_status(id: "r1") 2 times
+  expect called name_file(id: "d1", name: "20270302100207-fox.mp4")
+  expect called write_cell(cell: "Foglio1!C3", values: [["https://v3.fal.media/fox.mp4"]]) then curl then write_cell(cell: "Foglio1!D3", values: [["https://youtu.be/abc"]])
+  expect result == ["https://youtu.be/abc"]
+}
+
+test "nothing new: nothing is asked for" {
+  run main() as owner
+  tool read_sheet returns sheet_of(["https://old"])
+  expect !called create_video
+  expect done
+}
+
+test "YouTube refuses: the video stays in its row, and the run fails" {
+  run main() as owner
+  tool read_sheet returns sheet_of([""])
+  tool create_video returns Asked { request_id: "r1" }
+  later 60s
+  tool get_status returns State { status: "COMPLETED" }
+  tool get_made returns made_of("fox")
+  task title returns "A Fox"
+  tool download returns "fox.mp4"
+  tool store_file returns Stored { id: "d1" }
+  tool name_file returns {}
+  tool write_cell returns {}
+  tool curl fails "HTTP 401 bad key"
+  expect failed
+  expect called write_cell 1 times
+}
+
+test "Drive refuses: the row keeps an empty VIDEO, and is taken again next time" {
+  run main() as owner
+  tool read_sheet returns sheet_of([""])
+  tool create_video returns Asked { request_id: "r1" }
+  later 60s
+  tool get_status returns State { status: "COMPLETED" }
+  tool get_made returns made_of("fox")
+  task title returns "A Fox"
+  tool download returns "fox.mp4"
+  tool store_file fails "403 storage quota exceeded"
+  expect failed
+  expect !called write_cell
+}
+
+test "a generation that never ends is waited for, two hours and more" {
+  run main() as owner
+  tool read_sheet returns sheet_of([""])
+  tool create_video returns Asked { request_id: "r1" }
+  tool get_status returns State { status: "FAILED" }
+  later 125m
+  expect waiting
+  expect called get_status(id: "r1") 125 times
+}

@@ -48,7 +48,19 @@ struct Place {
     /// The client's secret goes in the header, as every place must take it
     /// unless it says that it does not.
     basic: bool,
-    prompts: Vec<String>,
+    /// How it can be told to ask who somebody is though it knows.
+    anew: Option<&'static str>,
+}
+
+/// `login` is every place's to know (OpenID Connect, 3.1.2.1). The one that
+/// is known not to has a word of its own.
+fn anew(issuer: &str, listed: Option<Vec<String>>) -> Option<&'static str> {
+    let ways = ["login", "select_account"];
+    match listed {
+        Some(all) => ways.into_iter().find(|w| all.iter().any(|p| p == w)),
+        None if issuer.trim_end_matches('/') == "https://accounts.google.com" => Some(ways[1]),
+        None => Some(ways[0]),
+    }
 }
 
 fn place(issuer: &str, get: &dyn Fn(&str) -> Answer) -> Result<Place, String> {
@@ -92,7 +104,7 @@ fn place(issuer: &str, get: &dyn Fn(&str) -> Answer) -> Result<Place, String> {
         userinfo: at("userinfo_endpoint").ok(),
         basic: texts("token_endpoint_auth_methods_supported")
             .is_none_or(|all| all.iter().any(|m| m == "client_secret_basic")),
-        prompts: texts("prompt_values_supported").unwrap_or_default(),
+        anew: anew(issuer, texts("prompt_values_supported")),
     };
     let mut all = all.lock().unwrap_or_else(|e| e.into_inner());
     all.insert(issuer.to_string(), (p.clone(), Instant::now()));
@@ -184,11 +196,7 @@ pub fn begin(
             .append_pair("nonce", &made(secret, &["nonce", &state, at]))
             .append_pair("code_challenge", &proof)
             .append_pair("code_challenge_method", "S256");
-        let ways = ["login", "select_account"];
-        let asks = ways
-            .into_iter()
-            .find(|w| place.prompts.iter().any(|p| p == w));
-        if let Some(way) = asks.filter(|_| anew) {
+        if let Some(way) = place.anew.filter(|_| anew) {
             q.append_pair("prompt", way);
         }
     }
@@ -308,6 +316,7 @@ pub fn finish(
         let why = format!("{} answered without an `id_token`", hide(&place.token));
         return Err(broken(502, why));
     };
+    crate::signed::answers(&c.issuer);
     let mut who = crate::signed::person(&c.issuer, &c.client, token, get).map_err(|why| {
         let (crate::signed::No::Token(why) | crate::signed::No::Away(why)) = why;
         broken(
@@ -539,6 +548,19 @@ mod tests {
         close(&runs, &ben);
         assert_eq!(of(&ben, "default /desk", a, now + 11 * min), None);
         let _ = std::fs::remove_dir_all(&runs);
+    }
+
+    #[test]
+    fn a_place_is_asked_who_they_are_in_its_own_word() {
+        let all = |l: &[&str]| Some(l.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(anew("https://a.example", None), Some("login"));
+        assert_eq!(
+            anew("https://accounts.google.com", None),
+            Some("select_account")
+        );
+        let some = all(&["none", "select_account"]);
+        assert_eq!(anew("https://a.example", some), Some("select_account"));
+        assert_eq!(anew("https://a.example", all(&["none"])), None);
     }
 
     #[test]

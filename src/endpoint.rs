@@ -510,6 +510,18 @@ fn said_of(
                 };
                 let mut m = Map::new();
                 match decl {
+                    // A body that says nothing of what it is goes by the
+                    // name of a form.
+                    Some(d)
+                        if !all.is_empty()
+                            && !all
+                                .iter()
+                                .any(|(k, _)| d.fields.iter().any(|(n, _)| *n == *k)) =>
+                    {
+                        let fields: Vec<String> =
+                            d.fields.iter().map(|(n, _)| format!("`{n}`")).collect();
+                        return Err(format!("the body is read as a form (its `content-type` is `{kind}`), and has none of the fields {}. JSON is sent as `application/json`", fields.join(", ")));
+                    }
                     Some(d) => {
                         for (name, ty) in &d.fields {
                             if let Some(v) = field_of(&all, name, ty, file)? {
@@ -1051,10 +1063,16 @@ pub fn caller_event(
             }
             done
         }
-        "run.failed" => json!({"type": "failed", "error": to_caller(&d["reason"], e.open)}),
+        "run.failed" => json!({"type": "failed", "error": to_caller(&d["reason"], anybody(e))}),
         "run.cancelled" => json!({"type": "cancelled", "by": d["by"], "reason": d["reason"]}),
         _ => return None,
     })
+}
+
+/// Whether it is no caller of the program's that reads: a door open to all, or
+/// a pass, which is made to be handed to somebody who holds no key.
+fn anybody(e: &Expose) -> bool {
+    e.open || e.pass.is_some()
 }
 
 /// Why a run failed, as its caller reads it: where the program's services are
@@ -1239,7 +1257,7 @@ fn as_it_stands(
         }
     }
     if state == "failed" {
-        v["error"] = to_caller(&s["reason"], e.open);
+        v["error"] = to_caller(&s["reason"], anybody(e));
         // The words the program has for it (`ensure … else "a depth from 1 to
         // 5"`), beside the check they are of: those are for a person.
         let reason = s["reason"].as_str().unwrap_or("");

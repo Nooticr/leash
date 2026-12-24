@@ -3754,7 +3754,7 @@ impl<'s> Parser<'s> {
             if OURS.contains(&low.as_str()) {
                 return Err(match low.as_str() {
                     "authorization" => format!(
-                        "line {line}: the key of a service goes in `key: SERVICE_KEY` (sent as `Authorization: Bearer`, or in the header that `header:` names), or it is signed in to with `oauth {{ ... }}`"
+                        "line {line}: the key of a service goes in `key: SERVICE_KEY` (sent as `Authorization: Bearer`, or in the header that `header:` names), or it is signed in to with `oauth {{ ... }}`. For a service that wants another word before it (`Authorization: Key ...`): `key: SERVICE_KEY  header: \"Authorization\"`, and the variable holds the word too, `Key ...`"
                     ),
                     _ => format!("line {line}: the engine writes the header \"{name}\" itself"),
                 });
@@ -4919,7 +4919,7 @@ impl<'s> Parser<'s> {
         let named = matches!(self.peek_n(at + 1), Tok::Ident(_)) && there(at) == there(at + 1);
         // `cancelled account("ana")`, `told account("ana") "..."`: another run.
         let to_run = matches!(self.peek_n(at + 2), Tok::Sym("("));
-        let of = ["event", "begun", "emitted", "notified", "loaded"]
+        let of = ["event", "begun", "emitted", "notified", "loaded", "asked"]
             .into_iter()
             .chain(["read"].into_iter().filter(|_| text(2)))
             .chain(["cancelled", "told"].into_iter().filter(|_| to_run))
@@ -4942,6 +4942,14 @@ impl<'s> Parser<'s> {
                 Expectation::Event(kind, step)
             }
             "loaded" => Expectation::Loaded(self.ident()?),
+            "asked" => {
+                let agent = self.ident()?;
+                let task = match self.eat_kw("in") {
+                    true => Some(self.ident()?),
+                    false => None,
+                };
+                Expectation::Asked(agent, task)
+            }
             "read" => {
                 let skill = self.ident()?;
                 Expectation::ReadSkill(skill, self.string()?)
@@ -8809,6 +8817,9 @@ impl<'s> Parser<'s> {
                 self.bump();
                 let (on, src) = self.expr_src()?;
                 if !self.eat_kw("else") {
+                    if let Some(why) = self.after_value() {
+                        return self.stop(why);
+                    }
                     return Err(format!(
                         "line {line}: a `require` says what is told to whoever gave inputs that do not meet it: `require {src} else \"...\"`"
                     ));
@@ -10449,9 +10460,10 @@ impl<'s> Parser<'s> {
             true => {
                 let name = self.ident()?;
                 if !self.is_sym(":") {
-                    return Err(format!(
-                        "line {line}: a `call` says what comes back: `call {tool}(...) -> {name}: Text`"
-                    ));
+                    return Err(match name.as_str() {
+                        "_" => format!("line {line}: nobody reads what comes back: write `call {tool}(...)` alone, with no `->`"),
+                        _ => format!("line {line}: a `call` says what comes back: `call {tool}(...) -> {name}: Text` (or, where nobody reads it, `call {tool}(...)` alone)"),
+                    });
                 }
                 self.bump();
                 (name, self.ty()?)
@@ -10859,9 +10871,15 @@ impl<'s> Parser<'s> {
                 def: self.fingerprint(start),
             }));
         }
-        let what = [Making::Id, Making::Moment, Making::Length, Making::Run]
-            .into_iter()
-            .find(|w| self.is_kw(w.word()) && !self.has_fn(w.word()));
+        let what = [
+            Making::Id,
+            Making::Moment,
+            Making::Length,
+            Making::Run,
+            Making::Version,
+        ]
+        .into_iter()
+        .find(|w| self.is_kw(w.word()) && !self.has_fn(w.word()));
         if let Some(what) = what.filter(|w| {
             ty.as_ref().is_none_or(|t| *t == w.ty())
                 && matches!(self.peek_n(1), Tok::Sym("("))
@@ -12792,6 +12810,7 @@ impl<'s> Parser<'s> {
             fixes: vec![],
             example: None,
             allow_empty: false,
+            untraced: false,
             exact: false,
             unchecked_ok: false,
             reuse: None,
@@ -12912,6 +12931,7 @@ impl<'s> Parser<'s> {
             quiet: None,
             example: None,
             allow_empty: false,
+            untraced: false,
             exact: false,
             unchecked_ok: false,
             reuse: None,
@@ -12951,6 +12971,13 @@ impl<'s> Parser<'s> {
                     return self.err("`empty: ok` is the one thing to say of an empty result");
                 }
                 t.allow_empty = true;
+            } else if self.setting("trace")? {
+                if self.ident()? != "no" {
+                    return self.err(
+                        "`trace: no` leaves a task out of the run's trace; every other is in it",
+                    );
+                }
+                t.untraced = true;
             } else if self.setting("unchecked")? {
                 if self.ident()? != "ok" {
                     return self

@@ -558,6 +558,13 @@ goes on by as much and the run with it, also where two ways of a `race` only wai
 `wait`, an answer that `takes` its time, a question and a signal are waited for: say `later 3d`,
 `answer` or `signal`.
 
+A wait until an hour of the day (`wait until begun.next_at("18:00", "Europe/Paris")`) lasts as long as it is from now to then. Without a `clock` line, a
+test begins at the moment you play it, so the same test sleeps through that wait at half past five and stands still in the
+morning. Give such a test its `clock`.
+
+A signal is kept for [seven days](ch11-02-waiting.md#exactly-once) for a run that has not come to its wait, and then let go of. So
+it is in a test: a `signal` line, `later 8d`, and a run that asks for it only then does not have it.
+
 ## How a run can end
 
 `expect done` is one of five outcomes, the same five a real run has:
@@ -609,7 +616,7 @@ An outcome is one kind of expectation. The others read what the run left:
 | `expect handled == 1` | a note, a figure or a queue the run wrote is so |
 | `expect called refund(cents: 4500)` | the call went out, to a tool or to a handler (a function of the application), with these inputs |
 | `expect called refund then notify_owner` | both did, the second after the first |
-| `expect called refund 2 times`, `expect !called refund` | so many did, or none. A call made again because it failed is one |
+| `expect called refund 2 times`, `expect !called refund` | so many did, or none. A call made again because it failed is one, and one whose answer is still to come (`takes 10s`) has been made |
 | `expect said "sent to Ana"`, `expect !said "sorry"` | a `say` had these words, or none did |
 | `expect failed "too many"` | the run failed, for a reason that has these words |
 | `expect refused "not 9"` | it was not begun, for a reason that has these words: those of a [`require`](ch04-01-declaring.md#what-the-inputs-must-meet-require), for one |
@@ -619,6 +626,7 @@ An outcome is one kind of expectation. The others read what the run left:
 | `expect emitted order_paid` | the run said that signal; `expect emitted order_paid(id: "A-17")`, with this in it |
 | `expect notified owner "not charged"` | a `notify` to that role had these words (any, without them) |
 | `expect emitted order_paid 2 times`, `expect !event run.failed` | so many of them, or none: of an `event`, of what was `begun`, `emitted` or `notified` |
+| `expect asked claude in answer`, `expect !asked gpt` | that agent was given the task (each attempt counts), or was asked nothing. For a program that chooses its agent, or hands a task to another when one fails |
 | `expect loaded refunds` | the run loaded that skill |
 | `expect read refunds "references/windows.md"` | the run read that file of the skill |
 | `expect snapshot`, `expect snapshot "name" of result.summary` | the value is the one kept in `snapshots/` ([below](#snapshots-expect-snapshot)) |
@@ -771,7 +779,8 @@ test "a note that is too long goes up to the owner" {
 - `given id = "t-1"` says what `let id = uuid()` gives, so that the test can name it
   (`expect called charge(key: "t-1")`). A list, `["a", "b"]`, is for the ones made one after the other,
   as in a loop. With no such line the id is the engine's, the same each time. It is the same for
-  `random(1, 6)` (`given n = 4`, a number it could draw), for `run_id()` and for `env("NAME")`.
+  `random(1, 6)` (`given n = 4`, a number it could draw), for `run_id()`, `run_version()` and `env("NAME")`. An id, a number or a run's id that
+  no step made fails the test: it speaks of another way through the program than the one that was played.
 - `given account("A") held` says that another run holds a [lock](ch12-04-locks.md#testing)
   as the run begins (`held shared`, `held for 5m`);
 - `given refund("A-17") = "refunded"` says that a tool done `once by` an
