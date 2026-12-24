@@ -138,7 +138,7 @@ the provider's or the model's own default stands.
 |---|---|---|
 | `provider:` | `anthropic`, `openai`, `http`, `local`, `remote` | The door; see [Providers and models](ch05-02-providers.md). |
 | `model:` | `"id"`, `hub::text::name`, `hub::text("owner/repo", "file")`, a model named with `let` | Which model. |
-| `key:` | a VARIABLE | The name of the variable that holds the key. |
+| `key:` | a VARIABLE | The name of the variable that holds the key. Left out: `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, for the maker's own address only; with a `url:` elsewhere, no key is sent. |
 | `url:` | `"https://..."`, or a VARIABLE | An endpoint other than the provider's default. |
 
 **What the model is told and how it answers.**

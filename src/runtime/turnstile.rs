@@ -84,11 +84,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             p,
             "wait.started",
             0,
-            json!({"for": format!("{ms}ms"), "until": now_ms() + self.skew_ms + ms, "parked": parked,
+            json!({"for": format!("{ms}ms"), "until": self.clock() + ms, "parked": parked,
                 "why": "limit", "limit": line, "ms": ms}),
         );
         let left = match begun {
-            Some(until) => until.saturating_sub(now_ms() + self.skew_ms),
+            Some(until) => until.saturating_sub(self.clock()),
             None => ms,
         };
         if parked && left > 0 {

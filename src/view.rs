@@ -1257,7 +1257,10 @@ impl<'v> Draw<'v> {
                 all_done = false;
             }
         }
-        if all_done {
+        // An item that only says lines, or looks at a value, leaves no step of
+        // its own: once the run is done, it is.
+        let over = matches!(self.v.outcome, Some(Ok(_)));
+        if all_done || over && any == Status::Pending {
             Status::Done
         } else {
             any

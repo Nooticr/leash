@@ -38,7 +38,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .with(|j| j.events.first().cloned())
             .unwrap_or(Value::Null);
         let mine = &first["data"]["origin"];
-        let now = now_ms() + self.skew_ms;
+        let now = self.clock();
         let lived = now.saturating_sub(first["ts"].as_u64().unwrap_or(now));
         let quick = match lived < QUICK_MS {
             true => mine["quick"].as_u64().unwrap_or(0) + 1,

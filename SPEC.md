@@ -1408,7 +1408,9 @@ application answers may have them too.
 service is busy or briefly down (§7, *The engine's own retries*): six when nothing is
 said, and `tries: 1` sends it once and hands its failure to the program. What a program
 adds with `retry` comes on top: `tries: 1` under `on fail { retry 2 }` is three requests
-at most.
+at most. A call that was sent more than once has a `tool.resent` on the journal (`times`, and `why`:
+`HTTP 503`): it is one call, under one key. In a test a tool answers at once: `tool send fails
+"HTTP 503"` is what the program is handed after the last of these.
 
 **An address that comes with the call.** Whoever asks for a job may say where to tell
 them that it is done. An `api` with no `url` holds tools whose whole address is one of
@@ -3078,6 +3080,7 @@ and how far it is.
 | `LEASH_OPEN=yes` (or `leash serve --open yes`) | the server may listen beyond this machine with no `LEASH_TOKEN` |
 | `LEASH_TOKEN_PREVIOUS` | the token being replaced: `leash serve` lets it in beside `LEASH_TOKEN` until it is removed |
 | `ANTHROPIC_BASE_URL` | where an `anthropic` agent that names no `url` is sent, as Anthropic's SDKs read it (a gateway, a test model); an agent's own `url` wins |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | the key of an `anthropic` or an `openai` agent that names none. Each is sent to its maker's own address only (`https`, and a host of `anthropic.com` or `openai.com`), or to `ANTHROPIC_BASE_URL`: an agent with another `url` is asked with the key it names, and with none when it names none |
 
 A server of your own choosing is one you put on the machine's path or
 name in `serve`: the engine builds only what is missing.
@@ -6135,12 +6138,12 @@ It is a `TaskWork`, a type the compiler makes as it makes a session's turn:
 | Field | What it holds |
 |---|---|
 | `so_far: Text` | the answer: whole, or as far as it had been written when the task was stopped or its model failed; empty when nothing had come |
-| `calls: List<TaskCall>` | the calls the agent made, in every attempt, in order: `tool` (`"books.find_invoice"`), `input` (what it was given, as JSON), `answer` (what the agent was told), `ok` |
+| `calls: List<TaskCall>` | the calls the agent made, in every attempt, in order: `tool` (`"books.find_invoice"`), `input` (what it was given, as JSON), `answer` (what the agent was told: its first 20,000 characters, then `…`, as much as the journal keeps of one), `ok` |
 | `failed: Text?` | why it gave nothing: the reason of its last failure, where the program went on without it (`skip`); none when it gave its result |
 | `attempts: Int` | how often it was tried |
 | `turns: Int` | how many times its model answered, over all its attempts; 0 of a `call` |
 | `tokens_in: Int`, `tokens_out: Int` | what its model was sent, the part its server had kept included, and what it wrote, over all its turns, as the provider counts them; 0 in `leash test` |
-| `log: Text` | what the agent said, what it called and what was answered, in order, as a text for the next agent; an answer longer than 4,000 characters is cut there, and is whole in `calls` |
+| `log: Text` | what the agent said, what it called and what was answered, in order, as a text for the next agent; an answer longer than 4,000 characters is cut there with `…`, and `calls` has more of it |
 
 - **Stopped is not lost.** When another way of a `race` comes in first, a limit on time or
   silence ends an attempt, or a model's connection breaks, what the model had
@@ -7016,7 +7019,7 @@ what the tool said, a model's from what its provider said, the same way
 
 **A tool declares its own reading.** Where the engine's is not right for a
 tool, its declaration says so, with as many `fails` as it needs. A status or
-words (matched anywhere in what the tool said, without regard to case), then
+words (matched anywhere in what the service said, without regard to case), then
 `as` a kind, or `as ok`:
 
 ```
@@ -7026,10 +7029,12 @@ tool add_note(id: Int, text: Text) -> Text once post "/notes/{id}" "Add a note."
   fails 423 as transient
 ```
 
-`as ok` is not a failure: what the service said (at most 300 characters,
-read as JSON when it is) is the tool's answer, to the agent and to a `call`
-step alike. A `fails` outranks the engine's reading and the first that matches
-holds.
+`as ok` is not a failure: what the service said, whole, is the tool's answer, to
+the agent and to a `call` step alike, read as the tool's type is (`-> HttpReply`
+gives it with its status, a `5xx` too). A `fails` outranks the engine's reading and
+the first that matches holds: after `fails 429 as quota`, a `fails "slow" as ok`
+says nothing of a 429. One status a line. Where nothing answered (no connection, no
+answer in time), the words are the engine's own, and no `fails` with words reads them.
 
 **A tool can answer with the whole reply: `-> HttpReply`.** `status`, `body` (as it was sent, a text),
 `type` (its media type) and `location`, for a program that goes one way on a 422 and another on a 409. Any
@@ -9507,7 +9512,7 @@ forget customer(id)
 - **`remember`** puts the fields into the record as it stands when it is written. The memory's name between the braces is that record, or
   the blank where there is none; `name` alone is the variable of that name. A field that is worked out from it is worked out again on what
   another run left, so `visits: customer.visits + 1` counts every run, however many come at once. A field that is not, and that another run
-  has changed since this run read the record, fails the step, which says who changed it: a value decided on what is no longer so is not written
+  has changed since this run read the record (by its key, or among those a `recall … where` or `similar` found), fails the step, which says who changed it: a value decided on what is no longer so is not written
   over it. The fields are values of the program: a tool is called before. The write is `memory.written`, once, whenever the run is killed.
 - A **`session`** takes a turn after the others, in the order they come: two messages at once are two turns.
 - **`forget`** is the erasure below, said by the program (`memory.forgotten`): it needs no `erase on request`. Where the memory says that, what
@@ -9561,7 +9566,7 @@ braces of the session, a turn has a third field, `calls: Text?`: what the agent 
 came back, a line each (1000 characters of an answer at most, 8000 of a turn, the oldest left out first). The engine
 writes it when a task's `remembers` adds the turn; a step says it itself (`remember chat(id) { user: q
 assistant: a  calls: work(reply).log }`), or leaves it out. `history: chat` sends it with the turn, on the user's side: it is
-what came from outside. It is untrusted, as the turn is, and is the first to go where a conversation weighs too much (64
+what came from outside. It is untrusted, as the turn is, and is the first to go where a conversation weighs too much (512
 KB). What the tools of a customer's turn answered is kept as long as the turn: `keep`, `redact` and `erase` hold for it.
 
 A conversation that grows past its window loses its oldest turns, unless the
@@ -9573,7 +9578,9 @@ a turn; once its checks pass, its writes are made and the turns it read are let
 go, held to the version it read (`memory.written` of the session, `leaving`
 empty). The engine asks no model of its own to summarize: the program runs
 the task where it wants. At most 1000 turns wait, and no more than a
-conversation may weigh (64 KB with its window); past that the oldest go.
+conversation may weigh (512 KB with its window); past that the oldest go. A conversation is
+never refused for being long: past that weight what was called for its turns goes first, then its oldest
+turns, and a last turn too heavy by itself is cut, which it says (`… (cut: it was 900000 characters)`).
 
 ### What a business learns from what is refused: `lessons`
 
@@ -10137,8 +10144,9 @@ test "a client is answered by the account" {
 
 Its `task`, `tool` and `judge` lines are those under its own `run`; an `answer` and a `cancel`
 speak only to the run they stand under. `expect event`, `emitted`, `begun`, `notified` and
-`told` also find what it did while that run was played. If it failed, the run that waits
-for it says so.
+`told` also find what it did while that run was played, and in the time a `later` under the last
+run lets go by. If it failed, the run that waits for it says so; and a test with no line that says
+something failed (`expect event workflow.failed`, or the `fails "…"` that made it fail) fails, whatever became of its last run.
 
 **`fork` begins a run by going back in the one above it** (§12, "Going back"):
 
@@ -11793,17 +11801,22 @@ can be, and writes nothing.
    `if` took, a workflow's own `ensure` that passed, the type of an output, the
    settings and hooks of every workflow the run has entered, and everything
    declared outside workflows (agents, tools, handlers, types, imported
-   texts). Everything not reached yet is free to change.
+   texts). So is every `let` before a step it has played or before the one it
+   waits at (compared where the version the run is on is kept): a value the
+   run went on with is not changed under it. What was said (`say`, `notify`),
+   a `wait` that is over and the locks of a `hold` are held to their kind and
+   place only. Everything not reached yet is free to change.
 2. **What it waits for is there, and compatible.** The run is at a waiting
-   point: a question not answered, or answered and not yet read back, or a
-   `wait` begun and not over. The new program must have, at the same address,
+   point: a question not answered, or answered and not yet read back, a `wait`
+   begun and not over, or a signal that has not come. The new program must have, at the same address,
    the same kind of step. For a question, compatible is: the same role
    asked, the same name for the answer (steps after it read it by that name),
    the same kind of answer (an `Approval`, or a value) and, for a value, the
    same type, spelled out down to its fields: a type that only gained a field
    is another type, and an answer given to the one is not always an answer to
    the other. For a `wait`: nothing more. Its moment is on record and stays,
-   the time written in the new program being for a `wait` not begun yet. The
+   the time written in the new program being for a `wait` not begun yet. For a
+   `wait for signal` and a `follow`: the same step, written the same way. The
    engine compares with the version the run is on, which it has; with none
    kept it holds an answer already on record to the new type and the question
    to what the journal says of it. Where the waiting point is gone, or is
@@ -11848,7 +11861,7 @@ policy {
   weaker: what was played or decided is still in the program, at the same
   place, written the same way, fed the same way, framed the same way; what
   the run waits for is there and compatible. In addition, a run is moved by
-  itself only if it waits at a question or a `wait`, for room under a limit (`else wait`) or for the moment of its next try (a run cut short, or
+  itself only if it waits at a question, a `wait` or a signal, for room under a limit (`else wait`) or for the moment of its next try (a run cut short, or
   held, goes on from where it is, on its version) and only if its own
   version is kept, so that what it waits for is compared with what it was.
   A run that fails the proof stays, and the reason is the compiler's own:
@@ -12413,9 +12426,10 @@ leash serve app/ --host 0.0.0.0 --runs /runs \
   "msg"}`, `info` on the standard output and `warn` on the error; and one
   line for each request, `{"msg": "request", "request_id", "method",
   "path", "status", "ms"}`. `--log text`, the default, writes as before and
-  logs no requests. `--says yes`: each line a run says (`say`) is written there too, as its
+  logs no requests. A run that fails is written in both, as a warning, with its id, the step it failed at and the
+  kind of the failure. `--says yes`: each line a run says (`say`) is written there too, as its
   journal has it (what the data policy masks is masked), with the id of the run: `leash: run <id> says: …`, or
-  `{"ts", "level", "msg", "run"}`. Off unless asked for: what a run says may be of the person it works for.
+  `{"ts", "level", "msg", "run"}`; and why a run failed, beside its line. Off unless asked for: what a run says may be of the person it works for.
 - **Replicas.** Several `leash serve` may share one folder of runs (a volume
   on one machine, or a shared file system with POSIX semantics such as NFSv4
   or EFS). A run is walked by one process at a time: the one that holds its

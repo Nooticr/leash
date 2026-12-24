@@ -578,7 +578,8 @@ main(id: Int = 7) {
 
 `fails 409 as ok` is not a failure at all: what the service said is the
 tool's answer. `fails "plan limit" as quota` matches those words anywhere in
-the answer, whatever the status, without regard to case. The first `fails`
+what the service said, whatever the status, without regard to case; not in what the engine says
+of a service that gave no answer. The first `fails`
 that matches holds, and it outranks the engine's reading. Here `wait` has no
 duration: the run waits as long as the service asked. [Declaring
 tools](ch08-01-declaring.md) shows the rest of a tool's declaration.

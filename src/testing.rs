@@ -1843,9 +1843,16 @@ fn wake(asleep: &mut [Asleep], with: &With, skew: u64) -> Vec<String> {
 /// Whether a line of a test reads how the run ended, or that something in it
 /// failed: one whose run fails unsaid is not one that holds.
 fn speaks_of_failing(s: &TestStep) -> bool {
+    let of_the_end =
+        |e: &Expectation| matches!(e, Expectation::Outcome(_) | Expectation::EndedFor(..));
+    speaks_of_a_failure(s) || matches!(s, TestStep::Expect(e, _) if of_the_end(e))
+}
+
+/// Whether it says that something failed, in whichever of the runs: how the
+/// last one ended (`expect done`) says nothing of one before it.
+fn speaks_of_a_failure(s: &TestStep) -> bool {
     fn it(e: &Expectation) -> bool {
         match e {
-            Expectation::Outcome(_) | Expectation::EndedFor(..) => true,
             Expectation::Event(kind, _) => kind.contains("fail"),
             Expectation::Count(of, _) => it(of),
             _ => false,
@@ -1871,6 +1878,19 @@ fn next_moment(journal: &Journal, now: u64) -> Option<u64> {
     let stands = crate::standing(journal, "").ok()?;
     let at = stands["wakes_at"].as_u64()?;
     Some(at.saturating_sub(now))
+}
+
+/// Whether a way of a race is held for the seconds before it tries again: they
+/// go by themselves, whoever else might be heard meanwhile.
+fn held_shortly(journal: &Journal) -> bool {
+    let of = |kind: &'static str| {
+        let all = journal.events.iter().filter(move |e| e["kind"] == kind);
+        all.filter(|e| e["data"]["why"] == "retry")
+    };
+    let over: Vec<&Value> = of("wait.done").map(|e| &e["addr"]).collect();
+    of("wait.started")
+        .filter(|e| e["data"]["ms"].as_u64() <= Some(crate::runtime::SHORT_HOLD_MS))
+        .any(|e| !over.contains(&&e["addr"]))
 }
 
 /// Whether the test had an answer take its time (`takes 20m`): it is a
@@ -2670,7 +2690,7 @@ fn play_run<'f>(
         // for, as it would, and goes on from there. Not past a question or a
         // wait that the next lines are for: the time given brought it here.
         let next = {
-            let now = crate::inbox::now_ms() + skew;
+            let now = frozen.unwrap_or_else(crate::inbox::now_ms) + skew;
             let mut all = vec![next_moment(&journal, now)];
             all.extend(children.iter().map(|c| next_moment(&c.1, now)));
             let asleep = world.asleep.iter();
@@ -2696,7 +2716,7 @@ fn play_run<'f>(
         let by_itself = !world.timed
             && tape.is_none()
             && by_themselves < MOST_BY_THEMSELVES
-            && nobody(&journal)
+            && (nobody(&journal) || held_shortly(&journal))
             && children.iter().all(|c| nobody(&c.1))
             && world.asleep.is_empty();
         if let Some(by) = next.filter(|ms| by_itself && *ms <= 3_600_000) {
@@ -2744,7 +2764,7 @@ fn play_run<'f>(
         // From a recorded run, what came next is said as it is reached.
         let next_on_tape: Vec<TestStep> = match &tape {
             Some(t) => {
-                let now = crate::inbox::now_ms() + skew;
+                let now = frozen.unwrap_or_else(crate::inbox::now_ms) + skew;
                 t.lock().unwrap().next(file, &journal, now)
             }
             None => vec![],
@@ -2819,7 +2839,7 @@ fn play_run<'f>(
                     }
                     used[i] = true;
                     moved = true;
-                    let now = crate::inbox::now_ms() + skew;
+                    let now = frozen.unwrap_or_else(crate::inbox::now_ms) + skew;
                     let says = match step {
                         TestStep::Webhook(call) => crate::webhook::played(file, call, now),
                         TestStep::Signal(name, e, _) => eval_in(file, e, &Value::Null)
@@ -3014,6 +3034,43 @@ fn play_run<'f>(
             child.1.rewind();
         }
     }
+    // Time that goes by after the run has ended (`later` lines the run
+    // never waited for): a handoff whose time passes escalates, and the runs
+    // before this one that still wait go on when their time has come.
+    for (i, s) in test.steps.iter().enumerate() {
+        if let (TestStep::Later(d), false) = (s, used[i]) {
+            used[i] = true;
+            let mut left = crate::expr::duration_ms(d).unwrap_or(0) as u64;
+            for stops in 0..=MOST_STOPS {
+                let now = frozen.unwrap_or_else(crate::inbox::now_ms) + skew;
+                let waits = (world.asleep.iter()).filter(|a| matches!(a.outcome, Outcome::Waiting));
+                let next = waits
+                    .filter_map(|a| next_moment(&a.journal, now + start - a.began))
+                    .filter(|ms| *ms > 0 && *ms <= left && stops < MOST_STOPS)
+                    .min()
+                    .filter(|_| world.last);
+                let by = next.unwrap_or(left);
+                (skew, left) = (skew + by, left - by);
+                // (Between two runs, they go on beside the next one.)
+                if world.last {
+                    for t in wake(&mut world.asleep, &with, skew) {
+                        if !unscripted.contains(&t) {
+                            unscripted.push(t);
+                        }
+                    }
+                }
+                if next.is_none() {
+                    break;
+                }
+            }
+            if !file.queues.is_empty() {
+                let now = frozen.unwrap_or_else(crate::inbox::now_ms) + skew;
+                if let Err(m) = crate::keep::escalate_now(&*board, now) {
+                    fail(&mut report, format!("later {d}: {m}"));
+                }
+            }
+        }
+    }
     // What the runs queued calls were handed to wrote, read with the run's
     // own by `expect event` and `expect emitted`.
     // So is what the runs before this one did while it was played.
@@ -3029,20 +3086,6 @@ fn play_run<'f>(
         )
         .cloned()
         .collect();
-    // Time that goes by after the run has ended (`later` lines the run
-    // never waited for): a handoff whose time passes escalates.
-    for (i, s) in test.steps.iter().enumerate() {
-        if let (TestStep::Later(d), false) = (s, used[i]) {
-            used[i] = true;
-            skew += crate::expr::duration_ms(d).unwrap_or(0) as u64;
-            if !file.queues.is_empty() {
-                let now = frozen.unwrap_or_else(crate::inbox::now_ms) + skew;
-                if let Err(m) = crate::keep::escalate_now(&*board, now) {
-                    fail(&mut report, format!("later {d}: {m}"));
-                }
-            }
-        }
-    }
     for m in open
         .lock()
         .unwrap()
@@ -3086,7 +3129,7 @@ fn play_run<'f>(
 
     let (state, result, reason) = match (&refusal, &outcome) {
         (Some(m), _) => ("refused", Value::Null, m.clone()),
-        (None, Outcome::Done(v)) => ("done", v.clone(), String::new()),
+        (None, Outcome::Done(v)) => ("done", v.clone(), gone_wrong(&world.asleep)),
         (None, Outcome::Waiting) => ("waiting", Value::Null, gone_wrong(&world.asleep)),
         (None, Outcome::Failed(m)) => ("failed", Value::Null, m.clone()),
         (None, Outcome::Cancelled(who)) => ("cancelled", Value::Null, who.told()),
@@ -3134,7 +3177,11 @@ fn play_run<'f>(
         }
         if let (TestStep::Cancel(role, _), false) = (s, used[i]) {
             report.failures.push(format!(
-                "`cancel as {role}` was never reached: a test stops a run while it waits on a person, and this one was {state} first"
+                "`cancel as {role}` was never reached: a test stops a run while it waits on a person, and this one was {state} first{}",
+                match world.clock.is_none() && journal.of_kind("wait.done").next().is_some() {
+                    true => ". Its waits for time went by at once: with a `later 10s` before the `cancel`, the test has a clock, and the run is stopped while it waits",
+                    false => "",
+                }
             ));
         }
         let played = played.lock().unwrap();
@@ -3270,6 +3317,41 @@ fn play_run<'f>(
                 report.failures.push(format!(
                     "the {k} `tool {n}` line never answered: another line answered each call"
                 ))
+            }
+            // The lines of a judge answer in turn, the last from then on: one
+            // past what was asked of it says what nothing asked. (One that
+            // was asked nothing says what it would have said.)
+            // Of several judges, one is not asked once the others have
+            // decided: what it would have said is no mistake.
+            TestStep::Judge(n, by, ..)
+                if (world.clock.is_none() || test.own.contains(&i))
+                    && !(test.steps.iter())
+                        .any(|x| matches!(x, TestStep::Judge(m, b, ..) if m == n && b != by))
+                    && !matches!(state, "failed" | "cancelled") =>
+            {
+                let same =
+                    |x: &TestStep| matches!(x, TestStep::Judge(m, b, ..) if m == n && b == by);
+                let before = test.steps[..i].iter().filter(|x| same(x)).count();
+                let asked = asked.lock().unwrap();
+                let times = (asked.iter())
+                    .filter(|(key, _)| match (key.split_once('\u{0}'), by) {
+                        (Some((task, _)), None) => task == n,
+                        (Some((task, agent)), Some(by)) => task == n && agent == by,
+                        _ => false,
+                    })
+                    .map(|(_, times)| *times)
+                    .max()
+                    .unwrap_or(0);
+                if times > 0 && before >= times {
+                    let k = nth(&same);
+                    let times = match times {
+                        1 => "once".to_string(),
+                        t => format!("{t} times"),
+                    };
+                    report.failures.push(format!(
+                        "the {k} `judge {n}` line never answered: this judge was asked {times}, and its lines answer in turn"
+                    ))
+                }
             }
             _ => {}
         }
@@ -3708,6 +3790,31 @@ fn play_run<'f>(
         for a in &world.asleep {
             report.journal.extend(a.journal.events.iter().cloned());
         }
+    }
+    // Nor one before it that went on while this one was played, or after.
+    // (A failure that the test itself hands in is one it knows of.)
+    let wrong = gone_wrong(&world.asleep);
+    let handed_in = |s: &TestStep| {
+        let words: Vec<&Expr> = match s {
+            TestStep::Tool(_, says, _) => says.iter().filter_map(|s| s.fails()).collect(),
+            TestStep::Task(_, tries, _) => tries.iter().filter_map(|t| t.fails.as_ref()).collect(),
+            _ => vec![],
+        };
+        let said = words
+            .into_iter()
+            .filter_map(|e| text_in(file, e, &Value::Null).ok());
+        said.into_iter()
+            .any(|w| !w.is_empty() && wrong.contains(&w))
+    };
+    let unsaid = !test
+        .steps
+        .iter()
+        .any(|s| speaks_of_a_failure(s) || handed_in(s))
+        && !report.failures.iter().any(|m| m.contains(&wrong));
+    if world.last && !wrong.is_empty() && unsaid {
+        report.failures.push(format!(
+            "{wrong}, and no line of the test says it does (`expect event workflow.failed`)"
+        ));
     }
     report
 }

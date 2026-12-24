@@ -645,7 +645,7 @@ fn a_streamed_route_says_no_more_than_another() {
         .unwrap();
     let v: Value = r.into_json().unwrap();
     let why = v["error"].as_str().unwrap();
-    assert!(why.ends_with("(an address on record)"), "{why}");
+    assert!(why.contains("(an address on record) "), "{why}");
     // Followed from where the reader was, by the address too.
     let at = format!("/lost/runs/{}/events", v["id"].as_str().unwrap());
     let all = events(get(&at).1, |_| false);

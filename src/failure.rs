@@ -246,7 +246,12 @@ pub fn classify(msg: &str, rules: &[FailRule]) -> (FailKind, Option<u16>) {
     if msg.contains("asks to be paid") {
         return (FailKind::Validation, status);
     }
-    if msg.contains("the model declined") {
+    // The providers' own words for it, as a test may write them.
+    let word = msg.trim().to_ascii_lowercase();
+    let word = word.strip_prefix("stop_reason: ").unwrap_or(&word);
+    if msg.contains("the model declined")
+        || ["declined", "refusal", "content_filter"].contains(&word)
+    {
         return (FailKind::Declined, status);
     }
     if let Some(s) = status {
@@ -635,19 +640,43 @@ pub fn retries(sect: &[Action]) -> Retries {
 /// what the service said, as the value it spells.
 pub fn taken_as_done(msg: &str, rules: &[FailRule]) -> Option<serde_json::Value> {
     let status = status_of(msg);
-    rules
-        .iter()
-        .find(|r| r.class == FailClass::Ok && r.matches(status, msg))?;
-    // `HTTP 409 from POST https://host/path: what it said`, or as a test
-    // writes it, `HTTP 409 what it said`.
-    let after = msg.strip_prefix("HTTP ").and_then(|m| m.get(3..));
-    let body = match after.map(|a| (a, a.starts_with(" from "), a.find(": "))) {
-        Some((a, true, Some(i))) => &a[i + 2..],
-        Some((a, false, _)) => a.trim_start_matches(':').trim_start(),
-        _ => msg,
-    };
-    Some(serde_json::from_str(body).unwrap_or(serde_json::Value::String(body.to_string())))
+    let body = said_by_the_service(msg)?;
+    done(status, body, rules)
+        .then(|| serde_json::from_str(body).unwrap_or(serde_json::Value::String(body.to_string())))
 }
+
+/// Whether the first of a tool's `fails` lines that speaks of this answer says
+/// `as ok`.
+pub fn done(status: Option<u16>, body: &str, rules: &[FailRule]) -> bool {
+    let first = rules.iter().find(|r| r.matches(status, body));
+    first.is_some_and(|r| r.class == FailClass::Ok)
+}
+
+/// What the service said, of a failure's words: `HTTP 409 from POST
+/// https://host/path: what it said`, or as a test writes it, `HTTP 409 what it
+/// said`. None where the words are the engine's own: nothing answered.
+fn said_by_the_service(msg: &str) -> Option<&str> {
+    let body = match msg.strip_prefix("HTTP ").and_then(|m| m.get(3..)) {
+        Some(a) if a.starts_with(" from ") => a.find(": ").map_or("", |i| &a[i + 2..]),
+        Some(a) => a.trim_start_matches(':').trim_start(),
+        None if NOBODY.iter().any(|w| msg.contains(w)) => return None,
+        None => msg,
+    };
+    // How long it asks to be left alone is written after it.
+    let cut = body
+        .strip_suffix("s)")
+        .map(|b| b.trim_end_matches(|c: char| c.is_ascii_digit()))
+        .and_then(|b| b.strip_suffix(" (retry after "));
+    Some(cut.unwrap_or(body))
+}
+
+/// The engine's words for a service that gave no answer.
+const NOBODY: [&str; 4] = [
+    " could not be reached (",
+    "it went quiet: ",
+    " was not done within ",
+    "the stream broke off",
+];
 
 /// Whether any `on fail` of the program has a section for the kind.
 pub fn program_handles(file: &crate::ast::File, kind: FailKind) -> bool {

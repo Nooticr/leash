@@ -196,6 +196,8 @@ Its fields, for the steps after the task:
   {"customer":"ana"}: answered INV-7 40.00, INV-8 40.00`).
 - **`calls`** is the same calls as a list, for the program: each with its `tool`, `input`,
   `answer` and `ok`. `work(look).calls.len > 0` asks whether it looked at all.
+  A long answer ends in `…`: `log` has the first 4,000 characters of it, `calls` the first
+  20,000. What must be whole, the program reads itself (`call`), or the agent hands in.
 - **`so_far`** is the answer, or as much of it as was written when [the task was
   stopped](ch11-05-side-by-side.md#what-the-one-that-was-stopped-had-written).
 - **`failed`** is why it gave nothing, where the task may be gone on without (`on fail { skip }`),

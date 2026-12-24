@@ -553,7 +553,8 @@ returns ...` says what the model has written while it is waited for, for a progr
 it](ch11-05-side-by-side.md#what-the-one-that-was-stopped-had-written).
 
 A `wait` of an hour or less needs no `later`: the run would sleep through it, so the test's clock
-goes on by as much and the run with it, also where two ways of a `race` only wait. A longer
+goes on by as much and the run with it, also where two ways of a `race` only wait. So does the pause between two tries
+(`retry 5 backoff 30s`): what a run reads of the time (`now()`), and the other way of its `race`, see it go by. A longer
 `wait`, an answer that `takes` its time, a question and a signal are waited for: say `later 3d`,
 `answer` or `signal`.
 
@@ -585,7 +586,9 @@ The four new tests of Listing 14-3 each end one way:
   where it waits, as `leash cancel` would tell it
   ([Runs and journals](ch15-01-runs.md)). A role that may not stop the
   workflow is refused at compile time. `cancel as` is played when the run
-  waits on a person and the test has no answer left to give.
+  waits on a person and the test has no answer left to give. To stop it while it waits for time, let some
+  go by first: `later 10s`, then `cancel as support`. A call that was out at that moment (`tool ship takes 1m
+  returns "ok"`) had left: it is counted, as it is made in a run, and the run stops at the step after.
 - With no `answer` line at all, a refund ends `waiting`, as in the
   failure we saw earlier; `expect waiting` makes that the point of a test.
 
@@ -740,7 +743,8 @@ ok    the judge turns down a curt reply  (27 events)
 ```
 
 Several `judge` lines for one task are its answers in turn, the last one
-for every question after. `judge t returns false "why"` gives the reason a
+for every question after; a line whose turn never comes fails the test, unless the task has several judges, where one is not asked
+once the others have decided. `judge t returns false "why"` gives the reason a
 real judge would give with its no. A task with a judge and no `judge` line
 fails the test ("no judge answered"), as a task with no `task` line does.
 Where a task names several judges (`ensure judge by critic ...`), `judge t
@@ -916,11 +920,13 @@ ok    a client whose account is not there gives up  (6 events)
 ```
 
 - A run hears what is said from when it began, so the one that listens comes first.
-- `later` in a later run is time for the earlier ones too: their `timeout`s run out.
+- `later` in a later run is time for the earlier ones too: their `timeout`s run out. One under the last run is
+  also theirs once it has ended: they go on, and what they do is found by the lines below.
 - What an earlier run does meanwhile is found by `expect event`, `emitted`, `begun`, `notified`
   and `told` under the run being played.
 - If an earlier run fails, the one that waits for it says so: `the run is waiting (the run of
-  `account` before it failed: ...)`.
+  `account` before it failed: ...)`. Where the last run went well and an earlier one failed, the test fails too, unless a
+  line says that something did (`expect event workflow.failed`), or handed it that very failure (`tool perform fails "422 card refused"`).
 
 ### Going back in a run
 

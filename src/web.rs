@@ -209,9 +209,7 @@ pub(crate) fn agent_for(
     let addrs: Vec<SocketAddr> = match (host.as_str(), port).to_socket_addrs() {
         Ok(a) => a.collect(),
         // Behind a proxy, a name this machine cannot look up is the proxy's.
-        Err(_) if crate::egress::proxied() && !named => {
-            return Ok(base().try_proxy_from_env(true).build())
-        }
+        Err(_) if crate::egress::proxied() => return Ok(base().try_proxy_from_env(true).build()),
         Err(e) => return Err(format!("`{host}` does not resolve: {e}")),
     };
     if addrs.is_empty() {
@@ -308,8 +306,7 @@ fn got(
                 return Err(format!("{shown} answered HTTP {code}"))
             }
             Err(ureq::Error::Transport(t)) => {
-                let said = t.message().map_or_else(|| t.kind().to_string(), str::to_string);
-                return Err(format!("{shown}: {}", crate::net::hide_in(&said)));
+                return Err(crate::net::hide_in(&crate::live::unreachable(&here, &t.into())));
             }
         };
         let status = resp.status();
@@ -434,7 +431,17 @@ pub(crate) fn decoded(bytes: Vec<u8>, ctype: &str) -> String {
         let end = after.find(|c: char| !(c.is_ascii_alphanumeric() || "-_".contains(c)));
         Some(after[..end.unwrap_or(after.len())].to_string())
     };
-    let named = said(&ctype.to_ascii_lowercase()).or_else(|| said(&start));
+    // `<?xml version="1.0" encoding="ISO-8859-1"?>`: a feed, a file.
+    let xml = || {
+        let (head, _) = start.trim_start().strip_prefix("<?xml")?.split_once("?>")?;
+        let (_, after) = head.split_once("encoding")?;
+        let after = after.trim_start().strip_prefix('=')?.trim_start();
+        let named = after.get(1..)?.split(['"', '\'']).next()?;
+        Some(named.to_string())
+    };
+    let named = said(&ctype.to_ascii_lowercase())
+        .or_else(xml)
+        .or_else(|| said(&start));
     // The names and the letters browsers know (Shift_JIS, GBK, KOI8-R...).
     let of = |n: &String| encoding_rs::Encoding::for_label(n.replace("latin-", "latin").as_bytes());
     let letters = named.as_ref().and_then(of).unwrap_or(encoding_rs::UTF_8);
@@ -451,6 +458,9 @@ fn cut(text: String) -> String {
     let kept: String = text.chars().take(MOST_TEXT).collect();
     format!("{kept}\n\n… (cut: the page holds {count} characters; the first {MOST_TEXT} are shown)")
 }
+
+/// The width a page is set to: more than any paragraph of it.
+const WIDTH: usize = 1 << 20;
 
 /// An HTML page as text: headings as `#`, lists as `-` and `1.`, a link as
 /// `text (address)` with the address read against the page, code between
@@ -469,7 +479,8 @@ pub fn html_text(bytes: &[u8], page: &str) -> String {
             .no_link_wrapping()
             .allow_width_overflow()
     };
-    let rendered = crate::tables::text(html.as_bytes(), 120, with)
+    // As wide as its longest paragraph: a line breaks where the page does.
+    let rendered = crate::tables::text(html.as_bytes(), WIDTH, with)
         .unwrap_or_else(|| String::from_utf8_lossy(bytes).into_owned());
     // Lines as the page sets them, without trailing spaces or blank runs.
     let mut out = String::new();
@@ -968,6 +979,10 @@ side
         assert!(decoded(page, "text/html").ends_with("日本"));
         let russian = vec![0xcd, 0xc9, 0xd2];
         assert_eq!(decoded(russian, "text/plain; charset=koi8-r"), "мир");
+        // A feed says it in its first line, and nowhere else.
+        let mut feed = b"<?xml version='1.0' encoding='ISO-8859-1'?><t>".to_vec();
+        feed.extend([0xe9]);
+        assert!(decoded(feed, "application/rss+xml").ends_with("<t>é"));
         let marked = vec![0xff, 0xfe, 0x41, 0x00];
         assert_eq!(decoded(marked, "text/plain"), "A");
         assert_eq!(decoded("é".into(), "text/plain; charset=iso-8859-1"), "é");

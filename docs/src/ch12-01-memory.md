@@ -740,7 +740,8 @@ the program runs `fold` where it wants, after each reply or once a day. The
 compiler refuses a task that reads the leaving turns and writes no memory,
 since what it read would be lost, and one that also adds a turn to the
 conversation. The turns waiting are bounded: past 1000, or past what one
-conversation may weigh, the oldest go anyway.
+conversation may weigh (512 KB), the oldest go anyway. The window is held to the same weight, whatever is written
+in it: a conversation is never refused for being long.
 
 ### Testing a conversation
 

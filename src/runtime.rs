@@ -1062,6 +1062,11 @@ const MOST_NAPS: usize = 10_000;
 /// about the test, and no failure of the run it may expect.
 pub(crate) const HAS_ENOUGH: &str = "the test has ";
 
+/// The pause before a step is tried again that goes by itself in a test: so
+/// long at most, and so many times.
+pub(crate) const SHORT_HOLD_MS: u64 = 100_000;
+const SHORT_HOLDS: u32 = 20;
+
 /// The most times a test tries one step again: a step that fails each time
 /// has shown by then what it does.
 const MOST_TRIES: u32 = 1_000;
@@ -1146,6 +1151,9 @@ pub struct Runtime<'a, 'h> {
     /// What this run has read or written of each memory and session, by
     /// name and subject: the version, and the value as kept.
     kept_seen: Arc<Mutex<HashMap<String, (u64, Value)>>>,
+    /// The same, of the subjects a search gave (`recall cases where ...`):
+    /// what a `remember` is held to, and no task reads back.
+    kept_found: Arc<Mutex<HashMap<String, (u64, Value)>>>,
     /// What the task being played was given of its knowledge: the source,
     /// the passages, and whether they came from outside.
     know: Vec<(String, Vec<Value>, bool)>,
@@ -1373,6 +1381,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             stay_ms: 3_600_000,
             wanted: None,
             kept_seen: Default::default(),
+            kept_found: Default::default(),
             know: vec![],
             run_id: String::new(),
             asked_as: Arc::default(),
@@ -1504,7 +1513,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// A question nobody answered for as long as its `else <role> after`
     /// says is put to that role as well: on record (`ask.escalated`), once.
     fn escalate_asks(&mut self) {
-        let now = now_ms() + self.skew_ms;
+        let now = self.clock();
         for ask in self.journal.pending() {
             let d = &ask["data"];
             let b = &d["context"]["backup"];
@@ -1556,7 +1565,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     })
                     .flatten(),
             };
-            let waited = (now_ms() + self.skew_ms).saturating_sub(ap.at);
+            let waited = self.clock().saturating_sub(ap.at);
             if ap.answer.is_none() && limit.is_some_and(|l| waited >= l as u64) {
                 self.journal.time_out(&ap.id);
             }
@@ -1677,6 +1686,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             stay_ms: self.stay_ms,
             wanted: self.wanted,
             kept_seen: self.kept_seen.clone(),
+            kept_found: self.kept_found.clone(),
             know: vec![],
             run_id: self.run_id.clone(),
             asked_as: self.asked_as.clone(),
@@ -3915,7 +3925,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // Written and shown under the same lock: observers receive events in
         // the order of the journal, even with several writers.
         let observers = self.observers.clone();
+        let moment = self.frozen.map(|_| self.clock());
         let event = self.journal.with(|j| {
+            j.moment = moment;
             let ev = j.emit_event(addr, path, kind, n, data);
             if let Some(ev) = &ev {
                 for o in observers
@@ -4215,7 +4227,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             "ask.waiting",
             key_of(&[id]).wrapping_add(idx),
             json!({"id": id, "n": idx, "roles": roles, "message": message, "choices": choices, "context": context,
-                "timeout": timeout, "at": now_ms() + self.skew_ms}),
+                "timeout": timeout, "at": self.clock()}),
         );
         Err(Stop::Waiting)
     }
@@ -4682,14 +4694,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             &p,
                             "wait.started",
                             0,
-                            json!({"for": said, "until": now_ms() + self.skew_ms + long, "def": w.def, "parked": parked}),
+                            json!({"for": said, "until": self.clock() + long, "def": w.def, "parked": parked}),
                         );
                         let until = self
                             .journal
                             .recorded(&a, "wait.started", 0)
                             .and_then(|e| e["data"]["until"].as_u64())
                             .unwrap_or(0);
-                        let left = until.saturating_sub(now_ms() + self.skew_ms);
+                        let left = until.saturating_sub(self.clock());
                         if parked && left > 0 {
                             return Err(Stop::Waiting);
                         }
@@ -6825,11 +6837,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let whole = crate::amount::Whole::when(agent.is_none());
         let answer = self.host.tool_keyed(full, args, key);
         drop((race, whole));
-        let signed = [
+        let beside = [
+            ("tool.resent", self.host.resent()),
             ("payment.signed", self.host.paid()),
             ("mandate.signed", self.host.signed_for()),
         ];
-        for (kind, what) in signed {
+        for (kind, what) in beside {
             let Some(mut what) = what else { continue };
             what["tool"] = json!(full);
             what["agent"] = json!(agent);
@@ -7521,20 +7534,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
             return Ok(());
         }
         self.stop_here()?;
-        // In a test that says how time goes by, a hold takes its time as a
-        // `wait` does; so does one of a way of a race. (Not a short one, of
-        // the seconds a service is given to come back: a `later` is about
-        // what the program waits for.)
-        let parked = ms > HOLD_PARKS_PAST_MS
-            || ((self.racing || self.timed) && self.no_sleep && ms > 100_000)
-            || self.leaves(ms);
+        // In a test, a hold of a way of a race takes its time: the other
+        // ways count it. So does one in a test that says how time goes by, as
+        // a `wait` does. (Not a short one, of the seconds a service is given
+        // to come back, which goes by itself: a `later` is about what the
+        // program waits for. But one that has failed so often is not coming
+        // back, and stands until the test says that its time has gone by.)
+        let of_the_test = self.no_sleep
+            && (self.racing || self.timed && (ms > SHORT_HOLD_MS || nth > SHORT_HOLDS));
+        let parked = ms > HOLD_PARKS_PAST_MS || of_the_test || self.leaves(ms);
         let fresh = self.journal.recorded(&at, "wait.started", 0).is_none();
         self.emit(
             &at,
             p,
             "wait.started",
             0,
-            json!({"for": format!("{ms}ms"), "until": now_ms() + self.skew_ms + ms, "parked": parked,
+            json!({"for": format!("{ms}ms"), "until": self.clock() + ms, "parked": parked,
                 "why": "retry", "kind": kind.name(), "retry": retry, "ms": ms}),
         );
         let until = self
@@ -7542,7 +7557,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .recorded(&at, "wait.started", 0)
             .and_then(|e| e["data"]["until"].as_u64())
             .unwrap_or(0);
-        let left = until.saturating_sub(now_ms() + self.skew_ms);
+        let left = until.saturating_sub(self.clock());
         if parked && left > 0 {
             return Err(Stop::Waiting);
         }
@@ -7554,7 +7569,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 left -= nap;
                 self.stop_here()?;
             }
-        } else if !self.timed && !self.racing {
+        } else if !self.racing {
             self.skew_ms += if fresh { ms } else { left };
         }
         self.emit(&at, p, "wait.done", 0, json!({"why": "retry"}));
@@ -7619,7 +7634,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if ms == 0 || self.journal.recorded(at, "wait.done", 0).is_some() {
             return there;
         }
-        let now = now_ms() + self.skew_ms;
+        let now = self.clock();
         self.emit(
             at,
             p,
@@ -13325,6 +13340,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// in a side note), or before an answer, they are a matter of wording:
     /// asked about once more, as a `should` is, and kept.
     fn own_words(&mut self, t: &'a Task, agent: Option<&AgentDecl>, v: &Value) -> Option<Own> {
+        // Sent the program's words and nothing else (`prompt:`), it may well
+        // be asked to say one of them: what it answers is the result.
+        if t.exact && v.is_string() {
+            return None;
+        }
         let mut found = vec![];
         expr::texts(v, &t.out_type, self.file, &mut vec![], &mut found);
         if found.is_empty() {
@@ -14072,15 +14092,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         if let Some(inbox) = self.inbox.clone() {
             let id = format!("{}-{place}", self.run_id);
-            let sig = crate::inbox::signal_for(
-                self.file,
-                name,
-                &v,
-                &id,
-                &self.run_id,
-                now_ms() + self.skew_ms,
-            )
-            .map_err(|m| Stop::Failed(format!("`emit {name}`: {m}")))?;
+            let sig =
+                crate::inbox::signal_for(self.file, name, &v, &id, &self.run_id, self.clock())
+                    .map_err(|m| Stop::Failed(format!("`emit {name}`: {m}")))?;
             let fresh = inbox
                 .put(&sig)
                 .map_err(|m| Stop::Failed(format!("`emit {name}`: {m}")))?;
@@ -14125,7 +14139,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 context: self.context_given(),
                 role: listen.role.clone(),
                 origin: json!({"run": self.run_id, "step": a, "signal": name,
-                    "signals": [{"id": format!("{}-{place}", self.run_id), "at": now_ms() + self.skew_ms, "by": self.run_id}]}),
+                    "signals": [{"id": format!("{}-{place}", self.run_id), "at": self.clock(), "by": self.run_id}]}),
             };
             // One that lives for it hears the signal itself.
             match self.one_of(w, &req.inputs, &req.id) {
@@ -14153,15 +14167,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let mut elsewhere = vec![];
         if let Some(out) = self.beyond.clone() {
             let id = format!("{}-{place}", self.run_id);
-            let sig = crate::inbox::signal_for(
-                self.file,
-                name,
-                &v,
-                &id,
-                &self.run_id,
-                now_ms() + self.skew_ms,
-            )
-            .map_err(|m| Stop::Failed(format!("`emit {name}`: {m}")))?;
+            let sig =
+                crate::inbox::signal_for(self.file, name, &v, &id, &self.run_id, self.clock())
+                    .map_err(|m| Stop::Failed(format!("`emit {name}`: {m}")))?;
             elsewhere = out(&sig).map_err(|m| Stop::Failed(format!("`emit {name}`: {m}")))?;
         }
         let mut data = json!({"signal": name, "value": v, "begun": begun, "skipped": skipped,
@@ -14254,7 +14262,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             "signal.waiting",
             round,
             json!({"signal": w.signal, "match": hints, "for": w.for_text, "round": round,
-                   "until": now_ms() + self.skew_ms + w.within_ms, "follow": w.follow,
+                   "until": self.clock() + w.within_ms, "follow": w.follow,
                    "def": w.def}),
         );
         let waiting = self
@@ -14307,7 +14315,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 return Ok(Some(s.value));
             }
         }
-        if now_ms() + self.skew_ms >= until {
+        if self.clock() >= until {
             self.emit(
                 a,
                 p,
@@ -14347,7 +14355,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             0,
             json!({"tool": look.tool, "every": f.every, "for": f.within, "until": f.until_src,
                    "wake": f.wake.as_ref().map(|w| w.signal.clone()),
-                   "deadline": now_ms() + self.skew_ms + within, "def": f.def}),
+                   "deadline": self.clock() + within, "def": f.def}),
         );
         let deadline = self
             .journal
@@ -14378,7 +14386,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }
                 },
             };
-            let past = now_ms() + self.skew_ms >= deadline;
+            let past = self.clock() >= deadline;
             let body = !held && !past;
             self.emit(
                 &at,
@@ -14398,7 +14406,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 r?;
             }
             // The pause: until the next look, or the signal that fits.
-            let left = deadline.saturating_sub(now_ms() + self.skew_ms);
+            let left = deadline.saturating_sub(self.clock());
             let wake = f.wake.as_ref();
             self.await_signal(
                 &a,
@@ -14617,7 +14625,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if let (Err(Stop::Waiting), Some((after, acts))) = (&ans, &s.timeout) {
                 let since = self.journal.waiting_since(&a).unwrap_or(u64::MAX);
                 let limit = expr::duration_ms(after).unwrap_or(i64::MAX) as u64;
-                if (now_ms() + self.skew_ms).saturating_sub(since) >= limit {
+                if self.clock().saturating_sub(since) >= limit {
                     self.emit(
                         &a,
                         &p,
@@ -15415,7 +15423,7 @@ fn whole_answer(v: &Value) -> String {
 }
 
 /// The longest answer `whole` keeps: as much as a once-tool's `answer`.
-const WHOLE_CHARS: usize = 20_000;
+pub(crate) const WHOLE_CHARS: usize = 20_000;
 
 /// What the question of an `ask` arm says beside the call: the rule, and the
 /// arm of it that asks. `d` is what the rules decided.

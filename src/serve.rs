@@ -6230,6 +6230,13 @@ fn walked(journal: &str, from: u64, run: &Result<crate::Run, String>) {
             serde_json::from_str::<Value>(&first).ok()?["ts"].as_u64()
         })
         .flatten();
+    if let Ok(crate::Run {
+        outcome: Outcome::Failed(why),
+        ..
+    }) = run
+    {
+        crate::serve_ops::fell(journal, &written, why);
+    }
     crate::serve_ops::walked(journal, outcome, &written, began);
 }
 

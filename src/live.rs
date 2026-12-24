@@ -19,6 +19,8 @@ pub struct LiveHost {
     specs: HashMap<String, Vec<ToolSpec>>,
     /// What was paid for the call being made, until the engine asks (`paid`).
     payment: std::cell::RefCell<Option<Value>>,
+    /// How often the last call was sent, if more than once.
+    sent_again: std::cell::RefCell<Option<Value>>,
     /// Who said yes to the call about to be made (`agreed`), what the call
     /// just made signed for (`signed_for`), and the proof of each call that
     /// is signed for, by its key, with the checkout it is of: a call sent
@@ -106,9 +108,26 @@ fn whole_reply(r: ureq::Response) -> Result<Value, String> {
     let of = |h: &str| r.header(h).map_or(Value::Null, |v| json!(v));
     let (status, location, kind) = (r.status(), of("location"), of("content-type"));
     let body = r.into_string().map_err(|e| e.to_string())?;
-    Ok(
-        json!({"status": status, "body": crate::redact::text(&body), "location": location, "type": kind}),
-    )
+    Ok(reply_of(status, &body, location, kind))
+}
+
+fn reply_of(status: u16, body: &str, location: Value, kind: Value) -> Value {
+    json!({"status": status, "body": crate::redact::text(body), "location": location, "type": kind})
+}
+
+/// The body of an answer as the value it is: JSON where it is that, else a
+/// text. A tool that answers a `Text` is given the words as they came, and
+/// not JSON read and written anew; one text sent as JSON is that text.
+fn value_of(text: String, kind: &str, output: Option<&Type>) -> Value {
+    if output.map(Type::solid) != Some(&Type::Text) {
+        return serde_json::from_str(&text).unwrap_or(Value::String(text));
+    }
+    match serde_json::from_str(&text) {
+        Ok(Value::String(only)) if kind.contains("json") => Value::String(only),
+        // "There is none", of a tool that may give nothing.
+        Ok(Value::Null) if matches!(output, Some(Type::Optional(_))) => Value::Null,
+        _ => Value::String(text),
+    }
 }
 
 impl Reply {
@@ -247,7 +266,7 @@ fn nobody_home(url: &str, e: &ureq::Error) -> bool {
 
 /// An address that could not be reached, in words that say what to do: the
 /// address once (the transport's own words repeat it), and the usual cause.
-fn unreachable(url: &str, e: &ureq::Error) -> String {
+pub(crate) fn unreachable(url: &str, e: &ureq::Error) -> String {
     let said = e.to_string();
     let said = said.strip_prefix(&format!("{url}: ")).unwrap_or(&said);
     let shown = crate::net::hide(url);
@@ -259,6 +278,8 @@ fn unreachable(url: &str, e: &ureq::Error) -> String {
         ": the host name is not found. Check the address and the network"
     } else if lower.contains("timed out") {
         ": no answer in time. Is the server up, and is the address right?"
+    } else if lower.contains("unknownissuer") {
+        ": its certificate is signed by an authority this machine does not know. A company's proxy or a service of your own has one of its own: name its certificate, a PEM file, in the variable `SSL_CERT_FILE` (it takes the place of the machine's list: a file with both keeps the web's)"
     } else {
         ""
     };
@@ -292,6 +313,12 @@ fn key_of(name: &Option<String>, default: &str) -> Option<String> {
     if var.is_empty() {
         return None;
     }
+    std::env::var(var).ok().filter(|v| !v.is_empty())
+}
+
+/// The key an agent's model is asked with (`AgentDecl::key_var`).
+fn key_held(a: &AgentDecl) -> Option<String> {
+    let var = a.key_var().filter(|v| !v.is_empty())?;
     std::env::var(var).ok().filter(|v| !v.is_empty())
 }
 
@@ -390,6 +417,7 @@ impl LiveHost {
         };
         LiveHost {
             payment: Default::default(),
+            sent_again: Default::default(),
             yes: Value::Null,
             signed: None,
             proofs: HashMap::new(),
@@ -459,6 +487,12 @@ impl LiveHost {
             hold_waits: false,
             procs: crate::process::Processes::new(),
         }
+    }
+
+    /// The call that was just sent for the `nth` time goes out once more.
+    fn goes_again(&self, nth: u64, why: &str) {
+        let why = crate::redact::text(why);
+        *self.sent_again.borrow_mut() = Some(json!({"times": nth + 1, "why": why}));
     }
 
     /// The engine's own wait between two tries (a test spends none).
@@ -709,8 +743,7 @@ impl LiveHost {
                         }
                     };
                     let text = text.map_err(|e| format!("{shown}: {e}"))?;
-                    // JSON is read as the value it is; anything else is text.
-                    return Ok(serde_json::from_str(&text).unwrap_or(Value::String(text)));
+                    return Ok(value_of(text, &ctype, tool.output.as_ref()));
                 }
                 // Busy or briefly down: asked again, under the same key.
                 Err(ureq::Error::Status(code, r))
@@ -722,6 +755,7 @@ impl LiveHost {
                                 .is_some_and(|w| w > OWN_WAIT_SECS)) =>
                 {
                     let wait = r.header("retry-after").and_then(|v| v.parse::<u64>().ok());
+                    self.goes_again(tries, &format!("HTTP {code}"));
                     self.nap(wait.unwrap_or(tries * 2).min(OWN_WAIT_SECS));
                     if let Some(why) = watch.as_ref().and_then(crate::quiet::Watch::ended) {
                         return Err(if why == LOST {
@@ -780,7 +814,18 @@ impl LiveHost {
                         .and_then(|v| v.parse::<u64>().ok())
                         .map(|w| format!(" (retry after {w}s)"))
                         .unwrap_or_default();
+                    let of = |h: &str| r.header(h).map_or(Value::Null, |v| json!(v));
+                    let (kind, location) = (of("content-type"), of("location"));
                     let text = r.into_string().unwrap_or_default();
+                    // `fails 409 as ok`: that is the answer, whole.
+                    if crate::failure::done(Some(code), &text, &tool.fails) {
+                        if crate::endpoint::gives_reply(tool.output.as_ref()) {
+                            return Ok(reply_of(code, &text, location, kind));
+                        }
+                        let text = crate::redact::text(&text);
+                        let kind = kind.as_str().unwrap_or("");
+                        return Ok(value_of(text, kind, tool.output.as_ref()));
+                    }
                     let short: String = text.chars().take(300).collect();
                     // Services echo the key they were given, and the address
                     // with it.
@@ -788,7 +833,10 @@ impl LiveHost {
                         "HTTP {code} from {method} {shown}: {short}{after}"
                     )));
                 }
-                Err(e) if tries < most.min(3) && !nobody_home(&url, &e) => self.nap(tries * 2),
+                Err(e) if tries < most.min(3) && !nobody_home(&url, &e) => {
+                    self.goes_again(tries, &crate::net::hide_in(&unreachable(to, &e)));
+                    self.nap(tries * 2)
+                }
                 Err(e) => {
                     // It names the address, with the key that is in it.
                     let why = crate::net::hide_in(&unreachable(to, &e));
@@ -1435,7 +1483,7 @@ impl LiveHost {
                 a.url
                     .clone()
                     .unwrap_or_else(|| "https://api.openai.com/v1".into()),
-                key_of(&a.key, "OPENAI_API_KEY"),
+                key_held(a),
             ),
             other => {
                 return Err(format!(
@@ -1764,7 +1812,7 @@ impl LiveHost {
         }
         crate::house::sampling(&mut body, a, crate::house::Door::Anthropic);
         let mut headers = vec![("anthropic-version", "2026-10-21".to_string())];
-        if let Some(k) = key_of(&a.key, "ANTHROPIC_API_KEY") {
+        if let Some(k) = key_held(a) {
             headers.push(("x-api-key", k));
         }
         headers.extend(beside(a)?);
@@ -1941,7 +1989,7 @@ impl LiveHost {
             body["prompt_cache_key"] = json!(cache_key(a, req.task));
         }
         let mut headers = vec![];
-        if let Some(k) = key_of(&a.key, "OPENAI_API_KEY") {
+        if let Some(k) = key_held(a) {
             headers.push(("authorization", format!("Bearer {k}")));
         }
         headers.extend(beside(a)?);
@@ -2115,7 +2163,7 @@ impl LiveHost {
             .unwrap_or("https://api.openai.com/v1")
             .trim_end_matches('/');
         let mut headers = vec![];
-        if let Some(k) = key_of(&a.key, "OPENAI_API_KEY") {
+        if let Some(k) = key_held(a) {
             headers.push(("authorization", format!("Bearer {k}")));
         }
         headers.extend(beside(a)?);
@@ -3651,7 +3699,7 @@ impl Host for LiveHost {
                 a.url
                     .clone()
                     .unwrap_or_else(|| "https://api.openai.com/v1".into()),
-                key_of(&a.key, "OPENAI_API_KEY"),
+                key_held(a),
             ),
             other => {
                 return Err(format!(
@@ -3777,9 +3825,15 @@ impl Host for LiveHost {
         // (Of a remote agent it is how long its run is waited for.)
         let whole = req.agent.timeout.as_deref();
         let _whole = crate::quiet::Answer::of(whole.filter(|_| req.agent.provider != "remote"));
+        let keyless = |m: String| {
+            match m.contains("HTTP 401 ") && req.agent.key_var().is_none() {
+            true => format!("{m}. No key was sent: this agent has a `url:` of its own, and `key: NAME` names the variable that holds the key for it"),
+            false => m,
+        }
+        };
         match req.agent.provider.as_str() {
-            "anthropic" => self.anthropic(req),
-            "openai" => self.openai(req),
+            "anthropic" => self.anthropic(req).map_err(keyless),
+            "openai" => self.openai(req).map_err(keyless),
             "http" => self.custom(req),
             "remote" => self.remote(req),
             // A model on this machine: its server started by the engine, then
@@ -3948,6 +4002,10 @@ impl Host for LiveHost {
             None => None,
         };
         self.mcp(set, name, &remote, &args, key, purse.as_ref())
+    }
+
+    fn resent(&mut self) -> Option<Value> {
+        self.sent_again.borrow_mut().take()
     }
 
     fn paid(&mut self) -> Option<Value> {

@@ -160,6 +160,54 @@ pub fn said(run: &str, ev: &Value) {
     }
 }
 
+/// A run that failed, in the log: which, of what workflow, at which step, and
+/// the kind of the failure. Its reason may hold words of the person it works
+/// for: they are written where the run's own words are (`--says yes`).
+pub(crate) fn fell(journal: &str, written: &str, why: &str) {
+    let run = std::path::Path::new(journal)
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let events: Vec<Value> = written
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect();
+    let fell = |e: &&Value| matches!(e["kind"].as_str(), Some("task.failed" | "call.failed"));
+    let last = events.iter().rev().find(fell).cloned().unwrap_or_default();
+    let step = last["path"].as_str().unwrap_or("").to_string();
+    let kind = last["data"]["kind"].as_str().unwrap_or("").to_string();
+    let says = settings().says;
+    if settings().log_json {
+        let mut line = json!({
+            "ts": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            "level": "warn", "msg": "run failed", "run": run,
+        });
+        for (key, value) in [("step", step), ("kind", kind)] {
+            if !value.is_empty() {
+                line[key] = json!(value);
+            }
+        }
+        if says {
+            line["why"] = json!(why);
+        }
+        eprintln!("{line}");
+        return;
+    }
+    let at = match step.is_empty() {
+        true => String::new(),
+        false => format!(" at {step}"),
+    };
+    let of = match kind.is_empty() {
+        true => String::new(),
+        false => format!(" ({kind})"),
+    };
+    let told = match says {
+        true => format!(": {}", why.replace('\n', "\n  ")),
+        false => format!(". Why: leash status {journal}"),
+    };
+    eprintln!("leash: run {run} failed{at}{of}{told}");
+}
+
 pub fn set_keep_alive(idle: Duration) {
     lock(&SETTINGS).keep_alive = idle;
 }

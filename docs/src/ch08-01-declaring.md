@@ -68,7 +68,8 @@ api <name> {
 - `tries:` is how many times the engine sends one call at most while the service is
   busy or briefly down: six if unset. With `tries: 1` it is sent once, and its failure
   is the program's to deal with ([When the engine tries
-  again](ch10-02-kinds.md#a-passing-outage-transient)).
+  again](ch10-02-kinds.md#a-passing-outage-transient)). The journal says how often a call was
+  sent, where it was more than once (`tool.resent`).
 - Each `tool` line is one request: its name, its inputs and their types,
   `->` and the type of its answer, then the method, the path and the
   description an agent is told.
@@ -742,9 +743,10 @@ tool reply(to: Text, text: Text) -> Text  once post "/mail/reply"  "Send a reply
   fails "plan limit" as quota       // whatever the status
 ```
 
-A status, or words found anywhere in what the tool said, then `as` a kind
-or `as ok`. `as ok` makes what the service said the tool's answer. The
-first `fails` that matches wins.
+A status, or words found anywhere in what the service said, then `as` a kind
+or `as ok`. `as ok` makes what the service said, whole, the tool's answer. One status a line, and
+the first line that matches wins: below `fails 429 as quota`, a `fails "slow" as ok` does not
+speak of a 429.
 
 An agent whose tool fails is told that it failed, and not why: what a service
 says when it refuses is text from outside, and it goes on record for the
@@ -766,7 +768,8 @@ if r.status == 422 { say "Not that day: {r.body}" }
 ```
 
 `HttpReply` has the `status`, the `body` as a text, its `type`, and where it leads (`location`). Any `4xx` is then an
-answer. A service that is busy or broken (`429`, `5xx`) is still asked again, and still fails.
+answer. A service that is busy or broken (`429`, `5xx`) is still asked again, and still fails,
+unless a line says otherwise (`fails 500 as ok`).
 
 ## A tool server: `tools`
 

@@ -317,7 +317,11 @@ pub fn read<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
                 let tool = d["tool"].as_str().unwrap_or("");
                 let told = ["whole", "answer", "result", "why", "reason"];
                 let told = told.iter().map(|k| &d[*k]).find(|v| !v.is_null());
-                let answer = told.map(words).unwrap_or_default();
+                let mut answer = told.map(words).unwrap_or_default();
+                // The journal keeps no more of one answer.
+                if answer.chars().count() >= crate::runtime::WHOLE_CHARS {
+                    answer.push('…');
+                }
                 let ok = d["ok"].as_bool().unwrap_or(false);
                 let at = match open.iter().position(|i| calls[*i]["tool"] == tool) {
                     Some(n) => open.remove(n),

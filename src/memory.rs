@@ -22,9 +22,54 @@ use crate::parts::{part, Part};
 use crate::redact::{self, Kind};
 use serde_json::{json, Map, Value};
 
-/// What a subject may hold, as JSON: the most a memory of one subject, or
-/// the turns of one conversation, may weigh.
+/// What a memory may hold of one subject, as JSON.
 pub const LIMIT: usize = 64 * 1024;
+
+/// What the turns of one conversation may weigh, as JSON; those that left its
+/// window and wait to be summarized may weigh as much again. Past it the
+/// oldest go: a conversation is never refused for being long.
+pub const TALK: usize = 512 * 1024;
+
+/// The turns a conversation keeps of `turns`, the oldest first: how many of
+/// the first ones go, so that the rest is at most `window` and no heavier than
+/// `TALK`. What was called for a turn goes before what was said in one, and a
+/// last turn too heavy by itself is cut, saying so.
+pub fn weigh(turns: &mut [Value], window: usize) -> usize {
+    let size = |t: &Value| t.to_string().len() + 1;
+    let mut from = turns.len().saturating_sub(window);
+    let mut weight: usize = turns[from..].iter().map(size).sum();
+    for turn in &mut turns[from..] {
+        if weight <= TALK {
+            return from;
+        }
+        let was = size(turn);
+        if let Some(t) = turn.as_object_mut() {
+            t.remove("calls");
+        }
+        weight -= was - size(turn);
+    }
+    while weight > TALK && from + 1 < turns.len() {
+        weight -= size(&turns[from]);
+        from += 1;
+    }
+    let Some(last) = turns.last_mut().filter(|_| weight > TALK) else {
+        return from;
+    };
+    let told = ["user", "assistant"].map(|f| last[f].as_str().unwrap_or("").to_string());
+    let mut kept = told.each_ref().map(|t| t.chars().count());
+    while size(last) > TALK {
+        let longer = usize::from(kept[1] > kept[0]);
+        kept[longer] /= 2;
+        let short: String = told[longer].chars().take(kept[longer]).collect();
+        let whole = told[longer].chars().count();
+        last[["user", "assistant"][longer]] =
+            json!(format!("{short}… (cut: it was {whole} characters)"));
+        if kept == [0, 0] {
+            break;
+        }
+    }
+    from
+}
 
 /// One change to what is remembered, or one question of it.
 #[derive(Debug, Clone)]
@@ -146,10 +191,13 @@ fn may_put(m: &mut Map<String, Value>, op: &Mop) -> Result<u64, String> {
             "another run or a person {what} `{memory}` for `{key}` while this one was playing: {by}, at {at}, made it version {version}, and this run read version {expect}. Nothing was written; start the run again to read what is there now"
         ));
     }
-    if value.to_string().len() > LIMIT {
+    let talk = value["turns"].is_array()
+        && (value.as_object()).is_some_and(|o| o.keys().all(|k| k == "turns" || k == "leaving"));
+    let most = if talk { 2 * TALK + 1024 } else { LIMIT };
+    if value.to_string().len() > most {
         return Err(format!(
             "`{memory}` for `{key}` would hold more than {} KB: a memory is what the next run must know, not a record of what happened (the journal is that)",
-            LIMIT / 1024
+            most / 1024
         ));
     }
     Ok(version)

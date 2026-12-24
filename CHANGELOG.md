@@ -19,7 +19,11 @@ that takes a file, nor one whose agents are shown a caller's text and can see pi
   `LEASH_FILES=/srv/plans` lets it read from other folders.
 - A `remote` agent is sent files, and what it makes comes back: neither side needs the other's disk.
 
-**Security: texts sent to the wrong place, and an address written down.** Both are in 2.8.0.
+**Security: texts and keys sent to the wrong place, and an address written down.** All are in 2.8.0.
+- An agent with a `url:` of its own and no `key:` was asked with `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`, where the machine has one:
+  the key of one company was sent to the server of another. It is sent to that company's own address only (and to `ANTHROPIC_BASE_URL`).
+  **An agent asked anywhere else names its key now** (`key: GATEWAY_KEY`, or `key: OPENAI_API_KEY` where that is meant). If you
+  have an agent whose `url:` is another company's and that names no key, change the key it was sent.
 - An agent that `does: embedding` and whose `url:` is a variable (`url: EMBED_URL`) sent its texts and its key to `api.openai.com`, and not to the server
   the variable names. If you have one, change its key. Agents that write, and an address between quotes, were not concerned.
 - A key that is part of an address held in a variable (a Telegram bot's, a chat's webhook) was written in the journal and in
@@ -143,6 +147,39 @@ it was passed over in silence. Where anybody may call (`open: yes`), a run that 
 - `leash costs` and the page of a run count a call once.
 - The checker says what to write for `env("X")` inside a text, for `{error}` in a hook, for a task's name used as its result, and points at the line at fault in tests and in
   texts of several lines.
+
+**What the ninth readers met.** They wrote sixteen published workflows from the book alone.
+
+*A test is closer to a run*, so these may turn a test that passed into one that fails, and each says why:
+- An earlier run of a test that failed while a later one was played, or after it, fails the test, unless a line says that something failed.
+- A `judge` line whose turn never comes fails the test, as a `task` or `tool` line did.
+- The pause between two tries goes by on the test's clock: in a `race` against a `wait`, thirty seconds between two tries were none.
+- `later` under the last run is time for the earlier ones too. A `once by` call cut by its time is one call, as it is in a run, and a call that was out when the run was
+  cancelled is on record. `run_id()` gives one id for the whole run.
+
+*What a run keeps*
+- Two runs that changed the same record: where it was found with `recall … where` or `similar`, the later one wrote over the other's change. It is told, as where it is read by its key.
+- A conversation is never refused for being long. Past 64 KB its turn could not be kept, and the run failed. It may weigh 512 KB now, and past that its oldest turns go.
+- A waiting run is moved to a new version (`leash migrate`, `migrate waiting runs auto`) only if every step it has played is the same: the inputs of a `call`, and a `let` its next steps read, were not
+  looked at. **In 2.8.0 such a run went on, on the new version, with what the old one had worked out.**
+- `leash cancel` with no server running begins what an `undo { spawn … }` says. It said that the run was wound up, and began nothing. What could not be undone is printed, and it exits with 1.
+
+*What a service said*
+- Of a tool's `fails` lines, the first that matches decides: an `as ok` further down won over it. Words are looked for in what the service said, whole, and not in the engine's own words
+  for a service that gave no answer. `fails 500 as ok` works for a tool `-> HttpReply`. `fails 4xx` is answered with what to write.
+- A tool `-> Text` gives the text the service sent, as it came: a text that looked like JSON was written anew.
+- How often a call was sent is on the journal (`tool.resent`), where it was more than once.
+- When a model's service fails, the next attempt does not tell the model of it, address included: only what was wrong with an answer is said again.
+- An answer that is a word the program uses (`answer`, `reply`) is the answer.
+- `.from_html` and `fetch_page` keep a paragraph on one line. A page that says its encoding in its first line (`<?xml … encoding="…"?>`) is read in it.
+- A certificate that is signed by an authority this machine does not know is said to be that, with `SSL_CERT_FILE`.
+
+*What is said*
+- `leash serve` writes in its log which run failed, at which step, and of what kind (with `--says yes`, why).
+- A caller of an `open` endpoint is told no address of a service that could not be reached.
+- `leash check ../other/main.leash` checks that file: it checked the program of this folder.
+- `system: voice(who)` takes a text with inputs, in an agent. An `import` is no longer blamed for a fault further down. A list begun with `?? []` keeps the type of what is added to it.
+- `expect event tool.failed` is answered with the events there are. `work(t).calls` ends an answer that it cut with `…`, and the steps of a run that is over are not shown as not begun.
 
 **A model that was lost is asked again where it was.** An agent that had made nine calls and lost its provider before the tenth began its task
 anew on the next attempt, calls and all. It goes on now: `on fail transient { retry 3 }` asks for the turn that was lost, with the

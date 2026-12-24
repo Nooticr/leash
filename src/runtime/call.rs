@@ -149,7 +149,19 @@ impl<'a, 'h> Runtime<'a, 'h> {
         p: &str,
         n: u32,
     ) -> R<Result<Value, Failure>> {
-        self.stop_here()?;
+        // In a test, a call whose answer was on its way when the run was told
+        // to stop: it had gone out, and is let finish like any other. Its
+        // answer is there now, and the run stops at the step after.
+        let at = format!("{a}#call{n}");
+        let out = self.no_sleep
+            && self.journal.recorded(&at, "wait.started", 0).is_some()
+            && self.journal.recorded(&at, "wait.done", 0).is_none();
+        match self.stop_here() {
+            Err(Stop::Cancelled) if out => {
+                self.emit(&at, p, "wait.done", 0, json!({"why": "answer"}));
+            }
+            stop => stop?,
+        }
         let full = self
             .file
             .full_tool(&c.tool)
@@ -187,13 +199,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let limit = self.limits_of(c.within.as_ref(), c.quiet.as_ref())?;
         let ms = self.host.tool_takes(&full, &args);
         let due = crate::quiet::Due::of(limit);
-        match self.answer_after(&format!("{a}#call{n}"), p, ms, None) {
+        match self.answer_after(&at, p, ms, None) {
             Ok(()) => {}
             Err(Fault::Kinded(f, _)) => {
                 self.host.tool_was_late(&full, &args);
                 let f = Failure::of_tool(&full, &f.reason, &[]);
                 // On record as a call that was made and not answered in time.
-                let key = call_key(self.asks_as(a), a, &full, &args, n);
+                let once = self.file.once_of(&full).flatten();
+                let once = once.and_then(|by| {
+                    let value = crate::once::value_text(&args[by])?;
+                    Some(json!({ by: value }))
+                });
+                let key = match once {
+                    Some(of) => call_key(&self.run_id, "once", &full, &of, 0),
+                    None => call_key(self.asks_as(a), a, &full, &args, n),
+                };
                 self.emit(
                     a,
                     p,

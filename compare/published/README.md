@@ -261,6 +261,7 @@ have besides is a run that goes on after a crash, and a check before it starts.
   `seventh/temporal-weather-mcp` said that its tool may answer nothing (`-> Json?`), and then an address that is not there (404)
   is that nothing, in a run and now in a test too: it says `-> Json`, and is asked again as its page has it.
   `eighth/temporal-fast-slow-retries` returned `slow ?? ""` where `slow` is never none, which is refused now: it returns `slow`.
+  `seventh/pydantic-sql-gen` sent a history whose `role` was any text, which was always refused and had slipped through: it has a type of two now.
 - The texts, prompts and styles in these programs are those of the pages they follow, and belong to their authors.
 
 ## Play them again

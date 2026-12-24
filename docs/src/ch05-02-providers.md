@@ -124,8 +124,9 @@ main(name: Text = "Ana") {
 - `url: MODEL_URL` is the name of a variable. On a laptop it holds
   `http://127.0.0.1:11434/v1`; in a container, another host. `leash run`
   refuses to start without it.
-- `key:` is left out. A server on your own machine usually needs none; for
-  OpenAI's API, write `key: OPENAI_API_KEY`.
+- `key:` is left out, so none is sent. `OPENAI_API_KEY` is OpenAI's: it goes
+  to OpenAI's own address, never to one you write in `url:`. A server that
+  wants a key is given the one you name: `key: OPENROUTER_KEY`.
 - `tool_calls: json` is for models and servers with no tool calls of their
   own. The engine describes the tools in words, asks for JSON, and reads one
   object a turn, `{"tool": name, "args": {...}}`. Nothing else changes: the

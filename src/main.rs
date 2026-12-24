@@ -2195,6 +2195,48 @@ fn wake(journal: &std::path::Path, program: &str, env_file: Option<&String>) -> 
     detached(&args, &journal.with_extension("wake.log").to_string_lossy())
 }
 
+/// How a `spawn` step of a run played by this command begins: a process of its
+/// own, cut loose from this one, on a journal beside the run's.
+fn begins(
+    beside: std::path::PathBuf,
+    program: String,
+    env_file: Option<String>,
+    model: Option<String>,
+) -> impl Fn(&leash::runtime::Spawn) -> Result<(), String> + Send + Sync {
+    move |req| {
+        let journal = beside.join(format!("{}.jsonl", req.id));
+        // Made here, so that the run has from this moment what is said to it:
+        // its process takes a while to begin.
+        let _ = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&journal);
+        let mut args = vec![
+            "run".to_string(),
+            program.clone(),
+            "--workflow".into(),
+            req.workflow.clone(),
+            "--as".into(),
+            req.role.clone(),
+            "--input".into(),
+            req.inputs.to_string(),
+            "--journal".into(),
+            journal.to_string_lossy().to_string(),
+        ];
+        if req.context.as_object().is_some_and(|c| !c.is_empty()) {
+            args.extend(["--context".to_string(), req.context.to_string()]);
+        }
+        args.extend(["--origin".to_string(), req.origin.to_string()]);
+        if let Some(f) = &env_file {
+            args.extend(["--env-file".to_string(), f.clone()]);
+        }
+        if let Some(m) = &model {
+            args.extend(["--model".to_string(), m.clone()]);
+        }
+        detached(&args, &journal.with_extension("log").to_string_lossy())
+    }
+}
+
 /// `leash emit <program> <signal>`: says from outside that something
 /// happened. The signal is kept in `runs/signals/` first, so that nothing
 /// that goes wrong after loses it. Every workflow that listens begins a run
@@ -4931,38 +4973,7 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
                     let _ = tick_now(&p, &signal_program_path, &signal_dir, signal_env.as_ref());
                 }
             })
-            .on_spawn(move |req| {
-                let journal = beside.join(format!("{}.jsonl", req.id));
-                // Made here, so that the run has from this moment what is
-                // said to it: its process takes a while to begin.
-                let _ = std::fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&journal);
-                let mut args = vec![
-                    "run".to_string(),
-                    program_path.clone(),
-                    "--workflow".into(),
-                    req.workflow.clone(),
-                    "--as".into(),
-                    req.role.clone(),
-                    "--input".into(),
-                    req.inputs.to_string(),
-                    "--journal".into(),
-                    journal.to_string_lossy().to_string(),
-                ];
-                if req.context.as_object().is_some_and(|c| !c.is_empty()) {
-                    args.extend(["--context".to_string(), req.context.to_string()]);
-                }
-                args.extend(["--origin".to_string(), req.origin.to_string()]);
-                if let Some(f) = &env_file {
-                    args.extend(["--env-file".to_string(), f.clone()]);
-                }
-                if let Some(m) = &on_model {
-                    args.extend(["--model".to_string(), m.clone()]);
-                }
-                detached(&args, &journal.with_extension("log").to_string_lossy())
-            });
+            .on_spawn(begins(beside, program_path, env_file, on_model));
         if let Some(said) = flags.get("trial") {
             engine = engine.trials(leash::trial::Take::read(&program.file, said)?);
         }
@@ -5989,6 +6000,7 @@ fn cmd_cancel(program: &str, path: &str, flags: &HashMap<String, String>) -> Res
         .get("as")
         .ok_or("--as ROLE is required: who is stopping the run?")?;
     let reason = flags.get("reason").map(String::as_str).unwrap_or("");
+    let path_of = program.to_string();
     let program = load(program)?;
     let mut paths = vec![path.to_string()];
     if flags.contains_key("spawned") {
@@ -6013,10 +6025,44 @@ fn cmd_cancel(program: &str, path: &str, flags: &HashMap<String, String>) -> Res
     }
     let mut code = 0;
     for (i, p) in paths.iter().enumerate() {
-        let told =
-            leash::cancel(&program, p, role, reason).and_then(|_| leash::wind_up(&program, p));
+        // Its `undo` and its hooks are played here, and may begin a run or
+        // say a signal, as where it was played.
+        let dir = std::path::Path::new(p).parent();
+        let dir = dir.filter(|d| !d.as_os_str().is_empty());
+        let beside = dir.map_or_else(|| ".".into(), std::path::Path::to_path_buf);
+        let env_file = flags.get("env-file").cloned();
+        let begin = begins(beside.clone(), path_of.clone(), env_file.clone(), None);
+        let board = leash::board::FileBoard(beside.join("board.json"));
+        let tenant = flags.get("tenant").map_or("", String::as_str);
+        let meet = meet_of(&program, &path_of, flags, &beside, tenant)?;
+        let (heard_in, heard_by) = (beside, path_of.clone());
+        let told = leash::cancel(&program, p, role, reason).and_then(|_| {
+            leash::wind_up_by(&program, p, move |engine| {
+                let engine = engine.board(board).meet(meet).on_spawn(begin);
+                engine.on_signal(move |sig| {
+                    for waiting in leash::inbox::waiting_for(&heard_in, sig) {
+                        let _ = wake(&waiting, &heard_by, env_file.as_ref());
+                    }
+                    if let Ok(p) = load(&heard_by) {
+                        let _ = tick_now(&p, &heard_by, &heard_in, env_file.as_ref());
+                    }
+                })
+            })
+        });
         match told {
-            Ok(s) if s["state"] == "cancelled" => println!("cancelled: {p}"),
+            Ok(s) if s["state"] == "cancelled" => {
+                println!("cancelled: {p}");
+                let journal = leash::Journal::existing(p)?;
+                let left = |e: &&Value| e["kind"] == "undo.failed";
+                for e in journal.events.iter().filter(left) {
+                    let why = e["data"]["reason"].as_str().unwrap_or("");
+                    eprintln!(
+                        "{p}: not undone: {}: {why}",
+                        e["path"].as_str().unwrap_or("")
+                    );
+                    code = 1;
+                }
+            }
             Ok(s) if s["cancelling"] == true => println!(
                 "told to stop: {p} (it is being played elsewhere, and stops before its next step)"
             ),

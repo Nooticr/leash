@@ -236,7 +236,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let by_id = wf.is_some_and(|w| self.by_id(w, which).is_some());
         let of = wf.filter(|w| w.body.one_per.is_some() && !by_id);
         if let (Some(wf), Some(dir)) = (of, self.folder()) {
-            let now = crate::inbox::now_ms();
+            let now = self.clock();
             let place = others::place_of(wf, which, &dir);
             return place.stand(workflow, now).map_err(Stop::Failed);
         }

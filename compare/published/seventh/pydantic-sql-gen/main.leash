@@ -13,7 +13,8 @@ enum Response {
   InvalidRequest(error_message: Text)
 }
 
-type Said { role: Text, text: Text }
+type Side = "user" | "assistant"
+type Said { role: Side, text: Text }
 
 fn schema() -> Text = """
   CREATE TABLE records (

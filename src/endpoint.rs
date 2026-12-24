@@ -1067,6 +1067,12 @@ fn to_caller(reason: &Value, anybody: bool) -> Value {
         out.push_str(&rest[..scheme]);
         out.push_str("(an address on record)");
         if anybody {
+            // The engine's own words, and none of the service's.
+            let down = rest[end..].starts_with(" could not be reached");
+            out.push_str(match down {
+                true => " could not be reached",
+                false => " did not do what it was asked",
+            });
             return json!(out);
         }
         // What ends the sentence is not the address's.
@@ -1555,6 +1561,16 @@ mod tests {
         let check = "`url.starts_with(\"https://\")` does not hold";
         assert_eq!(told(check), check);
         assert_eq!(to_caller(&Value::Null, false), Value::Null);
+        // Where anybody may call: what happened, and none of the service's words.
+        let to_all = |s: &str| to_caller(&json!(s), true).as_str().unwrap().to_string();
+        assert_eq!(
+            to_all("agent `a`: http://10.0.0.7/v1 could not be reached (refused): start it"),
+            "agent `a`: (an address on record) could not be reached"
+        );
+        assert_eq!(
+            to_all("agent `a`: HTTP 401 from POST https://h.example/v1: no such key k-1"),
+            "agent `a`: HTTP 401 from POST (an address on record) did not do what it was asked"
+        );
     }
 
     #[test]

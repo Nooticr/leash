@@ -60,7 +60,7 @@ pub fn problem(ty: &Type, f: &File) -> Option<String> {
     match choices.filter(|c| !c.is_empty()) {
         Some(c) if c.iter().all(|c| ROLES.contains(&c.as_str())) => None,
         _ => Some(format!(
-            "{takes}; the `role` of `{name}` may be something else"
+            "{takes}; the `role` of `{name}` may be something else: give it a type of these two (`type Side = \"user\" | \"assistant\"`, then `role: Side`)"
         )),
     }
 }

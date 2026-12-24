@@ -493,6 +493,12 @@ pub trait Host: Send {
     fn paid(&mut self) -> Option<Value> {
         None
     }
+    /// How often the tool call just made was sent, when its service was busy or
+    /// briefly down and it was sent again, and why: asked once after each, for
+    /// the journal.
+    fn resent(&mut self) -> Option<Value> {
+        None
+    }
     /// Told, before a call, which people said yes to that very call, for a
     /// purchase that is signed for (`src/ap2.rs`). Empty: nobody did.
     fn agreed(&mut self, _yes: Value) {}

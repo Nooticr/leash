@@ -485,7 +485,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
     /// The moments lanes wait for that are past, each with its lane.
     fn moments_past(&self, at: &Place) -> Vec<(usize, u64)> {
-        let now = now_ms() + self.skew_ms;
+        let now = self.clock();
         let mut past = self.moments(at);
         past.retain(|(_, until)| *until <= now);
         past
@@ -494,7 +494,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// In how long this lane goes on by itself at the latest, if it stands
     /// at a moment to come.
     fn moment_next(&self, at: &Place, lane: usize) -> Option<u64> {
-        let now = now_ms() + self.skew_ms;
+        let now = self.clock();
         let all = self.moments(at).into_iter();
         let its = all.filter(|(l, until)| *l == lane && *until > now);
         its.map(|(_, until)| until - now).min()
@@ -548,7 +548,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .iter()
             .filter(|(l, _)| *l == lane)
             .count();
-        let now = now_ms() + self.skew_ms;
+        let now = self.clock();
         self.journal.with(|j| {
             let its = |e: &&Value| at.steps.lane(e["addr"].as_str().unwrap_or("")) == Some(lane);
             let answers = |e: &&Value| e["kind"] == "ask.answered";

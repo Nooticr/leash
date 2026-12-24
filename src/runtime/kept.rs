@@ -311,6 +311,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
             self.emit(a, p, "memory.recalled", i, d);
             subjects
         };
+        // What it read of each: a `remember` of one that has changed since is
+        // told so, as after a `recall` by its name.
+        for s in subjects
+            .iter()
+            .filter(|s| s["value"] != json!({"erased": true}))
+        {
+            let key = s["key"].as_str().unwrap_or("");
+            let version = s["version"].as_u64().unwrap_or(0);
+            let value = self.or_blank(s["value"].clone(), &r.name, key);
+            let slot = format!("{}\u{0}{key}", r.name);
+            self.kept_found
+                .lock()
+                .unwrap()
+                .insert(slot, (version, value));
+        }
         // What an erasure took out of a finished run is not given back.
         let values: Vec<Value> = subjects
             .iter()
@@ -775,17 +790,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 turn["calls"] = calls;
             }
             turns.push(turn);
-            let from = turns.len().saturating_sub(s.window);
-            // What was called long ago goes before what was said.
-            let mut weight = json!({"turns": turns[from..]}).to_string().len();
-            for turn in &mut turns[from..] {
-                if weight <= crate::memory::LIMIT {
-                    break;
-                }
-                if let Some(calls) = turn.as_object_mut().and_then(|t| t.remove("calls")) {
-                    weight -= calls.to_string().len() + r#""calls":,"#.len();
-                }
-            }
+            let from = crate::memory::weigh(&mut turns, s.window);
             if s.summarized {
                 // What leaves the window waits beside it for the task
                 // that summarizes it, up to a bound past which the
@@ -794,15 +799,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 leaving.extend_from_slice(&turns[..from]);
                 let mut gone = leaving.len().saturating_sub(LEAVING_MOST);
                 let kept = turns[from..].to_vec();
-                // Nor past what a conversation may weigh, which the
-                // window's own turns are given first.
-                let mut weight = json!({"turns": kept}).to_string().len()
-                    + leaving[gone..]
-                        .iter()
-                        .map(|t| t.to_string().len() + 1)
-                        .sum::<usize>()
-                    + 12;
-                while weight > crate::memory::LIMIT && gone < leaving.len() {
+                // Nor past what a conversation may weigh.
+                let mut weight: usize = leaving[gone..]
+                    .iter()
+                    .map(|t| t.to_string().len() + 1)
+                    .sum();
+                while weight > crate::memory::TALK && gone < leaving.len() {
                     weight -= leaving[gone].to_string().len() + 1;
                     gone += 1;
                 }
@@ -910,7 +912,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
         self.stop_here()?;
         let key = self.subject(&w.key, &shown)?;
         let session = self.file.session(&w.name);
-        let read = self.kept_seen.lock().unwrap().get(&slot(&key)).cloned();
+        // The later of what it read by name and what it found by a search.
+        let read = {
+            let seen = self.kept_seen.lock().unwrap();
+            let found = self.kept_found.lock().unwrap();
+            let of = [seen.get(&slot(&key)), found.get(&slot(&key))];
+            of.into_iter().flatten().max_by_key(|(v, _)| *v).cloned()
+        };
         let id = format!("{}:{a}#remember", self.run_id);
         let mut tries = 0;
         let (version, value) = loop {
@@ -930,6 +938,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 });
                 if let Some((field, ..)) = moved {
                     self.kept_seen.lock().unwrap().remove(&slot(&key));
+                    self.kept_found.lock().unwrap().remove(&slot(&key));
                     let by = match got["by"].as_str() {
                         Some(run) => format!("run `{run}`"),
                         None => "a person".to_string(),

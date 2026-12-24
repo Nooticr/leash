@@ -414,9 +414,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }),
                     Making::Id => self.said_or(u, |me| me.new_id(&a).map(Value::from))?,
                     Making::Run => self.said_or(u, |me| {
-                        // One of a test has no name of its own to keep.
+                        // One of a test has no name of its own to keep: it
+                        // is made up, the same wherever the run asks for it.
                         Ok(Value::from(match me.no_sleep {
-                            true => me.new_id(&a)?,
+                            true => me.new_id("run")?,
                             false => me.own_id(),
                         }))
                     })?,

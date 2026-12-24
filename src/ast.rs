@@ -4785,6 +4785,14 @@ impl ToolSays {
             ToolSays::Takes(_, said) => said.expr_mut(),
         }
     }
+    /// The words it fails with, if it does.
+    pub fn fails(&self) -> Option<&Expr> {
+        match self {
+            ToolSays::Returns(_) => None,
+            ToolSays::Fails(e) => Some(e),
+            ToolSays::Takes(_, said) => said.fails(),
+        }
+    }
     /// How long the answer takes, as it is written.
     pub fn takes(&self) -> Option<&str> {
         match self {
@@ -5778,6 +5786,32 @@ impl AgentDecl {
             a.url = std::env::var(var).ok().filter(|v| !v.trim().is_empty());
         }
         a
+    }
+
+    /// The variable that holds its key: the one it names, or else its
+    /// maker's (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`), which is for the
+    /// maker's own address. One that is asked anywhere else (`url:`) names
+    /// its key: no other host is given one the program did not write there.
+    pub fn key_var(&self) -> Option<&str> {
+        let (var, home) = match self.provider.as_str() {
+            "anthropic" => ("ANTHROPIC_API_KEY", "anthropic.com"),
+            "openai" => ("OPENAI_API_KEY", "openai.com"),
+            _ => return self.key.as_deref(),
+        };
+        if self.key.is_some() {
+            return self.key.as_deref();
+        }
+        let url = match &self.url_var {
+            Some(of) => std::env::var(of).ok().or_else(|| Some(String::new())),
+            None => self.url.clone(),
+        };
+        let own = url.is_none_or(|u| {
+            url::Url::parse(u.trim()).is_ok_and(|u| {
+                let host = u.host_str().unwrap_or("");
+                u.scheme() == "https" && (host == home || host.ends_with(&format!(".{home}")))
+            })
+        });
+        own.then_some(var)
     }
 
     /// `agent qwen35 from small { model: ... }`: every setting this agent did

@@ -117,9 +117,46 @@ pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
     }
 }
 
+/// The events near what was written: the one meant, those of the same thing,
+/// or what an event is about.
+fn events_like(kind: &str) -> String {
+    let (of, what) = kind.split_once('.').unwrap_or((kind, ""));
+    let same = |k: &&str| k.split_once('.').is_some_and(|(o, _)| o == of);
+    let ends = |k: &&str| {
+        let last = k.rsplit('.').next().unwrap_or("");
+        last == what || last == of
+    };
+    let of_it: Vec<&str> = EVENT_KINDS.iter().copied().filter(|k| same(k)).collect();
+    let near = near(kind, EVENT_KINDS.iter().copied());
+    // Of a thing with few events, they are all said: `tool.failed` is no
+    // slip of the pen for `tool.called`.
+    if !near.is_empty() && !(1..=12).contains(&of_it.len()) {
+        return near;
+    }
+    let named: Vec<&str> = match of_it.is_empty() {
+        true => EVENT_KINDS.iter().copied().filter(|k| ends(k)).collect(),
+        false => of_it,
+    };
+    if named.is_empty() {
+        let mut about: Vec<&str> = EVENT_KINDS
+            .iter()
+            .filter_map(|k| k.split('.').next())
+            .collect();
+        about.sort_unstable();
+        about.dedup();
+        return format!(
+            ": an event is `<of what>.<what>`, as in `task.failed`; they are of {}",
+            about.join(", ")
+        );
+    }
+    let named: Vec<String> = named.iter().map(|k| format!("`{k}`")).collect();
+    format!(". It writes {}", named.join(", "))
+}
+
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 143] = [
+pub const EVENT_KINDS: [&str; 144] = [
+    "tool.resent",
     "run.shown",
     "run.looked",
     "run.stopped",
@@ -3152,7 +3189,10 @@ impl<'a> Checker<'a> {
 
     fn event_kind(&mut self, kind: &str, line: usize) {
         if !EVENT_KINDS.contains(&kind) {
-            self.err(line, format!("`{kind}` is not an event a run writes"));
+            self.err(
+                line,
+                format!("`{kind}` is not an event a run writes{}", events_like(kind)),
+            );
         }
     }
 

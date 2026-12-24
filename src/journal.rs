@@ -354,6 +354,8 @@ struct Broken {
 }
 
 pub struct Journal {
+    /// The moment it is, on the clock of a test; that of the machine without.
+    pub moment: Option<u64>,
     /// The hash of the last line this process wrote: kept beside the file
     /// (`chain::keep_head`) when it lets the journal go.
     wrote: Option<String>,
@@ -431,6 +433,7 @@ pub struct Journal {
 impl Journal {
     pub fn open(path: Option<&str>, plan: &str, print: bool) -> Result<Journal, String> {
         let mut j = Journal {
+            moment: None,
             wrote: None,
             held: None,
             unread: 0,
@@ -879,8 +882,16 @@ impl Journal {
                 *self.failed.entry(addr.clone()).or_default() += 1;
                 *self.cost.entry(addr.clone()).or_default() += d["cost"].as_i64().unwrap_or(0);
                 let reason = d["reason"].as_str().unwrap_or("").to_string();
-                // What its service did is no refusal of what it wrote.
-                if d["goes_on"].is_null() {
+                // What its service did is no refusal of what it wrote: the
+                // model is not told of an address, nor of a request it did
+                // not make.
+                let of_model = d["tool"].is_null() && d["source"].is_string();
+                let theirs = d["status"].is_u64()
+                    || matches!(
+                        d["kind"].as_str(),
+                        Some("transient" | "quota" | "auth" | "unavailable")
+                    );
+                if d["goes_on"].is_null() && !(of_model && theirs) {
                     self.errs
                         .entry(addr.clone())
                         .or_default()
@@ -933,10 +944,7 @@ impl Journal {
             return None;
         }
         self.seq += 1;
-        let ts = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
+        let ts = self.moment.unwrap_or_else(crate::inbox::now_ms);
         // A key is never written down, whoever said it: not the service that
         // echoed it in an error, not a model that was shown it.
         let mut data = data;
@@ -2054,6 +2062,12 @@ pub fn fmt_event(ev: &Value) -> String {
             s(&d["state"])
         ),
         "payment.signed" => format!("{} to {}: {}", s(&d["paid"]), s(&d["to"]), s(&d["state"])),
+        "tool.resent" => format!(
+            "{} sent {} times: {}",
+            s(&d["tool"]),
+            d["times"],
+            s(&d["why"])
+        ),
         "queue.put" => format!(
             "{} {}: {}{}",
             s(&d["queue"]),

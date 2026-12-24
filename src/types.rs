@@ -4104,12 +4104,18 @@ impl<'a> Typer<'a> {
                                     ),
                                 );
                             }
-                            if x == y {
+                            if x == y || y.is_hole() {
                                 a.clone()
+                            } else if x.is_hole() {
+                                b.clone()
                             } else {
                                 Some(Type::List(Box::new(plain(x).clone())))
                             }
                         }
+                        // `(previous(all) ?? []) + notes`: a list is added to
+                        // a list, and holds what the one known holds.
+                        (Some(Type::List(_)), None) => a.clone(),
+                        (None, Some(Type::List(_))) => b.clone(),
                         // Texts joined; a number or anything else is written
                         // into a text, not added to one.
                         (

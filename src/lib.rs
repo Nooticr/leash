@@ -3184,6 +3184,17 @@ pub fn cancelling(journal: &str) -> bool {
 /// all the same, and its hooks, which only that version could play, are not
 /// played.
 pub fn wind_up(program: &Program, journal: &str) -> Result<Value, String> {
+    wind_up_by(program, journal, |engine| engine)
+}
+
+/// As [`wind_up`], with the engine that plays it made ready by `with`: what its
+/// `undo` and its hooks may need of whoever stops it ([`Engine::on_spawn`],
+/// [`Engine::on_signal`]).
+pub fn wind_up_by(
+    program: &Program,
+    journal: &str,
+    with: impl for<'e> FnOnce(Engine<'e>) -> Engine<'e>,
+) -> Result<Value, String> {
     // Wound up by the version it began on, so that its hooks play.
     let on = versions::on_shared(program, journal)?;
     let program = on.as_deref().unwrap_or(program);
@@ -3200,7 +3211,7 @@ pub fn wind_up(program: &Program, journal: &str) -> Result<Value, String> {
         return Ok(now);
     };
     let none = serde_json::json!({});
-    let played = Engine::live(program).journal(journal).run(
+    let played = with(Engine::live(program).journal(journal)).run(
         first["workflow"].as_str(),
         &none,
         &none,
@@ -3892,7 +3903,12 @@ pub fn program_of(file: &Path) -> PathBuf {
             };
         }
     }
-    let mut dir = file.parent();
+    // `../other/bad.leash`: what is above `..` is not this folder.
+    let up = file
+        .components()
+        .any(|c| c == std::path::Component::ParentDir);
+    let whole = up.then(|| file.canonicalize().ok()).flatten();
+    let mut dir = whole.as_deref().unwrap_or(file).parent();
     while let Some(d) = dir {
         if d.join("main.leash").is_file() {
             return if d.as_os_str().is_empty() {
@@ -4054,11 +4070,6 @@ fn settings(f: &ast::File) -> Vec<(String, String, bool)> {
 /// What an agent's requests are made with: each variable, what it holds, and
 /// whether nothing can be asked of the agent without it.
 fn agent_needs(a: &ast::AgentDecl) -> Vec<(String, String, bool)> {
-    let default = match a.provider.as_str() {
-        "anthropic" => Some("ANTHROPIC_API_KEY"),
-        "openai" => Some("OPENAI_API_KEY"),
-        _ => None,
-    };
     // A model on this very machine may well ask for no key at all.
     // Where it is may be a variable's to say: until that is set,
     // only the address is known to be missing.
@@ -4068,7 +4079,7 @@ fn agent_needs(a: &ast::AgentDecl) -> Vec<(String, String, bool)> {
         None => a.url.as_deref().is_some_and(here),
     };
     let mut out = vec![];
-    if let Some(var) = a.key.as_deref().or(default) {
+    if let Some(var) = a.key_var() {
         let required = a.key.is_some() || !local;
         out.push((format!("agent {}", a.name), var.to_string(), required));
     }

@@ -1184,6 +1184,10 @@ impl<'s> Parser<'s> {
     /// A system prompt: written here, or the name of an imported text.
     fn system_text(&mut self, line: usize) -> PResult<Vec<Part>> {
         if matches!(self.peek(), Tok::Ident(_)) {
+            // `system: voice(who)`: an imported text with inputs.
+            if matches!(self.peek_n(1), Tok::Sym("(")) {
+                return Ok(vec![Part::Expr(self.expr()?)]);
+            }
             return Ok(vec![Part::Expr(Expr::Var(self.ident()?))]);
         }
         let s = self.raw_string()?;
@@ -1731,6 +1735,23 @@ impl<'s> Parser<'s> {
                 } else {
                     None
                 };
+                // `as brief(ticket: Text)`: read before this, as the `fn` it
+                // stands for (`with_texts`), but where the file has a fault
+                // that keeps it from being read. The fault is not here.
+                if alias.is_some() && self.is_sym("(") {
+                    let mut depth = 0;
+                    loop {
+                        match self.bump() {
+                            Tok::Sym("(") => depth += 1,
+                            Tok::Sym(")") => depth -= 1,
+                            Tok::Eof => break,
+                            _ => {}
+                        }
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                }
                 f.imports.push(Import { path, alias, line });
             } else if self.is_kw("skill")
                 && matches!(self.peek_n(1), Tok::Ident(_))
@@ -2975,6 +2996,13 @@ impl<'s> Parser<'s> {
                 }
                 "key" => a.key = Some(self.key_name()?),
                 // The text itself, or the name of an imported file.
+                "system"
+                    if matches!(self.peek(), Tok::Ident(_))
+                        && matches!(self.peek_n(1), Tok::Sym("(")) =>
+                {
+                    a.system_parts = Some(vec![Part::Expr(self.expr()?)]);
+                    a.system = None;
+                }
                 "system" if matches!(self.peek(), Tok::Ident(_)) => a.system_ref = Some(self.ident()?),
                 // Values are written into it as into any text: the agent's
                 // inputs and the imported texts. With none, it is the text.
@@ -4033,11 +4061,23 @@ impl<'s> Parser<'s> {
     /// `fails 409 as ok`, `fails "quota exceeded" as quota`, in a tool's
     /// contract: how one of its failures is classed. Whether one was there.
     fn fails_clause(&mut self, t: &mut ApiTool) -> PResult<bool> {
-        if !(self.is_kw("fails") && matches!(self.peek_n(1), Tok::Int(_) | Tok::Str(_))) {
+        // (`4xx`, `500..599`: one status a line, said below.)
+        let range = matches!(self.peek_n(1), Tok::Dur(w) if w.len() == 3 && w.ends_with("xx"))
+            || matches!(
+                (self.peek_n(1), self.peek_n(2)),
+                (Tok::Int(_), Tok::Sym(".." | "," | "-"))
+            );
+        if !(self.is_kw("fails") && (range || matches!(self.peek_n(1), Tok::Int(_) | Tok::Str(_))))
+        {
             return Ok(false);
         }
         let line = self.line();
         self.bump();
+        if range {
+            return Err(format!(
+                "line {line}: `fails` takes one HTTP status a line: `fails 409 as ok`, then `fails 422 as ok`. To read every refusal of a service as an answer, have the tool give the whole reply: `-> HttpReply`"
+            ));
+        }
         let (status, text) = match self.bump() {
             Tok::Int(n) if (100..600).contains(&n) => (Some(n as u16), None),
             Tok::Str(s) if !s.trim().is_empty() => (None, Some(s)),

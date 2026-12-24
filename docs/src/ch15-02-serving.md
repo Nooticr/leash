@@ -844,8 +844,13 @@ LEASH_TOKEN=s3cret leash serve . --host 0.0.0.0 --runs /runs \
 
   A label is a kind or a reason, not an id: each new one is a line more on the page.
 - **Logs.** `--log json`: one JSON object a line (`ts`, `level`, `msg`),
-  and one line for each request with its `request_id`, `status` and `ms`.
-  `--says yes`: what the runs `say` is written there too, each line with the id of its run.
+  and one line for each request with its `request_id`, `status` and `ms`. A run that fails is a line
+  too, in both forms (`run failed`): its id, the step and the [kind](ch10-02-kinds.md) of the failure. Why is on its journal.
+  `--says yes`: what the runs `say` is written there too, each line with the id of its run, and why one failed.
+- **A proxy, a certificate of your own.** Where the machine reaches the internet through a proxy, the engine reads
+  `HTTPS_PROXY` and `NO_PROXY`. Where that proxy or a service signs with a certificate authority of your own,
+  `SSL_CERT_FILE=/etc/ssl/company.pem` names a PEM file that holds it. That file takes the place of the machine's
+  list: put both in it if the engine is to reach the web as well.
 - **Replicas.** Several servers may share one folder of runs: a run is
   walked by one of them at a time, whichever answers the call, and run ids,
   idempotency keys and endpoint ids are the same on all. A
