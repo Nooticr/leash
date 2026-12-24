@@ -201,7 +201,7 @@ test "and to each its own" {
     assert_eq!(twice[0], twice[1]);
 
     let wf = |line: &str| format!("workflow w(xs: List<Int>) -> Int {{\n  {line}\n  return n\n}}");
-    refused(&wf("let n = random(6)"), "between two, both included");
+    refused(&wf("let n = random(6)"), "or a number between two");
     refused(&wf("let n = random(1, 6) + 1"), "is a step of its own");
     refused(
         &wf("let n = random(1, \"six\")"),

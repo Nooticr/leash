@@ -527,18 +527,40 @@ pub fn task_at<'a>(f: &'a File, path: &str) -> Option<&'a Task> {
     all.into_iter().find(|t| t.name == name)
 }
 
+/// The step that gives one of several under that name, which a test may say:
+/// `hold desk(one of team) -> who { ... }`.
+pub fn given_by<'a>(f: &'a File, name: &str) -> Option<&'a crate::ast::Hold> {
+    one_of(f, |h| h.who.as_deref() == Some(name))
+}
+
+/// The first `hold` of the program that is as wanted, nested ones too.
+pub fn one_of(f: &File, wanted: impl Fn(&crate::ast::Hold) -> bool) -> Option<&crate::ast::Hold> {
+    fn walk<'a>(
+        steps: &'a [Step],
+        wanted: &dyn Fn(&crate::ast::Hold) -> bool,
+    ) -> Option<&'a crate::ast::Hold> {
+        steps.iter().find_map(|s| match s {
+            Step::Hold(h) if wanted(h) => Some(h),
+            Step::Workflow(w) => walk(&w.body.steps, wanted),
+            _ => s.blocks().into_iter().find_map(|b| walk(b, wanted)),
+        })
+    }
+    let mut all = f.workflows.iter();
+    all.find_map(|w| walk(&w.body.steps, &wanted))
+}
+
 /// What the program makes of that name that a test may say: `let id =
 /// uuid()`, `let n = random(1, 6)`, `let me = run_id()`.
-pub fn made(f: &File, name: &str) -> Option<crate::ast::Making> {
-    use crate::ast::Making::{Chance, Id, Run, Setting, Version};
-    fn walk(steps: &[Step], name: &str) -> Option<crate::ast::Making> {
+pub fn made<'a>(f: &'a File, name: &str) -> Option<&'a crate::ast::Made> {
+    use crate::ast::Making::{Chance, Id, Run, Setting, Turn, Version};
+    fn walk<'a>(steps: &'a [Step], name: &str) -> Option<&'a crate::ast::Made> {
         steps.iter().find_map(|s| {
             match s {
                 Step::Made(u)
-                    if matches!(u.what, Id | Chance | Run | Version | Setting)
+                    if matches!(u.what, Id | Chance | Turn | Run | Version | Setting)
                         && u.name == name =>
                 {
-                    return Some(u.what)
+                    return Some(u)
                 }
                 Step::Workflow(w) => return walk(&w.body.steps, name),
                 _ => {}
@@ -548,6 +570,23 @@ pub fn made(f: &File, name: &str) -> Option<crate::ast::Making> {
     }
     let mut all = f.workflows.iter();
     all.find_map(|w| walk(&w.body.steps, name))
+}
+
+/// The name of a step the engine makes a value at: the workflows it stands in,
+/// from the outside in, and what the value is called (`main/assign/who`).
+pub fn place_of(f: &File, made: &crate::ast::Made) -> String {
+    fn walk(steps: &[Step], made: &crate::ast::Made) -> Option<String> {
+        steps.iter().find_map(|s| match s {
+            Step::Made(u) if std::ptr::eq(u, made) => Some(u.name.clone()),
+            Step::Workflow(w) => {
+                walk(&w.body.steps, made).map(|under| format!("{}/{under}", w.name))
+            }
+            _ => s.blocks().into_iter().find_map(|b| walk(b, made)),
+        })
+    }
+    let mut all = f.workflows.iter();
+    all.find_map(|w| walk(&w.body.steps, made).map(|under| format!("{}/{under}", w.name)))
+        .unwrap_or_else(|| made.name.clone())
 }
 
 /// Every `ask` step of the program, nested ones too.

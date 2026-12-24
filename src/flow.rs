@@ -120,7 +120,13 @@ impl<'f> Walk<'f> {
             }
             Expr::Agent(r) => out.push(Origin::Named(r.name.clone(), line)),
             // The name of a task: no agent is in what it did.
-            Expr::Rule(name, _) if name == crate::expr::WORK => {}
+            // `work(sort).by`: whoever did that task.
+            Expr::Rule(name, args) if name == crate::expr::WORK => {
+                if let Some(Expr::Var(n)) = args.first() {
+                    let did = (top.to_string(), crate::expr::work_key(n));
+                    out.push(Origin::Var(did));
+                }
+            }
             Expr::Rule(name, args) => {
                 if self.f.rule(name).is_none() && self.f.agent(name).is_some() {
                     out.push(Origin::Named(name.clone(), line));
@@ -248,6 +254,42 @@ impl<'f> Walk<'f> {
         });
     }
 
+    /// Whoever may have done a task: its agent, those it is handed up to,
+    /// and those that they hand it to in their own `on fail`.
+    fn did<'w>(&self, of: impl Iterator<Item = &'w Who>, line: usize) -> Vec<Origin> {
+        fn ups(a: &AgentDecl) -> impl Iterator<Item = &AgentRef> {
+            let acts = a.on_fail.iter().flat_map(|(acts, _)| acts);
+            acts.filter_map(|x| match x {
+                Action::Escalate(r) => Some(r),
+                _ => None,
+            })
+        }
+        let mut out = vec![];
+        let mut named: Vec<&str> = vec![];
+        for w in of {
+            match w {
+                Who::Named(n) => named.extend(self.f.agent(n).map(|a| a.name.as_str())),
+                Who::Value(node) => {
+                    out.push(Origin::Var(node.clone()));
+                    let all = self.f.agents.iter().flat_map(ups);
+                    named.extend(all.map(|r| r.name.as_str()));
+                }
+            }
+        }
+        let mut i = 0;
+        while let Some(a) = named.get(i).copied() {
+            i += 1;
+            for r in self.f.agent(a).into_iter().flat_map(ups) {
+                if !named.contains(&r.name.as_str()) {
+                    named.push(&r.name);
+                }
+            }
+        }
+        let known = named.into_iter().filter(|n| self.f.agent(n).is_some());
+        out.extend(known.map(|n| Origin::Named(n.to_string(), line)));
+        out
+    }
+
     fn who(r: &AgentRef, top: &str) -> Who {
         if r.handed {
             Who::Value((top.to_string(), r.name.clone()))
@@ -291,6 +333,10 @@ impl<'f> Walk<'f> {
                             None => at.ups.iter().map(|r| Self::who(r, top)).collect(),
                         };
                         let performer = t.by.as_ref().or(at.first).map(|r| Self::who(r, top));
+                        if self.f.asked.contains(&t.name) {
+                            let did = self.did(performer.iter().chain(&ups), t.line);
+                            self.give(node(&crate::expr::work_key(&t.name)), did);
+                        }
                         self.site(t, top, performer, &ups);
                     }
                     if crate::expr::holds_agent(&t.out_type, self.f) {
@@ -446,6 +492,11 @@ impl<'f> Walk<'f> {
                     }
                 }
                 Step::Hold(h) => {
+                    let one = h.on.iter().find_map(|o| o.args.get(o.one?));
+                    if let (Some(who), Some(list)) = (&h.who, one) {
+                        let from = self.from(list, top, h.line);
+                        self.give(node(who), from);
+                    }
                     let mut inner = at.clone();
                     inner.yields = h.bind.clone().or(at.yields.clone());
                     for b in s.blocks() {
@@ -465,10 +516,15 @@ impl<'f> Walk<'f> {
                 | Step::WaitSignal(_)
                 | Step::WaitHeld(_)
                 | Step::Fail(..)
-                | Step::Made(_)
                 | Step::Keep(_)
                 | Step::Post(_)
                 | Step::Stop(_) => {}
+                Step::Made(u) => {
+                    if let Some(list) = u.of_list() {
+                        let from = self.from(list, top, u.line);
+                        self.give(node(&u.name), from);
+                    }
+                }
             }
         }
     }

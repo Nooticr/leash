@@ -189,6 +189,25 @@ pub(crate) fn field(v: &Val, name: &str) -> Result<Val, String> {
     field_of(&v.out()?, name).map(Val::from)
 }
 
+/// The same, where the value may be an agent: `who.name`, `who.can`.
+pub(crate) fn field_in(v: &Val, name: &str, f: &File) -> Result<Val, String> {
+    if name == "can" || name == "name" {
+        let of = match v {
+            Val::Object(m) if m.get(name).is_none() => m.get("agent").cloned(),
+            Val::Object(_) | Val::List(_) => None,
+            _ => Some(v.clone()),
+        };
+        let of = of.and_then(|of| of.out().ok());
+        if let Some(a) = of.as_ref().and_then(Value::as_str).and_then(|n| f.agent(n)) {
+            return Ok(Val::from(match name {
+                "can" => Value::from(a.can.clone()),
+                _ => Value::from(a.name.clone()),
+            }));
+        }
+    }
+    field(v, name)
+}
+
 /// The same, of a value read whole.
 fn field_of(v: &Value, name: &str) -> Result<Value, String> {
     Ok(match (name, v) {
@@ -2413,6 +2432,18 @@ fn agent_whole(v: &Value, f: &File) -> Option<Value> {
     Some(serde_json::json!({"agent": decl.name, "given": whole}))
 }
 
+/// A value as part of a name that is written the same each time: an agent
+/// that is given nothing goes by its name.
+pub fn as_key(v: Value, f: &File) -> Value {
+    match agent_whole(&v, f).filter(|_| v.is_string() || v["agent"].is_string()) {
+        Some(whole) if whole["given"].as_object().is_some_and(Map::is_empty) => {
+            whole["agent"].clone()
+        }
+        Some(whole) => whole,
+        None => v,
+    }
+}
+
 /// Whether two values are the same. An agent is the same as another when
 /// it is the same agent given the same things, however each was written:
 /// by its name alone, with its defaults spelt out, or in another order.
@@ -2453,7 +2484,21 @@ fn agent_schema(f: &File, full: bool) -> Value {
     let by_name = if ready.is_empty() {
         json!({"type": "string", "description": "The name of an agent of the program"})
     } else {
-        json!({"type": "string", "enum": ready, "description": "The name of one of these agents"})
+        // What each is good for, where the program says it.
+        let good: Vec<String> = f
+            .agents
+            .iter()
+            .filter(|a| a.required() == 0 && !a.can.is_empty())
+            .map(|a| format!("`{}`: {}", a.name, a.can.join(", ")))
+            .collect();
+        let said = match good.is_empty() {
+            true => "The name of one of these agents".to_string(),
+            false => format!(
+                "The name of one of these agents. What each is good for: {}",
+                good.join("; ")
+            ),
+        };
+        json!({"type": "string", "enum": ready, "description": said})
     };
     let with_inputs: Vec<&AgentDecl> = f.agents.iter().filter(|a| !a.params.is_empty()).collect();
     if !full || with_inputs.is_empty() {
@@ -2477,7 +2522,10 @@ fn agent_schema(f: &File, full: bool) -> Value {
             .collect();
         ways.push(json!({
             "type": "object",
-            "description": format!("The agent `{}`, and what it is given", a.name),
+            "description": match a.can.is_empty() {
+                true => format!("The agent `{}`, and what it is given", a.name),
+                false => format!("The agent `{}`, good for {}, and what it is given", a.name, a.can.join(", ")),
+            },
             "properties": {
                 "agent": {"type": "string", "enum": [a.name]},
                 "given": {"type": "object", "properties": props, "required": required},

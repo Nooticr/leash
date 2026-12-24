@@ -161,6 +161,7 @@ the provider's or the model's own default stands.
 | `tools: none` | | A model that cannot call tools. It is asked for its result directly. |
 | `tool_calls:` | `native`, `json` | `json` for a server with no tool calls of its own: the engine describes the tools in words and reads one JSON object a turn. |
 | `skills:` | `[name, ...]`, or `none` | The [skills](#skills) the agent may load. |
+| `can:` | `["French", "contracts"]` | What it is good for, in your own words: for the program, to [choose among several](ch12-05-who.md#whoever-can-can), and for a model that chooses. The agent itself is not told. |
 
 **Money and failure.**
 
@@ -199,7 +200,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:5:3: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `headers`, `system`, `thinking`, `tool_calls`, `tools`, `skills`, `context`, `max_tokens`, `max_turns`, `tries`, `temperature`, `top_p`, `stop`, `seed`, `timeout`, `quiet`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `record`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `effort`
+main.leash:5:3: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `headers`, `system`, `thinking`, `tool_calls`, `tools`, `skills`, `context`, `max_tokens`, `max_turns`, `tries`, `can`, `temperature`, `top_p`, `stop`, `seed`, `timeout`, `quiet`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `record`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `effort`
 ```
 
 The compiler also knows which provider takes which setting. Anthropic's API

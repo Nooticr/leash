@@ -733,3 +733,104 @@ fn one_tenant_is_paused_in_its_own_folder() {
     let (_, out) = leash(&args);
     assert!(out.contains("paused: everything, by owner"), "{out}");
 }
+
+// ---- every run of a workflow is stopped -----------------------------------------
+
+const DESK: &str = r#"
+use roles { owner, clerk, guest }
+
+workflow claim(id: Text) -> Text {
+  access { run: [owner]  decide: [clerk] }
+  on cancel { notify owner "{id} was stopped" }
+  ask clerk -> fine: Bool { label: "In order?"  show: id }
+  return "{id}: {fine}"
+}
+
+workflow letter(id: Text) -> Text {
+  ask clerk -> fine: Bool { label: "In order?"  show: id }
+  return "{id}: {fine}"
+}
+"#;
+
+#[test]
+fn every_run_of_a_workflow_is_stopped_on_a_server() {
+    let dir = scratch("every-served");
+    std::fs::write(dir.join("main.leash"), DESK).unwrap();
+    let runs = dir.join("runs");
+    let served = serve(&dir, &runs);
+    let url = &served.url;
+    let claims: Vec<String> = (0..12)
+        .map(|n| begin(url, "claim", json!({"id": format!("C-{n}")})))
+        .collect();
+    let letter = begin(url, "letter", json!({"id": "L-1"}));
+    for id in claims.iter().chain([&letter]) {
+        until(&format!("{url}/runs/{id}"), "waiting");
+    }
+    // One has ended, and stays as it ended.
+    let first = until(&format!("{url}/runs/{}?as=clerk", claims[0]), "waiting");
+    let ask = &first["pending"][0]["id"];
+    let one = format!("{url}/runs/{}/answers", claims[0]);
+    let yes = json!({"ask": ask, "answer": "provide", "value": true, "as": "clerk"});
+    let (code, said) = call("POST", &one, Some(yes));
+    assert!(code == 200 || code == 202, "{first} {said}");
+    until(&format!("{url}/runs/{}", claims[0]), "done");
+    let stop = |body: Value| call("POST", &format!("{url}/runs/cancel"), Some(body));
+    let (code, said) = stop(json!({"as": "owner"}));
+    assert_eq!(code, 400, "{said}");
+    let (code, said) = stop(json!({"workflow": "claim", "as": "guest"}));
+    assert_eq!(code, 403, "{said}");
+    assert_eq!(said["refused"].as_array().unwrap().len(), 11, "{said}");
+    let (code, said) =
+        stop(json!({"workflow": "claim", "as": "owner", "reason": "a fault in the form"}));
+    assert!(code == 200 || code == 202, "{said}");
+    let told = [&said["cancelled"], &said["cancelling"]];
+    let told: usize = told.iter().map(|t| t.as_array().unwrap().len()).sum();
+    assert_eq!(told, 11, "{said}");
+    for id in &claims[1..] {
+        let s = until(&format!("{url}/runs/{id}"), "cancelled");
+        assert_eq!(s["cancelled"]["reason"], "a fault in the form", "{s}");
+        let j = runs.join(format!("{id}.jsonl"));
+        assert_eq!(count(&j.to_string_lossy(), "notify.sent"), 1);
+    }
+    until(&format!("{url}/runs/{}", claims[0]), "done");
+    until(&format!("{url}/runs/{letter}"), "waiting");
+    // Said again, there is nothing left to stop.
+    let (code, said) = stop(json!({"workflow": "claim", "as": "owner"}));
+    assert_eq!((code, &said["cancelled"]), (200, &json!([])), "{said}");
+}
+
+#[test]
+fn every_run_of_a_workflow_is_stopped_from_the_command_line() {
+    let dir = scratch("every-cli");
+    let at = |p: &str| dir.join(p).to_string_lossy().to_string();
+    std::fs::write(at("main.leash"), DESK).unwrap();
+    let (p, runs) = (at("main.leash"), at("runs"));
+    for (wf, id) in [("claim", "C-1"), ("claim", "C-2"), ("letter", "L-1")] {
+        let (j, id_in) = (at(&format!("runs/{id}.jsonl")), format!("id={id}"));
+        let (code, out) = leash(&["run", &p, wf, &id_in, "--journal", &j, "--as", "owner"]);
+        assert_eq!(code, 2, "{out}");
+    }
+    let stop = |more: &[&str]| {
+        let all = ["cancel", &p, "--runs", &runs];
+        leash(&[&all[..], more].concat())
+    };
+    let (code, out) = stop(&["--as", "owner"]);
+    assert!(code == 1 && out.contains("--workflow NAME"), "{out}");
+    let (code, out) = stop(&["--as", "owner", "--workflow", "clam"]);
+    assert!(code == 1 && out.contains("claim"), "{out}");
+    let (code, out) = stop(&["--as", "guest", "--workflow", "claim"]);
+    assert_eq!(code, 1, "{out}");
+    let state =
+        |id: &str| leash::status(&at(&format!("runs/{id}.jsonl"))).unwrap()["state"].clone();
+    assert_eq!(state("C-1"), "waiting");
+    let (code, out) = stop(&["--as", "owner", "--workflow", "claim"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out.matches("cancelled: ").count(), 2, "{out}");
+    assert_eq!(
+        (state("C-1"), state("C-2")),
+        (json!("cancelled"), json!("cancelled"))
+    );
+    assert_eq!(state("L-1"), "waiting");
+    let (code, out) = stop(&["--as", "owner", "--workflow", "claim"]);
+    assert!(code == 0 && out.contains("no run of `claim`"), "{out}");
+}

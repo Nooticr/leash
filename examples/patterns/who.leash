@@ -1,0 +1,134 @@
+// Who does the work: patterns of the resource perspective, each with its number.
+// One of a team is chosen by chance, in turn, by who has the least in hand, by
+// what they can do, or because they did the part before.
+//
+//   leash test examples/patterns
+
+agent french {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  system:   "You help run a small shop, in French."
+  can:      ["French"]
+  on fail { retry 1  notify owner "A step could not be done"  abort }
+}
+
+agent german from french {
+  system: "You help run a small shop, in German."
+  can:    ["German", "warranties"]
+}
+
+lock inbox(who: Text) at most 2
+lock bench(who: Agent)
+
+// R7 Retain Familiar: whoever sorted a letter answers it, though it was
+// handed up on the way.
+workflow r07_retain_familiar(letter: Text) -> Text {
+  task sort -> kind: Text {
+    by:   quick
+    goal: "Is this a complaint, an order or a question? One word: {letter}"
+    ensure ["complaint", "order", "question"].contains(kind)
+    on fail { escalate to careful  notify owner "Not sorted"  abort }
+  }
+  let same = work(sort).by ?? quick
+  task answer_it -> words: Text {
+    by:   same
+    goal: "Answer this {kind}: {letter}"
+    ensure words.words <= 80
+  }
+  return "{same}: {words}"
+}
+
+test "whoever sorted it answers it" {
+  run r07_retain_familiar(letter: "It hums.") as owner
+  task sort returns "hard to say" then returns "complaint"
+  task answer_it returns "We are sorry, and will send somebody."
+  expect result == "careful: We are sorry, and will send somebody."
+}
+
+// R8 Capability-Based Distribution, and R17 Shortest Queue: of those who can,
+// whoever is free.
+workflow r08_capability(letter: Text, needs: Text) -> Text {
+  let able = [french, german].filter(a => a.can.contains(needs))
+  said = hold bench(one of able) -> who {
+    task reply_to -> words: Text {
+      by:   who
+      goal: "Answer this letter: {letter}"
+      ensure words.words <= 80
+    }
+    yield "{who}: {words}"
+  } else {
+    yield "nobody can do {needs}"
+  }
+  return said
+}
+
+test "the one who knows warranties" {
+  run r08_capability(letter: "It broke.", needs: "warranties") as owner
+  task reply_to returns "It is under warranty."
+  expect result == "german: It is under warranty."
+}
+
+test "nobody knows Danish" {
+  run r08_capability(letter: "Hej", needs: "Danish") as owner
+  expect result == "nobody can do Danish"
+}
+
+// R15 Random Allocation.
+workflow r15_random(team: List<Text>) -> Text {
+  let who = random(team)
+  ask clerk(who) -> fine: Bool { label: "Is the till right?" }
+  return "{who}: {fine}"
+}
+
+test "one is drawn" {
+  given who = "ben"
+  run r15_random(team: ["ana", "ben", "cy"]) as owner
+  answer fine with provide true as clerk who ben
+  expect result == "ben: true"
+}
+
+// R16 Round Robin Allocation.
+workflow r16_round_robin(team: List<Text>) -> Text {
+  let who = in_turn(team)
+  ask clerk(who) -> fine: Bool { label: "Is the till right?" }
+  return "{who}: {fine}"
+}
+
+test "each in turn, and round again" {
+  run r16_round_robin(team: ["ana", "ben"]) as owner
+  answer fine with provide true as clerk who ana
+  expect result == "ana: true"
+  run r16_round_robin(team: ["ana", "ben"]) as owner
+  answer fine with provide true as clerk who ben
+  expect result == "ben: true"
+  run r16_round_robin(team: ["ana", "ben"]) as owner
+  answer fine with provide true as clerk who ana
+  expect result == "ana: true"
+}
+
+// R17 Shortest Queue: nobody is asked more than two things at once, and the
+// next is for whoever has the fewest.
+workflow r17_shortest_queue(team: List<Text>) -> Text {
+  hold inbox(one of team) -> who {
+    ask clerk(who) -> fine: Bool { label: "Is the till right?" }
+  }
+  return "{who}: {fine}"
+}
+
+test "Ana has one in hand, and Ben none" {
+  given inbox("ana") held
+  run r17_shortest_queue(team: ["ana", "ben"]) as owner
+  answer fine with provide true as clerk who ben
+  expect result == "ben: true"
+}
+
+test "both are busy, and Ana is free first" {
+  given inbox("ana") held
+  given inbox("ana") held for 10m
+  given inbox("ben") held
+  given inbox("ben") held
+  run r17_shortest_queue(team: ["ana", "ben"]) as owner
+  later 10m
+  answer fine with provide true as clerk who ana
+  expect result == "ana: true"
+}

@@ -203,6 +203,8 @@ Its fields, for the steps after the task:
 - **`failed`** is why it gave nothing, where the task may be gone on without (`on fail { skip }`),
   and `none` when it gave its result. **`attempts`** is how often it was tried,
   and **`turns`** how many times its model answered, over all of them.
+- **`by`** is the agent that did it, for a later task that should go to [the same
+  one](ch12-05-who.md#the-one-who-did-the-first-part-worktaskby).
 
 What an agent did is as untrusted as what it read. If `find_invoice` answers words somebody
 outside wrote (`untrusted`), a call that acts cannot be given `work(look).log`, as it could

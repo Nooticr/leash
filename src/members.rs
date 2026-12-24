@@ -522,7 +522,7 @@ fn elsewhere(name: &str) -> Option<&'static str> {
         }
         "sqrt" => "a root is asked of a `Number`: `n.to_number.sqrt`",
         "random" | "shuffle" | "sample" => {
-            "one drawn of a list is `let n = random(1, xs.len)`, a step of its own, then `xs.at(n)`: the number is kept on the run's record, so that a run played again comes to the same"
+            "one drawn of a list is `let x = random(xs)`, a step of its own: what was drawn is kept on the run's record, so that a run played again comes to the same"
         }
         _ => return None,
     })

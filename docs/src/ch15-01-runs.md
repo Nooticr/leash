@@ -349,6 +349,9 @@ cost: 0 model turn(s), 0 tokens in, 0 out, 0 tool call(s), 0 attempt(s) refused,
 1.2              ■ ok  cancelled
 ```
 
+`leash cancel . --workflow refund --as support --runs runs` tells every run of
+that workflow that has not ended, each as if it were told alone.
+
 The word to stop is a small file beside the journal (`c3.jsonl.stop`), so it
 reaches the run whoever plays it: this process, a server, another machine on
 the same disk. What it does:

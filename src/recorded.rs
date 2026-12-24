@@ -1795,21 +1795,45 @@ fn beginning(file: &File, events: &[Value], w: &mut Writer) -> Result<Vec<String
     let made = |e: &&Value| {
         matches!(
             e["kind"].as_str(),
-            Some("uuid.made" | "random.drawn" | "run.named" | "version.read" | "env.read")
+            Some(
+                "uuid.made"
+                    | "random.drawn"
+                    | "turn.given"
+                    | "run.named"
+                    | "version.read"
+                    | "env.read"
+            )
         )
     };
-    for e in events.iter().filter(made) {
-        let step = e["path"].as_str().unwrap_or("").rsplit('/').next();
-        let name = step.unwrap_or("").split('[').next().unwrap_or("");
+    // Which of several a `hold` gave: of one that went without, none.
+    let lent = |e: &Value| {
+        let had = e["kind"] == "lock.taken" || e["kind"] == "lock.timeout";
+        let def = e["data"]["def"].as_u64().filter(|_| had);
+        def.and_then(|d| crate::memory::one_of(file, |h| u64::from(h.def) == d))
+            .and_then(|h| h.who.as_deref())
+    };
+    for e in events {
+        let (name, value) = match lent(e) {
+            Some(who) => (who, &e["data"]["one"]),
+            None if made(&e) => {
+                let step = e["path"].as_str().unwrap_or("").rsplit('/').next();
+                let name = step.unwrap_or("").split('[').next().unwrap_or("");
+                (name, &e["data"]["value"])
+            }
+            None => continue,
+        };
         match ids.iter_mut().find(|(n, _)| *n == name) {
-            Some((_, all)) => all.push(&e["data"]["value"]),
-            None => ids.push((name, vec![&e["data"]["value"]])),
+            Some((_, all)) => all.push(value),
+            None => ids.push((name, vec![value])),
         }
     }
+    ids.retain(|(_, all)| all.iter().any(|v| !v.is_null()));
     for (name, all) in ids {
         let taken =
             file.context.iter().any(|c| c == name) || wf.body.notes.iter().any(|n| n.name == name);
-        if !taken && crate::memory::made(file, name).is_some() {
+        let there = crate::memory::made(file, name).is_some()
+            || crate::memory::given_by(file, name).is_some();
+        if !taken && there {
             match all[..] {
                 [id] => given(name.to_string(), id, None),
                 _ => given(name.to_string(), &json!(all), None),

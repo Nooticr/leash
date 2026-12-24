@@ -510,11 +510,20 @@ pub enum Op {
         redact: Vec<(Vec<Kind>, u64)>,
         memory: Vec<crate::memory::Rule>,
     },
+    /// `let who = in_turn(team)`: which of these the step `of` gave longest
+    /// ago, or never; it is the last to be given again.
+    Turn {
+        of: String,
+        among: Vec<String>,
+    },
     /// What a program remembers of each subject (`memory.rs`).
     Memory(crate::memory::Mop),
     /// The locks runs hold (`lock.rs`).
     Lock(crate::lock::Lop),
 }
+
+/// How many of those a step gave in turn are remembered, at least.
+const TURNS: usize = 5000;
 
 impl Op {
     fn changes(&self) -> bool {
@@ -644,6 +653,7 @@ impl Op {
                 all
             }
             Op::Memory(m) => m.parts(),
+            Op::Turn { of, .. } => vec![part(&["turns", of])],
             Op::Lock(_) => vec![part(&["locks"])],
             Op::Sweep { .. } => return None,
         };
@@ -1510,6 +1520,27 @@ fn act(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
                 }
             }
             Ok(json!({"released": n}))
+        }
+        Op::Turn { of, among } => {
+            let turns = m.entry("turns").or_insert_with(|| json!({}));
+            if !turns[of].is_object() {
+                turns[of] = json!({});
+            }
+            let given = turns[of].as_object_mut().expect("just made");
+            let last =
+                |given: &Map<String, Value>, k: &String| given.get(k).and_then(Value::as_u64);
+            let nth = (0..among.len()).min_by_key(|i| last(given, &among[*i]).unwrap_or(0));
+            let nth = nth.ok_or("there is none to choose from: the list is empty")?;
+            let n = given.values().filter_map(Value::as_u64).max().unwrap_or(0);
+            given.insert(among[nth].clone(), json!(n + 1));
+            // Those of a list long gone are forgotten, the oldest first.
+            if given.len() > TURNS.max(among.len()) {
+                let first = given.iter().min_by_key(|(_, n)| n.as_u64());
+                if let Some(k) = first.map(|(k, _)| k.clone()) {
+                    given.remove(&k);
+                }
+            }
+            Ok(json!({"nth": nth}))
         }
         Op::NoteSet {
             workflow,

@@ -94,8 +94,10 @@ leash: a workflow language for agents
                                          what a person does with a question besides answering it:
                                          `claim`: nobody else answers it then; `pass`: to somebody
   leash cancel <program> <RUN.jsonl> --as ROLE [--reason TEXT] [--spawned yes]
-                                         stop a run: nothing more is done in it, and each
-                                         workflow under way plays its `on cancel`
+  leash cancel <program> --workflow NAME --as ROLE [--reason TEXT] [--runs DIR] [--spawned yes]
+                                         stop a run, or every run of a workflow that has not
+                                         ended: nothing more is done in it, and each workflow
+                                         under way plays its `on cancel`
   leash pause  <program> [RUN.jsonl] --as ROLE [--reason TEXT] [--workflow NAME] [--runs DIR]
                                          a run, every run of a workflow, or every run of the program
                                          does nothing new until it is resumed: what is under way is
@@ -406,6 +408,7 @@ The NATS transport speaks TLS with `tls://host:4222`, and the server's certifica
 | `leash answer <journal> <ask> <answer> --as <role> [--who <name>] [--reason <text>]` | a person's answer to a waiting question; `--who` names the person, for a policy that separates duties; `--reason` says why with a `reject` |
 | `leash policy show <program>` | what each agent may do with each tool, and the lines of each `policy for` |
 | `leash cancel <program> <journal> --as <role>` | tells a run to stop; `--reason`, and `--spawned yes` for the runs it began |
+| `leash cancel <program> --workflow NAME --as <role>` | the same for every run of a workflow in `--runs` that has not ended |
 | `leash pause <program> [journal] --as <role>` | a run, every run of a workflow (`--workflow NAME`) or of the program does nothing new until it is resumed; `--reason`, `--runs DIR`; with no `--as`, what is paused |
 | `leash resume <program> [journal] --as <role>` | lets it go on, each run from where it was; `--workflow NAME`, `--runs DIR` |
 | `leash tell <program> <journal> TEXT --as <role>` | says something to the agents at work in a run, read before their next turn and kept in the journal; `--step NAME` for one task, `--by PERSON` for who speaks |

@@ -326,7 +326,12 @@ fn hold(f: &File, h: &Hold, addr: &str, depth: usize, idx: &str, agent: Option<&
         &format!("hold {}", h.names()),
         "hold",
         "hold    ",
-        format!("waits for it at most {within}"),
+        match &h.who {
+            Some(who) => {
+                format!("`{who}` is whichever has the least to do; waits for one at most {within}")
+            }
+            None => format!("waits for it at most {within}"),
+        },
         depth,
         h.line,
     )
@@ -517,6 +522,7 @@ fn steps(
                     Making::Moment => "now     ",
                     Making::Length => "events  ",
                     Making::Chance => "random  ",
+                    Making::Turn => "in_turn ",
                     Making::Run => "run_id  ",
                     Making::Version => "version ",
                     Making::Setting => "env     ",
@@ -525,7 +531,9 @@ fn steps(
                     Making::Id => "a name nothing else has, made once",
                     Making::Moment => "the moment it is reached, read once",
                     Making::Length => "how much the run has on its record so far",
+                    Making::Chance if u.of_list().is_some() => "one of a list, drawn once",
                     Making::Chance => "a whole number, drawn once",
+                    Making::Turn => "one of a list: the one it gave longest ago",
                     Making::Run => "the name the run goes by",
                     Making::Version => "the plan of the program it is of",
                     Making::Setting => "a setting of the machine, read once",
@@ -887,9 +895,9 @@ fn touched(events: &[Value]) -> Vec<(String, &'static str)> {
             "undo.ready" | "call.done" | "said" | "signal.emitted" | "wait.done"
             | "run.spawned" | "metric.posted" | "note.written" | "follow.done" | "watch.done"
             | "lock.released" | "lock.timeout" | "until.held" | "until.timeout" | "uuid.made"
-            | "now.read" | "events.counted" | "random.drawn" | "run.named" | "version.read"
-            | "branch.stopped" | "env.read" | "run.shown" | "run.looked" | "run.stopped"
-            | "run.spoken" => "done",
+            | "now.read" | "events.counted" | "random.drawn" | "turn.given" | "run.named"
+            | "version.read" | "branch.stopped" | "env.read" | "run.shown" | "run.looked"
+            | "run.stopped" | "run.spoken" => "done",
             k if k.starts_with("queue.") => "done",
             _ => continue,
         };

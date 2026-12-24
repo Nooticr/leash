@@ -543,7 +543,7 @@ fn a_value_or_a_method_by_its_name_elsewhere_is_named_as_it_is_here() {
         (
             "by-chance",
             "let y = xs§.shuffle§()",
-            "`let n = random(1, xs.len)`",
+            "`let x = random(xs)`",
         ),
         (
             "group",

@@ -6,6 +6,8 @@
 //!   GET  /runs/{id}?as=role    where the run stands
 //!   GET  /runs/{id}/events     the live feed (server-sent events)
 //!   POST /runs/{id}/answers    {ask, answer, value?, as, always?, when?}
+//!   POST /runs/{id}/cancel     {as, reason, spawned}: the run is stopped
+//!   POST /runs/cancel          {workflow, as, reason, spawned}: every run of it
 //!   GET  /rules                the rules the owner can adjust, as set now
 //!   POST /rules/{name}         {level, when?, as, reason?} or {reset: true, as}
 //!   GET  /runs?as=role&state=  the runs this role may watch (`&called=NAME`:
@@ -5176,6 +5178,22 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                 Err(m) => respond(&stream, refusal_code(&m), &json!({"error": m})),
             }
         }
+        // Every run of one workflow that has not ended.
+        ("POST", ["runs", "cancel"]) => {
+            let b = &req.body;
+            let name = b["workflow"].as_str().unwrap_or("");
+            let Some(w) = server.program.file.workflow(name) else {
+                return respond(
+                    &stream,
+                    400,
+                    &json!({"error": "`workflow` says which: every run of it that has not ended is stopped. One run is stopped at /runs/{id}/cancel"}),
+                );
+            };
+            let role = b["as"].as_str().unwrap_or("");
+            let reason = b["reason"].as_str().unwrap_or("");
+            let (code, said) = cancel_every(server, &w.name, role, reason, b["spawned"] == true);
+            respond(&stream, code, &said)
+        }
         // Told to stop: by whoever began the run, runs its workflow or
         // decides in it. `DELETE /runs/{id}?as=role` says the same.
         ("POST", ["runs", id, "cancel"]) | ("DELETE", ["runs", id]) => {
@@ -5658,6 +5676,73 @@ fn cancel_run(
         }
         std::thread::sleep(Duration::from_millis(25));
     }
+}
+
+/// Tells every run of a workflow that has not ended to stop, each as
+/// `cancel_run` does, and all at once: which are wound up, which are being
+/// played and stop before their next step, and which this role may not stop.
+fn cancel_every(
+    server: &Arc<Server>,
+    workflow: &str,
+    role: &str,
+    reason: &str,
+    with_spawned: bool,
+) -> (u16, Value) {
+    let runs = crate::runs::under_way(std::path::Path::new(&server.runs), workflow);
+    let mut told: Vec<(String, String)> = vec![];
+    let mut refused = vec![];
+    let mut at: Vec<String> = runs.iter().map(|p| p.to_string_lossy().into()).collect();
+    at.reverse();
+    let id_of = |path: &str| {
+        let stem = std::path::Path::new(path).file_stem();
+        stem.map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default()
+    };
+    let mut seen: HashSet<String> = HashSet::new();
+    while let Some(path) = at.pop() {
+        let id = id_of(&path);
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        if with_spawned {
+            let begun = crate::spawned(&path).unwrap_or_default();
+            at.extend(begun.iter().filter_map(|c| journal_path(server, c)));
+        }
+        match crate::cancel(&server.program, &path, role, reason) {
+            Ok(_) => {
+                spawn_run(server, id.clone(), None);
+                told.push((id, path));
+            }
+            // It ended as it was looked at: nothing to stop.
+            Err(m) if m.contains("already ended") => {}
+            Err(m) => refused.push(json!({"id": id, "error": m})),
+        }
+    }
+    let until = std::time::Instant::now() + Duration::from_millis(1500);
+    let going = |told: &[(String, String)]| -> Vec<String> {
+        let on = told.iter().filter(|(_, p)| crate::cancelling(p));
+        on.map(|(id, _)| id.clone()).collect()
+    };
+    let mut left = going(&told);
+    while !left.is_empty() && std::time::Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(25));
+        left = going(&told);
+    }
+    let done: Vec<&String> = told.iter().map(|(id, _)| id).collect();
+    let done: Vec<&&String> = done.iter().filter(|id| !left.contains(id)).collect();
+    let code = match (told.is_empty(), refused.first()) {
+        (true, Some(r)) => refusal_code(r["error"].as_str().unwrap_or("")),
+        _ if left.is_empty() => 200,
+        _ => 202,
+    };
+    let mut said = json!({"workflow": workflow, "cancelled": done, "cancelling": left});
+    if !refused.is_empty() {
+        if told.is_empty() {
+            said["error"] = refused[0]["error"].clone();
+        }
+        said["refused"] = json!(refused);
+    }
+    (code, said)
 }
 
 /// Whether a run stands still at a pause that has been lifted.

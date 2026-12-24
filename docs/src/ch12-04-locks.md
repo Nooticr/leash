@@ -430,8 +430,8 @@ makes it), do not use an id: name the thing by what it is, `"{store}-{day}"`.
 
 Two more steps are made this way, once, and read back when the run is played
 again. `let n = random(1, 6)` draws a whole number between two, both included:
-one item of a list, a sample, a few seconds that keep a hundred runs from
-asking at once. `let me = run_id()` is the name of the run itself, the one
+a sample, a few seconds that keep a hundred runs from asking at once.
+`let q = random(questions)` draws one of a list. `let me = run_id()` is the name of the run itself, the one
 `leash status` and the server know it by. It is what you give an outside
 system that is to speak of this run later. (`run_version()`, made the same way, is the version of the program that the run is of.)
 
@@ -547,21 +547,13 @@ If you know these from another language, this is what each is called here:
 | channel | a `signal` to tell others something ([Signals](ch11-01-signals.md)), a `queue` to leave them work ([Carried work](ch12-03-notes.md)) |
 | UUID | `let id = uuid()` |
 | random number | `let n = random(1, 6)` |
+| worker pool, load balancer | [`hold desk(one of team) -> who { ... }`](ch12-05-who.md) |
+| round robin | [`let who = in_turn(team)`](ch12-05-who.md#each-in-turn-in_turn) |
 
 Often the lock is not what you need. Additions made with `+=` all count,
 without one. A `queue` gives each item to one run. And a tool call that must not
 be repeated is a tool marked [`once`](ch08-01-declaring.md). A lock is for
 several steps that must be done together, with nobody else in between.
 
-## Summary
-
-The chapter in a few lines: a program keeps what it learns of each subject
-in a **memory**, the turns of a conversation in a **session**, the text it
-answers from as **knowledge**, a workflow's own past in **notes**, and
-unfinished work in a **queue**. A **lock** keeps runs from doing one thing at
-the same time, and `uuid()` names what a run makes. Each is typed, each is on
-the journal, and none lets two runs overwrite each other in silence. A run
-played again reads what it read the first time.
-
-The next chapter, [Modules and workspaces](ch13-00-modules.md), splits a
-program into files, and joins several programs into one organisation.
+One lock out of several, `hold desk(one of team) -> who`, is on the next page:
+[Who does the work](ch12-05-who.md).

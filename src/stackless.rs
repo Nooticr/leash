@@ -387,7 +387,7 @@ fn stack<'a>(
                 }
                 Expr::Field(_, name) => {
                     let v = vals.pop().expect("a value");
-                    vals.push(expr::field(&v, name)?);
+                    vals.push(expr::field_in(&v, name, file)?);
                 }
                 Expr::Not(_) => {
                     let v = vals.pop().expect("a value");

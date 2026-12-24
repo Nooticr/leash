@@ -443,7 +443,8 @@ async function main() {
     await say.fill("And then?");
     await say.press("Enter");
     await chat.getByText("And then? in Lyon, after: Where to eat?, one").waitFor();
-    assert.equal(await chat.evaluate(() => innerHeight + scrollY >= document.documentElement.scrollHeight - 2), true, "the end is in view");
+    // The end is in view, once the page has drawn it.
+    await chat.waitForFunction(() => innerHeight + scrollY >= document.documentElement.scrollHeight - 2, null, { timeout: 5000 });
     await shot(chat, "chat");
     // Another conversation knows nothing of this one.
     await chat.getByRole("link", { name: "New conversation" }).click();

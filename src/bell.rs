@@ -63,7 +63,10 @@ impl Place {
             Waiter {
                 house: house.to_string(),
                 id: id.to_string(),
-                on: on.iter().map(|w| (w.slot.clone(), w.shared)).collect(),
+                on: on
+                    .iter()
+                    .flat_map(|w| w.slots().map(|s| (s.to_string(), w.shared)))
+                    .collect(),
                 rung: false,
                 bell: bell.clone(),
             },
@@ -152,7 +155,10 @@ pub fn let_go(house: &str, on: &[Want], next: Option<&[&str]>) {
     let mut l = line();
     let l = l.as_mut().expect("just made");
     for w in on.iter().filter(|_| next.is_none()) {
-        let its = |x: &Waiter| x.on.iter().find(|(slot, _)| *slot == w.slot).map(|o| o.1);
+        let its = |x: &Waiter| {
+            let of = |slot: &String| w.slots().any(|s| s == slot);
+            x.on.iter().find(|(slot, _)| of(slot)).map(|o| o.1)
+        };
         let mut some = false;
         for x in l.waiting.values_mut().filter(|x| x.house == house) {
             let Some(shared) = its(x) else {
@@ -208,6 +214,7 @@ mod tests {
     fn want(slot: &str, shared: bool) -> Want {
         Want {
             slot: slot.into(),
+            among: vec![],
             shared,
             most: None,
             workspace: false,

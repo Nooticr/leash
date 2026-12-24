@@ -3125,6 +3125,29 @@ impl<'s> Parser<'s> {
                         ))
                     }
                 },
+                // What it is good for: `can: ["French", "contracts"]`.
+                "can" => {
+                    a.can.clear();
+                    let says = format!(
+                        "line {line}: agent `{}`: `can` is a list of the things it is good for, each in a few words between quotes: `can: [\"French\", \"contracts\"]`",
+                        a.name
+                    );
+                    if !self.eat_sym("[") {
+                        return Err(says);
+                    }
+                    while !self.is_sym("]") {
+                        let Tok::Str(one) = self.bump() else {
+                            return Err(says);
+                        };
+                        if one.trim().is_empty() || one.contains(['{', '\n']) || a.can.contains(&one)
+                        {
+                            return Err(says);
+                        }
+                        a.can.push(one);
+                        self.eat_sym(",");
+                    }
+                    self.expect_sym("]")?;
+                }
                 // What the model can hold, and what it cannot do: said once
                 // so that the engine can check before it asks.
                 "port" => match self.bump() {
@@ -3165,13 +3188,13 @@ impl<'s> Parser<'s> {
                 "quiet" => a.quiet = Some(self.silence()?),
                 _ => {
                     return Err(format!(
-                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `headers`, `system`, `thinking`, `tool_calls`, `tools`, `skills`, `context`, `max_tokens`, `max_turns`, `tries`, `temperature`, `top_p`, `stop`, `seed`, `timeout`, `quiet`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `record`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `{key}`{}",
+                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `headers`, `system`, `thinking`, `tool_calls`, `tools`, `skills`, `context`, `max_tokens`, `max_turns`, `tries`, `can`, `temperature`, `top_p`, `stop`, `seed`, `timeout`, `quiet`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `record`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `{key}`{}",
                         self.line(),
                         crate::check::near(
                             &key,
                             [
                                 "provider", "model", "does", "serve", "url", "key", "headers", "system",
-                                "thinking", "tool_calls", "tools", "skills", "context", "max_tokens", "max_turns", "timeout", "quiet", "tries",
+                                "thinking", "tool_calls", "tools", "skills", "context", "max_tokens", "max_turns", "timeout", "quiet", "tries", "can",
                                 "price", "choices", "voice", "size", "language", "takes", "hears", "max_file", "max_turn_files", "temperature", "top_p", "stop", "seed", "rules", "quarantined", "spotlight", "record"
                             ]
                             .into_iter()
@@ -5148,7 +5171,12 @@ impl<'s> Parser<'s> {
         } else {
             None
         };
-        let on = HoldOn { lock, args, shared };
+        let on = HoldOn {
+            lock,
+            args,
+            one: None,
+            shared,
+        };
         steps.push(TestStep::GivenHeld(on, time, line));
         Ok(true)
     }
@@ -10848,8 +10876,12 @@ impl<'s> Parser<'s> {
         }
         // `let id = uuid()`, `let at = now()`: made once, and read back like
         // any other step; unless the program has a function of that name.
-        if self.is_kw("random") && matches!(self.peek_n(1), Tok::Sym("(")) && !self.has_fn("random")
-        {
+        let drawn = [Making::Chance, Making::Turn].into_iter().find(|w| {
+            self.is_kw(w.word())
+                && matches!(self.peek_n(1), Tok::Sym("("))
+                && !self.has_fn(w.word())
+        });
+        if let Some(what) = drawn {
             self.bump();
             self.bump();
             let mut args = vec![];
@@ -10860,14 +10892,23 @@ impl<'s> Parser<'s> {
                 }
             }
             self.expect_sym(")")?;
-            if args.len() != 2 || self.goes_on(0) || ty.as_ref().is_some_and(|t| *t != Type::Int) {
-                return Err(format!(
-                    "line {line}: `random` draws one whole number between two, both included, and is a step of its own: `let {name} = random(1, 6)`; what is made of the number is on the next line"
-                ));
+            let whole = args.len() == 1 && ty.is_none();
+            let number = what == Making::Chance
+                && args.len() == 2
+                && ty.as_ref().is_none_or(|t| *t == Type::Int);
+            if self.goes_on(0) || !(whole || number) {
+                return Err(match what {
+                    Making::Turn => format!(
+                        "line {line}: `in_turn` gives one of a list, the one it gave longest ago, and is a step of its own: `let {name} = in_turn(team)`; what is made of it is on the next line"
+                    ),
+                    _ => format!(
+                        "line {line}: `random` draws one whole number between two, both included, or one of a list, and is a step of its own: `let {name} = random(1, 6)`, `let {name} = random(team)`; what is made of it is on the next line"
+                    ),
+                });
             }
             return some(Step::Made(Made {
                 name,
-                what: Making::Chance,
+                what,
                 args,
                 line,
                 num: next_num(n),
@@ -11435,9 +11476,17 @@ impl<'s> Parser<'s> {
         let mut on = vec![];
         loop {
             let lock = self.ident()?;
-            let mut args = vec![];
+            let (mut args, mut one) = (vec![], None);
             if self.eat_sym("(") {
                 while !self.is_sym(")") {
+                    // `desk(one of team)`: whichever has the least to do.
+                    if self.is_kw("one") && matches!(self.peek_n(1), Tok::Ident(w) if w == "of") {
+                        if one.replace(args.len()).is_some() {
+                            return Err(format!("line {line}: `{lock}` is held for one of one list: `one of` stands once"));
+                        }
+                        self.bump();
+                        self.bump();
+                    }
                     args.push(self.expr()?);
                     if !self.eat_sym(",") {
                         break;
@@ -11446,7 +11495,12 @@ impl<'s> Parser<'s> {
                 self.expect_sym(")")?;
             }
             let shared = self.eat_kw("shared");
-            on.push(HoldOn { lock, args, shared });
+            on.push(HoldOn {
+                lock,
+                args,
+                one,
+                shared,
+            });
             if !self.eat_sym(",") {
                 break;
             }
@@ -11467,6 +11521,31 @@ impl<'s> Parser<'s> {
         } else {
             None
         };
+        let any = on.iter().any(|o| o.one.is_some());
+        if any && on.len() > 1 {
+            return Err(format!(
+                "line {line}: `hold {}` with a `one of`: it asks for one lock. Another is held around it, or inside it: `hold {} {{ hold {}(one of ...) -> who {{ ... }} }}`",
+                on.iter().map(|o| o.lock.as_str()).collect::<Vec<_>>().join(", "),
+                on.iter().find(|o| o.one.is_none()).map_or("other", |o| o.lock.as_str()),
+                on.iter().find(|o| o.one.is_some()).map_or("desk", |o| o.lock.as_str()),
+            ));
+        }
+        let who = match self.eat_sym("->") {
+            true => Some(self.ident()?),
+            false => None,
+        };
+        match (any, &who) {
+            (true, None) => {
+                return self.stop("which of them it was is said by name: `hold desk(one of team) -> who { ... }`")
+            }
+            (false, Some(who)) => {
+                return Err(format!(
+                    "line {line}: `-> {who}` names which one of several was had: `hold desk(one of team) -> {who} {{ ... }}`. What the steps of a `hold` hand out is named before it: `{who} = hold {} {{ ... yield x }}`",
+                    on[0].lock
+                ))
+            }
+            _ => {}
+        }
         if !self.is_sym("{") {
             return self.expected("expected `{` and the steps played while the lock is held (`hold account(id) { ... }`, `hold prices shared { ... }`, `hold deploy within 10m { ... }`)");
         }
@@ -11481,6 +11560,7 @@ impl<'s> Parser<'s> {
             bind,
             on,
             within,
+            who,
             steps,
             els,
             line,

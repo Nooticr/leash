@@ -2074,8 +2074,14 @@ impl<'f> Taint<'f> {
                 }
                 Step::Hold(h) => {
                     self.line = h.line;
-                    for a in h.on.iter().flat_map(|o| &o.args) {
-                        self.ev(a, &mut vec![]);
+                    for o in &h.on {
+                        for (i, a) in o.args.iter().enumerate() {
+                            let of = self.ev(a, &mut vec![]);
+                            if let (true, Some(who)) = (o.one == Some(i), &h.who) {
+                                let one = self.item(&of);
+                                self.bind(who, one);
+                            }
+                        }
                     }
                     let mut acc = h.bind.as_ref().map(|_| V::default());
                     let to = if acc.is_some() {
@@ -2110,16 +2116,19 @@ impl<'f> Taint<'f> {
                 // Made by the engine: nobody outside wrote it.
                 Step::Made(u) => {
                     self.line = u.line;
+                    let mut of = V::default();
                     for e in &u.args {
-                        self.ev(e, &mut vec![]);
+                        of = self.ev(e, &mut vec![]);
                     }
-                    self.bind(
-                        &u.name,
-                        V {
+                    // One of a list comes from where the list does.
+                    let v = match u.of_list() {
+                        Some(_) => self.item(&of),
+                        None => V {
                             t: T::default(),
-                            ty: Some(u.what.ty()),
+                            ty: u.ty(),
                         },
-                    )
+                    };
+                    self.bind(&u.name, v)
                 }
                 Step::Fail(parts, _) => {
                     let mut t = T::default();

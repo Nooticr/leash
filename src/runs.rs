@@ -98,6 +98,24 @@ pub fn list(dir: &Path, w: &Wanted) -> (Vec<Value>, usize) {
     (out, left)
 }
 
+/// The runs of a workflow in this folder itself (a tenant's are its own) that
+/// have not ended, by their journals: the first begun first.
+pub fn under_way(dir: &Path, workflow: &str) -> Vec<PathBuf> {
+    let mut files = vec![];
+    journals(dir, 0, &mut files);
+    let ended = ["done", "failed", "cancelled"];
+    let mut out: Vec<(u64, PathBuf)> = files
+        .into_iter()
+        .filter_map(|(_, path)| {
+            let s = crate::status(&path.to_string_lossy()).ok()?;
+            let of = s["workflow"] == workflow && !ended.iter().any(|e| s["state"] == *e);
+            of.then(|| (s["started_at"].as_u64().unwrap_or(0), path))
+        })
+        .collect();
+    out.sort();
+    out.into_iter().map(|(_, p)| p).collect()
+}
+
 fn cut(text: &str, most: usize) -> String {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     match line.char_indices().nth(most) {

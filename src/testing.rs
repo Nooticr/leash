@@ -235,13 +235,13 @@ fn runs_begun(
 /// Whether a `given` of this name says what a step makes (`let id = uuid()`),
 /// and not what a note or a figure of the team holds.
 fn made_by_a_step(file: &File, wf: &Workflow, name: &str) -> bool {
-    use crate::ast::Making::{Chance, Id, Run, Version};
+    use crate::ast::Making::{Chance, Id, Run, Turn, Version};
     file.metric(name).is_none()
         && !wf.body.notes.iter().any(|n| n.name == name)
-        && matches!(
-            crate::memory::made(file, name),
-            Some(Id | Chance | Run | Version)
-        )
+        && match crate::memory::made(file, name) {
+            Some(u) => matches!(u.what, Id | Chance | Turn | Run | Version),
+            None => crate::memory::given_by(file, name).is_some(),
+        }
 }
 
 /// The call that went out and is not answered yet (`takes 10s`), of the wait
@@ -2477,9 +2477,16 @@ fn play_run<'f>(
                     } else if !file.context.contains(name) {
                         // An id the run makes, handed out as it is made.
                         let texts = v.as_array().map_or(vec![&v], |a| a.iter().collect());
-                        let drawn =
-                            crate::memory::made(file, name) == Some(crate::ast::Making::Chance);
+                        let made = crate::memory::made(file, name);
+                        let drawn = made.is_some_and(|u| u.what == crate::ast::Making::Chance);
+                        // One of a list may be anything: that it is one of
+                        // them is looked at when the step is reached.
+                        let any = match made {
+                            Some(u) => u.of_list().is_some(),
+                            None => crate::memory::given_by(file, name).is_some(),
+                        };
                         let fits = |v: &&Value| match drawn {
+                            _ if any => true,
                             true => v.is_i64(),
                             false => v.is_string(),
                         };
@@ -2652,10 +2659,19 @@ fn play_run<'f>(
     let mut let_go_at: Vec<u64> = vec![];
     for s in &test.steps {
         if let TestStep::GivenHeld(on, time, line) = s {
+            let params = file.lock(&on.lock).map(|l| &l.params);
             let key: Result<Vec<Value>, String> = on
                 .args
                 .iter()
-                .map(|e| eval_in(file, e, &Value::Null))
+                .enumerate()
+                .map(|(i, e)| {
+                    let ty = params.and_then(|p| p.get(i)).map(|p| &p.1);
+                    let v = eval_in(file, e, &Value::Null)?;
+                    Ok(match ty {
+                        Some(Type::Agent) => crate::expr::as_key(v, file),
+                        _ => v,
+                    })
+                })
                 .collect();
             let held = key.and_then(|key| {
                 let until = time.as_deref().and_then(crate::expr::duration_ms);

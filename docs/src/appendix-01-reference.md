@@ -227,7 +227,8 @@ What to notice:
 | `untrusted` | text written by someone outside the program | [untrusted, acts and reads](#untrusted-acts-and-reads) |
 | `use` | declare roles, context values, the engine's tools | [use roles and use context](#use-roles-and-use-context), [use tools](#use-tools) |
 | `uuid()` | an id nobody else has, the same when the run is played again | [uuid()](#uuid) |
-| `random(a, b)` | a whole number drawn between two, the same when the run is played again | [random()](#random) |
+| `in_turn(list)` | the one of a list whose turn it is, over all the runs | [in_turn()](#in_turn) |
+| `random(a, b)`, `random(list)` | a whole number drawn between two, or one of a list; the same when the run is played again | [random()](#random) |
 | `run_id()` | the name of the run itself | [run_id()](#run_id) |
 | `run_version()` | the version of the program that the run is of | [run_version()](#run_version) |
 | `env("NAME")` | a setting of the machine, read once and kept on the run's record | [env()](#env) |
@@ -1604,6 +1605,7 @@ main(name: Text = "Ana") {
 | `context:` | a number | tokens the model holds; a task that cannot fit is not sent, and a conversation that grows past it [makes room](ch05-01-declaring.md#a-conversation-that-grows-long) |
 | `max_tokens:`, `max_turns:` | a number | the reply's limit; model turns in one attempt (12 where nothing is said; on the last, the agent is told to hand in what it has) |
 | `tries:` | 1 to 20 | how many times one request is sent at most while the provider is busy or briefly down; 4 where nothing is said |
+| `can:` | `["French", "contracts"]` | what it is good for, in your own words: read as `a.can` (and its name as `a.name`), and told to a model that chooses among the agents |
 | `temperature:`, `top_p:` | `0.2`, `0.9` (three decimals at most) | sent to the provider; [see Model settings](#model-settings) |
 | `stop:`, `seed:` | `["END"]`, `7` | words that end the reply; a seed, for providers that take one |
 | `rules:` | `[maison, rgpd]` | the [house rules](#house-rules) sets this agent holds its tasks to |
@@ -4604,6 +4606,7 @@ work(<task or call>).attempts
 work(<task>).turns
 work(<task>).tokens_in
 work(<task>).tokens_out
+work(<task>).by
 work(<answer of an ask>).who | .role | .at | .reason | .asked
 ```
 
@@ -4615,7 +4618,8 @@ answered. `calls` is a `List<TaskCall>`, each with `tool`, `input`, `answer`, `o
 failed. `failed` (a `Text?`) is why it gave nothing, none when it gave its result, and
 `attempts` how often it was tried: of a task, or of a `call`, by the name it gives. `turns` is how
 many times its model answered, over all its attempts, `tokens_in` and `tokens_out` how many tokens it was sent and
-wrote over all of them, as its provider counts them (0 in a test).
+wrote over all of them, as its provider counts them (0 in a test). `by` (an `Agent?`) is the agent that did it, the last it was
+handed up to if it was; none where a person gave the result, and of a `call`: `let same = work(sort).by ?? junior`.
 
 - Of a question, by the name its answer has: `who` answered (their name, or the role where they gave none), as which
   `role`, `at` what moment, the `reason` given with it (a `Text?`), and how often it was `asked`.
@@ -4965,6 +4969,7 @@ workflow desk() -> Text {
 
 ```leash,fragment
 [<name> =] hold <lock>[(<key>, ...)] [shared], ... [within <duration>] { ... } [else { ... }]
+[<name> =] hold <lock>(one of <list>) [within <duration>] -> <who> { ... } [else { ... }]
 ```
 
 **Meaning.** Plays the block while this run holds every [lock](#lock) named,
@@ -4977,6 +4982,13 @@ is an `else`; with a name of its own, a `hold` is what its blocks `yield`. A
 `hold` inside another takes only locks declared after those around it. A
 `return` in one lets go of it and ends the workflow. Journal: `lock.waiting`, `lock.taken`,
 `lock.timeout`, `lock.released`.
+
+`desk(one of team)` takes the lock of any one of a list, and `-> who` is the
+one: whoever holds it least, then whoever was given it longest ago, then the
+first of the list. When none is free it waits for the first that is. An empty
+list has none to wait for: the `else` is played, or the step fails. It is the
+only lock its `hold` takes ([Who does the work](ch12-05-who.md)). In a test
+`given who = "ana"` says which one.
 
 **Example.**
 
@@ -5029,13 +5041,14 @@ workflow order(store: Text) -> Text {
 
 ```leash,fragment
 let <name> = random(<Int>, <Int>)
+let <name> = random(<List>)
 ```
 
 **Meaning.** A whole number between the two, both included, each as likely as
-another. A step of its own, as `uuid()` is, on the journal (`random.drawn`): a
+another; or one of a list, each as likely as another. A step of its own, as `uuid()` is, on the journal (`random.drawn`): a
 run played again does not draw again. The first may not be above the second:
-the workflow fails, and says so. In a test it is the same each time, or what
-the test says: `given n = 4`.
+the workflow fails, and says so; so it does of an empty list. In a test it is the same each time, or what
+the test says: `given n = 4`, `given who = "ana"`.
 
 **Example.**
 
@@ -5043,6 +5056,34 @@ the test says: `given n = 4`.
 workflow roll() -> Int {
   let n = random(1, 6)
   return n
+}
+```
+
+[SPEC §8, A name nobody else has](https://github.com/nooticr/leash/blob/main/SPEC.md#a-name-nobody-else-has-uuid)
+
+### in_turn()
+
+```leash,fragment
+let <name> = in_turn(<List>)
+```
+
+**Meaning.** The one of the list whose last turn is longest ago, over all the
+runs of the program: one that has had none comes first, then in the order of
+the list. A step of its own, on the journal (`turn.given`): a run played again
+gives nobody a second turn. The items are texts, numbers, agents or one of a
+few texts. The turns are kept on the board, for each such step apart, and for
+each tenant. An empty list fails the workflow. In a test, each `run` goes on
+from the one before, and `given who = "ana"` says whose turn it is.
+
+**Example.**
+
+```leash
+use roles { owner, clerk }
+
+workflow check(id: Text, team: List<Text>) -> Text {
+  let who = in_turn(team)
+  ask clerk(who) -> fine: Bool { label: "In order?"  show: id }
+  return "{who}: {fine}"
 }
 ```
 
@@ -8492,6 +8533,7 @@ no program, `leash run` uses the current directory.
 | `leash rules <program> set <rule> <level> [for <scope>] [when <cond>] --as ROLE [--reason TEXT]` | changes a rule while the program runs, for every call or one tool, set, agent or workflow, within the bounds in the code |
 | `leash rules <program> reset <rule> [for <scope>] --as ROLE` | gives a rule (or one scope of it) back to the code |
 | `leash cancel <program> <RUN.jsonl> --as ROLE [--reason TEXT] [--spawned yes]` | tells a run to stop |
+| `leash cancel <program> --workflow NAME --as ROLE [--runs DIR]` | every run of that workflow that has not ended |
 | `leash pause <program> [RUN.jsonl] --as ROLE [--reason TEXT] [--workflow NAME] [--runs DIR]` | a run, a workflow's or the program's do nothing new until resumed; with no `--as`, says what is paused |
 | `leash resume <program> [RUN.jsonl] --as ROLE [--workflow NAME] [--runs DIR]` | lets it go on, each run from where it was |
 | `leash tell <program> <RUN.jsonl> TEXT --as ROLE [--step NAME] [--by PERSON]` | says something to the agents at work in a run, read before their next turn |

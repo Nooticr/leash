@@ -260,10 +260,11 @@ pub fn loop_names(steps: &[Step], out: &mut Vec<(String, Option<Type>)>) {
             Step::Hold(h) => {
                 out.extend(h.bind.clone().map(|n| (n, None)));
                 if h.els.is_none() {
+                    out.extend(h.who.clone().map(|n| (n, None)));
                     loop_names(&h.steps, out);
                 }
             }
-            Step::Made(u) => out.push((u.name.clone(), Some(u.what.ty()))),
+            Step::Made(u) => out.push((u.name.clone(), u.ty())),
             _ => {}
         }
     }
@@ -313,7 +314,10 @@ pub fn bound_names(steps: &[Step], out: &mut HashSet<String>) {
                 out.extend(r.isolated.clone());
             }
             Step::Repeat(r) => out.extend(r.bind.clone()),
-            Step::Hold(h) => out.extend(h.bind.clone()),
+            Step::Hold(h) => {
+                out.extend(h.bind.clone());
+                out.extend(h.who.clone());
+            }
             Step::WaitSignal(w) => {
                 out.insert(w.out_name.clone());
             }

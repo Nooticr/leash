@@ -112,8 +112,10 @@ const USAGE: &str = "leash: a workflow language for agents
                                          what a person does with a question besides answering it:
                                          `claim`: nobody else answers it then; `pass`: to somebody
   leash cancel <program> <RUN.jsonl> --as ROLE [--reason TEXT] [--spawned yes]
-                                         stop a run: nothing more is done in it, and each
-                                         workflow under way plays its `on cancel`
+  leash cancel <program> --workflow NAME --as ROLE [--reason TEXT] [--runs DIR] [--spawned yes]
+                                         stop a run, or every run of a workflow that has not
+                                         ended: nothing more is done in it, and each workflow
+                                         under way plays its `on cancel`
   leash pause  <program> [RUN.jsonl] --as ROLE [--reason TEXT] [--workflow NAME] [--runs DIR]
                                          a run, every run of a workflow, or every run of the program
                                          does nothing new until it is resumed: what is under way is
@@ -795,7 +797,8 @@ fn real_main() -> i32 {
         }
         Some("answer") if pos.len() == 4 => cmd_answer(&pos[1], &pos[2], &pos[3], &flags),
         Some("worklist") if pos.len() == 2 => cmd_worklist(&pos[1], &flags),
-        Some("cancel") if pos.len() == 3 => cmd_cancel(&pos[1], &pos[2], &flags),
+        Some("cancel") if pos.len() == 3 => cmd_cancel(&pos[1], Some(&pos[2]), &flags),
+        Some("cancel") if pos.len() == 2 => cmd_cancel(&pos[1], None, &flags),
         Some(word @ ("pause" | "resume")) if pos.len() == 2 || pos.len() == 3 => {
             cmd_pause(word == "pause", &pos[1], pos.get(2).map(String::as_str), &flags)
         }
@@ -5345,7 +5348,7 @@ fn waiting_for_lock_said(w: &Value) -> String {
         .unwrap_or_default();
     format!(
         "waiting for {} until {until}: {}",
-        locks.join(", "),
+        locks.join(if w["any"] == true { " or " } else { ", " }),
         leash::lock::who(&w["by"])
     )
 }
@@ -6233,18 +6236,45 @@ fn cmd_tell(
     Ok(0)
 }
 
-fn cmd_cancel(program: &str, path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
-    tenant_guard(path, flags)?;
+/// `leash cancel`: one run, by its journal, or with `--workflow` every run of
+/// a workflow that has not ended.
+fn cmd_cancel(
+    program: &str,
+    path: Option<&str>,
+    flags: &HashMap<String, String>,
+) -> Result<i32, String> {
+    if let Some(path) = path {
+        tenant_guard(path, flags)?;
+    }
     let role = flags
         .get("as")
         .ok_or("--as ROLE is required: who is stopping the run?")?;
     let reason = flags.get("reason").map(String::as_str).unwrap_or("");
     let path_of = program.to_string();
     let program = load(program)?;
-    let mut paths = vec![path.to_string()];
+    // With `--tenant`, `--runs` is that tenant's folder already.
+    let runs = flags.get("runs").map_or("runs", String::as_str);
+    let mut paths = match (path, flags.get("workflow")) {
+        (Some(path), None) => vec![path.to_string()],
+        (None, Some(name)) => {
+            let name = &program.workflow(Some(name))?.name;
+            let all = leash::runs::under_way(std::path::Path::new(runs), name);
+            all.iter().map(|p| p.to_string_lossy().to_string()).collect()
+        }
+        (Some(_), Some(_)) => {
+            return Err("`leash cancel` stops one run, by its journal, or every run of a workflow (`--workflow NAME`): not both".into())
+        }
+        (None, None) => {
+            return Err("which run? `leash cancel <program> <RUN.jsonl> --as ROLE` stops one, `--workflow NAME` in its place every run of that workflow in `--runs` that has not ended".into())
+        }
+    };
+    if let (None, Some(name)) = (paths.first(), flags.get("workflow")) {
+        println!("no run of `{name}` is under way in {runs}");
+        return Ok(0);
+    }
     if flags.contains_key("spawned") {
         // Each run it began is a journal beside its own, under its id.
-        let dir = std::path::Path::new(path)
+        let dir = std::path::Path::new(&paths[0])
             .parent()
             .map(|d| d.to_path_buf())
             .unwrap_or_default();

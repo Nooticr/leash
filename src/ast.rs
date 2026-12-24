@@ -3807,6 +3807,8 @@ pub struct Hold {
     pub on: Vec<HoldOn>,
     /// `within 10m`: how long to wait for them (an hour, unsaid).
     pub within: Option<Within>,
+    /// `hold desk(one of team) -> who { ... }`: which of them it was.
+    pub who: Option<String>,
     pub steps: Vec<Step>,
     pub els: Option<Vec<Step>>,
     pub line: usize,
@@ -3821,6 +3823,9 @@ pub struct Hold {
 pub struct HoldOn {
     pub lock: String,
     pub args: Vec<Expr>,
+    /// `desk(one of team)`: which of `args` is a list, any one of which will
+    /// do.
+    pub one: Option<usize>,
     pub shared: bool,
 }
 
@@ -3836,7 +3841,10 @@ impl Hold {
         let each: Vec<String> = self
             .on
             .iter()
-            .map(|o| format!("{}{}", o.lock, if o.shared { " shared" } else { "" }))
+            .map(|o| {
+                let one = if o.one.is_some() { "(one of ...)" } else { "" };
+                format!("{}{one}{}", o.lock, if o.shared { " shared" } else { "" })
+            })
             .collect();
         each.join(", ")
     }
@@ -3857,8 +3865,12 @@ pub enum Making {
     Moment,
     /// `events()`: how much the run has on its record so far.
     Length,
-    /// `random(1, 6)`: a whole number drawn between two, both included.
+    /// `random(1, 6)`: a whole number drawn between two, both included; or
+    /// `random(team)`: one of a list.
     Chance,
+    /// `in_turn(team)`: one of a list, the one this step gave longest ago,
+    /// all runs together.
+    Turn,
     /// `run_id()`: the name the run goes by, as in `/runs/ID`.
     Run,
     /// `run_version()`: the plan of the program the run is of.
@@ -3874,6 +3886,7 @@ impl Making {
             Making::Moment => "now",
             Making::Length => "events",
             Making::Chance => "random",
+            Making::Turn => "in_turn",
             Making::Run => "run_id",
             Making::Version => "run_version",
             Making::Setting => "env",
@@ -3886,6 +3899,7 @@ impl Making {
             Making::Moment => "now.read",
             Making::Length => "events.counted",
             Making::Chance => "random.drawn",
+            Making::Turn => "turn.given",
             Making::Run => "run.named",
             Making::Version => "version.read",
             Making::Setting => "env.read",
@@ -3911,6 +3925,24 @@ pub struct Made {
     pub line: usize,
     pub num: usize,
     pub def: u32,
+}
+
+impl Made {
+    /// The list it gives one of.
+    pub fn of_list(&self) -> Option<&Expr> {
+        match self.what {
+            Making::Chance | Making::Turn if self.args.len() == 1 => self.args.first(),
+            _ => None,
+        }
+    }
+
+    /// The type of what is made; None: that of the items of its list.
+    pub fn ty(&self) -> Option<Type> {
+        match self.what {
+            _ if self.of_list().is_some() => None,
+            what => Some(what.ty()),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -4653,6 +4685,9 @@ pub struct AgentDecl {
     /// `tries: 1`: how many times one request is sent at most while the
     /// provider is busy or briefly down.
     pub tries: Option<u64>,
+    /// `can: ["French", "contracts"]`: what it is good for. Read by the
+    /// program (`who.can`), and by a model that chooses among the agents.
+    pub can: Vec<String>,
     /// `context: 8192`: how many tokens the model holds, what it is read and
     /// what it writes together. A local model served by the engine is
     /// started with it (`--ctx-size`); a turn that surely cannot fit is
@@ -6301,6 +6336,9 @@ impl AgentDecl {
         }
         if !writes(self, "tries") {
             self.tries = base.tries;
+        }
+        if !writes(self, "can") {
+            self.can = base.can.clone();
         }
         if !writes(self, "timeout") {
             self.timeout = base.timeout.clone();

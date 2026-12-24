@@ -3315,6 +3315,9 @@ impl<'a> Typer<'a> {
                 }
             }
             (_, Type::Named(_)) => None,
+            // What an agent is called, and what it is good for.
+            ("name", Type::Agent) => Some(Type::Text),
+            ("can", Type::Agent) => Some(Type::List(Box::new(Type::Text))),
             // A test tells one agent from another by its name.
             ("agent", Type::Agent) if self.tests => Some(Type::Text),
             _ => {
@@ -6261,6 +6264,17 @@ impl<'a> Typer<'a> {
         for (i, a) in on.args.iter().enumerate() {
             let got = self.expr(a, scopes, &mut vec![], line);
             if let Some((name, ty)) = params.as_ref().and_then(|p| p.get(i)) {
+                if on.one == Some(i) {
+                    let ty = Type::List(Box::new(ty.clone()));
+                    self.member(a, &Some(ty.clone()), line);
+                    self.fits(
+                        &got,
+                        &ty,
+                        line,
+                        &format!("`one of` for `{name}` of `{}`", on.lock),
+                    );
+                    continue;
+                }
                 self.member(a, &Some(ty.clone()), line);
                 self.fits(&got, ty, line, &format!("`{name}` of `{}`", on.lock));
             }
@@ -6279,11 +6293,25 @@ impl<'a> Typer<'a> {
             self.yields.push(vec![]);
             self.yield_mix.push(None);
         }
+        // Which of several it was, of the type the lock is held by.
+        let who = |scopes: &mut Scopes, f: &File| {
+            let of = h.on.iter().find_map(|o| Some((o, o.one?)));
+            if let (Some(name), Some((on, i))) = (&h.who, of) {
+                let ty = f.lock(&on.lock).and_then(|l| l.params.get(i));
+                bind(scopes, name, ty.map(|p| p.1.clone()), None);
+            }
+        };
         match &h.els {
-            None => self.steps(&h.steps, scopes, out, wf),
+            None => {
+                who(scopes, self.f);
+                self.steps(&h.steps, scopes, out, wf)
+            }
             Some(els) => {
-                for b in [&h.steps, els] {
+                for (i, b) in [&h.steps, els].into_iter().enumerate() {
                     scopes.push(HashMap::new());
+                    if i == 0 {
+                        who(scopes, self.f);
+                    }
                     self.steps(b, scopes, out, wf);
                     scopes.pop();
                 }
@@ -6848,6 +6876,29 @@ impl<'a> Typer<'a> {
                 scopes.pop();
             }
             Step::Made(u) => {
+                if let Some(list) = u.of_list() {
+                    let got = self.expr(list, scopes, &mut vec![], u.line);
+                    let ty = match &got {
+                        Some(Type::List(i)) => Some((**i).clone()),
+                        Some(t) if !t.is_hole() => {
+                            let m = format!(
+                                "`{}` gives one of a list, not of {}{}",
+                                u.what.word(),
+                                article(t),
+                                match u.what {
+                                    Making::Chance =>
+                                        ": `random(team)`, or a number between two, `random(1, 6)`",
+                                    _ => ": `in_turn(team)`",
+                                }
+                            );
+                            self.err(u.line, m);
+                            None
+                        }
+                        _ => None,
+                    };
+                    bind(scopes, &u.name, ty, None);
+                    return;
+                }
                 let ends = match u.what {
                     Making::Chance => &u.args[..],
                     _ => &[],
@@ -6866,7 +6917,7 @@ impl<'a> Typer<'a> {
                         &format!("the {end} number `random` may draw"),
                     );
                 }
-                bind(scopes, &u.name, Some(u.what.ty()), None)
+                bind(scopes, &u.name, u.ty(), None)
             }
             Step::Let(name, e, line, ty) => {
                 let got = self.expr(e, scopes, &mut vec![], *line);

@@ -227,6 +227,7 @@ fn a_lock_of_the_workspace_is_held_by_one_run_of_any_member() {
                         run: run.clone(),
                         by: "w".into(),
                         on: vec![Want {
+                            among: vec![],
                             slot: "a::x".into(),
                             shared: false,
                             most: None,

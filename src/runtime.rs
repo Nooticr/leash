@@ -4693,10 +4693,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
             for one in crate::work::tasks_of(s) {
                 if self.file.asked.contains(one.name) {
                     let at = format!("{addr}.{}{idx}{}", one.num, one.way);
-                    let did = self.journal.with(|j| match one.asked {
+                    let mut did = self.journal.with(|j| match one.asked {
                         true => crate::work::answer(j, &at),
                         false => crate::work::of(j, &at),
                     });
+                    // A result kept from an earlier run may be a person's.
+                    if did["by"]
+                        .as_str()
+                        .is_some_and(|a| self.file.agent(a).is_none())
+                    {
+                        did["by"] = Value::Null;
+                    }
                     self.bind(&expr::work_key(one.name), did);
                 }
             }
@@ -5191,7 +5198,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             for (i, (seed, host)) in seeds.into_iter().zip(hosts).enumerate() {
                                 let (slots, over, looks, lane, stop, ends) =
                                     (&slots, &over, &looks, &lane, &stop, &ends);
-                                sc.spawn(move || {
+                                let at_work = sc.spawn(move || {
                                     let _unwinding = LetGoOnPanic(stop);
                                     let mut next = Some(looks::Waits::new(i));
                                     while let Some(mut it) = next {
@@ -5215,6 +5222,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                         next = seed.look(looks, lane);
                                     }
                                 });
+                                // And one after the other: who takes a lock
+                                // first, or the next answer of the script.
+                                if !stops {
+                                    if let Err(panic) = at_work.join() {
+                                        std::panic::resume_unwind(panic);
+                                    }
+                                }
                             }
                         });
                         for (clock, words) in ends.into_inner().unwrap() {
@@ -5585,7 +5599,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let width = (wide.unwrap_or(1).max(1) as usize).min(items.len());
                     let mut forks: Vec<Box<dyn Host + '_>> = vec![];
                     if width > 1 {
-                        for _ in 0..width {
+                        // In a test, one after the other in the order of the
+                        // list: the same item is first each time it is played.
+                        let at_once = if self.no_sleep { 1 } else { width };
+                        for _ in 0..at_once {
                             match self.host.fork() {
                                 Some(h) => forks.push(h),
                                 None => {
@@ -5660,7 +5677,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         let kept = &self.notes_kept();
                         let mut workers: Vec<Runtime> =
                             forks.iter_mut().map(|h| self.worker(&mut **h)).collect();
-                        let beside = self.beside || workers.len() > 1;
+                        let beside = self.beside || width > 1;
                         // The first failure that ends the loop ends the
                         // items under way too, as it does the branches of
                         // a `parallel` (and in a test, as there, they go
@@ -7736,12 +7753,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             // An earlier run had this result, from the same words: no agent
             // is asked.
+            let given = json!(up.values);
             if failed == 0 && granted == 0 {
-                if let Some((v, by)) = self.reuse_found(t, agent, &a, &p, attempt) {
+                if let Some((v, by)) = self.reuse_found(t, agent, &given, &a, &p, attempt) {
                     return self.finish(t, &a, &p, v, attempt, 0, &by, Some(agent), level);
                 }
             }
-            let given = json!(up.values);
             // The time this attempt has, from here: what a person takes to
             // answer is not of it.
             let _due = crate::quiet::Due::of(self.limits_of(t.within.as_ref(), t.quiet.as_ref())?);
@@ -8391,6 +8408,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             if t.untraced {
                 said["trace"] = json!(false);
+            }
+            if let Some(given) = self.given_kept(t, given) {
+                said["given"] = given;
             }
             if !fixed.is_empty() {
                 said["fixed"] = json!(fixed);

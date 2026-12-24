@@ -558,6 +558,12 @@ The answer is the run, now `cancelled`, with `"cancelled": {"by": "shop",
 with `"cancelling": true` when another process plays it and has yet to get
 there, and `409` with the run as it ended when it had already ended.
 
+When a form was wrong, or a customer is gone, every run of one workflow can be stopped at
+once, whatever each is at. `POST /runs/cancel` with `{workflow, as, reason, spawned}` tells all those that have not
+ended. It answers with the ids: `cancelled`, `cancelling` (they stop before
+their next step), and `refused`, with why, where this role may not. Runs that
+begin afterwards are begun as ever: [pause](#pausing) the workflow first if none should.
+
 ## Pausing
 
 `POST /runs/{id}/pause` and `POST /runs/{id}/resume` with `{as, reason}` hold one

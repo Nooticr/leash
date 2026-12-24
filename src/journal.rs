@@ -2133,6 +2133,11 @@ pub fn fmt_event(ev: &Value) -> String {
             .collect();
         all.join(", ")
     };
+    // Those a `hold` asked for: all of them, or any one of them.
+    let locks = |d: &Value| match d["any"] == true {
+        true => words(&d["locks"]).replace(", ", " or "),
+        false => words(&d["locks"]),
+    };
     let kind = s(&ev["kind"]);
     let detail = match kind.as_str() {
         // A program with no roles is run by nobody in particular.
@@ -2271,13 +2276,13 @@ pub fn fmt_event(ev: &Value) -> String {
             d["chunks"].as_array().map(|c| c.len()).unwrap_or(0),
             short(&d["query"], 40)
         ),
-        "lock.waiting" => format!("{}: {}", words(&d["locks"]), crate::lock::who(&d["by"])),
+        "lock.waiting" => format!("{}: {}", locks(d), crate::lock::who(&d["by"])),
         "lock.taken" => match d["notes"].as_object().filter(|n| !n.is_empty()) {
             Some(n) => {
                 let names: Vec<&str> = n.keys().map(String::as_str).collect();
-                format!("{}, {} read again", words(&d["locks"]), names.join(", "))
+                format!("{}, {} read again", locks(d), names.join(", "))
             }
-            None => words(&d["locks"]),
+            None => locks(d),
         },
         "notes.read" => d["shared"]
             .as_object()
@@ -2291,27 +2296,28 @@ pub fn fmt_event(ev: &Value) -> String {
         "undo.failed" => short(&d["reason"], 160),
         "until.waiting" => format!("until {}, at most {}", s(&d["cond"]), s(&d["for"])),
         "until.timeout" => format!("it did not hold within {}", s(&d["after"])),
-        "lock.timeout" => format!("{}: not had within {}", words(&d["locks"]), s(&d["within"])),
+        "lock.timeout" if d["none"] == true => "there was none to choose from".to_string(),
+        "lock.timeout" => format!("{}: not had within {}", locks(d), s(&d["within"])),
         "lock.released" if d["lost"] == true => {
-            format!(
-                "{}: held no more when the run came back",
-                words(&d["locks"])
-            )
+            format!("{}: held no more when the run came back", locks(d))
         }
         "lock.released" if d["unsaid"].is_string() => {
             format!(
                 "{}: done with, and held until that can be said: {}",
-                words(&d["locks"]),
+                locks(d),
                 s(&d["unsaid"])
             )
         }
         "lock.released" if d["failed"].is_string() => {
-            format!("{}: its steps failed", words(&d["locks"]))
+            format!("{}: its steps failed", locks(d))
         }
-        "lock.released" => words(&d["locks"]),
+        "lock.released" => locks(d),
         "uuid.made" | "now.read" | "run.named" | "env.read" => s(&d["value"]),
         "version.read" => s(&d["value"]).chars().take(12).collect(),
-        "events.counted" | "random.drawn" => d["value"].to_string(),
+        "events.counted" | "random.drawn" | "turn.given" => match &d["value"] {
+            Value::String(s) => s.clone(),
+            v => v.to_string(),
+        },
         "mandate.signed" => format!(
             "{} for checkout {}: {}",
             s(&d["total"]),

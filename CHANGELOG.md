@@ -133,6 +133,18 @@ no later step of theirs begins.
   close it, and an operator no longer closes one that a run holds (`release` it first). In a test an item says `by` whom it was last held.
 - **A test says that somebody is not let**: `answer pay with approve as finance who dana refused "began this run"`.
 
+**One of several does the work.** The program could only name who does it. Now ([Who does the work](docs/src/ch12-05-who.md)):
+- **Whoever has room**: `hold desk(one of team) -> who { … }` takes the lock of the one who has the least in hand, and waits for the first who is free where nobody
+  is. It holds over every run and server; agents and people alike. A lock's key may be an `Agent`.
+- **Each in turn**: `let who = in_turn(team)`, over all the runs. **One drawn**: `let who = random(team)`. A run that is killed goes on with the one it had.
+- **Whoever can**: `can: ["French", "contracts"]` on an agent, read as `a.can` (and `a.name`). A model that chooses among the agents is told it.
+- **Whoever did the first part**: `work(sort).by`, the agent that did a task, the one it was handed up to if it was.
+- **In a test, what stands side by side is played one after the other**, in the order written: the items of a `for … parallel`, the branches of a `parallel`. A test whose
+  steps share something (a lock, a note, a turn) came out one way or another by chance.
+- A name made inside a `hold` that has an `else`, and read after it, is told how to be handed out.
+
+**Every run of a workflow is stopped at once**: `leash cancel . --workflow claim --as owner`, and `POST /runs/cancel`, tell each that has not ended.
+
 **Branches that wait for some of the others, and a way out from anywhere.** ([Side by side](docs/src/ch11-05-side-by-side.md))
 - **A branch has a name, and another begins `after` it**: `parallel news { … } and size { … } and report after news, size { … }`. `after 2 of a, b, c` begins once two
   have ended, and the third goes on. `and contacts after size if long { … }` is left out where the `if` does not hold: what it would have made is `none`, and the types say so.

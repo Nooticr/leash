@@ -136,6 +136,23 @@ as deep as its data is worked out by a function.
 | Sliding window | `for x in xs parallel n { … }`, where `n` may be an input |
 | Early answer | [`return`](ch04-01-declaring.md) in a branch |
 
+## Who does the work
+
+The same authors describe [who is given a piece of
+work](http://www.workflowpatterns.com/patterns/resource/). `who.leash` has those about
+choosing one of several, by their numbers; [Who does the work](ch12-05-who.md) explains them, and [Work
+given to people](ch11-08-people.md) has those about offering, taking, passing on and giving back.
+
+| No. | Pattern | In Leash |
+|---|---|---|
+| R1, R3 | Direct, and Deferred Distribution | `by: ana`, `ask clerk("ana")`; or `by: who`, `ask clerk(who)`, where `who` is a value the run found |
+| R5 | Separation of Duties | `ask clerk(not first.who)`, with `let first = work(checked)` |
+| R7 | Retain Familiar | `let same = work(sort).by`, and `work(checked).who` of a person |
+| R8 | Capability-Based Distribution | `can: ["French"]` on an agent, and `team.filter(a => a.can.contains("French"))` |
+| R15 | Random Allocation | `let who = random(team)` |
+| R16 | Round Robin Allocation | `let who = in_turn(team)` |
+| R17 | Shortest Queue | `lock inbox(who: Text) at most 2`, and `hold inbox(one of team) -> who { … }` |
+
 ## Many events, few runs
 
 Platforms that start work from events have words for not starting too much of it. `bursts.leash` has the first seven of these,
@@ -165,8 +182,8 @@ patterns of data, of who does the work and of exceptions, and the four readers r
 | Who does the work | 43 | 17 | 26 | 0 |
 | Exceptions | 26 | 17 | 9 | 0 |
 
-Who does the work is where Leash has the least: it knows roles, and not what each person of them can do, whom they report to, or who is free.
-[Work given to people](ch11-08-people.md) was added after they had looked.
+Who does the work is where Leash has the least: it knows roles, and not what each person of them can do, or whom they report to.
+[Work given to people](ch11-08-people.md) and [Who does the work](ch12-05-who.md) were added after they had looked, and nobody has rated them.
 
 That a pattern can be written does not make it the right one,
 either: most programs need the first seven, and an agent with one good task often

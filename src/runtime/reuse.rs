@@ -146,6 +146,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         &mut self,
         t: &'a Task,
         agent: &AgentDecl,
+        given: &Value,
         a: &str,
         p: &str,
         attempt: u32,
@@ -168,19 +169,24 @@ impl<'a, 'h> Runtime<'a, 'h> {
             return None;
         }
         let run = held["run"].as_str().unwrap_or("").to_string();
-        self.emit(
-            a,
-            p,
-            "task.reused",
-            attempt,
-            json!({"run": run, "at": held["at"], "key": key, "agent": held["by"], "turns": held["turns"]}),
-        );
+        let mut said = json!({"run": run, "at": held["at"], "key": key, "agent": held["by"], "turns": held["turns"]});
+        if let Some(given) = self.given_kept(t, given) {
+            said["given"] = given;
+        }
+        self.emit(a, p, "task.reused", attempt, said);
         // It is kept from when it was made, not from when it was used.
         self.reuse = None;
         Some((
             value,
             held["by"].as_str().unwrap_or(&agent.name).to_string(),
         ))
+    }
+
+    /// What the agent of a task was given, to keep where the program asks who
+    /// did it: `work(sort).by`.
+    pub(super) fn given_kept(&self, t: &Task, given: &Value) -> Option<Value> {
+        let any = given.as_object().is_some_and(|g| !g.is_empty());
+        (any && self.file.asked.contains(&t.name)).then(|| given.clone())
     }
 
     /// The result of the task at this address was accepted: kept, under the

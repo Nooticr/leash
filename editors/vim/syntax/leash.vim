@@ -46,6 +46,8 @@ syn match   leashRepeat      "\%(^\s*\|}\s*\)\@<=and\>\ze\s*\%({\|\k\+\s*{\|\%(\
 syn match   leashRepeat      "\<while\>\ze\s\+\k\+\%(\s*,\s*\k\+\)*\s*\%({\|if\>\)"
 syn match   leashStatement   "\%(^\s*\|[{}]\s*\)\@<=stop\>\ze\s\+\k\+\%(\s*,\s*\k\+\)*\s*\%($\|}\|//\)"
 syn match   leashRepeat      "\<and\s\+each\s\+signal\>"
+" `hold desk(one of team) -> who { ... }`: names elsewhere.
+syn match   leashStatement   "\%([(,]\s*\)\@<=one\s\+of\>"
 " `undo { ... }`, `begin again(...)`, `skip }` and `refused skip`: names elsewhere.
 syn match   leashStatement   "\<undo\>\ze\s*{"
 syn match   leashStatement   "\<begin\s\+again\>\ze\s*("

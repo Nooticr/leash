@@ -184,6 +184,7 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
                 field("turns", Type::Int),
                 field("tokens_in", Type::Int),
                 field("tokens_out", Type::Int),
+                field("by", Type::Optional(Box::new(Type::Agent))),
             ],
             vec![
                 doc(
@@ -207,6 +208,7 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
                 doc("turns", "how many times its model answered, over all its attempts"),
                 doc("tokens_in", "how many tokens its model was sent, over all its turns, those it had kept included"),
                 doc("tokens_out", "how many tokens its model wrote, over all its turns"),
+                doc("by", "the agent that did it, or was the last to try: the one it was handed up to, if it was; none where a person gave the result, and for a call"),
             ],
         ),
         (
@@ -430,6 +432,7 @@ fn read_whole<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
     let mut turns = 0;
     let (mut tokens_in, mut tokens_out) = (0, 0);
     let mut failed = Value::Null;
+    let mut by = Value::Null;
     let words = |v: &Value| match v {
         Value::String(s) => s.clone(),
         Value::Null => String::new(),
@@ -441,6 +444,7 @@ fn read_whole<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
         match e["kind"].as_str().unwrap_or("") {
             // An attempt taken up again goes on where it was.
             "task.started" => {
+                by = named(d);
                 let n = d["attempt"].as_u64().unwrap_or(1);
                 tried = tried.max(n);
                 if n > attempt {
@@ -540,6 +544,13 @@ fn read_whole<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
             }
             "task.done" | "task.reused" | "call.done" => {
                 failed = Value::Null;
+                // Made by an agent in an earlier run; or a person gave it in
+                // the agent's place.
+                if e["kind"] == "task.reused" {
+                    by = named(d);
+                } else if d["by"].as_str() != by["agent"].as_str().or(by.as_str()) {
+                    by = Value::Null;
+                }
                 if e["kind"] == "call.done" {
                     tried += 1;
                 }
@@ -553,7 +564,15 @@ fn read_whole<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
     let called = called_as_kept(&calls);
     json!({"so_far": so_far, "calls": calls, "called": called, "log": log.join("\n"),
         "failed": failed, "attempts": tried, "turns": turns,
-        "tokens_in": tokens_in, "tokens_out": tokens_out})
+        "tokens_in": tokens_in, "tokens_out": tokens_out, "by": by})
+}
+
+/// The agent an event names, as a value: with what it was given, if anything.
+fn named(d: &Value) -> Value {
+    match &d["given"] {
+        Value::Object(given) => json!({"agent": d["agent"], "given": given}),
+        _ => d["agent"].clone(),
+    }
 }
 
 /// What a task hands in, as a text: the one value it is given under its own

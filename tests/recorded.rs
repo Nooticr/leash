@@ -68,6 +68,16 @@ fn the_runs_of_the_examples_are_written_as_tests() {
                 continue;
             }
             runs += 1;
+            // Of a test that plays several runs one after the other, the
+            // first: a journal is of one.
+            let begun = |e: &&serde_json::Value| e["kind"] == "run.started";
+            if journal.iter().filter(begun).count() > 1 {
+                let mut seen = 0;
+                journal.retain(|e| {
+                    seen += usize::from(begun(&e));
+                    seen < 2
+                });
+            }
             // A test's `clock` moves what the run reads, not when it was
             // written down: here the run began at that moment.
             let test = program.file.tests.iter().find(|t| t.name == report.name);

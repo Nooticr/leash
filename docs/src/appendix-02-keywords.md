@@ -257,6 +257,8 @@ anywhere else: a value may be called `note` or `limit`.
 | `lock`, `at most N` | at the top: what one run holds at a time, or a few | [Locks and unique ids](ch12-04-locks.md) |
 | `first N` | on a `for`: enough items are enough, and the rest are stopped | [Side by side](ch11-05-side-by-side.md) |
 | `hold`, `shared`, `within` | plays its block while the run holds a lock, alone or with others who only read; how long it waits | [Locks and unique ids](ch12-04-locks.md) |
+| `one of` | in a `hold`: the lock of any one of a list, and `-> who` it was | [Who does the work](ch12-05-who.md) |
+| `can` | in an agent: what it is good for | [Who does the work](ch12-05-who.md#whoever-can-can) |
 | `within`, `quiet` | on a task or a `call`: how long one attempt may take; on an agent, an `api` or `tools`: how long nothing may come | [Kinds of failure](ch10-02-kinds.md) |
 | `tenant`, `quota` | the client businesses one program serves | [Tenants](ch15-04-tenants.md) |
 
@@ -294,9 +296,9 @@ the places listed.
 | `tenant` | the profile of the client business the run is for | in a program that declares tenants |
 | `received` | the signals that began the run: `id`, `at`, `by`, `priority` | in a workflow that listens for a signal ([Waiting](ch11-02-waiting.md)) |
 
-`uuid()`, `random(a, b)`, `run_id()`, `run_version()`, `env("NAME")` and `now()` are steps, written `let id = uuid()` and `let at = now()`:
+`uuid()`, `random(a, b)`, `random(list)`, `in_turn(list)`, `run_id()`, `run_version()`, `env("NAME")` and `now()` are steps, written `let id = uuid()` and `let at = now()`:
 what they give is written on the run's journal, and is the same when the run is
-played again ([Locks and unique ids](ch12-04-locks.md), [Side by
+played again ([Locks and unique ids](ch12-04-locks.md), [Who does the work](ch12-05-who.md), [Side by
 side](ch11-05-side-by-side.md#what-time-it-is-now)).
 
 The functions of the language (`range`, `min`, `max`, `json_at`…) are not

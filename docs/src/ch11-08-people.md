@@ -236,6 +236,7 @@ close it: its step fails and says who has it now, instead of writing over what t
 
 ## Summary
 
+- Which person, when several could: whoever has room, or each in turn, is in [Who does the work](ch12-05-who.md).
 - `ask clerk(name)` is for one person, `ask clerk(not first.who, not starter)` for anyone but these; `work(x).who` says who answered.
 - `claim`, `pass`, `release` and `note` say in whose hands an open question is, and what was found out meanwhile.
 - `leash worklist` and `GET /worklist` show a person what waits for them, over every run and queue.

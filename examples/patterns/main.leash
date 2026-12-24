@@ -9,10 +9,10 @@
 // branches.leash and joins.leash split work and bring it together again,
 // instances.leash does the same thing many times, events.leash goes by what
 // happens meanwhile, stopping.leash goes round and stops, agents.leash is
-// about agents, and bursts.leash makes few runs of many events. They are one
-// program, and share the office below.
+// about agents, bursts.leash makes few runs of many events, and who.leash
+// chooses who does the work. They are one program, and share the office below.
 
-use roles { owner }
+use roles { owner, clerk }
 
 api office {
   url: "https://api.office.example/v1"

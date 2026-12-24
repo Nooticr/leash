@@ -369,7 +369,8 @@ for control: 30 of the 43 *as they are described*, where the reader gives 23.
 
 **Since:** a question for one person, or for anyone but these; taking it in hand and passing it on; queues that people work, and a list of what waits for each; a word to
 the program when an item is late or closed ([Work given to people](../../docs/src/ch11-08-people.md)). That is meant for the patterns 1, 5, 7, 14, 21, 22, 23, 27 and 30 of
-the resources. For control: a branch that comes `after` others, or after some of them, or is left out; a loop that goes on after the first few (`once`) and that takes
+the resources. An agent says what it is good for, a program gives the work to the first that is free, to each in turn or to any by chance, and a step can ask
+who did an earlier one ([Who does the work](../../docs/src/ch12-05-who.md)): for 3, 7, 8, 15, 16 and 17. For the exceptions, every run of a workflow is stopped at once. For control: a branch that comes `after` others, or after some of them, or is left out; a loop that goes on after the first few (`once`) and that takes
 items while others are under way; a `return` that ends the workflow from anywhere, and a `stop` that ends some branches of it
 ([Side by side](../../docs/src/ch11-05-side-by-side.md)); a wait until something the program keeps is as it says, and one that hears only what is
 said from now on ([Waiting](../../docs/src/ch11-02-waiting.md)). That is meant for 6, 9, 15, 18, 23, 25, 26, 28, 30, 31, 34, 36, 37, 38, 41 and 43, and for 39 of the data. The 19 faults the four found are mended too, and most of what they said of messages and pages; six tests that showed a fault say the contrary now, each marked in its file. Nobody has rated

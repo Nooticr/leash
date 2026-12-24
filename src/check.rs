@@ -157,7 +157,7 @@ fn events_like(kind: &str) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 155] = [
+pub const EVENT_KINDS: [&str; 156] = [
     "tool.resent",
     "run.shown",
     "run.looked",
@@ -207,6 +207,7 @@ pub const EVENT_KINDS: [&str; 155] = [
     "now.read",
     "events.counted",
     "random.drawn",
+    "turn.given",
     "run.named",
     "version.read",
     "env.read",
@@ -3744,7 +3745,10 @@ impl<'a> Checker<'a> {
                     out.extend(r.isolated.clone());
                 }
                 Step::Repeat(r) => out.extend(r.bind.clone()),
-                Step::Hold(h) => out.extend(h.bind.clone()),
+                Step::Hold(h) => {
+                    out.extend(h.bind.clone());
+                    out.extend(h.who.clone());
+                }
                 Step::Made(u) => {
                     out.insert(u.name.clone());
                 }
@@ -4624,6 +4628,7 @@ impl<'a> Checker<'a> {
                         if !self.f.context.contains(n)
                             && self.f.metric(n).is_none()
                             && crate::memory::made(self.f, n).is_none()
+                            && crate::memory::given_by(self.f, n).is_none()
                             && !n.split_once('.').is_some_and(|(set, name)| {
                                 self.f.note_decl("", Some(set), name).is_some()
                             })
@@ -4635,7 +4640,7 @@ impl<'a> Checker<'a> {
                         self.err(
                             t.line,
                             format!(
-                                "test \"{}\": `{n}` is neither in `use context`, nor one of the team's metrics, nor something the program makes (`let {n} = uuid()`, `random(1, 6)`, `run_id()`, `env(\"NAME\")`){}",
+                                "test \"{}\": `{n}` is neither in `use context`, nor one of the team's metrics, nor something the program makes (`let {n} = uuid()`, `random(1, 6)`, `in_turn(team)`, `run_id()`, `env(\"NAME\")`) or is given (`hold desk(one of team) -> {n}`){}",
                                 t.name,
                                 if self.f.workflow(&t.workflow).is_some_and(|w| !w.body.notes.is_empty()) {
                                     format!(" (nor a note of `{}`)", t.workflow)
@@ -5361,6 +5366,17 @@ impl<'a> Checker<'a> {
                         both.or_else(|| within(&i.els, name, "if"))
                     }
                     Step::For(f) => within(&f.steps, name, "for"),
+                    // With an `else`, one way or the other was played.
+                    Step::Hold(h) if h.els.is_some() => {
+                        if h.who.as_deref() == Some(name) {
+                            return Some("hold");
+                        }
+                        let both = h.els.iter().fold(within(&h.steps, name, "hold"), |f, e| {
+                            f.or_else(|| within(e, name, "hold"))
+                        });
+                        both
+                    }
+                    Step::Hold(h) => within(&h.steps, name, kind),
                     Step::Seq(l) => within(l, name, kind),
                     Step::Parallel(l, _) => within(l, name, "branch"),
                     Step::Branches(b) => {
@@ -5382,6 +5398,9 @@ impl<'a> Checker<'a> {
             ),
             "once" => format!(
                 ": `{name}` is what the first items gave, for the `once` block alone. What it hands on is given a name there: `let first = {name}`"
+            ),
+            "hold" => format!(
+                ": `{name}` is given inside a `hold` that has an `else`, and stays there. What it hands on is named before it: `let {name} = hold ... {{ ... yield {name} }} else {{ yield ... }}`"
             ),
             "if" => format!(
                 ": `{name}` is given inside an `if`, and stays there. What an `if` hands on is named before it: `let {name} = if ... {{ ... yield {name} }} else {{ yield ... }}`"
@@ -6127,13 +6146,16 @@ impl<'a> Checker<'a> {
         for a in h.on.iter().flat_map(|o| &o.args) {
             self.names(a, scopes, &mut vec![], h.line);
         }
-        for b in std::iter::once(&h.steps).chain(&h.els) {
+        for (i, b) in std::iter::once(&h.steps).chain(&h.els).enumerate() {
             // Without an `else` its steps are always played, or the workflow
             // fails: what they make stays. With one, either side may be.
+            let who = h.who.as_ref().filter(|_| i == 0);
             if h.els.is_none() {
+                who.into_iter().for_each(|w| self.bind(scopes, w, h.line));
                 self.steps(b, scopes, inh, true);
             } else {
                 scopes.push(HashSet::new());
+                who.into_iter().for_each(|w| self.bind(scopes, w, h.line));
                 self.steps(b, scopes, inh, true);
                 scopes.pop();
             }
@@ -8118,6 +8140,7 @@ impl<'a> Checker<'a> {
     fn own_step(&self, name: &str) -> Option<String> {
         let steps = [
             ("env", "let bucket = env(\"CLAIMS_BUCKET\")"),
+            ("in_turn", "let who = in_turn(team)"),
             ("now", "let at = now()"),
             ("random", "let n = random(1, 6)"),
             ("uuid", "let id = uuid()"),

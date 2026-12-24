@@ -566,7 +566,7 @@ agent backed from small {               // its own `on fail`: the base's is not 
 
 - Every setting an agent does not write is its base's: `provider`, `model`,
   `does`, `serve`, `url`, `key`, `system`, `thinking`, `tool_calls`,
-  `max_tokens`, `max_turns`, `tries`, `timeout`, `quiet`, `voice`, `size`, `language`, the
+  `max_tokens`, `max_turns`, `tries`, `can`, `timeout`, `quiet`, `voice`, `size`, `language`, the
   `price` and the `on fail`.
 - What goes together is replaced together. A `model:` is the model whole (its
   file, its place on the hub, what it does): the new agent never has the
@@ -929,7 +929,10 @@ workflow main(company: Text) -> Text {
   it was made. `judges.first` or `.last` of a list with none stops the run
   there, as `.at(n)` past the end does. A value that holds an agent is not named like an agent of
   the program.
-- **Read as text**, it is its name: `"{judge}"`.
+- **Read as text**, it is its name: `"{judge}"`, and `judge.name`.
+- **What it is good for** is `judge.can`, a `List<Text>`: what its `can: ["French", "contracts"]` says, or its base's where it is written
+  `from` another and has none of its own; empty where nothing is said. The words are the program's, each once and none empty. The agent is not told them. A
+  model, a person or a tool that chooses an agent is: they stand in the description of the choice.
 - **Compared**, two agents are the same when they are the same agent given
   the same things, however each was written: `who == senior(company)`,
   `judges.contains(junior)`. A default left out and a default spelt out are
@@ -6292,6 +6295,7 @@ It is a `TaskWork`, a type the compiler makes as it makes a session's turn:
 | `attempts: Int` | how often it was tried |
 | `turns: Int` | how many times its model answered, over all its attempts; 0 of a `call` |
 | `tokens_in: Int`, `tokens_out: Int` | what its model was sent, the part its server had kept included, and what it wrote, over all its turns, as the provider counts them; 0 in `leash test` |
+| `by: Agent?` | the agent that did it, with what it was given, or the last to try: the one it was handed up to, if it was. None where a person gave the result in its place, and of a `call`. A task may be given to it: `let same = work(sort).by ?? junior`, `by: same` |
 | `log: Text` | what the agent said, what it called and what was answered, in order, as a text for the next agent, with all each call was made with; an answer longer than 4,000 characters is cut there with `…`, and `calls` has more of it |
 
 - **Stopped is not lost.** When another way of a `race` comes in first, a limit on time or
@@ -9482,7 +9486,7 @@ workflow transfer(from: Text, to: Text, cents: Int) -> Text {
 ```
 
 - **A lock** has a name and may have a key, of one value or several, each a
-  `Text`, an `Int` or a type of a few texts: `account("A-17")` and
+  `Text`, an `Int`, an `Agent` or a type of a few texts: `account("A-17")` and
   `account("B-02")` are two locks, and two runs may hold one each. `at most
   2` lets that many hold it at once (a lock that says nothing: one).
 - **`hold account(id) { ... }`** waits until nobody else holds the lock, plays
@@ -9497,6 +9501,13 @@ workflow transfer(from: Text, to: Text, cents: Int) -> Text {
   A lock of `at most N` is not held `shared`: all who hold it are alike.
 - **Several at once.** `hold account(a), account(b) { ... }` takes all of them
   in one move, or waits holding none. Two that come to one (`a == b`) are one.
+- **Any one of several.** `hold desk(one of team) -> who { ... }` takes the lock of one of a list, and `who` is which:
+  whoever holds it least; of those alike, whoever was given it longest ago; then the first of the list. When none of them is free it waits for
+  the first that is, in its place in the line, and is woken by whichever it is. The items are of the type of the key: an agent, a
+  text, a number. A key of several values has one `one of`, and such a lock is the only one its `hold` takes. Of an empty
+  list there is none to wait for: the `else` is played at once, or the step fails. Text from outside may not say who is asked, and an
+  agent that is handed out so is followed as one that is named (§5). `lock.taken` has `one`: a run played again, or whose lock
+  a person let go of meanwhile, asks for the same one.
 - **How long.** A `hold` waits an hour, or as long as `within` says (`within
   10m`; `within 0s` tries once). Not had in time, the step fails and says who
   holds it, or the `else` is played: `hold deploy within 0s { ... } else { say
@@ -9654,7 +9665,12 @@ test it is where the test's `clock` stands, moved on by `later`, and by a `wait`
 another: two `Int` values, worked out if need be (`random(1, xs.len)`). It is on the journal
 (`random.drawn`), so a run played again does not draw again. Bounds the wrong way round fail
 the workflow, which says so. In a test it is the same each time the test is played, and `given n = 4`
-says what it is; a number the step could not draw fails the test.
+says what it is; a number the step could not draw fails the test. `let who = random(team)` draws one of a list, each as likely as another.
+
+`let who = in_turn(team)` gives the one of a list whose last turn is longest ago, over all the runs of the program: one that has had none first, in
+the order of the list. The turns are kept on the board, for each such step of the program and each tenant, and what was given is on the journal
+(`turn.given`), so a run killed and played again gives nobody a second turn. The items are texts, numbers, agents or a type of a few texts. Both
+fail the workflow where the list is empty. In a test, each `run` goes on from the one before, and `given who = "ana"` says who it is, one of the list. The same line says whom `hold desk(one of team) -> who` gives; where that one is held by another run, the step waits for it.
 
 `let me = run_id()` is the name of the run itself: the id a server gave it (`POST /runs`
 answers it, `status`, `cancel` and `tell` take it), or its journal's (`run.named`). It is what an outside system is
@@ -10374,8 +10390,8 @@ races with it).
 
 `answer` lines are given in the order written, each to the first open question
 of that name. Questions open side by side (in a `parallel` loop) are taken in
-the order of the plan, item 1 before item 2, whatever order their threads
-reached them in: a test reads the same on every run. With a `when`, a line
+the order of the plan, item 1 before item 2: a test reads the same on every run. (What a run does side by side, the items of a `for … parallel` and the
+branches of a `parallel`, a test plays one after the other, in the order written, so that a lock, a note or a turn they share comes out one way.) With a `when`, a line
 answers each question it holds for: it reads what stands where the question is
 asked (the loop's item, `round`, what earlier steps made), as a `task`'s does, and the inputs of the
 call the question is about (`answer settle when order == 2 with reject "too old"`). A
@@ -11890,7 +11906,9 @@ A run is told to stop from outside whoever plays it:
 
 ```
 leash cancel my-program/ runs/r1.jsonl --as owner --reason "wrong customer"
+leash cancel my-program/ --workflow order --as owner --runs runs
 POST /runs/{id}/cancel          {as, reason, spawned}     the owner's server (§12)
+POST /runs/cancel               {workflow, as, reason, spawned}
 POST /sdr/runs/{id}/cancel      {reason}                  the caller that began it (§12)
 ```
 
@@ -11899,6 +11917,8 @@ when), so it reaches the run whoever plays it: this process, the server,
 another machine on the same disk. The first word stands; a second changes
 nothing.
 
+- **Every run of a workflow** is stopped with its name in place of a journal: each that has not ended when the word is given is told, as it
+  would be alone, and what became of each is said (`cancelled`, `cancelling`, `refused`).
 - **Who may.** Whoever began the run, a role that may run the workflow
   (`access.run`) or one that decides in it (`access.decide`); any role
   where the workflow says neither. Anyone else is refused and told who may.
