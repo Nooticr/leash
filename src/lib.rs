@@ -103,6 +103,7 @@ pub mod org;
 pub mod others;
 pub mod packages;
 mod page;
+mod page_sign_in;
 pub mod parser;
 pub mod parts;
 mod pass;
@@ -4322,7 +4323,8 @@ impl Program {
                 });
             }
             let told = e.signed_in.iter().flat_map(|s| [&s.issuer, &s.audience]);
-            for var in told.filter_map(|t| t.var()) {
+            let told = told.chain(&e.opens.client).filter_map(|t| t.var());
+            for var in told.chain(e.opens.secret.as_deref()) {
                 out.push(Need {
                     what: format!("endpoint {} (`signed_in`)", e.path),
                     var: var.to_string(),

@@ -13007,6 +13007,31 @@ the program already says, with nothing to write for it:
   by `leash check`: it would not know what was said. The card says which they are (`chat`). What was said is kept in the browser until the
   tab is closed; the program keeps what its `session` keeps.
 
+- *A page people sign in to.* Where the endpoint is `signed_in` (*Callers who signed in*, below), a person who opens
+  the page is asked to sign in, is sent to `ISSUER`, and comes back to where they were on it:
+
+  ```
+  expose "/orders" as customer {
+    signed_in: LOGIN_URL for "orders-api"
+    claims:    { person: "sub" }
+    page: yes { client: PAGE_CLIENT  secret: PAGE_SECRET  scopes: ["groups"]  lasts: 8h }
+  }
+  ```
+
+  `client` is the page's name at that place (a text, or a variable), and `secret` the variable that holds its secret there. With no
+  `client` it is the `for`; with no `secret` it is a client that has none. `scopes` are asked for besides `openid`, `profile` and
+  `email`. They stay signed in for `lasts`, 1m to 30d, and 8h when unsaid. All four go in `page: chat { … }` too. At that place, the address that people come back to is
+  `<the server's address>/orders/signed-in`, which `leash serve` prints; behind a proxy, set `LEASH_PUBLIC_URL`.
+
+  It is OpenID Connect's code flow, with PKCE, a `state` tied to the browser and a `nonce`. The token that comes back is held to all that a caller's is,
+  and is for `client`; a claim that `claims` or `tenant` names and that it lacks is asked for at the place's `userinfo_endpoint`. The page's calls are then
+  that person's, as those of a token of theirs are: the same inputs, runs and limits. The browser holds the name of a session in a cookie that no script reads
+  (`HttpOnly`, `SameSite=Strict`, and over HTTPS `Secure` and of this host alone), and it counts in a call of the page itself only, not in one that another page makes.
+  The session is kept beside the runs (`.signed-in`, for the server's user alone): who they are, how they are called and the claims that the program reads. Every server that shares the
+  folder knows it, *Sign out* ends it, and deleting the folder signs everybody out. *Sign out* does not sign anybody out at `ISSUER`; signing in again asks who they are where that place says it can ask (`prompt_values_supported`).
+  A person who is taken off there stays signed in here until `lasts` is over: let it be short where that matters. A tenant's page (`/tenants/{id}/orders`) has an address
+  of its own to come back to, and is there once the tenant is (`PUT /tenants/{id}`).
+
 It is for a workflow that somebody begins and answers in one sitting. A page of
 an application's own, with its words, its colours and its steps, is written
 against the endpoint.
@@ -13270,8 +13295,9 @@ a `route`. Each of the two is a text or the name of a variable of the server.
   line goes on when the client sends another, `{"type": "auth", "token"}`, of the same person.
 - *In a test* the inputs that claims fill are given like any other: `run orders_of(question: "Where is it?", person: "u-7") as customer`.
 
-What it does not do: there is no page where a person signs in (`page: yes` beside it in an `expose` is refused), and no
-token is asked of the place whether it was taken back: one is good until it runs out, so let them be short. The
+The engine's own page signs people in (`page: yes`, *A page people sign in to*, above); a page of your application sends the token it has.
+
+What it does not do: no place is asked whether a token was taken back: one is good until it runs out, so let them be short. The
 role is still the door's: every caller of `/orders` is a `customer`. Doors for other roles are other doors; what one person
 may do and another may not is an `ensure` or an `if` on what the claims say.
 

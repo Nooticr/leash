@@ -32,8 +32,8 @@ for a change made by hand.
 - **On the server's own routes, roles are announced, not proved.** `/runs` and the rest check the token (the
   operator's, or a tenant's own, which opens that tenant alone); the calling
   application says who is acting. A door that is
-  [`signed_in`](ch15-02-serving.md#callers-who-signed-in-signed_in) knows the person from a token that was signed for them;
-  the engine has no page where people sign in.
+  [`signed_in`](ch15-02-serving.md#callers-who-signed-in-signed_in) knows the person from a token that was signed for them,
+  and its page signs them in. The page that shows every run (`--view yes`) still asks for the server's token.
 - **Money is limited by the policy only.** A workflow's own `budget` is still
   in credits and time.
 - **A run that died holds its lock** until it is played again or a person lets

@@ -1,6 +1,10 @@
 
 /* The form of an exposed workflow (`page: yes`), after the runs' own style. */
 .form main { max-width: 42rem; }
+.you { max-width: 42rem; margin: .75rem auto 0; padding: 0 1rem; text-align: right; font-size: .875rem; color: var(--ink-2); }
+.you[hidden] { display: none; }
+.you button { min-height: 2rem; padding: .125rem .625rem; margin-left: .5rem; }
+.button.main { background: var(--act); border-color: var(--act); color: var(--on-act); font-weight: 600; }
 .form h1 { font-size: 1.75rem; margin-top: 1.5rem; }
 .field { margin: 1.25rem 0; }
 .field > label, legend { font-size: 1rem; font-weight: 600; color: var(--ink); }

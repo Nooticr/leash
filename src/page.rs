@@ -57,6 +57,15 @@ pub(crate) fn form(path: &str, rest: &[&str]) -> Option<(&'static str, String)> 
     })
 }
 
+/// What a person is told who came back from signing in, and did not.
+pub(crate) fn not_signed_in(why: &str, to: &str) -> String {
+    let to: String = url::form_urlencoded::byte_serialize(to.as_bytes()).collect();
+    format!(
+        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>You are not signed in</title>\n<link rel=\"icon\" href=\"data:,\">\n<link rel=\"stylesheet\" href=\"page.css\">\n</head>\n<body class=\"form\">\n<main id=\"main\">\n<h1>You are not signed in</h1>\n<p class=\"wrong\">{}</p>\n<p class=\"row\"><a class=\"button\" href=\"sign-in?anew=yes&amp;to={to}\">Try again</a></p>\n</main>\n</body>\n</html>\n",
+        crate::markup::escaped(why)
+    )
+}
+
 /// Refuses a program with a door of its own where the page would be: one of
 /// the two would never be reached.
 pub(crate) fn free(program: &crate::ast::File) -> Result<(), String> {

@@ -7,7 +7,9 @@ const key = { // for as long as the tab is open
   get now() { return sessionStorage.getItem("leash.key " + here) || ""; },
   set now(k) { k ? sessionStorage.setItem("leash.key " + here, k) : sessionStorage.removeItem("leash.key " + here); },
 };
-let card = null, form = null, shown = null;
+let card = null, form = null, shown = null, signsIn = false;
+/// Every call says that it is this page's: its cookie counts with that alone.
+const headers = (more) => ({ "x-leash-page": "yes", ...(key.now && { authorization: `Bearer ${key.now}` }), ...more });
 
 // ---- the endpoint ---------------------------------------------------------------
 
@@ -15,16 +17,15 @@ class Refused extends Error {
   constructor(status, said) { super(said); this.status = status; }
 }
 async function ask(path, body, more) {
-  const headers = { accept: "application/json", ...more };
-  if (key.now) headers.authorization = `Bearer ${key.now}`;
-  if (body) headers["content-type"] = "application/json";
+  const all = headers({ accept: "application/json", ...(body && { "content-type": "application/json" }), ...more });
   let r;
   try {
-    r = await fetch(path, { method: body ? "POST" : "GET", headers, body: body && JSON.stringify(body), cache: "no-store" });
+    r = await fetch(path, { method: body ? "POST" : "GET", headers: all, body: body && JSON.stringify(body), cache: "no-store" });
   } catch (e) {
     throw new Refused(0, "The server does not answer. Try again in a moment.");
   }
   const said = await r.json().catch(() => ({}));
+  if (r.status === 401) signsIn = Boolean(said.sign_in);
   if (!r.ok) throw new Refused(r.status, said.error || `The server answered ${r.status}.`);
   return said;
 }
@@ -245,9 +246,36 @@ async function begin() {
     return fill($("main"), el("h1", null, "This page cannot be used now"), el("p", null, e.message), el("button", { onclick: begin }, "Try again"));
   }
   form = null;
+  you();
   show();
 }
-function sign() {
+/// Who is signed in, and the way out, above what the page shows.
+function you() {
+  const bad = el("span", { class: "wrong", role: "alert" });
+  const out = async () => {
+    try { await ask(`${here}/sign-out`, {}); } catch (e) { bad.textContent = e.message; return; }
+    // What was said here is not for who comes next.
+    Object.keys(sessionStorage).filter((k) => k.startsWith(`leash.chat ${here} `)).forEach((k) => sessionStorage.removeItem(k));
+    history.replaceState(null, "", location.pathname);
+    signsIn = true;
+    sign(true);
+  };
+  $("you").hidden = !card.you;
+  fill($("you"), card.you && ["Signed in as ", el("strong", null, card.you), " ", el("button", { type: "button", onclick: out }, "Sign out"), " ", bad]);
+}
+/// Asks who they are, and leaves nothing on the page of who was here.
+function sign(left) {
+  if (signsIn) {
+    if (shown) shown.end();
+    [shown, card, form] = [null, null, null];
+    $("you").hidden = true;
+    fill($("you"));
+    const to = encodeURIComponent(location.search + location.hash);
+    document.title = "Sign in";
+    return fill($("main"), el("h1", null, left === true ? "You are signed out" : "Sign in to go on"),
+      el("p", null, left === true ? "You may still be signed in to the account you came with." : "This page is for people it knows. You come back here once you have signed in."),
+      el("p", { class: "row" }, el("a", { class: "button main", href: `${here}/sign-in?to=${to}${left === true ? "&anew=yes" : ""}` }, "Sign in")));
+  }
   const box = el("input", { type: "password", id: "key", autocomplete: "off", required: true, size: 40 });
   const wrong = key.now && el("p", { class: "wrong", role: "alert" }, "That key was not taken.");
   fill($("main"), el("h1", null, "This page asks for a key"),
@@ -256,6 +284,7 @@ function sign() {
   box.focus();
 }
 function show() {
+  if (!card) return;
   if (shown) shown.end();
   shown = null;
   const id = /^#([\w.-]+)$/.exec(location.hash), talk = /^#~([0-9a-f]{32})$/.exec(location.hash);
@@ -438,7 +467,7 @@ const ended = (run) => [
 const files = new Map();
 const isPicture = (name) => /\.(png|jpe?g|gif|webp)$/i.test(name);
 async function fetched(f) {
-  const r = await fetch(f.href, { headers: key.now ? { authorization: `Bearer ${key.now}` } : {}, cache: "no-store" });
+  const r = await fetch(f.href, { headers: headers(), cache: "no-store" });
   if (!r.ok) throw new Error("The file is not there any more.");
   return r.blob();
 }
@@ -553,8 +582,8 @@ function one(id, place, ends) {
     let last = 0, held = "";
     for (let tries = 0; !over && !heard.signal.aborted && tries < 20; tries++) {
       try {
-        const headers = { accept: "text/event-stream", ...(key.now && { authorization: `Bearer ${key.now}` }), ...(last && { "last-event-id": String(last) }) };
-        const r = await fetch(`${path}/events`, { headers, signal: heard.signal, cache: "no-store" });
+        const all = headers({ accept: "text/event-stream", ...(last && { "last-event-id": String(last) }) });
+        const r = await fetch(`${path}/events`, { headers: all, signal: heard.signal, cache: "no-store" });
         if (!r.ok) return;
         const from = r.body.pipeThrough(new TextDecoderStream()).getReader();
         held = "";

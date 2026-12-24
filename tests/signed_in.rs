@@ -872,7 +872,6 @@ workflow desk(note: Text, person: Text, thing: Thing = Thing {{ a: 1 }}) -> Text
         &expose("key: DESK_KEY"),
         "it has `signed_in` and `key: DESK_KEY`",
     );
-    refused(&expose("page: yes"), "has nowhere to sign in");
     refused(
         &expose(r#"claims: { persn: "sub" }"#),
         "did you mean `person`?",

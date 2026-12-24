@@ -3477,17 +3477,52 @@ impl<'s> Parser<'s> {
     }
 
     /// `page: chat { hello: "…"  try: ["…", "…"]  placeholder: "…" }`.
-    fn opens(&mut self) -> PResult<Opens> {
+    fn opens(&mut self, chat: bool) -> PResult<Opens> {
         let mut o = Opens::default();
         self.expect_sym("{")?;
         while !self.is_sym("}") {
             let l = self.line();
             let k = self.ident()?;
             self.expect_sym(":")?;
+            // How the place where people sign in knows the page.
+            let signs = match k.as_str() {
+                "client" => {
+                    o.client = Some(match self.peek() {
+                        Tok::Str(_) => Told::Text(self.string()?),
+                        _ => Told::Var(self.key_name()?),
+                    });
+                    true
+                }
+                "secret" if matches!(self.peek(), Tok::Str(_)) => return Err(format!(
+                    "line {l}: `secret` is the NAME of the variable that holds it, without quotes (`secret: PAGE_SECRET`): the secret itself is never written in a program"
+                )),
+                "secret" => {
+                    o.secret = Some(self.key_name()?);
+                    true
+                }
+                "scopes" => {
+                    o.scopes = self.texts()?;
+                    true
+                }
+                "lasts" => match self.bump() {
+                    Tok::Dur(d) => {
+                        o.lasts = Some(d);
+                        true
+                    }
+                    _ => return Err(format!("line {l}: `lasts` is how long people stay signed in on the page: `lasts: 8h`")),
+                },
+                _ => false,
+            };
+            if signs {
+                self.eat_sym(",");
+                continue;
+            }
             let all = match k.as_str() {
+                "try" | "hello" | "placeholder" if !chat => return Err(format!("line {l}: `{k}` is of a chat page: `page: chat {{ ... }}`")),
                 "try" => self.texts()?,
                 "hello" | "placeholder" => vec![self.string()?],
-                _ => return Err(format!("line {l}: a chat page takes `hello` (what it says first), `try` (messages to begin with) and `placeholder` (in the empty box), not `{k}`. Its title is the workflow's `label`")),
+                _ if chat => return Err(format!("line {l}: a chat page takes `hello` (what it says first), `try` (messages to begin with) and `placeholder` (in the empty box), and, where people sign in to it, `client`, `secret`, `scopes` and `lasts`, not `{k}`. Its title is the workflow's `label`")),
+                _ => return Err(format!("line {l}: a page takes `client`, `secret`, `scopes` and `lasts`, of how people sign in to it, not `{k}`. Its title is the workflow's `label`")),
             };
             if all.is_empty() || all.iter().any(|t| t.trim().is_empty()) {
                 return Err(format!("line {l}: `{k}` is empty"));
@@ -8523,12 +8558,15 @@ impl<'s> Parser<'s> {
                     self.bump();
                     (e.page, e.chat) = (true, true);
                     if self.is_sym("{") {
-                        e.opens = self.opens()?;
+                        e.opens = self.opens(true)?;
                     }
                 }
                 "page" => {
                     e.page = (self.yes_or_no("page", l))
-                        .map_err(|_| format!("line {l}: `page` is `yes`, `no` or `chat`"))?
+                        .map_err(|_| format!("line {l}: `page` is `yes`, `no` or `chat`"))?;
+                    if e.page && self.is_sym("{") {
+                        e.opens = self.opens(false)?;
+                    }
                 }
                 "files" => {
                     let many = self.eat_sym("[");

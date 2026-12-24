@@ -7283,6 +7283,7 @@ expose "<path>" as <role> {
   [ag_ui: <yes | no>]
   [mcp: <yes | no>]
   [page: <yes | no | chat>]                 // chat { hello: "…"  try: ["…"]  placeholder: "…" }
+                                            // with signed_in: { client: <VARIABLE>  secret: <VARIABLE>  scopes: ["…"]  lasts: <duration> }
   [streams: <task> | [<task>, <workflow>.<task>, ...]]
 }
 ```
@@ -7305,7 +7306,8 @@ that an assistant is given over the [Model Context
 Protocol](https://modelcontextprotocol.io), at the server's `/mcp`, and at `/mcp/sse` for a client that asks for an SSE address. With `page: yes`
 a person who opens the path in a browser is given a form for the inputs, the run as it goes, its
 questions and its result ([A page for people](ch15-02-serving.md#a-page-for-people-page)), and with `page: chat`
-one to talk on: a message begins a run ([A page to talk on](ch15-02-serving.md#a-page-to-talk-on-page-chat)). `streams` names
+one to talk on: a message begins a run ([A page to talk on](ch15-02-serving.md#a-page-to-talk-on-page-chat)). Beside `signed_in:`
+the page signs people in, as the `client:` it is at that place ([A page people sign in to](ch15-02-serving.md#a-page-people-sign-in-to)). `streams` names
 the tasks whose words the caller is sent while they are written, before their checks have read
 them ([The answer as it is written](ch15-02-serving.md#the-answer-as-it-is-written-streams)). A workflow
 that reads context cannot be exposed. `describe:` is what callers are told it does, in every one of these lists; where it is left out, the `///` lines

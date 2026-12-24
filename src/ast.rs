@@ -1123,13 +1123,35 @@ pub struct Require {
     pub line: usize,
 }
 
-/// What a chat page shows before the first message: words of its own, a few
-/// messages to begin with, and what stands in the empty box.
+/// What a page says of itself (`page: yes { ... }`, `page: chat { ... }`).
+/// Of a chat, what it shows before the first message: words of its own, a few
+/// messages to begin with, and what stands in the empty box. Of one that
+/// people sign in to (`signed_in`), how the place they sign in at knows it
+/// (`src/page_sign_in.rs`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Opens {
     pub hello: Option<String>,
     pub ideas: Vec<String>,
     pub placeholder: Option<String>,
+    /// The page's name there: that of `signed_in ... for`, if it says none.
+    pub client: Option<Told>,
+    /// The variable that holds its secret there. None: a client that has none.
+    pub secret: Option<String>,
+    /// What is asked of the place besides who they are and how they are
+    /// called.
+    pub scopes: Vec<String>,
+    /// How long they stay signed in on the page.
+    pub lasts: Option<String>,
+}
+
+impl Opens {
+    /// Whether it says anything of signing in.
+    pub fn signs_in(&self) -> bool {
+        self.client.is_some()
+            || self.secret.is_some()
+            || !self.scopes.is_empty()
+            || self.lasts.is_some()
+    }
 }
 
 /// `expose "/sdr" as visitor { key: SDR_KEY  limit: 60 per minute }`, in a

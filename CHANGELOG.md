@@ -60,6 +60,12 @@ An input that is `none` is left out of a query: it was sent as the word "none". 
 - A run is there for the person who began it. `limit` and `Idempotency-Key` are each person's, and the journal has who began a run and who answered it.
 - `tenant "org_id"` holds a token to its own tenant's address. An assistant with no token is told where its person signs in (RFC 9728).
 
+**A page can sign people in: `signed_in: LOGIN_URL for "orders-api"  page: yes { client: PAGE_CLIENT  secret: PAGE_SECRET }`.**
+- Whoever opens the workflow's page is sent to sign in with their company's account and comes back to where they were: no application of your own is
+  needed. `page: chat` does it too. What the page calls is then that person's: their inputs from `claims`, their runs, their `limit`.
+- It is OpenID Connect's code flow, with PKCE. No script of the page can read the session, another site's page cannot use it, and *Sign out* ends it on the server.
+  `lasts: 8h` says how long it is good for. `leash serve` prints the address to register as the one people come back to.
+
 **A caller reads an answer while it is written: `expose "/desk" as client { … streams: [answer] }`.**
 - The words of the tasks it names are sent as they come: as server-sent events, over the socket, over A2A as an artifact
   that grows, and on the workflow's own page (`page: yes`). A result that is a record is sent as far as it has come (`partial`).

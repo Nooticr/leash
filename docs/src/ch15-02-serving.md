@@ -1029,8 +1029,8 @@ It works in a [`route`](#pages-and-calls-of-your-own-route) too, for A2A, and fo
 that has no token is told where to send its person to sign in. Where you serve [tenants](ch15-04-tenants.md), add the claim that names
 theirs (`… for "orders-api" tenant "org_id"`): a token then opens its own tenant and no other.
 
-The engine draws no page to sign in on. That is your application's, or the assistant's; what it sends here is the token.
-And the *role* is the door's: all who come by `/orders` are a `customer`. Give staff a door of their own.
+Your application, or the assistant, signs the person in, and what it sends here is the token. With no application at all, the engine's
+own page does it: [A page people sign in to](#a-page-people-sign-in-to). And the *role* is the door's: all who come by `/orders` are a `customer`. Give staff a door of their own.
 [SPEC §12](https://github.com/nooticr/leash/blob/main/SPEC.md#callers-who-signed-in-signed_in) has every rule.
 
 ### The answer as it is written: `streams`
@@ -1300,6 +1300,62 @@ to six messages one can send with a click; `placeholder`, what stands in the emp
 message is to stand on its own, take `thread: Text` and read it nowhere: that says so. A
 question of the run (`ask visitor`) is answered where it stands. A message that failed says why and goes back into the box, and is no part of what
 the agent is told later. The conversation stays on the page until its tab is closed; *New conversation* begins another.
+
+### A page people sign in to
+
+A key is one word for everybody. For a tool of your own company, people have an account already, and the workflow
+should know whose hand is on the mouse. Say where they sign in, as for any [caller who signed in](#callers-who-signed-in-signed_in),
+and the page does the rest:
+
+*Listing 15-5g: days off, each their own (leave/main.leash)*
+
+```leash
+use roles { owner, employee, manager }
+
+workflow leave(
+  person: Text,
+  name: Text = "Somebody",
+  days: Int,          /// how many, from 1 to 30
+  from: Text,         /// the first of them
+) -> Text {
+  label: "Days off"
+  expose "/leave" as employee {
+    signed_in: LOGIN_URL for LEAVE_PAGE
+    claims:    { person: "sub"  name: "name" }
+    page: yes { secret: LEAVE_PAGE_SECRET  lasts: 4h }
+  }
+  access { run: [employee]  decide: [manager, owner] }
+  ensure days >= 1 && days <= 30 else "from 1 to 30 days"
+  ask manager -> booked: Approval {
+    label: "Give them these days?"
+    show:  { who: name, days: days, from: from }
+  }
+  return "{days} days from {from} are yours"
+}
+
+test "the manager reads who asks" {
+  run leave(person: "u-7", name: "Ana", days: 3, from: "2 March") as employee
+  answer booked with approve as manager
+  expect result == "3 days from 2 March are yours"
+}
+```
+
+Somebody who opens `/leave` finds a button, signs in at the place they know, and is back at the form, their name above it. The
+form asks for the days and not for who they are: `person` and `name` come from the sign-in, and no page can change them.
+A run is there for the person who began it and nobody else. A link to one (`/leave#…`) still leads to it after the sign-in.
+
+The place where people sign in has to know the page. There, register an application for the web, and give it the address
+that people come back to: `leash serve` prints it as it starts (`https://desk.example.com/leave/signed-in`). It gives you a name and a secret for it:
+
+- **the name** is what `for` holds, in a variable or as it is. Where the endpoint is called by an application as well, whose tokens are for another
+  name, the page says its own: `signed_in: LOGIN_URL for "leave-api"` and `page: yes { client: LEAVE_PAGE … }`;
+- **`secret:`** names the variable that holds the secret. Leave it out where the place gave none;
+- **`scopes: ["groups"]`** asks for more than who they are, where a claim that you read needs it;
+- **`lasts:`** is how long they stay signed in, 8 hours if you do not say. Somebody who leaves the company is let in until it is over: keep it short where that matters.
+
+`page: chat { … }` takes the same four. Behind a proxy, start the server with `LEASH_PUBLIC_URL=https://desk.example.com`: people come back to that address,
+and the session's cookie is then sent over HTTPS alone. *Sign out* ends the session on the server. It does not sign anybody
+out of their account. To sign everybody out, delete the folder `.signed-in` beside the runs.
 
 ## A chat page you have already: `ag_ui`
 

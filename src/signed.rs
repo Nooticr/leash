@@ -224,16 +224,19 @@ pub fn described_at(issuer: &str) -> [String; 2] {
     ]
 }
 
-/// The name a place gives itself, and the keys it signs with.
-fn published(issuer: &str, get: &dyn Fn(&str) -> Answer) -> Result<(String, Vec<Value>), String> {
+fn read(url: &str, get: &dyn Fn(&str) -> Answer) -> Result<Value, String> {
     let hide = crate::net::hide;
-    let read = |url: &str| -> Result<Value, String> {
-        let (status, body) = get(url)?;
-        if status != 200 {
-            return Err(format!("HTTP {status} from GET {}", hide(url)));
-        }
-        serde_json::from_str(&body).map_err(|_| format!("{} is not JSON", hide(url)))
-    };
+    let (status, body) = get(url)?;
+    if status != 200 {
+        return Err(format!("HTTP {status} from GET {}", hide(url)));
+    }
+    serde_json::from_str(&body).map_err(|_| format!("{} is not JSON", hide(url)))
+}
+
+/// What a place says of itself, under the name it is known by here.
+pub fn describes(issuer: &str, get: &dyn Fn(&str) -> Answer) -> Result<Value, String> {
+    let hide = crate::net::hide;
+    let read = |url: &str| read(url, get);
     let [first, second] = described_at(issuer);
     let said = read(&first).or_else(|why| read(&second).map_err(|_| why))?;
     let name = said["issuer"].as_str().unwrap_or("");
@@ -244,13 +247,21 @@ fn published(issuer: &str, get: &dyn Fn(&str) -> Answer) -> Result<(String, Vec<
             hide(name)
         ));
     }
+    Ok(said)
+}
+
+/// The name a place gives itself, and the keys it signs with.
+fn published(issuer: &str, get: &dyn Fn(&str) -> Answer) -> Result<(String, Vec<Value>), String> {
+    let hide = crate::net::hide;
+    let said = describes(issuer, get)?;
+    let name = said["issuer"].as_str().unwrap_or("");
     let at = said["jwks_uri"]
         .as_str()
         .ok_or_else(|| format!("{} does not say where its keys are", hide(issuer)))?;
     if !(at.starts_with("https://") || at.starts_with("http://") && crate::net::is_local(at)) {
         return Err(format!("the keys of {} are not on https://", hide(issuer)));
     }
-    let keys = read(at)?;
+    let keys = read(at, get)?;
     let all: Vec<Value> = keys["keys"].as_array().cloned().unwrap_or_default();
     if all.is_empty() {
         return Err(format!("{} holds no key", hide(at)));
@@ -363,6 +374,11 @@ pub fn given(v: &Value, list: bool) -> Value {
 
 /// Reads an address of a sign-in: what a server does with `person`.
 pub fn get(url: &str) -> Answer {
+    request(url, None, None)
+}
+
+/// The same with an `Authorization` header, or sending a form.
+pub fn request(url: &str, header: Option<&str>, form: Option<&str>) -> Answer {
     static FAR: OnceLock<ureq::Agent> = OnceLock::new();
     static NEAR: OnceLock<ureq::Agent> = OnceLock::new();
     let new = |far: bool| {
@@ -376,7 +392,22 @@ pub fn get(url: &str) -> Answer {
         true => NEAR.get_or_init(|| new(false)),
         false => FAR.get_or_init(|| new(true)),
     };
-    let r = match agent.get(url).set("accept", "application/json").call() {
+    let r = match form {
+        Some(_) => agent.post(url),
+        None => agent.get(url),
+    };
+    let r = r.set("accept", "application/json");
+    let r = match header {
+        Some(h) => r.set("authorization", h),
+        None => r,
+    };
+    let r = match form {
+        Some(f) => r
+            .set("content-type", "application/x-www-form-urlencoded")
+            .send_string(f),
+        None => r.call(),
+    };
+    let r = match r {
         Ok(r) => r,
         Err(ureq::Error::Status(_, r)) => r,
         Err(e) => {

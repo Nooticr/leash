@@ -2524,6 +2524,7 @@ impl<'a> Checker<'a> {
         if let Some(s) = &e.signed_in {
             self.signed_in(w, e, s, what);
         }
+        self.page_sign_in(e, what);
         match (&e.key, e.open) {
             _ if e.signed_in.is_some() => {}
             (None, false) => self.err(
@@ -2941,12 +2942,6 @@ impl<'a> Checker<'a> {
                 format!("{what}: `for` names this program as the sign-in knows it (its tokens' `aud`), and is not empty: else a token for another program opens it"),
             );
         }
-        if e.page && w.body.exposes.iter().any(|o| o.path == e.path) {
-            self.err(
-                line,
-                format!("{what}: the page that the engine draws (`page: yes`) has nowhere to sign in: a page of your application signs people in, and sends their token"),
-            );
-        }
         let mut had: Vec<&str> = vec![];
         for (name, claim) in &s.claims {
             let p = w.params.iter().find(|p| p.name == *name);
@@ -2967,6 +2962,55 @@ impl<'a> Checker<'a> {
                 line,
                 format!("{what}: `claims: {{ {name}: \"{claim}\" }}` {why}"),
             );
+        }
+    }
+
+    /// `page: yes { client: PAGE_CLIENT  secret: PAGE_SECRET }`: how people
+    /// sign in to the page that the engine draws.
+    fn page_sign_in(&mut self, e: &Expose, what: &str) {
+        let o = &e.opens;
+        if !o.signs_in() {
+            return;
+        }
+        if e.signed_in.is_none() {
+            self.err(
+                e.line,
+                format!("{what}: `client`, `secret`, `scopes` and `lasts` are of a page that people sign in to: say where, `signed_in: \"https://login.example.com\" for \"desk\"`"),
+            );
+            return;
+        }
+        let capitals = |v: &str| {
+            v.chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+        };
+        if let Some(v) = o.secret.as_deref().filter(|v| !capitals(v)) {
+            self.err(
+                e.line,
+                format!("{what}: `secret` is the NAME of a variable on the server, in capitals (`PAGE_SECRET`): `{v}` is not one"),
+            );
+        }
+        if o.client == Some(Told::default()) {
+            self.err(
+                e.line,
+                format!("{what}: `client` is empty: it is the page's name where people sign in"),
+            );
+        }
+        for s in &o.scopes {
+            if s.is_empty() || s.contains(char::is_whitespace) {
+                self.err(
+                    e.line,
+                    format!("{what}: `scopes` holds one scope a text (`scopes: [\"groups\"]`): \"{s}\" is not one"),
+                );
+            }
+        }
+        if let Some(d) = &o.lasts {
+            let day = 86_400_000;
+            if !crate::expr::duration_ms(d).is_some_and(|ms| (60_000..=30 * day).contains(&ms)) {
+                self.err(
+                    e.line,
+                    format!("{what}: `lasts` is between 1m and 30d: how long someone who signed in on the page stays so"),
+                );
+            }
         }
     }
 

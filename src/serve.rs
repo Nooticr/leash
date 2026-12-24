@@ -21,6 +21,7 @@ use crate::ast::{Expose, Reply, Workflow};
 use crate::endpoint::{self, Incoming};
 use crate::mcp;
 use crate::mcp_sse;
+use crate::page_sign_in;
 use crate::serve_ops::lock;
 use crate::serve_tls::Conn;
 use crate::transport::{self, Transport};
@@ -812,9 +813,13 @@ fn knows_tenant(server: &Server, req: &Request, id: &str, path: &str) -> bool {
         return true;
     }
     let token = req.token.as_deref();
+    let under = format!("{}/tenants/{id}", req.under);
     let opens = |e: &Expose| match (&e.key, &e.signed_in) {
         _ if e.open => false,
-        (_, Some(_)) => let_in_at(server, id, e, token).is_ok(),
+        (_, Some(_)) => {
+            let session = session_of(req, &e.found_under(&under));
+            let_in_at(server, id, e, token.or(session.as_deref())).is_ok()
+        }
         (Some(name), _) => endpoint_key_var(name, id, &server.runs)
             .and_then(|var| std::env::var(var).ok())
             .filter(|key| !key.is_empty())
@@ -1278,10 +1283,19 @@ fn build_for(
     for (w, e) in endpoint::all(&program.file).into_iter().chain(routes) {
         if let Some(s) = &e.signed_in {
             let told = [("sign in at", &s.issuer), ("sign in for", &s.audience)];
-            for (what, t) in told {
+            let page = e.opens.client.iter().map(|c| ("sign in to the page as", c));
+            for (what, t) in told.into_iter().chain(page) {
                 if let (Some(var), None) = (t.var(), t.now()) {
                     return Err(format!(
                         "endpoint \"{}\" (`{}`): its callers {what} what `{var}` says, and `{var}` is not set",
+                        e.path, w.name
+                    ));
+                }
+            }
+            if let Some(var) = &e.opens.secret {
+                if !std::env::var(var).is_ok_and(|v| !v.trim().is_empty()) {
+                    return Err(format!(
+                        "endpoint \"{}\" (`{}`): the secret of its page, where people sign in, is what `{var}` holds, and `{var}` is not set",
                         e.path, w.name
                     ));
                 }
@@ -1445,6 +1459,8 @@ fn start_member(server: &Arc<Server>, addr: &str) {
             e.path,
             e.role,
             match (e.open, e.page) {
+                (_, true) if e.signed_in.is_some() =>
+                    "  (a page in a browser, where people sign in)",
                 _ if e.signed_in.is_some() => "  (to those who signed in)",
                 (true, true) => "  (a page in a browser, open to anyone who can reach it)",
                 (true, false) => "  (open to anyone who can reach it)",
@@ -1452,6 +1468,21 @@ fn start_member(server: &Arc<Server>, addr: &str) {
                 (false, false) => "",
             }
         );
+        if e.page && e.signed_in.is_some() {
+            let told = std::env::var("LEASH_PUBLIC_URL").unwrap_or_default();
+            let base = match told.trim().trim_end_matches('/') {
+                "" => format!("{scheme}://{addr}"),
+                url => url.to_string(),
+            };
+            let me = match server.me.is_empty() || server.peers.get().is_none() {
+                true => String::new(),
+                false => format!("/members/{}", server.me),
+            };
+            println!(
+                "leash: {tag}where people sign in, the page is to be known by the address they come back to: {base}{me}{}/{SIGNED_IN}",
+                e.path
+            );
+        }
     }
     for (w, r) in endpoint::routes(&server.program.file)
         .into_iter()
@@ -7129,18 +7160,179 @@ fn let_in_at(
             "this server does not know where its callers sign in".into(),
         ));
     };
-    let who =
+    let who = if page_sign_in::is(token) {
+        let runs = std::path::Path::new(&server.secret.runs);
+        let at = session_at(tenant, e);
+        page_sign_in::person(runs, token, &at, &issuer, crate::inbox::now_ms())
+            .filter(|_| e.page)
+            .ok_or_else(|| no("you are not signed in here any more"))?
+    } else {
         crate::signed::person(&issuer, &audience, token, &crate::signed::get).map_err(|why| {
             match why {
                 crate::signed::No::Token(m) => Shut::Token(m),
                 crate::signed::No::Away(m) => Shut::Away(m),
             }
-        })?;
+        })?
+    };
     of_this_tenant(tenant, s, &who)?;
     Ok(Expose {
         who: Some(Arc::new(who)),
         ..e.clone()
     })
+}
+
+/// The door a session on a page is for.
+fn session_at(tenant: &str, e: &Expose) -> String {
+    format!("{tenant} {}", e.path)
+}
+
+/// The session a page's call comes with: its cookie, where the call says that
+/// it is the page's. A cookie goes along with whatever a browser asks of this
+/// host, whoever wrote what asks; the header is only the page's to send.
+fn session_of(req: &Request, e: &Expose) -> Option<String> {
+    if !e.page || e.signed_in.is_none() || !req.headers.contains_key(page_sign_in::FROM_PAGE) {
+        return None;
+    }
+    let https = public_base(req).starts_with("https://");
+    let name = page_sign_in::cookie(&e.under, &e.path, https);
+    let session = page_sign_in::sent(req.headers.get("cookie"), &name)?;
+    page_sign_in::is(session).then(|| session.to_string())
+}
+
+/// How a page is known where people sign in to it, now.
+fn page_client(req: &Request, e: &Expose) -> Result<page_sign_in::Client, String> {
+    let s = e.signed_in.as_ref().ok_or("nobody signs in here")?;
+    let unset = || "this server does not know where its callers sign in".to_string();
+    let secret = match &e.opens.secret {
+        None => None,
+        Some(var) => {
+            let held = std::env::var(var).ok().map(|v| v.trim().to_string());
+            Some(
+                held.filter(|v| !v.is_empty())
+                    .ok_or_else(|| format!("`{var}` is not set"))?,
+            )
+        }
+    };
+    Ok(page_sign_in::Client {
+        issuer: s.issuer.now().ok_or_else(unset)?,
+        client: (e.opens.client.as_ref().unwrap_or(&s.audience).now()).ok_or_else(unset)?,
+        secret,
+        scopes: e.opens.scopes.clone(),
+        back: format!("{}{}/{SIGNED_IN}", public_base(req), e.at()),
+    })
+}
+
+/// Where a person goes to sign in, comes back to, and signs out, under the
+/// path of the page.
+const SIGN_IN: &str = "sign-in";
+const SIGNED_IN: &str = "signed-in";
+const SIGN_OUT: &str = "sign-out";
+
+/// Signing in to the page of an endpoint, and out: `None` where the call is
+/// for something else.
+fn signs_in(
+    server: &Arc<Server>,
+    stream: &Conn,
+    req: &Request,
+    e: &Expose,
+    rest: &[&str],
+) -> Option<std::io::Result<()>> {
+    let s = e.signed_in.as_ref().filter(|_| e.page)?;
+    let https = public_base(req).starts_with("https://");
+    let name = page_sign_in::cookie(&e.under, &e.path, https);
+    let (begun, at) = (format!("{name}-in"), session_at(&server.tenant, e));
+    let (secret, now) = (server.secret.get(), crate::inbox::now_ms());
+    let runs = std::path::Path::new(&server.secret.runs);
+    let asked = |k: &str| query_value(&req.query, k).map(decoded);
+    let goes = |to: String, cookies: Vec<String>| {
+        let mut all = vec![("location", to), ("cache-control", "no-store".to_string())];
+        all.extend(cookies.into_iter().map(|c| ("set-cookie", c)));
+        respond_with(stream, 303, &json!({}), &all)
+    };
+    let kept = page_sign_in::sent(req.headers.get("cookie"), &begun);
+    let refused = |n: page_sign_in::Not, to: &str| {
+        if let Some(why) = &n.logged {
+            eprintln!(
+                "leash: {}: a person could not sign in on the page: {why}",
+                e.path
+            );
+        }
+        let mut all = crate::page::HEADERS.to_vec();
+        let gone = page_sign_in::set(&begun, "", 0, true);
+        all.push(("set-cookie", &gone));
+        let text = crate::page::not_signed_in(&n.told, to);
+        respond_text(stream, n.status, "text/html; charset=utf-8", &text, &all)
+    };
+    let broken = |status: u16, why: String| {
+        page_sign_in::Not {
+        status,
+        told: "Nobody can sign in here now. Whoever runs this page finds the reason in the log of its server.".into(),
+        logged: Some(why),
+    }
+    };
+    match (req.method.as_str(), rest) {
+        ("GET", [SIGN_IN]) => {
+            let to = asked("to").unwrap_or_default();
+            let anew = asked("anew").is_some();
+            let sent = page_client(req, e)
+                .map_err(|why| broken(500, why))
+                .and_then(|c| {
+                    page_sign_in::begin(&c, secret, &at, &to, anew, now, &crate::signed::get)
+                        .map_err(|why| broken(503, why))
+                });
+            Some(match sent {
+                Ok((url, kept)) => goes(url, vec![page_sign_in::set(&begun, &kept, 600, true)]),
+                Err(n) => refused(n, &to),
+            })
+        }
+        ("GET", [SIGNED_IN]) => {
+            let lasts = e.opens.lasts.as_deref().and_then(crate::expr::duration_ms);
+            let lasts = lasts.map_or(page_sign_in::LASTS_MS, |ms| ms as u64);
+            let done = page_client(req, e)
+                .map_err(|why| broken(500, why))
+                .and_then(|c| {
+                    let (get, ask) = (&crate::signed::get, &crate::signed::request);
+                    page_sign_in::finish(&c, s, secret, &at, kept, &asked, now, get, ask)
+                })
+                .and_then(|(who, to)| {
+                    of_this_tenant(&server.tenant, s, &who).map_err(|_| page_sign_in::Not {
+                        status: 403,
+                        told: format!(
+                            "{} has no place here: this address is another organization's.",
+                            page_sign_in::called(&who)
+                        ),
+                        logged: None,
+                    })?;
+                    let session = page_sign_in::open(runs, &at, &who, lasts, now)
+                        .map_err(|why| broken(500, why))?;
+                    Ok((session, to))
+                });
+            Some(match done {
+                Ok((session, to)) => {
+                    let page = e.path.rsplit('/').next().unwrap_or("");
+                    let cookies = vec![
+                        page_sign_in::set(&name, &session, lasts / 1000, false),
+                        page_sign_in::set(&begun, "", 0, true),
+                    ];
+                    goes(format!("../{page}{to}"), cookies)
+                }
+                Err(n) => refused(n, &page_sign_in::was_at(kept)),
+            })
+        }
+        ("POST", [SIGN_OUT]) => {
+            if let Some(session) = session_of(req, e) {
+                page_sign_in::close(runs, &session);
+            }
+            let gone = page_sign_in::set(&name, "", 0, false);
+            Some(respond_with(
+                stream,
+                200,
+                &json!({}),
+                &[("set-cookie", gone)],
+            ))
+        }
+        _ => None,
+    }
 }
 
 /// People of every tenant may sign in at one place: whom a tenant's door is
@@ -8127,6 +8319,9 @@ fn exposed(
         };
         return respond(stream, 403, &json!({"error": why}));
     }
+    if let Some(done) = signs_in(server, stream, req, e, rest) {
+        return done;
+    }
     // A person's browser is given the page, which asks for the key itself.
     if e.page && req.method == "GET" && (!rest.is_empty() || goes_there(req)) {
         if rest.is_empty() && req.path.ends_with('/') {
@@ -8175,25 +8370,32 @@ fn exposed(
             pass: Some(id.to_string()),
             ..e.clone()
         }),
-        None => let_in(server, e, req.token.as_deref()),
+        None => {
+            let session = session_of(req, e);
+            let_in(server, e, req.token.as_deref().or(session.as_deref()))
+        }
     };
     let e = &match let_in {
         Ok(e) => e,
         Err(shut) => {
             let (code, why) = shut_out(req, e, &e.path, &shut, &mut headers);
-            let said = json!({"error": format!("this endpoint {why}")});
+            let mut said = json!({"error": format!("this endpoint {why}")});
+            if e.page && e.signed_in.is_some() && code == 401 {
+                said["sign_in"] = json!(SIGN_IN);
+            }
             return respond_with(stream, code, &said, &headers);
         }
     };
     let no_run = json!({"error": "no such run"});
     match (req.method.as_str(), rest) {
         ("POST", ["a2a"]) if e.a2a => agent(server, stream, req, wf, e, headers),
-        ("GET", []) => respond_with(
-            stream,
-            200,
-            &endpoint::card(file, wf, e, &server.program.plan),
-            &headers,
-        ),
+        ("GET", []) => {
+            let mut card = endpoint::card(file, wf, e, &server.program.plan);
+            if let Some(who) = e.who.as_ref().filter(|_| e.page) {
+                card["you"] = json!(page_sign_in::called(who));
+            }
+            respond_with(stream, 200, &card, &headers)
+        }
         ("GET", ["openapi.json"]) => respond_with(
             stream,
             200,

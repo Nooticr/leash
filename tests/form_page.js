@@ -8,6 +8,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const http = require("node:http");
 const net = require("node:net");
@@ -120,7 +121,45 @@ workflow papers(photo: Image, papers: List<File> = [], other: File?) -> Kept {
   ask client -> signed: Document { label: "The signed page?"  show: { photo: photo } }
   return Kept { photo: photo, papers: papers, signed: signed }
 }
+
+workflow leave(days: Int, person: Text) -> Text {
+  label: "Days off"
+  expose "/hr/leave" as client { signed_in: "http://127.0.0.1:LOGIN" for "hr"  claims: { person: "email" }  page: yes }
+  access { run: [owner, client]  decide: [owner, client] }
+  ask client -> sure: Approval { label: "Shall we book them?"  show: { days: days, for: person } }
+  return "{person} has {days} days"
+}
+workflow desk(question: Text, person: Text, thread: Text) -> Text {
+  expose "/hr/desk" as client { signed_in: "http://127.0.0.1:LOGIN" for "hr"  claims: { person: "email" }  page: chat }
+  access { run: [owner, client]  decide: [owner, client] }
+  return "{question}, says {person}"
+}
 `;
+
+/// Where people sign in: it asks who they are with a button for each, and
+/// gives a code that is good once.
+const { privateKey, publicKey } = crypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
+const codes = new Map();
+const login = http.createServer((req, res) => {
+  const me = `http://127.0.0.1:${login.address().port}`, at = new URL(req.url, me);
+  const json = (v, status = 200) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(v)); };
+  if (at.pathname === "/.well-known/openid-configuration") return json({ issuer: me, jwks_uri: `${me}/keys`, authorization_endpoint: `${me}/authorize`, token_endpoint: `${me}/token` });
+  if (at.pathname === "/keys") return json({ keys: [{ ...publicKey.export({ format: "jwk" }), kid: "k" }] });
+  if (at.pathname === "/authorize") {
+    const back = (who) => { const code = crypto.randomUUID(); codes.set(code, { who, asked: at.searchParams }); return `${at.searchParams.get("redirect_uri")}?code=${code}&state=${at.searchParams.get("state")}`; };
+    res.writeHead(200, { "content-type": "text/html" });
+    return res.end(`<title>Who are you?</title>${["ana", "ben"].map((w) => `<a href="${back(w).replace(/&/g, "&amp;")}">${w}</a> `).join("")}<a href="${at.searchParams.get("redirect_uri")}?error=access_denied&amp;state=${at.searchParams.get("state")}">nobody</a>`);
+  }
+  let body = "";
+  req.on("data", (d) => { body += d; }).on("end", () => {
+    const said = new URLSearchParams(body), given = codes.get(said.get("code"));
+    codes.delete(said.get("code"));
+    if (!given || crypto.createHash("sha256").update(said.get("code_verifier")).digest("base64url") !== given.asked.get("code_challenge")) return json({ error: "invalid_grant" }, 400);
+    const part = (v) => Buffer.from(JSON.stringify(v)).toString("base64url");
+    const text = `${part({ alg: "ES256", kid: "k" })}.${part({ iss: me, aud: said.get("client_id"), sub: `id-${given.who}`, email: `${given.who}@example.com`, exp: Math.floor(Date.now() / 1000) + 60, nonce: given.asked.get("nonce") })}`;
+    json({ access_token: "a", token_type: "Bearer", id_token: `${text}.${crypto.sign("sha256", Buffer.from(text), { key: privateKey, dsaEncoding: "ieee-p1363" }).toString("base64url")}` });
+  });
+});
 
 /// A model that writes a piece each time the test lets it.
 const pieces = { go: null, wait: () => new Promise((ok) => { pieces.go = ok; }) };
@@ -147,7 +186,8 @@ const shot = async (page, name) => { if (shots) await page.screenshot({ path: pa
 async function main() {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "leash-form-"));
   await new Promise((ok) => model.listen(0, "127.0.0.1", ok));
-  fs.writeFileSync(path.join(folder, "main.leash"), PROGRAM.replace("MODEL", model.address().port));
+  await new Promise((ok) => login.listen(0, "127.0.0.1", ok));
+  fs.writeFileSync(path.join(folder, "main.leash"), PROGRAM.replace("MODEL", model.address().port).replaceAll("LOGIN", login.address().port));
   const port = await freePort();
   const base = `http://localhost:${port}`;
   const server = spawn(leash, ["serve", folder, "--port", String(port), "--runs", path.join(folder, "runs")], { env: { ...process.env, HELLO_KEY: KEY, LEASH_TOKEN: "", LEASH_PUBLIC_URL: "" }, stdio: ["ignore", "ignore", "inherit"] });
@@ -430,6 +470,58 @@ async function main() {
     assert.equal(await small.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "wider than a phone");
     await shot(small, "chat-phone");
 
+    // A page that people sign in to: they come back to where they were.
+    const hr = await open({ viewport: { width: 900, height: 700 } });
+    const signIn = async (who) => { await hr.getByRole("link", { name: "Sign in" }).click(); await hr.getByRole("link", { name: who, exact: true }).click(); };
+    await hr.goto(`${base}/hr/leave?days=5`);
+    await hr.getByRole("heading", { name: "Sign in to go on" }).waitFor();
+    await shot(hr, "sign-in");
+    await signIn("nobody");
+    await hr.getByText("The sign-in says: access_denied").waitFor();
+    await shot(hr, "not-signed-in");
+    await hr.getByRole("link", { name: "Try again" }).click();
+    await hr.getByRole("link", { name: "ana", exact: true }).click();
+    await hr.getByText("Signed in as ana@example.com").waitFor();
+    assert.equal(await hr.getByLabel("Days", { exact: true }).inputValue(), "5");
+    assert.equal(await hr.getByLabel("Person", { exact: true }).count(), 0, "who they are is not asked");
+    assert.equal(await hr.evaluate(() => document.cookie), "", "no script reads the session");
+    await hr.getByRole("button", { name: "Start" }).click();
+    await hr.getByRole("heading", { name: "Shall we book them?" }).waitFor();
+    await shot(hr, "signed-in");
+    // The session ends while a question is open: the same question is there after.
+    const its = hr.url();
+    await hr.context().clearCookies();
+    await hr.getByRole("button", { name: "Yes" }).click();
+    await hr.getByRole("heading", { name: "Sign in to go on" }).waitFor();
+    assert.equal(await hr.getByText("ana@example.com").count(), 0, "nothing is left of who was here");
+    await signIn("ana");
+    await hr.getByRole("button", { name: "Yes" }).click();
+    await hr.getByText("ana@example.com has 5 days").waitFor();
+    assert.equal(hr.url(), its);
+    // Another person is not shown it, and each page has its own session.
+    await hr.getByRole("button", { name: "Sign out" }).click();
+    await hr.getByRole("heading", { name: "You are signed out" }).waitFor();
+    await shot(hr, "signed-out");
+    assert.equal((await hr.context().cookies()).length, 0);
+    await signIn("ben");
+    await hr.getByText("Signed in as ben@example.com").waitFor();
+    await hr.goto(its);
+    await hr.reload();
+    await hr.getByText("There is no such run here.").waitFor();
+    await hr.goto(`${base}/hr/desk`);
+    await signIn("ben");
+    await hr.getByLabel("Question", { exact: true }).fill("Hello");
+    await hr.getByLabel("Question", { exact: true }).press("Enter");
+    await hr.getByText("Hello, says ben@example.com", { exact: true }).waitFor();
+    const talked = hr.url();
+    await hr.getByRole("button", { name: "Sign out" }).click();
+    await signIn("ana");
+    await hr.getByText("Signed in as ana@example.com").waitFor();
+    await hr.goto(talked);
+    await hr.reload();
+    await hr.getByLabel("Question", { exact: true }).waitFor();
+    assert.equal(await hr.getByText("says ben").count(), 0, "what was said is not for who comes next");
+
     const next = await locked.context().newPage();
     await next.goto(`${base}/hello`);
     await next.getByRole("heading", { name: "This page asks for a key" }).waitFor();
@@ -441,6 +533,8 @@ async function main() {
     await browser.close();
     server.kill();
     model.close();
+    login.close();
+    login.closeAllConnections();
     model.closeAllConnections();
     fs.rmSync(folder, { recursive: true, force: true });
   }
