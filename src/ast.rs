@@ -830,7 +830,10 @@ impl Step {
                 KeepOp::Tell { which, text, .. } => out.extend([which, text]),
                 KeepOp::Take { .. } | KeepOp::Count { .. } => {}
             },
-            Step::Hold(h) => out.extend(h.on.iter_mut().flat_map(|o| o.args.iter_mut())),
+            Step::Hold(h) => {
+                out.extend(h.on.iter_mut().flat_map(|o| o.args.iter_mut()));
+                out.extend(h.within.iter_mut().flat_map(|w| w.how.value_mut()));
+            }
             Step::Wait(w) => out.extend(w.how.value_mut()),
             Step::Made(u) => out.extend(u.args.iter_mut()),
             Step::Parallel(..)
@@ -3421,7 +3424,7 @@ pub struct Hold {
     pub bind: Option<String>,
     pub on: Vec<HoldOn>,
     /// `within 10m`: how long to wait for them (an hour, unsaid).
-    pub within: Option<String>,
+    pub within: Option<Within>,
     pub steps: Vec<Step>,
     pub els: Option<Vec<Step>>,
     pub line: usize,
@@ -3440,6 +3443,12 @@ pub struct HoldOn {
 }
 
 impl Hold {
+    /// How long it waits for them, as written.
+    pub fn patience(&self) -> &str {
+        let said = self.within.as_ref().map(|w| w.time.as_str());
+        said.unwrap_or(crate::lock::PATIENCE)
+    }
+
     /// The locks by their names, `shared` said: `account, prices shared`.
     pub fn names(&self) -> String {
         let each: Vec<String> = self
@@ -5190,6 +5199,9 @@ pub struct File {
     /// types pass found it: what a fork that gives it another value holds
     /// that value to.
     pub lets: std::collections::HashMap<String, Type>,
+    /// The agents no step names outright: values a run chooses among, as the
+    /// types pass found them. A run asks for the key of the one it takes.
+    pub agents_chosen: std::collections::BTreeSet<String>,
     /// The tasks whose work the program reads: `work(triage)`.
     pub asked: std::collections::BTreeSet<String>,
     /// `import "other.leash"`, relative to the importing file.
@@ -5677,6 +5689,18 @@ impl AgentDecl {
         let held = var.and_then(|v| std::env::var(v).ok());
         let held = held.filter(|m| !m.trim().is_empty());
         held.map_or_else(|| self.model.clone(), |m| m.trim().to_string())
+    }
+
+    /// This agent as it is on this machine, for one that is asked with no
+    /// task of its own (it makes vectors, it writes down speech): the model
+    /// and the address its variables hold.
+    pub fn here(&self) -> AgentDecl {
+        let mut a = self.clone();
+        a.model = self.model_here();
+        if let Some(var) = &self.url_var {
+            a.url = std::env::var(var).ok().filter(|v| !v.trim().is_empty());
+        }
+        a
     }
 
     /// `agent qwen35 from small { model: ... }`: every setting this agent did

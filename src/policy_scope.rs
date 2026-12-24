@@ -625,7 +625,7 @@ pub fn take_all(
                     .unwrap_or_default();
                 let inside: Vec<&Value> = calls
                     .iter()
-                    .filter(|c| c[0].as_u64().is_some_and(|t| t >= it.start && t <= now))
+                    .filter(|c| within(c[0].as_u64(), it.start, now))
                     .collect();
                 let used = inside
                     .iter()
@@ -676,7 +676,13 @@ pub fn take_all(
                     }
                     let calls = s["calls"].as_array_mut().expect("calls");
                     calls.retain(|c| c[0].as_u64().is_some_and(|t| t >= it.start));
-                    calls.push(json!([now, it.add, short]));
+                    // In the order of their moments, which says who leaves
+                    // the window first.
+                    let last = calls.last().and_then(|c| c[0].as_u64());
+                    let stamp = last
+                        .filter(|t| within(Some(*t), it.start, now))
+                        .map_or(now, |t| t.max(now));
+                    calls.push(json!([stamp, it.add, short]));
                     while calls.len() > SLID_MOST {
                         let first = calls.remove(0);
                         let add = first[1].as_i64().unwrap_or(0);
@@ -722,6 +728,16 @@ pub fn take_all(
         .unwrap_or_default())
 }
 
+/// Whether a call of that moment is in the sliding window from `start` to
+/// `now`. One stamped a little later than `now` is: of many made together,
+/// each reads the clock before it waits for its turn on the board, and is
+/// counted after others that read it later. (Not one from past the whole
+/// length of the window: a server whose clock is wrong holds up nobody.)
+pub(crate) fn within(t: Option<u64>, start: u64, now: u64) -> bool {
+    let len = now.saturating_sub(start);
+    t.is_some_and(|t| t >= start && t <= now.saturating_add(len))
+}
+
 /// As `take_all`, for one counter, over the window `w` as it stands at `at`.
 #[allow(clippy::too_many_arguments)]
 pub fn take(
@@ -761,7 +777,7 @@ pub fn used(board: &dyn Board, id: &str, w: &Window, at: u64, subject: &str) -> 
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .filter(|c| c[0].as_u64().is_some_and(|t| t >= start && t <= at))
+                    .filter(|c| within(c[0].as_u64(), start, at))
                     .map(|c| c[1].as_i64().unwrap_or(0))
                     .fold(0i64, |a, b| a.saturating_add(b));
                 return Ok(json!(sum));

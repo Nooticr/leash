@@ -340,6 +340,7 @@ pub fn report(program: &Program, o: &Options) -> Value {
         // The agent and model of a task at an address, as its attempts say.
         let mut at: HashMap<&str, (String, String)> = HashMap::new();
         let mut models: HashMap<String, String> = HashMap::new();
+        let mut calls: BTreeSet<&str> = BTreeSet::new();
         for e in &events {
             let d = &e["data"];
             let kind = e["kind"].as_str().unwrap_or("");
@@ -357,7 +358,12 @@ pub fn report(program: &Program, o: &Options) -> Value {
                 "agent.turn" | "tool.called" => {}
                 _ => continue,
             }
-            if kind == "tool.called" && d["again"] == true {
+            // Read back from the record after a crash or a refused attempt, a
+            // call is on record a second time, under the same key.
+            let key = d["key"].as_str();
+            if kind == "tool.called"
+                && (d["again"] == true || key.is_some_and(|k| !calls.insert(k)))
+            {
                 continue;
             }
             let (task_agent, task_model) = at.get(addr).cloned().unwrap_or_default();

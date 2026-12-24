@@ -57,6 +57,10 @@ impl Halt {
     pub fn races(&self) -> bool {
         !self.lost.is_empty()
     }
+    /// Whether somebody may tell it to stop.
+    pub fn may_be_asked(&self) -> bool {
+        self.asked.is_some()
+    }
     /// Another way has won. An answer still on its way is of no use to
     /// anyone: it is not waited for, as it is when a run is told to stop.
     pub fn lost(&self) -> bool {

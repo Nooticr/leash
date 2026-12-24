@@ -11421,8 +11421,9 @@ nothing.
 - **What stops.** Nothing new begins: no task, no attempt, no turn of a
   model, no tool call, no question to a person, no `emit`, no `spawn`. A
   `wait` is let go of at once, as is a task that waits on a remote agent.
-  What is already under way on the outside (a model answering, a tool
-  called) is let to finish, because a call that left cannot be unmade; what
+  A model that is writing is not waited for: its connection is closed, what it had written stays
+  on record (`turn.dropped`), and what that cost only its provider knows. A tool that was
+  called is let to finish, because a call that left cannot be unmade; what
   it gives is put on record and nothing follows it. A model that hands in a
   good result as the word comes has its task kept `done`.
 - **During the last step too.** A word that comes while a run's last step is under way
@@ -12340,13 +12341,12 @@ leash serve app/ --host 0.0.0.0 --runs /runs \
   may need it for another reason: a signal that arrived while the run was not
   being played, a run held back by a changed tool, one left under way by a
   process that is gone. It looks only at the runs it
-  has begun or walked and not yet seen end, and those its last full look
-  found not ended: a run done, failed or cancelled is dropped from the
-  list, so a tick costs the runs still going, not every journal the folder
-  keeps. One that waits for a person or for a moment costs a look at the date of
-  its file, and no more. Every journal is read at the start and every 10 minutes,
-  for the runs this process did not see begin (another replica's, or one whose
-  replica stopped). `LEASH_SWEEP_SECS` and `LEASH_RESCAN_SECS` change the two.
+  has begun or walked and not yet seen end, those its last full look
+  found not ended, and those whose name is new in the folder (another
+  replica's): a run done, failed or cancelled is dropped from the
+  list, so a tick costs the names of the folder and the runs still going, not every
+  journal it keeps. One that waits for a person or for a moment costs a look at the date of
+  its file, and no more. Every journal is read at the start and every 10 minutes. `LEASH_SWEEP_SECS` and `LEASH_RESCAN_SECS` change the two.
 
 ### What another service says: `webhook`
 
@@ -14163,8 +14163,8 @@ prints the command if it is not; `leash deploy` never stores credentials.
   one that has been sent is waited for, however long it takes, and the run goes
   on after it. What a way did outside is not undone. Neither a race nor a loop
   may be left with `break` from inside one of its ways. In a `parallel`, a step
-  that fails stops the others where they are: a wait or a question ends, a call
-  or a model's turn already sent is waited for, and no later step begins.
+  that fails stops the others where they are: a wait, a question or a model's turn ends, a call
+  already sent is waited for, and no later step begins.
 - **A workflow that runs itself** says how deep (`depth: 6`, 32 at most): work as deep as
   its data goes through a `queue`, or an `fn` that calls itself.
 - **`now()`** is read to the second, or with `now("ms")` to the millisecond; the moment of a signal is to be carried

@@ -316,9 +316,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 .filter(|e| {
                                     let inside = match it.now {
                                         // Sliding: each call by its own moment.
-                                        Some(now) => e["data"]["now"]
-                                            .as_u64()
-                                            .is_some_and(|t| t >= it.start && t <= now),
+                                        Some(now) => {
+                                            ps::within(e["data"]["now"].as_u64(), it.start, now)
+                                        }
                                         None => e["data"]["start"] == it.start,
                                     };
                                     e["data"]["ok"] == true && inside

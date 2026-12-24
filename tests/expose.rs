@@ -403,7 +403,7 @@ fn an_endpoint_answers_over_http() {
         // Sent bare, as another service would take them: told where they go.
         (
             json!({"item": "x"}),
-            "They are sent under `inputs`: {\"inputs\": {name: value}}",
+            "a workflow's inputs are sent under `inputs`",
         ),
     ] {
         let (code, v, _) = call("POST", &format!("{base}/quote"), &[], Some(body));

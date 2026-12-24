@@ -1337,7 +1337,8 @@ fn the_sweeper_watches_the_runs_not_over_and_still_finds_the_others() {
 fn the_runs_of_a_server_that_dies_are_taken_up_by_another() {
     let dir = project("dies");
     let runs = dir.join("runs");
-    let env = [("LEASH_SWEEP_SECS", "1"), ("LEASH_RESCAN_SECS", "2")];
+    // At its next look, and not once it reads the whole folder again.
+    let env = [("LEASH_SWEEP_SECS", "1"), ("LEASH_RESCAN_SECS", "600")];
     let mut a = serve(&dir, &runs, &[], &env);
     let b = serve(&dir, &runs, &[], &env);
     let naps: Vec<String> = (0..5).map(|_| start(&a, "nap", json!({}))).collect();

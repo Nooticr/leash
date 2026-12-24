@@ -76,6 +76,18 @@ fn claimed(ty: &Type, f: &File) -> bool {
     }
 }
 
+/// The names under which the questions of these steps are answered.
+fn asks_in(steps: &[Step]) -> Vec<String> {
+    let mut out = vec![];
+    for s in steps {
+        if let Step::Ask(a) = s {
+            out.push(a.out_name.clone());
+        }
+        out.extend(s.blocks().into_iter().flat_map(|b| asks_in(b)));
+    }
+    out
+}
+
 /// " (did you mean `x`?)" when a known name is one or two keystrokes away.
 pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
     fn distance(a: &str, b: &str) -> usize {
@@ -4255,7 +4267,7 @@ impl<'a> Checker<'a> {
                     | TestStep::Pick(n, _, _, _)
                     | TestStep::Trusted(n, _)
                         if !tasks.contains(n.as_str()) && !made_tasks.contains(n.as_str()) => {
-                        self.err(t.line, format!("test \"{}\": no task `{n}`", t.name))
+                        self.err(t.line, format!("test \"{}\": `task {n}`: no task `{n}`", t.name))
                     }
                     // What the engine works out itself is not said for it.
                     // What touches the machine's files may be: a test then
@@ -4276,7 +4288,7 @@ impl<'a> Checker<'a> {
                         );
                     }
                     TestStep::Tool(n, _, _) if !self.tools.contains(n.as_str()) => {
-                        self.err(t.line, format!("test \"{}\": no tool `{n}`", t.name))
+                        self.err(t.line, format!("test \"{}\": `tool {n}`: no tool `{n}`", t.name))
                     }
                     TestStep::GivenKept(n, _, _)
                         if self.f.memory(n).is_none()
@@ -4381,7 +4393,7 @@ impl<'a> Checker<'a> {
                     {
                         self.err(
                             *line,
-                            format!("test \"{}\": no task or ask `{n}` to answer", t.name),
+                            format!("test \"{}\": `answer {n}`: no task or ask `{n}` to answer", t.name),
                         )
                     }
                     TestStep::AnswerQueued(tool, _, edits, line) => {
@@ -4419,7 +4431,23 @@ impl<'a> Checker<'a> {
                             })
                             .map(|k| format!("`answer {} with approve`", k.name))
                             .collect();
+                        // What a workflow offered as a tool asks itself goes
+                        // by the name of its own `ask`.
+                        let own: Vec<String> = (self.f.offered_workflow(n))
+                            .map(|w| asks_in(&w.body.steps))
+                            .unwrap_or_default()
+                            .iter()
+                            .map(|a| format!("`answer {a} with ...`"))
+                            .collect();
                         let hint = match (by.is_empty(), full.is_some()) {
+                            _ if !own.is_empty() => format!(
+                                ": what `{n}` asks is answered by the name its `ask` gives the answer, {}{}",
+                                own.join(" or "),
+                                match by.is_empty() {
+                                    true => String::new(),
+                                    false => format!(", and a question about the call itself by the task whose agent makes it, {}", by.join(" or ")),
+                                }
+                            ),
                             (false, _) => format!(
                                 ": a question about a call to `{n}` is answered by the name of the task whose agent makes it, {}",
                                 by.join(" or ")
@@ -4431,7 +4459,7 @@ impl<'a> Checker<'a> {
                         };
                         self.err(
                             t.line,
-                            format!("test \"{}\": no task or ask `{n}` to answer{hint}", t.name),
+                            format!("test \"{}\": `answer {n}`: no task or ask `{n}` to answer{hint}", t.name),
                         )
                     }
                     TestStep::Expect(e, line) => {
@@ -6763,6 +6791,12 @@ impl<'a> Checker<'a> {
         let judges_alone = !none && hard.all(|e| matches!(e, Ensure::Judge(..)));
         if none && !(t.unchecked_ok && self.closed(&t.out_type, 0)) {
             let closed = self.closed(&t.out_type, 0);
+            let long = match t.out_type.solid() {
+                Type::Text => format!("{}.words <= 200", t.out_name),
+                Type::List(_) => format!("{}.len <= 20", t.out_name),
+                _ => format!("{}...", t.out_name),
+            };
+            let said = format!(". `unchecked: ok` takes a result as it comes where its type lists what it may be (a few texts, true or false), and this one may say anything: say what it must hold, or at least how long it may be (`ensure {long}`)");
             self.err(
                 t.line,
                 format!(
@@ -6776,7 +6810,7 @@ impl<'a> Checker<'a> {
                     if closed {
                         " (its result is choices alone: `unchecked: ok` takes it as it comes)"
                     } else if t.unchecked_ok {
-                        ". `unchecked: ok` takes a result as it comes where its type lists what it may be (a few texts, true or false), and this one may say anything: say what it must hold, or at least how long it may be (`ensure reply.words <= 200`)"
+                        said.as_str()
                     } else {
                         ""
                     }
@@ -7340,7 +7374,15 @@ impl<'a> Checker<'a> {
             }
             for (name, _) in &x.args {
                 if !known.contains(name) {
-                    let hint = near(name, known.iter().map(String::as_str));
+                    // Which agent a workflow works with is its own to say:
+                    // the model that calls it is not told of one.
+                    let agent = (self.f.offered_workflow(&x.tool))
+                        .and_then(|w| w.params.iter().find(|p| p.name == *name))
+                        .is_some_and(|p| p.ty == Type::Agent);
+                    let hint = match agent {
+                        true => String::from(" that `tools:` can give: it takes an agent, and as a tool the workflow works with the one it says itself (`= writer`). Offer a workflow that passes the agent on (`run draw(what, who)`)"),
+                        false => near(name, known.iter().map(String::as_str)),
+                    };
                     self.err(x.line, format!("`{}` has no input `{name}`{hint}", x.tool));
                 }
             }

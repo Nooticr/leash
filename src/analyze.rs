@@ -226,7 +226,8 @@ fn place(all: &str, line: usize, message: &str) -> (usize, usize, usize) {
         return (line, c, e);
     }
     // The block opened on the line: its lines, until its braces close.
-    let mut depth: i64 = 0;
+    // What is said of a test may be of any line under its `run`.
+    let mut depth: i64 = i64::from(message.starts_with("test \"") && !first.contains('{'));
     let mut end = line;
     for (i, text) in lines.iter().enumerate().skip(line - 1).take(80) {
         end = i + 1;

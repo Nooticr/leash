@@ -109,6 +109,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 false => sect,
             };
             if nth <= r.count {
+                self.tried_enough(&format!("call {}", c.tool), nth)?;
                 let waits = match r.wait {
                     Some(Some(ms)) => ms,
                     Some(None) => f["wait_ms"].as_u64().unwrap_or(60_000),

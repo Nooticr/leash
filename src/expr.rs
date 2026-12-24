@@ -1535,6 +1535,11 @@ pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
                     None => return Err(format!("{name} has no `{field}`")),
                 }
             }
+            // What could not be sent is known here, and in a test, and not
+            // only once somebody asks for the page.
+            if name == crate::endpoint::REPLY {
+                crate::endpoint::may_be_sent(v)?;
+            }
             true
         }
     };
@@ -1542,7 +1547,20 @@ pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
         return Ok(());
     }
     let got = short(v, 40);
+    let endings = match t {
+        Type::Audio => Some(&crate::media::AUDIO[..]),
+        Type::Image => Some(&crate::media::IMAGE[..]),
+        Type::Video => Some(&crate::seen::VIDEO[..]),
+        Type::Document => Some(&crate::seen::DOCUMENT[..]),
+        Type::Model3D => Some(&crate::seen::MODEL3D[..]),
+        _ => None,
+    };
     Err(match v {
+        Value::String(_) if endings.is_some() => format!(
+            "expected {}, a file whose name ends as one does (.{}), got {got}",
+            type_name(t),
+            endings.unwrap_or_default().join(", .")
+        ),
         // `12` written as a text looks like the number that was wanted.
         Value::String(_) if matches!(t, Type::Int | Type::Number | Type::Bool) => {
             format!("expected {}, got the text \"{got}\"", type_name(t))

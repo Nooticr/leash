@@ -269,8 +269,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             d
         };
-        let within = h.within.as_deref().unwrap_or(crate::lock::PATIENCE);
-        let patience = expr::duration_ms(within).unwrap_or(0).max(0) as u64;
+        let (patience, within) = self.patience(h)?;
         let fail = |m: String| Stop::Failed(format!("`hold {}`: {m}", h.names()));
         let mut taken = self.journal.recorded(a, "lock.taken", n).is_some();
         let began = Instant::now();
@@ -528,7 +527,7 @@ fn late_said(h: &Hold, by: &Value) -> Stop {
     Stop::Failed(format!(
         "`hold {}`: not had within {}: {}. A run that died without letting go holds it until it is played again, or until a person frees it (`leash locks <program>`)",
         h.names(),
-        h.within.as_deref().unwrap_or(crate::lock::PATIENCE),
+        h.patience(),
         crate::lock::who(by)
     ))
 }

@@ -32,7 +32,7 @@ async function ask(path, body, more) {
 // ---- a value, asked for by its form ---------------------------------------------
 
 const title = (name) => { const t = String(name).replace(/_/g, " ").trim(); return t.charAt(0).toUpperCase() + t.slice(1); };
-const sentence = (t) => (t ? t.charAt(0).toUpperCase() + t.slice(1) + (/[.!?:]$/.test(t) ? "" : ".") : "");
+const sentence = (t) => (/^\w+:\/\//.test(t) ? t : t ? t.charAt(0).toUpperCase() + t.slice(1) + (/[.!?:]$/.test(t) ? "" : ".") : "");
 let ids = 0;
 
 /// `12.5` in euros is `12.50`. What has too many is left for the server to refuse.

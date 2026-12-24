@@ -1577,17 +1577,21 @@ impl Journal {
         // decline to answer it, and the step ends as a refused approval does. Not offered in
         // its `choices`, so a host that reads them as the words to pick is unchanged; the
         // question says it takes one (`context.declines`).
-        let declined = answer == "reject"
-            && d["choices"] == json!(["provide"])
-            && d["context"]["declines"] == true;
+        let may_decline = d["choices"] == json!(["provide"]) && d["context"]["declines"] == true;
+        let declined = may_decline && answer == "reject";
         if !declined
             && !d["choices"]
                 .as_array()
                 .is_some_and(|c| c.iter().any(|x| x == answer))
         {
             return Err(format!(
-                "`{answer}` is not offered here: choose {}",
-                list(&d["choices"])
+                "`{answer}` is not offered here: choose {}{}",
+                list(&d["choices"]),
+                if may_decline {
+                    ", or `reject` to decline to answer"
+                } else {
+                    ""
+                }
             ));
         }
         if answer == "provide" {

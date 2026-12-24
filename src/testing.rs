@@ -139,7 +139,7 @@ fn tried(events: &[Value]) -> HashMap<String, Stand> {
 type Open = Arc<Mutex<HashMap<String, Result<Vec<usize>, String>>>>;
 
 /// A failure written as a service gives it, `fails "503 busy"`: the status is
-/// one, as in a real run, where the engine writes `HTTP 503 from ...`.
+/// one, as in a real run, where the engine writes `HTTP 503 from ...: busy`.
 fn as_a_service(said: String) -> String {
     let status = said.split(|c: char| !c.is_ascii_digit()).next();
     match status.and_then(|d| d.parse::<u16>().ok()) {
@@ -148,6 +148,17 @@ fn as_a_service(said: String) -> String {
         }
         _ => said,
     }
+}
+
+/// Whether a tool that may give nothing (`-> Order?`) was told that there is
+/// no such thing: its answer is `none` then, in a test as in a run.
+fn nothing_there(file: &File, full: &str, said: &str) -> bool {
+    let of_an_api = |set: &str| (file.tools.iter()).any(|e| e.name == set && !e.apis.is_empty());
+    matches!(crate::failure::status_of(said), Some(404 | 410))
+        && full.split_once('.').is_some_and(|(set, _)| of_an_api(set))
+        && file
+            .contract(full)
+            .is_some_and(|t| matches!(t.output, Some(crate::ast::Type::Optional(_))))
 }
 
 /// How many runs a test looks for were begun, of that workflow and with those
@@ -965,7 +976,13 @@ impl Host for TestHost<'_> {
                     said = then;
                 }
                 match said {
-                    ToolSays::Fails(e) => Err(as_a_service(text_in(self.file, e, &Value::Null)?)),
+                    ToolSays::Fails(e) => {
+                        let why = as_a_service(text_in(self.file, e, &Value::Null)?);
+                        match nothing_there(self.file, full, &why) {
+                            true => Ok(Value::Null),
+                            false => Err(why),
+                        }
+                    }
                     said => eval_in(self.file, said.expr(), &Value::Null),
                 }
             }
@@ -1821,6 +1838,20 @@ fn wake(asleep: &mut [Asleep], with: &With, skew: u64) -> Vec<String> {
         one.own = swap_own(&with.asked, theirs);
     }
     unscripted
+}
+
+/// Whether a line of a test reads how the run ended, or that something in it
+/// failed: one whose run fails unsaid is not one that holds.
+fn speaks_of_failing(s: &TestStep) -> bool {
+    fn it(e: &Expectation) -> bool {
+        match e {
+            Expectation::Outcome(_) | Expectation::FailedFor(_) => true,
+            Expectation::Event(kind, _) => kind.contains("fail"),
+            Expectation::Count(of, _) => it(of),
+            _ => false,
+        }
+    }
+    matches!(s, TestStep::Expect(e, _) if it(e))
 }
 
 /// At how many moments one `later` stops, at most: what is left of it then
@@ -3063,6 +3094,17 @@ fn play_run<'f>(
     for t in &unscripted {
         report.failures.push(t.clone());
     }
+    // It was stopped as it would have gone on for ever: that is no failure
+    // the test may expect.
+    if state == "failed" && reason.starts_with(crate::runtime::HAS_ENOUGH) {
+        report.failures.push(reason.clone());
+    } else if state == "failed" && !test.steps.iter().any(speaks_of_failing) {
+        // Where nothing is said of it, whoever reads the test would think
+        // the run did its work.
+        report.failures.push(format!(
+            "the run failed, and no line of the test says it does (`expect failed \"...\"`): {reason}"
+        ));
+    }
     let counted = |tool: &str| {
         let of = |e: &Expectation| matches!(e, Expectation::CalledTimes(c, _) if c.tool == tool);
         test.steps
@@ -3541,12 +3583,14 @@ fn play_run<'f>(
             },
             Expectation::Told(task, text) => {
                 let told: Vec<&Exchange> = report.said.iter().filter(|x| &x.task == task).collect();
+                // In its messages, or in what stands above them (`system:`).
                 let hears = |x: &&&Exchange| {
                     let mut all = x.messages.iter();
-                    all.any(|(who, m)| {
-                        ["engine", "submit", "user", "assistant"].contains(who)
-                            && m.contains(text.as_str())
-                    })
+                    x.system.contains(text.as_str())
+                        || all.any(|(who, m)| {
+                            ["engine", "submit", "user", "assistant"].contains(who)
+                                && m.contains(text.as_str())
+                        })
                 };
                 let times = told.iter().filter(hears).count();
                 if let Some(n) = many {

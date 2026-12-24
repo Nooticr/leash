@@ -1028,6 +1028,14 @@ pub struct Hole {
 /// The most waits a test sleeps through.
 const MOST_NAPS: usize = 10_000;
 
+/// How the words begin that end a test which would go on for ever: they are
+/// about the test, and no failure of the run it may expect.
+pub(crate) const HAS_ENOUGH: &str = "the test has ";
+
+/// The most times a test tries one step again: a step that fails each time
+/// has shown by then what it does.
+const MOST_TRIES: u32 = 1_000;
+
 /// `'a` is how long the program lives, `'h` how long this host is lent for:
 /// a loop played side by side lends each item's runtime a host of its own.
 pub struct Runtime<'a, 'h> {
@@ -4646,7 +4654,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             self.naps += 1;
                             if self.naps > MOST_NAPS {
                                 return Err(Stop::Failed(format!(
-                                    "the test has slept through {MOST_NAPS} waits and the run is not over: what it waits for does not come. A run it begins goes on until the test says how it ends (`given job(\"id\") done after 3s returns ...`), and `repeat up to 100 until ...` ends by itself"
+                                    "{HAS_ENOUGH}slept through {MOST_NAPS} waits and the run is not over: what it waits for does not come. A run it begins goes on until the test says how it ends (`given job(\"id\") done after 3s returns ...`), and `repeat up to 100 until ...` ends by itself"
                                 )));
                             }
                         }
@@ -6533,7 +6541,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         from_tool: bool,
     ) -> Result<crate::seen::Shown, String> {
         let file: &File = self.file;
-        let ear = agent.hears.as_deref().and_then(|h| file.agent(h)).cloned();
+        let ear = agent.hears.as_deref().and_then(|h| file.agent(h));
+        let ear = ear.map(crate::ast::AgentDecl::here);
         let mut showing = crate::seen::Showing::for_agent(file, agent, self.host.live());
         if from_tool {
             let root = file.root.clone().unwrap_or_else(|| PathBuf::from("."));
@@ -7215,6 +7224,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let n = counts.get(&key).copied().unwrap_or(0);
                     let r = failure::retries(c.acts);
                     if n <= r.count + granted_kind.get(&key).copied().unwrap_or(0) {
+                        self.tried_enough(&format!("task {}", t.name), n)?;
                         // Each retry is held back as the section says: its
                         // `wait`, and its `backoff` doubled each time.
                         let said = last["wait_ms"].as_u64();
@@ -7434,7 +7444,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
             return Ok(());
         }
         self.stop_here()?;
-        let parked = ms > HOLD_PARKS_PAST_MS || self.leaves(ms);
+        // In a test that says how time goes by, a hold takes its time as a
+        // `wait` does; so does one of a way of a race. (Not a short one, of
+        // the seconds a service is given to come back: a `later` is about
+        // what the program waits for.)
+        let parked = ms > HOLD_PARKS_PAST_MS
+            || ((self.racing || self.timed) && self.no_sleep && ms > 100_000)
+            || self.leaves(ms);
         let fresh = self.journal.recorded(&at, "wait.started", 0).is_none();
         self.emit(
             &at,
@@ -7466,6 +7482,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         self.emit(&at, p, "wait.done", 0, json!({"why": "retry"}));
         Ok(())
+    }
+
+    /// A step that fails each time a test plays it, and may be tried again a
+    /// million times, would hold the test up for ever.
+    fn tried_enough(&self, step: &str, times: u32) -> R<()> {
+        if !self.no_sleep || times < MOST_TRIES {
+            return Ok(());
+        }
+        Err(Stop::Failed(format!(
+            "{HAS_ENOUGH}tried `{step}` {MOST_TRIES} times, it failed each time, and the program may try it again: say how long the test looks on (`later 10m`, then `expect waiting`), or have it answer in the end (`fails \"503 busy\" then returns ...`)"
+        )))
     }
 
     /// In a test, `task draft takes 20m returns ...`: the answer is there once
@@ -9307,9 +9334,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         self.flying.fetch_sub(1, Ordering::SeqCst);
                     }
                     // Another way of its race came in while the model was
-                    // answering: nobody waits for it, and what it cost is
-                    // known to its provider only.
-                    let lost = self.halted().is_some() && self.halt.lost();
+                    // answering, or the run was told to stop: nobody waits
+                    // for it, and what it cost is known to its provider only.
+                    let lost = self.halted().is_some();
                     let begun: Option<crate::work::Partial> =
                         begun.and_then(|b| b.lock().ok().map(|b| b.clone()));
                     let so_far = begun.map(|b| b.said()).unwrap_or_default();

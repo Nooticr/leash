@@ -789,7 +789,19 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
     t.tests = true;
     for test in f.tests.iter().flat_map(|t| t.plays()) {
         let out = f.workflow(&test.workflow).map(|w| w.out_type.clone());
-        let scopes: Scopes = vec![[("result".to_string(), out)].into_iter().collect()];
+        // What the run left behind it: the notes of its workflow, and the
+        // shared ones. (Not known here, a map's `.len` would be read as the
+        // value under a key of that name.)
+        let mut left: HashMap<String, Ty> = HashMap::new();
+        let own = f.workflow(&test.workflow).map(|w| &w.body.notes);
+        for n in own.into_iter().flatten() {
+            left.insert(n.name.clone(), Some(n.ty.clone()));
+        }
+        for set in &f.shared_notes {
+            left.insert(set.name.clone(), Some(Type::Named(set.type_name())));
+        }
+        left.insert("result".to_string(), out);
+        let scopes: Scopes = vec![left];
         let read = |e: &Expr, line: usize, t: &mut Typer| {
             t.expr(e, &scopes, &mut vec![], line);
         };
@@ -5555,6 +5567,9 @@ impl<'a> Typer<'a> {
             }
             Ensure::Judge(parts, _, by, _) => {
                 self.parts(parts, scopes, line);
+                let judges = by.iter().flat_map(|b| &b.agents).filter(|r| !r.handed);
+                let judges = judges.map(|r| r.name.clone());
+                self.settled.agents_named.extend(judges);
                 // What a judge is shown: pictures, and texts that stand for
                 // what is not one (a transcript).
                 if let Some((e, src)) = by.as_ref().and_then(|b| b.with.as_ref()) {
@@ -5592,6 +5607,9 @@ impl<'a> Typer<'a> {
         line: usize,
     ) -> Ty {
         let agent = self.f.agent(name)?;
+        if !self.tests {
+            self.settled.agents_held.insert(name.to_string());
+        }
         let ordered =
             crate::link::in_order("", args, names, &agent.params).unwrap_or_else(|_| args.to_vec());
         for (x, p) in ordered.iter().zip(&agent.params) {
@@ -5645,6 +5663,7 @@ impl<'a> Typer<'a> {
                 ),
             );
         }
+        self.settled.agents_named.insert(r.name.clone());
         let agent = self.f.agent(&r.name);
         for (i, x) in r.args.iter().enumerate() {
             let got = self.expr(x, scopes, &mut vec![], r.line);
@@ -6056,6 +6075,9 @@ impl<'a> Typer<'a> {
         for on in &h.on {
             self.held(on, scopes, h.line);
         }
+        if let Some(w) = &h.within {
+            self.lasts(&w.how, scopes, h.line, "a lock is waited for");
+        }
         // With no name, what it yields is the block's around it.
         if h.bind.is_some() {
             self.yields.push(vec![]);
@@ -6171,6 +6193,9 @@ impl<'a> Typer<'a> {
                 }
                 if let Some(by) = &t.by {
                     self.agent_ref(by, scopes);
+                }
+                if let Some(b) = t.best.as_ref().filter(|b| !b.by.handed) {
+                    self.settled.agents_named.insert(b.by.name.clone());
                 }
                 self.media_task(t, scopes);
                 self.files_read(t, scopes);

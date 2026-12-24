@@ -754,6 +754,8 @@ fn waiting(j: &Journal) -> Vec<(String, String, Value)> {
 ///   for a value, the same type, spelled out down to its fields. A type that
 ///   only grew a field is another type: an answer given to one is not
 ///   always one of the other;
+/// - for a step that waits to be tried again, or for room under a limit: a
+///   step at that address;
 /// - for a `wait`: nothing more. Its moment is on record and stays; the time
 ///   written in the new program is for a `wait` not begun yet.
 fn check_waiting(
@@ -761,10 +763,28 @@ fn check_waiting(
     program: &Program,
     now: &HashMap<String, Point>,
     was: Option<&HashMap<String, Point>>,
+    steps: &Places,
     problems: &mut Vec<String>,
 ) {
     for (addr, path, ev) in waiting(j) {
         let d = &ev["data"];
+        // Held back inside a step, before it is tried again or until a limit
+        // has room (`1.2#limit31`): no step of its own, and the one it holds
+        // back has not been done.
+        if let (Some((step, _)), "wait.started") =
+            (addr.split_once('#'), ev["kind"].as_str().unwrap_or(""))
+        {
+            if !steps.contains_key(step) {
+                let what = match d["why"].as_str() {
+                    Some("limit") => "for room under a limit of the policy",
+                    _ => "before it is tried again",
+                };
+                problems.push(format!(
+                    "`{path}` ({step}) waits {what}, and the program has nothing at that place any more"
+                ));
+            }
+            continue;
+        }
         let here = now.get(&addr);
         match (ev["kind"].as_str().unwrap_or(""), here) {
             ("ask.waiting", Some(Point::Ask { role, name, approval, ty, out_type })) => {
@@ -944,7 +964,7 @@ pub fn prove(
     let behind = on
         .as_ref()
         .and_then(|p| p.file.workflow(&name).map(|w| points_of(p, w, &j.events)));
-    check_waiting(j, program, &ahead, behind.as_ref(), &mut problems);
+    check_waiting(j, program, &ahead, behind.as_ref(), &now, &mut problems);
     problems.dedup();
     let mut proof = Proof {
         from: old,

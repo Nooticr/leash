@@ -268,7 +268,7 @@ fn branches(
 /// `hold account(id) { ... } else { ... }`: what is played while the locks
 /// are held, and what is instead when they cannot be had in time.
 fn hold(f: &File, h: &Hold, addr: &str, depth: usize, idx: &str, agent: Option<&str>) -> Node {
-    let within = h.within.as_deref().unwrap_or(crate::lock::PATIENCE);
+    let within = h.patience();
     let mut n = Node::new(
         format!("{addr}.{}{idx}", h.num),
         &format!("hold {}", h.names()),

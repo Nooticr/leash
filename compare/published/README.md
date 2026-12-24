@@ -225,6 +225,8 @@ have besides is a run that goes on after a crash, and a check before it starts.
   that the compiler now holds to be somebody else's. `sixth/langgraph-functional-api` had a `main` that nothing used.
   And six tests of five programs (`langgraph-fault-tolerance` of the first three rounds, `inngest-issue-triage`, `langchain-browser-use`
   of the seventh) kept an answer for a call that was never made, which a test may no longer do in silence.
+  `seventh/temporal-weather-mcp` said that its tool may answer nothing (`-> Json?`), and then an address that is not there (404)
+  is that nothing, in a run and now in a test too: it says `-> Json`, and is asked again as its page has it.
 - The texts, prompts and styles in these programs are those of the pages they follow, and belong to their authors.
 
 ## Play them again

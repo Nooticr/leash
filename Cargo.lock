@@ -1026,6 +1026,7 @@ dependencies = [
  "bytes",
  "chrono",
  "chrono-tz",
+ "encoding_rs",
  "flate2",
  "globset",
  "html2text",

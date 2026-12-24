@@ -4551,7 +4551,7 @@ there once the block ends, by its name.
 - A `let`, `ensure`, `yield`, `fail`, `return`, `break` or `continue` is refused
   in the first form, where it would follow nothing.
 - A branch may hold any step, but hands nothing out: no `yield`, no `return`.
-- When a branch fails, the workflow fails, and the others are stopped: a wait or a question ends there, a call or a model's answer under way is let finish, and no later step of theirs begins.
+- When a branch fails, the workflow fails, and the others are stopped: a wait, a question or a model's answer ends there, a call under way is let finish, and no later step of theirs begins.
 - Two steps, or two branches, may not give the same name.
 
 **Example.**

@@ -354,8 +354,8 @@ reaches the run whoever plays it: this process, a server, another machine on
 the same disk. What it does:
 
 - **Nothing new begins**: no task, no model turn, no tool call, no question,
-  no `emit`, no `spawn`. What is already under way outside (a model
-  answering, a tool called) is let finish, because a call that left cannot
+  no `emit`, no `spawn`. A model that is writing is cut off: nobody will
+  read it. A tool that was called is let finish, because a call that left cannot
   be unmade.
 - **Every workflow under way plays its `on cancel`**, then its `on
   finalize`, innermost first. The refund's `on cancel` told the owner; the

@@ -1499,6 +1499,9 @@ struct SweepState {
     /// So is one left under way by a process that is gone, which has been
     /// taken up from there once already.
     still: std::collections::HashMap<String, Still>,
+    /// The journals this server did not write and has looked at once since
+    /// its last full look: a new name in the folder is another server's run.
+    met: std::collections::HashSet<String>,
 }
 
 /// When a journal was last written and how long it was, and when the board
@@ -1643,9 +1646,32 @@ fn sweep_once(sweeper: &Arc<Server>, st: &mut SweepState, full_every: Duration, 
         }));
         ids.sort();
         ids.dedup();
+        st.met.clear();
         ids
     } else {
-        lock(&sweeper.watch).iter().cloned().collect()
+        // The names in the folder that this server knows nothing of: runs
+        // that another one has begun since. Were it to die, they are looked
+        // after from here. The names alone are read, and each such journal
+        // once.
+        let mut ids: Vec<String> = lock(&sweeper.watch).iter().cloned().collect();
+        let names = std::fs::read_dir(&sweeper.runs).into_iter().flatten();
+        let found: Vec<String> = (names.flatten())
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
+            .map(|p| p.to_string_lossy().to_string())
+            .collect();
+        for path in crate::serve_ops::unknown(found) {
+            let id = std::path::Path::new(&path).file_stem();
+            let Some(id) = id.and_then(|s| s.to_str()).map(String::from) else {
+                continue;
+            };
+            if st.met.insert(id.clone()) {
+                ids.push(id);
+            }
+        }
+        ids.sort();
+        ids.dedup();
+        ids
     };
     let written = |p: &std::path::Path| p.metadata().and_then(|m| Ok((m.modified()?, m.len())));
     let board = std::path::Path::new(&sweeper.runs).join("board.json");
@@ -5559,6 +5585,13 @@ fn resume_unfinished(server: &Arc<Server>) {
     }
 }
 
+/// What a call that begins a run says and nobody reads: passed over, the run
+/// would begin with what its inputs are when they are not given.
+fn beside_inputs(body: &Value, known: &[&str]) -> Option<String> {
+    let k = (body.as_object()?.keys()).find(|k| !known.contains(&k.as_str()))?;
+    Some(format!("`{k}` is read from nowhere here: a workflow's inputs are sent under `inputs`, {{\"inputs\": {{\"{k}\": ...}}}}"))
+}
+
 fn start(server: &Arc<Server>, stream: &Conn, req: &Request) -> std::io::Result<()> {
     let b = &req.body;
     if !b.is_object() {
@@ -5567,6 +5600,10 @@ fn start(server: &Arc<Server>, stream: &Conn, req: &Request) -> std::io::Result<
             400,
             &json!({"error": "the body must be a JSON object: {workflow, inputs, context, as}"}),
         );
+    }
+    let known = ["workflow", "inputs", "context", "as", "who", "key"];
+    if let Some(m) = beside_inputs(b, &known) {
+        return respond(stream, 400, &json!({"error": m}));
     }
     let wf = match server.program.startable(b["workflow"].as_str()) {
         Ok(w) => w,
@@ -7687,6 +7724,10 @@ fn may_go_to(file: &crate::ast::File, to: &str) -> bool {
         && crate::egress::rules(file, None).names_host(host, false)
 }
 
+/// What a caller is told of a failure the program has no words for: the rest
+/// is for whoever follows the run.
+const NOT_SAID: &str = "something went wrong here";
+
 /// A request to a `route`: it begins a run, and is answered by what the run
 /// returns.
 fn routed(
@@ -7787,10 +7828,19 @@ fn routed(
     let mut wait = Duration::from_millis(endpoint::wait_ms(e));
     if !e.streams.is_empty() {
         let feed = crate::aloud::Feed::new(file, (wf, e), &path, &id, 0);
-        if how == Reply::Json {
-            return caller_events(stream, feed, None, &headers);
-        }
-        if words_as_written(stream, feed, wait, &headers)? {
+        let sent = match how {
+            // Why it failed, as a route says it: in the program's own words.
+            Reply::Json => {
+                let why = || {
+                    let v = view_after(file, &path, &id, e, Duration::ZERO);
+                    let why = v["why"].as_str().unwrap_or(NOT_SAID);
+                    why.to_string()
+                };
+                events_as_they_come(stream, feed, None, &headers, Some(&why))?
+            }
+            _ => words_as_written(stream, feed, wait, &headers)?,
+        };
+        if sent {
             return Ok(());
         }
         // Nothing was written that it could be sent: it is answered whole.
@@ -7826,19 +7876,19 @@ fn routed(
                     "leash: `{}`: a run answered with the status {status}: it is from 200 to 599",
                     e.path
                 );
-                return reply_no(stream, 500, how, "something went wrong here", &headers);
+                return reply_no(stream, 500, how, NOT_SAID, &headers);
             }
             if let Some(to) = result["location"].as_str() {
                 if !may_go_to(file, to) {
                     eprintln!("leash: `{}`: a run sent its caller to {to:?}: a `location` is a path of this server (`/orders/7`), or an https address of a host an `egress allow` names", e.path);
-                    return reply_no(stream, 500, how, "something went wrong here", &headers);
+                    return reply_no(stream, 500, how, NOT_SAID, &headers);
                 }
                 headers.push(("location", to.to_string()));
             }
             let own = result["type"].as_str();
             if own.is_some_and(|t| !endpoint::media_type(t)) {
-                eprintln!("leash: `{}`: a run answered with the type {}: it is written as in \"text/xml\"", e.path, result["type"]);
-                return reply_no(stream, 500, how, "something went wrong here", &headers);
+                eprintln!("leash: `{}`: a run answered with the type {}: it is written as in \"text/xml\" or \"text/plain; version=0.0.4\"", e.path, result["type"]);
+                return reply_no(stream, 500, how, NOT_SAID, &headers);
             }
             // JSON the workflow wrote itself is sent as it is.
             let body = match result["body"].as_str() {
@@ -7851,7 +7901,7 @@ fn routed(
         "failed" => {
             // In the program's own words, where it has some; the rest is for
             // whoever follows the run.
-            let why = v["why"].as_str().unwrap_or("something went wrong here");
+            let why = v["why"].as_str().unwrap_or(NOT_SAID);
             reply_no(stream, 500, how, why, &headers)
         }
         "cancelled" => reply_no(stream, 503, how, "this was stopped", &headers),
@@ -7975,6 +8025,11 @@ fn exposed(
                     &headers,
                 );
             }
+            // What stands beside `inputs` would be passed over, and the run
+            // begin with what its inputs are when nothing is given.
+            if let Some(m) = beside_inputs(&req.body, &["inputs"]) {
+                return respond_with(stream, 400, &json!({"error": m}), &headers);
+            }
             let key = req.headers.get("idempotency-key").map(String::as_str);
             let who = caller(req);
             match start_exposed(
@@ -7987,14 +8042,9 @@ fn exposed(
                 req.token.as_deref(),
                 Value::Null,
             ) {
-                Err((code, mut m, retry)) => {
+                Err((code, m, retry)) => {
                     if let Some(secs) = retry {
                         headers.push(("retry-after", secs.to_string()));
-                    }
-                    // The inputs sent bare, as many an API takes them.
-                    let bare = req.body.as_object().filter(|b| !b.contains_key("inputs"));
-                    if code == 400 && bare.is_some_and(|b| !b.is_empty()) {
-                        m.push_str(". They are sent under `inputs`: {\"inputs\": {name: value}}");
                     }
                     respond_with(stream, code, &json!({"error": m}), &headers)
                 }
@@ -8039,10 +8089,9 @@ fn exposed(
         }
         ("GET", ["runs", id, "events"]) => match exposed_run(server, e, id) {
             Some(path) => {
-                let after = req
-                    .headers
-                    .get("last-event-id")
-                    .and_then(|v| v.parse::<usize>().ok())
+                let after = (req.headers.get("last-event-id").map(String::as_str))
+                    .or_else(|| query_value(&req.query, "after"))
+                    .and_then(|v| v.trim().parse::<usize>().ok())
                     .unwrap_or(0);
                 let feed = crate::aloud::Feed::new(file, (wf, e), &path, id, after);
                 caller_events(stream, feed, None, &headers)
@@ -9215,21 +9264,54 @@ fn words_as_written(
 
 /// The run as it happens, as its caller is shown it: server-sent events,
 /// each numbered by its place in the run, so a reader who lost the line
-/// picks up where it was (`Last-Event-ID`).
+/// picks up where it was (`Last-Event-ID`, or `?after=`).
 fn caller_events(
+    stream: &Conn,
+    feed: crate::aloud::Feed,
+    began: Option<Value>,
+    headers: &[(&str, String)],
+) -> std::io::Result<()> {
+    events_as_they_come(stream, feed, began, headers, None).map(|_| ())
+}
+
+/// The same, for a route as well: `why` says there what a run that failed is
+/// said to have failed for. A route's answer has a status of its own, so its
+/// first event waits until the run has begun a task or said something: one
+/// that ends, or asks somebody, before that is answered whole (false).
+fn events_as_they_come(
     mut stream: &Conn,
     mut feed: crate::aloud::Feed,
     began: Option<Value>,
     headers: &[(&str, String)],
-) -> std::io::Result<()> {
-    stream.write_all(stream_head(headers).as_bytes())?;
+    why: Option<&dyn Fn() -> String>,
+) -> std::io::Result<bool> {
+    let mut open = why.is_none();
+    if open {
+        stream.write_all(stream_head(headers).as_bytes())?;
+    }
     if let Some(began) = began {
         write!(stream, "event: started\ndata: {began}\n\n")?;
     }
     stream.flush()?;
     let mut spoke = std::time::Instant::now();
     loop {
-        let all = feed.more();
+        let mut all = feed.more();
+        if !open {
+            let first = all.first().map(|(_, v)| v["type"].as_str().unwrap_or(""));
+            if matches!(first, Some("done" | "failed" | "cancelled" | "ask")) {
+                return Ok(false);
+            }
+            // One that is long about it is told that it was heard.
+            if first.is_some() || spoke.elapsed() > Duration::from_secs(10) {
+                stream.write_all(stream_head(headers).as_bytes())?;
+                open = true;
+            }
+        }
+        if let Some(why) = why {
+            for (_, v) in all.iter_mut().filter(|(_, v)| v["type"] == "failed") {
+                v["error"] = json!(why());
+            }
+        }
         if !all.is_empty() {
             spoke = std::time::Instant::now();
         }
@@ -9246,7 +9328,7 @@ fn caller_events(
         }
         stream.flush()?;
         if feed.over {
-            return Ok(());
+            return Ok(true);
         }
         std::thread::sleep(feed.pace());
     }

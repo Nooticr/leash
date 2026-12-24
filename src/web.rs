@@ -400,18 +400,25 @@ fn readable(got: &Got) -> Result<String, String> {
             "{shown} is `{ctype}`, not a page: fetch_page reads HTML, text, JSON and PDF (download_file keeps any file)"
         ));
     }
-    match String::from_utf8(got.bytes.clone()) {
-        Ok(t) => Ok(t),
-        Err(_) if ctype.is_empty() => Err(format!("{shown} is not text")),
-        Err(e) => Ok(decoded(e.into_bytes(), &got.ctype)),
+    match ctype.is_empty() && std::str::from_utf8(&got.bytes).is_err() {
+        true => Err(format!("{shown} is not text")),
+        false => Ok(decoded(got.bytes.clone(), &got.ctype)),
     }
 }
 
-/// The bytes of an answer as text, by the letters it says they are in: those
-/// of older pages of Western Europe (`iso-8859-1`, `windows-1252`, which are
-/// read as one, as browsers do), else UTF-8. A page may say so itself.
+/// The bytes of an answer as text, by the letters it says they are in, else
+/// UTF-8. A page may say so itself; one that begins with the mark of UTF-16
+/// says it there.
 pub(crate) fn decoded(bytes: Vec<u8>, ctype: &str) -> String {
+    if let Some((letters, _)) = encoding_rs::Encoding::for_bom(&bytes) {
+        return letters.decode(&bytes).0.into_owned();
+    }
+    // Some letters are written with the bytes of plain ones: these are not
+    // told by their bytes.
+    let shifts = ["iso-2022-jp", "utf-16"];
+    let head = ctype.to_ascii_lowercase();
     let bytes = match String::from_utf8(bytes) {
+        Ok(text) if shifts.iter().any(|n| head.contains(n)) => text.into_bytes(),
         Ok(text) => return text,
         Err(e) => e.into_bytes(),
     };
@@ -423,35 +430,10 @@ pub(crate) fn decoded(bytes: Vec<u8>, ctype: &str) -> String {
         Some(after[..end.unwrap_or(after.len())].to_string())
     };
     let named = said(&ctype.to_ascii_lowercase()).or_else(|| said(&start));
-    let western = [
-        "iso-8859-1",
-        "iso8859-1",
-        "latin1",
-        "latin-1",
-        "windows-1252",
-        "cp1252",
-        "us-ascii",
-    ];
-    match named.as_deref().is_some_and(|n| western.contains(&n)) {
-        true => bytes.iter().map(|b| western_letter(*b)).collect(),
-        false => String::from_utf8_lossy(&bytes).into_owned(),
-    }
-}
-
-/// A byte of `windows-1252`: Latin-1, with marks of writing where Latin-1
-/// has none.
-fn western_letter(b: u8) -> char {
-    const MARKS: [char; 32] = [
-        '\u{20ac}', '\u{81}', '\u{201a}', '\u{192}', '\u{201e}', '\u{2026}', '\u{2020}',
-        '\u{2021}', '\u{2c6}', '\u{2030}', '\u{160}', '\u{2039}', '\u{152}', '\u{8d}', '\u{17d}',
-        '\u{8f}', '\u{90}', '\u{2018}', '\u{2019}', '\u{201c}', '\u{201d}', '\u{2022}', '\u{2013}',
-        '\u{2014}', '\u{2dc}', '\u{2122}', '\u{161}', '\u{203a}', '\u{153}', '\u{9d}', '\u{17e}',
-        '\u{178}',
-    ];
-    match b {
-        0x80..=0x9f => MARKS[usize::from(b - 0x80)],
-        _ => char::from(b),
-    }
+    // The names and the letters browsers know (Shift_JIS, GBK, KOI8-R...).
+    let of = |n: &String| encoding_rs::Encoding::for_label(n.replace("latin-", "latin").as_bytes());
+    let letters = named.as_ref().and_then(of).unwrap_or(encoding_rs::UTF_8);
+    letters.decode(&bytes).0.into_owned()
 }
 
 /// The text cut to what an agent is given, saying so.

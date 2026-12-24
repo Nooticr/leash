@@ -35,6 +35,7 @@ similar = "3.3.0"
 html2text = "0.17"
 # Where a redirect or a link points, read against the page.
 url = "2"
+encoding_rs = "0.8"
 # `leash repl` at a terminal: line editing, history, Tab completion. No default features (no C dependency: the musl build stays static).
 rustyline = { version = "19", default-features = false, features = ["with-file-history"] }
 postgres = { version = "0.19", default-features = false }

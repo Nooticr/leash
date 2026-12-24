@@ -71,6 +71,8 @@ pub(crate) fn stretch(all: &str, line: usize, message: &str) -> Option<(usize, u
     // A text left open further down does not hide what stands before it.
     let toks = crate::lexer::lex(&all[from..]).ok()?;
     let mut read: Vec<(Word, usize, usize)> = vec![];
+    // The texts it opens: an expression may stand within one (`"{a.b}"`).
+    let mut texts = vec![];
     let mut depth = 0i64;
     for (i, t) in toks.iter().enumerate() {
         let word = match &t.tok {
@@ -81,7 +83,10 @@ pub(crate) fn stretch(all: &str, line: usize, message: &str) -> Option<(usize, u
             Tok::Ident(n) => Word::Name(n.clone()),
             Tok::Int(n) => Word::Number(n.to_string()),
             Tok::Dec(n) | Tok::Dur(n) => Word::Number(n.clone()),
-            Tok::Str(_) => Word::Text,
+            Tok::Str(_) => {
+                texts.push((from + t.start, from + t.end));
+                Word::Text
+            }
             Tok::Sym("{") => {
                 depth += 1;
                 continue;
@@ -99,10 +104,59 @@ pub(crate) fn stretch(all: &str, line: usize, message: &str) -> Option<(usize, u
         };
         read.push((word, from + t.start, from + t.end));
     }
+    found(&read, &words).or_else(|| {
+        let within = |(a, b): (usize, usize)| held_in(&all[a..b]).map(move |(i, j)| (a + i, a + j));
+        texts.into_iter().flat_map(within).find_map(|(a, b)| {
+            let toks = crate::lexer::lex(&all[a..b]).ok()?;
+            let read: Vec<_> = (toks.iter())
+                .filter_map(|t| {
+                    let word = match &t.tok {
+                        Tok::Ident(n) => Word::Name(n.clone()),
+                        Tok::Int(n) => Word::Number(n.to_string()),
+                        Tok::Dec(n) | Tok::Dur(n) => Word::Number(n.clone()),
+                        Tok::Str(_) => Word::Text,
+                        _ => return None,
+                    };
+                    Some((word, a + t.start, a + t.end))
+                })
+                .collect();
+            found(&read, &words)
+        })
+    })
+}
+
+/// Where these words stand one after the other.
+fn found(read: &[(Word, usize, usize)], words: &[Word]) -> Option<(usize, usize)> {
     let at = read
         .windows(words.len())
-        .position(|w| w.iter().zip(&words).all(|((a, ..), b)| a == b))?;
+        .position(|w| w.iter().zip(words).all(|((a, ..), b)| a == b))?;
     Some((read[at].1, read[at + words.len() - 1].2))
+}
+
+/// What stands between the braces of a text, each by its bytes.
+fn held_in(text: &str) -> impl Iterator<Item = (usize, usize)> {
+    let mut out = vec![];
+    let (mut depth, mut from, mut escaped) = (0, 0, false);
+    for (i, c) in text.char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
+            '{' => {
+                depth += 1;
+                if depth == 1 {
+                    from = i + 1;
+                }
+            }
+            '}' if depth > 0 => {
+                depth -= 1;
+                if depth == 0 {
+                    out.push((from, i));
+                }
+            }
+            _ => {}
+        }
+    }
+    out.into_iter()
 }
 
 fn last(name: &str) -> Word {

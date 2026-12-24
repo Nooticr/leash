@@ -90,6 +90,7 @@ const PROGRAM: &str = r#"
 use roles { owner, visitor }
 use tools { calc }
 agent clerk { provider: openai  model: "m"  url: "http://127.0.0.1:MODEL/v1"  key: ALOUD_TEST_KEY }
+agent nobody { provider: openai  model: "m"  url: "http://127.0.0.1:9/v1"  key: ALOUD_TEST_KEY  tries: 1 }
 agent quiet { provider: openai  model: "m"  url: "http://127.0.0.1:MODEL/v1"  record: result }
 type Whale { name: Text, metres: Int }
 type Whales { all: List<Whale> }
@@ -137,6 +138,16 @@ workflow chat(q: Text) -> Text {
   }
   if a.contains("ask") { ask owner -> ok: Approval { label: "This?" } }
   return a
+}
+
+workflow lost(q: Text) -> HttpReply {
+  route get "/gone/{q}" as visitor { open: yes  streams: say }
+  expose "/lost" as visitor { open: yes  streams: say }
+  agent: nobody
+  on fail { notify owner "x"  abort }
+  if q == "none" { return HttpReply { status: 422  body: "a question, please" } }
+  task say -> a: Text { prompt: "{q} ;"  ensure a.exists }
+  return HttpReply { status: 200  body: a }
 }
 
 workflow spotted() -> Whales {
@@ -574,6 +585,74 @@ fn a_route_that_answers_with_json_sends_events() {
     assert!(kinds(&all).contains(&"taken_back"), "{all:?}");
     assert_eq!(held(&all)["say"], "Yes, it is");
     assert_eq!(all.last().unwrap()["result"], "Yes, it is");
+}
+
+/// Told to stop, a run does not hear its model out.
+#[test]
+fn a_model_that_writes_is_cut_off_when_its_run_is_told_to_stop() {
+    let (base, _) = server();
+    let long = format!("say: {} ;", vec!["word"; 150].join("| "));
+    let r = ureq::post(&format!("{base}/desk"))
+        .set("accept", "text/event-stream")
+        .timeout(Duration::from_secs(20))
+        .send_string(&json!({"inputs": {"q": long}}).to_string())
+        .unwrap();
+    let at = format!("{base}{}", r.header("location").unwrap());
+    let told = std::cell::Cell::new(false);
+    let all = events(r, |v| {
+        if v["type"] == "token" && !told.replace(true) {
+            ureq::post(&format!("{at}/cancel"))
+                .send_string("{}")
+                .unwrap();
+        }
+        false
+    });
+    assert_eq!(all.last().unwrap().1["type"], "cancelled");
+    let words: String = all.iter().filter_map(|(_, v)| v["text"].as_str()).collect();
+    assert!(words.matches("word").count() < 60, "it wrote on: {words}");
+}
+
+/// The events of a route are as closed as its answer: a stranger is not told
+/// what a model's service said. And its status is its own while nothing is
+/// written.
+#[test]
+fn a_streamed_route_says_no_more_than_another() {
+    let (base, _) = server();
+    let get = |path: &str| {
+        let r = ureq::get(&format!("{base}{path}"))
+            .timeout(Duration::from_secs(20))
+            .call();
+        match r {
+            Ok(r) | Err(ureq::Error::Status(_, r)) => (r.status(), r),
+            Err(e) => panic!("{e}"),
+        }
+    };
+    let (code, r) = get("/gone/none");
+    assert_eq!(
+        (code, r.into_string().unwrap()),
+        (422, json!("a question, please").to_string())
+    );
+    let (code, r) = get("/gone/who");
+    assert_eq!(code, 200);
+    let all: Vec<Value> = events(r, |_| false).into_iter().map(|(_, v)| v).collect();
+    assert_eq!(
+        all.last().unwrap(),
+        &json!({"type": "failed", "error": "something went wrong here"})
+    );
+    let r = ureq::post(&format!("{base}/lost?wait=10"))
+        .set("prefer", "wait=10")
+        .send_string(&json!({"inputs": {"q": "who"}}).to_string())
+        .unwrap();
+    let v: Value = r.into_json().unwrap();
+    let why = v["error"].as_str().unwrap();
+    assert!(why.ends_with("(an address on record)"), "{why}");
+    // Followed from where the reader was, by the address too.
+    let at = format!("/lost/runs/{}/events", v["id"].as_str().unwrap());
+    let all = events(get(&at).1, |_| false);
+    let last = all.last().unwrap().0;
+    let from = |n: &str| events(get(&format!("{at}?after={n}")).1, |_| false).len();
+    let n = last.unwrap();
+    assert_eq!(from(&(n - 1).to_string()), 1);
 }
 
 #[test]

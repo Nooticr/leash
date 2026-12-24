@@ -942,6 +942,37 @@ workflow main() -> Text {{
     assert_eq!(d.of("turn.dropped")[0]["data"]["agent"], "slow");
 }
 
+/// One that nobody streams, and that is no part of a race: told to stop, the
+/// run ends without its answer.
+#[test]
+fn a_run_told_to_stop_does_not_wait_for_its_model() {
+    let slow = model("long", SLOW);
+    let d = Desk::new(
+        "stopped",
+        &format!(
+            r#"
+agent slow {{ provider: openai url: "{slow}" model: "s" tool_calls: json }}
+workflow main() -> Text {{
+  task answer -> long: Text {{ by: slow goal: "Answer." ensure long.words <= 9 }}
+  return long
+}}
+"#
+        ),
+    );
+    let began = Instant::now();
+    let word = std::thread::scope(|s| {
+        s.spawn(|| {
+            std::thread::sleep(Duration::from_millis(500));
+            let mut c = d.leash(&["cancel", ".", "r.jsonl", "--as", "owner"]);
+            c.output().unwrap();
+        });
+        d.run()
+    });
+    assert!(began.elapsed() < SLOW / 2, "it took {:?}", began.elapsed());
+    assert_eq!(d.of("run.cancelled").len(), 1, "{}", told(&word));
+    assert_eq!(d.of("turn.dropped")[0]["data"]["agent"], "slow");
+}
+
 /// A signal no way of the race takes is looked at once, and the answer that
 /// was on its way arrives: the test ended never, playing the race for the
 /// same signal again and again, a new attempt each time.

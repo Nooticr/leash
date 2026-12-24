@@ -1,7 +1,8 @@
 //! Waiting for an answer, and when to stop waiting for it.
 //!
-//! Three things end a wait before the answer is there: the `race` the request
-//! is part of was won by another of its ways; the time the step may take is
+//! Four things end a wait before the answer is there: the `race` the request
+//! is part of was won by another of its ways; the run was told to stop, and it
+//! is a model that is writing; the time the step may take is
 //! over (`within: 2m`); or nothing at all has come for as long as the program
 //! allows (`quiet: 20s`). The last is no limit on how long the work takes:
 //! every piece of an answer, a keep-alive, a line a program prints, begins
@@ -18,6 +19,13 @@ use std::time::{Duration, Instant};
 pub(crate) const LOST: &str =
     "another way of its `race` came in first: its answer was not waited for";
 
+/// The same of a model that was writing when its run was told to stop.
+const STOPPED: &str = "the run was told to stop: its answer was not waited for";
+
+/// How often one who waits for a model looks whether its run was told to stop:
+/// that is a file beside the journal.
+const ASKED_EVERY: Duration = Duration::from_millis(250);
+
 /// How often one who waits looks whether to go on.
 const GLANCE: Duration = Duration::from_millis(50);
 
@@ -25,6 +33,9 @@ const GLANCE: Duration = Duration::from_millis(50);
 #[derive(Clone, Default)]
 pub(crate) struct Watch {
     race: Option<Halt>,
+    /// Who may tell the run to stop, where what is waited for is a model's
+    /// words: nothing was done outside, and nobody will read them.
+    stop: Option<Stop>,
     quiet: Option<Duration>,
     /// The silence the step under way allows, which stands before what its
     /// agent and its tools say.
@@ -35,9 +46,28 @@ pub(crate) struct Watch {
     answer: Option<(Instant, Duration)>,
 }
 
+#[derive(Clone)]
+struct Stop {
+    halt: Halt,
+    /// When it was last asked, in milliseconds since `from`.
+    last: Arc<AtomicU64>,
+    from: Instant,
+}
+
+impl Stop {
+    fn asked(&self) -> bool {
+        let now = self.from.elapsed().as_millis() as u64;
+        if now < self.last.load(Ordering::Relaxed) + ASKED_EVERY.as_millis() as u64 {
+            return false;
+        }
+        self.last.store(now, Ordering::Relaxed);
+        self.halt.asked().is_some()
+    }
+}
+
 thread_local! {
     static WATCH: std::cell::RefCell<Watch> = const {
-        std::cell::RefCell::new(Watch { race: None, quiet: None, step: None, due: None, answer: None })
+        std::cell::RefCell::new(Watch { race: None, stop: None, quiet: None, step: None, due: None, answer: None })
     };
 }
 
@@ -51,11 +81,26 @@ impl Racing {
         WATCH.with(|w| w.borrow_mut().race = race);
         Racing
     }
+
+    /// The same for the words of a model, which are left as well when the
+    /// run is told to stop.
+    pub(crate) fn words(halt: &Halt) -> Racing {
+        let stop = halt.may_be_asked().then(|| Stop {
+            halt: halt.clone(),
+            last: Arc::default(),
+            from: Instant::now(),
+        });
+        WATCH.with(|w| w.borrow_mut().stop = stop);
+        Racing::with(halt)
+    }
 }
 
 impl Drop for Racing {
     fn drop(&mut self) {
-        WATCH.with(|w| w.borrow_mut().race = None);
+        WATCH.with(|w| {
+            let mut w = w.borrow_mut();
+            (w.race, w.stop) = (None, None);
+        });
     }
 }
 
@@ -228,7 +273,7 @@ pub(crate) fn said(quiet: Duration) -> String {
 pub(crate) fn watched() -> Option<Watch> {
     WATCH.with(|w| {
         let w = w.borrow();
-        (w.race.is_some() || w.quiet.is_some() || w.ends()).then(|| w.clone())
+        (w.stop.is_some() || w.quiet.is_some() || w.ends()).then(|| w.clone())
     })
 }
 
@@ -245,10 +290,7 @@ impl Watch {
 
     /// Why to stop waiting, when the last sign of life was so long ago.
     fn over(&self, silent: Duration) -> Option<String> {
-        if self.lost() {
-            return Some(LOST.into());
-        }
-        self.overdue()
+        self.ended()
             .or_else(|| self.quiet.filter(|q| silent >= *q).map(said))
     }
 
@@ -266,14 +308,16 @@ impl Watch {
     pub(crate) fn ended(&self) -> Option<String> {
         self.lost()
             .then(|| LOST.to_string())
+            .or_else(|| self.stop.as_ref()?.asked().then(|| STOPPED.to_string()))
             .or_else(|| self.overdue())
     }
 
     /// The next look: soon, for a race; no later than the silence allows.
     fn glance(&self, silent: Duration) -> Duration {
-        let soon = match self.race {
-            Some(_) => GLANCE,
-            None => Duration::from_secs(1),
+        let soon = match (&self.race, &self.stop) {
+            (Some(_), _) => GLANCE,
+            (None, Some(_)) => ASKED_EVERY,
+            _ => Duration::from_secs(1),
         };
         let quiet = self.quiet.map(|q| q.saturating_sub(silent));
         let left = |due: Option<(Instant, Duration)>| {

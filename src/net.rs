@@ -101,9 +101,57 @@ pub fn redirected(url: &str, r: &ureq::Response) -> Option<String> {
     ))
 }
 
+/// The addresses that variables of the machine hold, and whose path is not
+/// for a message: some services have their callers' key in it (a bot's
+/// address, a hook's, a hosted tool server's).
+static HELD: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());
+
+/// The address a variable holds: what follows its host is not written from
+/// now on, unless it is as plain as `/v1` or `/api/v2`.
+pub fn held(url: &str) {
+    let base = url.trim().trim_end_matches('/');
+    let Some((_, rest)) = base.split_once("://") else {
+        return;
+    };
+    let plain = |part: &str| {
+        part.len() <= 8
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_.".contains(&b))
+    };
+    let path = rest.split(['?', '#']).next().unwrap_or("");
+    if path.split('/').skip(1).all(plain) {
+        return;
+    }
+    let mut all = HELD.write().unwrap_or_else(|e| e.into_inner());
+    if !all.iter().any(|b| b == base) {
+        all.push(base.to_string());
+    }
+}
+
 /// An address as it may be written in a message, a journal or a report: no
-/// name and password, no query (its values are what a link keeps secret).
+/// name and password, no query (its values are what a link keeps secret), and
+/// no path that a variable holds.
 pub fn hide(url: &str) -> String {
+    let all = HELD.read().unwrap_or_else(|e| e.into_inner());
+    let base = (all.iter())
+        .filter(|b| {
+            url.strip_prefix(b.as_str())
+                .is_some_and(|r| r.is_empty() || r.starts_with(['/', '?', '#']))
+        })
+        .max_by_key(|b| b.len());
+    if let Some(base) = base {
+        let host = base.find("://").map_or(0, |i| i + 3);
+        let end = base[host..]
+            .find(['/', '?', '#'])
+            .map_or(base.len(), |i| host + i);
+        let rest = hide_parts(&url[base.len()..]);
+        return format!("{}/…{rest}", hide_parts(&base[..end]));
+    }
+    hide_parts(url)
+}
+
+fn hide_parts(url: &str) -> String {
     let (scheme, rest) = match url.split_once("://") {
         Some((s, r)) => (format!("{s}://"), r),
         None => (String::new(), url),
@@ -154,6 +202,43 @@ pub fn climbs(segment: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_path_that_a_variable_holds_is_not_written() {
+        held("https://api.bot.example/bot123:AbC/");
+        held("https://hooks.example/services/T01/B02/xyzxyzxyz");
+        held("https://models.example/api/v1");
+        let shown = [
+            (
+                "https://api.bot.example/bot123:AbC/sendMessage?chat=7",
+                "https://api.bot.example/…/sendMessage?…",
+            ),
+            (
+                "https://api.bot.example/bot123:AbC",
+                "https://api.bot.example/…",
+            ),
+            // Another address of the same service, that no variable holds.
+            (
+                "https://api.bot.example/status",
+                "https://api.bot.example/status",
+            ),
+            (
+                "https://hooks.example/services/T01/B02/xyzxyzxyz",
+                "https://hooks.example/…",
+            ),
+            (
+                "https://models.example/api/v1/chat",
+                "https://models.example/api/v1/chat",
+            ),
+        ];
+        for (url, as_shown) in shown {
+            assert_eq!(hide(url), as_shown);
+        }
+        assert_eq!(
+            hide_in("POST https://api.bot.example/bot123:AbC/sendMessage: 400"),
+            "POST https://api.bot.example/…/sendMessage: 400"
+        );
+    }
 
     #[test]
     fn the_host_is_read_as_a_server_reads_it() {

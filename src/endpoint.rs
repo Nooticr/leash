@@ -74,18 +74,44 @@ const ANSWERED: [&str; 25] = [
 /// What follows an endpoint's own path.
 const OWN: [&str; 3] = ["runs", "socket", "openapi.json"];
 
-/// `text/xml`, `application/rss+xml; charset=utf-8`: the type of an answer.
+/// `text/xml`, `text/plain; version=0.0.4; charset=utf-8`: the type of an
+/// answer, with what it says of itself.
 pub fn media_type(t: &str) -> bool {
     let word = |s: &str| {
-        let ok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '-');
+        let ok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '-' | '_');
         !s.is_empty() && s.len() < 100 && s.chars().all(ok)
     };
-    let (kind, more) = t.split_once(';').unwrap_or((t, "charset=utf-8"));
-    let charset = more.trim().strip_prefix("charset=");
-    charset.is_some_and(word)
-        && kind
-            .split_once('/')
-            .is_some_and(|(a, b)| word(a) && word(b))
+    // `profile="https://x.example/s"`: between quotes, any plain text.
+    let quoted = |s: &str| {
+        let inner = s.strip_prefix('"').and_then(|s| s.strip_suffix('"'));
+        inner.is_some_and(|s| {
+            s.len() < 200
+                && s.chars()
+                    .all(|c| matches!(c, ' '..='~') && !matches!(c, '"' | '\\' | ';'))
+        })
+    };
+    let two = |s: &str, at: char, ok: &dyn Fn(&str) -> bool| {
+        s.split_once(at).is_some_and(|(a, b)| word(a) && ok(b))
+    };
+    let mut parts = t.split(';').map(str::trim);
+    parts.next().is_some_and(|kind| two(kind, '/', &word))
+        && parts.all(|p| two(p, '=', &|v| word(v) || quoted(v)))
+}
+
+/// Whether an `HttpReply` can be sent: its status, and the type it names.
+pub fn may_be_sent(reply: &serde_json::Value) -> Result<(), String> {
+    if let Some(s) = reply["status"]
+        .as_i64()
+        .filter(|s| !(200..=599).contains(s))
+    {
+        return Err(format!("{REPLY}.status: {s}, and it is from 200 to 599"));
+    }
+    match reply["type"].as_str().filter(|t| !media_type(t)) {
+        Some(t) => Err(format!(
+            "{REPLY}.type: {t:?}, and it is written as in \"text/xml\" or \"text/plain; version=0.0.4\""
+        )),
+        None => Ok(()),
+    }
 }
 
 /// Whether a text would end the script it is put in, or hide what follows.
@@ -964,7 +990,7 @@ pub fn caller_event(
             }
             done
         }
-        "run.failed" => json!({"type": "failed", "error": to_caller(&d["reason"])}),
+        "run.failed" => json!({"type": "failed", "error": to_caller(&d["reason"], e.open)}),
         "run.cancelled" => json!({"type": "cancelled", "by": d["by"], "reason": d["reason"]}),
         _ => return None,
     })
@@ -972,8 +998,9 @@ pub fn caller_event(
 
 /// Why a run failed, as its caller reads it: where the program's services are
 /// is on record for the people who follow the run, and is not the caller's to
-/// know.
-fn to_caller(reason: &Value) -> Value {
+/// know. Nor, where anybody may call, what a service answered: it speaks to
+/// who holds its key (of their account, of what they sent).
+fn to_caller(reason: &Value, anybody: bool) -> Value {
     let Some(text) = reason.as_str() else {
         return reason.clone();
     };
@@ -997,6 +1024,9 @@ fn to_caller(reason: &Value) -> Value {
         }
         out.push_str(&rest[..scheme]);
         out.push_str("(an address on record)");
+        if anybody {
+            return json!(out);
+        }
         // What ends the sentence is not the address's.
         let kept = rest[..end].trim_end_matches(['.', ':', '!', '?']).len();
         rest = &rest[kept..];
@@ -1141,7 +1171,7 @@ fn as_it_stands(
         }
     }
     if state == "failed" {
-        v["error"] = to_caller(&s["reason"]);
+        v["error"] = to_caller(&s["reason"], e.open);
         // The words the program has for it (`ensure … else "a depth from 1 to
         // 5"`), beside the check they are of: those are for a person.
         let reason = s["reason"].as_str().unwrap_or("");
@@ -1447,7 +1477,7 @@ mod tests {
 
     #[test]
     fn a_caller_is_not_told_where_a_service_is() {
-        let told = |s: &str| to_caller(&json!(s)).as_str().unwrap().to_string();
+        let told = |s: &str| to_caller(&json!(s), false).as_str().unwrap().to_string();
         assert_eq!(
             told("chat/reply: http://10.0.0.7:8080/v1 could not be reached (refused): start it"),
             "chat/reply: (an address on record) could not be reached (refused): start it"
@@ -1459,7 +1489,7 @@ mod tests {
         // A check that names a scheme, and no place.
         let check = "`url.starts_with(\"https://\")` does not hold";
         assert_eq!(told(check), check);
-        assert_eq!(to_caller(&Value::Null), Value::Null);
+        assert_eq!(to_caller(&Value::Null, false), Value::Null);
     }
 
     #[test]

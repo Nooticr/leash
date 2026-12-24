@@ -4022,6 +4022,54 @@ fn settings(f: &ast::File) -> Vec<(String, String, bool)> {
     out
 }
 
+/// What an agent's requests are made with: each variable, what it holds, and
+/// whether nothing can be asked of the agent without it.
+fn agent_needs(a: &ast::AgentDecl) -> Vec<(String, String, bool)> {
+    let default = match a.provider.as_str() {
+        "anthropic" => Some("ANTHROPIC_API_KEY"),
+        "openai" => Some("OPENAI_API_KEY"),
+        _ => None,
+    };
+    // A model on this very machine may well ask for no key at all.
+    // Where it is may be a variable's to say: until that is set,
+    // only the address is known to be missing.
+    let here = |u: &str| u.contains("://127.0.0.1") || u.contains("://localhost");
+    let local = match &a.url_var {
+        Some(var) => std::env::var(var).map_or(true, |u| u.is_empty() || here(&u)),
+        None => a.url.as_deref().is_some_and(here),
+    };
+    let mut out = vec![];
+    if let Some(var) = a.key.as_deref().or(default) {
+        let required = a.key.is_some() || !local;
+        out.push((format!("agent {}", a.name), var.to_string(), required));
+    }
+    // The model, and where the agent is, kept in variables.
+    if let Some(var) = &a.model_var {
+        out.push((format!("agent {} (its model)", a.name), var.clone(), true));
+    }
+    if let Some(var) = &a.url_var {
+        out.push((format!("agent {} (its address)", a.name), var.clone(), true));
+    }
+    for h in &a.headers {
+        if let Some(var) = &h.var {
+            let what = format!("agent {} (its header {})", a.name, h.name);
+            out.push((what, var.clone(), true));
+        }
+    }
+    out
+}
+
+/// Why nothing can be asked of this agent here: a variable it needs is not
+/// set. One that is chosen in the run is looked at when it is.
+pub(crate) fn agent_lacks(a: &ast::AgentDecl) -> Option<String> {
+    let set = |v: &str| std::env::var(v).is_ok_and(|x| !x.is_empty());
+    let lacks = agent_needs(a).into_iter().find(|n| n.2 && !set(&n.1))?;
+    Some(format!(
+        "the variable {}, which it needs, is not set: nothing was asked of it",
+        lacks.1
+    ))
+}
+
 impl Program {
     /// Every key the program names, and whether this machine has it. Keys
     /// are never in the files: only the names of the variables that hold them.
@@ -4037,59 +4085,21 @@ impl Program {
                 .map(|(_, f)| f.clone())
         };
         let mut out = vec![];
+        // Of agents a run chooses among, the one it takes must be ready. With
+        // none that is, no run could be played.
+        let chosen = &self.file.agents_chosen;
+        let mut all = self.file.agents.iter().filter(|a| chosen.contains(&a.name));
+        let one_is_ready = all.any(|a| agent_needs(a).iter().all(|n| has(&n.1) || !n.2));
         for a in &self.file.agents {
-            let default = match a.provider.as_str() {
-                "anthropic" => Some("ANTHROPIC_API_KEY"),
-                "openai" => Some("OPENAI_API_KEY"),
-                _ => None,
-            };
-            // A model on this very machine may well ask for no key at all.
-            // Where it is may be a variable's to say: until that is set,
-            // only the address is known to be missing.
-            let here = |u: &str| u.contains("://127.0.0.1") || u.contains("://localhost");
-            let local = match &a.url_var {
-                Some(var) => std::env::var(var).map_or(true, |u| u.is_empty() || here(&u)),
-                None => a.url.as_deref().is_some_and(here),
-            };
-            if let Some(var) = a.key.as_deref().or(default) {
+            let may_wait = one_is_ready && chosen.contains(&a.name);
+            for (what, var, required) in agent_needs(a) {
                 out.push(Need {
-                    what: format!("agent {}", a.name),
-                    var: var.to_string(),
-                    set: has(var),
-                    from: from(var),
-                    required: a.key.is_some() || !local,
+                    what,
+                    set: has(&var),
+                    from: from(&var),
+                    var,
+                    required: required && !may_wait,
                 });
-            }
-            // The model, kept in a variable.
-            if let Some(var) = &a.model_var {
-                out.push(Need {
-                    what: format!("agent {} (its model)", a.name),
-                    var: var.clone(),
-                    set: has(var),
-                    from: from(var),
-                    required: true,
-                });
-            }
-            // An address kept in a variable: where the agent is, here.
-            if let Some(var) = &a.url_var {
-                out.push(Need {
-                    what: format!("agent {} (its address)", a.name),
-                    var: var.clone(),
-                    set: has(var),
-                    from: from(var),
-                    required: true,
-                });
-            }
-            for h in &a.headers {
-                if let Some(var) = &h.var {
-                    out.push(Need {
-                        what: format!("agent {} (its header {})", a.name, h.name),
-                        var: var.clone(),
-                        set: has(var),
-                        from: from(var),
-                        required: true,
-                    });
-                }
             }
         }
         for (kind, sets) in [

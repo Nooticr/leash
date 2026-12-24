@@ -20,12 +20,17 @@ pub const AUDIO: [&str; 11] = [
 /// How a picture's file may end.
 pub const IMAGE: [&str; 6] = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
 
-/// Whether a text is the path of a file of one of these endings: one line,
-/// a name, a dot, the ending.
+/// Whether a text is the path of a file of one of these endings, or its
+/// address: one line, a name, a dot, the ending. (What an address asks for
+/// besides, `?width=800`, is no part of the name.)
 pub fn named_as(path: &str, endings: &[&str]) -> bool {
     if path.trim() != path || path.chars().any(|c| c.is_control()) {
         return false;
     }
+    let path = match path.starts_with("https://") || path.starts_with("http://") {
+        true => path.split(['?', '#']).next().unwrap_or(path),
+        false => path,
+    };
     match path.rsplit_once('.') {
         Some((stem, end)) => {
             !stem.is_empty()

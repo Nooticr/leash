@@ -3552,8 +3552,13 @@ impl<'s> Parser<'s> {
                 e.names.push(t.name.clone());
                 e.apis.push(t);
             } else {
+                // Written under its tool, and not within its braces.
+                let of_tool = match self.is_kw("fails") {
+                    true => "what `fails` says of an answer goes in the braces of its tool (`tool find(id: Text) -> Json? get \"/{id}\" { fails 404 as none }`): ",
+                    false => "",
+                };
                 return Err(format!(
-                    "line {line}: an api holds `url`, `key` or `oauth {{ ... }}`, `x402 {{ ... }}`, `header`, `headers {{ ... }}`, `timeout`, `quiet`, `tries` and its `tool`s"
+                    "line {line}: {of_tool}an api holds `url`, `key` or `oauth {{ ... }}`, `x402 {{ ... }}`, `header`, `headers {{ ... }}`, `timeout`, `quiet`, `tries` and its `tool`s"
                 ));
             }
             self.eat_sym(",");
@@ -10858,14 +10863,18 @@ impl<'s> Parser<'s> {
             }
         }
         let within = if self.eat_kw("within") {
-            match self.bump() {
-                Tok::Dur(d) => Some(d),
-                _ => {
-                    return Err(format!(
-                        "line {line}: `within` says how long to wait for the lock: `within 30s`, `within 10m`, or `within 0s` to go on at once"
-                    ))
-                }
+            if self.is_sym("{") {
+                return Err(format!(
+                    "line {line}: `within` says how long to wait for the lock: `within 30s`, `within n * 1s`, or `within 0s` to go on at once"
+                ));
             }
+            let from = self.toks[self.pos].start;
+            let how = self.lasts("within", line, 0..=PARKED_MS, "up to 10 years, how long to wait for the lock (`within 30s`, `within n * 1s`, or `within 0s` to go on at once)")?;
+            let end = self.toks[self.pos - 1].end;
+            Some(Within {
+                time: self.src[from..end].to_string(),
+                how,
+            })
         } else {
             None
         };
@@ -13515,6 +13524,11 @@ impl<'s> Parser<'s> {
             self.expect_sym(")")?;
             return Ok(Expr::Rule(how, vec![Expr::Lit(Value::String(name)), text]));
         }
+        if upper && self.is_sym(".") {
+            if let Some(said) = habits::read_as(&name, self.peek_n(1)) {
+                return Err(format!("line {}: {said}", self.line()));
+            }
+        }
         if name == "Map" && self.is_sym("{") {
             return self.map_written();
         }
@@ -13530,7 +13544,7 @@ impl<'s> Parser<'s> {
             && matches!(self.peek_n(1), Tok::Ident(_))
             && matches!(self.peek_n(2), Tok::Sym(">"))
             && matches!(self.peek_n(3), Tok::Sym("."))
-            && matches!(self.peek_n(4), Tok::Ident(m) if m == "from_csv" || m == "from_json")
+            && matches!(self.peek_n(4), Tok::Ident(m) if m == "from_csv" || m == "from_json" || habits::reads(m))
     }
 
     /// `Map { "nord": 3, "{name}": 4 }`: values under texts, in the order they

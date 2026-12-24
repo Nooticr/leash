@@ -81,6 +81,37 @@ pub(super) fn untyped(name: &str, step: &str) -> String {
     format!("what `{step}` gives has no type written, it has that of what is handed out with `yield`: `{name} = {step} {{ ... }}`")
 }
 
+/// The words other languages have for reading a value out of a text.
+pub(super) fn reads(method: &str) -> bool {
+    let known = [
+        "parse",
+        "parse_json",
+        "parse_raw",
+        "from_text",
+        "from_str",
+        "from_string",
+        "from_dict",
+        "from_yaml",
+        "decode",
+        "deserialize",
+        "loads",
+        "model_validate",
+        "model_validate_json",
+    ];
+    known.contains(&method)
+}
+
+/// `List<Lead>.parse(text)`, `Lead.parse(text)`: a value read out of a text.
+#[cold]
+pub(super) fn read_as(of: &str, method: &Tok) -> Option<String> {
+    match method {
+        Tok::Ident(m) if reads(m) => Some(format!(
+            "`{of}.{m}(...)`: a value of a type is read out of a JSON text with `{of}.from_json(text)`, and lists of them out of a table with `List<Lead>.from_csv(text)`"
+        )),
+        _ => None,
+    }
+}
+
 /// Which agent does a task.
 pub(super) const BY_WHOM: &str = "who does a task is said between its braces: `task draft -> reply: Text { by: writer  goal: \"...\" }`";
 

@@ -2190,7 +2190,7 @@ impl<'f> Taint<'f> {
                     t: T::default(),
                     // Vouched for: read as a type that marks nothing.
                     ty: match &r.vouched {
-                        Some(_) => None,
+                        Some(_) => Some(Type::hole()),
                         None => Some(ty),
                     },
                 };
@@ -2597,7 +2597,10 @@ impl<'f> Taint<'f> {
                     bind,
                     V {
                         t: T::default(),
-                        ty: ty.filter(|_| read.vouched.is_none()),
+                        ty: match read.vouched {
+                            Some(_) => Some(Type::hole()),
+                            None => ty,
+                        },
                     },
                 );
             }

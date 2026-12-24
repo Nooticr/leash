@@ -41,6 +41,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
         })
     }
 
+    /// How long a `hold` waits for its locks, and in words.
+    pub(super) fn patience(&mut self, h: &crate::ast::Hold) -> R<(u64, String)> {
+        let usual = Within {
+            time: crate::lock::PATIENCE.to_string(),
+            how: Lasts::Fixed,
+        };
+        let w = h.within.as_ref().unwrap_or(&usual);
+        let takes = "a lock is waited for up to 10 years (3650d)";
+        self.lasts(&w.how, &w.time, "within", MOST_MS, takes)
+    }
+
     fn limit_of(&mut self, word: &str, w: Option<&Within>) -> R<Option<u64>> {
         let Some(w) = w else { return Ok(None) };
         let takes = "a limit is of 1 second to 1 day";

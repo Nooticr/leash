@@ -317,6 +317,7 @@ pub struct View {
     started: Option<u64>,
     credits: i64,
     tools: BTreeMap<String, u64>,
+    call_keys: std::collections::HashSet<String>,
     /// What the hooks did: `on finalize`, `on error`, `notify`.
     hooks: Vec<(bool, String)>,
     /// Lines the program said, not yet printed above the tree.
@@ -371,6 +372,7 @@ impl View {
             started: None,
             credits: 0,
             tools: BTreeMap::new(),
+            call_keys: Default::default(),
             hooks: vec![],
             said: vec![],
             outcome: None,
@@ -598,7 +600,11 @@ impl View {
             }
             "tool.called" => {
                 let tool = s(&d["tool"]);
-                *self.tools.entry(tool.clone()).or_default() += 1;
+                // One read back from the record is the same call, made once.
+                let new = d["key"]
+                    .as_str()
+                    .is_none_or(|k| self.call_keys.insert(k.into()));
+                *self.tools.entry(tool.clone()).or_default() += u64::from(new);
                 let st = self.steps.entry(addr).or_default();
                 st.calls
                     .push((format!("{tool}({})", short(&d["args"], 60)), None));

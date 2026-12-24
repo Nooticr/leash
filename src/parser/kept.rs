@@ -333,8 +333,9 @@ impl<'s> Parser<'s> {
                 break;
             }
         }
-        let (usual, most) = if any { (100, 1000) } else { (3, 50) };
-        let top = top.unwrap_or(usual);
+        let top = top.unwrap_or(if any { 100 } else { 3 });
+        // What a task is shown stays short; a step may take as many as it likes.
+        let most = 1000;
         if !(1..=most).contains(&top) {
             let how = if any { "" } else { " similar(q)" };
             return Err(format!(

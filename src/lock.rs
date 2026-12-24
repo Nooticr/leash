@@ -779,14 +779,6 @@ impl<'a> Walk<'a> {
     }
 
     fn hold(&mut self, h: &'a Hold, around: &mut Vec<usize>) {
-        if let Some(d) = &h.within {
-            if crate::expr::duration_ms(d).is_none() {
-                self.out.push((
-                    h.line,
-                    format!("`within {d}`: a duration is a number and s, m, h or d"),
-                ));
-            }
-        }
         let mut here: Vec<usize> = vec![];
         for o in &h.on {
             let name = &o.lock;

@@ -254,3 +254,32 @@ main() -> Text {{
     assert_eq!(status["waits_room"], json!([]));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Calls made together read the clock one after another and are counted in
+/// whatever order the board serves them: more were let through than fit.
+#[test]
+fn a_burst_that_is_counted_out_of_order_is_held_to_the_limit() {
+    use leash::policy_scope::{take_all, Item};
+    let board = leash::board::MemoryBoard::default();
+    let (hour, base) = (3_600_000u64, 1_700_000_000_000u64);
+    let ask = |now: u64, call: &str| {
+        let one = Item {
+            id: "calls".into(),
+            start: now - hour,
+            subject: String::new(),
+            add: 1,
+            most: 100,
+            now: Some(now),
+        };
+        take_all(&board, &[one], call, true).unwrap()[0].ok
+    };
+    let through = (0..300)
+        .filter(|i| ask(base + (i * 37) % 300, &format!("call {i}")))
+        .count();
+    assert_eq!(through, 100);
+    // An hour after the last of them, there is room for as many again.
+    let later = (0..300)
+        .filter(|i| ask(base + hour + 300 + i, &format!("later {i}")))
+        .count();
+    assert_eq!(later, 100);
+}

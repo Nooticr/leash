@@ -870,7 +870,8 @@ pub fn carried_command(
                 );
             }
         }
-        [q] | [q, _] if args.len() == 1 || !matches!(args[1].as_str(), "add" | "release" | "ready" | "drop" | "close") => {
+        // (`ready` is a state as well as a word about one item, which names it.)
+        [q] | [q, _] if args.len() == 1 || !matches!(args[1].as_str(), "add" | "release" | "drop" | "close") => {
             let state = args.get(1).map(String::as_str);
             if let Some(o) = file.queue(q).and_then(|d| d.owner.as_ref()) {
                 println!("owned by {o}: only the workflows it works in take or close these");

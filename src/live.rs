@@ -104,14 +104,15 @@ impl Reply {
     /// The message it holds, alone or at the end of a stream of them.
     fn message(&self, url: &str) -> Result<Value, String> {
         if !self.ctype.contains("text/event-stream") {
-            return serde_json::from_str(&self.body).map_err(|e| format!("{url}: not JSON ({e})"));
+            return serde_json::from_str(&self.body)
+                .map_err(|e| format!("{}: not JSON ({e})", crate::net::hide(url)));
         }
         self.body
             .lines()
             .filter_map(|l| l.strip_prefix("data:"))
             .filter_map(|d| serde_json::from_str::<Value>(d.trim()).ok())
             .find(|v| v.get("result").is_some() || v.get("error").is_some())
-            .ok_or_else(|| format!("{url}: no answer in the event stream"))
+            .ok_or_else(|| format!("{}: no answer in the event stream", crate::net::hide(url)))
     }
 }
 
@@ -238,6 +239,8 @@ fn nobody_home(url: &str, e: &ureq::Error) -> bool {
 fn unreachable(url: &str, e: &ureq::Error) -> String {
     let said = e.to_string();
     let said = said.strip_prefix(&format!("{url}: ")).unwrap_or(&said);
+    let shown = crate::net::hide(url);
+    let said = &said.replace(url, &shown);
     let lower = said.to_lowercase();
     let cause = if lower.contains("connection refused") {
         ": nothing is listening there. Start the server, or correct the address (`url:` of the agent or the tool set)"
@@ -248,13 +251,16 @@ fn unreachable(url: &str, e: &ureq::Error) -> String {
     } else {
         ""
     };
-    format!("{url} could not be reached ({said}){cause}")
+    format!("{shown} could not be reached ({said}){cause}")
 }
 
 /// The connection was closed before the server said that its answer was
 /// whole. What had come reads as an answer, and is half of one.
 fn broke_off(url: &str) -> String {
-    format!("{url}: the connection closed before the end of the answer: what had come is not kept as one")
+    format!(
+        "{}: the connection closed before the end of the answer: what had come is not kept as one",
+        crate::net::hide(url)
+    )
 }
 
 /// An answer that stopped at the model's limit is not an answer: what is
@@ -348,6 +354,15 @@ impl LiveHost {
                 .chain(file.agents.iter().filter_map(|a| a.key.clone()))
                 .chain(file.screens.iter().filter_map(|s| s.key.clone())),
         );
+        let at = (file.tools.iter().chain(&file.handler_sets)).map(|e| &e.url_var);
+        let at = at
+            .chain(file.agents.iter().map(|a| &a.url_var))
+            .chain(file.screens.iter().map(|s| &s.url_var));
+        for var in at.flatten() {
+            if let Ok(url) = std::env::var(var) {
+                crate::net::held(&url);
+            }
+        }
         // An address kept in a variable of the machine (`url: SERVICE_URL`)
         // is read here, once: where a service lives is the machine's to say.
         let placed = |e: &Endpoint| {
@@ -454,7 +469,13 @@ impl LiveHost {
         key: &str,
         purse: Option<&crate::x402::Purse>,
     ) -> Result<Value, String> {
-        let base = ep.url.as_deref().unwrap_or("").trim_end_matches('/');
+        // An address may end in a query of its own (`...?api_key=K`): the
+        // path goes before it, and what the call adds after.
+        let (base, own) = match ep.url.as_deref().unwrap_or("").split_once('?') {
+            Some((base, own)) => (base, own.trim_end_matches('&')),
+            None => (ep.url.as_deref().unwrap_or(""), ""),
+        };
+        let base = base.trim_end_matches('/');
         let mut left = args.as_object().cloned().unwrap_or_default();
         // `post "{to}"`: the address comes with the call.
         let given = match tool.addressed_by() {
@@ -495,7 +516,13 @@ impl LiveHost {
         };
         let method = tool.method.to_uppercase();
         let in_query = whole.is_some() || matches!(method.as_str(), "GET" | "DELETE");
-        let mut url = given.clone().unwrap_or_else(|| format!("{base}{path}"));
+        let mut url = given.clone().unwrap_or_else(|| {
+            let joined = if path.contains('?') { "&" } else { "?" };
+            match own {
+                "" => format!("{base}{path}"),
+                _ => format!("{base}{path}{joined}{own}"),
+            }
+        });
         if in_query && !left.is_empty() {
             let q: Vec<String> = left
                 .iter()
@@ -731,11 +758,7 @@ impl LiveHost {
                 }
                 Err(e) if tries < most.min(3) && !nobody_home(&url, &e) => self.nap(tries * 2),
                 Err(e) => {
-                    return Err(crate::redact::text(&unreachable(&url, &e).replacen(
-                        url.as_str(),
-                        &shown,
-                        1,
-                    )));
+                    return Err(crate::redact::text(&unreachable(&url, &e)));
                 }
             }
         }
@@ -855,7 +878,8 @@ impl LiveHost {
         body: &Value,
     ) -> Result<Value, String> {
         let r = self.post_tries(url, headers, body, None, 1)?;
-        serde_json::from_str(&r.body).map_err(|e| format!("{url}: not JSON ({e})"))
+        serde_json::from_str(&r.body)
+            .map_err(|e| format!("{}: not JSON ({e})", crate::net::hide(url)))
     }
 
     fn post_within(
@@ -893,7 +917,7 @@ impl LiveHost {
             Some(w) => attended(&w, |pulse| crate::quiet::body(resp, pulse))
                 .map_err(|m| of_whom(&crate::net::hide(url), m))?,
         };
-        let body = body.map_err(|e| format!("{url}: {e}"))?;
+        let body = body.map_err(|e| format!("{}: {e}", crate::net::hide(url)))?;
         Ok(Reply {
             ctype,
             body,
@@ -968,11 +992,7 @@ impl LiveHost {
                     }
                 }
                 Err(e) if tries < most.saturating_sub(1) && !nobody_home(url, &e) => tries * 2,
-                Err(e) => {
-                    return Err(crate::redact::text(
-                        &unreachable(url, &e).replacen(url, &shown, 1),
-                    ))
-                }
+                Err(e) => return Err(crate::redact::text(&unreachable(url, &e))),
             };
             self.nap(again);
             if let Some(why) = watch.as_ref().and_then(crate::quiet::Watch::ended) {
@@ -1003,7 +1023,7 @@ impl LiveHost {
         if resp.content_type().contains("json") {
             let whole = self.whole(url, resp)?;
             let v = serde_json::from_str(&whole.body)
-                .map_err(|e| format!("{url}: the answer is not JSON ({e})"))?;
+                .map_err(|e| format!("{}: the answer is not JSON ({e})", crate::net::hide(url)))?;
             each("", v)?;
             return Ok(true);
         }
@@ -1016,7 +1036,7 @@ impl LiveHost {
         for line in lines {
             let line = line.map_err(|e| match e.get_ref() {
                 Some(why) => of_whom(url, why.to_string()),
-                None => format!("{url}: the stream broke off ({e})"),
+                None => format!("{}: the stream broke off ({e})", crate::net::hide(url)),
             })?;
             if let Some(name) = line.strip_prefix("event:") {
                 event = name.trim().to_string();
@@ -1025,8 +1045,12 @@ impl LiveHost {
                 if data == "[DONE]" {
                     return Ok(true);
                 }
-                let v: Value = serde_json::from_str(data)
-                    .map_err(|e| format!("{url}: a piece of the stream is not JSON ({e})"))?;
+                let v: Value = serde_json::from_str(data).map_err(|e| {
+                    format!(
+                        "{}: a piece of the stream is not JSON ({e})",
+                        crate::net::hide(url)
+                    )
+                })?;
                 each(&event, v)?;
             } else if line.is_empty() {
                 event.clear();
@@ -1345,7 +1369,8 @@ impl LiveHost {
         body: &Value,
     ) -> Result<Value, String> {
         let r = self.post(url, headers, body)?;
-        serde_json::from_str(&r.body).map_err(|e| format!("{url}: not JSON ({e})"))
+        serde_json::from_str(&r.body)
+            .map_err(|e| format!("{}: not JSON ({e})", crate::net::hide(url)))
     }
 
     // ---- models that hear, speak and draw ----
@@ -2535,8 +2560,8 @@ impl LiveHost {
             &json!({"inputs": inputs}),
             Some(Duration::from_secs(hold + 30)),
         )?;
-        let mut view: Value =
-            serde_json::from_str(&reply.body).map_err(|e| format!("{url}: not JSON ({e})"))?;
+        let mut view: Value = serde_json::from_str(&reply.body)
+            .map_err(|e| format!("{}: not JSON ({e})", crate::net::hide(url)))?;
         let id = view["id"]
             .as_str()
             .ok_or_else(|| {
@@ -2609,7 +2634,7 @@ impl LiveHost {
             }
             if let Some(why) = crate::quiet::overdue() {
                 let_go("its caller stopped waiting: the time it had for this was over");
-                return Err(format!("{url} ({id}): {why}"));
+                return Err(format!("{} ({id}): {why}", crate::net::hide(url)));
             }
             if began.elapsed() >= limit {
                 let waited = a.timeout.as_deref().unwrap_or("10m");
@@ -3443,11 +3468,7 @@ impl LiveHost {
                     self.nap(tries);
                     continue;
                 }
-                Err(e) => {
-                    return Err(crate::redact::text(
-                        &unreachable(url, &e).replacen(url, &shown, 1),
-                    ))
-                }
+                Err(e) => return Err(crate::redact::text(&unreachable(url, &e))),
             };
             if let Some(why) = crate::net::redirected(url, &r) {
                 return Err(why);
@@ -3584,6 +3605,12 @@ impl Host for LiveHost {
     /// OpenAI's `/embeddings`, which `llama-server --embeddings`, Ollama
     /// and OpenAI itself answer: the texts in, one vector each out, in order.
     fn embed(&mut self, a: &AgentDecl, texts: &[String]) -> Result<Vec<Vec<f32>>, String> {
+        // Where it is, and which model, may be kept in variables: with one
+        // not set, nothing is sent, least of all to somebody else.
+        if let Some(why) = crate::agent_lacks(a) {
+            return Err(format!("agent `{}`: {why}", a.name));
+        }
+        let a = &a.here();
         let (base, key) = match a.provider.as_str() {
             "local" => (self.servers.start(a, self.file.pin_root())?, None),
             "openai" => (
@@ -3653,8 +3680,9 @@ impl Host for LiveHost {
                     .take(300)
                     .collect();
                 return Err(crate::redact::text(&format!(
-                    "agent `{}`: HTTP {code} from {url}: {text}",
-                    a.name
+                    "agent `{}`: HTTP {code} from {}: {text}",
+                    a.name,
+                    crate::net::hide(&url)
                 )));
             }
             Err(e) => return Err(crate::redact::text(&unreachable(&url, &e))),
@@ -3695,12 +3723,19 @@ impl Host for LiveHost {
     }
 
     fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
+        if let Some(why) = crate::agent_lacks(req.agent) {
+            return Err(why);
+        }
         if let Some(kind) = req.agent.does {
             return self.media(req, kind);
         }
         // A model that answers another way's question when a race is won is
-        // not waited for. (A run begun on another server is: it is told.)
-        let _race = Racing::with(req.halt);
+        // not waited for, nor one whose run was told to stop. (A run begun on
+        // another server is: it is told.)
+        let _race = match req.agent.provider == "remote" {
+            true => Racing::with(req.halt),
+            false => Racing::words(req.halt),
+        };
         let _quiet = Quiet::of(req.agent.quiet.as_deref());
         let _tries = crate::quiet::Tries::of(req.agent.tries);
         // (Of a remote agent it is how long its run is waited for.)

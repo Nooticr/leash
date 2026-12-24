@@ -633,9 +633,12 @@ pub fn taken_as_done(msg: &str, rules: &[FailRule]) -> Option<serde_json::Value>
     rules
         .iter()
         .find(|r| r.class == FailClass::Ok && r.matches(status, msg))?;
-    // `HTTP 409 from POST https://host/path: what it said`
-    let body = match (msg.starts_with("HTTP "), msg.find(": ")) {
-        (true, Some(i)) => &msg[i + 2..],
+    // `HTTP 409 from POST https://host/path: what it said`, or as a test
+    // writes it, `HTTP 409 what it said`.
+    let after = msg.strip_prefix("HTTP ").and_then(|m| m.get(3..));
+    let body = match after.map(|a| (a, a.starts_with(" from "), a.find(": "))) {
+        Some((a, true, Some(i))) => &a[i + 2..],
+        Some((a, false, _)) => a.trim_start_matches(':').trim_start(),
         _ => msg,
     };
     Some(serde_json::from_str(body).unwrap_or(serde_json::Value::String(body.to_string())))

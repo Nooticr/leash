@@ -842,11 +842,11 @@ LEASH_TOKEN=s3cret leash serve . --host 0.0.0.0 --runs /runs \
   own `--max-runs` and metrics. See SPEC.md §12, "In production", for what
   the folder must be.
 - **A server that dies.** The runs it was playing are taken up by those that are
-  left, from where their journals end, each by one of them. A server looks at the
-  whole folder when it starts and every 10 minutes; the mark of a process of another
-  machine is given up once it is 15 minutes old. So such a run stands still for up to 25
-  minutes, and one of the same machine for up to 10. Starting the server again
-  takes them up at once.
+  left, from where their journals end, each by one of them. A server looks for runs
+  that others have begun every 30 seconds, and a process of its own machine that is
+  gone is known to be at once: such a run stands still for half a minute. One of
+  another machine cannot be asked: its mark is given up once it is 15 minutes old.
+  Starting the server again takes its runs up at once.
 - **On time.** A `wait`, the `timeout` of a question or a signal, a backup role:
   the server knows the moment each waiting run goes on at, and plays it then. A run
   that only waits costs it next to nothing.

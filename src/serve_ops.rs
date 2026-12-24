@@ -859,6 +859,13 @@ pub(crate) fn run_state(journal: &str, state: &str) {
     });
 }
 
+/// Of these journals, those this server has neither walked nor looked at.
+pub(crate) fn unknown(journals: Vec<String>) -> Vec<String> {
+    let mut left = journals;
+    with(|r| left.retain(|j| !r.states.contains_key(j)));
+    left
+}
+
 /// A walk of a run ended: how (`waiting`, `done`, `failed`, `cancelled`,
 /// `error`), and the lines it wrote, read for what they cost. A run that
 /// ended is measured from its first line.

@@ -8,13 +8,13 @@ api nws {
   headers { "User-Agent": "weather-app/1.0" }
   timeout: 5s
   tries:   1
-  tool get_json(to: Url) -> Json?  get "{to}"  "Read one address of the National Weather Service"
+  tool get_json(to: Url) -> Json  get "{to}"  "Read one address of the National Weather Service"
 }
 
 // one step: asked again every 2 seconds, whatever went wrong, for 40 seconds at most
 workflow nws_request(to: Url) -> Json? {
   answer = race {
-    call get_json(to: to) -> data: Json? {
+    call get_json(to: to) -> data: Json {
       on fail transient, unavailable, quota, auth, capability, validation, other { retry 19 backoff 2s by 1 }
       on fail { notify owner "The weather service does not answer {to}: {failure_reason}"  abort }
     }
@@ -82,7 +82,7 @@ test "no alert is an empty text, no list is a sentence" {
   run get_alerts(state: "NY") as assistant
   tool get_json when to.contains("NY") returns json({ "features": [] })
   tool get_json when to.contains("TX") returns json({ "title": "x" })
-  tool get_json when to.contains("NV") returns none
+  tool get_json when to.contains("NV") returns json(none)
   expect result == ""
   run get_alerts(state: "NV") as assistant
   expect result == "Unable to fetch alerts or no alerts found."

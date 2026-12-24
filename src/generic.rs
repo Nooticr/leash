@@ -778,6 +778,10 @@ pub struct Settled {
     pub files_read: std::collections::HashMap<String, Vec<String>>,
     /// The type of what each `let` of a workflow gives (`name@line`).
     pub lets: std::collections::HashMap<String, Type>,
+    /// The agents that a step names outright (`agent: writer`, `by: senior`),
+    /// and those an expression makes a value of, to be chosen among.
+    pub agents_named: HashSet<String>,
+    pub agents_held: HashSet<String>,
 }
 
 /// Puts in place what the types pass settled. After it, a method call is
@@ -785,6 +789,11 @@ pub struct Settled {
 pub fn settle(file: &mut File, mut settled: Settled) {
     file.files_read = std::mem::take(&mut settled.files_read);
     file.lets = std::mem::take(&mut settled.lets);
+    let held = std::mem::take(&mut settled.agents_held);
+    file.agents_chosen = held
+        .into_iter()
+        .filter(|a| !settled.agents_named.contains(a))
+        .collect();
     let maps = std::mem::take(&mut settled.maps);
     let numbers = std::mem::take(&mut settled.numbers);
     let json = std::mem::take(&mut settled.json);

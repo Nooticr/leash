@@ -2666,6 +2666,16 @@ fn emit_into(
 ) -> Result<(), String> {
     leash::private::create_dir_all(runs).map_err(|e| format!("{runs}: {e}"))?;
     let dir = std::path::Path::new(runs);
+    // A run it begins would stop before its first line, in a process of its
+    // own that nobody reads: said here, with nothing received.
+    let mut heard = program.file.listeners(signal).into_iter();
+    if let Some((w, m)) =
+        heard.find_map(|(w, _)| program.missing_keys_of(&w.name).map(|m| (&w.name, m)))
+    {
+        return Err(format!(
+            "signal {signal} begins `{w}`, and {m}\nNothing was received: say it again once they are set."
+        ));
+    }
     let got = leash::receive_signal(program, dir, signal, value, by, id)?;
     if got.duplicate {
         println!(
@@ -2939,6 +2949,15 @@ fn cmd_doctor(path: &str, flags: &HashMap<String, String>) -> Result<i32, String
             }
             (false, false) if n.what.starts_with("env in ") => {
                 "not set: what the program puts in its place"
+            }
+            (false, false)
+                if program
+                    .file
+                    .agents_chosen
+                    .iter()
+                    .any(|a| n.what.split(' ').nth(1) == Some(a)) =>
+            {
+                "not set: needed by a run that chooses this agent"
             }
             (false, false) => "not set (a local model may not need it)",
         };
@@ -4675,6 +4694,12 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
                     | leash::ast::Type::File
             )
         );
+        // `level=2`, where the choices are "1", "2" and "3".
+        let chosen = matches!(ty, Some(leash::ast::Type::Named(n)) if program
+            .file
+            .type_decl(n)
+            .is_some_and(|d| d.choices.contains(&v)));
+        let text = text || chosen;
         // `outcome=Skipped`: a shape of an enum that carries nothing, by
         // its name. One that carries something is written as JSON.
         let shape = match ty {
@@ -4974,6 +4999,9 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
                         };
                         let _ = write!(err, "{head}");
                         *last = at;
+                    } else if p.kind == "tool" {
+                        // Another call of the same turn.
+                        let _ = write!(err, ", ");
                     }
                     let _ = write!(err, "{}", p.text);
                     let _ = err.flush();
