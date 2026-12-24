@@ -1578,7 +1578,7 @@ workflow main(which: Text) -> Text {
 }
 
 test "the tool itself" {
-  run main("a") as owner
+  run main(which: "a") as owner
   task go calls direct(q: "x") then returns "made up"
   tool direct fails "503 down"
   expect failed "503"
@@ -1586,7 +1586,7 @@ test "the tool itself" {
 }
 
 test "a workflow that failed of it" {
-  run main("a") as owner
+  run main(which: "a") as owner
   task go calls wrapped(q: "x") then returns "made up"
   tool direct fails "503 down"
   expect failed "503"
@@ -1595,7 +1595,7 @@ test "a workflow that failed of it" {
 }
 
 test "one of another kind is told to the agent" {
-  run main("a") as owner
+  run main(which: "a") as owner
   task go calls wrapped(q: "x") then returns "not there"
   tool direct fails "404 no such thing"
   expect result == "not there"

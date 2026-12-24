@@ -297,9 +297,10 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   nothing is called.
 - **The Model Context Protocol** is spoken in tools and resources, both ways,
   and in prompts towards an assistant: no subscriptions, completions or long
-  tasks (its `tasks` extension), and the HTTP and SSE transport of 2024 is not.
+  tasks (its `tasks` extension).
   Its tools were tried against the official Python library, versions 1.30 and
   2.4, both ways, and against the official TypeScript clients, 1.32 and 2.6;
+  the HTTP and SSE transport of 2024 against 1.30 of the Python library, both ways;
   its prompts and resources, and `leash mcp`, against those two clients; a
   server's resources against the protocol's own example server, 2.5; and none of
   it against an assistant in service.

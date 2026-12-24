@@ -2294,7 +2294,7 @@ tools <name> {
 ```
 
 **Meaning.** A set of tools on an MCP server, of any version of the protocol
-since 2025-03-26: the engine finds out which. `use:` lets tools in by name;
+since 2024-11-05 (an SSE address too): the engine finds out which. `use:` lets tools in by name;
 a tool with a contract (below) is let in without being listed. A task is
 offered only the tools its own `tools:` list names. `key:` names the
 variable that holds the server's token. A call that gets no answer in its `timeout` (60s if unset) is
@@ -7302,7 +7302,7 @@ card is at `<path>/.well-known/agent-card.json`. With `ag_ui: yes` a page writte
 Interaction protocol](https://docs.ag-ui.com) talks to it at its path
 ([A chat page you have already](ch15-02-serving.md#a-chat-page-you-have-already-ag_ui)). With `mcp: yes` it is a tool
 that an assistant is given over the [Model Context
-Protocol](https://modelcontextprotocol.io), at the server's `/mcp`. With `page: yes`
+Protocol](https://modelcontextprotocol.io), at the server's `/mcp`, and at `/mcp/sse` for a client that asks for an SSE address. With `page: yes`
 a person who opens the path in a browser is given a form for the inputs, the run as it goes, its
 questions and its result ([A page for people](ch15-02-serving.md#a-page-for-people-page)), and with `page: chat`
 one to talk on: a message begins a run ([A page to talk on](ch15-02-serving.md#a-page-to-talk-on-page-chat)). `streams` names

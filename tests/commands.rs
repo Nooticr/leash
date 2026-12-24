@@ -838,3 +838,33 @@ main() {
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_step_that_is_a_workflow_goes_by_its_label() {
+    let d = scratch("label");
+    let src = r#"use roles { owner }
+workflow main() -> Text {
+  workflow clean_data(word: Text = "x") -> cleaned: Text {
+    label: "Clean data"
+    return word.upper
+  }
+  return cleaned
+}
+"#;
+    std::fs::write(d.join("main.leash"), src).unwrap();
+    let (code, said) = leash_in(&d, &["run", ".", "--journal", "r.jsonl"]);
+    assert_eq!(code, 0, "{said}");
+    let status = leash::status(&d.join("r.jsonl").to_string_lossy()).unwrap();
+    let steps = status["steps"].as_array().unwrap();
+    let labels: Vec<(&str, &Value)> = steps
+        .iter()
+        .map(|s| (s["path"].as_str().unwrap(), &s["label"]))
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            ("main", &Value::Null),
+            ("main/clean_data", &json!("Clean data"))
+        ]
+    );
+}

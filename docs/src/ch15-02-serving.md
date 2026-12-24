@@ -1855,7 +1855,22 @@ what `leash mcp` printed, a program that is refused or a variable that is not se
 > person's, ask it of a role that is not the caller's: `ask owner`, answered
 > at your own door.
 
-The versions of the protocol are found out by themselves, from 2025-03-26 to
+### A client that asks for an SSE address
+
+The first version of the protocol (2024-11-05) held a stream open for the
+answers, and some clients still speak no other: their settings ask for an *SSE
+endpoint*. Give them `/mcp/sse` on the same server, with the same key:
+
+```text
+http://localhost:7702/mcp/sse
+```
+
+They find the same tools there. Each such client keeps a connection open, and its
+messages must reach the server that holds it: behind a balancer with several
+servers, that takes one which sends a client always to the same. Give `/mcp` to
+any client that takes it.
+
+The versions of the protocol are found out by themselves, from 2024-11-05 to
 2026-07-28, here and where your program calls [the tools of a
 server](ch08-01-declaring.md#a-tool-server-tools).
 

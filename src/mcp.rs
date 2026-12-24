@@ -23,7 +23,7 @@ pub const PATH: &str = "/mcp";
 pub const NOW: &str = "2026-07-28";
 
 /// Those that begin with a greeting, the latest first.
-pub const BEFORE: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
+pub const BEFORE: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 const VERSION: &str = "io.modelcontextprotocol/protocolVersion";
 const CAPABILITIES: &str = "io.modelcontextprotocol/clientCapabilities";

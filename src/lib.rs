@@ -80,6 +80,7 @@ pub mod maps;
 pub mod markup;
 pub mod math;
 pub mod mcp;
+pub mod mcp_sse;
 pub mod mcp_stdio;
 pub mod media;
 pub mod meet;

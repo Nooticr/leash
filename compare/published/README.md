@@ -304,7 +304,7 @@ twelve programs then did all that their page does; six did it but for these nine
 | A page to talk on asks nobody to sign in with their account of the company | no |
 | A workflow of n8n's is begun through its webhook, and not by n8n as a part of its own | no: n8n has no such call from outside |
 | Nobody hosts it for you | no |
-| Not possible: MCP over its old transport (SSE), for a client that speaks no other | no |
+| Not possible: MCP over its old transport (SSE), for a client that speaks no other | **added**: such a client is given `/mcp/sse` |
 
 The readers call these a little thing to those who use the originals, but for the last, which is a lot to who has such a client. They also found three faults that no list had asked for, and
 these were mended: a test that said `expect waiting` passed for a run that had ended; a failure of a service inside a workflow used as a tool was of no kind; and with 300 runs

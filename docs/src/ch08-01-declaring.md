@@ -836,8 +836,9 @@ main(company: Text = "Nord") {
 ```
 
 - `url`, `key` and `timeout` are as for an `api`.
-- Which version of the protocol the server speaks, of those from 2025-03-26 to
-  2026-07-28, is found out by asking it, once.
+- Which version of the protocol the server speaks, of those from 2024-11-05 to
+  2026-07-28, is found out by asking it, once. An address that ends in `/sse`, as
+  older servers give, is written as it is.
 - `use: [search]` lets a tool of the server in by name, described by the
   server itself.
 - A `tool` with a contract is let in without being listed in `use:`. An MCP

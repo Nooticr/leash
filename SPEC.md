@@ -1345,7 +1345,7 @@ skills/refunds/
 
 ```
 tools web {
-  url: "https://…/mcp"               // an MCP server, of any version since 2025-03-26
+  url: "https://…/mcp"               // an MCP server, of any version since 2024-11-05
   key: WEB_TOKEN
   use: [fetch_page]
   timeout: 30s                       // one call; 60s if unset
@@ -13147,10 +13147,15 @@ tenant), which an endpoint of the program cannot take then:
   protocol at the endpoints whose key the caller holds, those that moved last
   first, fifty at a time. An `open` endpoint lists nobody's.
 - *Versions.* 2026-07-28, in which every request stands alone, and 2025-11-25,
-  2025-06-18 and 2025-03-26, which begin with a greeting (`initialize`; no
+  2025-06-18, 2025-03-26 and 2024-11-05, which begin with a greeting (`initialize`; no
   session is kept). Over HTTP, each request answered with one JSON message: no
   progress is sent, and no change of a list or of a run is announced
   (`subscriptions/listen` is not there: look again).
+- *A client of 2024*, whose settings ask for the address of an SSE stream, is given `/mcp/sse`: `GET` opens
+  the stream, its first event (`endpoint`) names the address the messages are sent to with `POST`, each is taken
+  with `202`, and the answers come back on the stream. The key is asked for on both, and the tools and what holds of them
+  are the same. The conversation is with the server that holds the stream: of several behind one address, a message must reach
+  that one (a `404` says that it did not). Any other client is better served at `/mcp`, where nothing is held open.
 
 **On the same machine: `leash mcp <program>`.** An assistant on somebody's
 own machine starts its tools with a command and speaks to them on their standard
@@ -14280,9 +14285,10 @@ prints the command if it is not; `leash deploy` never stores credentials.
   nothing is called.
 - **The Model Context Protocol** is spoken in tools and resources, both ways,
   and in prompts towards an assistant: no subscriptions, completions or long
-  tasks (its `tasks` extension), and the HTTP and SSE transport of 2024 is not.
+  tasks (its `tasks` extension).
   Its tools were tried against the official Python library, versions 1.30 and
   2.4, both ways, and against the official TypeScript clients, 1.32 and 2.6;
+  the HTTP and SSE transport of 2024 against 1.30 of the Python library, both ways;
   its prompts and resources, and `leash mcp`, against those two clients; a
   server's resources against the protocol's own example server, 2.5; and none of
   it against an assistant in service.

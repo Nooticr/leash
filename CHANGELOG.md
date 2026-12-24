@@ -108,6 +108,10 @@ list as a run begins, and the run keeps it. The policy holds each tool by its na
 that the server no longer lists. With a `tools.lock`, a tool added since is offered to nobody until a person has read it. `reads:`,
 `untrusted:` and `once:` take `all`. `books.*` offers a set that names its tools whole, too.
 
+**MCP as it was first spoken over HTTP (2024-11-05, "HTTP + SSE"), both ways.** It was the one thing that the readers of the tenth and the eleventh round had called not possible. A client whose settings ask for an SSE address is given
+`/mcp/sse`, beside `/mcp`: the same tools, keys and limits. A `tools` set whose `url:` is the SSE address of an older server is called there, on one stream a run; an address that its stream
+names on another server is not followed, and no key goes there. Tried against the official Python library, both ways.
+
 **What the eleventh readers met.** They judged again what the tenth had found not the same, 49 things of twelve published workflows.
 - **`expect waiting` above a `later` passed for a run that had ended.** It holds only of one that was waiting there: **a test that passed may fail now**, and it was wrong.
 - **A workflow used as a tool that fails of a service plays its caller's `on fail <kind>`**, as a tool of that service would. It was no failure of any kind.

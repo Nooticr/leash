@@ -20,6 +20,7 @@ use crate::a2a;
 use crate::ast::{Expose, Reply, Workflow};
 use crate::endpoint::{self, Incoming};
 use crate::mcp;
+use crate::mcp_sse;
 use crate::serve_ops::lock;
 use crate::serve_tls::Conn;
 use crate::transport::{self, Transport};
@@ -249,6 +250,7 @@ fn door_of(file: &crate::ast::File, path: &str) -> Door {
     }
 }
 
+#[derive(Clone)]
 struct Request {
     method: String,
     path: String,
@@ -4197,7 +4199,8 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
             return the_card(&stream, &req, &agents);
         }
     }
-    if req.path.trim_end_matches('/') == mcp::PATH {
+    let stream_of_tools = req.path.trim_end_matches('/') == mcp_sse::PATH;
+    if stream_of_tools || req.path.trim_end_matches('/') == mcp::PATH {
         let tools = tools_of(server);
         if !tools.is_empty() {
             let tools: Vec<_> = tools
@@ -4205,7 +4208,7 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                 .map(|(w, e)| (w, e.found_under(&req.under)))
                 .collect();
             let tools = tools.iter().map(|(w, e)| (*w, e)).collect();
-            return toolbox(server, &stream, &req, tools);
+            return toolbox(server, &stream, &req, tools, stream_of_tools);
         }
     }
     if let Some((wf, e, rest)) = endpoint::find(file, &req.path) {
@@ -8625,13 +8628,20 @@ fn given_whole(
 
 /// The program's workflows as the tools of an assistant (`mcp: yes`): the
 /// Model Context Protocol, over HTTP. One address for all of them; a caller
-/// is shown, and may call, those its key opens.
+/// is shown, and may call, those its key opens. With `events`, as it was
+/// first done over HTTP: a stream that is asked for with `GET`, on which the
+/// messages sent to the address it names are answered (`mcp_sse.rs`).
 fn toolbox(
     server: &Arc<Server>,
     stream: &Conn,
     req: &Request,
     mut tools: Vec<(&Workflow, &Expose)>,
+    events: bool,
 ) -> std::io::Result<()> {
+    let takes = match events {
+        true => "GET, POST",
+        false => "POST",
+    };
     let mut headers = vec![];
     if req.headers.contains_key("origin") {
         // To a page in a browser, the tools whose endpoints let it in.
@@ -8646,7 +8656,7 @@ fn toolbox(
         headers = cors(e, req);
     }
     if req.method == "OPTIONS" {
-        headers.push(("access-control-allow-methods", "POST, OPTIONS".into()));
+        headers.push(("access-control-allow-methods", format!("{takes}, OPTIONS")));
         headers.push((
             "access-control-allow-headers",
             may_send(req, "authorization, content-type, accept, mcp-protocol-version, mcp-method, mcp-name, mcp-session-id, last-event-id"),
@@ -8654,8 +8664,9 @@ fn toolbox(
         headers.push(("access-control-max-age", "600".into()));
         return respond_with(stream, 204, &Value::Null, &headers);
     }
-    if req.method != "POST" {
-        headers.push(("allow", "POST".into()));
+    let opens = events && req.method == "GET";
+    if req.method != "POST" && !opens {
+        headers.push(("allow", takes.into()));
         return respond_with(
             stream,
             405,
@@ -8682,9 +8693,25 @@ fn toolbox(
         let said = json!({"error": format!("these tools {why}")});
         return respond_with(stream, code, &said, &headers);
     }
+    if opens {
+        return tools_stream(stream, req, &headers);
+    }
     if req.garbled {
         let f = mcp::Fault::new(400, -32700, "the body is not JSON");
         return respond_with(stream, 400, &f.answer(&Value::Null), &headers);
+    }
+    if events {
+        let asked = query_value(&req.query, "session").unwrap_or("");
+        let Some(to) = mcp_sse::stream_of(asked) else {
+            return respond_with(
+                stream,
+                404,
+                &json!({"error": format!("no such conversation here: open one with `GET {}`, and send to the address it names", mcp_sse::PATH)}),
+                &headers,
+            );
+        };
+        answer_on(server, req, inside, to)?;
+        return respond_with(stream, 202, &Value::Null, &headers);
     }
     // Several messages at once: only 2025-03-26 has it.
     if let Value::Array(all) = &req.body {
@@ -8702,6 +8729,90 @@ fn toolbox(
         None => respond_with(stream, 202, &Value::Null, &headers),
         Some((status, v)) => respond_with(stream, status, &v, &headers),
     }
+}
+
+/// The stream of a caller that speaks to the tools as in the first version:
+/// it begins with the address to send to, and carries what is answered.
+fn tools_stream(
+    mut stream: &Conn,
+    req: &Request,
+    headers: &[(&str, String)],
+) -> std::io::Result<()> {
+    use std::sync::mpsc::RecvTimeoutError;
+    let feed = match mcp_sse::Feed::open() {
+        Ok(feed) => feed,
+        Err(why) => return respond_with(stream, 503, &json!({"error": why}), headers),
+    };
+    stream.write_all(stream_head(headers).as_bytes())?;
+    write!(
+        stream,
+        "event: endpoint\ndata: {}\n\n",
+        feed.address(&req.under)
+    )?;
+    stream.flush()?;
+    let mut quiet = Duration::ZERO;
+    let look = Duration::from_secs(1);
+    loop {
+        match feed.says.recv_timeout(look) {
+            Ok(v) => {
+                write!(stream, "event: message\ndata: {v}\n\n")?;
+                stream.flush()?;
+                quiet = Duration::ZERO;
+            }
+            Err(RecvTimeoutError::Timeout) => quiet += look,
+            Err(RecvTimeoutError::Disconnected) => return Ok(()),
+        }
+        if quiet >= mcp_sse::STILL {
+            write!(stream, ": still here\n\n")?;
+            stream.flush()?;
+            quiet = Duration::ZERO;
+        }
+        // A server that stops takes no other message, and ends the stream
+        // with the last answer under way.
+        if crate::serve_ops::draining() {
+            feed.no_more();
+        }
+    }
+}
+
+/// Answers what was sent on the stream it came with, beside the connection
+/// it was sent on: that one is free for the next message while a workflow runs.
+fn answer_on(
+    server: &Arc<Server>,
+    req: &Request,
+    inside: Vec<(&Workflow, Expose)>,
+    to: std::sync::mpsc::Sender<Value>,
+) -> std::io::Result<()> {
+    let (server, req) = (server.clone(), req.clone());
+    let inside: Vec<(String, Expose)> = (inside.into_iter())
+        .map(|(w, e)| (w.name.clone(), e))
+        .collect();
+    let of = std::thread::Builder::new().name("mcp-answer".into());
+    of.spawn(move || {
+        let all = tools_of(&server);
+        let tools: Vec<(&Workflow, &Expose)> = inside
+            .iter()
+            .filter_map(|(name, e)| {
+                let (w, _) = all
+                    .iter()
+                    .find(|(w, o)| w.name == *name && o.path == e.path)?;
+                Some((*w, e))
+            })
+            .collect();
+        let one = |m: &Value| tool_message(&server, &req, &tools, m).map(|(_, v)| v);
+        let answer = match &req.body {
+            Value::Array(all) => {
+                let answers: Vec<Value> = all.iter().filter_map(one).collect();
+                (!answers.is_empty()).then(|| json!(answers))
+            }
+            alone => one(alone),
+        };
+        if let Some(v) = answer {
+            // Nobody listens any more: the run it began goes on all the same.
+            let _ = to.send(v);
+        }
+    })?;
+    Ok(())
 }
 
 /// One message to the tools, and its answer if it wants one.

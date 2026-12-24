@@ -36,6 +36,9 @@ pub struct LiveHost {
     /// What each MCP server that is greeted answered to it, by set, as the
     /// headers every later request carries: the session, and the version.
     sessions: HashMap<String, Vec<(&'static str, String)>>,
+    /// The conversations with servers that speak MCP as it was first spoken
+    /// over HTTP, by set: each has its own stream, which no fork shares.
+    talks: HashMap<String, std::sync::Arc<crate::mcp_sse::Talk>>,
     /// What a tool asks to be repeated in the headers of its calls, by set
     /// and tool: read when a server says that it misses them.
     repeats: HashMap<(String, String), crate::mcp::Repeated>,
@@ -191,6 +194,17 @@ impl Turned {
 /// again when a server answers as if it were the other kind.
 static ALONE: std::sync::Mutex<std::collections::BTreeMap<String, bool>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// Those that answer on a stream of events, by address (`mcp_sse.rs`).
+static STREAMED: std::sync::Mutex<std::collections::BTreeSet<String>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// Whether a refusal may be that of a server which takes no greeting at the
+/// address it was sent to: not one that wants a key, or a moment.
+fn not_asked_so(refusal: &str) -> bool {
+    let code = refusal.strip_prefix("HTTP ").and_then(|r| r.get(..3));
+    code.is_some_and(|c| c.starts_with('4') && !["401", "403", "408", "429"].contains(&c))
+}
 
 /// A schema as Anthropic's API holds an answer to one: every object closed,
 /// and none of the bounds it does not take (lengths, ranges, counts above
@@ -461,6 +475,7 @@ impl LiveHost {
                 })
                 .collect(),
             sessions: HashMap::new(),
+            talks: HashMap::new(),
             repeats: HashMap::new(),
             tenant: crate::tenant::DEFAULT.to_string(),
             tenant_folder: None,
@@ -3365,6 +3380,7 @@ impl LiveHost {
     fn rpc(&mut self, set: &str, method: &str, params: Value) -> Result<Value, String> {
         match self.rpc_once(set, method, params.clone()) {
             Err(e) if e.contains("HTTP 404 ") || e.contains("HTTP 400 ") => {
+                self.talks.remove(set);
                 let kept = self.sessions.remove(set).unwrap_or_default();
                 if kept.iter().any(|(name, _)| *name == "mcp-session-id") {
                     // A session it no longer knows: another is begun.
@@ -3386,6 +3402,7 @@ impl LiveHost {
                 match ep.map(|ep| (self.key_for(&ep), ep)) {
                     Some((Ok(Some(k)), ep)) if self.signed_out(&ep, &k) => {
                         self.sessions.remove(set);
+                        self.talks.remove(set);
                         self.rpc_once(set, method, params)
                     }
                     _ => Err(e),
@@ -3416,6 +3433,9 @@ impl LiveHost {
         let fixed = ep.headers.clone();
         headers
             .extend((fixed.iter()).map(|h| (h.name.as_str(), h.text.clone().unwrap_or_default())));
+        if let Some(talk) = self.talking(set, &url, &headers, limit)? {
+            return self.rpc_said(set, &url, &talk, &headers, method, params, limit);
+        }
         if !self.sessions.contains_key(set) {
             if self
                 .stands_alone(&url, &headers)
@@ -3427,7 +3447,20 @@ impl LiveHost {
             self.sessions.insert(set.to_string(), vec![]);
             let hello = json!({"jsonrpc": "2.0", "id": 0, "method": "initialize",
                 "params": crate::mcp::greeting()});
-            if let Ok(r) = self.post_within(&url, &headers, &hello, limit) {
+            let greeted = self.post_within(&url, &headers, &hello, limit);
+            if greeted.as_ref().is_err_and(|e| not_asked_so(e)) {
+                // One that answers on a stream, as they did at first?
+                let within = Duration::from_secs(10);
+                if let Ok(talk) = self.open_stream(&url, &headers, within) {
+                    if let Ok(mut all) = STREAMED.lock() {
+                        all.insert(url.clone());
+                    }
+                    self.sessions.remove(set);
+                    let talk = self.greeted_on(set, &url, talk, &headers, limit)?;
+                    return self.rpc_said(set, &url, &talk, &headers, method, params, limit);
+                }
+            }
+            if let Ok(r) = greeted {
                 let version = r.message(&url).unwrap_or_default()["result"]["protocolVersion"]
                     .as_str()
                     .map(|v| ("mcp-protocol-version", v.to_string()));
@@ -3461,6 +3494,140 @@ impl LiveHost {
             ));
         }
         Ok(v["result"].clone())
+    }
+
+    /// Opens the stream on which a server answers that speaks as MCP was
+    /// first spoken over HTTP.
+    fn open_stream(
+        &self,
+        url: &str,
+        headers: &[(&str, String)],
+        limit: Duration,
+    ) -> Result<crate::mcp_sse::Talk, String> {
+        crate::net::guard(url, crate::net::carries_a_key(headers))?;
+        // The stream outlives the call it is opened for.
+        let open = Duration::from_secs(600) + limit;
+        let mut req = self.agent_for(url).get(url).timeout(open);
+        for (k, v) in headers.iter().filter(|(k, _)| *k != "accept") {
+            req = req.set(k, v);
+        }
+        let url_of = url.to_string();
+        let opened = move || {
+            let resp = req
+                .set("accept", "text/event-stream")
+                .call()
+                .map_err(|e| crate::redact::text(&unreachable(&url_of, &e)))?;
+            if let Some(why) = crate::net::redirected(&url_of, &resp) {
+                return Err(why);
+            }
+            crate::mcp_sse::Talk::read(&url_of, resp, limit).ok_or_else(|| {
+                format!(
+                    "{}: its stream names no address of its own to send to",
+                    crate::net::hide(&url_of)
+                )
+            })
+        };
+        // A server that takes the question and says nothing is not one.
+        let (say, heard) = std::sync::mpsc::channel();
+        std::thread::spawn(move || say.send(opened()));
+        heard
+            .recv_timeout(limit)
+            .unwrap_or_else(|_| Err(format!("{}: no answer", crate::net::hide(url))))
+    }
+
+    /// The conversation with a server that is known to answer on a stream,
+    /// begun and greeted. `None`: it is of another kind, or none is known.
+    fn talking(
+        &mut self,
+        set: &str,
+        url: &str,
+        headers: &[(&str, String)],
+        limit: Option<Duration>,
+    ) -> Result<Option<std::sync::Arc<crate::mcp_sse::Talk>>, String> {
+        if !STREAMED.lock().is_ok_and(|all| all.contains(url)) {
+            return Ok(None);
+        }
+        if let Some(talk) = self.talks.get(set).filter(|t| t.stands()) {
+            return Ok(Some(talk.clone()));
+        }
+        let within = limit.unwrap_or(Duration::from_secs(60));
+        let Ok(talk) = self.open_stream(url, headers, within) else {
+            // Away, or no more of that kind: it is asked again what it is.
+            if let Ok(mut all) = STREAMED.lock() {
+                all.remove(url);
+            }
+            return Ok(None);
+        };
+        self.greeted_on(set, url, talk, headers, limit).map(Some)
+    }
+
+    /// Greets such a server on a stream that was opened to it, and keeps the
+    /// conversation for the calls that follow.
+    fn greeted_on(
+        &mut self,
+        set: &str,
+        url: &str,
+        talk: crate::mcp_sse::Talk,
+        headers: &[(&str, String)],
+        limit: Option<Duration>,
+    ) -> Result<std::sync::Arc<crate::mcp_sse::Talk>, String> {
+        let talk = std::sync::Arc::new(talk);
+        let hello = json!({"jsonrpc": "2.0", "id": 0, "method": "initialize",
+            "params": crate::mcp::greeting()});
+        self.said(url, &talk, headers, &hello, limit)?;
+        let ready = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+        self.post_within(&talk.post, headers, &ready, limit)?;
+        self.talks.insert(set.to_string(), talk.clone());
+        Ok(talk)
+    }
+
+    /// One message of a conversation, and the answer that comes on its stream.
+    fn said(
+        &self,
+        url: &str,
+        talk: &std::sync::Arc<crate::mcp_sse::Talk>,
+        headers: &[(&str, String)],
+        message: &Value,
+        limit: Option<Duration>,
+    ) -> Result<Value, String> {
+        self.post_within(&talk.post, headers, message, limit)?;
+        let (id, within) = (
+            message["id"].as_u64().unwrap_or(0),
+            limit.unwrap_or(Duration::from_secs(60)),
+        );
+        let answer = match watched() {
+            None => talk.answer(id, within),
+            Some(w) => {
+                let talk = talk.clone();
+                attended(&w, move |_| talk.answer(id, within))
+                    .map_err(|m| of_whom(&crate::net::hide(url), m))?
+            }
+        };
+        answer.map_err(|m| format!("{}: {m}", crate::net::hide(url)))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn rpc_said(
+        &mut self,
+        set: &str,
+        url: &str,
+        talk: &std::sync::Arc<crate::mcp_sse::Talk>,
+        headers: &[(&str, String)],
+        method: &str,
+        params: Value,
+        limit: Option<Duration>,
+    ) -> Result<Value, String> {
+        self.next_id += 1;
+        let body =
+            json!({"jsonrpc": "2.0", "id": self.next_id, "method": method, "params": params});
+        let v = self.said(url, talk, headers, &body, limit)?;
+        match v.get("error") {
+            Some(e) => Err(format!(
+                "{set}: {}",
+                e["message"].as_str().unwrap_or("error")
+            )),
+            None => Ok(v["result"].clone()),
+        }
     }
 
     /// Whether a server keeps nothing between two requests, asked of it once.
@@ -3797,7 +3964,9 @@ impl Host for LiveHost {
     }
     fn fork(&self) -> Option<Box<dyn Host + '_>> {
         // Its own connections and its own tool sessions; nothing is shared.
-        Some(Box::new(self.clone()))
+        let mut own = self.clone();
+        own.talks.clear();
+        Some(Box::new(own))
     }
 
     fn called_from(&mut self, run: &str, addr: &str, agent: Option<&str>) {
@@ -3810,6 +3979,7 @@ impl Host for LiveHost {
         if tenant != self.tenant {
             // A session greeted with another tenant's key is not this one's.
             self.sessions.clear();
+            self.talks.clear();
         }
         crate::redact::act_for(tenant, folder);
         self.tenant = tenant.to_string();

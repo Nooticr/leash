@@ -1128,3 +1128,216 @@ fn a_resource_is_held_to_its_address_when_the_program_is_checked() {
         "a `resource` is an MCP server's",
     );
 }
+
+/// The lines of a stream that a caller holds open, as they come.
+struct Events(BufReader<Box<dyn Read + Send + Sync>>);
+
+impl Events {
+    fn open(url: &str, key: bool) -> Events {
+        let mut req = ureq::get(url).timeout(Duration::from_secs(30));
+        if key {
+            req = req.set(KEY.0, KEY.1);
+        }
+        let resp = req.call().unwrap();
+        assert_eq!(resp.content_type(), "text/event-stream");
+        Events(BufReader::new(resp.into_reader()))
+    }
+
+    /// The next event: its name, and what it holds.
+    fn next(&mut self) -> (String, String) {
+        let (mut name, mut data) = (String::new(), String::new());
+        loop {
+            let mut line = String::new();
+            assert!(self.0.read_line(&mut line).unwrap() > 0, "the stream ended");
+            match line.trim_end().split_once(": ") {
+                Some(("event", v)) => name = v.into(),
+                Some(("data", v)) => data = v.into(),
+                None if !data.is_empty() => return (name, data),
+                _ => {}
+            }
+        }
+    }
+
+    fn answer(&mut self) -> Value {
+        let (name, data) = self.next();
+        assert_eq!(name, "message");
+        serde_json::from_str(&data).unwrap()
+    }
+}
+
+#[test]
+fn a_client_of_the_first_version_is_answered_on_its_stream() {
+    let at = format!("{}/mcp/sse", server());
+    let mut events = Events::open(&at, true);
+    let (name, to) = events.next();
+    assert_eq!(name, "endpoint");
+    assert!(to.starts_with("/mcp/sse?session="), "{to}");
+    let to = format!("{}{to}", server());
+    let say = |id: u64, method: &str, params: Value| {
+        let body = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+        let taken = call("POST", &to, &[KEY], Some(body));
+        assert_eq!(taken, (202, String::new()));
+    };
+    say(0, "initialize", json!({"protocolVersion": "2024-11-05"}));
+    let hello = events.answer();
+    assert_eq!(hello["id"], 0);
+    assert_eq!(hello["result"]["protocolVersion"], "2024-11-05");
+    let note = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+    assert_eq!(call("POST", &to, &[KEY], Some(note)).0, 202);
+    say(1, "tools/list", json!({}));
+    assert!(names(&events.answer()).contains(&"say_loud"));
+    // A call that is held does not hold up the one after it.
+    let slow = json!({"name": "many", "arguments": {"why": "stock"}});
+    say(2, "tools/call", slow);
+    let quick = json!({"name": "say_loud", "arguments": {"word": "hey"}});
+    say(3, "tools/call", quick);
+    let first = events.answer();
+    let texts = |v: &Value| v["result"]["content"][0]["text"].to_string();
+    match first["id"] == 3 {
+        true => assert!(texts(&first).contains("HEY"), "{first}"),
+        false => assert!(texts(&events.answer()).contains("HEY")),
+    }
+    // Whoever has no key opens what is open, and no more of it.
+    let mut other = Events::open(&at, false);
+    let to = format!("{}{}", server(), other.next().1);
+    let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
+    assert_eq!(call("POST", &to, &[], Some(list.clone())).0, 202);
+    assert!(!names(&other.answer()).contains(&"say_loud"));
+    // Of a conversation that is over, or never was, nothing is taken.
+    let gone = format!("{at}?session=nobody");
+    let (code, why) = call("POST", &gone, &[KEY], Some(list));
+    assert_eq!(code, 404);
+    assert!(why.contains("open one with `GET /mcp/sse`"), "{why}");
+    assert_eq!(call("DELETE", &at, &[KEY], None).0, 405);
+    // The later versions open no stream at the tools' own address.
+    assert_eq!(call("GET", &door(), &[KEY], None).0, 405);
+}
+
+/// A server that speaks MCP as it was first spoken over HTTP and in no other
+/// way. It names `at` as where its messages are sent.
+fn on_a_stream(at: &'static str) -> (String, Heard) {
+    let door = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://127.0.0.1:{}/sse", door.local_addr().unwrap().port());
+    let heard: Heard = Arc::default();
+    let kept = heard.clone();
+    std::thread::spawn(move || {
+        let mut open: Vec<TcpStream> = vec![];
+        for mut stream in door.incoming().flatten() {
+            let mut r = BufReader::new(stream.try_clone().unwrap());
+            let (mut heads, mut size) = (String::new(), 0);
+            loop {
+                let mut h = String::new();
+                if r.read_line(&mut h).unwrap_or(0) < 3 {
+                    break;
+                }
+                if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") {
+                    size = v.trim().parse().unwrap_or(0);
+                }
+                heads.push_str(&h);
+            }
+            let mut body = vec![0; size];
+            let _ = r.read_exact(&mut body);
+            let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+            kept.lock().unwrap().push((heads.clone(), body.clone()));
+            if heads.starts_with("GET /sse ") {
+                let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
+                let _ = write!(stream, "{head}event: endpoint\r\ndata: {at}\r\n\r\n");
+                open.push(stream);
+                continue;
+            }
+            let of = heads.split("session_id=").nth(1).map(|s| &s[..1]);
+            let code = match of {
+                Some(_) => "202 Accepted",
+                None => "405 Method Not Allowed",
+            };
+            let _ = write!(
+                stream,
+                "HTTP/1.1 {code}\r\ncontent-length: 8\r\nconnection: close\r\n\r\nAccepted"
+            );
+            let result = match body["method"].as_str().unwrap_or("") {
+                "initialize" => json!({"protocolVersion": "2024-11-05", "capabilities": {}}),
+                "tools/call" => json!({"content": [{"type": "text",
+                    "text": format!("{}!", body["params"]["arguments"]["who"].as_str().unwrap())}]}),
+                _ => continue,
+            };
+            if let (Some(_), Some(to)) = (of, open.last_mut()) {
+                let note =
+                    json!({"jsonrpc": "2.0", "method": "notifications/message", "params": {}});
+                let v = json!({"jsonrpc": "2.0", "id": body["id"], "result": result});
+                let _ = write!(
+                    to,
+                    ": ping\r\n\r\nevent: message\r\ndata: {note}\r\n\r\nevent: message\r\ndata: {v}\r\n\r\n"
+                );
+            }
+        }
+    });
+    (url, heard)
+}
+
+fn greets(url: &str) -> String {
+    format!(
+        r#"tools far {{ url: "{url}"  key: MCP_TEST_KEY  use: [greet] }}
+use roles {{ owner }}
+workflow main() -> Text {{
+  call greet(who: "Ann") -> a: Text
+  call greet(who: "Bo") -> b: Text
+  return "{{a}} {{b}}"
+}}"#
+    )
+}
+
+#[test]
+fn a_server_that_answers_on_a_stream_alone_is_called_there() {
+    std::env::set_var("MCP_TEST_KEY", "s3cret");
+    let (url, heard) = on_a_stream("/messages/?session_id=1");
+    assert_eq!(said(runs(&greets(&url), "stream.jsonl")), "Ann! Bo!");
+    let heard = heard.lock().unwrap();
+    let lines: Vec<String> = heard
+        .iter()
+        .map(|(h, b)| {
+            assert!(h.contains("Bearer s3cret"), "{h}");
+            let at = h.lines().next().unwrap().trim_end_matches(" HTTP/1.1");
+            format!("{at} {}", b["method"].as_str().unwrap_or(""))
+        })
+        .collect();
+    // Asked once in each of the later ways; then one stream for both calls.
+    let to = "POST /messages/?session_id=1";
+    assert_eq!(
+        lines,
+        [
+            "POST /sse server/discover".to_string(),
+            "POST /sse initialize".into(),
+            "GET /sse ".into(),
+            format!("{to} initialize"),
+            format!("{to} notifications/initialized"),
+            format!("{to} tools/call"),
+            format!("{to} tools/call"),
+        ]
+    );
+    drop(heard);
+    // And a server of Leash's own, called as if it knew nothing later.
+    let src = format!(
+        r#"tools far {{ url: "{}/mcp/sse"  key: MCP_TEST_KEY  use: [say_loud] }}
+use roles {{ owner }}
+workflow main() -> Text {{
+  call say_loud(word: "hey") -> a: Json
+  return a.to_text
+}}"#,
+        server()
+    );
+    let loud = runs(&src, "stream-own.jsonl");
+    assert!(format!("{loud:?}").contains("HEY"), "{loud:?}");
+}
+
+#[test]
+fn a_stream_that_names_another_place_is_not_followed_there() {
+    std::env::set_var("MCP_TEST_KEY", "s3cret");
+    let (url, heard) = on_a_stream("http://localhost:1/messages/?session_id=1");
+    let end = runs(&greets(&url), "stream-away.jsonl");
+    assert!(matches!(end, Outcome::Failed(_)), "{end:?}");
+    assert!(heard
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|(h, _)| h.contains(" /sse ")));
+}
