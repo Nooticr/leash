@@ -176,7 +176,7 @@ main {
 ```
 
 ```text
-main.leash:1:1: at the top of a file, `let` names a model: `let shipping_cents = await hub::text::qwen_0_5b`, or `hub::text("owner/name", "q4_k_m")` for any model of the hub; another value is named inside a workflow, or given to all of them by an `fn` that takes nothing: `fn shipping_cents() -> Int = 3`, read as `shipping_cents()`
+main.leash:1:1: a value every workflow reads is an `fn` that takes nothing: `fn shipping_cents() -> Int = ...`, read as `shipping_cents()`; at the top of a file, `let` names a model (`let shipping_cents = await hub::text::qwen_0_5b`)
        1 | let shipping_cents = 500
          | ^^^
 not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes

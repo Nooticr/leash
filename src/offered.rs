@@ -282,11 +282,7 @@ pub fn link(file: &mut File) -> Vec<String> {
             .collect();
         let describe = match held.is_empty() {
             true => describe,
-            false => format!(
-                "{} A call is refused unless: {}.",
-                describe.trim_end(),
-                held.join("; ")
-            ),
+            false => crate::expr::told_rules(&describe, held.iter().map(String::as_str).collect()),
         };
         let acts = acts(file, &map, full, &mut HashSet::new()).is_some();
         set.names.push(name.clone());

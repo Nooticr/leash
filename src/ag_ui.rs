@@ -35,7 +35,8 @@ pub fn forgets(file: &File, wf: &Workflow, e: &Expose) -> Option<String> {
     let hears = Hears::of(file, wf, e);
     let lacks = match (&hears.message, &hears.thread, &hears.talk) {
         (None, ..) => "takes what the person says: a `Text`",
-        (_, None, None) => "tells it what was said before: `thread: Text`, the name of the conversation (the key of a `session`), or a list of turns, records of `user` and `assistant`, or of `role` (\"user\" or \"assistant\") and `text`",
+        // (One that takes it and does not read it is let be: it says so.)
+        (_, None, None) => "tells it what was said before: `thread: Text`, the name of the conversation (the key of a `session`), or a list of turns, records of `user` and `assistant`, or of `role` (\"user\" or \"assistant\") and `text`. Where each message is to stand on its own, `thread: Text` says so when nothing reads it",
         _ => return None,
     };
     Some(format!(

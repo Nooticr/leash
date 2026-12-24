@@ -469,6 +469,7 @@ impl Parser<'_> {
             "while" | "until" | "loop" | "do" => format!(
                 "there is no `{w}`: `repeat until <condition> {{ ... }}` goes round until it holds, `for x in xs {{ ... }}` goes over a list"
             ),
+            "timeout" => "a workflow's time is its budget: `budget { time: 12h }`; `timeout:` is a setting of a task, a call or a wait".into(),
             "foreach" => "a list is gone over with `for x in xs { ... }`".into(),
             "switch" | "case" | "when" => format!(
                 "there is no `{w}`: `match kind {{ \"a\" => {{ ... }}, _ => {{ ... }} }}` chooses by a value"
@@ -644,6 +645,47 @@ impl Parser<'_> {
         format!("`{name}` keeps the value it was given: `let next = {name} + 1` names another")
     }
 
+    /// `say (a + b).join(", ")`: the brackets are a part of the value said,
+    /// and not around all of it, as a function's would be.
+    pub(super) fn said_of_brackets(&self) -> bool {
+        let mut depth = 0;
+        for t in &self.toks[self.pos + 1..] {
+            match t.tok {
+                Tok::Sym("(") => depth += 1,
+                Tok::Sym(")") => depth -= 1,
+                Tok::Eof => return false,
+                _ => {}
+            }
+            if depth == 0 {
+                let n = self.toks.iter().position(|x| std::ptr::eq(x, t));
+                let after = n.and_then(|n| self.toks.get(n + 1)).map(|t| &t.tok);
+                return matches!(after, Some(Tok::Sym("." | "+" | "-" | "*" | "/" | "??")));
+            }
+        }
+        false
+    }
+
+    /// The type of a value whose first word says it: `"a"`, `3`, `["a"]`.
+    pub(super) fn plainly_a(&self) -> Option<&'static str> {
+        let of = |t: &Tok| match t {
+            Tok::Str(_) => Some("Text"),
+            Tok::Int(_) => Some("Int"),
+            Tok::Dec(_) => Some("Number"),
+            Tok::Ident(w) if w == "true" || w == "false" => Some("Bool"),
+            _ => None,
+        };
+        match (self.peek(), of(self.peek_n(1))) {
+            (Tok::Sym("["), Some("Text")) => Some("List<Text>"),
+            (Tok::Sym("["), Some("Int")) => Some("List<Int>"),
+            (Tok::Sym("["), Some("Number")) => Some("List<Number>"),
+            // A number with a unit (`3d`, `5 USD`) is of another type.
+            (Tok::Int(_), _) if matches!(self.peek_n(1), Tok::Ident(w) if w.chars().all(char::is_uppercase)) => {
+                None
+            }
+            (t, _) => of(t),
+        }
+    }
+
     /// The token being read, as the source writes it: in a module, a name is
     /// read by its full path.
     fn written(&self) -> &str {
@@ -749,6 +791,7 @@ impl Parser<'_> {
                 "there is no `{w}`: every `.leash` file of the program's folder is read with it, and what `tasks/email.leash` makes public is `tasks::email::send`"
             ),
             "pub" | "export" => format!("`{w}` is written `public`"),
+            "signal" => "a signal is named by a word, and says what it carries: `signal message_received: Message`".into(),
             "mutex" | "rwlock" | "semaphore" => format!(
                 "`{w}` is written `lock`: `lock account(id: Text)`, or `lock gpu at most 2`, held in a workflow by `hold account(id) {{ ... }}`"
             ),

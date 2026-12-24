@@ -46,6 +46,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .map(|q| q as usize)
             .unwrap_or(judges.len())
             .clamp(1, judges.len());
+        // What the judges are shown besides the result, for each criterion.
+        let (kit, shown) = match self.kit_of(Some(by)) {
+            Ok(k) => k,
+            Err(why) => return (false, why),
+        };
         let mut checked: Vec<Value> = vec![];
         let mut told: Vec<String> = vec![];
         let (mut musts_failed, mut asked) = (0usize, 0usize);
@@ -58,14 +63,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     break;
                 }
                 asked += 1;
-                let (said, why, _) = match self.ask_judge(
-                    j,
-                    i,
-                    task,
-                    &c.text,
-                    output,
-                    &crate::host::JudgeKit::default(),
-                ) {
+                let asks = format!("{}{shown}", c.text);
+                let (said, why, _) = match self.ask_judge(j, i, task, &asks, output, &kit) {
                     Ok(s) => s,
                     Err(why) => {
                         no += 1;

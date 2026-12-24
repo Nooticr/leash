@@ -319,10 +319,24 @@ pub fn not_told(r: &crate::ast::Repeat) -> Vec<String> {
         .into_iter()
         .filter(|t| (r.untold || t.exact) && !names(t, "rounds"));
     let mut quiet: Vec<String> = quiet.map(|t| t.out_name.clone()).collect();
-    if !r.untold {
-        quiet.extend(heard_afresh(&r.steps));
+    match r.untold {
+        true => runs_of(&r.steps, &mut quiet),
+        false => quiet.extend(heard_afresh(&r.steps)),
     }
     quiet
+}
+
+/// The names given to what the workflows run in a round hand back: a task of
+/// one of these is told what the round's own tasks are.
+fn runs_of(list: &[Step], out: &mut Vec<String>) {
+    for s in list {
+        if let Step::Run(r) = s {
+            out.push(r.out_name.clone());
+        }
+        for b in s.blocks() {
+            runs_of(b, out);
+        }
+    }
 }
 
 /// The tasks of a round that read what somebody said in that very round: an
@@ -362,6 +376,11 @@ fn heard_afresh(steps: &[Step]) -> Vec<String> {
                             tasks.push(t.out_name.clone());
                         }
                     }
+                }
+                // So are the tasks of a workflow that is given what was said.
+                Step::Run(r) if !r.background && r.args.iter().any(|e| reads_any(e, given)) => {
+                    given.push(r.out_name.clone());
+                    tasks.push(r.out_name.clone());
                 }
                 other => {
                     for b in other.blocks() {

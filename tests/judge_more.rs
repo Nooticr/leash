@@ -1296,6 +1296,98 @@ workflow main() -> Text {{
     assert_eq!(vote["decided_by"], "dear");
 }
 
+/// What the judge's own `system` says reaches its model, masked as the
+/// question is, and what a check's `with` names is shown for every criterion
+/// of a rubric.
+#[test]
+fn a_judge_hears_its_own_words_and_is_shown_what_with_names() {
+    let (url, seen) = model_server(|body| {
+        let tools = body["tools"].to_string();
+        let (name, input) = if tools.contains("\"verdict\"") {
+            ("verdict", json!({"pass": true}))
+        } else {
+            ("submit", json!({"out": "It left on Monday."}))
+        };
+        json!({"content": [{"type": "tool_use", "id": "c1", "name": name, "input": input}],
+            "stop_reason": "tool_use", "usage": {"input_tokens": 9, "output_tokens": 4}})
+    });
+    let program = |check: &str| {
+        format!(
+            r#"use roles {{ owner }}
+agent writer {{ provider: anthropic model: "w" url: "{url}" system: "You write for the shop." }}
+agent critic(of: Text) {{
+  provider: anthropic model: "c" url: "{url}"
+  system: "You read replies as {{of}} would."
+}}
+policy for critic {{ mask emails before model }}
+rubric true_to_it {{ "every claim is in the evidence"  should "it is short" }}
+workflow main(evidence: Text = "The parcel left on Monday.") -> Text {{
+  agent: writer
+  on fail {{ retry 0  notify owner "x"  abort }}
+  task reply -> out: Text {{
+    goal: "Answer the customer."
+    ensure out.words >= 1
+    {check}
+  }}
+  return out
+}}
+"#
+        )
+    };
+    let judged = |check: &str| -> Vec<Value> {
+        seen.lock().unwrap().clear();
+        let p = parse(&program(check));
+        let r = Engine::live(&p)
+            .run(None, &json!({}), &json!({}), "owner")
+            .unwrap();
+        assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+        let seen = seen.lock().unwrap().clone();
+        let judges = seen.into_iter();
+        judges
+            .filter(|b| b["tools"].to_string().contains("\"verdict\""))
+            .collect()
+    };
+    let one =
+        judged(r#"ensure judge by critic(of: "ana@example.com") "it is true" with [evidence]"#);
+    assert_eq!(one.len(), 1);
+    let (told, asked) = (one[0]["system"].to_string(), one[0]["messages"].to_string());
+    assert!(told.contains("You read replies as "), "{told}");
+    assert!(!told.contains("ana@example.com"), "{told}");
+    assert!(told.contains("against one criterion"), "{told}");
+    assert!(asked.contains("The parcel left on Monday."), "{asked}");
+    // Each criterion of a rubric, with the same words in view.
+    let each =
+        judged(r#"ensure judge by critic(of: "a customer") rubric true_to_it with [evidence]"#);
+    assert_eq!(each.len(), 2);
+    for b in &each {
+        assert!(b["system"].to_string().contains("as a customer would"));
+        let asked = b["messages"].to_string();
+        assert!(asked.contains("The parcel left on Monday."), "{asked}");
+    }
+    // The agent that wrote it judges: it is who it was.
+    let own = judged(r#"ensure judge "it is true""#);
+    assert!(own[0]["system"]
+        .to_string()
+        .contains("You write for the shop."));
+}
+
+/// One that is sent no pictures can be shown words; a picture among them is
+/// refused, at the check where the program says it is one.
+#[test]
+fn a_judge_that_sees_no_pictures_is_shown_words() {
+    let of = |shown: &str| {
+        program(&format!(
+            r#"ensure answer.words >= 1  ensure judge by expert "x" with [{shown}]"#
+        ))
+    };
+    parse(&of("words"));
+    parse(&of(r#""what the page says: {words}""#));
+    for shown in ["frame", "words, frame", r#""logo.png""#] {
+        let e = refused(&of(shown));
+        assert!(e.contains("cannot be sent pictures"), "{shown}: {e}");
+    }
+}
+
 #[test]
 fn the_example_passes_its_own_tests() {
     let program =

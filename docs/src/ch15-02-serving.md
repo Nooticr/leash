@@ -1280,7 +1280,8 @@ Each message is a run of its own, with its own limits, journal and cost. The pag
   the page so far, for a workflow that keeps nothing.
 - **The other inputs** have their boxes above the message, those that may be left out under *More*, and hold for each message.
 
-`leash check` refuses `page: chat` on a workflow that has no such text, or nothing to tell it what was said before. A
+`leash check` refuses `page: chat` on a workflow that has no such text, or nothing to tell it what was said before. Where each
+message is to stand on its own, take `thread: Text` and read it nowhere: that says so. A
 question of the run (`ask visitor`) is answered where it stands. A message that failed says why and goes back into the box, and is no part of what
 the agent is told later. The conversation stays on the page until its tab is closed; *New conversation* begins another.
 
@@ -1562,7 +1563,7 @@ written](#the-answer-as-it-is-written-streams). `leash analyze` says where a pag
   what changes something.
 - A call with an `Idempotency-Key` header, sent twice, is one run with one answer.
 - The body is at most 1 MB, or 16 MB where an input is a file.
-- An answer is sent once it is whole. To show one as it is written, use an [`expose`](#a-door-for-others-expose).
+- An answer is sent once it is whole, or as it is written where the route says [`streams:`](#an-answer-that-comes-as-it-is-written).
 - A test plays the workflow (`run show_ticket(id: "x")`), not the address.
 
 ## Files, sent and given

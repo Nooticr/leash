@@ -390,7 +390,10 @@ doing the thing twice.
   The agent is told it was already done, in which attempt, and what it
   answered; the journal says `once.found`. A call that failed, or whose
   answer never came, may have done its work: it is sent again, under the
-  same key, so a service that honours `Idempotency-Key` can tell.
+  same key, so a service that honours `Idempotency-Key` can tell. Other
+  arguments are another call: for those there is what the agent is told, that
+  what it did in an earlier attempt is done (of every tool that acts, `once` or not),
+  and `once by`, which holds whatever it is told.
 - **Across runs**, `once by <input>` makes the value of that input name the
   thing done. Whichever run asks, for whatever other arguments, the call is
   made once for each value; the next run that asks is given the first

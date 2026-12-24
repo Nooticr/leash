@@ -6813,20 +6813,6 @@ impl<'a> Checker<'a> {
                     format!("`with {src}` calls a tool: what a judge is shown is written out"),
                 );
             }
-            for r in &by.agents {
-                if r.handed {
-                    continue;
-                }
-                let Some(a) = self.f.agent(&r.name) else {
-                    continue;
-                };
-                if let Some(why) = crate::media::cannot_see(self.f, a) {
-                    self.err(
-                        r.line,
-                        format!("judge `{}` is shown media (`with {src}`) and {why}", a.name),
-                    );
-                }
-            }
         }
         match by.quorum {
             Some(_) if !by.listed => self.err(
@@ -6930,6 +6916,8 @@ impl<'a> Checker<'a> {
                         " (its result is choices alone: `unchecked: ok` takes it as it comes)"
                     } else if t.unchecked_ok {
                         said.as_str()
+                    } else if t.allow_empty {
+                        " (`empty: ok` says that there may be nothing, not what is held of what there is)"
                     } else {
                         ""
                     }

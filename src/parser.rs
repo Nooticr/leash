@@ -7667,17 +7667,27 @@ impl<'s> Parser<'s> {
         let line = self.line();
         self.bump();
         let name = self.ident()?;
+        // As an `fn` is named: with a small letter.
+        let small = match name.chars().next().is_some_and(|c| c.is_uppercase()) {
+            true => name.to_lowercase(),
+            false => name.clone(),
+        };
         if self.eat_sym(":") {
             let ty = crate::expr::type_name(&self.ty()?);
             return Err(format!(
-                "line {line}: a value every workflow reads is an `fn` that takes nothing: `fn {name}() -> {ty} = ...`, read as `{name}()`; `let` names a value inside a workflow"
+                "line {line}: a value every workflow reads is an `fn` that takes nothing: `fn {small}() -> {ty} = ...`, read as `{small}()`; `let` names a value inside a workflow"
             ));
         }
         self.expect_sym("=")?;
         self.eat_kw("await");
         if !self.at_hub() {
+            if let Some(ty) = self.plainly_a() {
+                return Err(format!(
+                    "line {line}: a value every workflow reads is an `fn` that takes nothing: `fn {small}() -> {ty} = ...`, read as `{small}()`; at the top of a file, `let` names a model (`let {small} = await hub::text::qwen_0_5b`)"
+                ));
+            }
             return Err(format!(
-                "line {line}: at the top of a file, `let` names a model: `let {name} = await hub::text::qwen_0_5b`, or `hub::text(\"owner/name\", \"q4_k_m\")` for any model of the hub; another value is named inside a workflow, or given to all of them by an `fn` that takes nothing: `fn {name}() -> Int = 3`, read as `{name}()`"
+                "line {line}: at the top of a file, `let` names a model: `let {name} = await hub::text::qwen_0_5b`, or `hub::text(\"owner/name\", \"q4_k_m\")` for any model of the hub; another value is named inside a workflow, or given to all of them by an `fn` that takes nothing: `fn {small}() -> Int = 3`, read as `{small}()`"
             ));
         }
         let m = self.hub_model()?;
@@ -9849,7 +9859,8 @@ impl<'s> Parser<'s> {
         {
             self.step_let(n, line)
         } else if (self.is_kw("say")
-            && !matches!(self.peek_n(1), Tok::Sym("=" | ":" | "." | "(" | "->")))
+            && (!matches!(self.peek_n(1), Tok::Sym("=" | ":" | "." | "(" | "->"))
+                || self.said_of_brackets()))
             || (self.is_kw("notify")
                 && matches!(self.peek_n(1), Tok::Ident(_))
                 && matches!(self.peek_n(2), Tok::Str(_)))
@@ -11839,7 +11850,7 @@ impl<'s> Parser<'s> {
             (self.binder("the item of a loop")?, vec![])
         };
         self.expect_kw("in")?;
-        let mut iter = self.expr()?;
+        let mut iter = self.head(Self::expr)?;
         // `for f in fixes.ready`: what is ready is taken (and so is no
         // longer ready for another run) before the loop begins.
         let mut take = None;
@@ -13045,6 +13056,14 @@ impl<'s> Parser<'s> {
                             with: None,
                             sample: None,
                         })
+                    }
+                }
+                // `rubric brand_voice with [evidence]`: each criterion is
+                // judged with these in view.
+                if self.eat_kw("with") {
+                    let shown = self.expr_src()?;
+                    if let Some(j) = judge.as_mut() {
+                        j.with = Some(shown);
                     }
                 }
                 let says = if self.is_kw("else") && matches!(self.peek_n(1), Tok::Str(_)) {

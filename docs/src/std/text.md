@@ -1317,7 +1317,7 @@ that is HTML. Whoever wrote the text, no tag of it is used by the page: it is sh
 
 | Method | What it gives |
 |---|---|
-| `from_html(self) -> Text` | the other way: the words of a page, headings as `#`, lists, a table a row a line, a link as `text (address)`, no script and no style |
+| `from_html(self) -> Text` | the other way: the words of a page, headings as `#`, lists, a table as Markdown writes one (`\| 9 \| 5 \|`, a row a line), a link as `text (address)`, no script and no style |
 | `escape_html(self) -> Text` | the text as it is, `& < > " '` written so that they are shown |
 | `to_html(self) -> Text` | read as Markdown: headings, lists, quotes, tables, code, bold, italic, links |
 

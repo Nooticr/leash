@@ -626,6 +626,78 @@ test "t" {{
     assert!(told("untold", "Write a line. {rounds}").contains("This is round 2 of 3"));
 }
 
+/// A workflow run by name inside a loop is told of it as the round's own
+/// tasks are: not where it answers what somebody just said, measures the
+/// round's work, or the loop says `untold`.
+#[test]
+fn a_workflow_run_in_a_loop_is_told_what_its_tasks_would_be() {
+    let played = |src: &str| -> Vec<String> {
+        let p = Program::parse(src).unwrap_or_else(|e| panic!("{}\n{src}", e.join("\n")));
+        let r = p.test().remove(0);
+        assert!(r.failures.is_empty(), "{:?}\n{src}", r.failures);
+        let mut told = vec![];
+        for x in &r.said {
+            let all = x.messages.iter().map(|m| m.1.clone());
+            told.push(all.collect::<Vec<_>>().join("\n"));
+        }
+        told
+    };
+    let head = r#"use roles { owner }
+agent small { provider: anthropic  model: "claude-haiku-5-5" }
+type Heard { text: Text }
+signal said: Heard
+workflow turn(text: Text) -> Text {
+  agent: small
+  task answer -> out: Text { goal: "Answer: {text}"  ensure out.words >= 1 }
+  return out
+}
+"#;
+    // Two messages, each answered in a round of its own.
+    let heard = played(&format!(
+        r#"{head}
+workflow talk() -> Text {{
+  repeat up to 9 until round == 2 {{
+    wait for signal said timeout 1h -> m
+    run turn(m?.text ?? "nothing") -> out
+    say out
+  }}
+  return "over"
+}}
+test "t" {{
+  run talk()
+  signal said(Heard {{ text: "Hello" }})
+  signal said(Heard {{ text: "Bye" }})
+  task answer returns "Hi."
+  expect done
+}}"#
+    ));
+    assert_eq!(heard.len(), 2);
+    for words in &heard {
+        assert!(!words.contains("repeated until"), "{words}");
+    }
+    // Another try at the same thing, through a workflow: told, unless the
+    // loop says it is not.
+    let tried = |untold: &str| {
+        played(&format!(
+            r#"{head}
+workflow write() -> Text {{
+  last = repeat up to 9 until round == 2 {untold} {{
+    run turn("a slogan") -> out
+    yield out
+  }}
+  return last
+}}
+test "t" {{
+  run write()
+  task answer returns "one two three"
+  expect done
+}}"#
+        ))
+    };
+    assert!(tried("")[1].contains("repeated until"));
+    assert!(!tried("untold")[1].contains("repeated until"));
+}
+
 #[test]
 fn the_two_examples_pass_and_say_what_they_leave_open() {
     let holes = |name: &str| -> Vec<String> {

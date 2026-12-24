@@ -3722,7 +3722,7 @@ ensure judge "<a criterion, said plainly>" [else "<words>"]
 ensure judge by <agent> "<a criterion>" [else "<words>"]
 ensure judge by [<agent>, <agent>, ...] [quorum N | cascade] "<a criterion>"
        [with [<value>, ...]] [sample <N>% | sample every <N> [after N] [back N]] [else "<words>"]
-ensure judge [by <agent> | by [<agent>, ...] [quorum N]] rubric <name> [else "<words>"]
+ensure judge [by <agent> | by [<agent>, ...] [quorum N]] rubric <name> [with [<value>, ...]] [else "<words>"]
 ```
 
 **Meaning.** What "ready" means. Inside a task it is checked on each result;
@@ -3745,7 +3745,8 @@ fails the workflow.
   `judge.voted` event records the vote.
 - `rubric NAME` puts each criterion of a [rubric](#rubric) to the judges as a
   question of its own (the quorum is read for each); the refusal names the
-  criteria that failed.
+  criteria that failed. `with [...]` after it is shown with each.
+- A judge is sent the `system` text of its agent, then what it is asked.
 - `by [a, b] cascade` asks the cheap judge first and the next only when it
   said no or was not sure (`sure: false`, an optional word of the `verdict`);
   the judge asked last decides. Not with `quorum`.
@@ -3755,9 +3756,9 @@ fails the workflow.
   team's board, the decision of each run on the journal (`judge.sampled`), and
   a run played again does not decide again.
 - `with [frame1, frame2]` shows the judge pictures (an `Image`, or a `Url` of
-  a picture) and, in words, any other text (a transcript). For an agent of the
-  `anthropic` or `openai` provider whose policy masks and denies nothing to
-  its model; any other is refused.
+  a picture) and, in words, any other text (a transcript). Texts are for any
+  judge; a picture for an agent of the `anthropic` or `openai` provider whose
+  policy masks and denies nothing to its model, and refused with any other.
 - `else "…"` says the check in plain words. The agent is told it, and it is
   the reason when the check fails. Small models follow these words best.
 
@@ -4079,7 +4080,8 @@ through others, and at most so many of it stand inside one another, itself count
 more fails, with that reason; an agent that deep is not offered it. Without `depth`, a workflow
 that runs itself is refused; so is a `depth` on one that does not. Where several workflows run one
 another, one of them says it. Runs that begin one another with `spawn` are counted the same, from the first of them down.
-A ring that goes through a signal is refused.
+So are those that begin one another through a signal: the `emit` that would begin one more fails. A ring in which a listener
+gathers (`on signal … gather 1h`) is refused, `depth` or not.
 
 **Example.**
 
@@ -4424,7 +4426,8 @@ Its value is what the last round yielded.
 - `repeat until …`: no ceiling of its own. The policy's `limit rounds` holds
   it (1 000 rounds if it calls a model, a tool or a person; 1 000 000 if it
   only computes).
-- `untold`: its tasks are told nothing of the loop.
+- `untold`: its tasks are told nothing of the loop, nor are those of a workflow it runs. Without it, a workflow
+  that the body runs is told what a task in its place would be.
 
 There is no `while` in Leash: a `repeat until` over a value carried with
 `previous` is the loop that can end, and an `fn` that calls itself is a loop

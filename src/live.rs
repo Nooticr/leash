@@ -4053,7 +4053,10 @@ impl Host for LiveHost {
                 task,
                 attempt: 1,
                 turn: 0,
-                system: "You check a result against one criterion. Be strict.",
+                system: &told_as(
+                    agent,
+                    "You check a result against one criterion. Be strict.",
+                ),
                 goal: prompt,
                 reads: &[],
                 wants: &crate::ast::Type::Bool,
@@ -4122,7 +4125,10 @@ impl Host for LiveHost {
                 task,
                 attempt: 1,
                 turn: 0,
-                system: "You check a result against one criterion. Be strict.",
+                system: &told_as(
+                    agent,
+                    "You check a result against one criterion. Be strict.",
+                ),
                 goal: prompt,
                 reads: &[],
                 wants: &crate::ast::Type::Bool,
@@ -4184,8 +4190,10 @@ impl Host for LiveHost {
                 task,
                 attempt: 1,
                 turn: 0,
-                system:
+                system: &told_as(
+                    agent,
                     "You choose the best of several candidates against one criterion. Be strict.",
+                ),
                 goal: prompt,
                 reads: &[],
                 wants: &crate::ast::Type::Int,
@@ -4924,6 +4932,15 @@ fn likely_tokens(body: &Value, opening: &str) -> usize {
     (words(&body["tools"]) + words(&body["system"]) + shape + opening.len()) * 2 / 5
         + if body["tools"].is_null() { 0 } else { 250 }
         + if shape == 0 { 0 } else { 100 }
+}
+
+/// What a judge is told: its own `system` text, as in every turn it takes,
+/// then what this turn is for.
+fn told_as(agent: &AgentDecl, what: &str) -> String {
+    match agent.system.as_deref().map(str::trim) {
+        Some(own) if !own.is_empty() => format!("{own}\n\n{what}"),
+        _ => what.to_string(),
+    }
 }
 
 /// Within a task, every turn sends the whole conversation again: the task's

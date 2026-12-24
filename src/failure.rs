@@ -130,6 +130,15 @@ impl Failure {
         }
     }
 
+    /// The call was not one the tool takes, however often it was made.
+    pub fn of_call(reason: String) -> Failure {
+        Failure {
+            kind: FailKind::Validation,
+            reason,
+            ..Failure::of_output("")
+        }
+    }
+
     pub fn of_tool(full: &str, msg: &str, rules: &[FailRule]) -> Failure {
         let source = full.split_once('.').map(|x| x.0).unwrap_or(full);
         let (kind, status) = classify(msg, rules);
@@ -247,8 +256,16 @@ pub fn classify(msg: &str, rules: &[FailRule]) -> (FailKind, Option<u16>) {
         return (FailKind::Validation, status);
     }
     // The providers' own words for it, as a test may write them.
-    let word = msg.trim().to_ascii_lowercase();
+    let by_agent = msg
+        .strip_prefix("agent `")
+        .and_then(|m| m.split_once("`: "));
+    let word = by_agent.map_or(msg, |x| x.1).trim().to_ascii_lowercase();
     let word = word.strip_prefix("stop_reason: ").unwrap_or(&word);
+    // What a tool says of a card that was `declined by the bank` is its own.
+    let word = match by_agent {
+        Some(_) => word.split([':', ' ']).next().unwrap_or(word),
+        None => word,
+    };
     if msg.contains("the model declined")
         || ["declined", "refusal", "content_filter"].contains(&word)
     {

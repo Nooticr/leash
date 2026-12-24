@@ -201,11 +201,22 @@ fn runs_begun(
         return None;
     }
     if of.is_empty() {
+        fn played(steps: &[Step], name: &str) -> bool {
+            steps.iter().any(|s| {
+                matches!(s, Step::Run(r) if r.target == name)
+                    || s.blocks().into_iter().any(|b| played(b, name))
+            })
+        }
+        let mut all_steps = file.workflows.iter().map(|w| &w.body.steps);
+        let part = match all_steps.any(|b| played(b, &want.tool)) {
+            true => ". What a `run` step plays is a part of the run it stands in, and none of its own: look at what comes of it",
+            false => "",
+        };
         let names: Vec<&str> = all.iter().map(|(w, _)| w.as_str()).collect();
         return Some(match names.is_empty() {
-            true => format!("`{}` was never begun: no run was", want.tool),
+            true => format!("`{}` was never begun: no run was{part}", want.tool),
             false => format!(
-                "`{}` was never begun (begun: {})",
+                "`{}` was never begun (begun: {}){part}",
                 want.tool,
                 names.join(", ")
             ),

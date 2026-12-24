@@ -991,6 +991,9 @@ pub fn yields_read(steps: &[Step], out: &mut Vec<String>) {
     }
 }
 
+/// What an agent whose workflow the compiler refused is told to do.
+const MEND: &str = ". Mend the source and send it again.";
+
 /// What the tasks of a round are told of their loop.
 #[derive(Clone, Debug)]
 struct Told {
@@ -4942,7 +4945,34 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // Called for an item, all it is given is that item's.
                     let around = self.item_at;
                     self.item_at = around.map(|_| 0);
+                    // Nor is it told of the loops it stands in, where the
+                    // round's own tasks are not.
+                    let quiet =
+                        (self.round_measures.iter()).any(|names| names.contains(&r.out_name));
+                    let loops = quiet.then(|| {
+                        let told = (0..self.rounds.len())
+                            .filter(|i| !self.round_measures[*i].contains(&r.out_name));
+                        let told: Vec<usize> = told.collect();
+                        let of = |i: &usize| {
+                            let names = self.round_reads[*i].clone();
+                            (
+                                self.rounds[*i].clone(),
+                                names,
+                                self.round_measures[*i].clone(),
+                            )
+                        };
+                        let (rounds, (reads, measures)): (Vec<_>, (Vec<_>, Vec<_>)) =
+                            told.iter().map(of).map(|(a, b, c)| (a, (b, c))).unzip();
+                        (
+                            std::mem::replace(&mut self.rounds, rounds),
+                            std::mem::replace(&mut self.round_reads, reads),
+                            std::mem::replace(&mut self.round_measures, measures),
+                        )
+                    });
                     let res = self.workflow(target, &a, &p);
+                    if let Some(of) = loops {
+                        (self.rounds, self.round_reads, self.round_measures) = of;
+                    }
                     self.scopes = saved;
                     self.item_at = around;
                     let v = res?;
@@ -6113,24 +6143,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 };
                 // What the judges are shown besides the result: pictures,
                 // and the words that stand for what is not (a transcript).
-                let mut kit = crate::host::JudgeKit {
-                    inputs: self.judge_inputs.clone(),
-                    ..Default::default()
-                };
-                if let Some((e, src)) = by.as_ref().and_then(|b| b.with.as_ref()) {
-                    match self.shown_to_judges(e, src) {
-                        Ok((media, words)) => {
-                            kit.media = media;
-                            for w in words {
-                                prompt.push_str(&format!(
-                                    "\n\nShown with the result:\n{}",
-                                    expr::one_line(&Value::String(w).to_string())
-                                ));
-                            }
-                        }
-                        Err(why) => return (false, why),
+                let mut kit = match self.kit_of(by.as_ref()) {
+                    Ok((kit, words)) => {
+                        prompt.push_str(&words);
+                        kit
                     }
-                }
+                    Err(why) => return (false, why),
+                };
                 let cascade = by.as_ref().is_some_and(|b| b.cascade);
                 let need = if cascade {
                     1
@@ -6359,6 +6378,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             crate::data_policy::Masker::new(crate::data_policy::masked(self.file, &j.name));
         let prompt = masker.text(prompt);
         let output = masker.value(output);
+        let mut told = j.clone();
+        told.system = j.system.as_deref().map(|own| masker.text(own));
         let shown = crate::host::JudgeKit {
             media: kit.media.clone(),
             sure: kit.sure,
@@ -6377,6 +6398,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         for (k, n) in crate::data_policy::count_in_value(&kit.inputs, &deny) {
             *counts.entry(k).or_insert(0) += n;
         }
+        let own = told.system.as_deref().unwrap_or_default();
+        for (k, n) in crate::data_policy::count_in_text(own, &deny) {
+            *counts.entry(k).or_insert(0) += n;
+        }
         let held_back = if counts.is_empty() {
             None
         } else {
@@ -6386,13 +6411,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let said = match &held_back {
             None if kit.media.is_empty() && !kit.sure && kit.inputs.is_null() => self
                 .host
-                .judge_why(j, task, &prompt, &output)
+                .judge_why(&told, task, &prompt, &output)
                 .map(|(pass, why)| Said {
                     pass,
                     why,
                     sure: None,
                 }),
-            None => self.host.judge_kit(j, task, &prompt, &output, kit),
+            None => (self.host).judge_kit(&told, task, &prompt, &output, kit),
             Some(_) => None,
         };
         let ms = began.elapsed().as_millis() as i64;
@@ -6615,6 +6640,29 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         crate::media::shown(&items, self.file.root.as_deref(), self.host.live())
             .map_err(|m| format!("judge: {m}"))
+    }
+
+    /// What the judges of a check have besides the question: the values the
+    /// task was given, the pictures its `with` names, and, as words to put
+    /// after the question, the texts it names.
+    fn kit_of(
+        &mut self,
+        by: Option<&crate::ast::JudgeBy>,
+    ) -> Result<(crate::host::JudgeKit, String), String> {
+        let mut kit = crate::host::JudgeKit {
+            inputs: self.judge_inputs.clone(),
+            ..Default::default()
+        };
+        let mut said = String::new();
+        if let Some((e, src)) = by.and_then(|b| b.with.as_ref()) {
+            let (media, words) = self.shown_to_judges(e, src)?;
+            kit.media = media;
+            for w in words {
+                said.push_str("\n\nShown with the result:\n");
+                said.push_str(&expr::one_line(&Value::String(w).to_string()));
+            }
+        }
+        Ok((kit, said))
     }
 
     /// What an agent's model is shown of some files (`seen.rs`): those its
@@ -7829,6 +7877,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             crate::data_policy::Masker::new(crate::data_policy::masked(self.file, &j.name));
         let prompt_m = masker.text(&prompt);
         let shown: Vec<Value> = values.iter().map(|v| masker.value(v)).collect();
+        let mut told = j.clone();
+        told.system = j.system.as_deref().map(|own| masker.text(own));
         let deny = crate::data_policy::denied_to_model(self.file, &j);
         let mut counts = crate::data_policy::count_in_text(&prompt_m, &deny);
         for v in &shown {
@@ -7845,7 +7895,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             ));
         }
         let began = Instant::now();
-        let said = self.host.pick_one(&j, &t.name, &prompt_m, &shown);
+        let said = self.host.pick_one(&told, &t.name, &prompt_m, &shown);
         let ms = began.elapsed().as_millis() as i64;
         self.charge(0, ms);
         let (input, output_tokens) = self.host.judge_tokens();
@@ -8711,6 +8761,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .approvals(a)
             .into_iter()
             .partition(|ap| ap.nth < from);
+        let done = match self.picking.cand {
+            0 => self.done_for(t, a, from),
+            _ => vec![],
+        };
         // What to tell it if its turns cannot be read back: something its
         // task reads has changed meanwhile.
         let mut unsaid: Vec<Unsaid> = lately
@@ -8731,6 +8785,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let lines: Vec<String> = decided
                 .iter()
                 .filter(|ap| ap.answer.as_deref() == Some(verdict))
+                .filter(|ap| {
+                    !done
+                        .iter()
+                        .any(|(tool, args)| (tool, args) == (&ap.tool, &ap.args))
+                })
                 .map(|ap| {
                     expr::one_line(&format!(
                         "- {} {}{}",
@@ -8751,6 +8810,19 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 });
             if !lines.is_empty() {
                 prompt.push_str(&format!("\n\n{head}\n{}", lines.join("\n")));
+            }
+        }
+        // It starts again from nothing, but what it did is done: untold, a
+        // model does it a second time in other words.
+        if !done.is_empty() {
+            prompt.push_str("\n\nWhat you did for this task in an earlier attempt is done, and stands. Do not do it again, in the same words or in others, unless the task itself asks for more of it:");
+            for (tool, args) in done.iter().rev().take(20).rev() {
+                let name = (t.tools.iter())
+                    .find(|n| self.file.full_tool(n).as_deref() == Some(tool.as_str()))
+                    .map(|n| crate::offered::to_model(self.file, n, t.exact))
+                    .unwrap_or_else(|| tool.clone());
+                let with = expr::one_line(&expr::short(args, 300));
+                prompt.push_str(&format!("\n- `{name}`, called with {with}"));
             }
         }
         if plain {
@@ -9069,6 +9141,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // The turn before which it was asked for its result, in words that
         // say what it writes is taken as it.
         let mut asked_for: Option<u32> = None;
+        // Whether it was asked for the words it ended without.
+        let mut words_asked = false;
         let mut next = 0u32;
         while next < max_turns {
             let turn = next;
@@ -9567,6 +9641,29 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 })
             {
                 return Err(Fault::Attempt("nothing was handed in again".into(), turns));
+            }
+            // It called its tools and ended without a word, where its words
+            // are the result: asked for them here, where it still knows what
+            // it did. Another attempt would begin the work again.
+            if in_words
+                && !words_asked
+                && next < max_turns
+                && reply.calls.is_empty()
+                && owed.is_empty()
+                && empty_text(t, &Value::from(reply.text.as_str())).is_some()
+                && messages.iter().any(|m| matches!(m, Msg::ToolResults(_)))
+            {
+                words_asked = true;
+                failed_last = None;
+                stuck = 0;
+                // A message with nothing in it is one no provider takes back.
+                messages.pop();
+                let said = "You ended without a word. What you did is done: do not do it again. Write your answer now, which is the result of the task.";
+                match messages.last_mut() {
+                    Some(Msg::User(last)) => last.push_str(&format!("\n\n{said}")),
+                    _ => messages.push(Msg::User(said.into())),
+                }
+                continue;
             }
             // The result written out as the answer, with no call to hand it
             // in: taken when it surely is one. Asked for again, a model
@@ -10792,7 +10889,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // The engine's own tools speak the engine's words: what
                     // they say went wrong is what the agent needs to hear.
                     (Err(m), Some(_)) if full.starts_with("leash.") => (
-                        format!("`{}` could not do that: {m}. Change the call; the same one would fail the same way.", call.name),
+                        match m.ends_with(MEND) {
+                            true => format!("`{}` could not do that: {m}", call.name),
+                            false => format!("`{}` could not do that: {m}. Change the call; the same one would fail the same way.", call.name),
+                        },
                         true,
                     ),
                     // A workflow of the program failed: why is the
@@ -11143,11 +11243,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     .find(|r| r.is_error)
                     .map(|r| expr::short(&Value::from(r.content.clone()), 200))
                     .unwrap_or_default();
-                return Err(Fault::Attempt(
-                    format!(
+                return Err(Fault::Kinded(
+                    Failure::of_call(format!(
                         "made the same call {} times running although it had failed each time: {said}",
                         stuck + 1
-                    ),
+                    )),
                     turns,
                 ));
             }
@@ -11601,11 +11701,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 return Err(Stop::Failed(format!(
                     "the {what} was not made: the compiler refused it. {}{}",
                     errs.join("; "),
-                    if task {
-                        ""
-                    } else {
-                        ". Mend the source and send it again."
-                    }
+                    if task { "" } else { MEND }
                 )));
             }
         };
@@ -14132,14 +14228,24 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .chars()
                 .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
                 .collect();
+            // How many of it began one another already, by signals or not.
+            let (line, stands) = (self.line(), p.rsplit_once('/').map_or("", |x| x.0));
+            if let Err(m) = crate::deep::may(w, stands, &line) {
+                refuse(w, m);
+                continue;
+            }
+            let mut origin = json!({"run": self.run_id, "step": a, "signal": name,
+                "signals": [{"id": format!("{}-{place}", self.run_id), "at": self.clock(), "by": self.run_id}]});
+            if let Some(line) = crate::deep::line(self.file, stands, &line) {
+                origin["line"] = line;
+            }
             let req = Spawn {
                 id: format!("{}-{place}-{wname}", self.run_id),
                 workflow: w.name.clone(),
                 inputs: json!({w.params[0].name.clone(): v}),
                 context: self.context_given(),
                 role: listen.role.clone(),
-                origin: json!({"run": self.run_id, "step": a, "signal": name,
-                    "signals": [{"id": format!("{}-{place}", self.run_id), "at": self.clock(), "by": self.run_id}]}),
+                origin,
             };
             // One that lives for it hears the signal itself.
             match self.one_of(w, &req.inputs, &req.id) {

@@ -99,6 +99,11 @@ fn bare(pattern: &str) -> &str {
 
 /// What a pattern of an `egress allow` list must look like.
 pub fn pattern_problem(p: &str) -> Option<String> {
+    if let Some(host) = p.strip_prefix("https://") {
+        return Some(format!(
+            "`{p}`: a host is asked over https unless `http://` stands before it: write `{host}` alone"
+        ));
+    }
     let p = bare(p);
     if p.is_empty() {
         return Some("an empty host".into());

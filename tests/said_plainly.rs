@@ -130,6 +130,27 @@ workflow through(n: Int = 1) -> Text { run greet(n) -> r  return r }
         let (went, said) = run(&dir, &[asks]);
         assert!(!went && said.contains("ANTHROPIC_API_KEY"), "{said}");
     }
+    // Of two agents, only the one of the workflow asked for.
+    std::fs::write(
+        dir.join("main.leash"),
+        r#"agent one { provider: anthropic  model: "claude-haiku-5-5"  key: LEASH_KEY_ONE  url: "http://127.0.0.1:9" }
+agent two { provider: anthropic  model: "claude-haiku-5-5"  key: LEASH_KEY_TWO  url: "http://127.0.0.1:9" }
+workflow sum(n: Int = 1) -> Int { return n + 1 }
+workflow first() -> Text { agent: one  task hello -> r: Text { goal: "Hi"  ensure r.words < 9 }  return r }
+workflow second() -> Text { agent: two  task hello -> r: Text { goal: "Hi"  ensure r.words < 9 }  return r }
+workflow both() -> Text { run first() -> a  run second() -> b  return a + b }
+"#,
+    )
+    .unwrap();
+    for (asked, named) in [
+        ("first", [true, false]),
+        ("second", [false, true]),
+        ("both", [true; 2]),
+    ] {
+        let (went, said) = run(&dir, &[asked]);
+        let says = ["LEASH_KEY_ONE", "LEASH_KEY_TWO"].map(|k| said.contains(k));
+        assert!(!went && says == named, "{asked}: {said}");
+    }
     // `--runs` alone keeps the run there.
     assert!(run(&dir, &["sum", "--runs", "kept"]).0);
     let kept = std::fs::read_dir(dir.join("kept")).unwrap();
@@ -191,6 +212,51 @@ test "too early" { run main(n: 1) as boss  expect failed  answer ok with provide
     assert!(
         said[2].1.contains("an `expect` says is of the whole run"),
         "{said:?}"
+    );
+}
+
+#[test]
+fn a_model_that_will_not_is_known_by_its_makers_words() {
+    let of = |words: &str| {
+        failures(&format!(
+            r#"use roles {{ owner }}
+agent a {{ provider: anthropic  model: "claude-haiku-5-5" }}
+main() -> Text {{
+  agent: a
+  task look -> r: Text? {{ goal: "Look."  ensure r == none || r != ""  on fail declined {{ skip }} }}
+  return r ?? "it would not"
+}}
+test "t" {{ run main() as owner  task look fails "{words}"  expect result == "it would not" }}
+"#
+        ))
+        .remove(0)
+        .1
+    };
+    for words in [
+        "refusal",
+        "content_filter",
+        "stop_reason: refusal",
+        "declined",
+        "refusal: cyber",
+    ] {
+        assert_eq!(of(words), "", "{words}");
+    }
+    assert_ne!(of("the tool said the card was declined"), "");
+}
+
+#[test]
+fn a_door_for_what_another_tool_answers() {
+    refused(
+        r#"use tools { web_search, write_file }
+web_search { url: SEARCH_URL  protocol: searxng }
+agent a { provider: anthropic  model: "claude-haiku-5-5" }
+main(topic: Text) -> Text {
+  agent: a
+  task look -> out: Text { goal: "Look {topic} up."  tools: [web_search, write_file(folder: "work")]  ensure out.exists }
+  return out
+}
+"#,
+        "a workflow of yours stands in its place among the tools: it calls it, and returns `found.vouch(\"why that is safe\")`",
     );
 }
 

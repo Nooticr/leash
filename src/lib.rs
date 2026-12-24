@@ -4285,6 +4285,67 @@ impl Program {
         named(&self.file, workflow, &mut vec![])
     }
 
+    /// The agents nothing a run of this workflow plays, or begins, says the
+    /// name of: another workflow's own. None is, where an agent may be handed
+    /// to one of them.
+    fn agents_of_others(&self, workflow: &str) -> Vec<&str> {
+        fn walk(f: &ast::File, steps: &[ast::Step], met: &mut Vec<String>) {
+            for s in steps {
+                match s {
+                    ast::Step::Workflow(w) => walk(f, &w.body.steps, met),
+                    ast::Step::Run(r) => named(f, &r.target, met),
+                    ast::Step::Task(t) => {
+                        let offered = t.tools.iter().filter_map(|n| f.offered_workflow(n));
+                        offered.for_each(|w| named(f, &w.name, met));
+                    }
+                    _ => {}
+                }
+                for b in s.blocks() {
+                    walk(f, b, met);
+                }
+            }
+        }
+        fn named(f: &ast::File, name: &str, met: &mut Vec<String>) {
+            if !met.iter().any(|n| n == name) {
+                met.push(name.to_string());
+                if let Some(w) = f.workflow(name) {
+                    walk(f, &w.body.steps, met);
+                }
+            }
+        }
+        let mut met = vec![];
+        named(&self.file, workflow, &mut met);
+        let (played, others): (Vec<_>, Vec<_>) =
+            (self.file.workflows.iter()).partition(|w| met.contains(&w.name));
+        let given = |w: &&ast::Workflow| {
+            let mut inputs = w.params.iter();
+            inputs.any(|p| expr::holds_agent(&p.ty, &self.file))
+        };
+        if played.is_empty() || played.iter().any(given) {
+            return vec![];
+        }
+        // As the program is spelled out: whatever else of it names the agent
+        // (a policy, another agent, a queue) counts as a use of it.
+        let says =
+            |all: &dyn std::fmt::Debug, a: &str| format!("{all:?}").contains(&format!("{a:?}"));
+        let mut rest = ast::File::clone(&self.file);
+        rest.workflows.clear();
+        rest.tests.clear();
+        rest.evals.clear();
+        rest.agents.clear();
+        rest.agents_chosen.clear();
+        let agents = self.file.agents.iter();
+        agents
+            .filter(|a| others.iter().any(|w| says(w, &a.name)))
+            .filter(|a| !played.iter().any(|w| says(w, &a.name)) && !says(&rest, &a.name))
+            .filter(|a| {
+                let mut all = self.file.agents.iter();
+                !all.any(|b| b.name != a.name && says(b, &a.name))
+            })
+            .map(|a| a.name.as_str())
+            .collect()
+    }
+
     /// The keys that are named and missing, as one message, or nothing.
     pub fn missing_keys(&self) -> Option<String> {
         self.missing(true, None)
@@ -4312,7 +4373,20 @@ impl Program {
     /// not another's: one it begins says in its place what it does not find.
     fn unset(&self, agents: bool, played: Option<&str>) -> Vec<Need> {
         let mut needs = self.needs();
+        let not_asked = match (agents, played) {
+            (true, Some(w)) if needs.iter().any(|n| n.required && !n.set) => {
+                self.agents_of_others(w)
+            }
+            _ => vec![],
+        };
         needs.retain(|n| {
+            let whose = n
+                .what
+                .strip_prefix("agent ")
+                .and_then(|w| w.split(' ').next());
+            if whose.is_some_and(|w| not_asked.contains(&w)) {
+                return false;
+            }
             let other = match (n.what.strip_prefix("env in "), played) {
                 (Some(of), Some(w)) => of != w,
                 _ => false,
@@ -4329,6 +4403,23 @@ impl Program {
             .map(|n| format!("  {} needs the variable {}", n.what, n.var))
             .collect();
         let first = needs.first().map(|n| n.var.clone());
+        // Agents a run chooses among: with one of them ready, it can go.
+        let chosen: Vec<&str> = (self.file.agents_chosen.iter())
+            .filter(|a| {
+                let its = format!("agent {a}");
+                needs
+                    .iter()
+                    .any(|n| n.what == its || n.what.starts_with(&format!("{its} ")))
+            })
+            .map(String::as_str)
+            .collect();
+        let enough = match &chosen[..] {
+            [] | [_] => String::new(),
+            many => format!(
+                "\nOf the agents {} it chooses one: what one of them needs is enough.",
+                many.join(", ")
+            ),
+        };
         (!missing.is_empty()).then(|| {
             // Where the line goes: beside the program, which is not always
             // where the command is typed.
@@ -4338,7 +4429,7 @@ impl Program {
                 self.root.join(".env").to_string_lossy().to_string()
             };
             format!(
-                "this machine is missing {} variable(s):\n{}\nSet them in the environment, in a `.env` file beside the program, or in a file given with --env-file. For instance:\n  echo '{}=...' >> {env}\n(`leash doctor` lists what a program needs and where each comes from; keep `.env` out of version control.)",
+                "this machine is missing {} variable(s):\n{}{enough}\nSet them in the environment, in a `.env` file beside the program, or in a file given with --env-file. For instance:\n  echo '{}=...' >> {env}\n(`leash doctor` lists what a program needs and where each comes from; keep `.env` out of version control.)",
                 missing.len(),
                 missing.join("\n"),
                 first.unwrap_or_default()

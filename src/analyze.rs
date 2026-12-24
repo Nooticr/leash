@@ -1295,7 +1295,15 @@ fn lints(f: &ast::File, report: &mut Report) {
         // A workflow that hears a signal takes it as its first input,
         // read or not.
         let skip = usize::from(!w.body.listens.is_empty());
-        inputs(w.line, kinds, &w.name, what, &w.params, skip);
+        // A page for a conversation names it, also to one that answers each
+        // message on its own.
+        let page = w.body.exposes.iter().any(|e| e.chat || e.ag_ui);
+        let read = w.params.iter().skip(skip);
+        let read: Vec<ast::Param> = read
+            .filter(|p| !page || p.name != "thread")
+            .cloned()
+            .collect();
+        inputs(w.line, kinds, &w.name, what, &read, 0);
     }
     for d in &f.fns {
         inputs(

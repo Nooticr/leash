@@ -2482,11 +2482,20 @@ impl<'f> Taint<'f> {
                         if describe.len() == 1 { "it" } else { "them" },
                     )
                 };
+                // All it reads that is untrusted is what another of its tools
+                // answers: no value of the workflow can be vouched for.
+                let by_hand = match (&origin, source.filter(|i| i.said && !i.acts)) {
+                    (None, Some(i)) => format!(
+                        ". Where what `{}` answers may lead to these calls, a workflow of yours stands in its place among the tools: it calls it, and returns `found.vouch(\"why that is safe\")`",
+                        i.full
+                    ),
+                    _ => String::new(),
+                };
                 let first = loose[0];
                 self.err(
                     t.line,
                     format!(
-                        "task `{}` reads untrusted text ({why}) and is offered {names}, which {}. What a task reads can tell its agent what to call, and with what: give the tool to a task that reads nothing untrusted and hand it values the program has checked, or have a person approve each call (`approve tool_call {} by <role>` in the `policy`){}{}{undescribed}",
+                        "task `{}` reads untrusted text ({why}) and is offered {names}, which {}. What a task reads can tell its agent what to call, and with what: give the tool to a task that reads nothing untrusted and hand it values the program has checked, or have a person approve each call (`approve tool_call {} by <role>` in the `policy`){}{}{by_hand}{undescribed}",
                         t.name,
                         if loose.len() == 1 { "acts" } else { "act" },
                         first.full,

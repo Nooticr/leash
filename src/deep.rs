@@ -5,9 +5,11 @@
 //! before it is played, except how often it goes down, and this bounds it.
 //!
 //! A run it begins of itself with `spawn` is counted the same: each run is told
-//! how many of it stand in the line that began it (`line`). A ring that goes
-//! through a signal stays refused: whoever says one does not know who begins.
-//! Unless a person stands in it: what is begun, or said, only after an `ask`
+//! how many of it stand in the line that began it (`line`). So is one begun by
+//! a signal the program says: past the bound it is not begun, and the step
+//! that says the signal keeps why. A ring through a workflow that gathers
+//! signals stays refused: it is begun by several, of as many lines.
+//! A person may stand in one: what is begun, or said, only after an `ask`
 //! that waits for as long as it takes goes round as often as people answer.
 
 use crate::ast::*;
@@ -26,6 +28,8 @@ struct Leads {
     begun: Vec<String>,
     /// Begun by a signal it says.
     told: Vec<String>,
+    /// Begun by several of the signals it says, gathered.
+    gathers: Vec<String>,
 }
 
 fn leads(file: &File) -> HashMap<String, Leads> {
@@ -39,8 +43,12 @@ fn leads(file: &File) -> HashMap<String, Leads> {
         out: &mut Leads,
     ) {
         let heard = |signal: &str, out: &mut Leads| {
-            let all = file.listeners(signal);
-            out.told.extend(all.iter().map(|(l, _)| l.name.clone()));
+            for (l, how) in file.listeners(signal) {
+                match how.gather.is_some() {
+                    true => out.gathers.push(l.name.clone()),
+                    false => out.told.push(l.name.clone()),
+                }
+            }
         };
         for s in list {
             // What comes after a person's answer is not begun by itself.
@@ -86,6 +94,7 @@ fn leads(file: &File) -> HashMap<String, Leads> {
             inside: known(out.inside),
             begun: known(out.begun),
             told: known(out.told),
+            gathers: known(out.gathers),
         };
         (w.name.clone(), leads)
     };
@@ -173,13 +182,24 @@ pub fn rings(file: &File) -> Vec<(usize, String)> {
     let bounded = |n: &str| file.workflow(n).is_some_and(|w| w.body.depth.is_some());
     let all = |n: &str| -> Vec<&String> {
         graph.get(n).map_or(vec![], |l| {
-            l.inside.iter().chain(&l.begun).chain(&l.told).collect()
+            let counted = l.inside.iter().chain(&l.begun).chain(&l.told);
+            counted.chain(&l.gathers).collect()
         })
     };
     let counted = |n: &str| -> Vec<&String> {
-        graph
-            .get(n)
-            .map_or(vec![], |l| l.inside.iter().chain(&l.begun).collect())
+        graph.get(n).map_or(vec![], |l| {
+            l.inside.iter().chain(&l.begun).chain(&l.told).collect()
+        })
+    };
+    // Whether a ring goes from one of these to the next by a signal.
+    let by_signal = |ring: &[String]| {
+        let told = |a: &String, b: &String| {
+            let from = graph.get(a);
+            from.is_some_and(|l| {
+                l.told.contains(b) && !l.inside.contains(b) && !l.begun.contains(b)
+            })
+        };
+        ring.windows(2).any(|p| told(&p[0], &p[1]))
     };
     // A ring through one that says how deep it goes has an end.
     let unbounded = |n: &str| -> Vec<&String> {
@@ -190,8 +210,8 @@ pub fn rings(file: &File) -> Vec<(usize, String)> {
     };
     let mut out = vec![];
     for w in &file.workflows {
-        let told = graph.get(&w.name).map_or(&[][..], |l| &l.told);
-        let ring = told.iter().find_map(|n| match *n == w.name {
+        let gathers = graph.get(&w.name).map_or(&[][..], |l| &l.gathers);
+        let ring = gathers.iter().find_map(|n| match *n == w.name {
             true => Some(vec![w.name.clone(), n.clone()]),
             false => way(&all, n, &w.name).map(|rest| {
                 let mut whole = vec![w.name.clone()];
@@ -201,19 +221,25 @@ pub fn rings(file: &File) -> Vec<(usize, String)> {
         });
         if let Some(ring) = ring {
             out.push((w.line, format!(
-                "workflow `{}` begins itself through a signal: it would never end ({}). A run that goes on for ever ends with `begin again(input: value)`, and a fresh one goes on in its place; work cut in parts begins them with `spawn` and says its `depth`",
+                "workflow `{}` begins itself through signals that are gathered: it would never end ({}). A run that goes on for ever ends with `begin again(input: value)`, and a fresh one goes on in its place; with no `gather`, `depth: 4` says how many may begin one another",
                 w.name, ring.join(" -> ")
             )));
         } else if let Some(ring) = way(&unbounded, &w.name, &w.name) {
-            out.push((w.line, format!(
-                "workflow `{}` runs itself: it would never end ({}). Say among its settings how many of it may stand inside one another, or begin one another, `depth: 4`, and with an `if` that a part small enough is done without. A run that goes on for ever ends with `begin again(input: value)`",
-                w.name, ring.join(" -> ")
-            )));
+            out.push((w.line, match by_signal(&ring) {
+                true => format!(
+                    "workflow `{}` begins itself through a signal: it would never end ({}). Say among the settings of one of them how many of it may begin one another, `depth: 4`, and with an `if` when the signal is not said. A run that goes on for ever ends with `begin again(input: value)`, and a fresh one goes on in its place",
+                    w.name, ring.join(" -> ")
+                ),
+                false => format!(
+                    "workflow `{}` runs itself: it would never end ({}). Say among its settings how many of it may stand inside one another, or begin one another, `depth: 4`, and with an `if` that a part small enough is done without. A run that goes on for ever ends with `begin again(input: value)`",
+                    w.name, ring.join(" -> ")
+                ),
+            }));
         }
         if let Some((_, line)) = w.body.depth {
             if way(&counted, &w.name, &w.name).is_none() {
                 out.push((line, format!(
-                    "`depth` is how many of a workflow may stand inside one another, and `{}` never runs itself (`run {}(...)`, `spawn {}(...)`, or among the `tools` of its own agent)",
+                    "`depth` is how many of a workflow may stand inside one another, and `{}` never runs itself (`run {}(...)`, `spawn {}(...)`, among the `tools` of its own agent, or by a signal it says)",
                     w.name, w.name, w.name
                 )));
             }

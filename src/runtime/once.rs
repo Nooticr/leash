@@ -32,6 +32,42 @@ pub(super) enum Ahead {
 }
 
 impl<'a, 'h> Runtime<'a, 'h> {
+    /// What the agent of this task did outside the program in attempts that
+    /// are over (`from` is where the one that goes on begins): the tool, and
+    /// what it was given. Not what a tool the task `requires` did, which has
+    /// words of its own, nor what only reads.
+    pub(super) fn done_for(&self, t: &Task, a: &str, from: usize) -> Vec<(String, Value)> {
+        let f = self.file;
+        let owed: Vec<String> = t.requires.iter().filter_map(|r| f.full_tool(r)).collect();
+        let acts = |full: &str| match full.strip_prefix("leash.") {
+            Some(own) => crate::web::acts(own) || crate::files::WRITERS.contains(&own),
+            None => crate::unrecorded::acts(f, full),
+        };
+        self.journal.with(|j| {
+            let mine: Vec<&Value> = (j.placed(a).take_while(|(i, _)| *i < from))
+                .map(|(_, e)| e)
+                .filter(|e| e["data"]["by"].is_null())
+                .filter(|e| e["kind"] == "tool.called" || e["kind"] == "tool.returned")
+                .collect();
+            let mut out: Vec<(String, Value)> = vec![];
+            for pair in mine.windows(2) {
+                let (called, came) = (&pair[0]["data"], &pair[1]["data"]);
+                let answered = pair[0]["kind"] == "tool.called"
+                    && pair[1]["kind"] == "tool.returned"
+                    && came["ok"] == true
+                    && came["tool"] == called["tool"];
+                let Some(full) = called["tool"].as_str().filter(|_| answered) else {
+                    continue;
+                };
+                let one = (full.to_string(), called["args"].clone());
+                if acts(full) && !owed.contains(&one.0) && !out.contains(&one) {
+                    out.push(one);
+                }
+            }
+            out
+        })
+    }
+
     /// A call with these arguments that an earlier attempt of the task at
     /// this address made and was answered: (that attempt, its key, the answer).
     pub(super) fn done_before(

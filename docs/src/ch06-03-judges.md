@@ -21,13 +21,15 @@ ensure judge "<a criterion, said plainly>" [else "<words>"]
 ensure judge by <agent> "<a criterion>" [else "<words>"]
 ensure judge by [<agent>, <agent>, ...] [quorum N | cascade] "<a criterion>"
        [with [<value>, ...]] [sample <N>% | sample every <N> [after N] [back N]] [else "<words>"]
-ensure judge [by <agent> | by [<agent>, ...] [quorum N]] rubric <name> [else "<words>"]
+ensure judge [by <agent> | by [<agent>, ...] [quorum N]] rubric <name> [with [<value>, ...]] [else "<words>"]
 ```
 
 - `ensure judge "..."` asks the agent that did the task.
 - `by <agent>` asks another agent of the program instead, under its own
   policy, limits and price. The usual shape is a small, cheap writer and a
   larger judge.
+- A judge is sent its own `system` text, before what it is asked: `critic` in Listing 6-17 reads as the
+  shop's owner would.
 - The criterion is in quotes, and may name values: `"{product}"`.
 - `else "..."` is said to the writer with the judge's own reason.
 - The other parts (`quorum`, `cascade`, `with`, `sample`, `rubric`) each have a
@@ -450,7 +452,7 @@ Listing 6-13, `sonnet` is shown the photo and asked whether it shows the
 product. A file that is missing or is not a picture is a no that says so, and
 no judge is asked.
 
-Only an `anthropic` agent, or an `openai` agent not asked for JSON text
+Any judge may be shown texts. Only an `anthropic` agent, or an `openai` agent not asked for JSON text
 (`tool_calls: json`), can be sent pictures:
 
 *Listing 6-16: a local judge shown a picture*
@@ -547,7 +549,8 @@ test "a rubric names the criteria that failed" {
 ```
 
 `ensure judge by critic rubric brand_voice` takes the place of a criterion in
-quotes. The judge is asked three questions, one per criterion, so the test
+quotes. What the judge needs beside the copy is named after it, and shown with every
+question: `rubric brand_voice with [price_list]`. The judge is asked three questions, one per criterion, so the test
 gives `critic` three answers per attempt, in the order the criteria are
 written. The writer is shown the criteria before it writes, and the refusal
 names the ones that failed:

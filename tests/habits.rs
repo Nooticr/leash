@@ -1068,3 +1068,35 @@ fn what_the_sixth_readers_wrote() {
         assert!(said.contains(why), "{name}: `{why}` is not in: {said}");
     }
 }
+
+#[test]
+fn what_the_ninth_readers_wrote() {
+    for (name, src, why) in [
+        (
+            "a-setting-at-the-top",
+            "§let§ FEEDS = [\"a\", \"b\"]\nmain() { for f in FEEDS { say f } }\n",
+            "`fn feeds() -> List<Text> = ...`",
+        ),
+        (
+            "a-named-signal",
+            "§signal§ \"message.received\" { text: Text }\nmain() { return \"x\" }\n",
+            "a signal is named by a word, and says what it carries: `signal message_received: Message`",
+        ),
+        (
+            "a-workflows-time",
+            "main() {\n  §timeout§: 12h\n  return \"x\"\n}\n",
+            "a workflow's time is its budget: `budget { time: 12h }`",
+        ),
+    ] {
+        points(name, src, why);
+    }
+    // A list in capitals, and brackets after `say`: both are read as written.
+    for src in [
+        "main(a: List<Text> = [\"x\"], b: List<Text> = []) { say (a + b).join(\", \")  return \"x\" }\n",
+        "main(FEEDS: List<Text> = [\"x\"]) { for f in FEEDS { say f }  return \"x\" }\n",
+    ] {
+        if let Err(e) = leash::Program::parse(src) {
+            panic!("{src}{}", e.join("\n"));
+        }
+    }
+}

@@ -2711,7 +2711,8 @@ what it answers (`tool write_file returns "..."`), or the call fails.
 The policy speaks of them as any tool: `owner approves leash.write_file`.
 
 `read_file` gives a file of up to 200,000 characters whole, as it always
-has. `from_line` (the first line is 1) and `lines` read a part. A file
+has. `from_line` (the first line is 1) and `lines` read a part (a `call` that
+asks for the line after the last gets `""`: nothing came since). A file
 longer than that is given in whole lines up to the limit, and its last line
 says where to read on: `… (lines 1-4123 of 9000: read on with from_line:
 4124)`.
@@ -4614,6 +4615,10 @@ beside: as always, a task cannot rest on judges alone, sampled or not.
 `leash steps` says, for each step, how many runs were judged and how many were
 passed over.
 
+**What a judge is sent.** The `system` text of its agent, then that it checks a result against one
+criterion and is to be strict; the criterion, the result and what `with` names. A `rubric` takes `with [...]` too
+(`ensure judge by critic rubric brand_voice with [price_list]`): it is shown with each criterion.
+
 **A judge that looks.** `judge by vision "the first frame shows the product"
 with [frame1, frame2]` shows the judge what the list names, in order, beside the
 result. The names are those of the program (what the workflow reads, what an
@@ -4626,7 +4631,7 @@ shown to a judge, only what it says: `with [memo]` where `memo` is an `Audio` is
 an error, and the transcript of a task that hears is a text like another. A file
 that is not there, or that is not a picture by its first bytes, is a no that says
 so, and no judge is asked. What is shown goes into the question the judge reads
-from the journal: a judge shown another picture is asked again. The agent must
+from the journal: a judge shown another picture is asked again. Texts are shown to any judge. For a picture the agent must
 be of the `anthropic` provider, or of the `openai` provider (any server that
 takes chat completions with images) not asked for its answers as JSON text
 (`tool_calls: json`): any other, and a media model (`does:`), is refused where
@@ -5774,6 +5779,8 @@ parallel {
   that is given a `history`. **`repeat until done untold { … }`** (or `repeat up to 5 until done
   untold`) says it for every task of the loop: one that goes on until an hour, a count or
   an empty queue, which is no business of its agents. A goal that names `{rounds}` is told all the same.
+  A workflow that the body runs by name is told what a task in its place would be: nothing where the loop is
+  `untold`, where it is given what a person or a signal said in the round, or where what it gives is the measure.
 
   ```
   code = repeat up to 4 until verdict.evaluation == "PASS" {
@@ -5919,8 +5926,10 @@ workflow summed_up(text: Text) -> Text {
   and fails. It bounds how deep the tree goes, not how wide.
 - Without it, a workflow that runs itself is refused, directly or through others; in a ring of
   several, one must say it, and it is that one that is counted. A `depth` on a workflow in no ring is
-  refused. A ring that goes through a signal is refused with it too: whoever says one does not know
-  who begins. What goes on for ever ends with `begin again` (below).
+  refused.
+- A ring may go through a signal: the runs it begins stand in the line of the one that said it, and the `emit`
+  that would begin one more than `n` fails, there. One in which a listener gathers is refused with `depth` too: its run answers
+  many, and has no line. What goes on for ever ends with `begin again` (below).
 - An agent may be offered the workflow it works in, as a tool (§3): it hands parts of its work to
   others like it. The deepest is not offered it. The bound of eight workflows started as tools inside one another holds
   for those that say no `depth`.
@@ -8292,7 +8301,7 @@ What a team cannot do, on purpose: no agent sends a message to another, and
 no workflow reads another's results except through a signal's value or a
 figure. Everything that passes between them is typed, on record, and in the
 audit. A ring of signals (one that would, through its listeners, be emitted
-again) does not compile: it would begin runs without end.
+again) does not compile unless one of its workflows says `depth: n`: it would begin runs without end.
 
 ### An organization: several programs, one workspace
 
@@ -11400,6 +11409,15 @@ main/answer  (agent desk, attempt 2)
     | - attempt 1: ensure failed: reply.starts_with(opening(team)) ...: the reply begins with "Billing Support Response:"
     | The result must get past all of these at once.
 ```
+
+An attempt that follows one which acted is also told what was done, call by call (the tool and its input, the last
+twenty): "What you did for this task in an earlier attempt is done, and stands. Do not do it again, in the same words or in
+others, unless the task itself asks for more of it". That is every tool that acts, but for those the task `requires`, which have
+words of their own. A model that called its tools and ended without a word, where its words are the result, is asked for them
+once in the same attempt, if it has a turn left: "You ended without a word. What you did is done…".
+
+An agent is told of a tool what the program says of it, and the `else` words of its `require` lines as those a call is refused
+with.
 
 `--test NAME` and `--task NAME` show one test or one task.
 

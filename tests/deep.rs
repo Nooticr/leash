@@ -250,6 +250,77 @@ test "halves" {{
     }
 }
 
+/// A lead hears of each part that ends, and may send for another: the ring
+/// goes through a signal, and stops where `depth` says.
+#[test]
+fn a_ring_of_signals_stops_where_it_says() {
+    let src = r#"use roles { owner }
+type Report { left: Int }
+signal reported: Report
+workflow lead(r: Report) -> Text {
+  on signal reported as owner
+  if r.left == 0 { return "over" }
+  spawn part(r.left - 1) -> id
+  return id
+}
+workflow part(left: Int) -> Text {
+  depth: 3
+  emit reported(Report { left: left })
+  return "done"
+}
+"#;
+    let runs = |name: &str, left: u32| {
+        let dir = scratch(name);
+        std::fs::write(dir.join("main.leash"), src).unwrap();
+        std::fs::create_dir_all(dir.join("runs")).unwrap();
+        let input = format!(r#"{{"r":{{"left":{left}}}}}"#);
+        let (ok, out) = leash(
+            &dir,
+            &[
+                "run",
+                "main.leash",
+                "lead",
+                "--input",
+                &input,
+                "--journal",
+                "runs/r.jsonl",
+                "--as",
+                "owner",
+            ],
+        );
+        assert!(ok, "{out}");
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        loop {
+            let all: Vec<String> = std::fs::read_dir(dir.join("runs"))
+                .unwrap()
+                .map(|f| f.unwrap().path())
+                .filter(|p| p.extension().is_some_and(|e| e == "jsonl"))
+                .map(|p| std::fs::read_to_string(p).unwrap())
+                .collect();
+            let of = |w: &str| {
+                let began = format!("\"workflow\":\"{w}\"");
+                let first = all.iter().filter_map(|t| t.lines().next());
+                first.filter(|l| l.contains(&began)).count()
+            };
+            let over = |t: &String| t.contains("\"run.done\"") || t.contains("\"run.failed\"");
+            let over = all.iter().all(over);
+            let refused = all
+                .iter()
+                .any(|t| t.contains("3 of it began one another already"));
+            let ends = refused || all.iter().any(|t| t.contains("\"over\""));
+            if over && ends {
+                return (of("lead"), of("part"), refused);
+            }
+            assert!(std::time::Instant::now() < until, "{all:?}");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    };
+    // Two more parts, and it is over by itself.
+    assert_eq!(runs("ring-ends", 2), (3, 2, false));
+    // Without an end of its own: the fourth part is not begun.
+    assert_eq!(runs("ring-bound", 9), (4, 3, true));
+}
+
 #[test]
 fn what_has_no_end_is_refused() {
     let one = |settings: &str, step: &str| {
@@ -262,10 +333,25 @@ fn what_has_no_end_is_refused() {
         &one("", "run down(n - 1) -> r"),
         "Say among its settings how many of it",
     );
-    // `depth` counts what stands inside, and begins no end to runs.
+    // What a signal begins is counted too, but for what gathers several.
+    accepted(&one(
+        "depth: 3  on signal more as owner",
+        "emit more(n - 1)",
+    ));
     refused(
-        &one("depth: 3  on signal more as owner", "emit more(n - 1)"),
-        "`down` begins itself through a signal",
+        &one("on signal more as owner", "emit more(n - 1)"),
+        "`down` begins itself through a signal: it would never end (down -> down). Say among the settings of one of them",
+    );
+    let gathered = one(
+        "depth: 3  on signal more as owner gather 1h",
+        "emit more(n - 1)",
+    );
+    refused(
+        &gathered
+            .replace("down(n: Int)", "down(ns: List<Int>)")
+            .replace("if n == 0 { return 0 }", "let n = ns.first ?? 0")
+            .replace("run down(3) -> r", "let r = 1"),
+        "through signals that are gathered",
     );
     refused(&one("depth: 3", "say \"x\""), "`down` never runs itself");
     refused(&one("depth: 1", "run down(n - 1) -> r"), "from 2 to 32");

@@ -2137,11 +2137,21 @@ pub fn described(t: &crate::ast::ApiTool) -> String {
     if t.guards.is_empty() {
         return t.describe.clone();
     }
-    let held: Vec<&str> = t.guards.iter().map(|g| g.says.as_str()).collect();
+    told_rules(
+        &t.describe,
+        t.guards.iter().map(|g| g.says.as_str()).collect(),
+    )
+}
+
+/// A tool's description, with the words its rules refuse a call with. They
+/// may say what holds (`a refund is at most 200.00`) or what is wrong (`the
+/// reply holds a secret`): the model is told only that they are said.
+pub fn told_rules(describe: &str, says: Vec<&str>) -> String {
+    let says: Vec<String> = says.iter().map(|s| format!("\"{s}\"")).collect();
     format!(
-        "{} A call is refused unless: {}.",
-        t.describe.trim_end(),
-        held.join("; ")
+        "{} A call that breaks a rule of this tool is refused, with these words: {}.",
+        describe.trim_end(),
+        says.join("; ")
     )
 }
 

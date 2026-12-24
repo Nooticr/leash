@@ -174,11 +174,28 @@ it was passed over in silence. Where anybody may call (`open: yes`), a run that 
 - `.from_html` and `fetch_page` keep a paragraph on one line. A page that says its encoding in its first line (`<?xml … encoding="…"?>`) is read in it.
 - A certificate that is signed by an authority this machine does not know is said to be that, with `SSL_CERT_FILE`.
 
+*What an agent did stands*
+- A model that called its tools and ended without a word was asked again from the start, and could do it all a second time: a customer read two replies. It is asked for its words now, in the same
+  conversation. A task that does start again is told what its earlier attempts did outside the program, call by call.
+- The words of a tool's rule (`require … else "the reply holds a secret"`) were told to the model as what must hold: "A call is refused unless: the reply holds a secret". It is told that a call is
+  refused with these words. **This changes what a model is sent.**
+
+*Judges and loops*
+- A judge is sent the `system` text of its agent. It never was: "You read copy as the shop's owner would" was written, and no judge read it. **Verdicts may change.**
+- `ensure judge by critic rubric voice with [price_list]` shows the judge what it needs for each criterion. Any judge may be shown texts; a local one was told that it cannot be sent pictures.
+- A workflow that a loop runs by name is told of the loop what a task in its place would be: `untold` reaches it, and one that answers what somebody just said is not told to end the loop.
+- `depth: 4` also bounds runs that begin one another through a signal. Such a ring was refused whatever was written.
+
 *What is said*
 - `leash serve` writes in its log which run failed, at which step, and of what kind (with `--says yes`, why).
 - A caller of an `open` endpoint is told no address of a service that could not be reached.
 - `leash check ../other/main.leash` checks that file: it checked the program of this folder.
 - `system: voice(who)` takes a text with inputs, in an agent. An `import` is no longer blamed for a fault further down. A list begun with `?? []` keeps the type of what is added to it.
+- A run is asked for the keys of the agents it can reach: another workflow's agent held it up. Where it chooses among agents, it is said that the key of one is enough.
+- `fails "refusal"`, `"content_filter"` and `"refusal: cyber"` in a test are `declined`, as they are in a run. A model that makes the same faulty call four times running fails as `validation`.
+- `for f in FEEDS { … }` and `say (a + b).join(", ")` are read as written. A `let` at the top of a file, `signal "message.received"`, `timeout:` in a workflow, `.at("name")` on a text,
+  `https://` in `egress allow`, `expect begun` of what a `run` played, an agent that reads the web and writes: each is answered with what to write.
+- `page: chat` for messages that stand on their own takes `thread: Text` and reads it nowhere, with no warning. `call read_file(from_line: …)` for the line after the last gives `""`.
 - `expect event tool.failed` is answered with the events there are. `work(t).calls` ends an answer that it cut with `…`, and the steps of a run that is over are not shown as not begun.
 
 **A model that was lost is asked again where it was.** An agent that had made nine calls and lost its provider before the tenth began its task

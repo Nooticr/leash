@@ -509,6 +509,11 @@ pub fn call(
             if from.is_none() && count.is_none() && (whole || t.chars().count() <= MOST_TEXT) {
                 return Ok(json!(t));
             }
+            // A program that follows a file asks for what came after the last
+            // line it read: nothing yet is no fault. A model has miscounted.
+            if whole && from == Some(t.lines().count() as i64 + 1) {
+                return Ok(json!(""));
+            }
             if whole {
                 return part_of(&given, &t, from, count).map(Value::String);
             }

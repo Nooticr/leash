@@ -4688,7 +4688,15 @@ impl<'a> Typer<'a> {
                     }
                     ("at", [Arg::Expr(x)]) => {
                         let n = self.expr(x, scopes, locals, line);
-                        if of.is_some() {
+                        // `body.at("user")`: a field of what the text holds.
+                        if matches!((&of, &n), (Some(Type::Text), Some(Type::Text))) {
+                            self.err(
+                                line,
+                                "`.at` takes an item of a list by its number: a field of a JSON text is read with `json_at(text, \"user.name\")`, and the whole of it by its type, `User.from_json(text)`".into(),
+                            );
+                            return None;
+                        }
+                        if matches!(of, Some(Type::List(_))) {
                             self.fits(&n, &Type::Int, line, "the number given to `.at`");
                         }
                         return match of {
@@ -5624,9 +5632,46 @@ impl<'a> Typer<'a> {
                                 article(&t)
                             ),
                         );
+                    } else if self.may_be_a_picture(e, &t, scopes, line) {
+                        // One that is shown words alone need not see.
+                        for r in by.iter().flat_map(|b| &b.agents).filter(|r| !r.handed) {
+                            let Some(a) = self.f.agent(&r.name) else {
+                                continue;
+                            };
+                            if let Some(why) = crate::media::cannot_see(self.f, a) {
+                                self.err(
+                                    r.line,
+                                    format!(
+                                        "judge `{}` is shown media (`with {src}`) and {why}",
+                                        a.name
+                                    ),
+                                );
+                            }
+                        }
                     }
                 }
             }
+        }
+    }
+
+    /// Whether what a judge is shown may hold a picture: an `Image`, a `Url`,
+    /// or a text written in the program that names the file of one. Any other
+    /// text is said in words.
+    fn may_be_a_picture(&mut self, e: &Expr, t: &Type, scopes: &Scopes, line: usize) -> bool {
+        if let Expr::List(items) = e {
+            return items.iter().any(|x| {
+                let of = self.expr(x, scopes, &mut vec![], line);
+                of.is_none_or(|of| self.may_be_a_picture(x, &of, scopes, line))
+            });
+        }
+        if let Expr::Str(parts) = e {
+            let said = |p: &Part| matches!(p, Part::Lit(t) if crate::media::named_as(t, &crate::media::IMAGE));
+            return parts.last().is_some_and(said);
+        }
+        match plain(t) {
+            Type::List(i) => !matches!(plain(i), Type::Text),
+            Type::Text => false,
+            _ => true,
         }
     }
 

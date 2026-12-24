@@ -681,7 +681,8 @@ task, the engine tells the model the condition, the round it is in, and what
 the earlier rounds handed in, so each attempt can do better than the last. Where the
 condition is no business of the model, an hour, a count, an empty queue, write `untold`
 before the brace: `repeat until left == 0 untold { … }`, and its tasks are told nothing of
-the loop. Those loops are shown with tasks in
+the loop. A workflow that the body runs (`run turn(line) -> answer`) is told what a task in its place
+would be. Those loops are shown with tasks in
 [Best of N, lessons and learning](ch06-04-learning.md) and in the
 [Reference](appendix-01-reference.md#repeat).
 

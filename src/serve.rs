@@ -7637,11 +7637,11 @@ fn start_exposed(
             .and_then(|l| serde_json::from_str::<Value>(&l).ok());
         if let Some(first) = first {
             if !crate::expr::same(&first["data"]["inputs"], &inputs, file) {
-                return Err((
-                    409,
-                    "this `Idempotency-Key` began a run with other inputs: a new question takes a new key".into(),
-                    None,
-                ));
+                let why = match key.is_some_and(|k| k.starts_with("ag-ui:")) {
+                    true => "this `threadId` and `runId` began a run with other messages: a new message takes a new `runId`",
+                    false => "this `Idempotency-Key` began a run with other inputs: a new question takes a new key",
+                };
+                return Err((409, why.into(), None));
             }
         }
         spawn_run(server, id.clone(), None);

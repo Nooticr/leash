@@ -338,8 +338,14 @@ workflow share(spike: Spike) -> Text {
 ```
 
 ```text
-main.leash:5:10: workflow `celebrate` begins itself through a signal: it would never end (celebrate -> share -> celebrate)
+main.leash:5:10: workflow `celebrate` begins itself through a signal: it would never end (celebrate -> share -> celebrate). Say among the settings of one of them how many of it may begin one another, `depth: 4`, and with an `if` when the signal is not said. A run that goes on for ever ends with `begin again(input: value)`, and a fresh one goes on in its place
 ```
+
+An `if` around the `emit` may well end it, and the compiler cannot see that it does. So one of them says how far
+it may go: with `depth: 4` among the settings of `celebrate`, at most four of its runs begin one another, and the
+`emit` that would begin a fifth fails, in the run that says it. Work that comes back changed and ends by itself, as when
+two agents answer each other until one is content, needs no more than that. A ring in which a listener
+[gathers](ch11-02-waiting.md#signals-that-do-not-flood-gather-at-most-skip) stays refused: a run that answers many has no line to be counted in.
 
 `on signal` is also refused in a nested workflow (one that another `run`s),
 since a nested workflow does not begin runs of its own, and a signal that is
