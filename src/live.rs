@@ -568,6 +568,11 @@ impl LiveHost {
                 _ => format!("{base}{path}{joined}{own}"),
             }
         });
+        // An input that is none is not asked for: `?cursor=none` would be
+        // the word.
+        if in_query {
+            left.retain(|_, v| !v.is_null());
+        }
         if in_query && !left.is_empty() {
             let q: Vec<String> = left
                 .iter()
@@ -3486,8 +3491,16 @@ impl LiveHost {
     fn key_for(&self, ep: &Endpoint) -> Result<Option<String>, String> {
         if let Some(o) = &ep.oauth {
             let asks = self.sign_in(ep, o)?;
-            let token =
-                crate::oauth::token(&asks, |form, basic| self.post_form(&asks.at, form, basic))?;
+            // With the program, for whichever run comes next, and with the
+            // runs, which may outlive this copy of it. A tenant's is in the
+            // tenant's folder alone.
+            let ours = self.tenant == crate::tenant::DEFAULT;
+            let beside = self.file.root.iter().filter(|_| ours);
+            let beside = beside.map(|r| r.join(".leash"));
+            let folders: Vec<_> = beside.chain(self.tenant_folder.clone()).collect();
+            let token = crate::oauth::token(&asks, &folders, |form, basic| {
+                self.post_form(&asks.at, form, basic)
+            })?;
             crate::redact::register_tenant_key(&format!("{} token", ep.name), &token);
             return Ok(Some(token));
         }
@@ -3709,8 +3722,8 @@ impl Host for LiveHost {
         if tenant != self.tenant {
             // A session greeted with another tenant's key is not this one's.
             self.sessions.clear();
-            crate::redact::clear_tenant_keys();
         }
+        crate::redact::act_for(tenant, folder);
         self.tenant = tenant.to_string();
         self.tenant_folder = folder.map(std::path::Path::to_path_buf);
     }
@@ -4501,7 +4514,18 @@ fn filled(tool: &ApiTool, args: &mut serde_json::Map<String, Value>) -> Result<S
         let v = args
             .remove(name)
             .ok_or_else(|| format!("`{}` needs `{name}`", tool.name))?;
-        let given = crate::expr::text(&v);
+        // `none` is no word of an address: nothing after the `?`, and
+        // nowhere to ask before it.
+        let given = match (&v, path.contains('?')) {
+            (Value::Null, true) => String::new(),
+            (Value::Null, false) => {
+                return Err(format!(
+                    "`{}`: `{name}` is none, and the path `{}` needs it",
+                    tool.name, tool.path
+                ))
+            }
+            _ => crate::expr::text(&v),
+        };
         let parts: Vec<&str> = match whole {
             true => given.split(['/', '\\']).collect(),
             false => vec![&given],

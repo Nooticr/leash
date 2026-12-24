@@ -571,6 +571,11 @@ after; one that waits for an answer goes on with the model it began with.
 Anything that is not on the list is not used. If the agent has a `price`, each
 other model of the list needs an agent of the program that gives its own.
 
+A door that is open to anyone (`open: yes`) makes no tenant: `/tenants/zed/hello` is
+a `404` while you know no `zed`. A tenant is known when it has a profile file or a folder,
+a key of its own for that door, or a claim in its people's sign-in, or when the
+caller holds the server's own token.
+
 A tenant whose profile a tool serves has no file the server can find at
 start. Whoever hires says so: `PUT /tenants/acme` makes its folder and starts
 its schedules, before it has begun anything.
@@ -585,6 +590,8 @@ tools nooticr {
   use: [workspace_profile, care_list_threads]
 }
 ```
+
+An `api` takes `per tenant` after its `key:` in the same way.
 
 The token comes with the tenant: `PUT /tenants/acme` with `{"keys":
 {"NOOTICR_TOKEN": "nk_..."}}` keeps it in Acme's folder (never shown back,

@@ -573,6 +573,65 @@ fn a_tenant_token_opens_its_own_tenants_routes_and_no_other() {
     }
 }
 
+/// Who a tenant is, the operator says: a stranger who makes a name up at a door
+/// that is open to anyone has no new folder, and no new count of its limit.
+#[test]
+fn a_stranger_at_an_open_door_makes_no_tenant() {
+    env();
+    let p = dir("open-door");
+    let src = r#"
+use roles { owner, visitor }
+workflow hello() -> Text {
+  route get "/hello" as visitor { open: yes  reply: text  limit: 2 per hour }
+  access { run: [visitor, owner] }
+  return "hello"
+}
+workflow quote() -> Text {
+  expose "/quote" as visitor { key: ACCESS_TEST_DOOR_KEY }
+  access { run: [visitor, owner] }
+  return "quote"
+}
+"#;
+    std::fs::write(p.join("main.leash"), src).unwrap();
+    let runs = dir("open-door-runs");
+    let program = leash::Program::load(&s(&p)).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let port = free_port();
+    let r = s(&runs);
+    std::thread::spawn(move || {
+        leash::serve::serve(program, &r, &format!("127.0.0.1:{port}")).unwrap();
+    });
+    wait_for(port);
+    let base = format!("http://127.0.0.1:{port}");
+    let get = |at: &str| call("GET", &format!("{base}{at}"), None, &[], None).0;
+    assert_eq!(
+        [get("/hello"), get("/hello"), get("/hello")],
+        [200, 200, 429]
+    );
+    assert_eq!(get("/tenants/new/hello"), 404);
+    let named = [("x-leash-tenant", "new")];
+    let (code, _) = call("GET", &format!("{base}/hello"), None, &named, None);
+    assert_eq!(code, 404);
+    let quote = |t: &str, key: &str| {
+        let at = format!("{base}/tenants/{t}/quote");
+        call("POST", &at, Some(key), &[], None).0
+    };
+    assert_eq!(quote("other", "door-key"), 404);
+    assert!(!runs.join("tenants").exists());
+    // The key that the operator set for it says that there is such a tenant.
+    assert_eq!(quote("acme", "wrong"), 404);
+    assert_eq!(quote("acme", "acme-door-key"), 201);
+    // And one that the operator made is there for everybody.
+    let made = call(
+        "PUT",
+        &format!("{base}/tenants/new"),
+        Some(OPERATOR),
+        &[],
+        None,
+    );
+    assert_eq!(made.0, 200, "{}", made.1);
+    assert_eq!(get("/tenants/new/hello"), 200);
+}
+
 /// The paths answered whole (probes, `/metrics`, the endpoints' list) give
 /// a tenant's token what `FIXED` says, on the server and on a tenant's path.
 #[test]

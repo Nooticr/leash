@@ -233,6 +233,11 @@ api bank {
 The engine asks for the token, keeps it while it is good, and asks again when it
 is not. Neither the secret nor the token is on a journal.
 
+With `refresh: BANK_REFRESH` it acts for a person who signed in elsewhere. Many
+services replace that token at each use: the new one is kept in `.signins.json`, which
+only the server's user can read, in the program's `.leash` folder and beside the runs. The next
+run signs in with it. Leave that file out of what you copy or commit, as you do `.env`.
+
 ## Across a border
 
 A payment abroad can owe duties and tax, and some may not be made at all.

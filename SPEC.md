@@ -1386,7 +1386,8 @@ A tool of an `api` is one HTTP request, and a tool like any other: an agent is
 offered it in a task's `tools:`, the engine uses it in a `check` or a `call`,
 and the policy's gates, limits and approvals apply to it as `crm.add_note`.
 What its path names (`{email}`) goes into the path; its other inputs go in the
-query for `get` and `delete`, in a JSON body for `post`, `put` and `patch`.
+query for `get` and `delete`, in a JSON body for `post`, `put` and `patch`. One
+that is `none` is left out of the query, and what a path names is never optional.
 The key goes in `Authorization: Bearer`, or in the header named by `header:
 "X-Api-Key"`, or in the address under the name given by `query: "api_key"` (`...?q=tea&api_key=K`), for a service that takes it
 nowhere else: it is put there as the request leaves, and no message, journal or answer has that address. A path that is empty, or
@@ -1512,9 +1513,11 @@ answers 401 is sent another token once. Steps side by side share one.
 - **For an MCP server**, the token is asked for that server (`resource`, its
   `url` unless the block says another), so that no other can use it.
 - **What is not done**: the page where a person signs in. The refresh token
-  comes from there, by the service's own means. One a service replaces at each
-  use is followed while the process lasts and not written down, so such a
-  service is signed in to again after a restart.
+  comes from there, by the service's own means. Where a service gives another in
+  its place at each use, the last one is what the next run signs in with: it is
+  kept in `.signins.json`, for this user alone, in the program's `.leash` and in
+  the folder of the runs (a tenant's in its own folder, and nowhere else).
+  Runs side by side take turns at it. A new value in the variable begins anew.
 
 ### Proof that the buyer agreed: `mandate`
 
@@ -3690,7 +3693,11 @@ model server are created for their owner alone (`0600` in a folder `0700`)
 where the system has such things; a file that exists keeps its mode. No key
 is ever written to a journal: the values of the keys of the machine, as
 above, are replaced by `[secret:NAME]` in every event before it is written, and
-in what a person writes beside it (a word to an agent, the reason of a stop). A
+in what a person writes beside it (a word to an agent, the reason of a stop).
+Where each stood is written with the event (`keys`), so a run that goes on from
+its journal has the value it had, with the key this machine has now: the words
+`[secret:NAME]` in what somebody sent stay words. If nothing holds that key any
+more, the run stops where it is, names the variable, and goes on once it is set. A
 `.env` that other accounts can read is said so, at the start of a run.
 
 Personal data is what a program says it is, in the policy:
@@ -9874,7 +9881,10 @@ workflow main(order: Text, cents: Int) -> Text {
   (as `leash tenants show --format json`). A tenant that has no folder is made when a call
   begins something in it (a program that keeps profiles in files makes none
   for an id with no valid profile: `422`); a look at one that does not exist is
-  a `404` that makes nothing. The server starts, for each folder and profile
+  a `404` that makes nothing. A call at a door (`expose`, `route`, `webhook`) makes one
+  only where the operator has said who it is: by a profile file, by the key set
+  for it, by the sign-in whose claim names it, or by the owner's token. To anyone
+  else a name that is no tenant's is a `404`, at a door that is open too. The server starts, for each folder and profile
   file it finds, what it starts for the default tenant: the runs under way
   are resumed, the schedules begin their runs *for each tenant*, ready work
   begins what listens. An endpoint (`expose`) is reached under the tenant's
@@ -9893,7 +9903,7 @@ workflow main(order: Text, cents: Int) -> Text {
 - *A key per tenant.* A service that answers for whoever its key is (a
   platform whose token belongs to one workspace) must be called, for each
   tenant, with that tenant's key: `key: NOOTICR_TOKEN per tenant` on a set of
-  tools says so. A tenant's key is the one `PUT /tenants/{id}` was given in
+  tools or on an `api` says so. A tenant's key is the one `PUT /tenants/{id}` was given in
   `{"keys": {"NOOTICR_TOKEN": "..."}}` (kept in `<folder>/.keys.json`, readable
   by the server's user alone; an empty value takes it away), else the variable
   `NOOTICR_TOKEN__<TENANT>` (the tenant in capitals, `-` as `_`). Two tenants

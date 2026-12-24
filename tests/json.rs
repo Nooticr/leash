@@ -253,3 +253,32 @@ test "own" {
 "#,
     );
 }
+
+/// A comparison with `none` settles a type for what follows, and not what the
+/// methods of the value are: a Json is read by its key either way.
+#[test]
+fn a_json_is_read_by_its_key_after_it_was_held_to_none() {
+    let src = r#"
+use roles { client }
+workflow named(request: Json) -> Text {
+  if request.at("id") == none { return "no id" }
+  let id = request.at("id")
+  return "{id}"
+}
+workflow whole(request: Json) -> Text {
+  if request.at("id") == none { return "no id" }
+  return "{request.at("id")}"
+}
+workflow mean(xs: List<Number>) -> Text {
+  if xs.average == none { return "nothing" }
+  return "{xs.average}"
+}
+test "named" { run named(request: { id: 1 }) as client  expect result == "1" }
+test "whole" { run whole(request: { id: 1 }) as client  expect result == "1" }
+test "mean" { run mean(xs: [1, 2]) as client  expect result == "1.5" }
+"#;
+    let p = leash::Program::parse(src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    for t in p.test() {
+        assert!(t.failures.is_empty(), "{}: {:?}", t.name, t.failures);
+    }
+}

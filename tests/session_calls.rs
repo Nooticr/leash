@@ -153,3 +153,67 @@ fn what_is_refused() {
     .unwrap();
     assert!(e.contains("untrusted"), "{e}");
 }
+
+/// What the program gives a tool by itself is no news for the agent, in what
+/// it is told of its earlier calls either.
+#[test]
+fn an_input_that_the_program_gives_is_not_in_the_conversation() {
+    let src = r#"
+use roles { owner }
+
+agent clerk { provider: anthropic  model: "claude-haiku-5-5" }
+
+api shop {
+  url: "https://shop.example"
+  tool price(of: Text, customer: Text) -> Text reads get "/prices" "The price of a thing."
+}
+
+session chat by person { window 10 turns  calls }
+
+workflow talk(person: Text, text: Text) -> Text {
+  agent: clerk
+  task reply -> answer: Text {
+    reads:     [chat(person)]
+    remembers: chat(person) { user: text, assistant: answer }
+    history:   chat
+    goal:      "{text}"
+    tools:     [price(customer: "SECRET-CUSTOMER-7")]
+    ensure answer.words <= 80
+  }
+  return answer
+}
+
+workflow words(text: Text) -> Text {
+  agent: clerk
+  task reply -> answer: Text {
+    goal:  "{text}"
+    tools: [price(customer: "SECRET-CUSTOMER-7")]
+    ensure answer.words <= 80
+  }
+  let first = work(reply).calls.first
+  return "{work(reply).log} // {first?.input}"
+}
+
+test "the program reads all of it, and what is made to be sent again has none" {
+  run words(text: "What is the lamp?") as owner
+  tool price returns "40 EUR"
+  task reply calls price(of: "lamp") then returns "The lamp is 40 euros."
+  expect !result.split(" // ").first.contains("SECRET")
+  expect result.split(" // ").last.contains("SECRET-CUSTOMER-7")
+}
+
+test "the agent is never told the input the program gives itself" {
+  run talk(person: "ana", text: "What is the lamp?") as owner
+  tool price returns "40 EUR"
+  task reply calls price(of: "lamp") then returns "The lamp is 40 euros."
+
+  run talk(person: "ana", text: "Which was it?") as owner
+  task reply returns "The lamp, at 40 euros."
+  expect !told reply "SECRET-CUSTOMER-7"
+}
+"#;
+    let p = leash::Program::parse(src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    for t in p.test() {
+        assert!(t.failures.is_empty(), "{}: {:?}", t.name, t.failures);
+    }
+}

@@ -152,6 +152,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 if !e["data"]["by"].is_null() {
                     continue;
                 }
+                let e = &crate::journal::as_it_was(e);
                 let tool = e["data"]["tool"].as_str().unwrap_or("");
                 if tool.is_empty() || !c.counts(tool, &e["data"]["args"]) {
                     continue;

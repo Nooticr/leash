@@ -95,9 +95,9 @@ How a call becomes a request:
 
 - An input named in the path (`{order}`) goes into the path, encoded as one
   segment: a value of `..` or `/` cannot reach another route.
-- The other inputs go in the query for `get` and `delete`, and in a JSON
-  body for `post`, `put` and `patch`. A picture or another file is sent itself:
-  [A file that is sent](#a-file-that-is-sent).
+- The other inputs go in the query for `get` and `delete`, where one that is
+  `none` is left out, and in a JSON body for `post`, `put` and `patch`. A picture
+  or another file is sent itself: [A file that is sent](#a-file-that-is-sent).
 - A JSON answer is read as the value it is, and held to the answer type. Of
   a record, only the fields the type names are passed on.
 - An input or an answer of type [`Json`](std/json.md) is any JSON value, for a
@@ -760,6 +760,12 @@ knew ("the date must be in the future"), let that answer through as an answer:
 tool book(day: Text) -> Text  once post "/bookings"  "Book a table."
   fails 422 as ok                   // the agent reads why, and books another day
 ```
+
+A workflow offered as a tool is held to the same: its own `fail "..."` is told,
+and of a service it asked, only which tool failed and with what status. A tool of
+an MCP server is different in one thing: a server has its own way to say "this
+could not be done, and here is why" (`isError`). That is the tool's answer, and the
+agent reads it as it reads the others.
 
 Where the *program* must know which refusal it was, have the tool answer with the whole reply:
 

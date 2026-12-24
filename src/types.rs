@@ -350,13 +350,6 @@ fn open(t: &Type) -> bool {
 
 /// The type methods are looked up under: the declared type a value's type
 /// was made from, or the type's own name.
-/// Whether a method call, or a call of an `fn` written out for each type,
-/// stands somewhere in this expression.
-fn holds_site(e: &Expr) -> bool {
-    matches!(e, Expr::Agent(r) if site(&r.name).is_some())
-        || e.inner().iter().any(|(x, _)| holds_site(x))
-}
-
 fn key_of(t: &Type) -> Option<String> {
     match t {
         Type::Named(n) if n.is_empty() => None,
@@ -3319,14 +3312,13 @@ impl<'a> Typer<'a> {
         if matches!(e, Expr::Call(..) | Expr::Rule(..) | Expr::Agent(_)) && !again {
             if let Some((names, key)) = self.path(e) {
                 if let Some(t) = Self::settled(scopes, locals, &names, &key) {
-                    // Which `fn` a method call in it is a call of is still
-                    // to be said: read as written, for that alone.
-                    if holds_site(e) {
-                        let said = self.errs.len();
-                        self.again = true;
-                        self.expr(e, scopes, locals, line);
-                        self.errs.truncate(said);
-                    }
+                    // What a method in it is a method of (an `fn`, a map, a
+                    // `Json`, `Number`s) is still to be said of this place:
+                    // read as written, for that alone.
+                    let said = self.errs.len();
+                    self.again = true;
+                    self.expr(e, scopes, locals, line);
+                    self.errs.truncate(said);
                     return t;
                 }
             }
@@ -3404,14 +3396,12 @@ impl<'a> Typer<'a> {
             }
             Expr::Field(o, name) => {
                 // `lead.note`, after `lead.note != none` was asked.
-                if let Some((names, key)) = self.path(e) {
+                if let Some((names, key)) = self.path(e).filter(|_| !again) {
                     if let Some(t) = Self::settled(scopes, locals, &names, &key) {
-                        if holds_site(o) || recording() {
-                            let said = self.errs.len();
-                            let of = self.expr(o, scopes, locals, line);
-                            self.errs.truncate(said);
-                            note_read(&of, name, line);
-                        }
+                        let said = self.errs.len();
+                        self.again = true;
+                        self.expr(e, scopes, locals, line);
+                        self.errs.truncate(said);
                         return t;
                     }
                 }

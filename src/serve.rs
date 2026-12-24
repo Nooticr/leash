@@ -798,6 +798,39 @@ fn tenant_of_request(req: &Request) -> Result<Option<(String, String)>, String> 
     }
 }
 
+/// Whether a call at a door of the program may make the tenant it names, where
+/// none is there yet. Who a tenant is, the operator says, and never a
+/// stranger: at a door open to anyone, one who makes names up would have a
+/// folder, a record and a new count of its limits for each.
+fn knows_tenant(server: &Server, req: &Request, id: &str, path: &str) -> bool {
+    let file = &server.program.file;
+    // Held to the profile the operator wrote for it (`tenant_server`).
+    let listed = file.tenant.as_ref().is_some_and(|d| d.tool.is_none());
+    if listed || own_ok(server, req) {
+        return true;
+    }
+    let token = req.token.as_deref();
+    let opens = |e: &Expose| match (&e.key, &e.signed_in) {
+        _ if e.open => false,
+        (_, Some(_)) => let_in_at(server, id, e, token).is_ok(),
+        (Some(name), _) => endpoint_key_var(name, id, &server.runs)
+            .and_then(|var| std::env::var(var).ok())
+            .filter(|key| !key.is_empty())
+            .is_some_and(|key| token.is_some_and(|t| endpoint::same_token(t, &key))),
+        _ => false,
+    };
+    if let Some((_, e, _)) = endpoint::find(file, path) {
+        return opens(e);
+    }
+    if let Some(hook) = webhook::find(file, path) {
+        let dir = crate::tenant::dir_of(std::path::Path::new(&server.runs), id).ok();
+        return hook_keys(hook, dir.as_deref(), id).is_ok_and(|keys| !keys.is_empty());
+    }
+    endpoint::routed(file, path)
+        .iter()
+        .any(|(_, r, _)| opens(&r.door))
+}
+
 /// The path without `/tenants/{id}`, for telling whether it is an endpoint's.
 fn strip_tenant_prefix(path: &str) -> String {
     let segs: Vec<&str> = path.trim_matches('/').split('/').collect();
@@ -4089,9 +4122,10 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                 // Only a call that begins something makes a tenant: a run,
                 // a signal, or a call at one of its doors. An answer, a
                 // cancel or a look at a tenant that is not there is a 404.
-                let create = door == Door::Route && req.method != "HEAD"
+                let begins = door == Door::Route && req.method != "HEAD"
                     || req.method == "POST"
                         && (is_door || matches!(rest.trim_matches('/'), "runs" | "signals"));
+                let create = begins && (!is_door || knows_tenant(server, &req, &id, &rest));
                 let made = tenant_server(server, &id, create);
                 return match made {
                     Ok(ts) => {
@@ -7042,6 +7076,16 @@ enum Shut {
 /// The endpoint as the bearer of a token finds it: where its callers sign in,
 /// it knows who they are.
 fn let_in(server: &Server, e: &Expose, token: Option<&str>) -> Result<Expose, Shut> {
+    let_in_at(server, &server.tenant, e, token)
+}
+
+/// The same at the address of a tenant, which may have no server yet.
+fn let_in_at(
+    server: &Server,
+    tenant: &str,
+    e: &Expose,
+    token: Option<&str>,
+) -> Result<Expose, Shut> {
     if e.open {
         return Ok(e.clone());
     }
@@ -7072,7 +7116,7 @@ fn let_in(server: &Server, e: &Expose, token: Option<&str>) -> Result<Expose, Sh
                 crate::signed::No::Away(m) => Shut::Away(m),
             }
         })?;
-    of_this_tenant(server, s, &who)?;
+    of_this_tenant(tenant, s, &who)?;
     Ok(Expose {
         who: Some(Arc::new(who)),
         ..e.clone()
@@ -7082,11 +7126,10 @@ fn let_in(server: &Server, e: &Expose, token: Option<&str>) -> Result<Expose, Sh
 /// People of every tenant may sign in at one place: whom a tenant's door is
 /// for, their token says, by the claim the program names.
 fn of_this_tenant(
-    server: &Server,
+    here: &str,
     s: &crate::ast::SignedIn,
     who: &crate::signed::Person,
 ) -> Result<(), Shut> {
-    let here = server.tenant.as_str();
     let Some(claim) = &s.tenant else {
         return match here {
             crate::tenant::DEFAULT => Ok(()),

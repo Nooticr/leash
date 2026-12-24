@@ -2279,7 +2279,7 @@ main(plan: Document = "plan.pdf", site: List<Image> = [], memo: Audio = "memo.wa
 ```leash,fragment
 tools <name> {
   url: "<address of an MCP server>" | <VARIABLE>
-  [key: <VARIABLE> | oauth { ... }]
+  [key: <VARIABLE> [per tenant] | oauth { ... }]
   [headers { "<header name>": "<text>" | <VARIABLE> ... }]
   [x402 { ... }]
   [ucp: "<address of the buyer's profile>" [mandate { ... }]]
@@ -2407,7 +2407,7 @@ main(site: Text = "https://nord.example/about") {
 ```leash,fragment
 api <name> {
   url: "<base address>" | <VARIABLE>
-  [key: <VARIABLE> | oauth { token: "<sign-in address>" client: <VARIABLE> secret: <VARIABLE> [refresh: <VARIABLE>] [scopes: ["<scope>", ...]] }]
+  [key: <VARIABLE> [per tenant] | oauth { token: "<sign-in address>" client: <VARIABLE> secret: <VARIABLE> [refresh: <VARIABLE>] [scopes: ["<scope>", ...]] }]
   [x402 { wallet: <VARIABLE> network: "<network>" asset: "<token>" currency: <CODE> }]
   [header: "<header name>" | query: "<name>"]
   [headers { "<header name>": "<text>" | <VARIABLE> ... }]

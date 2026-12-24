@@ -56,45 +56,206 @@ pub fn looks_like_a_key(name: &str) -> bool {
         || matches!(n.as_str(), "HF_TOKEN" | "LEASH_TOKEN" | "PGPASSWORD")
 }
 
-thread_local! {
-    /// The keys of the tenant this thread works for (`tenant::key`): taken
-    /// out like the machine's. Held by the thread, not the process, since a
-    /// server works for many tenants and each run is played on a thread of
-    /// its own: a list of every tenant's keys would be read on every line.
-    static TENANT_KEYS: std::cell::RefCell<Vec<(String, String)>> =
-        const { std::cell::RefCell::new(Vec::new()) };
+/// The keys of the tenant a run works for (`tenant::key`): taken out like the
+/// machine's. Held by the run, not the process, since a server works for many
+/// tenants: a list of every tenant's keys would be read on every line. The
+/// threads of one run have the same (`Theirs::here`, by its journal).
+#[derive(Clone, Default)]
+pub struct Theirs(std::sync::Arc<Mutex<Tenant>>);
+
+#[derive(Default)]
+struct Tenant {
+    /// Its name, and the folder its runs and its own keys are in.
+    who: Option<(String, Option<std::path::PathBuf>)>,
+    keys: Vec<(String, String)>,
+    /// The variable of a key that a value read back held, and that nothing
+    /// holds now.
+    lacks: Option<String>,
 }
 
-/// This thread uses this key of its tenant: it is never written down either.
+thread_local! {
+    static THEIRS: std::cell::RefCell<Theirs> = std::cell::RefCell::new(Theirs::default());
+}
+
+impl Theirs {
+    /// Those of the run this thread works for.
+    pub fn now() -> Theirs {
+        THEIRS.with(|t| t.borrow().clone())
+    }
+
+    /// This thread works for the run that has these.
+    pub fn here(&self) {
+        THEIRS.with(|t| {
+            if !std::sync::Arc::ptr_eq(&t.borrow().0, &self.0) {
+                *t.borrow_mut() = self.clone();
+            }
+        });
+    }
+
+    fn with<T>(&self, f: impl FnOnce(&mut Tenant) -> T) -> T {
+        f(&mut self.0.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+}
+
+/// A journal is taken up to be played: nothing of it was read yet.
+pub fn begin() {
+    Theirs::now().with(|t| t.lacks = None);
+}
+
+/// The variable that a value this run read back needs, and that holds
+/// nothing now.
+pub fn lacking() -> Option<String> {
+    Theirs::now().with(|t| t.lacks.clone())
+}
+
+/// This run uses this key of its tenant: it is never written down either.
 pub fn register_tenant_key(name: &str, value: &str) {
     if value.len() < SHORTEST {
         return;
     }
-    TENANT_KEYS.with(|k| {
-        let mut k = k.borrow_mut();
-        if !k.iter().any(|(_, v)| v == value) {
-            k.push((name.to_string(), value.to_string()));
+    Theirs::now().with(|t| {
+        if !t.keys.iter().any(|(_, v)| v == value) {
+            t.keys.push((name.to_string(), value.to_string()));
         }
     });
 }
 
-/// This thread works for another tenant now: the keys it held are dropped.
-pub fn clear_tenant_keys() {
-    TENANT_KEYS.with(|k| k.borrow_mut().clear());
+/// This thread works for this tenant from now on, and holds none of the keys
+/// of the one before.
+pub fn act_for(tenant: &str, folder: Option<&std::path::Path>) {
+    let theirs = Theirs::default();
+    theirs.with(|t| t.who = Some((tenant.to_string(), folder.map(|f| f.to_path_buf()))));
+    theirs.here();
 }
 
 /// What is a key on this machine now: `(name, value)`, the longest first, so
 /// that a key that holds another is taken out whole.
 pub fn keys() -> Vec<(String, String)> {
+    let mut all = machine_keys();
+    Theirs::now().with(|t| all.extend(t.keys.iter().cloned()));
+    longest_first(&mut all);
+    all
+}
+
+fn longest_first(keys: &mut [(String, String)]) {
+    keys.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(&b.0)));
+}
+
+fn machine_keys() -> Vec<(String, String)> {
     let named = NAMED.lock().unwrap().clone();
     // (`vars_os`: a variable that is not UTF-8 is skipped, not a panic.)
-    let mut out: Vec<(String, String)> = std::env::vars_os()
+    std::env::vars_os()
         .filter_map(|(n, v)| Some((n.into_string().ok()?, v.into_string().ok()?)))
         .filter(|(n, v)| v.len() >= SHORTEST && (named.contains(n) || looks_like_a_key(n)))
-        .collect();
-    TENANT_KEYS.with(|k| out.extend(k.borrow().iter().cloned()));
-    out.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(&b.0)));
-    out
+        .collect()
+}
+
+/// Whose a key is that was taken out of a value: a tenant's own is not the
+/// one the machine holds under the same name.
+const OF_TENANT: &str = " per tenant";
+
+/// Takes the keys out of a value that is written down, and says where they
+/// stood, so that the run that goes on from there has the value it had: for
+/// each, the text it was in (a JSON pointer), where its mark begins in what is
+/// left (in bytes), and whose key it is. Only the engine writes such a place:
+/// the words `[secret:NAME]` in what somebody sent are words.
+pub fn take_out(v: &mut Value) -> Vec<Value> {
+    let mut keys = machine_keys();
+    Theirs::now().with(|t| {
+        let theirs = t.keys.iter();
+        keys.extend(theirs.map(|(n, v)| (format!("{n}{OF_TENANT}"), v.clone())));
+    });
+    longest_first(&mut keys);
+    let mut places = vec![];
+    if !keys.is_empty() {
+        taken_from(v, &mut String::new(), &keys, &mut places);
+    }
+    places
+}
+
+fn taken_from(v: &mut Value, at: &mut String, keys: &[(String, String)], places: &mut Vec<Value>) {
+    let mut below = |x: &mut Value, step: &str| {
+        let long = at.len();
+        at.push('/');
+        at.push_str(step);
+        taken_from(x, at, keys, places);
+        at.truncate(long);
+    };
+    match v {
+        Value::Array(a) => (a.iter_mut().enumerate()).for_each(|(i, x)| below(x, &i.to_string())),
+        Value::Object(m) => {
+            for (k, x) in m.iter_mut() {
+                below(x, &k.replace('~', "~0").replace('/', "~1"));
+            }
+        }
+        Value::String(s) if keys.iter().any(|(_, k)| s.contains(k.as_str())) => {
+            let mut out = String::with_capacity(s.len());
+            let mut rest = s.as_str();
+            // The first to come, and of two that begin at one place the longer.
+            while let Some((i, (name, key))) = keys
+                .iter()
+                .filter_map(|k| Some((rest.find(k.1.as_str())?, k)))
+                .min_by_key(|(i, _)| *i)
+            {
+                out.push_str(&rest[..i]);
+                places.push(serde_json::json!([at.as_str(), out.len(), name]));
+                out.push_str(&mark(name));
+                rest = &rest[i + key.len()..];
+            }
+            out.push_str(rest);
+            *s = out;
+        }
+        _ => {}
+    }
+}
+
+fn mark(name: &str) -> String {
+    format!("[secret:{}]", name.strip_suffix(OF_TENANT).unwrap_or(name))
+}
+
+/// The keys that `take_out` took out of a value, where they were. One that
+/// this machine has under another value now is the new one. The mark of one it
+/// has no more is left, and the run does not go on (`lacking`).
+pub fn put_back(v: &mut Value, places: &[Value]) {
+    // From the last, so that the places before it stand.
+    for place in places.iter().rev() {
+        let (Some(at), Some(from), Some(name)) =
+            (place[0].as_str(), place[1].as_u64(), place[2].as_str())
+        else {
+            continue;
+        };
+        let Some(Value::String(s)) = v.pointer_mut(at) else {
+            continue;
+        };
+        let (from, mark) = (from as usize, mark(name));
+        // Something has changed the text since (`redact`): it is as it is.
+        if s.get(from..).is_none_or(|rest| !rest.starts_with(&mark)) {
+            continue;
+        }
+        match key_named(name) {
+            Some(key) => s.replace_range(from..from + mark.len(), &key),
+            // The token of a sign-in is no variable, and lives for an hour.
+            None if name.trim_end_matches(OF_TENANT).contains(' ') => {}
+            None => Theirs::now().with(|t| t.lacks = Some(name.to_string())),
+        }
+    }
+}
+
+fn key_named(name: &str) -> Option<String> {
+    let Some(var) = name.strip_suffix(OF_TENANT) else {
+        return std::env::var(name).ok().filter(|v| !v.is_empty());
+    };
+    let theirs = Theirs::now();
+    let held = theirs.with(|t| {
+        let mut held = t.keys.iter().rev();
+        held.find(|(n, _)| n == var).map(|(_, v)| v.clone())
+    });
+    held.or_else(|| {
+        let (tenant, folder) = theirs.with(|t| t.who.clone())?;
+        let key = crate::tenant::key(folder.as_deref(), &tenant, var)?;
+        register_tenant_key(var, &key);
+        Some(key)
+    })
 }
 
 /// A text without the keys in it.
@@ -611,5 +772,59 @@ mod tests {
             assert_eq!(Kind::of(k.word()), Some(k));
         }
         assert_eq!(Kind::of("names"), None);
+    }
+
+    #[test]
+    fn keys_are_put_back_where_they_were_and_nowhere_else() {
+        std::env::set_var("PUT_BACK_ONE_TOKEN", "abcdefgh");
+        std::env::set_var("PUT_BACK_TWO_TOKEN", "abcdefghij");
+        let was = serde_json::json!({
+            "a/b": ["é abcdefgh, abcdefghij; abcdefgh", 1],
+            "said": "[secret:PUT_BACK_ONE_TOKEN]",
+        });
+        let mut v = was.clone();
+        let places = take_out(&mut v);
+        let two = "[secret:PUT_BACK_TWO_TOKEN]";
+        let one = "[secret:PUT_BACK_ONE_TOKEN]";
+        assert_eq!(v["a/b"][0], format!("é {one}, {two}; {one}"));
+        assert_eq!(places.len(), 3, "{places:?}");
+        let mut back = v.clone();
+        put_back(&mut back, &places);
+        assert_eq!(back, was);
+        // A text changed since is left as it is.
+        v["a/b"][0] = "gone".into();
+        put_back(&mut v, &places);
+        assert_eq!(v["a/b"][0], "gone");
+        assert_eq!(lacking(), None);
+    }
+
+    #[test]
+    fn a_tenants_key_is_not_the_machines_of_the_same_name() {
+        let d = std::env::temp_dir().join(format!("leash-theirs-{}", std::process::id()));
+        std::env::set_var("PUT_BACK_THEIR_TOKEN", "of-the-machine");
+        act_for("acme", Some(&d));
+        register_tenant_key("PUT_BACK_THEIR_TOKEN", "of-the-tenant");
+        let mut v = serde_json::json!("x of-the-tenant y");
+        let places = take_out(&mut v);
+        assert_eq!(v, "x [secret:PUT_BACK_THEIR_TOKEN] y");
+        // A thread that works for the same run has it too.
+        let theirs = Theirs::now();
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                assert_eq!(text("of-the-tenant"), "of-the-tenant");
+                theirs.here();
+                assert_eq!(text("of-the-tenant"), "[secret:PUT_BACK_THEIR_TOKEN]");
+            });
+        });
+        let mut back = v.clone();
+        put_back(&mut back, &places);
+        assert_eq!(back, "x of-the-tenant y");
+        // Another tenant is not given it, nor the machine's.
+        act_for("beta", Some(&d));
+        put_back(&mut v, &places);
+        let lacks = lacking();
+        assert_eq!(lacks.as_deref(), Some("PUT_BACK_THEIR_TOKEN per tenant"));
+        assert_eq!(v, "x [secret:PUT_BACK_THEIR_TOKEN] y");
+        act_for(crate::tenant::DEFAULT, None);
     }
 }

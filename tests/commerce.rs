@@ -1417,3 +1417,74 @@ workflow main() -> Text {{
     assert_eq!(m["vct"], "mandate.checkout.1");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Services that replace the refresh token at each use take each once: the
+/// run after this one, and the one beside it, have the last.
+#[test]
+fn a_refresh_token_that_is_replaced_at_each_use_is_kept_for_the_next_run() {
+    let good = Arc::new(Mutex::new(0));
+    let (at, asked) = {
+        let good = good.clone();
+        serve(move |a| {
+            let mut n = good.lock().unwrap();
+            let sent = format!("refresh_token=turning-{n}");
+            if !a.body.split('&').any(|f| f == sent) {
+                return Said(400, vec![], json!({"error": "invalid_grant"}).to_string());
+            }
+            *n += 1;
+            let (token, next) = (format!("token-of-turn-{n}"), format!("turning-{n}"));
+            ok(json!({"access_token": token, "refresh_token": next,
+                "token_type": "bearer", "expires_in": 3600}))
+        })
+    };
+    let (service, _) = serve(|_| ok(json!("let in")));
+    let d = std::env::temp_dir().join(format!("leash-turning-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let src = signed("api", &service, &at, "refresh: TURNING_REFRESH_TOKEN");
+    std::fs::write(d.join("main.leash"), src).unwrap();
+    let play = |more: &[&str]| {
+        let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_leash"));
+        c.current_dir(&d).args(["run", "."]).args(more);
+        c.env("TURNING_REFRESH_TOKEN", "turning-0");
+        c.output().unwrap()
+    };
+    // Each is another process: kept or not, in a folder of runs or none.
+    for more in [
+        &[][..],
+        &["--journal", "a.jsonl"],
+        &[],
+        &["--journal", "b.jsonl"],
+    ] {
+        let out = play(more);
+        let said = String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned();
+        assert!(out.status.success(), "{more:?}: {said}");
+        assert!(!said.contains("turning-"), "{said}");
+    }
+    assert_eq!(asked.lock().unwrap().len(), 4);
+    // Two at once: one waits for what the other was given.
+    std::thread::scope(|s| {
+        let both = [s.spawn(|| play(&[])), s.spawn(|| play(&[]))];
+        for one in both {
+            let out = one.join().unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    });
+    assert_eq!(*good.lock().unwrap(), 6);
+    // For this user alone, and in no journal.
+    let kept = d.join(".leash/.signins.json");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&kept).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0, "{mode:o}");
+    }
+    assert!(std::fs::read_to_string(&kept).unwrap().contains("turning-"));
+    let journal = std::fs::read_to_string(d.join("b.jsonl")).unwrap();
+    assert!(!journal.contains("turning-") && !journal.contains("token-of-turn"));
+    let _ = std::fs::remove_dir_all(d);
+}

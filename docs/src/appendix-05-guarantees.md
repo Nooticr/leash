@@ -112,7 +112,11 @@ model server are created for their owner alone (`0600` in a folder `0700`)
 where the system has such things; a file that exists keeps its mode. No key
 is ever written to a journal: the values of the keys of the machine, as
 above, are replaced by `[secret:NAME]` in every event before it is written, and
-in what a person writes beside it (a word to an agent, the reason of a stop). A
+in what a person writes beside it (a word to an agent, the reason of a stop).
+Where each stood is written with the event (`keys`), so a run that goes on from
+its journal has the value it had, with the key this machine has now: the words
+`[secret:NAME]` in what somebody sent stay words. If nothing holds that key any
+more, the run stops where it is, names the variable, and goes on once it is set. A
 `.env` that other accounts can read is said so, at the start of a run.
 
 Personal data is what a program says it is, in the policy:

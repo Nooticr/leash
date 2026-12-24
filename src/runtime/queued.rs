@@ -286,7 +286,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let said = self.journal.with(|j| {
             j.of_kind("ask.answered")
                 .find(|e| e["data"]["answer"] == "approve" && e["data"]["edits"].is_object())
-                .map(|e| e["data"].clone())
+                .map(|e| crate::journal::as_it_was(e)["data"].clone())
         });
         let Some(said) = said else {
             return Ok(Ok(asked.clone()));

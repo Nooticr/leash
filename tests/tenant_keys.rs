@@ -493,3 +493,96 @@ fn a_start_that_can_never_begin_ends_as_failed_with_why() {
     );
     assert!(seen.lock().unwrap().is_empty(), "nothing was called");
 }
+
+/// An `api` takes a key per tenant like an MCP server does; and no key of a
+/// tenant is on record, wherever in the run the service repeated it.
+#[test]
+fn a_tenants_key_is_not_on_record_wherever_it_was_used() {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut sent = String::new();
+            for line in BufReader::new(&stream).lines().map_while(Result::ok) {
+                if line.is_empty() {
+                    break;
+                }
+                if line.to_ascii_lowercase().starts_with("authorization:") {
+                    sent = line;
+                }
+            }
+            let body = json!(format!("I was sent {sent}")).to_string();
+            let _ = write!(&stream, "HTTP/1.1 200 X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+        }
+    });
+    let d = std::env::temp_dir().join(format!("leash-their-key-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let src = format!(
+        r#"
+use roles {{ owner }}
+api shop {{
+  url: "{at}"
+  key: THEIR_TOKEN per tenant
+  tool who(n: Int) -> Text reads get "/who" "Who."
+}}
+workflow main() -> Text {{
+  parallel {{
+    call who(n: 1) -> a: Text
+    call who(n: 2) -> b: Text
+  }}
+  for n in [3, 4] parallel 2 {{ call who(n: n) -> c: Text  say c }}
+  ask owner -> ok: Approval {{ label: "Go on?" }}
+  return "{{a}} {{b}}"
+}}
+"#
+    );
+    std::fs::write(d.join("main.leash"), src).unwrap();
+    let leash = |args: &[&str]| {
+        let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_leash"));
+        c.current_dir(&d).args(args);
+        c.env("THEIR_TOKEN", "shared-key-1");
+        c.env("THEIR_TOKEN__ACME", "acme-key-12345");
+        let out = c.output().unwrap();
+        String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned()
+    };
+    let at = ["--tenant", "acme", "--runs", "runs", "--journal", "r.jsonl"];
+    let begun = leash(&[&["run", "."], &at[..]].concat());
+    assert!(begun.contains("waiting for a human"), "{begun}");
+    let path = d.join("runs/tenants/acme/r.jsonl");
+    let kept = || std::fs::read_to_string(&path).unwrap();
+    assert!(!kept().contains("acme-key-12345"), "{}", kept());
+    assert!(kept().matches("[secret:THEIR_TOKEN]").count() >= 4);
+    // The run that goes on has it back: its own, and not the machine's.
+    let id = kept()
+        .split("\"kind\":\"ask.waiting\"")
+        .next()
+        .unwrap()
+        .to_string();
+    let id = id
+        .rsplit("\"addr\":\"")
+        .next()
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap()
+        .to_string();
+    let answer = ["answer", path.to_str().unwrap(), &id, "approve"];
+    let said = leash(&[&answer[..], &["--as", "owner", "--program", "."]].concat());
+    assert!(said.contains("recorded"), "{said}");
+    let ended = leash(&[&["run", "."], &at[..]].concat());
+    assert!(ended.contains("-- done"), "{ended}");
+    assert!(!ended.contains("shared-key-1"), "{ended}");
+    assert_eq!(ended.matches("acme-key-12345").count(), 2, "{ended}");
+    assert!(!kept().contains("acme-key-12345"), "{}", kept());
+    let _ = std::fs::remove_dir_all(d);
+}
+
+#[test]
+fn a_program_of_the_machine_has_no_variable_per_tenant() {
+    let src =
+        "tools cli { allow: [python3] root: \".\" env: [THEIRS per tenant] }\nmain { say \"x\" }";
+    let why = leash::Program::parse(src).err().unwrap().join("\n");
+    assert!(why.contains("`key: THEIRS per tenant`"), "{why}");
+}

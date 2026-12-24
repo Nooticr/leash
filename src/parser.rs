@@ -3606,6 +3606,7 @@ impl<'s> Parser<'s> {
                 (e.url, e.url_var) = self.address(&what)?;
             } else if self.setting("key")? {
                 e.key = Some(self.key_name()?);
+                e.key_per_tenant = self.per_tenant();
             } else if self.setting("header")? {
                 let name = self.string()?;
                 if let Tok::Str(_) = self.peek() {
@@ -3662,6 +3663,16 @@ impl<'s> Parser<'s> {
         }
         self.expect_sym("}")?;
         Ok(e)
+    }
+
+    /// `per tenant`, after the name of a key: each tenant has its own.
+    fn per_tenant(&mut self) -> bool {
+        let its = self.is_kw("per") && self.is_kw_at(1, "tenant");
+        if its {
+            self.bump();
+            self.bump();
+        }
+        its
     }
 
     /// `headers { "Notion-Version": "2022-06-28"  "X-Org": ORG_ID }`: said in
@@ -3741,13 +3752,10 @@ impl<'s> Parser<'s> {
 
     /// `SHOP_KEY` or `SHOP_KEY per tenant`.
     fn key_var(&mut self) -> PResult<KeyVar> {
-        let var = self.key_name()?;
-        let per_tenant = self.is_kw("per") && self.is_kw_at(1, "tenant");
-        if per_tenant {
-            self.bump();
-            self.bump();
-        }
-        Ok(KeyVar { var, per_tenant })
+        Ok(KeyVar {
+            var: self.key_name()?,
+            per_tenant: self.per_tenant(),
+        })
     }
 
     /// `mandate { key: MANDATE_KEY  kid: "buyer-1"  shop: "https://…"  payee: "…" }`,
@@ -3995,9 +4003,7 @@ impl<'s> Parser<'s> {
                 let (url, var) = self.place(&what)?;
                 e.url = url;
                 e.key = var;
-                if self.is_kw("per") && self.is_kw_at(1, "tenant") {
-                    self.bump();
-                    self.bump();
+                if self.per_tenant() {
                     if e.key.is_none() {
                         return Err(format!(
                             "line {line}: db `{}`: `per tenant` names a variable (`url: SHOP_DB per tenant`), each tenant's own connection string",
@@ -4449,7 +4455,15 @@ impl<'s> Parser<'s> {
                     self.expect_sym("]")?;
                 }
                 "env" if !handlers => {
-                    for v in self.ident_list()? {
+                    let line = self.line();
+                    let named = self.ident_list()?;
+                    if let Some(at) = named.windows(2).position(|w| w[0] == "per" && w[1] == "tenant") {
+                        let var = at.checked_sub(1).map_or("THE_KEY", |i| named[i].as_str());
+                        return Err(format!(
+                            "line {line}: `env` hands a program of this machine its variables, the same for every tenant: a tenant's own key is sent to a service, with `key: {var} per tenant` in an `api` or in the `tools` of an MCP server"
+                        ));
+                    }
+                    for v in named {
                         if !e.env.contains(&v) {
                             e.env.push(v);
                         }
@@ -4488,11 +4502,7 @@ impl<'s> Parser<'s> {
                 }
                 "key" => {
                     e.key = Some(self.key_name()?);
-                    if self.is_kw("per") && self.is_kw_at(1, "tenant") {
-                        self.bump();
-                        self.bump();
-                        e.key_per_tenant = true;
-                    }
+                    e.key_per_tenant = self.per_tenant();
                 }
                 "use" => {
                     served = true;

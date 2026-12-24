@@ -34,6 +34,25 @@ asked. `isolated as lost` handed them on as clean text, so that an agent with to
 too.** They are untrusted now: **a program that gives a `lost` reason to a tool that acts, or to a task with one, is refused** until it says
 what it does about it (a choice type, `.vouch("…")`, an approval).
 
+**Security: tenants that strangers made, and words sent on that nobody meant to send.**
+- **At a door that is open to anyone, a stranger could make tenants** (`/tenants/<any name>/hello`): each had a folder of its own and a fresh count of the door's
+  `limit`, so the limit held nobody. **2.8.0 has this.** A name that is no tenant's is a `404` now. A tenant is known by its profile file, a key set for
+  it, the claim of a sign-in, or the server's own token: **make one with `PUT /tenants/{id}`** where a program keeps no profiles in files.
+- **A run that went on after a pause worked with `[secret:NAME]` in place of the words that a key's value stood in**: a message or an address sent after an approval
+  could hold these words. **2.8.0 has this.** The run has the value back, from the key that the machine has now, and stops to say so where there is none.
+- A tenant's own key that a service repeated in its answer could be written on the journal from a `parallel` branch.
+- Where an agent uses a workflow as a tool, and a service that this workflow asked refused, the agent read the service's words. It is told which tool failed, and
+  the status. The same holds for an MCP server's refusal of a request. What an MCP tool itself answers with `isError` is its answer, and is read.
+- An input that the program gives a tool by itself (`tools: [refund(customer: order.customer)]`) could be read by the agent in what it was told of its earlier calls.
+
+**A refresh token that a service replaces at each use is kept for the next run** (`oauth { … refresh: BANK_REFRESH }`), in `.signins.json`, for the server's user alone. The
+second run was refused before, and somebody had to sign in again.
+
+**`key: SHOP_KEY per tenant` is written in an `api` too**, and not only on the `tools` of an MCP server.
+
+An input that is `none` is left out of a query: it was sent as the word "none". `x.at("id")` is read again after `if x.at("id") == none { … }`: the run stopped with
+"`.at` needs a list". `expect … told` that fails says where the agent did read the words, where it did.
+
 **A workflow can know who is calling: `expose "/orders" as customer { signed_in: "https://login.example.com" for "orders-api"  claims: { person: "sub" } }`.**
 - The endpoint, the `route` or the MCP tool takes the token that a person got where they signed in (Auth0, Entra ID, Okta, Keycloak, Cognito, Google: any
   OpenID Connect or OAuth place that publishes its keys), and checks its signature, whom it is from, whom it is for and until when it is good.

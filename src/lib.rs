@@ -2668,7 +2668,10 @@ impl<'a> Engine<'a> {
         };
         // A run belongs to what it was started with. Resuming it under other
         // inputs or another role would play a different run on the same record.
-        let recorded = journal.events.first().map(|e| e["data"].clone());
+        let recorded = journal
+            .events
+            .first()
+            .map(|e| journal::as_it_was(e)["data"].clone());
         // What its tenant chose for the agents, kept beside its runs.
         let chosen = match (
             &recorded,

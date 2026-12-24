@@ -199,6 +199,14 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
 
 /// What is on record of the task at `at`.
 pub fn of(j: &crate::journal::Journal, at: &str) -> Value {
+    let mut work = whole(j, at);
+    for c in work["calls"].as_array_mut().into_iter().flatten() {
+        without(c, ["told"].into_iter());
+    }
+    work
+}
+
+fn whole(j: &crate::journal::Journal, at: &str) -> Value {
     // In a test, an answer that was still on its way when the task was
     // stopped: its wait has no end.
     let begun = j.at(at).rev().find(|e| e["kind"] == "task.started");
@@ -218,7 +226,7 @@ pub fn of(j: &crate::journal::Journal, at: &str) -> Value {
         let still = j.recorded(&wait, "wait.done", 0).is_none();
         still.then(|| json!({"kind": "tool.returned", "data": {"tool": d["tool"], "stopped": true, "result": STOPPED}}))
     });
-    read(j.at(at).chain(&cut).chain(&left))
+    read_whole(j.at(at).chain(&cut).chain(&left))
 }
 
 /// The most one answer, and the calls of one turn together, say in the
@@ -229,7 +237,7 @@ const KEPT_CALLS: usize = 8_000;
 /// The calls made for a task, one line each, as a `session` that keeps them
 /// (`calls`) does. None: it made none.
 pub fn calls(j: &crate::journal::Journal, at: &str) -> Option<String> {
-    let work = of(j, at);
+    let work = whole(j, at);
     let calls = work["calls"].as_array()?;
     let mut lines: Vec<String> = vec![];
     for c in calls {
@@ -241,7 +249,7 @@ pub fn calls(j: &crate::journal::Journal, at: &str) -> Option<String> {
         lines.push(format!(
             "- {} with {}: {how} {}",
             said("tool"),
-            expr::one_line(&expr::short(&json!(said("input")), KEPT_ANSWER)),
+            expr::one_line(&expr::short(&json!(said("told")), KEPT_ANSWER)),
             expr::short(&json!(said("answer")), KEPT_ANSWER)
         ));
     }
@@ -256,8 +264,28 @@ pub fn calls(j: &crate::journal::Journal, at: &str) -> Option<String> {
     (!kept.is_empty()).then(|| kept.join("\n"))
 }
 
+/// The arguments of a call, but for those of these names.
+pub fn without<'n>(args: &mut Value, names: impl Iterator<Item = &'n str>) {
+    if let Some(args) = args.as_object_mut() {
+        names.for_each(|n| {
+            args.remove(n);
+        });
+    }
+}
+
 /// What is on record of a task, from the events of its place.
 pub fn read<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
+    let mut work = read_whole(events);
+    for c in work["calls"].as_array_mut().into_iter().flatten() {
+        without(c, ["told"].into_iter());
+    }
+    work
+}
+
+/// The same, with each call's arguments as its agent knows them (`told`)
+/// beside all it was made with: what the program gave a tool itself is for
+/// the program to read, and is never told to an agent.
+fn read_whole<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
     let mut calls: Vec<Value> = vec![];
     // Those that wait for their answer: by tool, the first first.
     let mut open: Vec<usize> = vec![];
@@ -275,7 +303,8 @@ pub fn read<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
         v => expr::text(v),
     };
     for e in events {
-        let d = &e["data"];
+        let whole = crate::journal::as_it_was(e);
+        let d = &whole["data"];
         match e["kind"].as_str().unwrap_or("") {
             // An attempt taken up again goes on where it was.
             "task.started" => {
@@ -306,9 +335,13 @@ pub fn read<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
             }
             "tool.called" => {
                 open.push(calls.len());
+                let mut told = d["args"].clone();
+                let own = d["own"].as_array().into_iter().flatten();
+                without(&mut told, own.filter_map(Value::as_str));
                 calls.push(json!({
                     "tool": d["tool"],
                     "input": d["args"].to_string(),
+                    "told": told.to_string(),
                     "answer": "",
                     "ok": false,
                 }));
@@ -327,11 +360,12 @@ pub fn read<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
                     Some(n) => open.remove(n),
                     // One that was refused before it was made.
                     None => {
-                        calls.push(json!({"tool": tool, "input": d["args"].to_string()}));
+                        let input = d["args"].to_string();
+                        calls.push(json!({"tool": tool, "input": input, "told": input}));
                         calls.len() - 1
                     }
                 };
-                let input = calls[at]["input"].as_str().unwrap_or("");
+                let input = calls[at]["told"].as_str().unwrap_or("");
                 log.push(match d["stopped"].as_bool() {
                     Some(true) => format!("called {tool} with {input}: {STOPPED}"),
                     _ => format!(

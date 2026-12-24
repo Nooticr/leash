@@ -396,6 +396,8 @@ pub struct Journal {
     cost: HashMap<String, i64>,
     /// Time spent in model turns and tool calls, per task.
     ms: HashMap<String, i64>,
+    /// As they are written: the keys are put back as one is read, once it is
+    /// known whose run this is.
     answers: HashMap<String, Vec<Value>>,
     last_err: HashMap<String, String>,
     /// Every reason an attempt at a step was refused, oldest first.
@@ -575,6 +577,7 @@ impl Journal {
         print: bool,
         sign: Option<&str>,
     ) -> Result<Journal, String> {
+        crate::redact::begin();
         let Some(p) = path else {
             return Journal::open(None, plan, print);
         };
@@ -914,7 +917,8 @@ impl Journal {
             }
             "ask.answered" => {
                 let id = d["id"].as_str().unwrap_or("").to_string();
-                self.answers.entry(id).or_default().push(d.clone());
+                let said = json!({"data": d, "keys": ev["keys"]});
+                self.answers.entry(id).or_default().push(said);
             }
             _ => {}
         }
@@ -948,7 +952,7 @@ impl Journal {
         // A key is never written down, whoever said it: not the service that
         // echoed it in an error, not a model that was shown it.
         let mut data = data;
-        crate::redact::value(&mut data);
+        let keys = crate::redact::take_out(&mut data);
         // How a journal is signed is said on its first line.
         if self.seq == 1 {
             if let Some(s) = &self.signer {
@@ -963,6 +967,9 @@ impl Journal {
         });
         if let Some(c) = call {
             ev["call"] = c;
+        }
+        if !keys.is_empty() {
+            ev["keys"] = Value::Array(keys);
         }
         if self.out.is_some() {
             if let Err(e) = self.write_line(&mut ev) {
@@ -1034,7 +1041,20 @@ impl Journal {
     }
 
     pub fn done(&self, addr: &str) -> Option<Value> {
-        self.done.get(addr).cloned()
+        let kept = self.done.get(addr)?;
+        // As it was handed in, if a key was taken out of it.
+        let whole = self.done_event(addr);
+        let whole = whole.filter(|e| e["keys"].is_array());
+        Some(whole.map_or_else(|| kept.clone(), |mut e| e["data"]["output"].take()))
+    }
+    /// Why nothing more can be played: a line that could not be written, or
+    /// a value that held a key this machine does not have.
+    pub fn stuck(&self) -> Option<String> {
+        self.broken.clone().or_else(|| {
+            crate::redact::lacking().map(|name| {
+                format!("a value of this run holds what `{name}` held, and nothing is set there now: set it, and run it again")
+            })
+        })
     }
     pub fn failed(&self, addr: &str) -> u32 {
         self.failed.get(addr).copied().unwrap_or(0)
@@ -1116,14 +1136,14 @@ impl Journal {
     pub fn recorded(&self, addr: &str, kind: &str, n: u32) -> Option<Value> {
         self.by_key
             .get(&format!("{addr}|{kind}|{n}|0"))
-            .map(|i| self.events[*i].clone())
+            .map(|i| as_it_was(&self.events[*i]).into_owned())
     }
     /// The event that ended the task at this address, as written.
     pub fn done_event(&self, addr: &str) -> Option<Value> {
         self.at(addr)
             .rev()
             .find(|e| e["kind"] == "task.done")
-            .cloned()
+            .map(|e| as_it_was(e).into_owned())
     }
     pub fn started(&self, addr: &str) -> u32 {
         self.started.get(addr).copied().unwrap_or(0)
@@ -1245,7 +1265,7 @@ impl Journal {
         self.answers
             .get(id)
             .and_then(|a| a.get(idx as usize))
-            .cloned()
+            .map(|e| as_it_was(e).into_owned()["data"].take())
     }
     pub fn answer_count(&self, id: &str) -> usize {
         self.answers.get(id).map(|a| a.len()).unwrap_or(0)
@@ -1349,10 +1369,12 @@ impl Journal {
         let prefix = format!("{addr}!");
         let mut out = vec![];
         for nth in self.by_kind.get("ask.waiting").into_iter().flatten() {
-            let d = &self.events[*nth]["data"];
-            let Some(id) = d["id"].as_str().filter(|i| i.starts_with(&prefix)) else {
+            let ev = &self.events[*nth];
+            let id = ev["data"]["id"].as_str();
+            let Some(id) = id.filter(|i| i.starts_with(&prefix)) else {
                 continue;
             };
+            let d = &as_it_was(ev)["data"];
             let answered = self.answer(id, 0);
             out.push(Approval {
                 id: id.to_string(),
@@ -1717,11 +1739,26 @@ fn stopped(e: &Value) -> crate::host::Stopped {
     }
 }
 
+/// An event with the keys that were taken out of it as it was written, where
+/// they were (`redact::take_out`): what the run had, for the run to go on
+/// from. What is shown to anybody is the event itself.
+pub fn as_it_was(ev: &Value) -> std::borrow::Cow<'_, Value> {
+    let Some(places) = ev["keys"].as_array() else {
+        return std::borrow::Cow::Borrowed(ev);
+    };
+    let mut whole = ev.clone();
+    crate::redact::put_back(&mut whole["data"], places);
+    std::borrow::Cow::Owned(whole)
+}
+
 /// One journal, held by every part of a run that works at the same time.
 /// Each call takes the journal for itself for its own length: lines are
 /// written whole and in one order, whoever writes them.
 #[derive(Clone)]
-pub struct Shared(std::sync::Arc<std::sync::Mutex<Journal>>);
+pub struct Shared(
+    std::sync::Arc<std::sync::Mutex<Journal>>,
+    crate::redact::Theirs,
+);
 
 impl Shared {
     pub fn folder(&self) -> Option<std::path::PathBuf> {
@@ -1729,9 +1766,11 @@ impl Shared {
     }
 
     pub fn new(j: Journal) -> Shared {
-        Shared(std::sync::Arc::new(std::sync::Mutex::new(j)))
+        let theirs = crate::redact::Theirs::now();
+        Shared(std::sync::Arc::new(std::sync::Mutex::new(j)), theirs)
     }
     pub fn with<T>(&self, f: impl FnOnce(&mut Journal) -> T) -> T {
+        self.1.here();
         f(&mut self.0.lock().unwrap_or_else(|e| e.into_inner()))
     }
     /// The journal back, once nothing else holds it.
@@ -1835,7 +1874,7 @@ impl Shared {
         self.with(|j| j.pending())
     }
     pub fn broken(&self) -> Option<String> {
-        self.with(|j| j.broken.clone())
+        self.with(|j| j.stuck())
     }
     pub fn emit_event(
         &self,

@@ -44,10 +44,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             None => crate::unrecorded::acts(f, full),
         };
         self.journal.with(|j| {
-            let mine: Vec<&Value> = (j.placed(a).take_while(|(i, _)| *i < from))
+            let mine: Vec<_> = (j.placed(a).take_while(|(i, _)| *i < from))
                 .map(|(_, e)| e)
                 .filter(|e| e["data"]["by"].is_null())
                 .filter(|e| e["kind"] == "tool.called" || e["kind"] == "tool.returned")
+                .map(crate::journal::as_it_was)
                 .collect();
             let mut out: Vec<(String, Value)> = vec![];
             for pair in mine.windows(2) {
@@ -85,7 +86,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .rev()
                 .find(|(_, e)| e["kind"] == "task.started")
                 .map_or(j.events.len(), |(i, _)| i);
-            let mine: Vec<(&Value, u32)> = j
+            let mine: Vec<_> = j
                 .placed(a)
                 .take_while(|(i, _)| *i < since)
                 .map(|(_, e)| e)
@@ -98,7 +99,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 })
                 .filter_map(|e| {
                     let n = e["k"].as_str()?.rsplit('|').nth(1)?.parse::<u32>().ok()?;
-                    (n <= attempt).then_some((e, n))
+                    (n <= attempt).then(|| (crate::journal::as_it_was(e), n))
                 })
                 .collect();
             let same = |e: &Value| {

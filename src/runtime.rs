@@ -9,7 +9,7 @@ use crate::ast::*;
 use crate::expr::{self, conform, Env};
 use crate::failure::{self, FailKind, Failure};
 use crate::host::{Call, Host, Msg, Said, ToolResult, ToolSpec, TurnRequest};
-use crate::journal::{key_of, Journal, Shared};
+use crate::journal::{as_it_was, key_of, Journal, Shared};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -2529,8 +2529,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         match self.halted() {
             Some(_) => Err(Stop::Cancelled),
-            // Paused: it waits here, as it would for a person.
-            None if self.held_back() => Err(Stop::Waiting),
+            // Paused: it waits here, as it would for a person. So does one
+            // whose journal cannot be gone on from: it says why as it stops,
+            // it has not failed, and can be taken up again.
+            None if self.held_back() || self.journal.broken().is_some() => Err(Stop::Waiting),
             None => Ok(()),
         }
     }
@@ -8811,7 +8813,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     expr::one_line(&format!(
                         "- {} {}{}",
                         ap.tool,
-                        ap.args,
+                        as_told(self.file, &fixed, &ap.tool, &ap.args),
                         ap.why
                             .as_deref()
                             .map(|w| format!(" (they said: {w})"))
@@ -8838,7 +8840,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     .find(|n| self.file.full_tool(n).as_deref() == Some(tool.as_str()))
                     .map(|n| crate::offered::to_model(self.file, n, t.exact))
                     .unwrap_or_else(|| tool.clone());
-                let with = expr::one_line(&expr::short(args, 300));
+                let args = as_told(self.file, &fixed, tool, args);
+                let with = expr::one_line(&expr::short(&args, 300));
                 prompt.push_str(&format!("\n- `{name}`, called with {with}"));
             }
         }
@@ -8945,14 +8948,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     .iter()
                     .rev()
                     .find(|e| e["kind"] == "tool.called")
-                    .map(|e| e["data"]["args"].clone())
+                    .map(|e| as_it_was(e)["data"]["args"].clone())
                     .unwrap_or(Value::Null);
                 let answer = mine
                     .iter()
                     .rev()
                     .find(|e| e["kind"] == "tool.returned" && e["data"]["ok"] == true)
                     .map(|e| {
-                        let d = &e["data"];
+                        let d = &as_it_was(e)["data"];
                         if d["answer"].is_null() {
                             d["result"].clone()
                         } else {
@@ -8968,7 +8971,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let next = mine.get(i + 1);
                     let cut = next.is_none_or(|n| n["kind"] == "tool.called");
                     let unfit = next.is_some_and(|n| n["data"]["doubt"] == true);
-                    (cut || unfit).then(|| (e["data"]["args"].clone(), e["data"]["key"].clone()))
+                    (cut || unfit).then(|| {
+                        (
+                            as_it_was(e)["data"]["args"].clone(),
+                            e["data"]["key"].clone(),
+                        )
+                    })
                 });
                 (answer.map(|a| (a, sent)), doubt, first)
             });
@@ -9066,7 +9074,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if let Some((answer, sent)) = done {
                 let note = format!(
                     "\n\n`{short}` was already called for this task, with {}, and answered (quoted): {}. It does its work once and is not called again: go on from there and hand in the result.",
-                    expr::one_line(&expr::short(&sent, 300)),
+                    expr::one_line(&expr::short(&as_told(self.file, &fixed, &full, &sent), 300)),
                     // As one quoted text: what a tool says cannot write a
                     // heading or a line of the engine's own into the prompt.
                     expr::one_line(&Value::String(expr::short(&answer, 4000)).to_string())
@@ -9270,7 +9278,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             && e["data"]["print"] == print.as_str()
                             && e["data"]["reply"].is_object()
                     })
-                    .map(|e| (e["data"]["reply"].clone(), tokens_read(&e["data"])))
+                    .map(|e| {
+                        (
+                            as_it_was(e)["data"]["reply"].clone(),
+                            tokens_read(&e["data"]),
+                        )
+                    })
             });
             // A turn nobody answered yet: from here the model is asked. What
             // the turns read back do not show it, it is told first.
@@ -9280,7 +9293,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 for u in std::mem::take(&mut unsaid) {
                     match u {
                         Unsaid::Approved { tool, args } => {
-                            let line = expr::one_line(&format!("- {tool} {args}"));
+                            let told = as_told(self.file, &fixed, &tool, &args);
+                            let line = expr::one_line(&format!("- {tool} {told}"));
                             let made = turn > 0 && self.called_since(a, from, &tool, &args);
                             if !made && !calls.contains(&line) {
                                 calls.push(line);
@@ -10782,6 +10796,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         }
                     }
                     let mut called = json!({"tool": full, "args": call.args, "key": key});
+                    // What the program gave and the agent does not know of:
+                    // what is told of the call later leaves it out too.
+                    let own = given_by_program(self.file, &fixed, &full, &call.args);
+                    if !own.is_empty() {
+                        called["own"] = json!(own);
+                    }
                     if self.scoped {
                         called["agent"] = json!(agent.name);
                     }
@@ -10943,11 +10963,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         true,
                     ),
                     // A workflow of the program failed: why is the
-                    // program's own words, and the agent may read them.
-                    (Err(m), Some(_)) if self.file.offered_workflow(&full).is_some() => (
-                        format!("`{}` failed: {m}", call.name),
-                        true,
-                    ),
+                    // program's own words, and the agent may read them; but
+                    // not those of a service it asked.
+                    (Err(m), Some(_)) if self.file.offered_workflow(&full).is_some() => {
+                        let said = match self.not_of_the_program(a, &key, &m) {
+                            Some(whose) => format!("`{}` failed: {whose}. What was said is not shown; it is on record for the people who follow the run.", call.name),
+                            None => format!("`{}` failed: {m}", call.name),
+                        };
+                        (said, true)
+                    }
                     // Left behind when the step was stopped: nothing failed.
                     (Err(m), _) if m.contains(crate::quiet::LOST) => {
                         left = true;
@@ -10958,6 +10982,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         (
                             format!(
                                 "`{}` failed. What it said is not shown; it is on record for the people who follow the run.",
+                                call.name
+                            ),
+                            true,
+                        )
+                    }
+                    // An MCP server that did not take the call: what came with
+                    // the status is no answer of the tool. Its own "it could
+                    // not be done" (`isError`) is one, and is read as such.
+                    (Err(m), None) if self.over_http(&full) && m.starts_with("HTTP ") => {
+                        let status = failure::status_of(&m);
+                        let status = status.map(|s| format!(" (HTTP {s})")).unwrap_or_default();
+                        unfit = Some(m);
+                        (
+                            format!(
+                                "`{}` failed{status}. What was said is not shown; it is on record for the people who follow the run.",
                                 call.name
                             ),
                             true,
@@ -11379,6 +11418,43 @@ impl<'a, 'h> Runtime<'a, 'h> {
         })
     }
 
+    /// Whether a tool is asked at an address.
+    fn over_http(&self, full: &str) -> bool {
+        let set = full.split('.').next().unwrap_or(full);
+        let mut sets = self.file.tools.iter();
+        sets.any(|e| e.name == set && (e.url.is_some() || e.url_var.is_some()))
+    }
+
+    /// Which tool failed, where the reason a workflow failed for, called with
+    /// this key at `a`, holds what that tool said: words from outside.
+    fn not_of_the_program(&self, a: &str, key: &str, why: &str) -> Option<String> {
+        self.journal.with(|j| {
+            let child = j
+                .at(a)
+                .rfind(|e| e["kind"] == "workflow.returned" && e["data"]["key"] == key)
+                .and_then(|e| e["data"]["child"].as_str().map(|c| format!("{c}.")))?;
+            j.of_kind("tool.returned")
+                .rev()
+                .filter(|e| e["data"]["ok"] == false)
+                .filter(|e| e["addr"].as_str().is_some_and(|at| at.starts_with(&child)))
+                .find(|e| {
+                    // Kept short on the record (`short`).
+                    let said = e["data"]["result"].as_str().unwrap_or("");
+                    let said = said.trim_end_matches('…');
+                    !said.trim().is_empty() && why.contains(said)
+                })
+                .map(|e| {
+                    let d = &e["data"];
+                    let status = d["status"].as_u64();
+                    let status = status.map(|s| format!(" (HTTP {s})")).unwrap_or_default();
+                    format!(
+                        "`{}` failed{status}",
+                        d["tool"].as_str().unwrap_or("a tool")
+                    )
+                })
+        })
+    }
+
     /// How the call of this key to a workflow stands: what it gave, or the
     /// place of the one begun and not ended; and how many were begun here.
     fn stands_at(&self, a: &str, key: &str, made: bool) -> (Option<Value>, Option<String>, usize) {
@@ -11390,7 +11466,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         && e["data"]["key"] == key
                         && e["data"]["ok"] == true
                 })
-                .map(|e| e["data"]["output"].clone())
+                .map(|e| as_it_was(e)["data"]["output"].clone())
                 .next_back();
             let ended: Vec<&Value> = mine()
                 .filter(|e| e["kind"] == "workflow.returned")
@@ -11610,7 +11686,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         && e["data"]["key"] == key
                         && e["data"]["ok"] == true
                 })
-                .map(|e| e["data"]["output"].clone())
+                .map(|e| as_it_was(e)["data"]["output"].clone())
                 .next_back();
             let mut keys: Vec<&Value> = mine()
                 .filter(|e| matches!(e["kind"].as_str(), Some("task.made" | "workflow.made")))
@@ -11954,7 +12030,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let mine = j.at(a);
             mine.filter(|e| e["data"]["by"].is_null())
                 .filter_map(|e| {
-                    let d = &e["data"];
+                    let whole = as_it_was(e);
+                    let d = &whole["data"];
                     match e["kind"].as_str() {
                         // The turn as it was first had, and each time it
                         // was read back: the calls that follow are its.
@@ -11996,7 +12073,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 e["addr"] == a
                     && e["kind"] == "tool.called"
                     && e["data"]["tool"] == full
-                    && canonical(&e["data"]["args"]) == args
+                    && canonical(&as_it_was(e)["data"]["args"]) == args
             })
         })
     }
@@ -13189,7 +13266,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .rev()
                 .skip_while(|e| !crate::journal::fell(e))
                 .filter(|e| e["kind"] == "agent.turn")
-                .flat_map(|e| e["data"]["reply"]["calls"].as_array().into_iter().flatten())
+                .flat_map(
+                    |e| match as_it_was(e)["data"]["reply"]["calls"].as_array() {
+                        Some(calls) => calls.clone(),
+                        None => vec![],
+                    },
+                )
                 .filter(|c| c["name"] == "submit")
                 .filter_map(|c| {
                     let v = expr::handed_in(&c["args"], &t.out_name, &t.out_type, self.file);
@@ -13466,7 +13548,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .skip(1)
                 .take_while(|e| !crate::journal::fell(e))
                 .find(|e| e["kind"] == "ensure.failed" && !e["data"]["whole"].is_null())
-                .map(|e| e["data"]["whole"].clone())
+                .map(|e| as_it_was(e)["data"]["whole"].clone())
         })
     }
 
@@ -15311,6 +15393,41 @@ fn offered_tools(t: &Task, agent: &AgentDecl) -> Vec<String> {
 
 /// A call as it is made: with the inputs the program gives the tool itself
 /// in the place of whatever the agent wrote for them.
+/// The inputs of a call that are the program's own: what the task gives its
+/// tool (`tools: [refund(customer: order.customer)]`), and what the tool is
+/// given by the program alone. The agent is not told of them.
+fn given_by_program(
+    file: &File,
+    fixed: &std::collections::BTreeMap<String, Value>,
+    full: &str,
+    args: &Value,
+) -> Vec<String> {
+    let task = fixed
+        .iter()
+        .filter(|(short, _)| file.full_tool(short).as_deref() == Some(full))
+        .filter_map(|(_, given)| given.as_object())
+        .flat_map(|given| given.keys());
+    let tool = file.contract(full).into_iter().flat_map(|c| &c.own);
+    let mut own: Vec<String> = task.chain(tool).cloned().collect();
+    own.retain(|n| args.get(n).is_some());
+    own.sort();
+    own.dedup();
+    own
+}
+
+/// The arguments of a call as its agent knows them.
+fn as_told(
+    file: &File,
+    fixed: &std::collections::BTreeMap<String, Value>,
+    full: &str,
+    args: &Value,
+) -> Value {
+    let mut args = args.clone();
+    let own = given_by_program(file, fixed, full, &args);
+    crate::work::without(&mut args, own.iter().map(String::as_str));
+    args
+}
+
 fn own_inputs(call: &crate::host::ToolCall, own: &Value) -> crate::host::ToolCall {
     let mut args = match &call.args {
         Value::Object(m) => m.clone(),
