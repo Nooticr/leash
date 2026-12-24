@@ -13395,6 +13395,7 @@ main() -> Text {
         let back = leash::travel::Back {
             at: None,
             before,
+            failed: false,
             set,
         };
         leash::travel::fork(&p.file, &journal, to, &back, "owner")

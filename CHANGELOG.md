@@ -27,6 +27,14 @@ that takes a file, nor one whose agents are shown a caller's text and can see pi
 - `POST /desk` with `Accept: text/event-stream` begins the run and is answered with its events: one request, not two.
 - A page of an allowed origin may send headers of its own to an endpoint.
 
+**A failed run goes on from what failed: `leash fork . run.jsonl --failed --to again.jsonl`.** Every step that ended is
+kept, also those beside the one that failed, in other items of a loop or in a workflow it ran; those that failed have
+their attempts anew. A call whose outcome is not known is sent again under the key it had, so nothing is charged twice. Over
+HTTP, `POST /runs/{id}/fork` with `{"failed": true}`; in a test, `fork failed`.
+In a test of several runs, a line under a run now answers before one under another whose `when` holds too.
+`leash test --from` writes a test of such a run without the tries that failed. It also wrote a wrong `given` line for a `once`
+tool asked twice in one run, and a wrong result where two workflows have a task of the same name: both fixed.
+
 **A person answers in place, and is told at once when an answer cannot be one.**
 - At a terminal, a question that wants a text or a value takes it as it is typed; one of a few words lists them;
   `yes` and `no` answer a `Bool`; what cannot be an answer is refused with the reason and asked for again. A text

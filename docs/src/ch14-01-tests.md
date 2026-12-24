@@ -961,6 +961,55 @@ ok    another plan gives another text  (26 events)
 the steps, the inputs and the `let`s `leash fork --set` takes, and `before` a step's name, or its
 path in quotes. Leave `before` out and the run goes on from what was changed.
 
+`fork failed` is `leash fork --failed`: [the run above goes on from what
+failed](ch15-01-runs.md#going-on-from-what-failed---failed), and what ended is kept.
+
+*Listing 14-5d: one text of two is refused (main.leash)*
+
+```leash
+use roles { owner }
+
+agent writer { provider: anthropic, model: "claude-haiku-5-5" }
+
+api press {
+  url: PRESS_URL
+  tool send(text: Text) -> Text once post "/send" "Sends a text to print."
+}
+
+workflow issue(topics: List<Text>) -> Text {
+  agent: writer
+  on fail { notify owner "the issue is late"  abort }
+  texts = for topic in topics parallel 3 {
+    task write -> text: Text { goal: "Write on {topic}"  ensure text.words >= 3 && text.words <= 300 }
+    yield text
+  }
+  call send(text: texts.join("\n")) -> printed: Text
+  return printed
+}
+
+test "one text is refused twice: the others are not written again" {
+  run issue(topics: ["tea", "salt"]) as owner
+  task write when topic == "salt" returns "Salt."
+  task write returns "Tea is a leaf."
+  tool send returns "printed"
+  expect failed
+
+  fork failed
+  task write when topic == "salt" returns "Salt is a stone."
+  expect result == "printed"
+  expect event task.done in write 2 times
+  expect event tool.called 1 times
+}
+```
+
+```text
+ok    one text is refused twice: the others are not written again  (37 events)
+1 test(s), 0 failed
+```
+
+Under the `fork`, the task's line answers its first attempt again, whatever the attempts before
+it took. The text on tea is not written again, and what is sent to print has both.
+
 ## What the checks would let through
 
 A passing test shows that the right result is accepted. It does not show

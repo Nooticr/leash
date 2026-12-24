@@ -546,7 +546,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 continue;
             };
             let same = format!("{full} {}", canonical(&call.args));
-            let key = call_key(&self.run_id, a, &full, &call.args, 0);
+            let key = call_key(self.asks_as(a), a, &full, &call.args, 0);
             // One line of the policy asks, or its rules alone do.
             let mut needs = ps::needs(file, who, &full);
             let ruled = !crate::autonomy::rules_for_agent(file, &full, who).is_empty();

@@ -525,7 +525,9 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                     t.attr(at, "leash.failure.source", d["source"].clone());
                     t.attr(at, "leash.failure.status", d["status"].clone());
                     t.spans[at].error = Some(match kind {
-                        "task.attempt_interrupted" => "the process died during this attempt".into(),
+                        "task.attempt_interrupted" if d["failed"] != true => {
+                            "the process died during this attempt".into()
+                        }
                         _ => d["reason"].as_str().unwrap_or("failed").to_string(),
                     });
                 }

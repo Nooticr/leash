@@ -113,6 +113,21 @@ struct Stand {
     first: usize,
     part: usize,
     called: bool,
+    /// Its attempts are those of the run a `fork failed` goes on from: the
+    /// first one after them begins the line.
+    before: bool,
+}
+
+/// Where the tasks stand that a run goes on from, tried again.
+fn tried(events: &[Value]) -> HashMap<String, Stand> {
+    let mut out: HashMap<String, Stand> = HashMap::new();
+    for e in events.iter().filter(|e| e["kind"] == "task.started") {
+        let s = out.entry(e["path"].as_str().unwrap_or("").to_string());
+        let s = s.or_default();
+        s.attempt += 1;
+        s.before = true;
+    }
+    out
 }
 
 type Open = Arc<Mutex<HashMap<String, Result<Vec<usize>, String>>>>;
@@ -410,14 +425,15 @@ impl TestHost<'_> {
     }
 
     /// Of the test's lines for this task or tool, the one that answers here:
-    /// the first whose `when` holds (read in `scope`), else the one written
-    /// without a `when`.
+    /// the first whose `when` holds (read in `scope`), those under the run that
+    /// asks before those under another, else the one written without a `when`.
     fn pick(
         &self,
-        lines: Vec<(usize, &Option<Expr>)>,
+        mut lines: Vec<(usize, &Option<Expr>)>,
         scope: &Value,
         what: &str,
     ) -> Result<Option<usize>, String> {
+        lines.sort_by_key(|(i, _)| !self.test.own.contains(i));
         for (i, when) in &lines {
             let Some(cond) = when else { continue };
             match eval_in(self.file, cond, scope) {
@@ -503,7 +519,9 @@ impl TestHost<'_> {
     fn begins(&self, path: &str, attempt: u32) -> usize {
         match self.stands.lock().unwrap().get(path) {
             Some(s) if s.attempt == attempt => s.first,
-            Some(s) if s.attempt < attempt => s.part + (attempt - s.attempt) as usize,
+            Some(s) if s.attempt < attempt => {
+                s.part + (attempt - s.attempt) as usize - usize::from(s.before)
+            }
             _ => attempt as usize - 1,
         }
     }
@@ -527,6 +545,7 @@ impl TestHost<'_> {
                 first,
                 part: first,
                 called: false,
+                before: false,
             };
         } else if crate::runtime::asked_again(req.messages)
             || s.called && s.part < last && parts[s.part].goes_on()
@@ -1825,6 +1844,7 @@ fn gone_back(
 ) -> Result<Vec<Value>, String> {
     let mut back = crate::travel::Back {
         before: fork.before.clone(),
+        failed: fork.failed,
         ..Default::default()
     };
     for (name, e) in &fork.set {
@@ -1847,6 +1867,7 @@ fn gone_back(
             "line {}: fork: {}",
             fork.line,
             m.replace("`--before ", "`before ")
+                .replace("`--set ", "`with ")
         )
     })
 }
@@ -1968,6 +1989,7 @@ fn one_of(file: &File, test: &TestDecl, k: usize) -> TestDecl {
     let own = test.plays().nth(k).expect("one of its runs");
     let here: Vec<_> = own.steps.iter().filter_map(TestStep::stands_for).collect();
     let mut steps = vec![];
+    let before: usize = test.plays().take(k).map(|t| t.steps.len()).sum();
     for (j, run) in test.plays().enumerate() {
         for s in &run.steps {
             let kept = j == k
@@ -1986,6 +2008,7 @@ fn one_of(file: &File, test: &TestDecl, k: usize) -> TestDecl {
     }
     TestDecl {
         steps,
+        own: before..before + own.steps.len(),
         then: vec![],
         ..own.clone()
     }
@@ -2323,6 +2346,9 @@ fn play_run<'f>(
     // it must not pass for a run that started and failed.
     let refusal = unheard
         .or_else(|| crate::runtime::preflight(file, wf, &inputs, &context, &test.role).err());
+    if test.fork().is_some_and(|f| f.failed) {
+        *world.stands.lock().unwrap() = tried(forked.as_deref().unwrap_or(&[]));
+    }
     let mut journal =
         Journal::holding(plan, forked.unwrap_or_default()).expect("an in-memory journal");
     let mut called = vec![];

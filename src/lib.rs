@@ -144,6 +144,7 @@ pub mod trace_out;
 pub mod transport;
 pub mod travel;
 pub mod trial;
+pub mod tried_again;
 pub mod tune;
 pub mod types;
 pub mod ucp;

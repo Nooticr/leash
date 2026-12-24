@@ -572,7 +572,7 @@ curl -H "Authorization: Bearer s3cret" -X POST localhost:7700/runs/r1a2a2fde0490
 ```
 
 ```text
-{"id":"r1a2a2fde839001390d","from":"r1a2a2fde049000390d","workflow":"main","kept":3,"dropped":6,"changed":[{"step":"cents","was":4500}]}
+{"id":"r1a2a2fde839001390d","from":"r1a2a2fde049000390d","workflow":"main","kept":3,"dropped":6,"changed":[{"step":"cents","was":4500}],"again":[]}
 ```
 
 The new run is played at once, and the old one stays as it was. Whoever may run the workflow
@@ -581,6 +581,9 @@ may go back in a run of it. Changing something on the way takes a role that deci
 ```text
 {"error":"role `support` may not go back in a run of `main` with something changed: that is for owner"}
 ```
+
+`{"failed": true, "as": "owner"}` [goes on from what failed](ch15-01-runs.md#going-on-from-what-failed---failed):
+no step is named, all that ended is kept, and `again` in the answer names the steps that are tried again.
 
 ## Who holds what: `/locks`
 
@@ -720,7 +723,7 @@ the collector asks for.
 | `GET /pause` | what is paused: by whom, why, since when |
 | `POST /runs/{id}/tell` | `{as, text, step, who}`: says something to the agents at work in it |
 | `GET /runs/{id}/history?as=role` | the points of the run worth going back to |
-| `POST /runs/{id}/fork` | `{before or at, set, as}`: a new run from that point |
+| `POST /runs/{id}/fork` | `{before or at, set, as}`: a new run from that point; `{failed: true, as}`: one that goes on from what failed |
 | `POST /runs/{id}/migrate` | `{as, dry_run}`: carries a parked run to the newest version |
 | `GET /locks` | the locks held and waited for: by which run, since when |
 | `POST /locks/{name}/release` | `{key}`: lets go of one whose run is gone |

@@ -461,7 +461,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 )
                 .map(|_| vec![]);
         }
-        let key = call_key(&self.run_id, a, &full, &args, j);
+        let key = call_key(self.asks_as(a), a, &full, &args, j);
         if let Some(why) = self.over_calls(&full, &key, &args) {
             self.emit(
                 a,

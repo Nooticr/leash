@@ -157,6 +157,16 @@ fn a_habit_of_another_language_is_answered_with_the_form_of_this_one() {
             "`not` is written `!`",
         ),
         ("in", "if n §in§ xs { say \"x\" }", "`xs.contains(x)`"),
+        (
+            "in-a-range",
+            "if n §in§ 3..9 { say \"x\" }",
+            "`3 <= n && n <= 300`",
+        ),
+        (
+            "and-in-a-task",
+            "agent: helper\n  task t -> r: Text { goal: \"g\"  ensure r.words > 3 §and§ r.words < 9 }",
+            "`and` is written `&&`",
+        ),
         ("is", "if n §is§ 3 { say \"x\" }", "compared with `==`"),
         ("equal", "if n §=§ 3 { say \"x\" }", "compared with `==`"),
         ("triple-equal", "if n ==§=§ 3 { say \"x\" }", "no third `=`"),

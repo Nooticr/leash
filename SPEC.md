@@ -9847,7 +9847,9 @@ test "with another plan the text is written again" {
 `before` names a step as the command line does (`write`, `write[1]` in a loop, `"main/write"`),
 and `with` gives steps, inputs or `let`s another value, several with a comma between. Without
 `before`, it goes on from the last thing changed. What came before is on record and is not
-asked again.
+asked again. `fork failed` is `--failed`: the run above goes on from what failed in it, and the
+lines under the `fork` answer the first attempts made there. Where a line under this run and one under
+another both have a `when` that holds, the one under this run answers.
 
 The test stops at
 the first run that goes wrong, and what is said is that run's. A test expects
@@ -11745,6 +11747,7 @@ leash history runs/r1.jsonl
 leash fork my-program/ runs/r1.jsonl --to runs/r2.jsonl --before joke
 leash fork my-program/ runs/r1.jsonl --to runs/r2.jsonl --set topic='"chickens"'
 leash fork my-program/ runs/r1.jsonl --to runs/r2.jsonl --at 57
+leash fork my-program/ runs/r1.jsonl --to runs/r2.jsonl --failed
 leash run my-program/ --journal runs/r2.jsonl
 ```
 
@@ -11780,6 +11783,25 @@ journal. `leash fork` writes a new run, from one of these:
   named='["Ada", "Paris"]'`). In a loop it is named with its number, as `leash history` gives
   the steps beside it (`twice[1]`); in a workflow another one runs, the last one begun that
   has the name is meant, or the one said (`form/named`).
+- **`--failed`**: the run as it goes on from what failed in it. No point is named, and `--before`, `--at` and `--set` are
+  refused beside it. Every step that ended is kept wherever it stands: beside the one that failed in a `parallel`,
+  in another item of a loop, in a workflow it ran. A step that failed is tried again as one more `retry` would try it.
+
+With `--failed`:
+
+- A task has its attempts anew (`attempts`, `retry`, `escalate` count from none), is told why the last were refused, and
+  knows what its tools answered: a `once` tool is not called again with the same input. Their numbers go on, and
+  the failed ones are `task.attempt_interrupted` with `failed: true` in the new journal.
+- A call is asked again under the idempotency key it had, for whether it was done is not known; refused for good (a status
+  of 400 to 499 that is not 408, 409, 425 or 429), it was not done, and has a new one. `run.forked` holds which run's name
+  each step asks under (`keys`), so that a fork of such a fork asks under the first one.
+- A question, a signal or a lock waited for in vain is waited for anew, where nothing else failed.
+- A loop stopped by its breaker begins the items that failed again, and those it had not begun.
+- What the program dealt with stays as it dealt with it: a step it went on without (`skip`), an item an `isolated` loop
+  set aside, the ways of a race that another one won. Who was told of the failure is told again if it fails again.
+- Refused, with the reason: a run that is done, has not ended, or was stopped by a person; one ended by what the
+  program itself says (an `ensure`, an `abort`, a person's no); one whose work was undone (`undo`); one that had taken an
+  item from a queue, which went back to it.
 
 Played on, it does again everything after that point: what a model wrote then
 is asked again, a question answered after it is open again, a branch is
@@ -11796,7 +11818,7 @@ came from, at which event, by whom, and what each step was and is now. The run
 it came from is not touched, and is not forked while a process plays it.
 
 Over HTTP, `GET /runs/{id}/history` lists the points, and `POST /runs/{id}/fork`
-`{"before": "joke", "set": {"topic": "chickens"}, "as": "owner"}` writes the
+`{"before": "joke", "set": {"topic": "chickens"}, "as": "owner"}`, or `{"failed": true, "as": "owner"}`, writes the
 fork beside the run and plays it. Who may run the workflow may go back in a run
 of it; changing what a step gave is for who `decide`s in it. A fork is a start:
 the tenant's quota counts it, and a workflow that is `one per` something keeps
@@ -11838,8 +11860,8 @@ POST /runs/{id}/migrate         {as, dry_run}   carry a parked run to the newest
 GET  /versions                  the versions kept, the runs on each, which can be pruned
 GET  /runs/{id}/history?as=role the points of the run worth going back to (§11, *Going back*): `{id, points}`,
                                 each `{n, step, addr, path, kind, what}`; for who may watch it
-POST /runs/{id}/fork            {before | at, set: {step or input: value}, as}   a new run that goes on from there:
-                                201 `{id, from, workflow, kept, dropped, changed}`, and it is played
+POST /runs/{id}/fork            {failed: true | before | at, set: {step or input: value}, as}   a new run that goes on
+                                from there: 201 `{id, from, workflow, kept, dropped, changed, again}`, and it is played
 POST /runs/{id}/cancel          {as, reason, spawned}   stops it (§11): 200 stopped, 202 being stopped
 DELETE /runs/{id}?as=role&reason=…&spawned=true         the same
 POST /runs/{id}/pause           {as, reason}            it does nothing new until it is resumed (§11, *Pausing*)

@@ -700,6 +700,47 @@ ok is a question, and what a person answered is theirs alone to change: go back 
 Going back undoes nothing outside. A message sent after that point was sent, and is sent
 again if its step is played again.
 
+### Going on from what failed: `--failed`
+
+A run has failed on its last step: the press was down. What came before it took an hour and
+cost money, and none of it was wrong. Once the press is back, `--failed` goes on from there:
+
+```bash
+leash run . --input '{"topics": ["tea", "salt"]}' --journal run.jsonl --as owner --quiet yes
+leash fork . run.jsonl --failed --to again.jsonl
+leash run . --journal again.jsonl --quiet yes
+```
+
+```text
+-- failed: `call send`: HTTP 503 from POST http://127.0.0.1:9602/send: "the press is down"
+```
+
+```text
+again.jsonl: a new run that goes on from what failed in run.jsonl; tried again: issue/printed
+play it on with: leash run . --journal again.jsonl --as owner
+```
+
+```text
+printed
+```
+
+You name no step: the new run keeps every step that ended, wherever it stands, and tries again
+those that failed. That is where it differs from `--before`, which keeps what came
+*before* a point. Of ten texts written side by side, one failed: the nine others are kept. So are the other
+items of a loop, and the steps of a workflow the run had started.
+
+- **A task has all its attempts again**, and its agent is told why the last ones were refused, as with one more
+  `retry`. What it had done with its tools is on record: a `once` tool is not called twice with the same input.
+- **A call is asked again under the key it had** (`Idempotency-Key`), so a service that had done the work before the
+  answer was lost does not do it twice. Refused for good (a `422`), it was not done, and has a new key.
+- **What the program dealt with stays as it was**: a step gone on without (`skip`), an item that an
+  `isolated` loop set aside, a race that was won.
+- **It may fail again**, there or further on: take the new run up the same way.
+
+Some runs leave nothing to go on from, and are refused with the reason: one that is done, waits or was
+stopped by a person, one ended by an `ensure` of the program or a person's no, and one that had
+[undone its work](ch10-03-undo.md) or taken it from a queue, which has it back.
+
 `leash trace run.jsonl` writes the run as OpenTelemetry spans (OTLP/JSON):
 printed, written with `--out`, or sent to a collector with `--to
 http://collector:4318`; `leash run --trace URL` sends it when the run ends,

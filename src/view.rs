@@ -517,7 +517,7 @@ impl View {
                 st.calls.clear();
                 st.checks.clear();
             }
-            "task.attempt_failed" => {
+            "task.attempt_failed" | "task.attempt_interrupted" if crate::journal::fell(ev) => {
                 let st = self.steps.entry(addr).or_default();
                 st.refused = Some(with_kind(&d["kind"], s(&d["reason"])));
             }

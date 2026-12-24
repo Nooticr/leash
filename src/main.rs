@@ -275,7 +275,7 @@ const USAGE: &str = "leash: a workflow language for agents
                                          the run as OpenTelemetry spans (OTLP/JSON): printed, written,
                                          or sent to a collector. `leash run --trace URL` sends it
                                          when the run ends, `leash serve --trace URL` as its runs go on
-  leash fork   <program> <RUN.jsonl> --to NEW.jsonl [--before STEP | --at EVENT] [--set STEP=JSON ...] [--as ROLE]
+  leash fork   <program> <RUN.jsonl> --to NEW.jsonl [--failed | --before STEP | --at EVENT] [--set STEP=JSON ...] [--as ROLE]
                                          a new run: this one as it stood after an event, or with a
                                          step's result changed; `leash run --journal NEW.jsonl` plays it on
   leash migrate <program> <RUN.jsonl> [--as ROLE] [--dry-run yes]
@@ -462,7 +462,7 @@ fn known_flag(name: &str) -> bool {
 }
 
 /// Flags that say yes by being there, and never take the word after them.
-const SWITCHES: [&str; 3] = ["verify", "figures", "list"];
+const SWITCHES: [&str; 4] = ["verify", "figures", "list", "failed"];
 
 fn real_main() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -1758,6 +1758,7 @@ fn cmd_fork(path: &str, journal: &str, flags: &HashMap<String, String>) -> Resul
     let back = leash::travel::Back {
         at,
         before: flags.get("before").cloned(),
+        failed: flag_on(flags, "failed"),
         set,
     };
     let by = flags.get("as").map(String::as_str).unwrap_or("owner");
@@ -1769,10 +1770,16 @@ fn cmd_fork(path: &str, journal: &str, flags: &HashMap<String, String>) -> Resul
     if on.is_some() {
         leash::versions::carry(journal, to)?;
     }
-    println!(
-        "{to}: a new run, {} event(s) of {journal} kept, {} to be played again",
-        f.kept, f.dropped
-    );
+    match f.again.is_empty() {
+        true => println!(
+            "{to}: a new run, {} event(s) of {journal} kept, {} to be played again",
+            f.kept, f.dropped
+        ),
+        false => println!(
+            "{to}: a new run that goes on from what failed in {journal}; tried again: {}",
+            f.again.join(", ")
+        ),
+    }
     for (name, was) in f.changed {
         match was.is_null() {
             // A `let` leaves no record of what it gave.

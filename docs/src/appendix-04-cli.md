@@ -257,7 +257,7 @@ leash: a workflow language for agents
                                          the run as OpenTelemetry spans (OTLP/JSON): printed, written,
                                          or sent to a collector. `leash run --trace URL` sends it
                                          when the run ends, `leash serve --trace URL` as its runs go on
-  leash fork   <program> <RUN.jsonl> --to NEW.jsonl [--before STEP | --at EVENT] [--set STEP=JSON ...] [--as ROLE]
+  leash fork   <program> <RUN.jsonl> --to NEW.jsonl [--failed | --before STEP | --at EVENT] [--set STEP=JSON ...] [--as ROLE]
                                          a new run: this one as it stood after an event, or with a
                                          step's result changed; `leash run --journal NEW.jsonl` plays it on
   leash migrate <program> <RUN.jsonl> [--as ROLE] [--dry-run yes]
@@ -415,7 +415,7 @@ The NATS transport speaks TLS with `tls://host:4222`, and the server's certifica
 | `leash trace <journal> [--to URL] [--out FILE]` | the run as OpenTelemetry spans (OTLP/JSON, `gen_ai.*` attributes): printed, written, or sent to a collector; `leash run --trace URL` sends it when the run ends |
 | `leash tenants <program> [list\|show ID\|check] [--runs DIR] [--format json]` | the client businesses a program serves: profile, runs by state, quota used; `check` holds each `tenants/ID.json` to the `tenant` declaration; `token ID` issues a tenant's own token for `leash serve` (shown once), `tokens ID` lists them, `revoke ID --token TOKEN_ID` takes one back and `revoke ID --all` every one. `--tenant ID` on `run`, `status`, `audit`, `emit`, `memory`, `steps`… reads that tenant's folder, `<runs>/tenants/ID` (§8) |
 | `leash history <journal>` | the points a run can go back to: each step that ended, each question, each round |
-| `leash fork <program> <journal> --to NEW --before STEP` | a new run of the run as it stood before that step (`--at N`: after event N), with an input or a step's result changed by `--set NAME=JSON`; played on, it asks only what comes after |
+| `leash fork <program> <journal> --to NEW --before STEP` | a new run of the run as it stood before that step (`--at N`: after event N), with an input or a step's result changed by `--set NAME=JSON`; played on, it asks only what comes after. `--failed`: a failed run goes on, with every step that ended kept and those that failed tried again |
 | `leash serve <program-or-workspace> [--transport URL]` | the HTTP server, which also fires schedules (a workspace: every member, in one process, each with its own folder of runs); `--stream yes` sends the models' answers on the owner's feed as they come |
 | `leash schedule <program>` | when each schedule fires next |
 | `leash team <program>` | the team's goal and figures |

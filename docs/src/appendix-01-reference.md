@@ -8164,7 +8164,7 @@ no program, `leash run` uses the current directory.
 | `leash steps <program> [--runs DIR] [--since 7d] [--workflow NAME] [--all-versions yes] [--json yes]` | per task across finished runs: attempts, first-try pass rate, refusing `ensure`s, judge refusals, escalations, tokens and money per agent, and whether the small model holds it (read-only; thresholds `--holds-first-try`, `--holds-escalation`, `--hand-over-escalation`, `--hand-over-first-try`, `--min-runs`) |
 | `leash adopt <program> <RUN.jsonl> [--workflow NAME] [--as NAME]` | keeps a workflow an agent wrote in that run as `workflows/NAME.leash`, for a person to read; never writes over a file |
 | `leash history <RUN.jsonl>` | the points of a run one can go back to |
-| `leash fork <program> <RUN.jsonl> --to NEW.jsonl [--before STEP \| --at EVENT] [--set STEP=JSON ...] [--as ROLE]` | a new run from a point of an old one, with an input, a step's result or a `let` changed |
+| `leash fork <program> <RUN.jsonl> --to NEW.jsonl [--failed \| --before STEP \| --at EVENT] [--set STEP=JSON ...] [--as ROLE]` | a new run from a point of an old one, with an input, a step's result or a `let` changed; `--failed`: from what failed in it, all that ended kept |
 | `leash trace <RUN.jsonl> [--to URL] [--out FILE] [--service NAME] [--trace-words yes]` | the run as OpenTelemetry spans; `--trace-words yes`: with what the models and the tools were given and said |
 | `leash serve <program> --trace URL [--trace-words yes] [--service NAME]` | what the runs do, sent to an OTLP collector while they do it |
 | `leash migrate <program> <RUN.jsonl> [--as ROLE] [--dry-run yes]` | carries a waiting run to the program as it is now |

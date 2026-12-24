@@ -171,8 +171,7 @@ pub(crate) fn said_for(file: &File, name: &str) -> bool {
 
 impl Tape {
     fn of(file: &File, events: &[Value]) -> Tape {
-        let tasks = crate::memory::tasks(file);
-        let task_of = |name: &str| tasks.iter().find(|t| t.name == name).copied();
+        let task_of = |path: &str| crate::memory::task_at(file, path);
         let mut tape = Tape::default();
         // Of each task by its path: whether its last try is still open.
         let mut open: HashMap<String, bool> = HashMap::new();
@@ -209,7 +208,7 @@ impl Tape {
                 .unwrap_or(0);
             match kind {
                 "agent.turn" if d["judge"] != true => {
-                    let best = task_of(&name).is_some_and(|t| t.best.is_some());
+                    let best = task_of(&path).is_some_and(|t| t.best.is_some());
                     let tries = tape.tasks.entry(path.clone()).or_default();
                     let more = extra.get(&path).copied().unwrap_or(0);
                     // A turn is of the try under way, or begins the next; an
@@ -231,14 +230,14 @@ impl Tape {
                     let had = now.calls.len();
                     // A `prompt:` is answered in words.
                     let calls = d["reply"]["calls"].as_array();
-                    let worded = task_of(&name).is_some_and(|t| t.exact);
+                    let worded = task_of(&path).is_some_and(|t| t.exact);
                     if worded && calls.is_none_or(|c| c.is_empty()) {
                         now.says = Says::Returns(text(&d["reply"]["text"]).trim().into());
                     }
                     for c in calls.into_iter().flatten() {
                         let called = text(&c["name"]);
                         if called == "submit" {
-                            now.says = Says::Returns(match task_of(&name) {
+                            now.says = Says::Returns(match task_of(&path) {
                                 Some(t) => expr::handed_in(&c["args"], &t.out_name, &t.out_type, file),
                                 None => c["args"]
                                     .as_object()
@@ -293,8 +292,8 @@ impl Tape {
                         .entry(path.clone())
                         .or_default()
                         .push(Try::default());
-                    open.insert(path, true);
-                    let judged = task_of(&name).into_iter().flat_map(|t| &t.ensures);
+                    open.insert(path.clone(), true);
+                    let judged = task_of(&path).into_iter().flat_map(|t| &t.ensures);
                     for en in judged {
                         let Ensure::Judge(_, _, by, _) = en else {
                             continue;
@@ -355,7 +354,7 @@ impl Tape {
                     }
                 }
                 "task.done" => {
-                    let best = task_of(&name).is_some_and(|t| t.best.is_some());
+                    let best = task_of(&path).is_some_and(|t| t.best.is_some());
                     if open.insert(path.clone(), false) == Some(true) && !best {
                         if let Some(now) = tape.tasks.get_mut(&path).and_then(|t| t.last_mut()) {
                             now.says = Says::Returns(d["output"].clone());
@@ -1495,7 +1494,6 @@ impl Writer<'_> {
     }
 
     fn tasks(&mut self, tape: &Tape, out: &mut Vec<String>) {
-        let decls = crate::memory::tasks(self.file);
         let mut names: Vec<&String> = vec![];
         for (_, name, _) in &tape.seen {
             if !names.contains(&name) {
@@ -1509,7 +1507,8 @@ impl Writer<'_> {
             }
         }
         for name in names {
-            let decl = decls.iter().find(|t| t.name == *name);
+            let path = tape.seen.iter().find(|(_, n, _)| n == name);
+            let decl = crate::memory::task_at(self.file, path.map_or(name, |(p, _, _)| p));
             let ty = decl.map(|t| &t.out_type);
             let mut places: Vec<(&Value, Vec<Try>)> = vec![];
             for (path, _, scope) in tape.seen.iter().filter(|(_, n, _)| n == name) {
@@ -1802,7 +1801,8 @@ fn beginning(file: &File, events: &[Value], w: &mut Writer) -> Result<Vec<String
                 };
                 given(format!("{name}({})", quoted(key)), v, ty.as_ref());
             }
-            "once.found" => {
+            // Done earlier in this very run, the test does it too.
+            "once.found" if !d["input"].is_null() && d["run"] != first["data"]["id"] => {
                 let name = short(text(&d["tool"])).to_string();
                 let key = text(&d["value"]);
                 if kept.insert(format!("{name}\u{0}{key}")) {
@@ -2086,6 +2086,8 @@ pub fn written(
 ) -> Result<Written, String> {
     let program = Program::load(path).map_err(|e| e.join("\n"))?;
     let file = &program.file;
+    let mended = crate::tried_again::mended(events);
+    let events = mended.as_deref().unwrap_or(events);
     let first = events
         .iter()
         .find(|e| e["kind"] == "run.started")
@@ -2132,6 +2134,12 @@ pub fn written(
     if !plan.is_empty() && plan != program.plan {
         w.notes.push(
             "the program has changed since this run: the test plays it as the program is now"
+                .into(),
+        );
+    }
+    if mended.is_some() {
+        w.notes.push(
+            "the run goes on from what failed in another: the test plays it as it would have gone had nothing failed"
                 .into(),
         );
     }

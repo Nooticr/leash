@@ -414,23 +414,37 @@ pub fn key_of(v: &Value) -> Result<String, String> {
 
 /// The steps of every workflow, nested ones too, with the tasks among them.
 pub fn tasks(f: &File) -> Vec<&Task> {
-    fn walk<'a>(steps: &'a [Step], out: &mut Vec<&'a Task>) {
-        for s in steps {
-            match s {
-                Step::Task(t) => out.push(t),
-                Step::Workflow(w) => walk(&w.body.steps, out),
-                _ => {}
-            }
-            for b in s.blocks() {
-                walk(b, out);
-            }
-        }
-    }
     let mut out = vec![];
     for w in &f.workflows {
-        walk(&w.body.steps, &mut out);
+        tasks_of(&w.body.steps, &mut out);
     }
     out
+}
+
+fn tasks_of<'a>(steps: &'a [Step], out: &mut Vec<&'a Task>) {
+    for s in steps {
+        match s {
+            Step::Task(t) => out.push(t),
+            Step::Workflow(w) => tasks_of(&w.body.steps, out),
+            _ => {}
+        }
+        for b in s.blocks() {
+            tasks_of(b, out);
+        }
+    }
+}
+
+/// The task an event speaks of by its path, `main/leg[1]/title`: that of the
+/// workflow it stands in, where another one has a task of the same name.
+pub fn task_at<'a>(f: &'a File, path: &str) -> Option<&'a Task> {
+    let mut parts = path.rsplit('/').map(|p| p.split('[').next().unwrap_or(p));
+    let name = parts.next()?;
+    let mut all = vec![];
+    if let Some(w) = parts.find_map(|p| f.workflow(p)) {
+        tasks_of(&w.body.steps, &mut all);
+    }
+    all.extend(tasks(f));
+    all.into_iter().find(|t| t.name == name)
 }
 
 /// What the program makes of that name that a test may say: `let id =

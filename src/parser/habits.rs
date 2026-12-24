@@ -200,6 +200,14 @@ impl Parser<'_> {
     /// The same where a bracket may be what is wrong (`within`): one opened
     /// on a line above and still open is said too.
     pub(super) fn expected_in<T>(&self, expected: &str, within: bool) -> PResult<T> {
+        // `ensure n > 3 and n < 9`: what the clause may be followed by is not
+        // what is missing.
+        if matches!(self.peek(), Tok::Ident(w) if matches!(w.as_str(), "and" | "or" | "in" | "is"))
+        {
+            if let Some(meant) = self.after_value() {
+                return self.stop(meant);
+            }
+        }
         let here = &self.toks[self.pos];
         // `main { ... }` is given a `return ""` before its `}`, which nobody
         // wrote: what is there is the brace.
@@ -288,6 +296,9 @@ impl Parser<'_> {
                 "and" => "`and` is written `&&`",
                 "or" => "`or` is written `||`",
                 "is" => "two values are compared with `==`",
+                "in" if matches!(self.peek_n(1), Tok::Int(_) | Tok::Dec(_)) => {
+                    "whether a number lies between two others is `3 <= n && n <= 300`"
+                }
                 "in" => "whether a list or a text holds a value is `xs.contains(x)`",
                 "then" | "do" => "what is done stands between braces, `{ ... }`",
                 "with" if matches!(self.peek_n(1), Tok::Sym("{")) => {

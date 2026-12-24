@@ -4805,6 +4805,7 @@ impl<'s> Parser<'s> {
     /// `fork before write with plan = "another", tries[1] = 3`.
     #[inline(never)]
     fn test_fork(&mut self, line: usize) -> PResult<ForkTest> {
+        let failed = self.eat_kw("failed");
         let before = match self.eat_kw("before") {
             true => Some(self.step_named()?),
             false => None,
@@ -4820,12 +4821,17 @@ impl<'s> Parser<'s> {
                 }
             }
         }
-        if before.is_none() && set.is_empty() {
+        if before.is_none() && set.is_empty() && !failed {
             return self.err(
-                "a `fork` says where it goes back to, what it changes, or both: `fork before write with plan = \"another\"`",
+                "a `fork` says where it goes back to, what it changes, or both: `fork before write with plan = \"another\"`; or that it goes on from what failed: `fork failed`",
             );
         }
-        Ok(ForkTest { before, set, line })
+        Ok(ForkTest {
+            failed,
+            before,
+            set,
+            line,
+        })
     }
 
     /// A step as a person names it: `write`, `write[1]` in a loop, or its
@@ -4887,6 +4893,7 @@ impl<'s> Parser<'s> {
             who: None,
             hook: None,
             steps: vec![],
+            own: 0..0,
             line,
             then: vec![],
         };
@@ -4928,6 +4935,7 @@ impl<'s> Parser<'s> {
                         who: None,
                         hook: None,
                         steps: given,
+                        own: 0..0,
                         line: l,
                         then: vec![],
                     };

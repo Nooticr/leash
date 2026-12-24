@@ -75,6 +75,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     d
                 }
             };
+            // It fell in the run this one goes on from, and is tried again.
+            if f["again"] == true {
+                continue;
+            }
             if f["ends"] == true {
                 let why = f["reason"].as_str().unwrap_or("").to_string();
                 return Err(Stop::Failed(why));
@@ -181,7 +185,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 self.host.tool_was_late(&full, &args);
                 let f = Failure::of_tool(&full, &f.reason, &[]);
                 // On record as a call that was made and not answered in time.
-                let key = call_key(&self.run_id, a, &full, &args, n);
+                let key = call_key(self.asks_as(a), a, &full, &args, n);
                 self.emit(
                     a,
                     p,
@@ -256,7 +260,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // who calls them.
         let moment = match &once_key {
             Some((k, _, _)) if !k.is_empty() => k.clone(),
-            _ => call_key(&self.run_id, a, &full, &args, 0),
+            _ => call_key(self.asks_as(a), a, &full, &args, 0),
         };
         self.stamp(a, p, &moment, &full, None);
         if let Some(src) = self.gate(&full, None) {

@@ -124,6 +124,10 @@ pub fn history(journal: &str) -> Result<Vec<Point>, String> {
                 "loop.broke" => crate::journal::left_early(d, "broke"),
                 "race.won" | "race.failed" | "loop.enough" => crate::journal::race_told(e),
                 "run.failed" | "workflow.failed" => short(&d["reason"], 80),
+                "run.forked" if d["failed"].is_array() => format!(
+                    "goes on from what failed in {}",
+                    d["from"].as_str().unwrap_or("")
+                ),
                 "run.forked" => format!(
                     "forked from {} after event {}",
                     d["from"].as_str().unwrap_or(""),
@@ -150,6 +154,8 @@ pub struct Back {
     /// The run as it stood before this step began: its address (`1.2`), its
     /// path (`main/draft`) or its name.
     pub before: Option<String>,
+    /// The run as it goes on from what failed in it (`tried_again`).
+    pub failed: bool,
     /// Steps (a `run` too), by their name or by what the result is called:
     /// one that had ended has another result, one that had not is given
     /// this one and is not played; inputs of the run, with
@@ -167,6 +173,8 @@ pub struct Forked {
     /// The steps, the inputs and the `let`s that were changed, and what each
     /// had been (null for a `let`: a run keeps no record of it).
     pub changed: Vec<(String, Value)>,
+    /// With `--failed`: the steps that are tried again, by their path.
+    pub again: Vec<String>,
 }
 
 /// Whether an event is of the step a person named: by its address, its path
@@ -355,6 +363,26 @@ pub fn fork_if(
     Ok(done)
 }
 
+/// Makes these events a run of its own: its id is new, so what it asks of a
+/// tool is asked under keys of its own, and nothing it does is taken for a
+/// step of the run it came from. Handed back: what writes the event that says
+/// where it came from.
+fn named(kept: &mut [Value], id: Option<&str>) -> impl FnOnce(Value) -> Value {
+    let old = kept[0]["data"]["id"].as_str().unwrap_or("run").to_string();
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let id = id.map_or_else(|| format!("{old}-fork-{stamp:x}"), String::from);
+    kept[0]["data"]["id"] = json!(id);
+    let (plan, path) = (kept[0]["plan"].clone(), kept[0]["path"].clone());
+    let forks = kept.iter().filter(|e| e["kind"] == "run.forked").count();
+    move |data| {
+        json!({"ts": stamp, "plan": plan, "addr": "1", "path": path, "kind": "run.forked",
+            "k": format!("1|run.forked|0|{forks}"), "data": data})
+    }
+}
+
 /// The events a fork begins with: those of a run as it stood where `back`
 /// says, with what it changes, under an id of its own. `from` is what the run
 /// is called.
@@ -370,6 +398,32 @@ pub fn cut(
         return Err(format!("{from}: not a run (no `run.started` first)"));
     }
     let total = evs.len();
+    if back.failed {
+        if back.at.is_some() || back.before.is_some() || !back.set.is_empty() {
+            return Err("`--failed` says by itself where the new run goes on from: `--before`, `--at` and `--set` are for a run that goes on from somewhere else".into());
+        }
+        let it = crate::tried_again::events(file, &evs, from)?;
+        let dropped = total - it.events.len();
+        let paths: Vec<String> = it.steps.into_iter().map(|(_, path)| path).collect();
+        let mut kept = it.events;
+        let (head, name) = (
+            evs.last().and_then(|e| e["h"].as_str()),
+            named(&mut kept, id),
+        );
+        let mut data = json!({"from": from, "at": total, "by": by, "of": total,
+            "failed": paths, "keys": it.keys});
+        if let Some(h) = head {
+            data["head"] = json!(h);
+        }
+        kept.push(name(data));
+        let done = Forked {
+            kept: kept.len() - 1,
+            dropped,
+            changed: vec![],
+            again: paths,
+        };
+        return Ok((kept, done));
+    }
     let point = match (back.at, &back.before) {
         (Some(_), Some(_)) => {
             return Err("give `--at` or `--before`, not both: each is where the fork goes on from".into())
@@ -480,19 +534,7 @@ pub fn cut(
         }
     }
     let mut kept: Vec<Value> = evs.into_iter().take(cut).collect();
-    // A run of its own: its id is new, so what it asks of a tool is asked
-    // under keys of its own, and nothing it does is taken for a step of the
-    // run it came from.
-    let old_id = kept[0]["data"]["id"].as_str().unwrap_or("run").to_string();
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-    kept[0]["data"]["id"] = json!(id
-        .map(String::from)
-        .unwrap_or_else(|| format!("{old_id}-fork-{stamp:x}")));
-    let plan = kept[0]["plan"].clone();
-    let forks = kept.iter().filter(|e| e["kind"] == "run.forked").count();
+    let forked = named(&mut kept, id);
     let mut data = json!({"from": from, "at": cut, "by": by, "of": total});
     // The hash of the line it goes on from: the new run's chain starts anew,
     // and this says which line of the old one it began after.
@@ -502,10 +544,9 @@ pub fn cut(
     if !now.is_empty() {
         data["set"] = Value::Array(now);
     }
-    kept.push(json!({
-        "ts": stamp as u64, "plan": plan, "addr": "1", "path": kept[0]["path"],
-        "kind": "run.forked", "k": format!("1|run.forked|0|{forks}"), "data": data,
-    }));
+    let forked = forked(data);
+    let (stamp, plan) = (forked["ts"].clone(), forked["plan"].clone());
+    kept.push(forked);
     // The step a run was forked past reads its result where it would have
     // written it. A `run` finds it on the line above.
     for (g, value) in given.iter().filter(|(g, _)| g.kind != "run") {
@@ -514,7 +555,7 @@ pub fn cut(
             _ => ("call.done", 0),
         };
         kept.push(json!({
-            "ts": stamp as u64, "plan": plan, "addr": g.addr, "path": g.path, "kind": kind,
+            "ts": stamp, "plan": plan, "addr": g.addr, "path": g.path, "kind": kind,
             "k": format!("{}|{kind}|{n}|0", g.addr),
             "data": {"output": value, "given": by},
         }));
@@ -523,6 +564,7 @@ pub fn cut(
         kept: cut,
         dropped: total - cut,
         changed,
+        again: vec![],
     };
     Ok((kept, done))
 }

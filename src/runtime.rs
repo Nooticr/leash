@@ -1083,6 +1083,9 @@ pub struct Runtime<'a, 'h> {
     /// the passages, and whether they came from outside.
     know: Vec<(String, Vec<Value>, bool)>,
     run_id: String,
+    /// The run whose name a step asks its tools under, where it is not this
+    /// one's: it was tried there, and may have done its work (`fork --failed`).
+    asked_as: Arc<HashMap<String, String>>,
     /// The run that goes on in the place of this one (`begin again`).
     next_run: Option<String>,
     /// What began this run, when it was not a person: see `Spawn::origin`.
@@ -1297,6 +1300,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             kept_seen: Default::default(),
             know: vec![],
             run_id: String::new(),
+            asked_as: Arc::default(),
             origin: Value::Null,
             next_run: None,
             refused: None,
@@ -1588,6 +1592,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             kept_seen: self.kept_seen.clone(),
             know: vec![],
             run_id: self.run_id.clone(),
+            asked_as: self.asked_as.clone(),
             origin: self.origin.clone(),
             next_run: None,
             refused: None,
@@ -2152,6 +2157,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 })
             })
             .unwrap_or_default();
+        self.asked_as = Arc::new(self.journal.with(|j| {
+            j.of_kind("run.forked")
+                .filter_map(|e| e["data"]["keys"].as_object())
+                .flatten()
+                .map(|(a, id)| (a.clone(), id.as_str().unwrap_or("").to_string()))
+                .collect()
+        }));
         self.scopes = vec![scope];
         // The host found the outside world changed (a locked tool that is
         // not what was locked). A run that has done nothing yet fails here,
@@ -6571,6 +6583,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
         r
     }
 
+    /// The run under whose name this step asks its tools.
+    fn asks_as(&self, addr: &str) -> &str {
+        self.asked_as.get(addr).unwrap_or(&self.run_id)
+    }
+
     /// What a person put in the place of what a `let` gives when the run was
     /// forked (`leash fork --set`): that value, held to its type then.
     fn let_by_fork(&self, name: &str, addr: &str, idx: &str) -> Option<Value> {
@@ -9752,7 +9769,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // whichever run sends it.
                 let key = match &once_key {
                     Some((k, _, _)) if !k.is_empty() => k.clone(),
-                    _ => call_key(&self.run_id, a, &full, &call.args, nth),
+                    _ => call_key(self.asks_as(a), a, &full, &call.args, nth),
                 };
                 // The policy for this agent: a tool it may not use is not
                 // asked about, weighed or called.
@@ -10687,7 +10704,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             for e in j.at(a) {
                 let d = &e["data"];
                 match e["kind"].as_str() {
-                    Some("task.attempt_failed") => whys.clear(),
+                    _ if crate::journal::fell(e) => whys.clear(),
                     Some("workflow.returned") if d["key"] == key && d["ok"] == false => {
                         whys.push(d["reason"].as_str().unwrap_or("").to_string())
                     }
@@ -11262,7 +11279,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let full = format!("skill.{}", call.name);
         let same = format!("{full} {}", canonical(&call.args));
         let nth = asked.get(&same).copied().unwrap_or(0);
-        let key = call_key(&self.run_id, a, &full, &call.args, nth);
+        let key = call_key(self.asks_as(a), a, &full, &call.args, nth);
         self.emit(
             a,
             p,
@@ -12385,7 +12402,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         self.journal.with(|j| {
             j.at(a)
                 .rev()
-                .skip_while(|e| e["kind"] != "task.attempt_failed")
+                .skip_while(|e| !crate::journal::fell(e))
                 .filter(|e| e["kind"] == "agent.turn")
                 .flat_map(|e| e["data"]["reply"]["calls"].as_array().into_iter().flatten())
                 .filter(|c| c["name"] == "submit")
@@ -12660,9 +12677,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         self.journal.with(|j| {
             j.at(a)
                 .rev()
-                .skip_while(|e| e["kind"] != "task.attempt_failed")
+                .skip_while(|e| !crate::journal::fell(e))
                 .skip(1)
-                .take_while(|e| e["kind"] != "task.attempt_failed")
+                .take_while(|e| !crate::journal::fell(e))
                 .find(|e| e["kind"] == "ensure.failed" && !e["data"]["whole"].is_null())
                 .map(|e| e["data"]["whole"].clone())
         })

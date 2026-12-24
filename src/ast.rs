@@ -4773,6 +4773,9 @@ pub struct TestDecl {
     /// service that begins it, in the place of its inputs.
     pub hook: Option<HookCall>,
     pub steps: Vec<TestStep>,
+    /// Which of the steps stand under its own `run`, where those of the runs
+    /// beside it are there too: they answer before the others.
+    pub own: std::ops::Range<usize>,
     pub line: usize,
     /// The runs that come after this one, each a `run` line with what is said
     /// of it: they find what the ones before them left.
@@ -4818,6 +4821,8 @@ impl HookCall {
 /// Where a test's `fork` goes back to, and what it changes there.
 #[derive(Debug, Clone)]
 pub struct ForkTest {
+    /// `fork failed`: from what failed in the run above.
+    pub failed: bool,
     pub before: Option<String>,
     pub set: Vec<(String, Expr)>,
     pub line: usize,

@@ -849,7 +849,16 @@ impl Journal {
                     self.broken_tools.remove(t);
                 }
             }
-            "task.attempt_interrupted" => *self.interrupted.entry(addr).or_default() += 1,
+            "task.attempt_interrupted" => {
+                *self.interrupted.entry(addr.clone()).or_default() += 1;
+                // Refused in the run this one goes on from: what it cost was
+                // spent, and the agent is told why.
+                if d["failed"] == true {
+                    *self.cost.entry(addr.clone()).or_default() += d["cost"].as_i64().unwrap_or(0);
+                    let why = d["reason"].as_str().unwrap_or("").to_string();
+                    self.errs.entry(addr).or_default().push(why);
+                }
+            }
             "task.attempt_resumed" => *self.resumed.entry(addr).or_default() += 1,
             "task.attempt_failed" => {
                 *self.failed.entry(addr.clone()).or_default() += 1;
@@ -1338,12 +1347,12 @@ impl Journal {
     }
 
     /// Where, among the events, the attempt under way at this step begins:
-    /// after the last one that failed. One that waited, or that a process died
+    /// after the last one that failed, in this run or the one it goes on from. One that waited, or that a process died
     /// in, goes on: it is the same attempt, and its turns are read back.
     pub fn attempt_from(&self, addr: &str) -> usize {
         self.placed(addr)
             .rev()
-            .find(|(_, e)| e["kind"] == "task.attempt_failed")
+            .find(|(_, e)| fell(e))
             .map_or(0, |(i, _)| i + 1)
     }
 
@@ -1780,6 +1789,13 @@ impl Shared {
 /// A number that stands for these words in an event's key. Events are told
 /// apart by what they are about, never by how many a process happened to write
 /// before them: a resumed run does not walk the same road as the first.
+/// Whether this ends an attempt that was refused: in this run, or in the one
+/// it goes on from (`fork --failed`).
+pub fn fell(e: &Value) -> bool {
+    e["kind"] == "task.attempt_failed"
+        || e["kind"] == "task.attempt_interrupted" && e["data"]["failed"] == true
+}
+
 pub fn key_of(parts: &[&str]) -> u32 {
     let mut h: u32 = 2166136261;
     for part in parts {
@@ -2127,6 +2143,11 @@ pub fn fmt_event(ev: &Value) -> String {
             s(&d["reason"])
         ),
         "handler.failed" => format!("{}: {}", s(&d["handler"]), s(&d["reason"])),
+        "task.attempt_interrupted" if d["failed"] == true => format!(
+            "{}: {} (tried again since: `fork --failed`)",
+            s(&d["kind"]),
+            s(&d["reason"])
+        ),
         "task.attempt_interrupted" => {
             format!("attempt {} was cut short: it is run again", d["attempt"])
         }

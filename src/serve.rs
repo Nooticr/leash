@@ -5617,6 +5617,11 @@ fn forked(server: &Arc<Server>, from: &str, path: &str, b: &Value) -> Result<Val
                 Value::String(s) => Some(s.clone()),
                 _ => return wrong("`before` is the name of a step, its path or its address"),
             },
+            failed: match &b["failed"] {
+                Value::Null => false,
+                Value::Bool(b) => *b,
+                _ => return wrong("`failed` is true: the run goes on from what failed in it"),
+            },
             set: match &b["set"] {
                 Value::Null => vec![],
                 Value::Object(m) => m.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
@@ -5658,7 +5663,7 @@ fn forked(server: &Arc<Server>, from: &str, path: &str, b: &Value) -> Result<Val
         .collect();
     Ok(
         json!({"id": id, "from": from, "workflow": wf.name, "kept": done.kept,
-        "dropped": done.dropped, "changed": changed}),
+        "dropped": done.dropped, "changed": changed, "again": done.again}),
     )
 }
 
