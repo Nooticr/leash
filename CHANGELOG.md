@@ -19,6 +19,14 @@ that takes a file, nor one whose agents are shown a caller's text and can see pi
   `LEASH_FILES=/srv/plans` lets it read from other folders.
 - A `remote` agent is sent files, and what it makes comes back: neither side needs the other's disk.
 
+**A caller reads an answer while it is written: `expose "/desk" as client { … streams: [answer] }`.**
+- The words of the tasks it names are sent as they come: as server-sent events, over the socket, over A2A as an artifact
+  that grows, and on the workflow's own page (`page: yes`). A result that is a record is sent as far as it has come (`partial`).
+- An answer that its checks refuse is taken back (`taken_back`), and the next one begins anew. What a model thinks, the tools
+  it calls and the tasks that are not named are never sent.
+- `POST /desk` with `Accept: text/event-stream` begins the run and is answered with its events: one request, not two.
+- A page of an allowed origin may send headers of its own to an endpoint.
+
 **A person answers in place, and is told at once when an answer cannot be one.**
 - At a terminal, a question that wants a text or a value takes it as it is typed; one of a few words lists them;
   `yes` and `no` answer a `Bool`; what cannot be an answer is refused with the reason and asked for again. A text

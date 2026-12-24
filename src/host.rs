@@ -365,7 +365,10 @@ pub struct Piece {
     pub path: String,
     pub task: String,
     pub attempt: u32,
-    /// `text`, `thinking`, or `tool` (the name of a tool the model began to call).
+    /// Which of the attempt's turns: a model that calls tools speaks in several.
+    pub turn: u32,
+    /// `text`, `thinking`, `tool` (the name of a tool the model began to call),
+    /// or `part`: the JSON of a result that is no text, as it comes.
     pub kind: &'static str,
     pub text: String,
     /// Of an agent whose words are not kept (`record: result`).

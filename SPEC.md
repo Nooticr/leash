@@ -12184,6 +12184,7 @@ workflow main(goal: Text, seller: Text = "Atelier Nord") -> Outreach {
     a2a:      yes                            // an agent to others too (Agent2Agent)
     mcp:      yes                            // a tool to assistants too (Model Context Protocol)
     page:     yes                            // a page of its own, for people
+    streams:  [draft]                        // tasks whose words a caller is sent as they are written
     files:    "reports"                      // a folder whose files its callers may be given
   }
   access { run: [owner, client]  decide: [owner] }
@@ -12300,15 +12301,58 @@ and the owner's feed (`GET /runs/{id}/events`) sends each piece as an
 `event: token`, with no id: a reader's place in a run is still counted in
 its events. Nothing of it is the record: the journal keeps each turn once
 it is whole, with what it cost, as it does without streaming. A caller of
-an endpoint is not sent the pieces (what a model writes is not among what
-leaves a run). Streamed: Anthropic's API and servers that speak OpenAI's,
+an endpoint is sent the pieces of the tasks its `streams` names, and of no
+other (below). Streamed: Anthropic's API and servers that speak OpenAI's,
 with tools of their own; of a model that answers in JSON for want of them,
 a result that is a text; the models that hear, speak and draw answer whole.
 
 **Events** (`text/event-stream`): `said`, `step` (a task began or ended, by
 name), `ask`, `answered`, `waiting`, `done`, `failed`, `cancelled`. Each has an `id`;
 `Last-Event-ID` takes the feed up from where a reader lost it. The feed
-ends when the run does.
+ends when the run does. A `POST` that says `Accept: text/event-stream` begins
+the run and is answered with its feed, the first event of which is `started`,
+with the `run`'s id: one request from the question to the end of the answer.
+
+**What a task writes, as it is written: `streams: [answer]`.** The caller is sent
+the words of the tasks it names, before the answer is whole. It names tasks of the
+workflow, or of a workflow it runs (`helper.answer`); one name needs no brackets.
+The events have no `id`, and are not in the journal:
+
+```
+{"type": "token", "step": "answer", "path": "answer", "attempt": 1, "turn": 0, "begins": true, "text": "Good"}
+{"type": "partial", "step": "plan", "path": "plan", "attempt": 1, "turn": 0, "value": {"title": "Tides", "steps": ["Mo"]}}
+{"type": "taken_back", "step": "answer", "path": "answer", "attempt": 1}
+{"type": "step", "step": "answer", "path": "answer", "state": "done", "result": "Good morning, Ana"}
+```
+
+- *`token`* is a piece of a result that is a text. Pieces of one `path` go one after
+  the other; `begins: true` says that this one is the first, and that what came
+  before it at this `path` is to be dropped: the model's next turn, another attempt,
+  or the same words from their beginning for a reader who came back. Tasks that write
+  at the same time are told apart by their `path` (`each` and `run` are part of it).
+- *`partial`* is a result of any other type as far as it has come, whole each time: what
+  is not finished is left out, a number or a word of an enum until its end is seen, and
+  a text is shown as far as it goes.
+- ***The checks have not read it yet.*** They read an answer when it is whole. When
+  they refuse one whose words were sent, `taken_back` says so, and a client takes them
+  off the screen; the next attempt begins anew. What must not be seen before it is
+  checked is not to be streamed: leave the task out, or have a second task write what
+  the first one was allowed to say.
+- *Its end* is the event `step` with `state: "done"`, which carries the `result` for
+  these tasks: what the program goes on with, and what a client should keep.
+- *Never sent*: what a model thinks, the tools it calls and what they answer, what a
+  judge writes, and the words of a task that is not named. A key of the server's
+  environment that a model repeats is masked, also when it comes in two pieces.
+- *Refused by `leash check`*: a name that is no task of the workflow nor of one it
+  runs; a task whose result holds a file; one done by a `remote` agent, by a program's
+  own code or by a call; and one whose agent keeps its answers out of the record
+  (`record: result`), since the pieces are kept beside the journal while the run lasts
+  (`<journal>.stream`).
+
+The socket sends the same events. Over A2A they are an artifact that grows, named
+`step-<path>` (`append`, then `lastChunk`), beside the run's own `result`. A page
+(`page: yes`) shows them in their place. A tool over MCP answers whole. The endpoint's
+card lists them under `streams`.
 
 **Answering.** When the workflow asks its caller's role (`ask client -> …`),
 the run is `waiting` and the question is in `asks`. The caller answers with

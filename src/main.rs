@@ -4880,7 +4880,7 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
                 // Shown in the tree, under the step that writes it.
                 let v = v.clone();
                 std::sync::Arc::new(move |p: &leash::host::Piece| {
-                    if p.kind != "thinking" || thinking {
+                    if p.kind != "part" && (p.kind != "thinking" || thinking) {
                         v.lock().unwrap_or_else(|e| e.into_inner()).piece(p);
                     }
                 })
@@ -4888,7 +4888,7 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
                 let last = std::sync::Mutex::new(String::new());
                 std::sync::Arc::new(move |p: &leash::host::Piece| {
                     use std::io::Write;
-                    if p.kind == "thinking" && !thinking {
+                    if p.kind == "part" || (p.kind == "thinking" && !thinking) {
                         return;
                     }
                     let mut last = last.lock().unwrap();

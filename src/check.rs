@@ -2641,6 +2641,9 @@ impl<'a> Checker<'a> {
                 }
                 seen.push((&e.path, &w.name));
                 self.door(w, e, &what);
+                for why in crate::aloud::wrong(self.f, w, e) {
+                    self.err(e.line, format!("{what}: {why}"));
+                }
                 for d in &e.files {
                     let parts = std::path::Path::new(d).components();
                     if !parts

@@ -1,0 +1,524 @@
+//! `streams: [answer]` in an `expose`: the caller is sent what those tasks
+//! write while they write it, before the answer is whole and before its
+//! checks have read it.
+//!
+//! The pieces are kept beside the run's journal (`<journal>.stream`), written
+//! by the server that plays it and read by whichever server its caller asks.
+//! `Feed` puts them where they belong among the run's own events: after the
+//! attempt that wrote them began, and before it is said to be over.
+
+use crate::ast::{Expose, File, Step, Task, Workflow};
+use crate::host::{Piece, Sink};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::io::{Read, Seek};
+
+/// How often a feed looks for more while words are written, and otherwise.
+pub const QUICK: std::time::Duration = std::time::Duration::from_millis(40);
+pub const SLOW: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// The tasks of these steps and of the blocks they hold, and the workflows
+/// they run.
+fn within<'a>(steps: &'a [Step], tasks: &mut Vec<&'a Task>, runs: &mut Vec<&'a str>) {
+    for s in steps {
+        match s {
+            Step::Task(t) => tasks.push(t),
+            Step::Workflow(w) => within(&w.body.steps, tasks, runs),
+            Step::Run(r) if !r.background && !r.again => runs.push(&r.target),
+            _ => {}
+        }
+        if !matches!(s, Step::Workflow(_)) {
+            for b in s.blocks() {
+                within(b, tasks, runs);
+            }
+        }
+    }
+}
+
+/// The task a name of `streams` speaks of: one of the workflow's own, or
+/// `helper.answer`, one of a workflow it runs.
+fn named<'a>(file: &'a File, wf: &'a Workflow, name: &str) -> Result<&'a Task, String> {
+    let (mut tasks, mut runs) = (vec![], vec![]);
+    within(&wf.body.steps, &mut tasks, &mut runs);
+    if let Some(t) = tasks.iter().find(|t| t.name == name) {
+        return Ok(t);
+    }
+    let mut known: Vec<String> = tasks.iter().map(|t| t.name.clone()).collect();
+    let mut at = 0;
+    while at < runs.len() {
+        let target = runs[at];
+        at += 1;
+        if let Some(w) = file.workflows.iter().find(|w| w.name == target) {
+            let (mut its, mut more) = (vec![], vec![]);
+            within(&w.body.steps, &mut its, &mut more);
+            for t in its {
+                let full = format!("{}.{}", w.name, t.name);
+                if full == name {
+                    return Ok(t);
+                }
+                known.push(full);
+            }
+            more.retain(|r| !runs.contains(r));
+            runs.extend(more);
+        }
+    }
+    let near = crate::check::near(name, known.iter().map(String::as_str));
+    Err(match known.is_empty() {
+        true => format!("`streams` names tasks, and `{}` has none", wf.name),
+        false => format!(
+            "`streams` names tasks of `{}` or of a workflow it runs, and `{name}` is not one{near}: `{}`",
+            wf.name,
+            known.join("`, `")
+        ),
+    })
+}
+
+/// What is wrong with the names an `expose` says.
+pub fn wrong(file: &File, wf: &Workflow, e: &Expose) -> Vec<String> {
+    let mut out = vec![];
+    for (i, name) in e.streams.iter().enumerate() {
+        if e.streams[..i].contains(name) {
+            out.push(format!("`streams` names `{name}` twice"));
+            continue;
+        }
+        let t = match named(file, wf, name) {
+            Ok(t) => t,
+            Err(why) => {
+                out.push(why);
+                continue;
+            }
+        };
+        if crate::reuse::holds_file(file, &t.out_type, &mut vec![]) {
+            out.push(format!(
+                "`streams` names `{name}`, whose result holds a file: a caller is given a file once the run is over"
+            ));
+            continue;
+        }
+        let of = t.by.as_ref().or(wf.body.agents.first());
+        let agent = of.and_then(|r| file.agents.iter().find(|a| a.name == r.name));
+        if let Some(a) = agent {
+            if a.unrecorded {
+                out.push(format!(
+                    "`streams` names `{name}`, and what `{}` writes is kept nowhere (`record: result`): its caller cannot be sent it",
+                    a.name
+                ));
+            } else if a.does.is_some() || matches!(a.provider.as_str(), "remote" | "http") {
+                out.push(format!(
+                    "`streams` names `{name}`, and `{}` gives its answer whole: there is nothing of it to send before",
+                    a.name
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// Whether the caller of `e` is sent what is written at this place of a run:
+/// `main/round[2]/helper[0]/answer`, a task's name last.
+fn heard(file: &File, wf: &Workflow, e: &Expose, path: &str, task: &str) -> bool {
+    let mut parts = path.split('/').map(|p| p.split('[').next().unwrap_or(p));
+    if parts.next() != Some(wf.name.as_str()) {
+        return false;
+    }
+    let is_one = |p: &&str| file.workflows.iter().any(|w| w.name == *p);
+    let mut inside: Vec<&str> = parts.collect();
+    inside.pop();
+    match inside.into_iter().rfind(is_one) {
+        None => e.streams.iter().any(|s| s == task),
+        Some(w) => e
+            .streams
+            .iter()
+            .any(|s| s.split_once('.') == Some((w, task))),
+    }
+}
+
+/// Whether anybody outside is sent what a task of this program writes.
+pub fn any(file: &File) -> bool {
+    doors(file).next().is_some()
+}
+
+fn doors(file: &File) -> impl Iterator<Item = (&Workflow, &Expose)> {
+    let of = |w: &'_ Workflow| w.body.exposes.iter().any(|e| !e.streams.is_empty());
+    file.workflows
+        .iter()
+        .filter(move |w| of(w))
+        .flat_map(|w| w.body.exposes.iter().map(move |e| (w, e)))
+        .filter(|(_, e)| !e.streams.is_empty())
+}
+
+/// What the server keeps of the pieces of a run it plays: all of them for the
+/// owner's feed (`--stream yes`), or only those a caller is sent.
+pub fn kept(journal: &str, file: &File, all: bool) -> Sink {
+    let file = file.clone();
+    writer(journal, move |p| {
+        let sent = doors(&file).any(|(w, e)| heard(&file, w, e, &p.path, &p.task));
+        match p.kind {
+            // A result that is no text, as its JSON comes: for a caller only.
+            "part" => sent,
+            "text" => all || sent,
+            _ => all,
+        }
+    })
+}
+
+/// The shortest beginning of a key that is held back until it is known
+/// whether the rest of it follows.
+const TELLING: usize = 4;
+
+/// Writes the pieces it is asked to keep beside a journal, one JSON line
+/// each, and no key in them, be it cut over several pieces.
+pub fn writer(journal: &str, keep: impl Fn(&Piece) -> bool + Send + Sync + 'static) -> Sink {
+    struct Held {
+        text: String,
+        of: Piece,
+    }
+    let path = format!("{journal}.stream");
+    let state = std::sync::Mutex::new((
+        crate::private::append(&path).ok(),
+        HashMap::<(String, &'static str), Held>::new(),
+    ));
+    let put = |f: &mut std::fs::File, p: &Piece, text: &str| {
+        use std::io::Write;
+        if !text.is_empty() {
+            let line = json!({
+                "path": p.path, "task": p.task, "attempt": p.attempt, "turn": p.turn,
+                "kind": p.kind, "text": text,
+            });
+            let _ = writeln!(f, "{line}");
+        }
+    };
+    std::sync::Arc::new(move |p: &Piece| {
+        // Shown to who watches it come, and kept nowhere.
+        if p.unrecorded || !keep(p) {
+            return;
+        }
+        let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
+        let (Some(f), held) = &mut *state else { return };
+        let mut text = p.text.clone();
+        if let Some(h) = held.remove(&(p.path.clone(), p.kind)) {
+            if (h.of.attempt, h.of.turn) == (p.attempt, p.turn) {
+                text = h.text + &text;
+            } else {
+                put(f, &h.of, &h.text);
+            }
+        }
+        let keys = crate::redact::keys();
+        let mut text = crate::redact::text_with(&text, &keys);
+        let cut = keys
+            .iter()
+            .filter_map(|(_, k)| begun(&text, k))
+            .min()
+            .unwrap_or(text.len());
+        let rest = text.split_off(cut);
+        put(f, p, &text);
+        if !rest.is_empty() {
+            let of = p.clone();
+            held.insert((p.path.clone(), p.kind), Held { text: rest, of });
+        }
+    })
+}
+
+/// Where a text ends with the beginning of a key, if it does.
+fn begun(text: &str, key: &str) -> Option<usize> {
+    (TELLING..key.len().min(text.len() + 1))
+        .rev()
+        .filter(|n| key.is_char_boundary(*n))
+        .find(|n| text.ends_with(&key[..*n]))
+        .map(|n| text.len() - n)
+}
+
+/// A file read as it grows, whole lines at a time.
+pub struct Tail {
+    path: String,
+    /// How much of it was read, and what of that is no whole line yet.
+    at: u64,
+    part: Vec<u8>,
+}
+
+impl Tail {
+    pub fn new(path: &str) -> Tail {
+        Tail {
+            path: path.to_string(),
+            at: 0,
+            part: vec![],
+        }
+    }
+
+    /// What is there now is taken as already sent.
+    pub fn skip_all(&mut self) {
+        let _ = self.more();
+    }
+
+    /// The whole lines written since the last look.
+    pub fn more(&mut self) -> Vec<String> {
+        let len = std::fs::metadata(&self.path).map_or(0, |m| m.len());
+        if len < self.at {
+            // Written shorter: a half line, cut after a crash. It is read
+            // again from where that line began.
+            self.at = len.min(self.at - self.part.len() as u64);
+            self.part.clear();
+        }
+        if len == self.at {
+            return vec![];
+        }
+        let Ok(mut f) = std::fs::File::open(&self.path) else {
+            return vec![];
+        };
+        if f.seek(std::io::SeekFrom::Start(self.at)).is_err() {
+            return vec![];
+        }
+        let mut bytes = vec![];
+        if f.take(len - self.at).read_to_end(&mut bytes).is_err() {
+            return vec![];
+        }
+        self.at += bytes.len() as u64;
+        self.part.append(&mut bytes);
+        let Some(end) = self.part.iter().rposition(|b| *b == b'\n') else {
+            return vec![];
+        };
+        let whole: Vec<u8> = self.part.drain(..=end).collect();
+        String::from_utf8_lossy(&whole[..end])
+            .split('\n')
+            .map(|l| l.trim_end_matches('\r').to_string())
+            .collect()
+    }
+}
+
+/// A piece as it is read back.
+struct Bit {
+    path: String,
+    task: String,
+    attempt: u64,
+    turn: u64,
+    json: bool,
+    text: String,
+}
+
+/// What was sent of one task's answer.
+#[derive(Default)]
+struct Sent {
+    attempt: u64,
+    turn: u64,
+    /// The JSON of a result that is no text, and its value as last sent.
+    json: String,
+    value: Value,
+}
+
+/// A run as its caller is shown it, read as it happens.
+pub struct Feed<'a> {
+    pub id: String,
+    file: &'a File,
+    wf: &'a Workflow,
+    e: &'a Expose,
+    journal: Tail,
+    pieces: Option<Tail>,
+    /// The events read, and those the reader had already.
+    n: usize,
+    after: usize,
+    /// Pieces of an attempt the journal has not told of yet: they wait for
+    /// one more look at it.
+    held: Vec<Bit>,
+    /// The attempt each task is at.
+    open: HashMap<String, u64>,
+    sent: HashMap<String, Sent>,
+    pub over: bool,
+}
+
+impl<'a> Feed<'a> {
+    pub fn new(
+        file: &'a File,
+        (wf, e): (&'a Workflow, &'a Expose),
+        path: &str,
+        id: &str,
+        after: usize,
+    ) -> Feed<'a> {
+        Feed {
+            id: id.to_string(),
+            file,
+            wf,
+            e,
+            journal: Tail::new(path),
+            pieces: (!e.streams.is_empty()).then(|| Tail::new(&format!("{path}.stream"))),
+            n: 0,
+            after,
+            held: vec![],
+            open: HashMap::new(),
+            sent: HashMap::new(),
+            over: false,
+        }
+    }
+
+    /// How long to wait before the next look.
+    pub fn pace(&self) -> std::time::Duration {
+        match self.pieces.is_some() {
+            true => QUICK,
+            false => SLOW,
+        }
+    }
+
+    /// What happened since the last look, each event with its place in the
+    /// run (`n`), and the pieces, which have none.
+    pub fn more(&mut self) -> Vec<(Option<usize>, Value)> {
+        let lines = self.journal.more();
+        // Read after the journal: what was written before an event of it is
+        // there to be sent before that event.
+        let fresh = self.pieces.as_mut().map_or(vec![], Tail::more);
+        let waited = self.held.len();
+        let mut bits = std::mem::take(&mut self.held);
+        bits.extend(fresh.iter().filter_map(|l| self.bit(l)));
+        let mut out = vec![];
+        let mut old = waited;
+        for line in lines {
+            if line.trim().is_empty() {
+                continue;
+            }
+            self.n += 1;
+            let had = self.n <= self.after;
+            let Ok(ev) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            let kind = ev["kind"].as_str().unwrap_or("");
+            let path = ev["path"].as_str().unwrap_or("");
+            let mut shown = match had {
+                true => None,
+                false => {
+                    crate::endpoint::caller_event(self.file, &self.wf.name, self.e, &self.id, &ev)
+                }
+            };
+            if self.pieces.is_some() && (kind.starts_with("task.") || kind.starts_with("run.")) {
+                let task = path.rsplit('/').next().unwrap_or("");
+                let task = task.split('[').next().unwrap_or(task);
+                let ours = heard(self.file, self.wf, self.e, path, task);
+                let attempt = ev["k"]
+                    .as_str()
+                    .and_then(|k| k.split('|').nth(2)?.parse().ok());
+                let attempt: u64 = attempt.unwrap_or(0);
+                let ends_run = matches!(kind, "run.done" | "run.failed" | "run.cancelled");
+                let ends = matches!(kind, "task.done" | "task.failed" | "task.attempt_failed");
+                if ends_run || (ours && ends) {
+                    let (now, later): (Vec<Bit>, Vec<Bit>) = bits.into_iter().partition(|b| {
+                        ends_run
+                            || (b.path == path
+                                && (kind != "task.attempt_failed" || b.attempt <= attempt))
+                    });
+                    bits = later;
+                    old = old.min(bits.len());
+                    // Of what the reader saw end, nothing is sent again.
+                    if !had {
+                        out.extend(self.say(now));
+                    }
+                }
+                match kind {
+                    "task.started" if ours => {
+                        self.open.insert(path.to_string(), attempt.max(1));
+                    }
+                    "task.attempt_failed" if ours => {
+                        self.open.insert(path.to_string(), attempt + 1);
+                        if !had && self.sent.get(path).is_some_and(|s| s.attempt == attempt) {
+                            shown = Some(self.at("taken_back", path, attempt));
+                        }
+                    }
+                    "task.done" | "task.failed" if ours => {
+                        self.open.remove(path);
+                        if let (Some(v), "task.done") = (&mut shown, kind) {
+                            v["path"] = json!(self.place(path));
+                            v["result"] = ev["data"]["output"].clone();
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(v) = shown {
+                self.over |= matches!(v["type"].as_str(), Some("done" | "failed" | "cancelled"));
+                out.push((Some(self.n), v));
+            }
+        }
+        let mut now = vec![];
+        for (i, b) in bits.into_iter().enumerate() {
+            match i < old || self.open.get(&b.path) == Some(&b.attempt) {
+                true => now.push(b),
+                false => self.held.push(b),
+            }
+        }
+        out.extend(self.say(now));
+        out
+    }
+
+    fn bit(&self, line: &str) -> Option<Bit> {
+        let v: Value = serde_json::from_str(line).ok()?;
+        let text = |k: &str| v[k].as_str().map(str::to_string);
+        let b = Bit {
+            path: text("path")?,
+            task: text("task")?,
+            attempt: v["attempt"].as_u64()?,
+            turn: v["turn"].as_u64().unwrap_or(0),
+            json: v["kind"] == "part",
+            text: text("text")?,
+        };
+        let shown = b.json || v["kind"] == "text";
+        (shown && heard(self.file, self.wf, self.e, &b.path, &b.task)).then_some(b)
+    }
+
+    /// Where a step is, without the name of the workflow the caller asked.
+    fn place(&self, path: &str) -> String {
+        path.split_once('/').map_or(path, |(_, p)| p).to_string()
+    }
+
+    fn at(&self, kind: &str, path: &str, attempt: u64) -> Value {
+        json!({"type": kind, "step": path.rsplit('/').next(), "path": self.place(path), "attempt": attempt})
+    }
+
+    /// The pieces as events, those of one turn that came together as one.
+    fn say(&mut self, bits: Vec<Bit>) -> Vec<(Option<usize>, Value)> {
+        let mut out: Vec<Value> = vec![];
+        let mut parts: Vec<String> = vec![];
+        for b in bits {
+            let had = self.sent.contains_key(&b.path);
+            let s = self.sent.entry(b.path.clone()).or_default();
+            let begins = !had || (s.attempt, s.turn) != (b.attempt, b.turn);
+            if begins {
+                *s = Sent {
+                    attempt: b.attempt,
+                    turn: b.turn,
+                    ..Default::default()
+                };
+            }
+            if b.json {
+                s.json.push_str(&b.text);
+                if !parts.contains(&b.path) {
+                    parts.push(b.path);
+                }
+                continue;
+            }
+            match out.last_mut() {
+                Some(v) if !begins && v["path"] == json!(self.place(&b.path)) => {
+                    let so_far = v["text"].as_str().unwrap_or("").to_string();
+                    v["text"] = json!(so_far + &b.text);
+                }
+                _ => {
+                    let mut v = self.at("token", &b.path, b.attempt);
+                    v["turn"] = json!(b.turn);
+                    v["begins"] = json!(begins);
+                    v["text"] = json!(b.text);
+                    out.push(v);
+                }
+            }
+        }
+        // Of a result that is no text, how far it has come.
+        for path in parts {
+            let s = &self.sent[&path];
+            let (attempt, turn) = (s.attempt, s.turn);
+            let Some(value) = crate::work::begun_value(&s.json).filter(|v| *v != s.value) else {
+                continue;
+            };
+            let mut v = self.at("partial", &path, attempt);
+            v["turn"] = json!(turn);
+            v["value"] = value.clone();
+            out.push(v);
+            if let Some(s) = self.sent.get_mut(&path) {
+                s.value = value;
+            }
+        }
+        out.into_iter().map(|v| (None, v)).collect()
+    }
+}

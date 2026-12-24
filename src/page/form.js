@@ -351,11 +351,12 @@ const again = (text) => el("p", { class: "row" }, el("a", { class: "button", hre
 function one(id) {
   const path = `${here}/runs/${encodeURIComponent(id)}`;
   const how = el("p", { class: "state", role: "status" }), said = el("ul", { class: "said", "aria-live": "polite" });
-  const says = el("div"), questions = el("div"), ending = el("div"), stop = stopping();
+  const says = el("div"), writing = el("div", { class: "writing" }), questions = el("div"), ending = el("div"), stop = stopping();
   const wrong = el("p", { class: "wrong", role: "alert", hidden: true });
   const cards = new Map();
   let was = {}, over = false, timer, turns = 0;
-  fill($("main"), head(), how, wrong, says, said, questions, ending, stop);
+  const heard = new AbortController(), written = new Map();
+  fill($("main"), head(), how, wrong, says, said, writing, questions, ending, stop);
   const changed = (what, v) => { const now = JSON.stringify(v); if (was[what] === now) return false; was[what] = now; return true; };
 
   function draw(run) {
@@ -380,6 +381,8 @@ function one(id) {
       if (cards.size === 1) c.querySelector("h2").focus({ preventScroll: false });
     }
     stop.hidden = !live || Boolean(run.cancelling);
+    // What was written on the way gives its place to the result.
+    if (!live) { heard.abort(); writing.replaceChildren(); }
     if (!live && changed("end", run.state)) {
       const text = typeof run.result === "string" ? run.result : JSON.stringify(run.result, null, 2);
       fill(ending, run.state === "done" && run.result !== null && run.result !== undefined && [
@@ -390,6 +393,59 @@ function one(id) {
       again(run.state === "failed" ? "Change it, and start again" : "Start another"));
     }
     return live;
+  }
+  /// What the workflow lets its caller read while it is written: a place for
+  /// each step, emptied where its words begin anew or are taken back.
+  function hear(ev) {
+    if (!ev.path) return;
+    let at = written.get(ev.path);
+    if (!at) {
+      if (ev.type !== "token" && ev.type !== "partial") return;
+      at = { text: "", box: el("div", { class: "result" }) };
+      written.set(ev.path, at);
+      writing.append(at.box);
+    }
+    if (ev.type === "token") {
+      at.text = (ev.begins ? "" : at.text) + ev.text;
+      fill(at.box, drawn(at.text));
+    } else if (ev.type === "taken_back") {
+      at.text = "";
+      fill(at.box);
+    } else if (ev.type === "partial" || (ev.state === "done" && ev.result !== undefined)) {
+      fill(at.box, drawn(ev.type === "partial" ? ev.value : ev.result));
+    }
+  }
+  /// Read for as long as the run goes on, and taken up again where the line
+  /// broke. What the page needs to know it asks for besides (`look`).
+  async function follow() {
+    let last = 0, held = "";
+    for (let tries = 0; !over && !heard.signal.aborted && tries < 20; tries++) {
+      try {
+        const headers = { accept: "text/event-stream", ...(key.now && { authorization: `Bearer ${key.now}` }), ...(last && { "last-event-id": String(last) }) };
+        const r = await fetch(`${path}/events`, { headers, signal: heard.signal, cache: "no-store" });
+        if (!r.ok) return;
+        const from = r.body.pipeThrough(new TextDecoderStream()).getReader();
+        held = "";
+        for (;;) {
+          const { done, value } = await from.read();
+          if (done) break;
+          tries = 0;
+          held += value;
+          const all = held.split("\n\n");
+          held = all.pop();
+          for (const one of all) {
+            const id = /^id: (\d+)$/m.exec(one), data = /^data: (.*)$/m.exec(one);
+            if (id) last = Number(id[1]);
+            if (!data) continue;
+            const ev = JSON.parse(data[1]);
+            hear(ev);
+            if (["done", "failed", "cancelled", "ask"].includes(ev.type)) look();
+            if (["done", "failed", "cancelled"].includes(ev.type)) return;
+          }
+        }
+      } catch (e) { if (heard.signal.aborted) return; }
+      await new Promise((ok) => setTimeout(ok, 1000));
+    }
   }
   /// Asked less often as it goes on, and not while nobody looks.
   async function look() {
@@ -465,7 +521,8 @@ function one(id) {
   document.addEventListener("visibilitychange", look);
   how.textContent = "Beginning";
   look();
-  return { end() { over = true; clearTimeout(timer); document.removeEventListener("visibilitychange", look); } };
+  if (card.streams) follow();
+  return { end() { over = true; heard.abort(); clearTimeout(timer); document.removeEventListener("visibilitychange", look); } };
 }
 
 addEventListener("hashchange", show);

@@ -6116,8 +6116,9 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                 let stopped = server.clone();
                 let elsewhere = server.clone();
                 let mut engine = Engine::live(&program);
-                if server.stream {
-                    engine = engine.stream(crate::stream_file(&path));
+                if server.stream || crate::aloud::any(&program.file) {
+                    let sink = crate::aloud::kept(&path, &program.file, server.stream);
+                    engine = engine.stream(sink);
                 }
                 let who = lock(&server.starters).get(&id).cloned();
                 engine = engine.tenant(&server.tenant);
@@ -6722,12 +6723,12 @@ fn events(
     // the feed is open.
     write!(stream, ": open\n\n")?;
     stream.flush()?;
-    let mut journal = Tail::new(path);
+    let mut journal = crate::aloud::Tail::new(path);
     // The pieces of the models' answers, where the run is streamed: sent as
     // `token` events with no id, so a reader's place in the run is still
     // counted in its events alone. A reader that resumes is not sent again
     // the pieces that were there before it came back.
-    let mut pieces = Tail::new(&format!("{path}.stream"));
+    let mut pieces = crate::aloud::Tail::new(&format!("{path}.stream"));
     if after > 0 {
         pieces.skip_all();
     }
@@ -6781,62 +6782,6 @@ fn events(
         }
         stream.flush()?;
         std::thread::sleep(Duration::from_millis(200));
-    }
-}
-
-/// A file read as it grows, whole lines at a time.
-struct Tail {
-    path: String,
-    at: u64,
-    part: String,
-}
-
-impl Tail {
-    fn new(path: &str) -> Tail {
-        Tail {
-            path: path.to_string(),
-            at: 0,
-            part: String::new(),
-        }
-    }
-
-    /// What is there now is taken as already sent.
-    fn skip_all(&mut self) {
-        let _ = self.more();
-    }
-
-    /// The whole lines written since the last look.
-    fn more(&mut self) -> Vec<String> {
-        use std::io::Seek;
-        let len = std::fs::metadata(&self.path).map(|m| m.len()).unwrap_or(0);
-        if len < self.at {
-            // Rewritten shorter (a half line cut after a crash): read again
-            // from the line where it was cut.
-            self.at = 0;
-            self.part.clear();
-            return vec![];
-        }
-        if len == self.at {
-            return vec![];
-        }
-        let Ok(mut f) = std::fs::File::open(&self.path) else {
-            return vec![];
-        };
-        if f.seek(std::io::SeekFrom::Start(self.at)).is_err() {
-            return vec![];
-        }
-        let mut bytes = vec![];
-        if f.take(len - self.at).read_to_end(&mut bytes).is_err() {
-            return vec![];
-        }
-        self.at += bytes.len() as u64;
-        self.part.push_str(&String::from_utf8_lossy(&bytes));
-        let mut out = vec![];
-        while let Some(i) = self.part.find('\n') {
-            let line: String = self.part.drain(..=i).collect();
-            out.push(line.trim_end_matches(['\n', '\r']).to_string());
-        }
-        out
     }
 }
 
@@ -7005,6 +6950,26 @@ fn cors(e: &Expose, req: &Request) -> Vec<(&'static str, String)> {
             "location, retry-after".into(),
         ),
     ]
+}
+
+/// The headers a page that may call may send: those the server reads, and what
+/// else its browser asks leave for. The page was let in by the program; what
+/// it says beside is no more than any other client can say.
+fn may_send(req: &Request, read: &str) -> String {
+    let token = |h: &str| {
+        !h.is_empty()
+            && h.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    };
+    let asked = req.headers.get("access-control-request-headers");
+    let mut all: Vec<String> = read.split(", ").map(String::from).collect();
+    for h in asked.map_or("", |a| a.as_str()).split(',').take(64) {
+        let h = h.trim().to_ascii_lowercase();
+        if token(&h) && !all.contains(&h) {
+            all.push(h);
+        }
+    }
+    all.join(", ")
 }
 
 /// Whether a call was made by the page this endpoint is (`page: yes`): the
@@ -7388,7 +7353,7 @@ fn routed(
         headers.push(("access-control-allow-methods", r.method.to_uppercase()));
         headers.push((
             "access-control-allow-headers",
-            "authorization, content-type, idempotency-key".into(),
+            may_send(req, "authorization, content-type, idempotency-key"),
         ));
         return respond_with(stream, 204, &Value::Null, &headers);
     }
@@ -7537,7 +7502,7 @@ fn exposed(
         ));
         headers.push((
             "access-control-allow-headers",
-            "authorization, content-type, idempotency-key, prefer, last-event-id, a2a-version, a2a-extensions".into(),
+            may_send(req, "authorization, content-type, idempotency-key, prefer, last-event-id, a2a-version, a2a-extensions"),
         ));
         headers.push(("access-control-max-age", "600".into()));
         return respond_with(stream, 204, &Value::Null, &headers);
@@ -7638,8 +7603,16 @@ fn exposed(
                 }
                 Ok((id, new)) => {
                     let path = format!("{}/{id}.jsonl", server.runs);
-                    let v = view_after(file, &path, &id, e, asked_wait(e, req));
                     headers.push(("location", format!("{}/runs/{id}", e.at())));
+                    // Asked for as events, the run is told in this very answer.
+                    let accept = req.headers.get("accept").map(String::as_str);
+                    if accept.is_some_and(|a| a.contains("text/event-stream")) {
+                        let began = json!({"type": "started", "run": id, "new": new});
+                        let (at, began) = ((wf, e), Some(began));
+                        let feed = crate::aloud::Feed::new(file, at, &path, &id, 0);
+                        return caller_events(stream, feed, began, &headers);
+                    }
+                    let v = view_after(file, &path, &id, e, asked_wait(e, req));
                     respond_with(stream, if new { 201 } else { 200 }, &v, &headers)
                 }
             }
@@ -7674,7 +7647,8 @@ fn exposed(
                     .get("last-event-id")
                     .and_then(|v| v.parse::<usize>().ok())
                     .unwrap_or(0);
-                caller_events(stream, file, (wf, e), &path, id, after, &headers)
+                let feed = crate::aloud::Feed::new(file, (wf, e), &path, id, after);
+                caller_events(stream, feed, None, &headers)
             }
             None => respond_with(stream, 404, &no_run, &headers),
         },
@@ -8026,7 +8000,7 @@ fn toolbox(
         headers.push(("access-control-allow-methods", "POST, OPTIONS".into()));
         headers.push((
             "access-control-allow-headers",
-            "authorization, content-type, accept, mcp-protocol-version, mcp-method, mcp-name, mcp-session-id, last-event-id".into(),
+            may_send(req, "authorization, content-type, accept, mcp-protocol-version, mcp-method, mcp-name, mcp-session-id, last-event-id"),
         ));
         headers.push(("access-control-max-age", "600".into()));
         return respond_with(stream, 204, &Value::Null, &headers);
@@ -8719,8 +8693,19 @@ fn task_events(
     let count = |v: &Value| v["said"].as_array().map_or(0, Vec::len);
     let mut told = count(&first);
     let mut idle = 0u32;
+    // What its tasks write while they write it, for those the program names.
+    let mut written =
+        (!e.streams.is_empty()).then(|| crate::aloud::Feed::new(file, (wf, e), path, id, 0));
     loop {
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(match written.is_some() {
+            true => crate::aloud::QUICK,
+            false => Duration::from_millis(100),
+        });
+        for (_, ev) in written.as_mut().map_or(vec![], |f| f.more()) {
+            if let Some(one) = a2a::written(&ev, id, &context) {
+                send(stream, one)?;
+            }
+        }
         let Ok(view) = endpoint::view(file, path, id, e) else {
             continue;
         };
@@ -8758,44 +8743,37 @@ fn task_events(
 /// picks up where it was (`Last-Event-ID`).
 fn caller_events(
     mut stream: &Conn,
-    file: &crate::ast::File,
-    (wf, e): (&Workflow, &Expose),
-    path: &str,
-    id: &str,
-    after: usize,
+    mut feed: crate::aloud::Feed,
+    began: Option<Value>,
     headers: &[(&str, String)],
 ) -> std::io::Result<()> {
     stream.write_all(stream_head(headers).as_bytes())?;
-    let mut sent = after;
-    let mut idle = 0u32;
+    if let Some(began) = began {
+        write!(stream, "event: started\ndata: {began}\n\n")?;
+    }
+    stream.flush()?;
+    let mut spoke = std::time::Instant::now();
     loop {
-        let text = std::fs::read_to_string(path).unwrap_or_default();
-        let lines: Vec<&str> = text.lines().collect();
-        let mut ended = false;
-        for (n, line) in lines.iter().enumerate().skip(sent) {
-            let Ok(ev) = serde_json::from_str::<Value>(line) else {
-                continue;
-            };
-            if let Some(shown) = endpoint::caller_event(file, &wf.name, e, id, &ev) {
-                let kind = shown["type"].as_str().unwrap_or("event").to_string();
-                write!(stream, "id: {}\nevent: {kind}\ndata: {shown}\n\n", n + 1)?;
-                ended |= kind == "done" || kind == "failed" || kind == "cancelled";
+        let all = feed.more();
+        if !all.is_empty() {
+            spoke = std::time::Instant::now();
+        }
+        for (n, shown) in all {
+            let kind = shown["type"].as_str().unwrap_or("event");
+            if let Some(n) = n {
+                writeln!(stream, "id: {n}")?;
             }
+            write!(stream, "event: {kind}\ndata: {shown}\n\n")?;
+        }
+        if spoke.elapsed() > Duration::from_secs(10) {
+            write!(stream, ": waiting\n\n")?;
+            spoke = std::time::Instant::now();
         }
         stream.flush()?;
-        if ended {
+        if feed.over {
             return Ok(());
         }
-        if lines.len() <= sent {
-            idle += 1;
-            if idle.is_multiple_of(50) {
-                write!(stream, ": waiting\n\n")?;
-            }
-        } else {
-            idle = 0;
-            sent = lines.len();
-        }
-        std::thread::sleep(Duration::from_millis(200));
+        std::thread::sleep(feed.pace());
     }
 }
 
@@ -8851,7 +8829,11 @@ fn socket(
         request_id_header()
     )?;
     stream.flush()?;
-    stream.set_read_timeout(Some(Duration::from_millis(100)))?;
+    let glance = match e.streams.is_empty() {
+        true => Duration::from_millis(100),
+        false => crate::aloud::QUICK,
+    };
+    stream.set_read_timeout(Some(glance))?;
     let send = |mut stream: &Conn, v: &Value| -> std::io::Result<()> {
         stream.write_all(&endpoint::frame(0x1, v.to_string().as_bytes()))
     };
@@ -8859,8 +8841,12 @@ fn socket(
     let mut token = req.token.clone();
     let who = caller(req);
     let mut reader = endpoint::Reader::default();
-    // The runs this conversation follows: id, journal, lines already sent.
-    let mut watched: Vec<(String, String, usize)> = vec![];
+    // The runs this conversation follows.
+    let mut watched: Vec<crate::aloud::Feed> = vec![];
+    let file = &server.program.file;
+    let follow = |path: &str, id: &str, after: usize| {
+        crate::aloud::Feed::new(file, (wf, e), path, id, after)
+    };
     let mut quiet = std::time::Instant::now();
     let mut buf = [0u8; 8192];
     loop {
@@ -8941,9 +8927,9 @@ fn socket(
                     ) {
                         Ok((id, new)) => {
                             send(stream, &json!({"type": "started", "run": id, "new": new}))?;
-                            if !watched.iter().any(|(w, ..)| *w == id) {
+                            if !watched.iter().any(|f| f.id == id) {
                                 let path = format!("{}/{id}.jsonl", server.runs);
-                                watched.push((id, path, 0));
+                                watched.push(follow(&path, &id, 0));
                             }
                         }
                         Err((code, why, retry)) => send(
@@ -8957,8 +8943,8 @@ fn socket(
                     match exposed_run(server, e, id) {
                         Some(path) => {
                             let after = m["after"].as_u64().unwrap_or(0) as usize;
-                            watched.retain(|(w, ..)| w != id);
-                            watched.push((id.to_string(), path, after));
+                            watched.retain(|f| f.id != id);
+                            watched.push(follow(&path, id, after));
                         }
                         None => send(
                             stream,
@@ -9026,8 +9012,8 @@ fn socket(
                     match told {
                         Ok((path, seen)) => {
                             send(stream, &json!({"type": "cancelling", "run": id}))?;
-                            if !watched.iter().any(|(w, ..)| w == id) {
-                                watched.push((id.to_string(), path, seen));
+                            if !watched.iter().any(|f| f.id == id) {
+                                watched.push(follow(&path, id, seen));
                             }
                         }
                         Err(why) => {
@@ -9042,31 +9028,16 @@ fn socket(
             }
         }
         // What the runs it follows have done since.
-        let mut over = vec![];
-        for (id, path, sent) in watched.iter_mut() {
-            let text = std::fs::read_to_string(&*path).unwrap_or_default();
-            let lines: Vec<&str> = text.lines().collect();
-            for (n, line) in lines.iter().enumerate().skip(*sent) {
-                let Ok(ev) = serde_json::from_str::<Value>(line) else {
-                    continue;
-                };
-                if let Some(mut shown) =
-                    endpoint::caller_event(&server.program.file, &wf.name, e, id, &ev)
-                {
-                    shown["run"] = json!(id);
-                    shown["n"] = json!(n + 1);
-                    send(stream, &shown)?;
-                    if matches!(
-                        shown["type"].as_str(),
-                        Some("done" | "failed" | "cancelled")
-                    ) {
-                        over.push(id.clone());
-                    }
+        for feed in watched.iter_mut() {
+            for (n, mut shown) in feed.more() {
+                shown["run"] = json!(feed.id);
+                if let Some(n) = n {
+                    shown["n"] = json!(n);
                 }
+                send(stream, &shown)?;
             }
-            *sent = (*sent).max(lines.len());
         }
-        watched.retain(|(id, ..)| !over.contains(id));
+        watched.retain(|f| !f.over);
         // A line nobody has spoken on for a while is tried: a caller that
         // left is found, and its thread let go.
         if quiet.elapsed() > Duration::from_secs(25) {

@@ -8074,9 +8074,26 @@ impl<'s> Parser<'s> {
                         self.expect_sym("]")?;
                     }
                 }
+                "streams" => {
+                    let many = self.eat_sym("[");
+                    while !self.is_sym("]") {
+                        let mut name = self.ident()?;
+                        if self.eat_sym(".") {
+                            name = format!("{name}.{}", self.ident()?);
+                        }
+                        e.streams.push(name);
+                        if !many {
+                            break;
+                        }
+                        self.eat_sym(",");
+                    }
+                    if many {
+                        self.expect_sym("]")?;
+                    }
+                }
                 other => {
                     return Err(format!(
-                        "line {l}: an endpoint takes `describe`, `key`, `open`, `limit`, `origins`, `wait`, `a2a`, `mcp`, `page` and `files`, not `{other}`"
+                        "line {l}: an endpoint takes `describe`, `key`, `open`, `limit`, `origins`, `wait`, `streams`, `a2a`, `mcp`, `page` and `files`, not `{other}`"
                     ))
                 }
             }

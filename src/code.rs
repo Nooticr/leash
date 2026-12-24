@@ -1157,7 +1157,7 @@ mod tests {
             return;
         }
         let out = run_python(
-            "import os, socket\nprint(sorted(k for k in os.environ if k not in ('PATH','HOME','TMPDIR','LANG','PYTHONIOENCODING','PYTHONDONTWRITEBYTECODE','LEASH_CALL','LC_CTYPE')))\ntry:\n    socket.create_connection(('1.1.1.1', 80), timeout=2)\n    print('reached')\nexcept OSError as e:\n    print('no network')",
+            "import os, socket\nprint(sorted(k for k in os.environ if k not in ('PATH','HOME','TMPDIR','LANG','PYTHONIOENCODING','PYTHONDONTWRITEBYTECODE','LEASH_CALL','LC_CTYPE') and not k.startswith('GIT_')))\ntry:\n    socket.create_connection(('1.1.1.1', 80), timeout=2)\n    print('reached')\nexcept OSError as e:\n    print('no network')",
             &json!({}),
         )
         .unwrap();

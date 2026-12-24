@@ -980,6 +980,7 @@ impl LiveHost {
                 path: req.path.to_string(),
                 task: req.task.to_string(),
                 attempt: req.attempt,
+                turn: req.turn,
                 kind,
                 text: text.to_string(),
                 unrecorded: req.agent.unrecorded,
@@ -1017,6 +1018,8 @@ impl LiveHost {
                 self.piece(req, "text", "\n\n");
             }
             self.piece(req, "text", &text);
+        } else {
+            self.piece(req, "part", json);
         }
     }
 

@@ -1115,6 +1115,9 @@ pub struct Expose {
     /// `files: ["reports"]`: folders of the program whose files its runs may
     /// hand their caller, beside those the engine made.
     pub files: Vec<String>,
+    /// `streams: [answer, helper.note]`: the tasks whose words its caller is
+    /// sent while they are written, before their checks have read them.
+    pub streams: Vec<String>,
     /// What stands before its path at the server that is asked: that of a
     /// member (`/members/desk`) or of a tenant. The program does not say it.
     pub under: String,

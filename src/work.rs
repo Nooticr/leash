@@ -376,6 +376,128 @@ fn begun_text(cut: &str) -> Option<String> {
         .find_map(|n| serde_json::from_str::<String>(&format!("\"{}\"", &body[..n])).ok())
 }
 
+/// What a result handed in as JSON says so far, cut anywhere: the fields and
+/// items that are whole, and as much of a text as has come. None before its
+/// first brace.
+pub fn begun_value(cut: &str) -> Option<Value> {
+    let v = Cut {
+        rest: cut.trim_start(),
+    }
+    .value(0)?
+    .0;
+    // A server with no tool calls of its own: `{"tool": "submit", "args": {`.
+    match v.get("tool") {
+        Some(Value::String(t)) if t == "submit" => v.get("args").cloned(),
+        Some(Value::String(_)) if v.as_object().is_some_and(|m| m.len() == 1) => None,
+        _ => v.is_object().then_some(v),
+    }
+}
+
+/// JSON read from its beginning as far as it goes.
+struct Cut<'a> {
+    rest: &'a str,
+}
+
+impl Cut<'_> {
+    fn eat(&mut self, c: char) -> bool {
+        self.rest = self.rest.trim_start();
+        let Some(rest) = self.rest.strip_prefix(c) else {
+            return false;
+        };
+        self.rest = rest.trim_start();
+        true
+    }
+
+    /// A text, and whether its closing quote is there.
+    fn text(&mut self) -> Option<(String, bool)> {
+        let body = self.rest.strip_prefix('"')?;
+        let mut from = 0;
+        let end = loop {
+            match body[from..].find(['"', '\\']) {
+                Some(i) if body.as_bytes()[from + i] == b'"' => break Some(from + i),
+                Some(i) if from + i + 1 < body.len() => {
+                    let next = body[from + i + 1..]
+                        .chars()
+                        .next()
+                        .map_or(1, char::len_utf8);
+                    from += i + 1 + next;
+                }
+                _ => break None,
+            }
+        };
+        if let Some(i) = end {
+            self.rest = &body[i + 1..];
+            let whole = serde_json::from_str(&format!("\"{}\"", &body[..i])).ok()?;
+            return Some((whole, true));
+        }
+        self.rest = "";
+        // An escape cut in two is let go of.
+        let so_far = (0..=12)
+            .filter_map(|n| body.len().checked_sub(n))
+            .filter(|n| body.is_char_boundary(*n))
+            .find_map(|n| serde_json::from_str(&format!("\"{}\"", &body[..n])).ok())?;
+        Some((so_far, false))
+    }
+
+    /// A value, and whether it is whole.
+    fn value(&mut self, deep: u8) -> Option<(Value, bool)> {
+        if deep > 64 {
+            return None;
+        }
+        match self.rest.chars().next()? {
+            '"' => self.text().map(|(t, whole)| (Value::String(t), whole)),
+            '{' => {
+                self.eat('{');
+                let mut m = Map::new();
+                loop {
+                    if self.eat('}') {
+                        return Some((Value::Object(m), true));
+                    }
+                    let Some((name, true)) = self.text() else {
+                        return Some((Value::Object(m), false));
+                    };
+                    if !self.eat(':') {
+                        return Some((Value::Object(m), false));
+                    }
+                    let Some((v, whole)) = self.value(deep + 1) else {
+                        return Some((Value::Object(m), false));
+                    };
+                    m.insert(name, v);
+                    if !whole {
+                        return Some((Value::Object(m), false));
+                    }
+                    self.eat(',');
+                }
+            }
+            '[' => {
+                self.eat('[');
+                let mut all = vec![];
+                loop {
+                    if self.eat(']') {
+                        return Some((Value::Array(all), true));
+                    }
+                    let Some((v, whole)) = self.value(deep + 1) else {
+                        return Some((Value::Array(all), false));
+                    };
+                    all.push(v);
+                    if !whole {
+                        return Some((Value::Array(all), false));
+                    }
+                    self.eat(',');
+                }
+            }
+            // A number that may go on, half a `true`: not before what
+            // follows it is there.
+            _ => {
+                let end = self.rest.find([',', '}', ']', ' ', '\n', '\r', '\t'])?;
+                let v = serde_json::from_str(&self.rest[..end]).ok()?;
+                self.rest = self.rest[end..].trim_start();
+                Some((v, true))
+            }
+        }
+    }
+}
+
 /// What follows the opening quote of the text a result is.
 fn opened(cut: &str) -> Option<&str> {
     let rest = cut.trim_start().strip_prefix('{')?.trim_start();
@@ -511,6 +633,36 @@ mod tests {
         ] {
             assert_eq!(Handing::default().more(other), "");
         }
+    }
+
+    #[test]
+    fn a_record_cut_anywhere_is_what_has_come_of_it() {
+        let whole = json!({"name": "É \"x\" \n😀", "n": -12.5, "ok": true, "of": [{"a": [1, 2]}, {"b": null}], "last": "end"});
+        for text in [
+            whole.to_string(),
+            serde_json::to_string_pretty(&whole).unwrap(),
+        ] {
+            let by_hand = format!(r#"{{"tool": "submit", "args": {text}}}"#);
+            assert_eq!(begun_value(&by_hand), Some(whole.clone()));
+            assert_eq!(begun_value(&text), Some(whole.clone()));
+            for n in (1..text.len()).filter(|n| text.is_char_boundary(*n)) {
+                let v = begun_value(&text[..n]).unwrap_or_else(|| panic!("{}", &text[..n]));
+                // Nothing in it that the whole does not have.
+                for (k, had) in v.as_object().unwrap() {
+                    match (had, &whole[k]) {
+                        (Value::String(a), Value::String(b)) => assert!(b.starts_with(a), "{a}"),
+                        (Value::Array(a), Value::Array(b)) => assert!(a.len() <= b.len()),
+                        (a, b) => assert_eq!(a, b),
+                    }
+                }
+            }
+        }
+        let cut = r#"{"whales": [{"name": "Blue", "m": 29}, {"name": "Fi"#;
+        let so_far = json!({"whales": [{"name": "Blue", "m": 29}, {"name": "Fi"}]});
+        assert_eq!(begun_value(cut), Some(so_far));
+        assert_eq!(begun_value(r#"{"tool": "search"}"#), None);
+        assert_eq!(begun_value("Well, "), None);
+        assert_eq!(begun_value(&"[".repeat(500)), None);
     }
 
     #[test]

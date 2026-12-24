@@ -102,7 +102,7 @@ pub fn text(s: &str) -> String {
     text_with(s, &keys())
 }
 
-fn text_with(s: &str, keys: &[(String, String)]) -> String {
+pub(crate) fn text_with(s: &str, keys: &[(String, String)]) -> String {
     let mut out = s.to_string();
     for (name, value) in keys {
         if out.contains(value.as_str()) {

@@ -918,6 +918,87 @@ and an answer that says it back (`{"ask": "1.2", "n": 0, "answer": "approve"}`) 
 only ever answer that asking: sent late, after the run has asked again, it is a 409,
 or `{"recorded":true,"again":true}` when it is the answer already recorded.
 
+### The answer as it is written: `streams`
+
+An answer that takes twenty seconds to write is easier to wait for when it can be read on the way.
+Name the tasks whose words a caller is sent while they are written:
+
+*Listing 15-4a: a workflow whose answer is read as it is written (desk/main.leash)*
+
+```leash
+use roles { owner, client }
+
+agent clerk {
+  provider: local
+  model:    hub::text::qwen_0_5b
+  on fail { notify owner "The desk did not answer"  abort }
+}
+
+workflow desk(question: Text) -> Text {
+  expose "/desk" as client {
+    open:    yes
+    limit:   30 per hour
+    origins: ["https://app.example.com"]
+    streams: [answer]
+  }
+  access { run: [client, owner]  decide: [owner] }
+
+  task answer -> text: Text {
+    by:    clerk
+    reads: [question]
+    goal:  "Answer the question in a short paragraph."
+    ensure text.words <= 120 else "one short paragraph"
+  }
+  return text
+}
+```
+
+A `POST` that asks for events begins the run and is answered with them:
+
+```bash
+curl -N -X POST localhost:7701/desk -H "Accept: text/event-stream" \
+  -d '{"inputs": {"question": "Why are there two tides a day?"}}'
+```
+
+```text
+event: started
+data: {"type":"started","run":"e27dfb5c3-c35973f2153c50aabb5df70e46efe1cf","new":true}
+
+id: 3
+event: step
+data: {"type":"step","step":"answer","state":"started"}
+
+event: token
+data: {"type":"token","step":"answer","path":"answer","attempt":1,"turn":0,"begins":true,"text":"The moon"}
+
+event: token
+data: {"type":"token","step":"answer","path":"answer","attempt":1,"turn":0,"begins":false,"text":" pulls the sea"}
+
+...
+
+id: 6
+event: step
+data: {"type":"step","step":"answer","state":"done","path":"answer","result":"The moon pulls the sea toward it, and the far side bulges too."}
+
+id: 8
+event: done
+data: {"type":"done","result":"The moon pulls the sea toward it, and the far side bulges too."}
+```
+
+A page needs three rules to show them well:
+
+1. **`token`**: add `text` to what you have for its `path`. When `begins` is `true`, drop what you had first.
+2. **`taken_back`**: the checks refused that answer. Take it off the screen; another begins.
+3. **`step` with `state: "done"`**: its `result` is the answer. Show that in place of the pieces.
+
+A task whose result is a record sends `partial` instead of `token`: the whole record, as far as it has come.
+
+> **The checks have not read these words.** They read an answer once it is whole. If something must
+> never be seen before it is checked, do not stream the task that writes it.
+
+What the model thinks, the tools it calls and the tasks you did not name are not sent. `page: yes` (next) shows the
+words by itself. A task of a workflow that this one runs is named with it: `streams: [helper.answer]`.
+
 ## A page for people: `page`
 
 Not every caller is a program. `page: yes` gives the endpoint a page: somebody opens its address

@@ -196,7 +196,7 @@ pub fn command(file: &File, board: &dyn Board, args: &[String]) -> Result<i32, S
 
 /// Whether a value of this type holds the path of a file: the file is the
 /// run's, and may be gone when another run is given its path.
-fn holds_file(f: &File, t: &Type, seen: &mut Vec<String>) -> bool {
+pub(crate) fn holds_file(f: &File, t: &Type, seen: &mut Vec<String>) -> bool {
     match t {
         Type::Image | Type::Audio | Type::Video | Type::Document | Type::Model3D | Type::File => {
             true
@@ -205,8 +205,11 @@ fn holds_file(f: &File, t: &Type, seen: &mut Vec<String>) -> bool {
         Type::Tuple(ts) => ts.iter().any(|t| holds_file(f, t, seen)),
         Type::Named(n) if !seen.contains(n) => {
             seen.push(n.clone());
-            f.type_decl(n)
-                .is_some_and(|d| d.fields.iter().any(|(_, t)| holds_file(f, t, seen)))
+            f.type_decl(n).is_some_and(|d| {
+                let of_shapes = d.variants.iter().flat_map(|v| &v.fields);
+                let mut all = d.fields.iter().chain(of_shapes);
+                all.any(|(_, t)| holds_file(f, t, seen))
+            })
         }
         _ => false,
     }

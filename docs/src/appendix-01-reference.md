@@ -7046,6 +7046,7 @@ expose "<path>" as <role> {
   [a2a: <yes | no>]
   [mcp: <yes | no>]
   [page: <yes | no>]
+  [streams: <task> | [<task>, <workflow>.<task>, ...]]
 }
 ```
 
@@ -7060,7 +7061,9 @@ card is at `<path>/.well-known/agent-card.json`. With `mcp: yes` it is a tool
 that an assistant is given over the [Model Context
 Protocol](https://modelcontextprotocol.io), at the server's `/mcp`. With `page: yes`
 a person who opens the path in a browser is given a form for the inputs, the run as it goes, its
-questions and its result ([A page for people](ch15-02-serving.md#a-page-for-people-page)). A workflow
+questions and its result ([A page for people](ch15-02-serving.md#a-page-for-people-page)). `streams` names
+the tasks whose words the caller is sent while they are written, before their checks have read
+them ([The answer as it is written](ch15-02-serving.md#the-answer-as-it-is-written-streams)). A workflow
 that reads context cannot be exposed.
 
 **Example.**

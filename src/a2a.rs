@@ -993,6 +993,30 @@ pub fn says(run: &str, context: &str, n: usize, text: &str, at: u64) -> Value {
     }}})
 }
 
+/// What a task writes while it is written, as an artifact that grows: named by
+/// the step, begun anew where its words are, and whole when the step is over.
+/// The run's own result is an artifact of its own, at the end.
+pub fn written(ev: &Value, run: &str, context: &str) -> Option<Value> {
+    let (value, append, last) = match ev["type"].as_str()? {
+        "token" => (&ev["text"], ev["begins"] != true, false),
+        "partial" => (&ev["value"], false, false),
+        "taken_back" => (&json!(""), false, false),
+        // Only of a task whose words are sent does a step say its result.
+        "step" if !ev["result"].is_null() => (&ev["result"], false, true),
+        _ => return None,
+    };
+    let part = match value {
+        Value::String(t) => json!({"text": t, "mediaType": "text/plain"}),
+        v => json!({"data": v, "mediaType": "application/json"}),
+    };
+    let artifact = json!({"artifactId": format!("step-{}", ev["path"].as_str()?),
+        "name": ev["step"], "parts": [part]});
+    Some(
+        json!({"artifactUpdate": {"taskId": run, "contextId": context,
+        "artifact": artifact, "append": append, "lastChunk": last}}),
+    )
+}
+
 /// What a stream sends last: the result, if there is one, and how it stands.
 pub fn closing(view: &Value, whole: &[Whole], name: &str, context: &str, at: u64) -> Vec<Value> {
     let run = &view["id"];

@@ -9,6 +9,7 @@
 const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
+const http = require("node:http");
 const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
@@ -66,6 +67,18 @@ workflow quick(name: Text) -> Text {
   return "Hello {name},\\nand welcome."
 }
 
+agent writer { provider: openai  model: "m"  url: "http://127.0.0.1:MODEL/v1" }
+type Plan { title: Text  steps: List<Text> }
+workflow tells(of: Text) -> Text {
+  expose "/tells" as client { key: HELLO_KEY  page: yes  streams: [answer, plan] }
+  access { run: [owner, client]  decide: [owner, client] }
+  agent: writer
+  on fail { retry 1 then notify owner "x" then abort }
+  task plan -> p: Plan { goal: "A plan"  ensure p.steps.len > 1 }
+  task answer -> a: Text { prompt: "Tell of {of}"  ensure !a.contains("not know") else "Say what you know" }
+  return a
+}
+
 type Kept { photo: Image  papers: List<File>  signed: Document }
 workflow papers(photo: Image, papers: List<File> = [], other: File?) -> Kept {
   expose "/papers" as client { key: HELLO_KEY  page: yes }
@@ -75,13 +88,32 @@ workflow papers(photo: Image, papers: List<File> = [], other: File?) -> Kept {
 }
 `;
 
+/// A model that writes a piece each time the test lets it.
+const pieces = { go: null, wait: () => new Promise((ok) => { pieces.go = ok; }) };
+const model = http.createServer((req, res) => {
+  let body = "";
+  req.on("data", (d) => { body += d; }).on("end", async () => {
+    const asked = JSON.parse(body), plan = (asked.tools || []).some((t) => t.function.name === "submit");
+    const words = plan ? ['{"title": "Tides", "steps": ["Mo', 'on", "Sun"]}'] : /Say what you know/.test(body) ? [`The moon ${HOSTILE}`, "\npulls."] : ["I do", " not know"];
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    const send = (delta) => res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta }] })}\n\n`);
+    for (const w of words) {
+      send(plan ? { tool_calls: [{ index: 0, id: "1", type: "function", function: { ...(w === words[0] && { name: "submit" }), arguments: w } }] } : { content: w });
+      await pieces.wait();
+    }
+    res.end("data: [DONE]\n\n");
+  });
+});
+const go = async () => { while (!pieces.go) await new Promise((ok) => setTimeout(ok, 10)); const next = pieces.go; pieces.go = null; next(); };
+
 const freePort = () => new Promise((ok) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => ok(port)); }); });
 let taken = 0;
 const shot = async (page, name) => { if (shots) await page.screenshot({ path: path.join(shots, `form-${String(++taken).padStart(2, "0")}-${name}.png`), fullPage: true }); };
 
 async function main() {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "leash-form-"));
-  fs.writeFileSync(path.join(folder, "main.leash"), PROGRAM);
+  await new Promise((ok) => model.listen(0, "127.0.0.1", ok));
+  fs.writeFileSync(path.join(folder, "main.leash"), PROGRAM.replace("MODEL", model.address().port));
   const port = await freePort();
   const base = `http://localhost:${port}`;
   const server = spawn(leash, ["serve", folder, "--port", String(port), "--runs", path.join(folder, "runs")], { env: { ...process.env, HELLO_KEY: KEY, LEASH_TOKEN: "", LEASH_PUBLIC_URL: "" }, stdio: ["ignore", "ignore", "inherit"] });
@@ -266,6 +298,33 @@ async function main() {
     assert.equal(saved.suggestedFilename(), "b.txt");
     assert.equal(fs.readFileSync(await saved.path(), "utf8"), "second");
 
+    // An answer read while it is written; one that is refused is taken back.
+    await locked.goto(`${base}/tells`);
+    await locked.getByLabel("Key").fill(KEY);
+    await locked.getByRole("button", { name: "Go on" }).click();
+    await locked.getByLabel("Of").fill("tides");
+    await locked.getByRole("button", { name: "Start" }).click();
+    const writing = locked.locator(".writing");
+    await writing.getByText("Mo", { exact: true }).waitFor();
+    await writing.getByText("Tides", { exact: true }).waitFor();
+    await go();
+    await writing.getByText("Sun", { exact: true }).waitFor();
+    await go();
+    await writing.getByText("I do", { exact: true }).waitFor();
+    await go();
+    await writing.getByText("I do not know").waitFor();
+    await go();
+    await writing.getByText("The moon <img").waitFor();
+    assert.equal(await writing.getByText("I do not know").count(), 0);
+    assert.equal(await writing.locator("img").count(), 0);
+    await shot(locked, "writing");
+    await go();
+    await writing.getByText("pulls.").waitFor();
+    await go();
+    await locked.getByText("Done", { exact: true }).waitFor();
+    assert.equal(await writing.locator("*").count(), 0);
+    await locked.locator(".result").getByText("pulls.").waitFor();
+
     const next = await locked.context().newPage();
     await next.goto(`${base}/hello`);
     await next.getByRole("heading", { name: "This page asks for a key" }).waitFor();
@@ -276,6 +335,8 @@ async function main() {
   } finally {
     await browser.close();
     server.kill();
+    model.close();
+    model.closeAllConnections();
     fs.rmSync(folder, { recursive: true, force: true });
   }
 }

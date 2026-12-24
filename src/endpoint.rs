@@ -609,6 +609,9 @@ pub fn card(file: &File, wf: &Workflow, e: &Expose, plan: &str) -> Value {
             "openapi": {"method": "GET",  "path": format!("{p}/openapi.json")},
         },
     });
+    if !e.streams.is_empty() {
+        card["streams"] = json!(e.streams);
+    }
     if e.a2a {
         card["calls"]["a2a"] = json!({"method": "POST", "path": format!("{p}/a2a"),
             "card": format!("{p}/{}", crate::a2a::CARD)});
@@ -696,6 +699,7 @@ pub fn openapi(file: &File, wf: &Workflow, e: &Expose, plan: &str) -> Value {
                          "description": "Asked twice under one key, a run is begun once"}],
                     "requestBody": {"required": true, "content": {"application/json": {"schema": {
                         "type": "object", "properties": {"inputs": {"$ref": "#/components/schemas/Inputs"}}}}}},
+                    "description": "With `Accept: text/event-stream` the answer is the run as it happens, the first event `started`",
                     "responses": {"201": run.clone(), "200": run.clone(), "400": error.clone(), "401": error.clone(),
                         "403": error.clone(), "409": error.clone(), "429": error.clone()}},
             },
@@ -716,8 +720,9 @@ pub fn openapi(file: &File, wf: &Workflow, e: &Expose, plan: &str) -> Value {
             },
             format!("{p}/runs/{{id}}/events"): {
                 "get": {"operationId": format!("{name}_events"), "summary": "The run as it happens",
-                    "parameters": [id.clone()],
-                    "responses": {"200": {"description": "Server-sent events", "content": {"text/event-stream": {"schema": {"type": "string"}}}},
+                    "parameters": [id.clone(), {"name": "Last-Event-ID", "in": "header", "required": false, "schema": {"type": "integer"},
+                        "description": "The last event a reader had: the feed goes on from there"}],
+                    "responses": {"200": {"description": "Server-sent events, each a JSON object whose `type` is its kind", "content": {"text/event-stream": {"schema": {"type": "string"}}}},
                         "401": error.clone(), "404": error.clone()}},
             },
             format!("{p}/runs/{{id}}/answers"): {

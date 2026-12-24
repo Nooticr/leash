@@ -8,6 +8,7 @@
 pub mod a2a;
 mod about;
 pub mod access;
+pub mod aloud;
 mod amount;
 pub mod analyze;
 pub mod ap2;
@@ -166,22 +167,7 @@ pub use host::{Call, Host};
 /// in `<journal>.stream`, one JSON line each: where the server's feed reads
 /// them as they come.
 pub fn stream_file(journal: &str) -> host::Sink {
-    let path = format!("{journal}.stream");
-    let file = std::sync::Mutex::new(crate::private::append(&path).ok());
-    std::sync::Arc::new(move |p: &host::Piece| {
-        use std::io::Write;
-        // Shown to who watches it come, and kept nowhere.
-        if p.unrecorded {
-            return;
-        }
-        if let Some(f) = file.lock().unwrap().as_mut() {
-            let line = serde_json::json!({
-                "path": p.path, "task": p.task, "attempt": p.attempt,
-                "kind": p.kind, "text": redact::text(&p.text),
-            });
-            let _ = writeln!(f, "{line}");
-        }
-    })
+    aloud::writer(journal, |p| p.kind != "part")
 }
 
 /// Two sinks as one.
