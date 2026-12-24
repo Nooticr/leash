@@ -417,7 +417,7 @@ workflow order(store: Text) -> Text {
 ```
 
 ```text
-main.leash:3:48: `uuid(...)`: no rule, `fn` or shape of an enum has that name: an id nobody else has is made by a step of its own, `let id = uuid()`
+main.leash:3:48: `uuid(...)` is a step of its own, and what it gives is kept with the run: `let id = uuid()`; what is made of it is on the next line
 ```
 
 A function always gives the same answer for the same values, which an id that

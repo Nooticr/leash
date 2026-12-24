@@ -4,7 +4,7 @@
 //! file alone cannot read those rules in it, so `leash explain` begins by
 //! saying them, for this program, in the order it is written.
 
-use crate::ast::{Action, Ensure, File, Hook, Step, Task, Workflow};
+use crate::ast::{Action, Ensure, File, Hook, Step, Task, Workflow, UNLIMITED};
 use crate::expr;
 use crate::runtime::yields_read;
 
@@ -607,7 +607,11 @@ fn said_kind(sect: &[Action]) -> String {
     let r = crate::failure::retries(sect);
     let mut parts = vec![];
     if r.count > 0 {
-        let mut t = format!("{} retr{}", r.count, if r.count == 1 { "y" } else { "ies" });
+        let mut t = match r.count {
+            n if n >= UNLIMITED => "tried again until it works".to_string(),
+            1 => "1 retry".to_string(),
+            n => format!("{n} retries"),
+        };
         if let Some(b) = sect.iter().find_map(|a| match a {
             Action::Backoff(b) => {
                 let said = b.written();

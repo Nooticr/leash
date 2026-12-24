@@ -5071,7 +5071,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let mut left = HashMap::new();
                     // The rounds it may take: what `up to` says, or, for a
                     // loop with no ceiling of its own, the policy's.
-                    let (ceiling, of) = self.round_ceiling(r);
+                    let (ceiling, of) = self.round_ceiling(r)?;
                     // A loop with no ceiling is told the last rounds only: a
                     // thousandth round is not shown the first nine hundred.
                     let mut dropped = 0usize;
@@ -5179,7 +5179,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             path,
                             "repeat.round",
                             key,
-                            json!({"seq": r.seq, "def": r.def, "round": round + 1, "of": if r.unbounded { Value::Null } else { json!(r.max) }, "met": met}),
+                            json!({"seq": r.seq, "def": r.def, "round": round + 1, "of": if r.unbounded { Value::Null } else { json!(ceiling) }, "met": met}),
                         );
                         match left_early {
                             Some("break") => {
@@ -5228,7 +5228,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         return Err(Stop::Failed(if r.unbounded {
                             self.rounds_spent(r, ceiling)
                         } else {
-                            format!("after {} round(s), still not: {}", r.max, r.src)
+                            format!("after {ceiling} round(s), still not: {}", r.src)
                         }));
                     }
                     if let Some(b) = &r.bind {
@@ -11968,17 +11968,35 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// rounds`; with none of that, a ceiling for what the loop does. A loop
     /// that reaches a model, a tool or a person spends something each round:
     /// it gets a thousand. One that only computes gets a million.
-    fn round_ceiling(&self, r: &Repeat) -> (usize, String) {
-        if !r.unbounded {
-            return (r.max.max(0) as usize, format!(" of {}", r.max));
-        }
+    fn round_ceiling(&mut self, r: &'a Repeat) -> R<(usize, String)> {
+        let asked = match &r.max {
+            _ if r.unbounded => None,
+            Width::Fixed(n) => return Ok(((*n).max(0) as usize, format!(" of {n}"))),
+            Width::Of(e, src) => match self.ev(e)?.as_i64() {
+                Some(n) if n >= 1 => Some((n as usize, src)),
+                got => {
+                    return Err(Stop::Failed(format!(
+                        "`repeat up to {src}`: it is a count of rounds, 1 or more, not {}",
+                        got.map_or("this".to_string(), |n| n.to_string())
+                    )))
+                }
+            },
+        };
         let n = match self.file.run_limit(RunLimit::Rounds) {
             Some(Some(n)) => n.max(1) as usize,
             Some(None) => usize::MAX,
             None if spends(&r.steps) => ROUNDS_SPENDING,
             None => ROUNDS_COMPUTING,
         };
-        (n, String::new())
+        // A number a caller may have given is no way around the ceiling of
+        // a loop that says none.
+        match asked {
+            Some((most, src)) if most > n => Err(Stop::Failed(format!(
+                "`repeat up to {src}`: {most} rounds are more than the {n} a loop may take here (`limit rounds {most}` in a `policy` allows them)"
+            ))),
+            Some((most, _)) => Ok((most, format!(" of {most}"))),
+            None => Ok((n, String::new())),
+        }
     }
 
     /// Why a loop with no ceiling of its own stopped: which limit it hit,

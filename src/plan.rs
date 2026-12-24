@@ -677,7 +677,10 @@ fn steps(
                 .with("until", json!(r.src))
                 .with("seq", json!(r.seq));
                 if !r.unbounded {
-                    n = n.with("max", json!(r.max));
+                    n = match &r.max {
+                        Width::Fixed(most) => n.with("max", json!(most)),
+                        Width::Of(_, src) => n.with("max", json!(src)),
+                    };
                 }
                 n.children = steps(
                     f,

@@ -3308,8 +3308,28 @@ pub(crate) fn standing(j: &Journal, journal: &str) -> Result<Value, String> {
     // The `call` steps, which say that they ended and not that they began:
     // what they ask of a tool does.
     let mut asked: std::collections::HashSet<String> = Default::default();
+    // The steps held back before another try: which one it will be, and when.
+    let mut next_try: std::collections::HashMap<String, Value> = Default::default();
     for ev in &j.events {
         let p = ev["path"].as_str().unwrap_or("").to_string();
+        // A `call` says that it failed before the hold that follows: it is
+        // the hold that says it will be tried again.
+        if ev["kind"] == "wait.started" && ev["data"]["why"] == "retry" {
+            let at = ev["addr"].as_str().unwrap_or("");
+            if let Some((step, nth)) = at.rsplit_once("#retry") {
+                if let Some(s) = state.get_mut(step) {
+                    s.0 = "retrying";
+                    if let Some(t) = times.get_mut(step) {
+                        t.1 = None;
+                    }
+                    let nth: u64 = nth.parse().unwrap_or(0);
+                    next_try.insert(
+                        step.to_string(),
+                        json!({"attempt": nth + 1, "at": ev["data"]["until"]}),
+                    );
+                }
+            }
+        }
         match ev["kind"].as_str().unwrap_or("") {
             "run.held" if ev["data"]["released"] == true => held = Value::Null,
             "run.held" => held = ev["data"]["reason"].clone(),
@@ -3542,6 +3562,9 @@ pub(crate) fn standing(j: &Journal, journal: &str) -> Result<Value, String> {
             }
             if let (Some(f), "retrying" | "failed") = (failed_with.get(a), state[a].0) {
                 step["failure"] = f.clone();
+            }
+            if let (Some(n), "retrying") = (next_try.get(a), rests(now)) {
+                step["next_try"] = n.clone();
             }
             // Its result is one an earlier run had: which.
             if let Some(e) = reused.get(a.as_str()) {
@@ -3975,7 +3998,7 @@ pub fn load_dotenv(program: &str) -> Result<Option<String>, String> {
     // Keys written where every account of the machine can read them.
     if private::readable_by_others(&file) {
         eprintln!(
-            "leash: {shown} holds keys and can be read by other accounts of this machine: `chmod 600 {shown}`"
+            "leash: {shown} can be read by the other accounts of this machine, and what keys it holds with it: `chmod 600 {shown}`"
         );
     }
     load_env(&shown, false)?;

@@ -219,6 +219,45 @@ the tenth does not begin again: the next attempt has the conversation as it stoo
 lost. No tool is called a second time, and the model is told nothing of it. So it is with every failure of the model itself (`transient`,
 `quota`, `auth`, `unavailable`). After a result that the checks refused, or with another agent (`escalate`), the attempt starts anew.
 
+### Until it works: `retry unlimited`
+
+Some work has no use for giving up: an order has to reach the warehouse, today or on Monday. Write `unlimited` in the place of the number,
+with how long to wait between two tries:
+
+*Listing 10-19b: a call that is made until it works (main.leash)*
+
+```leash
+use roles { owner }
+
+api warehouse { url: "https://warehouse.example"
+  tool place(order: Text) -> Text post "/orders" "Hands an order to the warehouse."
+}
+
+main(order: Text = "A-17") -> Text {
+  call place(order: order) -> receipt: Text {
+    on fail transient { retry unlimited backoff 2s up to 5m }
+  }
+  return receipt
+}
+
+test "it is back after an hour" {
+  tool place fails "503 closed" then fails "503 closed" then returns "R-1"
+  run main() as owner
+  later 1h
+  expect result == "R-1"
+}
+```
+
+The waits are 2, 4, 8 seconds and so on, then five minutes each. Past five minutes a wait keeps no process: the run is parked, costs nothing,
+and goes on after a restart. `leash status` says what the last failure was, and when the next try is:
+
+```text
+1.1              ↻ receipt  retrying  [transient] HTTP 503: closed  (try 5 at 2026-12-24 07:23:08Z)
+```
+
+ A refusal of the service (`422`) is no `transient` failure, and ends the run as before. `retry unlimited` with no
+`backoff` and no `wait` does not compile: what fails at once would be tried again at once, for ever.
+
 ### A used-up quota: `quota`
 
 Port 7812 answers `429` with `rate limit reached`:

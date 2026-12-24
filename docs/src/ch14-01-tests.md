@@ -205,9 +205,9 @@ test "a question is answered" {
 ```
 
 ```text
-main.leash:21:8: test "a question is answered": no task `reply`
+main.leash:21:3: test "a question is answered": `task reply`: no task `reply`
       21 |   task reply returns "Order A-17 leaves our workshop tomorrow."
-         |        ^^^^^
+         |   ^^^^^^^^^^
 not checked until these are fixed: where each agent's failure goes, where text from outside goes
 1 error(s): nothing was run
 ```

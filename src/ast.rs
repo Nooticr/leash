@@ -449,10 +449,15 @@ impl Choice {
     }
 }
 
+/// `retry unlimited`: more attempts than waits of a second would see the end of
+/// in a week, and never without a wait between them.
+pub const UNLIMITED: u32 = 1_000_001;
+
 #[derive(Debug, Clone)]
 pub enum Action {
     Log(String),
     Notify(String, Vec<Part>),
+    /// How many more attempts; `retry unlimited` is `UNLIMITED` of them.
     Retry(u32),
     /// `escalate to senior`, or `escalate to senior(company, "high")`: once
     /// an agent is out of attempts, the task is given to this one, with all
@@ -735,7 +740,12 @@ impl Step {
                 }
             }
             Step::If(i) => out.push(&mut i.cond),
-            Step::Repeat(r) => out.push(&mut r.until),
+            Step::Repeat(r) => {
+                if let Width::Of(e, _) = &mut r.max {
+                    out.push(e);
+                }
+                out.push(&mut r.until);
+            }
             Step::Ensure(e, ..) => e.exprs_mut(&mut out),
             Step::Return(e, _) | Step::Yield(e, _) | Step::Let(_, e, _, _) => out.push(e),
             Step::Call(c) => {
@@ -3197,7 +3207,8 @@ pub struct AskStep {
     pub def: u32,
 }
 
-/// How many items of a loop are played side by side.
+/// How many items of a loop are played side by side, or how many rounds it
+/// may take.
 #[derive(Debug, Clone)]
 pub enum Width {
     Fixed(i64),
@@ -3351,7 +3362,7 @@ pub struct IfStep {
 pub struct Repeat {
     pub bind: Option<String>,
     /// The rounds `up to` allows: 0 when the loop says none (`unbounded`).
-    pub max: i64,
+    pub max: Width,
     pub unbounded: bool,
     pub until: Expr,
     pub src: String,
@@ -4409,6 +4420,10 @@ pub struct Endpoint {
     /// For an `api`: the header the key goes in, when it is not
     /// `Authorization: Bearer`.
     pub header: Option<String>,
+    /// For an `api`: the name the key goes under in the address
+    /// (`query: "api_key"` for `...?api_key=K`), for a service that takes it
+    /// in no header.
+    pub query: Option<String>,
     /// `headers { "Notion-Version": "2022-06-28" }`: what every request to
     /// the service says beside, the same each time.
     pub headers: Vec<Header>,

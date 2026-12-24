@@ -37,7 +37,7 @@ The form of the block:
 api <name> {
   url: "<base address>" | <VARIABLE>
   [key: <VARIABLE>]
-  [header: "<header name>"]
+  [header: "<header name>" | query: "<name>"]
   [headers { "<header name>": "<text>" | <VARIABLE> ... }]
   [timeout: <duration>]
   [quiet: <duration>]
@@ -54,7 +54,9 @@ api <name> {
   same place everywhere.
 - `key:` is the NAME of the variable that holds the token, never the token:
   a key written in quotes is refused. The key is sent as `Authorization:
-  Bearer ...`, or in the header `header:` names (`header: "X-Api-Key"`).
+  Bearer ...`, or in the header `header:` names (`header: "X-Api-Key"`). A service that
+  takes its key in the address says under which name: `query: "api_key"` sends
+  `...?q=tea&api_key=...`. That address is shown nowhere, neither in a message nor in the journal.
 - `headers { "Notion-Version": "2022-06-28" }` is what the service wants said in every
   request, whatever the call: a text, or the NAME of a variable (`"X-Org": ORG_ID`). `"Accept": "text/plain"` asks for
   another form of the answer, where the service offers several.
@@ -70,6 +72,23 @@ api <name> {
 - Each `tool` line is one request: its name, its inputs and their types,
   `->` and the type of its answer, then the method, the path and the
   description an agent is told.
+
+What an input is for is said in a `///` beside it, or on the line before. The agent is told it, with the default if there is one:
+
+```leash,fragment
+api search {
+  url: "https://serpapi.com/search.json"
+  key: SERPAPI_KEY
+  query: "api_key"
+  tool google(
+    question: Text,       /// what to look for, in a few words
+    most: Int = 5         /// how many results
+  ) -> Json get "?engine=google&q={question}&num={most}" "Search the web."
+}
+```
+
+The path may name an input otherwise than the service does (`q={question}`): the agent reads `question`. One that begins with `?`, or is empty
+(`get ""`), is the `url` itself.
 
 How a call becomes a request:
 
@@ -626,6 +645,14 @@ checks that would let a wrong result through (wrong results made from what the t
 
 Where the program knows the arguments, prefer a `call`: it is exact, and
 asks no model. Give a tool to an agent when choosing the call is the work.
+
+### Several calls in one turn
+
+A model often asks for several tools at once: the order, the customer and the stock, say. The ones that only read go out
+side by side, up to eight at a time, so three searches of two seconds take two seconds and not six. You write nothing for it.
+A tool that acts keeps its place: what was asked before it is done first, and what was asked after it waits. So do a call that a
+person approves, and one that a limit counts. The agent is given the answers in the order it asked, and `leash trace` shows them in that
+order.
 
 ### What the program gives itself: `refund(customer: order.customer)`
 

@@ -580,7 +580,17 @@ impl LiveHost {
         let mut tries = 0;
         loop {
             tries += 1;
-            let mut req = agent.request(&method, &url).timeout(call_limit(ep));
+            // The key of a service that takes it in the address is put there
+            // as the request leaves: no message has that address.
+            let keyed = match (&ep.query, &key_set) {
+                (Some(name), Some(k)) => {
+                    let joined = if url.contains('?') { '&' } else { '?' };
+                    Some(format!("{url}{joined}{}={}", encoded(name), encoded(k)))
+                }
+                _ => None,
+            };
+            let to = keyed.as_deref().unwrap_or(&url);
+            let mut req = agent.request(&method, to).timeout(call_limit(ep));
             // What the program says it takes; else JSON, or the file that
             // the tool answers.
             if !ep
@@ -596,7 +606,7 @@ impl LiveHost {
                 };
                 req = req.set("accept", if any { "*/*" } else { "application/json" });
             }
-            if let Some(k) = &key_set {
+            if let Some(k) = key_set.as_ref().filter(|_| keyed.is_none()) {
                 req = match &ep.header {
                     Some(h) => req.set(h, k),
                     None => req.set("authorization", &format!("Bearer {k}")),
@@ -758,7 +768,9 @@ impl LiveHost {
                 }
                 Err(e) if tries < most.min(3) && !nobody_home(&url, &e) => self.nap(tries * 2),
                 Err(e) => {
-                    return Err(crate::redact::text(&unreachable(&url, &e)));
+                    // It names the address, with the key that is in it.
+                    let why = crate::net::hide_in(&unreachable(to, &e));
+                    return Err(crate::redact::text(&why));
                 }
             }
         }

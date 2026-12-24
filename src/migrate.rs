@@ -250,7 +250,13 @@ fn declarations(file: &File) -> u32 {
                                     .unwrap_or_default()
                             })
                             .collect();
-                        format!(" api {:?} [{}]", e.header, tools.join(", "))
+                        let query = e.query.as_ref().map(|q| format!(" query {q:?}"));
+                        format!(
+                            " api {:?}{} [{}]",
+                            e.header,
+                            query.unwrap_or_default(),
+                            tools.join(", ")
+                        )
                     }
                     + &if e.contracts.is_empty() {
                         String::new()

@@ -83,7 +83,7 @@ fn asks_in(steps: &[Step]) -> Vec<String> {
         if let Step::Ask(a) = s {
             out.push(a.out_name.clone());
         }
-        out.extend(s.blocks().into_iter().flat_map(|b| asks_in(b)));
+        out.extend(s.blocks().into_iter().flat_map(asks_in));
     }
     out
 }
@@ -1447,6 +1447,37 @@ impl<'a> Checker<'a> {
                     format!("api `{}` has a `url`, and a tool whose whole address comes with the call: write that tool in an api of its own, with no `url`", e.name),
                 );
             }
+            if let Some(q) = &e.query {
+                let said = format!("api `{}`: `query: \"{q}\"`", e.name);
+                if e.key.is_none() && e.oauth.is_none() {
+                    self.err(
+                        e.line,
+                        format!("{said} says under which name the key goes in the address, and there is no key: `key: SERVICE_KEY`; what is the same in every request is written in the path, `get \"/search?lang=en\"`"),
+                    );
+                } else if e.header.is_some() {
+                    self.err(
+                        e.line,
+                        format!("{said}: the key goes in a header or in the address, not in both"),
+                    );
+                } else if q.is_empty()
+                    || q.contains(|c: char| c.is_whitespace() || "=&?#".contains(c))
+                {
+                    self.err(
+                        e.line,
+                        format!("{said}: the name alone, as in `query: \"api_key\"`"),
+                    );
+                }
+                for t in e
+                    .apis
+                    .iter()
+                    .filter(|t| t.inputs.iter().any(|(n, _)| n == q))
+                {
+                    self.err(
+                        t.line,
+                        format!("{said}, and tool `{}` has an input of that name: the key is the engine's to give", t.name),
+                    );
+                }
+            }
             if given && (e.key.is_some() || e.oauth.is_some() || e.x402.is_some()) {
                 self.err(
                     e.line,
@@ -1480,10 +1511,10 @@ impl<'a> Checker<'a> {
                             format!("tool `{}`: `{{{to}}}` is the whole address of its request, so `{to}` is a `Url`", t.name),
                         );
                     }
-                } else if !t.path.starts_with('/') {
+                } else if !t.path.is_empty() && !t.path.starts_with(['/', '?']) {
                     self.err(
                         t.line,
-                        format!("tool `{}`: the path starts with `/` (or is `{{to}}` alone, a `Url` the tool is given, in an api with no `url`)", t.name),
+                        format!("tool `{}`: the path starts with `/`, or with `?` when nothing but a query follows the `url` (or is `{{to}}` alone, a `Url` the tool is given, in an api with no `url`)", t.name),
                     );
                 }
                 if let Some(body) = &t.whole {
@@ -3059,6 +3090,14 @@ impl<'a> Checker<'a> {
                 );
                 continue;
             }
+            if matches!(name, "load_skill" | "read_skill_file") {
+                let one = self.f.skills.first().map_or("refunds", |s| s.name.as_str());
+                self.err(
+                    line,
+                    format!("`{name}` is how an agent asks for a skill, and no tool of the program: `expect loaded {one}`, `expect !loaded {one}`, `expect read {one} \"<file>\"`"),
+                );
+                continue;
+            }
             if !self.tools.contains(name) {
                 let known = self.tools.iter().copied();
                 let known = known.chain(self.f.handlers.iter().map(String::as_str));
@@ -3441,7 +3480,19 @@ impl<'a> Checker<'a> {
                 {
                     continue;
                 }
-                let hint = near(&name, known.iter().flatten().map(String::as_str));
+                let of_it = [
+                    "error",
+                    "err",
+                    "reason",
+                    "why",
+                    "message",
+                    "exception",
+                    "failure_message",
+                ];
+                let hint = match of_it.contains(&name.as_str()) {
+                    true => " (why it failed is `failure_reason`, and what kind of failure it is, `failure`)".into(),
+                    false => near(&name, known.iter().flatten().map(String::as_str)),
+                };
                 self.err(
                     line,
                     format!("{what} reads `{name}`, and nothing by that name exists here{hint}: {reads}"),
@@ -5091,6 +5142,9 @@ impl<'a> Checker<'a> {
                 self.err(line, format!("{what} takes one `{w}`"));
             }
         }
+        if backoffs == 0 && waits == 0 && acts.iter().any(crate::failure::for_ever) {
+            self.err(line, format!("{what}: `retry unlimited` says how long it waits between two tries, or what fails at once is tried again at once, for ever: `retry unlimited backoff 2s up to 5m`"));
+        }
         if (backoffs > 0 || waits > 0) && retries == 0 {
             self.err(
                 line,
@@ -5161,6 +5215,10 @@ impl<'a> Checker<'a> {
         let mut stage = 0;
         for a in acts {
             let (this, name) = match a {
+                a if crate::failure::for_ever(a) => {
+                    self.err(line, "`retry unlimited` is for a kind of failure that passes, and says how long it waits: `on fail transient { retry unlimited backoff 2s up to 5m }`".into());
+                    (0, "retry")
+                }
                 Action::Retry(_) => (0, "retry"),
                 Action::Escalate(_) => (1, "escalate"),
                 Action::Notify(..) => (2, "notify"),
@@ -6425,8 +6483,12 @@ impl<'a> Checker<'a> {
                     }
                 }
                 Step::Repeat(r) => {
-                    if !r.unbounded && r.max < 1 {
-                        self.err(r.line, "`repeat up to` needs at least 1 round".into());
+                    match &r.max {
+                        Width::Fixed(n) if !r.unbounded && *n < 1 => {
+                            self.err(r.line, "`repeat up to` needs at least 1 round".into());
+                        }
+                        Width::Fixed(_) => {}
+                        Width::Of(e, _) => self.names(e, scopes, &mut vec![], r.line),
                     }
                     // `round` is the loop's own counter: a value of that name
                     // from outside would be hidden without a word.
@@ -7475,6 +7537,17 @@ impl<'a> Checker<'a> {
     /// A workflow or a tool called as a function is: what each of them does
     /// is a step of its own, on the journal, and here is how it is written.
     fn own_step(&self, name: &str) -> Option<String> {
+        let steps = [
+            ("env", "let bucket = env(\"CLAIMS_BUCKET\")"),
+            ("now", "let at = now(\"ms\")"),
+            ("random", "let n = random(1, 6)"),
+            ("uuid", "let id = uuid()"),
+        ];
+        if let Some((_, step)) = steps.iter().find(|(n, _)| *n == name) {
+            return Some(format!(
+                "`{name}(...)` is a step of its own, and what it gives is kept with the run: `{step}`; what is made of it is on the next line"
+            ));
+        }
         let short = |n: &str| n.rsplit("::").next().unwrap_or(n).to_string();
         let given = |inputs: Vec<&str>| {
             let each: Vec<String> = inputs.iter().map(|i| format!("{i}: ...")).collect();
@@ -7895,6 +7968,16 @@ impl<'a> Checker<'a> {
                     if self.f.queue(n).is_some() {
                         self.err(line, format!("`{n}` is a queue, not a value: `for x in {n}.ready` goes through what is ready, `let f = {n}.figures()` reads how it stands (`f.open`, `f.ready`), and `let s = {n}.status(id)` how one item does (`s.state`)"));
                         return;
+                    }
+                    // The task is no value: what it hands in has a name.
+                    if let Some(t) = crate::memory::tasks(self.f)
+                        .into_iter()
+                        .find(|t| t.name == *n)
+                    {
+                        hint = format!(
+                            ": `{n}` is the task, and what it hands in is `{}`",
+                            t.out_name
+                        );
                     }
                     match self.no_shape(n) {
                         Some(why) => self.err(line, why),

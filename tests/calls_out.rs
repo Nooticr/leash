@@ -247,6 +247,116 @@ fn a_call_that_is_given_up_is_closed_at_the_other_end() {
 
 /// An address the engine will not send to is refused at once, however often
 /// the step may be tried again: no other try would be let through.
+/// `query: "api_key"`: a service that takes its key in the address is sent it
+/// there, and nothing else has it: no header, no message, no journal.
+#[test]
+fn a_key_may_go_in_the_address() {
+    std::env::set_var("LEASH_TEST_QUERY_KEY", "k-93 71/z");
+    let (port, asked) = service();
+    let src = |path: &str| {
+        format!(
+            r#"
+use roles {{ owner }}
+api search {{
+  url: "http://127.0.0.1:{port}"
+  key: LEASH_TEST_QUERY_KEY
+  query: "api_key"
+  tries: 1
+  tool find(q: Text) -> Text get "{path}" "Finds."
+  tool add(q: Text) -> Text once post "{path}" "Adds."
+}}
+main() -> Text {{
+  call find(q: "a b") -> r: Text
+  call add(q: "c") -> s: Text
+  return "{{r}}|{{s}}"
+}}
+"#
+        )
+    };
+    let end = play(&src("/said"), json!({}));
+    let Outcome::Done(said) = &end else {
+        panic!("{end:?}")
+    };
+    let all = asked.lock().unwrap().clone();
+    assert_eq!(all[0].0, "GET /said?q=a%20b&api_key=k-93%2071%2Fz");
+    assert_eq!(all[1].0, "POST /said?api_key=k-93%2071%2Fz");
+    assert_eq!(all[1].1, r#"{"q":"c"}"#);
+    let said = said.to_string().to_lowercase();
+    assert!(
+        !said.contains("authorization") && !said.contains("k-93"),
+        "{said}"
+    );
+    // Refused, and out of reach: the address is said without it.
+    let end = format!("{:?}", play(&src("/403"), json!({})));
+    assert!(end.contains("HTTP 403") && !end.contains("k-93"), "{end}");
+    let gone = src("/x").replace(&format!(":{port}"), ":9");
+    let end = format!("{:?}", play(&gone, json!({})));
+    assert!(
+        end.contains("could not be reached") && !end.contains("k-93") && !end.contains("71%2F"),
+        "{end}"
+    );
+
+    let src = src("/said");
+    refused(
+        &src.replace("  key: LEASH_TEST_QUERY_KEY\n", ""),
+        "there is no key",
+    );
+    refused(
+        &src.replace("  tries: 1\n", "  header: \"X-Key\"\n"),
+        "not in both",
+    );
+    refused(
+        &src.replace("\"api_key\"", "\"q\""),
+        "has an input of that name",
+    );
+    refused(
+        &src.replace("\"api_key\"", "\"api_key=\""),
+        "the name alone",
+    );
+}
+
+/// A `///` beside a tool's input is what an agent is told of it; a path that
+/// is a query alone asks at the api's own address.
+#[test]
+fn a_tool_says_what_its_inputs_are_for() {
+    let (port, asked) = service();
+    let src = format!(
+        r#"
+use roles {{ owner }}
+agent a {{ provider: http  model: "m"  url: "http://127.0.0.1:{port}/agent" }}
+api search {{
+  url: "http://127.0.0.1:{port}/said"
+  tool find(
+    question: Text,   /// what to look for
+    /// how many
+    /// results
+    most: Int = 5
+  ) -> Text get "?q={{question}}&n={{most}}" "Finds."
+  tool all() -> Text get "" "All of it."
+}}
+main() -> Text {{
+  agent: a
+  call find(question: "tea") -> r: Text
+  call all() -> s: Text
+  task look -> t: Text {{ goal: "Look"  tools: [find]  ensure t.words >= 1 }}
+  return t
+}}
+"#
+    );
+    let _ = play(&src, json!({}));
+    let all = asked.lock().unwrap().clone();
+    assert_eq!(all[0].0, "GET /said?q=tea&n=5");
+    assert_eq!(all[1].0, "GET /said");
+    let sent: Value = serde_json::from_str(&all[2].1).unwrap();
+    let find = (sent["tools"].as_array().unwrap().iter())
+        .find(|t| t["name"] == "find")
+        .unwrap_or_else(|| panic!("{sent:#}"))
+        .to_string();
+    for said in ["what to look for", "how many results", r#""default":5"#] {
+        assert!(find.contains(said), "{find}");
+    }
+}
+
 #[test]
 fn a_refused_address_is_not_tried_again() {
     let src = HOOKS.replace("POLICY", "").replace(

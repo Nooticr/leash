@@ -1383,7 +1383,9 @@ and the policy's gates, limits and approvals apply to it as `crm.add_note`.
 What its path names (`{email}`) goes into the path; its other inputs go in the
 query for `get` and `delete`, in a JSON body for `post`, `put` and `patch`.
 The key goes in `Authorization: Bearer`, or in the header named by `header:
-"X-Api-Key"`. What a service wants said in every request beside it goes in
+"X-Api-Key"`, or in the address under the name given by `query: "api_key"` (`...?q=tea&api_key=K`), for a service that takes it
+nowhere else: it is put there as the request leaves, and no message, journal or answer has that address. A path that is empty, or
+begins with `?`, is the `url` itself. What an input is for is said in a `///` beside it or on the line before, and an agent is told it. What a service wants said in every request beside it goes in
 `headers { "Notion-Version": "2022-06-28"  "X-Org": ORG_ID }`: a text, or the NAME of a
 variable; an MCP server's `tools` take it too, and so may be said `Accept`, for a service that answers in a form of its own
 (`"Accept": "application/vnd.github+json"`; `application/json` when unsaid). The key that names the call is sent as `Idempotency-Key`. An
@@ -2318,6 +2320,15 @@ address, and not one that is `cli`, built in or the engine's own. A person's
 the lint beside the other two rules: they refuse text that reaches a tool that
 acts, this refuses a task that can send what it read, to a tool that only
 reads, too.
+
+### The calls of one turn
+
+A model may ask for several tools in one answer. They are taken in the order it wrote them, and those that **only
+read** are made side by side, eight at a time at most: a tool that `reads` (a `get` of an `api`, one under the `reads:` of a
+set), a search of the web, a workflow offered as a tool whose steps do no more. A call that acts, that is made `once`, that
+somebody approves or that a limit of the policy counts by the hour keeps its place: the reads before it are made, then it, then
+what follows. The model is given the answers in the order it asked, and the journal keeps that order too, with
+`tools.together` for those that went out at once. Nothing is written for this in the program.
 
 ### The engine's own tools
 
@@ -4672,7 +4683,7 @@ Expressions are pure and small. Anything heavier is a tool.
 | lists | `.len`, `.first`, `.last`, `.at(n)` (from 1), `.sum`, `.contains(x)`, `.all(x => …)`, `.any(x => …)`, `.filter(x => …)`, `.map(x => …)`, `.join(", ")` |
 | types | `Type { ...source, field: v }` |
 
-Also: `range(1, 5)` (the numbers 1 to 5), `min(a, b)`, `max(a, b)`, `today`
+Also: `range(1, 5)` (the numbers 1 to 5, both included; 10,000 of them at most), `min(a, b)`, `max(a, b)`, `today`
 and `started` (the day and the moment the run began, the same however often it
 is played: the day in the run's time zone, *Whose day it is: `zone`* in §6,
 the moment in UTC).
@@ -4968,7 +4979,7 @@ back would have been taken. The run goes on, and says so at its end:
      main/plan       `plan.analysis`, `plan.tasks[].type`, `plan.tasks[].description`
      main/content[]  `content`  (3 results)
    to hold one: an `ensure` in its task (`leash test` says which wrong results get through);
-   to say a text is free: `unchecked: ok` in its task; `--unchecked fail` makes this a failure
+   to say a text is free: `unchecked: ok` beside its `ensure`; `--unchecked fail` makes this a failure
 ```
 
 - It is on the record: `task.done` carries `unchecked` (the texts), and
@@ -5669,7 +5680,9 @@ parallel {
   an arm, as for a `match` that gives a value, and the last arm has no `if`:
   it takes what the others left. `x = if … { … }` and `x = match … { … }`
   are the step when a branch holds a `yield`, and the value otherwise.
-- **`repeat up to N until …`**: at most N rounds. The condition is read at the
+- **`repeat up to N until …`**: at most N rounds. N is a number, or is worked out as the loop
+  begins (`repeat up to rounds until …`): less than 1 fails the run, and so does more than `limit
+  rounds` allows a loop that says no number, since a caller may have given it. The condition is read at the
   end of each round. If it still does not hold after the N-th, the workflow
   fails. Each round's tasks are told the condition, that their result must make
   it hold, the round number, and what every earlier round produced with what
@@ -6106,7 +6119,7 @@ stood for, and each limit says so when it is reached:
 | nesting | a default that asks for itself (`fn f(n: Int = f())`), and rules inside rules, are played by the engine's recursion | 200, fixed | write the recursion in the body of an `fn` |
 | the program's own depth | blocks written inside one another (`if`, `for`, a `task`); brackets, or `if`s that give a value, inside one another; operators or `.` in a row | 100; 200; 400, fixed: refused by the compiler, at the place | a workflow of its own for the inner blocks; a `let` for a part of a value |
 | `limit rounds` | the rounds of one `repeat until` with no `up to` | 1 000 if its steps call a model, a tool or a person; 1 000 000 if they only compute | `limit rounds N`, `limit rounds unlimited` |
-| `up to N` | the rounds of one `repeat up to N until` | what it says | its own number |
+| `up to N` | the rounds of one `repeat up to N until` | what it says; worked out, no more than `limit rounds` | its own number |
 | `limit turns` | model turns per run | none; 1 000 when the program has a `repeat until` with no `up to` that calls a model and no `limit turns` | `limit turns N` |
 | `limit money` | what a run spends | none | `limit money "2.00" USD` |
 | `budget` | credits and time of one workflow | none | the workflow's own `budget` |
@@ -6947,8 +6960,8 @@ holds.
 - `on fail <kind> { ... }` is written beside the plain `on fail`, in a workflow,
   an agent or a task, in any order; several kinds may share one
   (`on fail transient, quota { ... }`). A kind is written once in a level.
-- In a section, in this order: `retry n` (or `retry` alone, for one), with
-  `backoff 2s` after it; `wait 1h` (or `wait` alone: as long as the service
+- In a section, in this order: `retry n` (or `retry` alone, for one; `retry unlimited`, until it
+  works, which must say a `backoff` or a `wait`), with `backoff 2s` after it; `wait 1h` (or `wait` alone: as long as the service
   asked in `Retry-After`, or a minute); then `notify`, then one `ask` or
   `abort`. `escalate to` is the plain block's.
 - **A section that says only how to try again** (`retry`, `backoff`, `wait`) leaves the end to
@@ -9368,7 +9381,7 @@ task advise(problem: Text) -> fix: Text {
 }
 ```
 
-`similar(q)` takes a text; `top` (1 to 50, 3 if unsaid) says how many. As
+`similar(q)` takes a text; `top` (1 to 1,000, 3 if unsaid) says how many. As
 the task begins, every subject the memory holds (not erased) is turned into a
 vector from its record as a model reads it, the text too, and the nearest
 are given to the task as a list, as for a knowledge source (§3, *Or by
@@ -9950,7 +9963,7 @@ checks of task `t` have their record already (and that so many runs have gone
 by without being judged), so that a test can play a run that is passed over. `expect event` takes the journal's names: `task.done`,
 `task.attempt_failed`, `task.failed`, `ensure.failed`, `ensure.passed`, `should.asked`, `should.unmet`, `judge.voted`,
 `judge.sampled`, `task.candidate`, `candidate.dropped`, `candidate.picked`,
-`output.rejected`, `output.fixed`, `output.taken`, `tool.called`, `tool.denied`,
+`output.rejected`, `output.fixed`, `output.taken`, `tool.called`, `tools.together`, `tool.denied`,
 `context.trimmed`, `task.reused`, `gate.blocked`, `notify.sent`, `branch.taken`, `fail.given`, `memory.read`, `memory.forgotten`,
 `memory.written`, `knowledge.retrieved`, `data.masked`, `data.denied`,
 `spotlight.applied`, `task.made`, `workflow.made`, `made.refused`. `expect told describe "text"` holds if the agent of task
@@ -11751,7 +11764,7 @@ policy {
   weaker: what was played or decided is still in the program, at the same
   place, written the same way, fed the same way, framed the same way; what
   the run waits for is there and compatible. In addition, a run is moved by
-  itself only if it waits at a question or a `wait` (a run cut short, or
+  itself only if it waits at a question or a `wait`, for room under a limit (`else wait`) or for the moment of its next try (a run cut short, or
   held, goes on from where it is, on its version) and only if its own
   version is kept, so that what it waits for is compared with what it was.
   A run that fails the proof stays, and the reason is the compiler's own:
@@ -12488,7 +12501,7 @@ values, not the program's workers, so such an input must have a default.
 ```
 { "id": "e3f9a1c2b-…", "state": "running" | "waiting" | "done" | "failed" | "cancelled",
   "result": …,                       // when done: of the type the card gives
-  "error":  "…",                     // when failed
+  "error":  "…",                     // when failed; at an `open: yes` door, without what a service answered
   "why":    "…",                     // and the program's own words for it (`ensure … else "…"`), if it has some
   "cancelled":  { "by", "reason" },  // when stopped
   "cancelling": true,                // told to stop, and not there yet
@@ -12505,7 +12518,8 @@ the journal stay with the owner's routes.
 
 **Beginning a run.** `POST` with `{"inputs": {…}}`, held to the workflow's
 inputs as any launch is: a missing one, an unknown one or one of the wrong
-type is a `400` that says which, before a run exists. The answer is `201`
+type is a `400` that says which, before a run exists. So is a field of the body beside `inputs`: what the
+endpoint would pass over in silence, its caller believes was read. (`POST /runs` does the same; a `route`, whose body is its own, passes over what it has no input for.) The answer is `201`
 with the run and a `Location`. A call that must not begin two runs sends
 `Idempotency-Key: <its own name for the request>`: asked again under the
 same key, the endpoint answers `200` with the run it had begun; under the
@@ -12563,7 +12577,7 @@ a result that is a text; the models that hear, speak and draw answer whole.
 
 **Events** (`text/event-stream`): `said`, `step` (a task began or ended, by
 name), `ask`, `answered`, `waiting`, `done`, `failed`, `cancelled`. Each has an `id`;
-`Last-Event-ID` takes the feed up from where a reader lost it. The feed
+`Last-Event-ID: N`, or `?after=N` in the address, takes the feed up from where a reader lost it. The feed
 ends when the run does. A `POST` that says `Accept: text/event-stream` begins
 the run and is answered with its feed, the first event of which is `started`,
 with the `run`'s id: one request from the question to the end of the answer.
@@ -12981,8 +12995,8 @@ site may not, unless `origins` names it. Nothing is cached (`cache-control: no-s
 again from it after a crash. The connection that asked is gone by then, and
 nobody hears its answer. `keep journals last 1000` keeps so many of them.
 
-**Limits.** 1 MB of body, 16 MB where the route takes a file; no
-answer in pieces (an `expose` sends one as it is written); `leash test` plays the workflow, not the address.
+**Limits.** 1 MB of body, 16 MB where the route takes a file;
+`leash test` plays the workflow, not the address.
 
 **Text in a page.** `text.escape_html` writes `& < > " '` so that they are shown. `text.to_html`
 reads Markdown (headings, paragraphs, lists, quotes, tables, code, rules; bold, italic, struck out,
@@ -13404,7 +13418,8 @@ its `addr`, `path` and `state` (`running`, `retrying`, `waiting`, `done`,
 `turns`, `input_tokens`, `output_tokens`, `ms` (the model's and the tools'),
 `ensures` (`{"ensure", "passed", "why", "attempt"}`, each check made),
 `output` (what it handed in or was answered, its first 500 characters),
-`asks` (the questions open at it) and `failure` (`{"kind", "reason"}`). With
+`asks` (the questions open at it), `failure` (`{"kind", "reason"}`) and, for a
+`retrying` one that is held back, `next_try` (`{"attempt", "at"}`, the moment in milliseconds). With
 the program named, or the one of the directory, on the version the run is
 on, it adds `graph`: the workflow the run plays, as `leash plan` gives it,
 each step with its `state` (`done`, `running`, `waiting`, `failed`,

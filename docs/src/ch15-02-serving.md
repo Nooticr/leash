@@ -888,7 +888,7 @@ workflow refund_request(order: Text, cents: Int) -> Text {
   it, `429` with `Retry-After`.
 - **`wait: 20s`**: how long a call may be held waiting for the run to move, if
   it asks to be: `?wait=20` in its address, or a header `Prefer: wait=20`. One
-  that does not ask is answered at once.
+  that does not ask is answered at once, with a run that has only begun: `wait:` alone holds nobody.
 - `origins: ["https://app.example.com"]` lets pages of those origins call it
   from a browser.
 
@@ -1593,7 +1593,8 @@ curl -s localhost:7702/mcp -H "Authorization: Bearer k1" -d '{
 ```
 
 - **The answer is the result**, in `content`, once the run is `done`; the run itself, with its `state`, is in
-  `structuredContent`. A run that takes longer than the endpoint's `wait` goes on by itself, and the
+  `structuredContent`. Where the workflow also spoke (`say`), showed something (`show`) or made files, `content` holds the whole run as JSON,
+  so that an assistant which reads `content` alone misses nothing: leave these out of a workflow whose bare result is wanted there. A run that takes longer than the endpoint's `wait` goes on by itself, and the
   assistant is told to look at it again with `run_look`, a tool that is there
   beside yours, like `run_answer` and `run_cancel`.
 - **What it asks goes to the person**, when their client can ask them: they are

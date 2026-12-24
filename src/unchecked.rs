@@ -143,7 +143,7 @@ pub fn said(all: &[Unchecked]) -> Vec<String> {
             .to_string(),
     );
     out.push(
-        "   to say a text is free: `unchecked: ok` in its task; `--unchecked fail` makes this a failure"
+        "   to say a text is free: `unchecked: ok` beside its `ensure`; `--unchecked fail` makes this a failure"
             .to_string(),
     );
     out

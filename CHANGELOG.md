@@ -19,6 +19,12 @@ that takes a file, nor one whose agents are shown a caller's text and can see pi
   `LEASH_FILES=/srv/plans` lets it read from other folders.
 - A `remote` agent is sent files, and what it makes comes back: neither side needs the other's disk.
 
+**Security: texts sent to the wrong place, and an address written down.** Both are in 2.8.0.
+- An agent that `does: embedding` and whose `url:` is a variable (`url: EMBED_URL`) sent its texts and its key to `api.openai.com`, and not to the server
+  the variable names. If you have one, change its key. Agents that write, and an address between quotes, were not concerned.
+- A key that is part of an address held in a variable (a Telegram bot's, a chat's webhook) was written in the journal and in
+  what people are told when a call to it was refused. It is written nowhere now.
+
 **A workflow can know who is calling: `expose "/orders" as customer { signed_in: "https://login.example.com" for "orders-api"  claims: { person: "sub" } }`.**
 - The endpoint, the `route` or the MCP tool takes the token that a person got where they signed in (Auth0, Entra ID, Okta, Keycloak, Cognito, Google: any
   OpenID Connect or OAuth place that publishes its keys), and checks its signature, whom it is from, whom it is for and until when it is good.
@@ -38,6 +44,49 @@ that takes a file, nor one whose agents are shown a caller's text and can see pi
 The body is the words, as they are written: what a page reads with `fetch` alone. An answer that a check refuses after it has begun, or a
 run that fails, breaks the body off without its end, so nobody takes half an answer for a whole one. With `reply: json` the caller is sent
 the same events as from an `expose`.
+
+**The calls of one turn go out side by side.** A model that asks for three searches in one answer waited for each in turn. Those that only read
+are sent together now, up to eight at a time, sub-agents offered as tools too. A call that acts, that somebody approves or that a limit counts keeps
+its place, and the journal keeps the order the model wrote them in (`tools.together` names those that went at once).
+
+**A service that takes its key in the address: `query: "api_key"`.** It is put there as the request leaves, and stands in no message and no journal. A tool may call
+the `url` itself (`get "?engine=google&q={question}"`), and a `///` beside a tool's input is told to the agent.
+
+**Try until it works: `on fail transient { retry unlimited backoff 2s up to 5m }`.** Only for a kind of failure, and only with a wait between two tries. `leash status`
+says that such a step is `retrying`, with the moment of the next try, where a `call` that was held back read `failed`.
+
+**The most rounds of a loop may be worked out: `repeat up to rounds until …`.** The number is held to `limit rounds`, since a caller may have given it. What a loop
+hands out after `until answer != none { … yield answer }` is no longer said to be perhaps `none`.
+
+**A run needs only the keys it uses.** Where the agent is chosen as the run goes (`by: if hard then opus else haiku`), a key is looked at in the turn of the agent that was
+chosen, and not for every agent the program has.
+
+**A test says what an agent did not load: `expect !loaded refunds`, `expect !read refunds "terms.md"`**, and how often (`2 times`).
+
+**Cancelling a run cuts its model short.** What it was writing is not waited for; a tool that was called is.
+
+**What a program meets in tests is closer to a run.** These may turn a test that passed into one that fails, and each names the line:
+- a run that failed, where no line of the test says that it does (`expect failed "…"`), fails the test;
+- a 404 is `none` for a tool whose answer may be `none`;
+- a wait between two tries of more than 100 seconds is passed with `later`; a step tried a thousand times ends the test.
+
+**An endpoint refuses what it would not read.** A body with a field beside `inputs`, or an input the workflow has none of, is a `400` at an `expose` and at `POST /runs`:
+it was passed over in silence. Where anybody may call (`open: yes`), a run that failed no longer repeats what a service answered.
+
+**Smaller things the eighth readers met.**
+- A server takes up the runs of one that died within 30 seconds, and not at its next full look, ten minutes later.
+- A sliding limit is exact when many calls come at the same moment: a few too many went through.
+- `leash versions migrate` moves a run that waits for room under a limit, or for its next try.
+- `hold account(id) within wait * 1s { … }`: the time is worked out.
+- `recall` and a task's `similar(…)` take `top` up to 1,000, and the vouch of a memory that a step reads covers its fields.
+- An `api` whose `url:` has a query (`…?key=…` in a variable) keeps it beside what its tools send. A webhook that sends its JSON as a form is read.
+- `HttpReply` may say more of its type (`text/plain; version=0.0.4`); a wrong one is refused in the step that returns it.
+- `GET …/events?after=N` goes on from an event, for a reader that cannot send a header.
+- Pages written in another alphabet than UTF-8 are read as what they are.
+- `leash emit` says which key is missing before it takes the signal, `leash run --quiet` asks nothing and exits with 2, and `leash doctor` looks at the keys a run may need.
+- `leash costs` and the page of a run count a call once.
+- The checker says what to write for `env("X")` inside a text, for `{error}` in a hook, for a task's name used as its result, and points at the line at fault in tests and in
+  texts of several lines.
 
 **A model that was lost is asked again where it was.** An agent that had made nine calls and lost its provider before the tenth began its task
 anew on the next attempt, calls and all. It goes on now: `on fail transient { retry 3 }` asks for the turn that was lost, with the

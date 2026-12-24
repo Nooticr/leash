@@ -208,7 +208,7 @@ LEASH_NATS_CA=nats/ca.pem LEASH_NATS_NKEY=keys/care.seed \
 ```
 
 ```text
-leash: employees/care/.env holds keys and can be read by other accounts of this machine: `chmod 600 employees/care/.env`
+leash: employees/care/.env can be read by the other accounts of this machine, and what keys it holds with it: `chmod 600 employees/care/.env`
 agent writer             ANTHROPIC_API_KEY          set, from employees/care/.env
 agent writer             anthropic claude-haiku-5-5
 transport tls://nats.example.com:4222

@@ -325,7 +325,13 @@ pub fn read(hook: &Webhook, headers: &Headers, body: &[u8]) -> Result<Event, Str
         t.to_ascii_lowercase()
             .starts_with("application/x-www-form-urlencoded")
     });
-    let body: Value = if is_form {
+    // `curl -d '{...}'` calls its body a form, whatever it holds: JSON that is
+    // whole is read as what it is.
+    let json = |b: &[u8]| serde_json::from_slice::<Value>(b).ok();
+    let whole = json(body).filter(Value::is_object);
+    let body: Value = if let Some(v) = whole {
+        v
+    } else if is_form {
         let f = form(body);
         // A form with the event in one field, as JSON: a button pressed in
         // Slack, or a GitHub webhook set to send forms.
@@ -645,6 +651,21 @@ mod tests {
         list.iter()
             .map(|(k, v)| (k.to_ascii_lowercase(), v.to_string()))
             .collect()
+    }
+
+    /// `curl -d '{...}'` says its body is a form.
+    #[test]
+    fn json_sent_as_a_form_is_read_as_json() {
+        let h = heads(&[("Content-Type", "application/x-www-form-urlencoded")]);
+        let e = read(
+            &hook("standard"),
+            &h,
+            br#"{"type": "contact.created", "n": 1}"#,
+        )
+        .unwrap();
+        assert_eq!(e.body["n"], 1);
+        let e = read(&hook("slack"), &h, b"command=%2Fdeploy&text=now").unwrap();
+        assert_eq!(e.body["text"], "now");
     }
 
     /// The values GitHub gives to test an implementation with.

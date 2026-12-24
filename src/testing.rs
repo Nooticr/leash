@@ -3617,20 +3617,17 @@ fn play_run<'f>(
                     Expectation::ReadSkill(_, path) => path.as_str(),
                     _ => "SKILL.md",
                 };
-                let hit = journal.events.iter().any(|ev| {
+                let (who, did) = match e {
+                    Expectation::Loaded(_) => (format!("skill `{n}` was"), "loaded"),
+                    _ => (format!("`{want}` of skill `{n}` was"), "read"),
+                };
+                counted(&who, did, &|ev| {
                     ev["kind"] == "tool.returned"
                         && ev["data"]["by"] == "skill"
                         && ev["data"]["ok"] == true
                         && ev["data"]["skill"] == n.as_str()
                         && ev["data"]["file"] == want
-                });
-                if hit {
-                    None
-                } else if matches!(e, Expectation::Loaded(_)) {
-                    Some(format!("skill `{n}` was never loaded"))
-                } else {
-                    Some(format!("`{want}` of skill `{n}` was never read"))
-                }
+                })
             }
             Expectation::Rule(name, level) => {
                 let last =

@@ -564,8 +564,8 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   one that has been sent is waited for, however long it takes, and the run goes
   on after it. What a way did outside is not undone. Neither a race nor a loop
   may be left with `break` from inside one of its ways. In a `parallel`, a step
-  that fails stops the others where they are: a wait or a question ends, a call
-  or a model's turn already sent is waited for, and no later step begins.
+  that fails stops the others where they are: a wait, a question or a model's turn ends, a call
+  already sent is waited for, and no later step begins.
 - **A workflow that runs itself** says how deep (`depth: 6`, 32 at most): work as deep as
   its data goes through a `queue`, or an `fn` that calls itself.
 - **`now()`** is read to the second, or with `now("ms")` to the millisecond; the moment of a signal is to be carried

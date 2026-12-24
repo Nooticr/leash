@@ -636,7 +636,8 @@ The forms:
 
 ### `up to N`: a loop with a ceiling
 
-`repeat up to N until` plays at most N rounds. If the condition still does
+`repeat up to N until` plays at most N rounds. N is a number, or a value of the run: `repeat up to rounds until`,
+where `rounds` may be an input. If the condition still does
 not hold after the Nth, the workflow fails, and says so:
 
 *Listing 3-52: a loop with at most five rounds (double/main.leash)*

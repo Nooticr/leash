@@ -594,6 +594,11 @@ pub fn skips(acts: &[Action]) -> bool {
     acts.iter().any(|a| matches!(a, Action::Skip))
 }
 
+/// `retry unlimited`: tried again until it works.
+pub fn for_ever(a: &Action) -> bool {
+    matches!(a, Action::Retry(n) if *n >= crate::ast::UNLIMITED)
+}
+
 pub fn retries(sect: &[Action]) -> Retries {
     let mut r = Retries {
         count: 0,

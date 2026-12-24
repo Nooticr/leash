@@ -328,7 +328,7 @@ task is `let reply = task "A short, kind reply to: {message}"`, with no
    would have ended this run the same way
      main/reply  `reply`
    to hold one: an `ensure` in its task (`leash test` says which wrong results get through);
-   to say a text is free: `unchecked: ok` in its task; `--unchecked fail` makes this a failure
+   to say a text is free: `unchecked: ok` beside its `ensure`; `--unchecked fail` makes this a failure
 ```
 
 `leash run --unchecked fail` turns that into exit code `4`, for a pipeline

@@ -98,8 +98,17 @@ fn parse(src: &str) -> Program {
 
 /// What a program gives, run for real: its result, or why it failed.
 fn run(src: &str) -> Result<Value, String> {
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    // What is kept between runs stands beside the journal: with none, it
+    // would be written in the folder the tests are run from.
+    let dir = std::env::temp_dir().join(format!("leash-commerce-{}-{n}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
     let p = parse(src);
-    let r = Engine::new(&p, LiveHost::new(&p.file)).run(None, &json!({}), &json!({}), "");
+    let r = Engine::new(&p, LiveHost::new(&p.file))
+        .journal(dir.join("run.jsonl").to_str().unwrap())
+        .run(None, &json!({}), &json!({}), "");
+    let _ = std::fs::remove_dir_all(&dir);
     match r.map(|r| r.outcome) {
         Ok(Outcome::Done(v)) => Ok(v),
         other => Err(format!("{other:?}")),

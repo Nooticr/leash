@@ -9,7 +9,7 @@ pub const WORKED_OUT: &str = "worked_out";
 
 use crate::ast::*;
 use crate::expr::type_name;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// A type, or "not known before the run".
 type Ty = Option<Type>;
@@ -30,6 +30,9 @@ struct Typer<'a> {
     /// Beside each open `yields`: whether anything yielded there holds two
     /// kinds of choice, so the name the block binds carries the mark.
     yield_mix: Vec<Option<String>>,
+    /// What a loop gave that ends only on a value: typed as one, though a
+    /// program that still asks whether it is none is not refused for it.
+    surely: HashSet<String>,
     /// The expression typed last, when it is a text written out (or a list
     /// of them): the one thing that can stand where one of a few texts is
     /// wanted without being of that type.
@@ -455,6 +458,7 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         performers: vec![],
         yields: vec![],
         yield_mix: vec![],
+        surely: HashSet::new(),
         lit: None,
         mixed: HashMap::new(),
         kinds: HashMap::new(),
@@ -3922,6 +3926,7 @@ impl<'a> Typer<'a> {
                         }
                         Some(t) => {
                             self.never_none(
+                                    Some(l),
                                     line,
                                     format!(
                                         "the left of `{}??` is {}, which is never none: `??` has nothing to stand in for",
@@ -3934,10 +3939,11 @@ impl<'a> Typer<'a> {
                         None => b,
                     },
                     "==" | "!=" if none_written(l) || none_written(r) => {
-                        let other = if none_written(l) { &b } else { &a };
+                        let (other, asked) = if none_written(l) { (&b, r) } else { (&a, l) };
                         if let Some(t) = other {
                             if !matches!(t, Type::Optional(_)) {
                                 self.never_none(
+                                    Some(asked),
                                     line,
                                     format!(
                                         "`{op} none` is asked of {}, which is never none: only a type written with `?` may be",
@@ -4772,8 +4778,9 @@ impl<'a> Typer<'a> {
     /// What is asked whether it is none, or given something in place of
     /// none, and never is. Not said in a test, where every value is read as
     /// if it were there.
-    fn never_none(&mut self, line: usize, m: String) {
-        if !self.tests {
+    fn never_none(&mut self, of: Option<&Expr>, line: usize, m: String) {
+        let spared = matches!(of, Some(Expr::Var(n)) if self.surely.contains(n));
+        if !self.tests && !spared {
             self.err(line, m);
         }
     }
@@ -4959,6 +4966,7 @@ impl<'a> Typer<'a> {
                     serde_json::Value::Null => {
                         if !matches!(t, Type::Optional(_)) {
                             self.never_none(
+                                None,
                                 line,
                                 format!(
                                     "this arm takes `none`, and what is matched is {}, which is never none",
@@ -5106,6 +5114,16 @@ impl<'a> Typer<'a> {
         line: usize,
     ) -> Ty {
         let whole = self.expr(of, scopes, locals, line);
+        // Still asked whether it is none, where it surely is not.
+        let asked = |p: &Pattern| matches!(p, Pattern::Lit(serde_json::Value::Null));
+        let whole = match of {
+            Expr::Var(n)
+                if self.surely.contains(n) && arms.iter().any(|a| a.pats.iter().any(asked)) =>
+            {
+                whole.map(|t| Type::Optional(Box::new(t.solid().clone())))
+            }
+            _ => whole,
+        };
         let skip = ruled.unwrap_or(0);
         // `lead?.company`, written by the parser as a `match` on the lead.
         let chained = matches!(arms, [_, Arm { pats, .. }]
@@ -5113,6 +5131,7 @@ impl<'a> Typer<'a> {
         if chained {
             if let Some(t) = whole.as_ref().filter(|t| !matches!(t, Type::Optional(_))) {
                 self.never_none(
+                    Some(of),
                     line,
                     format!(
                         "`{}?.` is asked of {}, which is never none{}: a plain `.` reads it",
@@ -6484,16 +6503,34 @@ impl<'a> Typer<'a> {
                 }
             }
             Step::Repeat(r) => {
+                if let Width::Of(e, _) = &r.max {
+                    let got = self.expr(e, scopes, &mut vec![], r.line);
+                    self.fits(&got, &Type::Int, r.line, "how many rounds `up to` allows");
+                }
                 let mut round = carried(&r.steps);
                 round.insert("round".to_string(), Some(Type::Int));
+                // `found = repeat until answer != none { ... yield answer }`:
+                // the loop ends on an answer, so `found` is one.
+                let handed = handed_at_its_end(&r.steps);
+                let mut sure: Option<Type> = None;
                 let (made, yielded_mix) =
                     self.rounds(&r.steps, round, scopes, &mut |own, scopes| {
                         own.steps(&r.steps, scopes, out, wf);
                         let cond = own.expr(&r.until, scopes, &mut vec![], r.line);
                         own.boolean(&cond, r.line, &format!("`until {}`", r.src));
+                        let known = own.known(&r.until, true, scopes, &[]);
+                        sure = known
+                            .into_iter()
+                            .find(|(n, _)| handed == Some(n.as_str()))
+                            .and_then(|(_, t)| t);
                     });
                 if let Some(b) = &r.bind {
-                    bind(scopes, b, made, yielded_mix);
+                    if let (Some(t), Some(Type::Optional(_))) = (&sure, &made) {
+                        if !matches!(t, Type::Optional(_)) {
+                            self.surely.insert(b.clone());
+                        }
+                    }
+                    bind(scopes, b, sure.or(made), yielded_mix);
                 }
             }
             Step::WaitSignal(w) => {
@@ -7079,6 +7116,26 @@ impl<'a> Typer<'a> {
             Step::Break(_) | Step::Continue(_) => {}
         }
     }
+}
+
+/// The one name a loop's round hands out, where every round that is played to
+/// its end does and none ends the loop before (`break`).
+fn handed_at_its_end(steps: &[Step]) -> Option<&str> {
+    fn hidden(steps: &[Step]) -> bool {
+        steps.iter().any(|s| {
+            matches!(s, Step::Yield(..) | Step::Break(_)) || s.blocks().iter().any(|b| hidden(b))
+        })
+    }
+    let mut handed = None;
+    for s in steps {
+        match s {
+            Step::Yield(Expr::Var(name), _) if handed.is_none() => handed = Some(name.as_str()),
+            Step::Yield(..) | Step::Break(_) => return None,
+            s if s.blocks().iter().any(|b| hidden(b)) => return None,
+            _ => {}
+        }
+    }
+    handed
 }
 
 /// What `isolated as lost` names: where each was in the list, why it failed

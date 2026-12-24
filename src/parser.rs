@@ -2566,17 +2566,22 @@ impl<'s> Parser<'s> {
         Ok(params)
     }
 
-    /// `max_results: Int = 5`, with its comma: an input of a tool, and what
-    /// it is where a call leaves it out.
+    /// `max_results: Int = 5`, with its comma: an input of a tool, what it
+    /// is where a call leaves it out, and what `///` says of it.
     fn tool_input(&mut self, t: &mut ApiTool) -> PResult<()> {
+        let mut said = self.docs_before();
         let name = self.ident()?;
         self.expect_sym(":")?;
         t.inputs.push((name.clone(), self.ty()?));
         if self.eat_sym("=") {
             t.optional.push(name.clone());
-            t.defaults.push((name, self.expr()?));
+            t.defaults.push((name.clone(), self.expr()?));
         }
         self.eat_sym(",");
+        said.extend(self.doc_after());
+        if !said.is_empty() {
+            t.about.push((name, said.join(" ")));
+        }
         Ok(())
     }
 
@@ -3519,6 +3524,8 @@ impl<'s> Parser<'s> {
                     ));
                 }
                 e.header = Some(name);
+            } else if self.setting("query")? {
+                e.query = Some(self.string()?);
             } else if self.is_kw("headers") && matches!(self.peek_n(1), Tok::Sym("{" | ":")) {
                 self.headers(&mut e.headers)?;
             } else if self.is_kw("oauth") && matches!(self.peek_n(1), Tok::Sym("{")) {
@@ -4650,8 +4657,9 @@ impl<'s> Parser<'s> {
         let named = matches!(self.peek_n(at + 1), Tok::Ident(_));
         // `cancelled account("ana")`, `told account("ana") "..."`: another run.
         let to_run = matches!(self.peek_n(at + 2), Tok::Sym("("));
-        let of = ["event", "begun", "emitted", "notified"]
+        let of = ["event", "begun", "emitted", "notified", "loaded"]
             .into_iter()
+            .chain(["read"].into_iter().filter(|_| text(2)))
             .chain(["cancelled", "told"].into_iter().filter(|_| to_run))
             .find(|w| named && self.is_kw_at(at, w))
             .or(said.then_some("said"))
@@ -4670,6 +4678,11 @@ impl<'s> Parser<'s> {
                     false => None,
                 };
                 Expectation::Event(kind, step)
+            }
+            "loaded" => Expectation::Loaded(self.ident()?),
+            "read" => {
+                let skill = self.ident()?;
+                Expectation::ReadSkill(skill, self.string()?)
             }
             "begun" => Expectation::Begun(self.seen()?),
             "emitted" => Expectation::Emitted(self.seen()?),
@@ -5452,16 +5465,6 @@ impl<'s> Parser<'s> {
                     self.bump();
                     self.bump();
                     Expectation::NotCalled(self.seen()?)
-                } else if self.is_kw("loaded") && matches!(self.peek_n(1), Tok::Ident(_)) {
-                    self.bump();
-                    Expectation::Loaded(self.ident()?)
-                } else if self.is_kw("read")
-                    && matches!(self.peek_n(1), Tok::Ident(_))
-                    && matches!(self.peek_n(2), Tok::Str(_))
-                {
-                    self.bump();
-                    let skill = self.ident()?;
-                    Expectation::ReadSkill(skill, self.string()?)
                 } else if self.is_kw("rule") && matches!(self.peek_n(1), Tok::Ident(_)) {
                     self.bump();
                     let name = self.ident()?;
@@ -9622,10 +9625,14 @@ impl<'s> Parser<'s> {
             } else if self.eat_kw("retry") {
                 // `retry 3`, or `retry` alone for one; `retry 3 backoff 2s`
                 // waits 2s before the first retry, 4s before the second...
-                let n = if matches!(self.peek(), Tok::Int(_)) {
-                    self.int()? as u32
-                } else {
-                    1
+                let n = match self.peek().clone() {
+                    // A count, up to a million; more is no count any more.
+                    Tok::Int(n) if (0..i64::from(UNLIMITED)).contains(&n) => self.int()? as u32,
+                    Tok::Int(_) => {
+                        return self.stop("so many tries are no count any more: `retry unlimited backoff 2s up to 5m` goes on until it works")
+                    }
+                    _ if self.eat_kw("unlimited") => UNLIMITED,
+                    _ => 1,
                 };
                 v.push(Action::Retry(n));
                 if self.eat_kw("backoff") {
@@ -11572,11 +11579,24 @@ impl<'s> Parser<'s> {
         // condition holds, and the policy's `limit rounds` stands over it.
         let unbounded = !self.is_kw("up");
         let max = if unbounded {
-            0
+            Width::Fixed(0)
         } else {
             self.expect_kw("up")?;
             self.expect_kw("to")?;
-            self.int()?
+            match (self.peek().clone(), self.peek_n(1)) {
+                (Tok::Int(n), next) if !matches!(next, Tok::Sym(s) if *s != "{") => {
+                    self.bump();
+                    Width::Fixed(n)
+                }
+                // Worked out as the loop begins: `repeat up to rounds until ...`.
+                _ if self.is_kw("until") || self.is_sym("{") => {
+                    return self.err("`up to` is followed by the most rounds the loop takes: `repeat up to 3 until ...`")
+                }
+                _ => {
+                    let (e, src) = self.head(Self::expr_src)?;
+                    Width::Of(e, src)
+                }
+            }
         };
         self.most_rounds()?;
         if !self.eat_kw("until") {

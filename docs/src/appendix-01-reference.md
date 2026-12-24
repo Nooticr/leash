@@ -538,7 +538,8 @@ Lead { name: "Ana", size: 3 }   // a value of the type Lead
 
 - An `Int` is whole, 64 bits, and `7 / 2` is `3`. A `Number` is written with
   a point and worked out in decimal: `7.0 / 2` is `3.5` and `0.1 + 0.2` is
-  `0.3`. It keeps 15 digits. An `Int` may stand where a `Number` is expected;
+  `0.3`. It keeps 15 digits, at most 18 of them after the point, and is under
+  10^15: `0.000000001 * 0.000000003` has no digit left, and is 0. An `Int` may stand where a `Number` is expected;
   the other way takes `.round`, `.floor` or `.ceil`.
 - A record is written `Type { field: value, ... }`. A field named alone
   takes the value of the name: `{ name }` is `{ name: name }`.
@@ -832,7 +833,7 @@ main {
 
 | Function | Gives |
 |---|---|
-| `range(a, b)` | `List<Int>`: the numbers `a` to `b` |
+| `range(a, b)` | `List<Int>`: the numbers `a` to `b`, both included, 10,000 of them at most |
 | `min(a, b)`, `max(a, b)`, `abs(n)`, `pow(n, e)` | `Int` |
 | `div_round(a, b)` | `Int`: `a / b` to the nearest, a half away from zero |
 | `scaled(text, places)` | `Int?`: the number a text writes, times ten to the places (`scaled("1 060,00 €", 2)` is `106000`) |
@@ -2405,7 +2406,7 @@ api <name> {
   url: "<base address>" | <VARIABLE>
   [key: <VARIABLE> | oauth { token: "<sign-in address>" client: <VARIABLE> secret: <VARIABLE> [refresh: <VARIABLE>] [scopes: ["<scope>", ...]] }]
   [x402 { wallet: <VARIABLE> network: "<network>" asset: "<token>" currency: <CODE> }]
-  [header: "<header name>"]
+  [header: "<header name>" | query: "<name>"]
   [headers { "<header name>": "<text>" | <VARIABLE> ... }]
   [timeout: <duration>]
   [quiet: <duration>]
@@ -2425,7 +2426,8 @@ server. Each tool is one request. What the path names (`{email}`) goes into
 the path, percent-encoded as one segment; other inputs go in the query for
 `get` and `delete`, and in a JSON body for `post`, `put` and `patch`. `body payload` sends that
 one input as the whole body, as it is, and the others in the query. The key
-is sent as `Authorization: Bearer …`, or in the header `header:` names. `headers` are said in every
+is sent as `Authorization: Bearer …`, in the header `header:` names, or in the address under the name `query:` gives (`...?api_key=…`,
+shown nowhere). A `///` beside an input says what it is for, to the agent. A path that is empty or begins with `?` is the `url` itself. `headers` are said in every
 request beside it. With `oauth`, the engine signs in for a token and sends that. With `x402`, it pays a
 service that asks for money by the call, no more than the tool's `pay: Money`
 (see [Agents that buy](ch08-04-buying.md)). A
@@ -3480,7 +3482,7 @@ main(name: Text = "Ana") {
 | `fix: <expression>` | applied by the engine to the result before it is checked (`fix: line.trim`); several in turn |
 | `example: <value>` | one result of the right form, shown as form, not as the answer |
 | `empty: ok` | an empty text is a result; without it one is refused, or `none` for a `Text?` |
-| `unchecked: ok` | for a task that writes no `ensure`: its result is free, taken as handed in, and not reported as unchecked. Beside an `ensure` it changes nothing |
+| `unchecked: ok` | for a result that is one of a few texts, or true or false: taken as handed in, with no `ensure`. Beside an `ensure`, for a text it does not read: that text is free, is not listed at the end of the run, and passes `--unchecked fail` |
 | `within: 2m` | how long one attempt may take, its turns and its tools together (1s to 1 day; `within: n * 1s` is worked out); past it, a `transient` failure |
 | `quiet: 20s` | how long its model, or a tool it calls, may say nothing at all (1s to 1 day; `quiet: n * 1s` is worked out), in the place of what they say themselves; past it, a `transient` failure |
 | `reuse: 30d` | its result is given again, to any run, for as long, when the task, its agent and all it reads are the same; the agent is not asked (`task.reused` on the journal). Refused with a tool that acts. `leash reuse <program>` lists and clears what is kept |
@@ -3865,7 +3867,7 @@ call <tool>(<input>: <value>, ...) -> <name>: <type>
 call <tool>(...) -> <name>: <type> {
   within: <duration>
   quiet: <duration>
-  on fail [<kind>] [when <condition>] { [retry <N>] [backoff <duration> [by <N>] [up to <duration>] [jitter]] [wait <duration>] [notify <role> "<message>"] [abort | skip] }
+  on fail [<kind>] [when <condition>] { [retry <N | unlimited>] [backoff <duration> [by <N>] [up to <duration>] [jitter]] [wait <duration>] [notify <role> "<message>"] [abort | skip] }
 }
 calls { within: <duration>  quiet: <duration>  on fail … { … } }    // a setting of a workflow
 ```
@@ -3882,6 +3884,8 @@ ends the workflow. With one, the tool is asked again under the same key, and
 long one try may take ([a step that takes too
 long](ch10-02-kinds.md#a-step-that-takes-too-long-and-one-that-has-stopped)), and
 `quiet:` how long nothing at all may come of it.
+`retry unlimited`, with a `backoff` or a `wait`, tries until it works ([Until it
+works](ch10-02-kinds.md#until-it-works-retry-unlimited)).
 `calls { … }` is the same for every `call` of the workflow that does not say it
 itself, without `skip` ([The same for every
 call](ch10-01-on-fail.md#the-same-for-every-call)).
@@ -4366,14 +4370,15 @@ main(names: List<Text> = ["Ana", "Louis", "Mia"]) {
 ### repeat
 
 ```leash,fragment
-[<name> =] repeat up to <N> until <condition> [untold] { <steps>  yield <value> }
+[<name> =] repeat up to <N | expression> until <condition> [untold] { <steps>  yield <value> }
 [<name> =] repeat until <condition> [untold] { <steps>  yield <value> }
 ```
 
 **Meaning.** A loop that ends on a condition, read at the end of each round.
 Its value is what the last round yielded.
 
-- `repeat up to N until …`: at most N rounds. If the condition still does not
+- `repeat up to N until …`: at most N rounds. N may be worked out as the loop begins (`repeat up to rounds until …`):
+  1 or more, and no more than `limit rounds` allows. If the condition still does not
   hold after the Nth, the workflow fails. Each round's tasks are told the
   condition, the round number, and what earlier rounds made.
 - `repeat until …`: no ceiling of its own. The policy's `limit rounds` holds
@@ -5225,12 +5230,12 @@ main(price: Int = 500) {
 
 ```leash,fragment
 on fail {
-  [retry <N>]
+  [retry [<N>]]
   [escalate to <agent>] ...
   [notify <role> "<message>"] ...
   [ask <role> "<message>" { retry | provide | abort } | abort]
 }
-on fail <kind>[, <kind>] { [retry <N>] [backoff <duration> [by <N>] [up to <duration>] [jitter]] [wait [<duration>]] [notify ...] [ask ... | abort] }
+on fail <kind>[, <kind>] { [retry <N | unlimited>] [backoff <duration> [by <N>] [up to <duration>] [jitter]] [wait [<duration>]] [notify ...] [ask ... | abort] }
 ```
 
 **Meaning.** What happens when a task fails (its attempts are refused, a
@@ -5242,6 +5247,9 @@ it, the nearest first. Actions are written in the order they are played:
 `on fail` must tell or ask someone. With no `on fail` anywhere, the engine's
 own holds: `retry 2`, then the run fails and whoever started it is told. A
 [call](#call) takes one of its own, which ends with `abort` or `skip`.
+
+`retry unlimited` goes on until it works. It stands in a section for a kind, and says how long it waits: `on fail
+transient { retry unlimited backoff 2s up to 5m }`.
 
 In the `ask` of an `on fail`, the person chooses: `retry` (one more attempt),
 `provide` (they supply the result, held to the same `ensure`s) or `abort`.
@@ -5456,7 +5464,7 @@ on event <event name> { <actions> }
 **Meaning.** Listens to what happens inside the workflow, by the journal's
 event names: `task.done`, `task.attempt_failed`, `task.failed`,
 `ensure.failed`, `ensure.passed`, `should.asked`, `should.unmet`, `judge.voted`, `judge.sampled`, `candidate.dropped`, `candidate.picked`, `output.rejected`, `output.fixed`, `output.taken`,
-`tool.called`, `tool.denied`, `context.trimmed`, `task.reused`, `gate.blocked`, `notify.sent`, `branch.taken`, `fail.given`
+`tool.called`, `tools.together`, `tool.denied`, `context.trimmed`, `task.reused`, `gate.blocked`, `notify.sent`, `branch.taken`, `fail.given`
 and others. It does not see the run begin or end (use `before workflow`,
 `on finalize`, `on error`, `on cancel`). An event that does not exist is
 refused.
@@ -7142,8 +7150,8 @@ on ready <queue> as <role> [ahead]
 
 **Meaning.** In a workflow whose inputs all have defaults: a run of it begins,
 as the role, when the queue has an item ready (added, deferred to a moment
-that came, or made ready from outside). `leash serve` looks every ten
-seconds and begins one unless a run it began that way is still going. `ahead`
+that came, or made ready from outside). `leash serve` looks every second, and at
+the moment an item put off is due, and begins one unless a run it began that way is still going. `ahead`
 says that somebody waits for what is in the queue: the runs go before the
 tenant's other waiting runs, and a window of its quota shorter than a day does
 not refuse them.
@@ -7192,7 +7200,8 @@ holds the token callers present, `open: yes` lets anyone in, or `signed_in:` tak
 a person who signed in at that issuer, and is for this program; `claims:` then reads inputs from it, which
 are not the caller's to give, and each person's runs are theirs alone
 ([Callers who signed in](ch15-02-serving.md#callers-who-signed-in-signed_in)). There is no
-default. A caller can begin a run, follow it, answer what it asks
+default. `wait:` is the longest a call may be held until its run is done, and holds only one that asks for it, with `?wait=20` in its address
+or `Prefer: wait=20`. A caller can begin a run, follow it, answer what it asks
 the caller's role, and stop it; nothing else leaves. With `a2a: yes` it is also
 an agent others find and call over [Agent2Agent](https://a2a-protocol.org): its
 card is at `<path>/.well-known/agent-card.json`. With `mcp: yes` it is a tool
@@ -7370,7 +7379,7 @@ never asked for.
 | `given queue q has [<item>, ...]` | items in a queue before the run: the type's fields, and `state`, `priority`, `due`, `assignee`, `stage`, `next`, `evidence`, `reopened`, `handoff` |
 | `task t returns v` | what the agent hands in for task `t` |
 | `task t returns v then returns w` | by attempt: the first, the next, the last for every attempt after. The test fails if one of them was never asked for |
-| `task t calls tool(a: v) returns v` | the agent calls a tool, then hands in; `calls a(…) calls b(…)` are two calls of one turn |
+| `task t calls tool(a: v) returns v` | the agent calls a tool, then hands in; `calls a(…) calls b(…)` are two calls of one turn: those that only read go out together, as in a run |
 | `task t calls a(…) then calls b(…) then returns v` | turn by turn: it calls `a`, reads the answer, calls `b`, hands in. Where a call fails the attempt, what is left is for the next attempt |
 | `task t fails "<words>" then returns v` | its model does not answer, with these words (`529 overloaded`): the kind of the failure is read from them; then it does |
 | `task t takes <duration> returns v` | the answer comes after so long, when a `later` brings it on; without it, at once |
@@ -7404,8 +7413,8 @@ never asked for.
 | `expect begun <workflow>[(<input>: <value>, ...)]` | a `spawn`, a signal or a `begin again` began that workflow, with these inputs |
 | `expect told <task> "text"`, `expect !told <task> "text"` | the agent of that task was sent this text in its first message (what it is shown of `lessons`, a rubric's criteria), or when a result it handed in was not taken, or was not |
 | `expect cancelled <workflow>(<which>) ["<why>"]`, `expect told <workflow>(<which>) "<text>"` | the run stopped that other one, or said this to its agents; `!` and `<N> times` as for a call |
-| `expect loaded <skill>` | the run loaded that skill (`load_skill`) |
-| `expect read <skill> "<path>"` | the run read that file of the skill (`read_skill_file`) |
+| `expect loaded <skill> [<N> times]`, `expect !loaded <skill>` | the run loaded that skill (`load_skill`), so many times, or not at all |
+| `expect read <skill> "<path>" [<N> times]`, `expect !read …` | the run read that file of the skill (`read_skill_file`), or did not |
 | `expect emitted <signal>[(<field>: <value>, ...)]` | the run said that signal, with this in it, whoever listens (in a workspace, another member) |
 | `expect notified <role> ["<words>"]` | a `notify` went to that role, with these words in it |
 | `expect event \| begun \| emitted \| notified ... <N> times`, `expect !event ...` | so many of them, or none |

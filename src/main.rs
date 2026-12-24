@@ -6306,6 +6306,13 @@ fn cmd_status(
             }
             _ => String::new(),
         };
+        let next = match (
+            step["next_try"]["at"].as_u64(),
+            step["next_try"]["attempt"].as_u64(),
+        ) {
+            (Some(at), Some(n)) => format!("  (try {n} at {})", leash::keep::show(at)),
+            _ => String::new(),
+        };
         // A workflow an agent started as a tool says so, and by whom.
         let by = match &step["call"] {
             // One an agent made says so: written by whom, in which task.
@@ -6356,7 +6363,7 @@ fn cmd_status(
             None => String::new(),
         };
         println!(
-            "{:<14} {}{mark} {}  {state}{why}{by}{again}",
+            "{:<14} {}{mark} {}  {state}{why}{next}{by}{again}",
             step["addr"].as_str().unwrap_or(""),
             "  ".repeat(path.matches('/').count()),
             path.rsplit('/').next().unwrap_or("")

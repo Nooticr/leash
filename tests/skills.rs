@@ -821,6 +821,20 @@ test "it never loads it" {{
   expect done
   expect loaded refunds
 }}
+
+test "and says so" {{
+  run main(message: "Hello") as owner
+  task answer returns "Hello to you too."
+  expect !loaded refunds
+  expect !read refunds "references/windows.md"
+}}
+
+test "once" {{
+  run main(message: "May I return my shoes?") as owner
+  task answer calls load_skill(name: "refund-policy") returns "Yes, within 30 days."
+  expect loaded refunds 1 times
+  expect !loaded refunds
+}}
 "#
         ),
     );
@@ -834,6 +848,8 @@ test "it never loads it" {{
         "{:?}",
         reports[1].failures
     );
+    assert!(reports[2].failures.is_empty(), "{:?}", reports[2].failures);
+    assert_eq!(reports[3].failures.len(), 1, "{:?}", reports[3].failures);
 }
 
 #[test]
@@ -849,6 +865,7 @@ fn a_test_that_expects_what_does_not_exist_is_refused() {
         p.refused()
     };
     assert!(bad("expect loaded shipping").contains("no skill `shipping`"));
+    assert!(bad("expect !called load_skill").contains("expect !loaded refunds"));
     assert!(bad("expect read refunds \"nowhere.md\"").contains("the skill has no such file"));
 }
 
