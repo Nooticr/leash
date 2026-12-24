@@ -758,7 +758,7 @@ fn kind(
             }),
             day,
         ),
-        When::At(_) => return None,
+        When::At(_) | When::Start => return None,
     })
 }
 

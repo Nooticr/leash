@@ -268,6 +268,26 @@ pub fn link(file: &mut File) -> Vec<String> {
                 String::new()
             }
         };
+        // What a call must meet is told ahead, where its words are fixed ones.
+        let held: Vec<String> = (wf.body.requires.iter())
+            .filter_map(|r| match &r.says {
+                Expr::Str(parts) => (parts.iter())
+                    .map(|p| match p {
+                        Part::Lit(t) => Some(t.as_str()),
+                        _ => None,
+                    })
+                    .collect::<Option<String>>(),
+                _ => None,
+            })
+            .collect();
+        let describe = match held.is_empty() {
+            true => describe,
+            false => format!(
+                "{} A call is refused unless: {}.",
+                describe.trim_end(),
+                held.join("; ")
+            ),
+        };
         let acts = acts(file, &map, full, &mut HashSet::new()).is_some();
         set.names.push(name.clone());
         set.remote.push((name.clone(), full.clone()));

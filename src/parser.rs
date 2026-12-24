@@ -5433,7 +5433,9 @@ impl<'s> Parser<'s> {
                 {
                     let state = self.ident()?;
                     match self.peek() {
-                        Tok::Str(_) if state == "failed" => Expectation::FailedFor(self.string()?),
+                        Tok::Str(_) if matches!(state.as_str(), "failed" | "refused") => {
+                            Expectation::EndedFor(state, self.string()?)
+                        }
                         _ => Expectation::Outcome(state),
                     }
                 } else if self.eat_kw("called") {
@@ -7891,6 +7893,7 @@ impl<'s> Parser<'s> {
         let (mut shift, mut at_shift) = (None, false);
         let when = match self.ident()?.as_str() {
             "cron" => When::Cron(self.string()?),
+            "at" if self.eat_kw("start") => When::Start,
             "at" => When::At(self.string()?),
             "shift" => {
                 // The shift's own moments, written with it: put here once
@@ -8457,6 +8460,27 @@ impl<'s> Parser<'s> {
                     ));
                 }
                 b.one_per = Some(OnePer { on, src, line });
+            } else if self.is_kw("require") && !matches!(self.peek_n(1), Tok::Sym(":" | "=")) {
+                let line = self.line();
+                if !b.steps.is_empty() {
+                    return Err(format!(
+                        "line {line}: a workflow's `require` stands above its steps, with its settings: it is looked at before a run begins. Within a run, `ensure n > 0 else \"...\"` holds it to a condition"
+                    ));
+                }
+                self.bump();
+                let (on, src) = self.expr_src()?;
+                if !self.eat_kw("else") {
+                    return Err(format!(
+                        "line {line}: a `require` says what is told to whoever gave inputs that do not meet it: `require {src} else \"...\"`"
+                    ));
+                }
+                let says = self.expr()?;
+                b.requires.push(Require {
+                    on,
+                    src,
+                    says,
+                    line,
+                });
             } else if self.is_kw("depth")
                 && matches!(self.peek_n(1), Tok::Sym(":"))
                 && matches!(self.peek_n(2), Tok::Int(_))
@@ -13677,7 +13701,9 @@ impl<'s> Parser<'s> {
                 _ if a_count(inner) => p.stop(&format!(
                     "`{{{inner}}}` in an ordinary text is a value, and this is a count of a pattern: write the pattern as a raw text, `r\"...{{{inner}}}\"`"
                 )),
-                _ => p.stop(&format!("cannot read `{{{inner}}}` in string")),
+                _ => p.stop(&format!(
+                    "`{{{inner}}}` in a text is to be one value, and is not: write `\\{{` for a brace that is only a brace"
+                )),
             }
         };
         // Its place is one of the text it is written in: at the first

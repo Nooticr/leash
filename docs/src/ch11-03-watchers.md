@@ -35,6 +35,7 @@ The forms:
 schedule cron "<min hour day month weekday>" [zone "<IANA zone>"] as <role> [with (<input>: <value>, ...)] [late <duration>] [overlap allow]
 schedule every <duration> as <role> [with (...)]
 schedule at "<YYYY-MM-DDTHH:MM>" [zone "<zone>"] as <role>
+schedule at start as <role> [with (...)] [overlap allow]
 ```
 
 - **`cron`** takes the five usual fields: minute, hour, day of month, month,
@@ -43,6 +44,8 @@ schedule at "<YYYY-MM-DDTHH:MM>" [zone "<zone>"] as <role>
 - **`every`** is counted from the round hour in UTC, not from the moment the
   server started: `every 6h` is midnight, six, noon and six.
 - **`at`** happens once.
+- **`at start`** is each time a server starts with the program: to tell a service the address it is to call,
+  or to fill what the others read. Two servers on one folder each begin one.
 - **`zone`** is an IANA time zone. Unset, it is the program's own `zone`
   (see [the day the run began](std/time.md#the-day-the-run-began-today-and-started)),
   else UTC. An hour the clocks skip does not happen; one they repeat happens

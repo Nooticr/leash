@@ -2975,6 +2975,40 @@ fn looked_after(root: &Arc<Server>) -> Vec<Arc<Server>> {
     all
 }
 
+/// `schedule at start`: a run each time a server starts with the program. One
+/// whose last run has not ended is left to it, as any schedule is.
+fn begin_at_start(server: &Arc<Server>, tag: &str) {
+    let file = &server.program.file;
+    let runs = std::path::Path::new(&server.runs);
+    let now = chrono::Utc::now().timestamp_millis();
+    for w in &file.workflows {
+        for (i, s) in w.body.schedules.iter().enumerate() {
+            if !matches!(s.when, crate::ast::When::Start) {
+                continue;
+            }
+            let of = format!("leash: {tag}`{}`, scheduled at start", w.name);
+            if !s.overlap && crate::schedule::busy_run(runs, &w.name, i).is_some() {
+                eprintln!("{of}: its last run has not ended, and goes on");
+                continue;
+            }
+            // To the second: a server that falls and starts again at once
+            // begins no second run in that second.
+            let id = format!(
+                "{}{:02}",
+                crate::schedule::run_id(&w.name, i, now),
+                now / 1000 % 60
+            );
+            let origin = json!({"schedule": s.src(), "at": crate::schedule::show(s, now)});
+            let begun = crate::runtime::plain_inputs(file, w, &s.inputs)
+                .and_then(|given| begin(server, &id, &w.name, given, json!({}), &s.role, origin));
+            match begun {
+                Ok(()) => eprintln!("{of}: run {id}"),
+                Err(m) => eprintln!("{of}: {m}"),
+            }
+        }
+    }
+}
+
 /// The three loops of a served program, one each for all its tenants (not
 /// one each per tenant: a hundred thousand tenants are not three hundred
 /// thousand threads). Each keeps what it remembers of a tenant by id, and
@@ -3018,6 +3052,9 @@ fn start_loops(root: &Arc<Server>, tag: &str) {
     std::thread::spawn(move || {
         let mut states: std::collections::HashMap<String, ClockState> = Default::default();
         let mut host: Option<crate::live::LiveHost> = None;
+        if shard_for("default").is_ok() {
+            begin_at_start(&clock, &tag);
+        }
         loop {
             std::thread::sleep(Duration::from_secs(5));
             if crate::serve_ops::draining() {
@@ -5625,8 +5662,19 @@ fn start(server: &Arc<Server>, stream: &Conn, req: &Request) -> std::io::Result<
         b["context"].clone()
     };
     // Refused here, while the caller is still listening, not inside the run.
-    if let Err(m) = crate::runtime::preflight(&server.program.file, wf, &inputs, &context, &role) {
-        let code = if m.contains("may not run") { 403 } else { 400 };
+    if let Err(m) = crate::runtime::may_begin(
+        &server.program.file,
+        wf,
+        &inputs,
+        &context,
+        &role,
+        crate::inbox::now_ms(),
+    ) {
+        let code = if crate::runtime::not_for_role(&m) {
+            403
+        } else {
+            400
+        };
         return respond(stream, code, &json!({"error": m}));
     }
     // `Idempotency-Key` (or `"key"` in the body): a start sent again, after
@@ -6318,6 +6366,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                 crate::trace_out::walks(&path);
                 let written_from = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
                 let wanted = || server.tenants.gate.wanted(&server.tenant);
+                let says = crate::serve_ops::settings().says.then(|| id.clone());
                 let run = engine
                     .starter(who.as_deref())
                     // One that waits long for a lock, or whose place another
@@ -6326,6 +6375,9 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                     .parked_when(&wanted)
                     // And a lock let go of is somebody else's at once.
                     .on_event(move |ev| {
+                        if let Some(id) = says.as_ref().filter(|_| ev["kind"] == "said") {
+                            crate::serve_ops::said(id, ev);
+                        }
                         if ev["data"]["unsaid"].is_string() {
                             freed.unsaid.store(true, Ordering::SeqCst);
                         }
@@ -6395,6 +6447,16 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                 // Accepted, so it is not dropped: it is tried again, and
                 // given up only after a while, on its record.
                 if let (Err(m), None, Some(since)) = (&run, &give_up, accepted_since(&path)) {
+                    // What a workflow requires of its inputs is no more met in
+                    // an hour: that is on its record at once.
+                    let now = crate::inbox::now_ms();
+                    let of = program.file.workflow(&wf);
+                    let held =
+                        of.and_then(|w| crate::required::refuses(&program.file, w, &inputs, now));
+                    if held.as_ref() == Some(m) {
+                        give_up = held;
+                        continue;
+                    }
                     if crate::inbox::now_ms().saturating_sub(since) >= begin_within_ms() {
                         give_up = Some(format!(
                             "it could not begin for {}: {m}",
@@ -7520,8 +7582,19 @@ fn start_exposed(
     // A file is sent, never named: what this machine has is not a caller's to
     // read, nor to find out.
     let (inputs, parcel) = crate::sent::inputs(file, wf, &inputs).map_err(|m| (400, m, None))?;
-    if let Err(m) = crate::runtime::preflight(file, wf, &inputs, &json!({}), &e.role) {
-        let code = if m.contains("may not run") { 403 } else { 400 };
+    if let Err(m) = crate::runtime::may_begin(
+        file,
+        wf,
+        &inputs,
+        &json!({}),
+        &e.role,
+        crate::inbox::now_ms(),
+    ) {
+        let code = if crate::runtime::not_for_role(&m) {
+            403
+        } else {
+            400
+        };
         return Err((code, m, None));
     }
     if let Some(k) = key {

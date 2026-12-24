@@ -681,6 +681,10 @@ impl Body {
                 Hook::Gate(_, e, _) => out.push(e),
             }
         }
+        out.extend(self.one_per.iter_mut().map(|o| &mut o.on));
+        for r in &mut self.requires {
+            out.extend([&mut r.on, &mut r.says]);
+        }
         out
     }
 }
@@ -1079,6 +1083,9 @@ pub struct Body {
     pub ready_listens: Vec<ReadyListen>,
     /// `one per user`: one run at a time lives for each value of it.
     pub one_per: Option<OnePer>,
+    /// `require n > 0 else "..."`: what its inputs must meet for a run to
+    /// begin.
+    pub requires: Vec<Require>,
     /// `depth: 4`: it runs itself, and so many of it may stand inside one
     /// another. With the line.
     pub depth: Option<(usize, usize)>,
@@ -1099,6 +1106,16 @@ pub struct Body {
 pub struct OnePer {
     pub on: Expr,
     pub src: String,
+    pub line: usize,
+}
+
+/// `require n > 0 else "it is {n}"`, in a workflow: a condition over its
+/// inputs, and what is said when they do not meet it.
+#[derive(Debug, Clone)]
+pub struct Require {
+    pub on: Expr,
+    pub src: String,
+    pub says: Expr,
     pub line: usize,
 }
 
@@ -2572,6 +2589,8 @@ pub enum When {
     Every(String),
     /// Once, at a date and time.
     At(String),
+    /// Each time a server starts with the program.
+    Start,
 }
 
 impl When {
@@ -2580,6 +2599,7 @@ impl When {
             When::Cron(c) => format!("cron \"{c}\""),
             When::Every(d) => format!("every {d}"),
             When::At(t) => format!("at \"{t}\""),
+            When::Start => "at start".into(),
         }
     }
 }
@@ -4740,7 +4760,7 @@ pub enum Expectation {
     /// `done`, `failed`, `waiting`, `cancelled` or `refused`.
     Outcome(String),
     /// `expect failed "no bank answers"`: it failed, and why holds this text.
-    FailedFor(String),
+    EndedFor(String, String),
     /// `expect said "sent to Ana"`: a `say` of the run holds this text.
     Said(String),
     Expr(Expr, String),

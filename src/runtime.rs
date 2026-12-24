@@ -550,6 +550,29 @@ pub fn preflight(
     Ok(())
 }
 
+/// Whether a run may begin at `at`: `preflight`, and what the workflow
+/// requires of its inputs. A run played again has begun: on the day it did,
+/// they met it.
+pub fn may_begin(
+    file: &File,
+    wf: &Workflow,
+    inputs: &Value,
+    context: &Value,
+    role: &str,
+    at: u64,
+) -> Result<(), String> {
+    preflight(file, wf, inputs, context, role)?;
+    match crate::required::refuses(file, wf, inputs, at) {
+        Some(words) => Err(words),
+        None => Ok(()),
+    }
+}
+
+/// Whether `preflight` refused for who asks, not for what was given.
+pub fn not_for_role(why: &str) -> bool {
+    why.starts_with("role `") && why.contains("` may not run `")
+}
+
 /// Who may tell a run to stop: whoever began it, whoever may run its
 /// workflow, whoever decides in it. A workflow that says nothing of who
 /// runs it or decides in it is stopped by anyone who can reach it.
@@ -1928,7 +1951,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // nothing more: its reason is the one it is given.
         let queued_or_refused = queued.is_some() || self.refused.is_some();
         if !queued_or_refused {
-            if let Err(m) = preflight(self.file, wf, inputs, context, role) {
+            let at = self.frozen.unwrap_or_else(now_ms);
+            let may = match self.journal.with(|j| j.events.is_empty()) {
+                true => may_begin(self.file, wf, inputs, context, role, at),
+                false => preflight(self.file, wf, inputs, context, role),
+            };
+            if let Err(m) = may {
                 return Outcome::Failed(m);
             }
         }
@@ -3617,6 +3645,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
         self.make_bound(decl, values)
     }
 
+    /// What a workflow's `require` says of the inputs it would begin with
+    /// here, if they do not meet it; those left out have the value they start
+    /// with.
+    fn not_met(&self, wf: &Workflow, given: serde_json::Map<String, Value>) -> R<Option<String>> {
+        if wf.body.requires.is_empty() {
+            return Ok(None);
+        }
+        let full =
+            crate::required::filled(self.file, wf, &Value::Object(given)).map_err(Stop::Failed)?;
+        let today = self.globals.get("today").and_then(|d| d.as_str());
+        let today = today.map(str::to_string);
+        Ok(crate::required::unmet(self.file, wf, full, today))
+    }
+
     /// An agent from the value a workflow was handed: its name, and what
     /// it was given where it was named.
     fn agent_from(&mut self, v: &Value) -> Result<Arc<Bound>, String> {
@@ -4764,6 +4806,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         })?;
                         inputs.insert(param.name.clone(), v);
                     }
+                    if let Some(m) = self.not_met(target, inputs.clone())? {
+                        return Err(Stop::Failed(match r.again {
+                            true => format!("`begin again`: {m}"),
+                            false => format!("`spawn {}`: {m}", r.target),
+                        }));
+                    }
                     let place: String = a
                         .chars()
                         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
@@ -4851,6 +4899,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             Stop::Failed(format!("`run {}`, `{}`: {m}", r.target, p.name))
                         })?;
                         scope.insert(p.name.clone(), v);
+                    }
+                    let given = scope.iter().map(|(k, v)| (k.clone(), v.clone()));
+                    if let Some(m) = self.not_met(target, given.collect())? {
+                        return Err(Stop::Failed(format!("`run {}`: {m}", r.target)));
                     }
                     let a = format!("{addr}.{}{idx}", r.num);
                     let p = format!("{path}/{}{idx}", target.name);
@@ -11273,6 +11325,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
             }
         }
+        let scope = self.scopes[0].iter().map(|(k, v)| (k.clone(), v.clone()));
+        let full = scope.collect();
+        let given = given.and_then(|_| match self.not_met(wf, full)? {
+            Some(m) => Err(Stop::Failed(m)),
+            None => Ok(()),
+        });
         // What the task being played gathered is its own: the workflow's
         // tasks gather theirs, and the task takes up where it was.
         let worked = std::mem::take(&mut self.worked);

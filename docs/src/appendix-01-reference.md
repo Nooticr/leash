@@ -4093,6 +4093,33 @@ test "each with its path" { run main()  expect result == "a a/b" }
 
 [SPEC §6](https://github.com/nooticr/leash/blob/main/SPEC.md#a-workflow-that-runs-itself-depth)
 
+### require (of a workflow)
+
+```leash,fragment
+require <condition> else "<words>"     // settings of a workflow, above its steps
+```
+
+**Meaning.** What the inputs must meet, beyond their types, for a run to begin. The condition reads the
+inputs, `today` and the functions of the program. Inputs that do not meet it begin nothing: the caller is
+answered 400 with `{"error": "<words>"}`, `leash run` says the words, a signal is refused, a `run` or a
+`spawn` of the workflow fails, an agent that has it as a tool is told. `{…}` in the words reads the inputs.
+Several are looked at in order. In a test: `expect refused "<words>"`.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+workflow order(priority: Int) -> Int {
+  require priority >= 1 && priority <= 5 else "a priority is from 1 (first) to 5 (last), not {priority}"
+  return priority
+}
+
+test "there is no ninth" { run order(priority: 9) as owner  expect refused "not 9" }
+```
+
+[SPEC §6](https://github.com/nooticr/leash/blob/main/SPEC.md#what-the-inputs-must-meet-for-a-run-to-begin-require)
+
 ### one per, shows, show
 
 ```leash,fragment
@@ -6494,11 +6521,12 @@ leash serve examples/org        # all members in one process: runs in runs/<memb
 schedule cron "<min hour day month weekday>" [zone "<IANA zone>"] as <role> [with (<input>: <value>, ...)] [late <duration>] [overlap allow]
 schedule every <duration> as <role> [with (...)]
 schedule at "<YYYY-MM-DDTHH:MM>" [zone "<zone>"] as <role>
+schedule at start as <role> [with (...)] [overlap allow]
 ```
 
 **Meaning.** In a top-level workflow: `leash serve` begins a whole run on the
 clock, as the role named. `cron` takes the five usual fields. `every` counts
-from the round hour in UTC. `at` happens once. `zone` is an IANA time zone:
+from the round hour in UTC. `at` happens once. `at start` is each time a server starts with the program. `zone` is an IANA time zone:
 the program's [zone](#zone) if unset, else UTC. `with (…)` gives the run its inputs, written out; every other
 input needs a default. While the last scheduled run has not ended, the next
 moment is skipped, unless `overlap allow`. `late 12h` lets the last moment
@@ -7409,6 +7437,7 @@ never asked for.
 | `cancel as role ["<reason>"]` | the run is told to stop where it waits |
 | `expect done \| failed \| waiting \| cancelled \| refused` | how the run ended |
 | `expect failed "<words>"` | the run failed, for a reason that has these words |
+| `expect refused "<words>"` | it was not begun, for a reason that has these words ([require](#require-of-a-workflow)) |
 | `expect <condition>` | over `result`, the metrics, notes and queues; when it does not hold, the values are said |
 | `expect said "<text>"`, `expect !said "<text>"` | a `say` has this text, or none has |
 | `expect event <name> [in <step>]` | the journal holds this event |

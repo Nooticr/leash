@@ -2034,6 +2034,12 @@ impl<'a> Checker<'a> {
                 );
             }
             for s in &w.body.schedules {
+                if matches!(s.when, When::Start) && self.f.tenant.is_some() {
+                    self.err(
+                        s.line,
+                        "schedule: `at start` is one run for a server, and this program serves tenants: a run of each would begin at once, however many there are. Give it a moment of its own (`cron`, `every`, with `spread`)".into(),
+                    );
+                }
                 if let Err(m) = crate::schedule::validate(s) {
                     self.err(s.line, format!("schedule: {m}"));
                 }
@@ -4647,7 +4653,7 @@ impl<'a> Checker<'a> {
                                 }
                             }
                             Expectation::Outcome(_)
-                            | Expectation::FailedFor(_)
+                            | Expectation::EndedFor(..)
                             | Expectation::Said(_)
                             | Expectation::Loaded(_)
                             | Expectation::ReadSkill(..) => {}
@@ -7539,13 +7545,17 @@ impl<'a> Checker<'a> {
     fn own_step(&self, name: &str) -> Option<String> {
         let steps = [
             ("env", "let bucket = env(\"CLAIMS_BUCKET\")"),
-            ("now", "let at = now(\"ms\")"),
+            ("now", "let at = now()"),
             ("random", "let n = random(1, 6)"),
             ("uuid", "let id = uuid()"),
         ];
         if let Some((_, step)) = steps.iter().find(|(n, _)| *n == name) {
+            let or = match name {
+                "now" => ", or `let ms = now(\"ms\")` for a number",
+                _ => "",
+            };
             return Some(format!(
-                "`{name}(...)` is a step of its own, and what it gives is kept with the run: `{step}`; what is made of it is on the next line"
+                "`{name}(...)` is a step of its own, and what it gives is kept with the run: `{step}`{or}; what is made of it is on the next line"
             ));
         }
         let short = |n: &str| n.rsplit("::").next().unwrap_or(n).to_string();
@@ -8444,6 +8454,21 @@ impl<'a> Checker<'a> {
                 ),
                 (Some((ty, line)), Some(_)) => self.ty(ty, *line),
                 _ => {}
+            }
+            for r in &w.body.requires {
+                let known: HashSet<String> = (w.params.iter().map(|p| p.name.clone()))
+                    .chain(["today".to_string()])
+                    .collect();
+                let mut read = vec![];
+                crate::expr::reads(&r.on, &mut vec![], &mut read);
+                if !read.iter().any(|n| w.params.iter().any(|p| &p.name == n)) {
+                    self.err(r.line, format!(
+                        "`require {}`: it reads no input of `{}`: it says what the inputs must meet for a run to begin",
+                        r.src, w.name));
+                }
+                let scopes = vec![known];
+                self.names(&r.on, &scopes, &mut vec![], r.line);
+                self.names(&r.says, &scopes, &mut vec![], r.line);
             }
             if let Some(one) = &w.body.one_per {
                 if let Some(why) = w.not_startable() {

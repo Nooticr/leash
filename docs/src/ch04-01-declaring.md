@@ -420,6 +420,29 @@ belong to later chapters ([Signals](ch11-01-signals.md), [One run for
 each](ch11-07-one-for-each.md), [Serving](ch15-02-serving.md), [Notes and carried
 work](ch12-03-notes.md)).
 
+### What the inputs must meet: `require`
+
+A type says what an input is. What more it must be is said with `require`, and
+in which words whoever gave another is told:
+
+```leash
+use roles { owner }
+
+workflow order(priority: Int, day: Text = "2099-01-01") -> Int {
+  require priority >= 1 && priority <= 5 else "a priority is from 1 (first) to 5 (last), not {priority}"
+  require !day.is_before(today)          else "{day} is past"
+  return priority
+}
+
+test "there is no ninth" { run order(priority: 9) as owner  expect refused "not 9" }
+```
+
+It is looked at before there is a run: a caller over HTTP is answered 400 with
+these words, `leash run` prints them, and nothing is written. An `ensure`, among
+the steps, is for what the run has worked out since.
+
+### What can be left out
+
 Two of these settings can also be left out. A program with exactly one agent
 that takes no inputs need not name it: every task is that agent's. And a
 workflow with no `on fail`, whose tasks and agents have none either, still has

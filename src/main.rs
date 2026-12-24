@@ -226,7 +226,7 @@ const USAGE: &str = "leash: a workflow language for agents
                                          are kept in the program's folder, under runs/
   leash serve  <program> [--port 7700] [--host 127.0.0.1] [--runs DIR] [--stream yes] [--open yes]
                [--transport nats://host:4222] [--max-runs N] [--shard i/n] [--max-connections 1024]
-               [--drain-timeout 25] [--log text|json] [--metrics token|open|off]
+               [--drain-timeout 25] [--log text|json] [--says yes] [--metrics token|open|off]
                [--keep-alive 5] [--keep-alive-requests 1000] [--rate-limit N/s [--rate-burst N]]
                [--tls-cert cert.pem --tls-key key.pem] [--model MODEL] [--view yes]
                [--trace http://collector:4318 [--trace-words yes] [--service NAME]]
@@ -254,7 +254,8 @@ const USAGE: &str = "leash: a workflow language for agents
                                          SIGTERM/SIGINT drain: /ready 503, writes 503, what is under way
                                          has --drain-timeout seconds to end, then the process exits
                                          (a run still walking resumes from its journal at the next start);
-                                         --log json: one JSON object a line, each request with its
+                                         --says yes: what the runs `say`, in the log too, with the id
+                                         of each; --log json: one JSON object a line, each request with its
                                          x-request-id; GET /metrics (Prometheus), behind LEASH_TOKEN
                                          unless --metrics open; LEASH_TOKEN_PREVIOUS is let in too
                                          a member of a workspace served alone, on a machine of its own:
@@ -2858,6 +2859,9 @@ fn cmd_schedule(path: &str) -> Result<i32, String> {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_millis() as i64)
                 .unwrap_or(0);
+            if matches!(s.when, leash::ast::When::Start) {
+                println!("    each time a server starts");
+            }
             for _ in 0..3 {
                 match leash::schedule::next_after(s, at) {
                     Some(next) => {
@@ -6850,6 +6854,10 @@ fn set_max_runs(flags: &HashMap<String, String>) -> Result<(), String> {
         .get("view")
         .is_some_and(|v| !matches!(v.as_str(), "no" | "false" | "off"));
     leash::serve_ops::set_view(view);
+    let says = flags
+        .get("says")
+        .is_some_and(|v| !matches!(v.as_str(), "no" | "false" | "off"));
+    leash::serve_ops::set_says(says);
     if let Some(url) = trace_to(flags) {
         leash::trace_out::begin(leash::trace_out::To {
             url: url.clone(),

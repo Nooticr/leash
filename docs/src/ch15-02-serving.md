@@ -845,6 +845,7 @@ LEASH_TOKEN=s3cret leash serve . --host 0.0.0.0 --runs /runs \
   A label is a kind or a reason, not an id: each new one is a line more on the page.
 - **Logs.** `--log json`: one JSON object a line (`ts`, `level`, `msg`),
   and one line for each request with its `request_id`, `status` and `ms`.
+  `--says yes`: what the runs `say` is written there too, each line with the id of its run.
 - **Replicas.** Several servers may share one folder of runs: a run is
   walked by one of them at a time, whichever answers the call, and run ids,
   idempotency keys and endpoint ids are the same on all. A

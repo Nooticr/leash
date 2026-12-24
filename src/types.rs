@@ -691,6 +691,16 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
     // What each workflow is `one per` of, known before the steps that speak
     // of its runs are read.
     for w in &f.workflows {
+        for r in &w.body.requires {
+            let scopes: Scopes = vec![(w.params.iter())
+                .map(|p| (p.name.clone(), Some(p.ty.clone())))
+                .chain([("today".to_string(), Some(Type::Text))])
+                .collect()];
+            let got = t.expr(&r.on, &scopes, &mut vec![], r.line);
+            t.boolean(&got, r.line, &format!("`require {}`", r.src));
+            let says = t.expr(&r.says, &scopes, &mut vec![], r.line);
+            t.fits(&says, &Type::Text, r.line, "what a `require` says");
+        }
         let Some(one) = &w.body.one_per else { continue };
         let inputs = w
             .params

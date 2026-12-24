@@ -1845,7 +1845,7 @@ fn wake(asleep: &mut [Asleep], with: &With, skew: u64) -> Vec<String> {
 fn speaks_of_failing(s: &TestStep) -> bool {
     fn it(e: &Expectation) -> bool {
         match e {
-            Expectation::Outcome(_) | Expectation::FailedFor(_) => true,
+            Expectation::Outcome(_) | Expectation::EndedFor(..) => true,
             Expectation::Event(kind, _) => kind.contains("fail"),
             Expectation::Count(of, _) => it(of),
             _ => false,
@@ -2445,8 +2445,9 @@ fn play_run<'f>(
 
     // A launch the runtime refuses (role, inputs, context) is its own outcome:
     // it must not pass for a run that started and failed.
-    let refusal = unheard
-        .or_else(|| crate::runtime::preflight(file, wf, &inputs, &context, &test.role).err());
+    let refusal = unheard.or_else(|| {
+        crate::runtime::may_begin(file, wf, &inputs, &context, &test.role, start).err()
+    });
     if test.fork().is_some_and(|f| f.failed) {
         *world.stands.lock().unwrap() = tried(forked.as_deref().unwrap_or(&[]));
     }
@@ -3494,16 +3495,21 @@ fn play_run<'f>(
                 })
             }
             Expectation::Count(..) => None,
-            Expectation::FailedFor(why) if state == "failed" && reason.contains(why.as_str()) => {
+            Expectation::EndedFor(end, why) if state == end && reason.contains(why.as_str()) => {
                 None
             }
-            Expectation::FailedFor(why) if state == "failed" => Some(format!(
-                "expected a failure that says \"{why}\", the run failed ({reason})"
-            )),
-            Expectation::FailedFor(_) if !reason.is_empty() => {
-                Some(format!("expected failed, the run is {state} ({reason})"))
+            Expectation::EndedFor(end, why) if state == end => Some(match state {
+                "failed" => {
+                    format!("expected a failure that says \"{why}\", the run failed ({reason})")
+                }
+                _ => {
+                    format!("expected to be refused with \"{why}\", the run is refused ({reason})")
+                }
+            }),
+            Expectation::EndedFor(end, _) if !reason.is_empty() => {
+                Some(format!("expected {end}, the run is {state} ({reason})"))
             }
-            Expectation::FailedFor(_) => Some(format!("expected failed, the run is {state}")),
+            Expectation::EndedFor(end, _) => Some(format!("expected {end}, the run is {state}")),
             Expectation::Said(text) => {
                 let said: Vec<&str> = journal
                     .events

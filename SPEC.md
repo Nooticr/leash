@@ -5525,6 +5525,35 @@ in an item stops the loop in every case, `isolated` or not: the other items
 under way end, no new one is begun, and the panic reaches whoever ran the
 program.
 
+### What the inputs must meet for a run to begin: `require`
+
+A type says what an input is; `require`, with the settings of a workflow, above its steps, says what
+more it must be, and what is told to whoever gave another:
+
+```
+workflow order(priority: Int, day: Text) -> Text {
+  require priority >= 1 && priority <= 5   else "a priority is from 1 (first) to 5 (last), not {priority}"
+  require !day.is_before(today)            else "{day} is past"
+  …
+}
+```
+
+- The condition reads the inputs (those left out have the value they start with), `today`, and the
+  functions of the program. It must read an input. The `else` is required: a text, in which
+  `{…}` reads the same. Several are looked at in the order they are written, and the first that does not hold is told.
+- It is looked at **before anything is written**: there is no run, no id and no journal of one that
+  was refused. `POST /runs`, an `expose`, a `route`, MCP, A2A and the page answer 400 with `{"error": "<the words>"}` and nothing
+  added; `leash run` says them and ends 1. A signal that a listening workflow does not take so begins nothing, and is not tried
+  again: the answer to whoever sent it says which workflow refused and why (`refused`).
+- A workflow begun from another is held to it too: `run`, `spawn` and `begin again` fail with the words
+  (what follows is said by `on fail`). One that an agent has as a tool is told to
+  the agent when it calls, which may call again, and fixed words are told ahead, in the description of the tool.
+- A run that begins by a schedule or by work that is `ready`, with nobody there, is on the record as failed, with the words.
+- A run played again has begun: what it was held to on its first day is not asked of it on another.
+- In a test, `expect refused "not 9"`: it was not begun, for a reason that has these words.
+
+Within a run, `ensure … else "…"` holds it to a condition over what it has worked out (§5).
+
 ### Items that fail alone: `isolated as`
 
 A mailbox of fourteen emails should not stop at the fifth because one reply
@@ -6458,6 +6487,7 @@ workflow digest(topic: Text = "the week") -> Text {
   schedule every 6h as owner                                 // 00:00, 06:00, 12:00, 18:00
   schedule at "2027-01-04T09:00" zone "Europe/Paris" as owner // once
   schedule every 1d as owner with (topic: "yesterday")       // what the run is given
+  schedule at start as owner                                 // each time a server starts
   …
 }
 ```
@@ -6468,6 +6498,11 @@ workflow digest(topic: Text = "the week") -> Text {
   happens once. `zone` is an IANA time zone: the program's `zone` (below) if
   unset, UTC if the program has none either; an hour the clocks skip does not
   happen, one they repeat happens once.
+- `at start` is no moment of a clock: a run begins each time `leash serve` starts with the program, for
+  what is to be done once a server is there (telling a service the address it is to call). Several
+  servers on one folder each begin one, so what it does must bear being done twice. If its last run
+  has not ended, that one goes on and none is begun. It takes no `zone`, `spread`, `late`, `when` nor shift, and a program
+  that serves tenants has none: it would begin a run for each at once.
 - A schedule belongs to a workflow of the file and starts a whole run as the
   role it names. Nobody is there to give it anything: `with (name: value)`
   says what the run is given, in values written out, and the compiler wants
@@ -12335,7 +12370,9 @@ leash serve app/ --host 0.0.0.0 --runs /runs \
   "msg"}`, `info` on the standard output and `warn` on the error; and one
   line for each request, `{"msg": "request", "request_id", "method",
   "path", "status", "ms"}`. `--log text`, the default, writes as before and
-  logs no requests.
+  logs no requests. `--says yes`: each line a run says (`say`) is written there too, as its
+  journal has it (what the data policy masks is masked), with the id of the run: `leash: run <id> says: …`, or
+  `{"ts", "level", "msg", "run"}`. Off unless asked for: what a run says may be of the person it works for.
 - **Replicas.** Several `leash serve` may share one folder of runs (a volume
   on one machine, or a shared file system with POSIX semantics such as NFSv4
   or EFS). A run is walked by one process at a time: the one that holds its

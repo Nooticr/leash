@@ -64,6 +64,16 @@ pieces over several lines, and no agent could follow it. A row is one line now, 
 
 **A program reads what a task used.** `work(draft).tokens_in` and `work(draft).tokens_out`, beside `turns`: to show it, keep it, or stop at it.
 
+**A workflow says what its inputs must meet, in its own words: `require priority >= 1 else "a priority is from 1 to 5, not {priority}"`.**
+- It is looked at before there is a run: a caller is answered 400 with these words and nothing else, `leash run` prints them, a signal is refused, and
+  an agent that has the workflow as a tool is told and may call again. Before, a number out of range was given an id, and its run failed.
+- In a test, `expect refused "not 9"` waits for the words.
+- A method of the program's own (`impl … for …`) can be called there, and in `one per`, where it was "unknown" when the run began.
+
+**`schedule at start as owner`: a run each time a server starts**, to tell a service the address it is to call.
+
+**`leash serve … --says yes`: what the runs `say`, in the server's log too**, each line with the id of its run.
+
 **Debounce, batch, throttle, singleton, idempotency: where each is in Leash.** A table in *Workflow patterns*, for whoever knows them by those names,
 and `examples/patterns/bursts.leash`, with a test of each.
 

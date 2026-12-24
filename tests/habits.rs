@@ -596,7 +596,7 @@ fn a_value_or_a_method_by_its_name_elsewhere_is_named_as_it_is_here() {
         (
             "uuid-inside",
             "say \"{§uuid§()}\"",
-            "a step of its own, `let id = uuid()`",
+            "a step of its own, and what it gives is kept with the run: `let id = uuid()`",
         ),
     ] {
         in_main(name, step, why);

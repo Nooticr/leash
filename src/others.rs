@@ -367,15 +367,7 @@ pub fn subject(file: &File, wf: &Workflow, inputs: &Value) -> Result<Option<Valu
         return Ok(None);
     };
     // An input that was not given has the value it starts with.
-    let mut scope = inputs.as_object().cloned().unwrap_or_default();
-    for p in &wf.params {
-        if !scope.contains_key(&p.name) {
-            if let Some(d) = &p.default {
-                let v = crate::testing::eval_in(file, d, &Value::Object(scope.clone()))?;
-                scope.insert(p.name.clone(), v);
-            }
-        }
-    }
+    let scope = crate::required::filled(file, wf, inputs)?;
     let of = crate::testing::eval_in(file, &one.on, &Value::Object(scope))
         .map_err(|m| format!("`one per {}`: {m}", one.src))?;
     if of.is_null() || of.as_str().is_some_and(|t| t.trim().is_empty()) {

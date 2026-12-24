@@ -208,7 +208,7 @@ leash: a workflow language for agents
                                          are kept in the program's folder, under runs/
   leash serve  <program> [--port 7700] [--host 127.0.0.1] [--runs DIR] [--stream yes] [--open yes]
                [--transport nats://host:4222] [--max-runs N] [--shard i/n] [--max-connections 1024]
-               [--drain-timeout 25] [--log text|json] [--metrics token|open|off]
+               [--drain-timeout 25] [--log text|json] [--says yes] [--metrics token|open|off]
                [--keep-alive 5] [--keep-alive-requests 1000] [--rate-limit N/s [--rate-burst N]]
                [--tls-cert cert.pem --tls-key key.pem] [--model MODEL] [--view yes]
                [--trace http://collector:4318 [--trace-words yes] [--service NAME]]
@@ -236,7 +236,8 @@ leash: a workflow language for agents
                                          SIGTERM/SIGINT drain: /ready 503, writes 503, what is under way
                                          has --drain-timeout seconds to end, then the process exits
                                          (a run still walking resumes from its journal at the next start);
-                                         --log json: one JSON object a line, each request with its
+                                         --says yes: what the runs `say`, in the log too, with the id
+                                         of each; --log json: one JSON object a line, each request with its
                                          x-request-id; GET /metrics (Prometheus), behind LEASH_TOKEN
                                          unless --metrics open; LEASH_TOKEN_PREVIOUS is let in too
                                          a member of a workspace served alone, on a machine of its own:

@@ -112,6 +112,7 @@ pub mod recorded;
 pub mod redact;
 pub mod repl;
 mod repl_line;
+mod required;
 pub mod retention;
 pub mod reuse;
 pub mod room;
@@ -4652,6 +4653,10 @@ pub fn receive_signal_at(
         }
         let run = run_of_signal(signal, &id, &w.name);
         let inputs = serde_json::json!({w.params[0].name.clone(): value});
+        if let Some(m) = required::refuses(&program.file, w, &inputs, inbox::now_ms()) {
+            refuse(w, m);
+            continue;
+        }
         // One that lives for it hears the signal itself, or leaves it to the
         // run that comes after it.
         match others::begins(&program.file, &w.name, &inputs, runs, &run, inbox::now_ms()) {

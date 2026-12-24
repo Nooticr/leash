@@ -162,12 +162,26 @@ pub fn validate_when(when: &When, zone: Option<&str>) -> Result<(), String> {
         }
         When::Every(d) => duration(d).map(|_| ()),
         When::At(t) => moment(t, tz).map(|_| ()),
+        When::Start => Ok(()),
     }
 }
 
 /// What is wrong with a schedule, if anything.
 pub fn validate(s: &Schedule) -> Result<(), String> {
     validate_when(&s.when, s.zone.as_deref())?;
+    if matches!(s.when, When::Start) {
+        let beside = [
+            ("spread", s.spread.is_some()),
+            ("late", s.late.is_some()),
+            ("when", s.cond.is_some()),
+            ("in shift", s.shift.is_some()),
+        ];
+        if let Some((word, _)) = beside.iter().find(|(_, there)| *there) {
+            return Err(format!(
+                "`at start` is the moment a server starts, and takes no `{word}`: look at it in the workflow, with an `if`"
+            ));
+        }
+    }
     if let Some(d) = &s.spread {
         let ms = crate::expr::duration_ms(d)
             .filter(|ms| *ms >= 1000)
@@ -209,6 +223,8 @@ pub fn next_after(s: &Schedule, after: i64) -> Option<i64> {
             Some((after.div_euclid(step) + 1) * step)
         }
         When::At(t) => moment(t, tz).ok().filter(|m| *m > after),
+        // Its moment is the server's, not the clock's.
+        When::Start => None,
         When::Cron(text) => {
             let c = cron(text).ok()?;
             let start = Utc.timestamp_millis_opt(after).single()?.with_timezone(&tz);
@@ -363,7 +379,7 @@ pub fn stable_hash(parts: &[&str]) -> u64 {
 /// moments (ten weeks of them, which holds a month's): what a spread must stay under, or one moment's run would begin
 /// after the next moment's. None for a schedule that happens once.
 pub fn shortest_gap(s: &Schedule) -> Option<i64> {
-    if matches!(s.when, When::At(_)) {
+    if matches!(s.when, When::At(_) | When::Start) {
         return None;
     }
     // From a fixed day, so that the answer is the same whoever asks.

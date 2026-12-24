@@ -81,6 +81,8 @@ pub struct Settings {
     pub write_within: Duration,
     /// `--view yes`: the page to look at runs (`page.rs`).
     pub view: bool,
+    /// `--says yes`: what the runs say is written in the log too.
+    pub says: bool,
 }
 
 /// A rate: `per_sec` calls a second, `burst` of them at once.
@@ -100,6 +102,7 @@ static SETTINGS: Mutex<Settings> = Mutex::new(Settings {
     rate: None,
     write_within: WRITE_WITHIN,
     view: false,
+    says: false,
 });
 
 pub fn settings() -> Settings {
@@ -132,6 +135,29 @@ pub fn set_metrics(m: MetricsAccess) {
 
 pub fn set_view(on: bool) {
     lock(&SETTINGS).view = on;
+}
+
+pub fn set_says(on: bool) {
+    lock(&SETTINGS).says = on;
+}
+
+/// A line a run said, in the log: one line of it, with the run's id. It is
+/// taken as its journal has it, with what the data policy masks masked.
+pub fn said(run: &str, ev: &Value) {
+    if let Some(text) = ev["data"]["text"].as_str() {
+        let text = text.trim_end();
+        if settings().log_json {
+            println!(
+                "{}",
+                json!({
+                    "ts": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                    "level": "info", "msg": text, "run": run,
+                })
+            );
+        } else {
+            println!("leash: run {run} says: {}", text.replace('\n', "\n  "));
+        }
+    }
 }
 
 pub fn set_keep_alive(idle: Duration) {
