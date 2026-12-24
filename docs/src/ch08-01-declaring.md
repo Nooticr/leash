@@ -895,7 +895,32 @@ sandbox { root: "work"  timeout: 60s }
 
 The code then starts in `work`, reads and writes it and nothing else of the
 program's, and the code tools act: the policy can hold them (`owner
-approves leash.run_shell`).
+approves leash.run_shell`). `memory: 8 GB` and `file: 256 MB` give a build more
+room than the 2 GB, and the 16 MB a file, it has if you say nothing.
+
+Two runs that share `work` write over each other. Give each a folder of its own
+inside it, with `folder`, an input only the program gives:
+
+```leash,fragment
+let me = run_id()
+let here = "work/{me}"
+task fix -> said: Text {
+  goal: "Make the tests pass."
+  tools: [run_shell(folder: here), read_lines(folder: here), edit_file(folder: here)]
+  ensure said.exists
+}
+```
+
+The folder is made if it is not there. The agent's code starts in it and sees
+nothing else of the program's, the other runs' folders included, and the tools
+for files take their paths from it. The agent is not told of `folder`, and a call
+in which it writes one is refused. Use the agent's name in place of the run's
+(`"work/{name}"`) and each agent of a team has its own.
+
+If the folder is a git repository, the code can read its history (`git log`,
+`git diff`) and cannot change it, for a hook left in `.git` would run outside the
+sandbox the next time you use git there. Let the program make the commit, with
+`git` as one of the [programs of the machine](#programs-of-the-machine).
 
 ## Programs of the machine
 

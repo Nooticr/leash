@@ -123,6 +123,37 @@ pub(crate) fn inside(root: &Path, given: &str) -> Result<PathBuf, String> {
     Ok(real)
 }
 
+/// The folder the program keeps a tool to (`folder: "work/{id}"`), made if it
+/// is not there: inside the program's directory and not the directory itself,
+/// reached through no link, and none that holds what an agent never writes.
+pub(crate) fn folder(root: Option<&Path>, given: &str, makes: bool) -> Result<PathBuf, String> {
+    let root = root.ok_or("a `folder` is one of a program's directory, and there is none here")?;
+    let said = |why: &str| format!("`folder: \"{given}\"` {why}");
+    let parts = Path::new(given).components();
+    if !parts.clone().any(|c| matches!(c, Component::Normal(_))) {
+        return Err(said(
+            "is not a folder inside the program's directory: `\"work/{id}\"`",
+        ));
+    }
+    if parts.clone().any(|c| kept(Path::new(c.as_os_str()))) {
+        return Err(said("is not one an agent works in"));
+    }
+    let dir = inside(root, given).map_err(|why| said(&format!("is refused: {why}")))?;
+    if dir.is_file() {
+        return Err(said("is a file"));
+    }
+    if !dir.exists() && !makes {
+        return Err(said("is not there, and a test makes none"));
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| said(&format!("cannot be made: {e}")))?;
+    // Made or not, what it is now is what was asked for.
+    let dir = inside(root, given).map_err(|why| said(&format!("is refused: {why}")))?;
+    if !dir.is_dir() {
+        return Err(said("is a file"));
+    }
+    Ok(dir)
+}
+
 /// A file read as text: a text file as it is, a PDF by the text it shows,
 /// a Word file (`.docx`) by its paragraphs.
 pub fn text_of(path: &str, bytes: Vec<u8>) -> Result<String, String> {

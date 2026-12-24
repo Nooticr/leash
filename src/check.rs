@@ -6954,6 +6954,20 @@ impl<'a> Checker<'a> {
             if known.is_empty() && !c.has_input {
                 continue;
             }
+            let code = full
+                .as_deref()
+                .and_then(|n| n.strip_prefix("leash."))
+                .is_some_and(|n| crate::code::NAMES.contains(&n));
+            let walled = self.f.sandbox.as_ref().is_some_and(|s| s.root.is_some());
+            if code && !walled && x.args.iter().any(|(n, _)| n == "folder") {
+                self.err(
+                    x.line,
+                    format!(
+                        "`{}` is given a `folder`, and the program says no folder its code may work on: `sandbox {{ root: \"work\" }}`, which holds them all",
+                        x.tool
+                    ),
+                );
+            }
             for (name, _) in &x.args {
                 if !known.contains(name) {
                     let hint = near(name, known.iter().map(String::as_str));

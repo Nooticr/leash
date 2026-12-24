@@ -526,6 +526,12 @@ failure](ch10-02-kinds.md): `retry`, `backoff` and `wait`, `notify`, then `abort
 a `skip`, an `if left == none { ask owner … }` asks. `work(left).failed` says there why
 it failed (`none` when it did not), and `work(left).attempts` how often it was tried.
 
+**A `retry` of the program tries again whatever the failure was.** The engine's own
+requests are for a service that is busy or down, and stop at an answer that would be the
+same again (a `404`, a `422`). `on fail { retry 5 }` on the call makes it again after
+those too. To be choosier, write the kinds: `on fail transient { retry 5 backoff 2s }`
+beside a plain `on fail { retry 0 … }`.
+
 The inputs of a call, and the goal of a task, may read `attempt`: 1 the first time, 2
 the second. `call ask(at: if attempt > 1 { "spare" } else { "main" }) -> …` goes
 elsewhere when the first place fails.

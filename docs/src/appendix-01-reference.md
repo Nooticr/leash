@@ -2815,7 +2815,9 @@ speaks of them as `leash.<tool>`.
 | `new_workflow` | `source`, `args` | the result of a workflow the agent writes, compiled first ([made](#tasks-and-workflows-an-agent-makes)) |
 
 Every model task is offered `calc` whether or not it is listed (except small
-local models and remote agents). Paths stay inside the program's directory.
+local models and remote agents). Paths stay inside the program's directory. The
+tools for files and for code also take `folder: Text`, given by the program alone
+(`tools: [edit_file(folder: "work/{id}")]`): paths begin there and do not leave it.
 The web's tools reach this machine or its network only at a host an `egress
 allow` names exactly, and answer in a test only as the test says.
 In a task's checks, `worked_out` holds what its tools answered.
@@ -2839,7 +2841,7 @@ main(order: Order = Order { quantity: 3, unit_cents: 250 }) {
 ### sandbox
 
 ```leash,fragment
-sandbox { [root: "<folder>"]  [timeout: <duration>] }
+sandbox { [root: "<folder>"]  [timeout: <duration>]  [memory: <N> MB|GB]  [file: <N> MB|GB] }
 ```
 
 **Meaning.** Where the code a model writes (`run_python`, `run_shell`,
@@ -2847,7 +2849,11 @@ sandbox { [root: "<folder>"]  [timeout: <duration>] }
 its own, removed afterwards, for 15 seconds. With `root`, it starts in that
 folder of the program's directory and may read and write it and nothing
 else of the program's (Landlock, Linux 5.13 and later; refused without);
-the three tools then act. `timeout` is from 1s to 10m. In every case the
+the three tools then act. `timeout` is from 1s to 10m; `memory` (2 GB if
+unset) and `file` (16 MB) are what the code may take and what one file it
+writes may weigh. `run_shell(folder: "work/{me}")` keeps it to one folder
+inside `root`: the program gives it, never the agent. A `.git` at the top
+of the folder is read and not written. In every case the
 code has no network, none of the engine's environment, and limits on
 memory, processor time, files and processes; on a machine that cannot cut
 it off from the network the call is refused. A test runs no code on the

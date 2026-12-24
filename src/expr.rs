@@ -1919,7 +1919,7 @@ pub fn bare(s: &str) -> String {
 /// words and the program's arguments, whatever its server says of it.
 pub fn contract_schema(t: &crate::ast::ApiTool, f: &File) -> Value {
     let mut props = Map::new();
-    for (name, ty) in &t.inputs {
+    for (name, ty) in t.inputs.iter().filter(|(n, _)| !t.own.contains(n)) {
         let mut s = schema(ty, f);
         if let Some((_, d)) = t.about.iter().find(|(n, _)| n == name) {
             describe(&mut s, d);

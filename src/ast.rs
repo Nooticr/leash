@@ -2330,6 +2330,10 @@ pub struct Sandbox {
     /// How long one piece of code may run, as written (`60s`). 15 seconds
     /// if unset.
     pub timeout: Option<String>,
+    /// The memory a piece of code may take, and what one file it writes may
+    /// weigh, in bytes: 2 GB and 16 MB if unset.
+    pub memory: Option<u64>,
+    pub file: Option<u64>,
     pub line: usize,
 }
 
@@ -4412,6 +4416,9 @@ pub struct ApiTool {
     /// Inputs a call may leave out: those of a workflow offered as a tool
     /// that have a default. Every other input is required.
     pub optional: Vec<String>,
+    /// Those of them the program alone gives: an agent is not told of them,
+    /// and one it writes itself is refused.
+    pub own: Vec<String>,
     /// `require amount <= 500 else "a refund is at most 500"`: what the
     /// arguments of a call must satisfy, whoever makes it.
     pub guards: Vec<Guard>,

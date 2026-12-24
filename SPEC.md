@@ -2527,7 +2527,7 @@ to work on, and more time:
 
 ```
 use tools { run_shell, run_python }
-sandbox { root: "work"  timeout: 60s }
+sandbox { root: "work"  timeout: 60s  memory: 8 GB  file: 256 MB }
 ```
 
 The code then starts in `root`, a folder inside the program's directory
@@ -2535,9 +2535,41 @@ The code then starts in `root`, a folder inside the program's directory
 the program's: Landlock holds it there, and where the kernel has none the
 call is refused. `root` is not the program's directory itself, has no `..`,
 is reached through no link, and holds none of the files an agent never
-writes (`*.leash`, `tools.lock`, `.env`, a journal, `.git`): a folder that
-holds one is refused at the call. `timeout` is from 1 second to 10
-minutes. Working on the program's files, the three tools **act**: text
+writes (`*.leash`, `tools.lock`, `.env`, a journal, a repository in a folder
+under it): a folder that holds one is refused at the call, and one of more
+than 400,000 entries too. `timeout` is from 1 second to 10
+minutes; `memory` is what one piece of code may take (2 GB if unset, 64 MB
+at least) and `file` what one file it writes may weigh (16 MB if unset).
+
+**Git.** Where the folder is a git repository, the code reads its `.git`
+(`git log`, `git diff`, `git status`) and cannot write it: its hooks and
+settings run commands, outside the sandbox, for whoever uses git there
+next. The kernel shows it read-only (a mount of the code's own); a machine
+that does not allow that refuses the call. A repository the code makes is
+taken away when it ends, and the answer says so. A commit is the program's:
+`tools git { allow: [git]  root: "work" }`.
+
+**A folder for each run, or each agent.** The three tools, and the engine's
+tools for files, take one more input, `folder`, which only the program
+gives:
+
+```
+let me = run_id()
+let here = "work/{me}"
+call run_shell(folder: here, script: "mkdir -p src tests") -> ready: Text
+task fix -> said: Text {
+  goal: "Make the tests pass."
+  tools: [run_shell(folder: here), read_lines(folder: here), edit_file(folder: here)]
+  ensure said.exists
+}
+```
+
+It is a folder of the program's directory (made if it is not there), and
+for the code tools one inside `root`. The code starts there and reaches
+nothing else of the program's, the other runs' folders included; a path
+given to `edit_file` begins there and does not leave it. The agent is not
+told of the input, and a call in which it writes one itself is refused:
+which folder it works in is not its to say. Working on the program's files, the three tools **act**: text
 from outside does not drive them without a check, and the policy can hold
 them (`owner approves leash.run_shell`). A program has one `sandbox`; its
 `timeout` holds with or without a `root`.
@@ -2570,7 +2602,8 @@ use tools { read_file, write_file, list_files, find_files, grep, file_exists }
 | `grep` | `text`, `path`; `regex`, `ignore_case`, `files`, `context` if wanted | `path:line: text`, for each line that holds the text |
 | `file_exists` | `path` | true or false |
 
-Every path is given from the program's directory, and stays inside it: an
+Every path is given from the program's directory, or from the `folder` the
+program gives the tool ([above](#code-the-model-writes-run_python-run_shell-run_js)), and stays inside it: an
 absolute path, a `..`, or any link on the way is refused before anything
 is read or written. A search (`find_files`, `grep`, and `files(...)`) does
 not go into `.git`, `target`, `node_modules` or the engine's own folders

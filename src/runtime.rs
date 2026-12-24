@@ -9456,7 +9456,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // tool does not take never leave the engine, and are not put
                 // before a person to approve. The agent is told, and goes on.
                 if let Some(c) = self.file.contract(&full) {
-                    if let Err(why) = expr::conform_args(&call.args, c, self.file) {
+                    // One the program gives alone, written by the agent.
+                    let gave = |n: &String| {
+                        let own = fixed.get(&call.name).and_then(|g| g.get(n));
+                        own.is_none() && call.args.get(n).is_some_and(|v| !v.is_null())
+                    };
+                    let taken = match c.own.iter().find(|n| gave(n)) {
+                        Some(n) => Err(format!("it takes no `{n}` from you")),
+                        None => expr::conform_args(&call.args, c, self.file),
+                    };
+                    if let Err(why) = taken {
                         self.emit(
                             a,
                             p,

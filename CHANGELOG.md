@@ -53,6 +53,13 @@ and a web page were cut for the program as for a model, at 64 KB to 200,000 char
 - A model server that answers whole where a stream was asked for is read. The turn was asked again until the task failed.
 - An empty text handed in for a `Text?` is `none`. It was refused, or kept as `""`.
 
+**An agent that writes code has a folder of its own.** `tools: [run_shell(folder: "work/{me}"),
+edit_file(folder: "work/{me}")]` keeps the engine's tools for code and for files to one folder, for one run (`let me = run_id()`), one
+agent or one customer. The program gives it; the agent is not told of it and cannot write another.
+- Where the folder is a git repository, the code reads its history and cannot write `.git`. Before, a folder with a `.git`
+  or a `*.jsonl` file of data was refused.
+- `sandbox { memory: 8 GB  file: 256 MB }` gives a build more room.
+
 **Your words, sent as they are: `prompt:` in place of a task's `goal:`.**
 - The model is sent what is written and nothing of the engine's: no list of values, no checks (unless the text says
   `{checks}`), no `calc`. For a `Text`, what it answers in words is the result, with or without tools.
