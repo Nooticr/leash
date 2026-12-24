@@ -52,6 +52,21 @@ its place, and the journal keeps the order the model wrote them in (`tools.toget
 **A service that takes its key in the address: `query: "api_key"`.** It is put there as the request leaves, and stands in no message and no journal. A tool may call
 the `url` itself (`get "?engine=google&q={question}"`), and a `///` beside a tool's input is told to the agent.
 
+**What an embedding model made is kept from one start to the next.** The vectors of a source's passages and of what a memory holds are in `board.json.vectors/`
+beside the board: a program started again sends the question alone, and a file that changed is sent where it did. Nothing stays there of a subject that was erased.
+`recall by embedder of problem` compares a question with that field, and sends nothing else of the record.
+
+**A program's own numbers on `/metrics`.** `use tools { count }`, then `call count(name: "refusals_total", labels: Map { "reason": why }) -> n: Int`
+adds to a counter a Prometheus server reads beside the engine's own, and each `metric` of the `team` is there as `leash_figure{name="..."}`.
+
+**A table on a web page reaches the agent as its rows.** `fetch_page` drew tables with lines, cut at 120 characters: a link's address in a cell came in
+pieces over several lines, and no agent could follow it. A row is one line now, `| Basic (https://…) | $5 |`, in fewer words.
+
+**A program reads what a task used.** `work(draft).tokens_in` and `work(draft).tokens_out`, beside `turns`: to show it, keep it, or stop at it.
+
+**Debounce, batch, throttle, singleton, idempotency: where each is in Leash.** A table in *Workflow patterns*, for whoever knows them by those names,
+and `examples/patterns/bursts.leash`, with a test of each.
+
 **Try until it works: `on fail transient { retry unlimited backoff 2s up to 5m }`.** Only for a kind of failure, and only with a wait between two tries. `leash status`
 says that such a step is `retrying`, with the moment of the next try, where a `call` that was held back read `failed`.
 

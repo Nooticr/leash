@@ -133,6 +133,23 @@ as deep as its data is worked out by a function.
 | Sliding window | `for x in xs parallel n { … }`, where `n` may be an input |
 | Early answer | [`return`](ch04-01-declaring.md) in a branch |
 
+## Many events, few runs
+
+Platforms that start work from events have words for not starting too much of it. `bursts.leash` has the first seven of these,
+each with a test.
+
+| Word | What is meant | In Leash |
+|---|---|---|
+| Debounce | a burst is one run, once it has been quiet for a while, on the last that came | [`one per first.doc`](ch11-07-one-for-each.md), then `repeat until next == none { wait for signal … timeout 30s -> next … }` |
+| Batch | what comes within a while is one run, given it all | [`on signal item_sold as owner gather 2m`](ch11-02-waiting.md#signals-that-do-not-flood-gather-at-most-skip): the workflow takes a `List` |
+| Rate limit on runs | so many runs an hour, what is over it in the next | `gather 2m at most 6 per hour` |
+| Throttle | so many calls a minute, the rest wait for room | [`limit tool_call office.ship to 80 per sliding 1m else wait`](appendix-01-reference.md#limits-over-time-and-by-key) in the policy, for all runs together; `per carrier(with)` counts for each |
+| Concurrency | so many at a time, of all or for each key | [`lock packers(house: Text) at most 3`](ch12-04-locks.md), and `hold packers("north") { … }` |
+| Singleton | never two at a time for the same thing | `one per payment`; for the whole workflow, `one per "drive"` |
+| Idempotency | the same event told twice does its work once | the run's id: `Idempotency-Key`, or the delivery's own; within a day, `one per` and a note of when |
+| Priority | the pressing first | a [`queue`](ch12-03-notes.md#work-items-priority-due-next-evidence): `add fixes f "found" priority high`, and `for f in fixes.ready { … }`, the most pressing first |
+| Cancel on an event | what was under way is stopped when something happens | a `race` of the work and `wait for signal …` |
+
 ## What this does not show
 
 These patterns are about the order work is done in. The same authors list

@@ -811,6 +811,74 @@ fn the_owner_feed_goes_on_from_the_last_event_it_sent() {
     assert_eq!(later, (3..=ids.len()).collect::<Vec<_>>(), "{rest}");
 }
 
+/// What a program counts is on the page beside what the engine does, and so
+/// are its team's figures; what is no counter is refused.
+#[test]
+fn a_programs_own_counters_and_figures_are_on_the_page() {
+    let dir = project("counters");
+    std::fs::write(
+        dir.join("main.leash"),
+        r#"
+use roles { app }
+use tools { count }
+
+team {
+  metric paid: Int = 3
+  metric open: Bool = true
+  metric word: Text = "x"
+}
+
+workflow pay(why: Text) -> Int {
+  access { run: [app] }
+  call count(name: "refusals_total", labels: Map { "reason": why }) -> n: Int
+  call count(name: "tries_total", by: 4) -> tries: Int
+  post paid += 2
+  return n + tries
+}
+
+workflow wrong(name: Text, by: Int) -> Int {
+  access { run: [app] }
+  call count(name: name, by: by) -> n: Int
+  return n
+}
+"#,
+    )
+    .unwrap();
+    let s = serve(&dir, &dir.join("runs"), &["--metrics", "open"], &[]);
+    let begin = |body: Value| call("POST", &s.url("/runs"), &[], Some(body)).0;
+    for why in ["la\"te", "slow", "slow"] {
+        let body = json!({"workflow": "pay", "as": "app", "inputs": {"why": why}});
+        assert_eq!(begin(body), 201);
+    }
+    for (name, by) in [("leash_x", 1), ("a-b", 1), ("ok", -1)] {
+        let inputs = json!({"name": name, "by": by});
+        let body = json!({"workflow": "wrong", "as": "app", "inputs": inputs});
+        assert_eq!(begin(body), 201);
+    }
+    let page = || {
+        let (_, m, _) = call("GET", &s.url("/metrics"), &[], None);
+        m.as_str().unwrap_or("").to_string()
+    };
+    let ended = "leash_runs_ended_total{outcome=\"failed\"} 3";
+    let until = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < until && !(page().contains(ended) && page().contains("\"paid\"} 9")) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let m = page();
+    for want in [
+        "# TYPE refusals_total counter\nrefusals_total{reason=\"la\\\"te\"} 1\nrefusals_total{reason=\"slow\"} 2\n",
+        "\ntries_total 12\n",
+        "\nleash_figure{name=\"paid\"} 9\nleash_figure{name=\"open\"} 1\n",
+        ended,
+    ] {
+        assert!(m.contains(want), "{want}\n{m}");
+    }
+    assert!(
+        !m.contains("word") && !m.contains("a-b") && !m.contains("\nok"),
+        "{m}"
+    );
+}
+
 #[test]
 fn metrics_and_tokens_old_and_new() {
     let dir = project("metrics");

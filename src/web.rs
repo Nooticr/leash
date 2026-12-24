@@ -454,19 +454,23 @@ fn cut(text: String) -> String {
 
 /// An HTML page as text: headings as `#`, lists as `-` and `1.`, a link as
 /// `text (address)` with the address read against the page, code between
-/// backticks, preformatted text as it is laid out, and no script or style.
+/// backticks, preformatted text as it is laid out, a table a row a line
+/// (`tables.rs`), and no script or style.
 pub fn html_text(bytes: &[u8], page: &str) -> String {
-    let deco = Plain {
-        base: url::Url::parse(page).ok(),
-        open: vec![],
-    };
+    let base = url::Url::parse(page).ok();
     let html = fenced(&String::from_utf8_lossy(bytes));
-    let rendered = html2text::config::with_decorator(deco)
-        .link_footnotes(false)
-        .no_link_wrapping()
-        .allow_width_overflow()
-        .string_from_read(html.as_bytes(), 120)
-        .unwrap_or_else(|_| String::from_utf8_lossy(bytes).into_owned());
+    let with = || {
+        let deco = Plain {
+            base: base.clone(),
+            open: vec![],
+        };
+        html2text::config::with_decorator(deco)
+            .link_footnotes(false)
+            .no_link_wrapping()
+            .allow_width_overflow()
+    };
+    let rendered = crate::tables::text(html.as_bytes(), 120, with)
+        .unwrap_or_else(|| String::from_utf8_lossy(bytes).into_owned());
     // Lines as the page sets them, without trailing spaces or blank runs.
     let mut out = String::new();
     let mut blank = 0;
@@ -869,6 +873,46 @@ mod tests {
         );
         assert!(t.contains("[image: a dog]"), "{t}");
         assert!(!t.contains("alert") && !t.contains("color:red"), "{t}");
+    }
+
+    /// A row is a line, and an address in it is whole; what only lays the
+    /// page out is read cell after cell, whatever tables it holds.
+    #[test]
+    fn a_table_reads_as_its_rows() {
+        let html = r##"<h1>T</h1><table><caption>Prices</caption>
+<tr><th>Plan</th><th>Price</th><th>What it is</th></tr>
+<tr><td><a href="/a/very/long/address/of/a/page">Basic</a></td><td>$5 | month</td><td>For one person who has only just begun and needs very little of it, but would like a long line of words that is wrapped</td></tr>
+<tr><td rowspan=2>Team</td><td></td><td>Many <b>more</b><ul><li>one</li><li>two</li></ul></td></tr>
+<tr><td colspan=2>x</td></tr></table>
+<table><tr><td>menu</td><td><p>Text</p><table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table></td></tr></table>
+<table><tr><td><h2>Head</h2>words</td><td>side</td></tr></table>
+<blockquote><table><tr><td>q</td><td>1</td></tr><tr><td>r</td><td>2</td></tr></table></blockquote>"##;
+        let t = html_text(html.as_bytes(), "https://example.org/p");
+        let want = "# T
+
+Prices
+
+| Plan | Price | What it is |
+|---|---|---|
+| Basic (https://example.org/a/very/long/address/of/a/page) | $5 \\| month | For one person who has only just begun and needs very little of it, but would like a long line of words that is wrapped |
+| Team |  | Many more<br>- one<br>- two |
+| Team | x |  |
+
+menu
+
+Text
+
+| a | b |
+| c | d |
+
+## Head
+
+words
+side
+
+> | q | 1 |
+> | r | 2 |";
+        assert_eq!(t, want);
     }
 
     #[test]

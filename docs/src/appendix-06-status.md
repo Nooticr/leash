@@ -103,7 +103,8 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   score is a number, and a run that is not in the share is never scored ([§9](https://github.com/nooticr/leash/blob/main/SPEC.md#9-tests-checking-the-whole-loop-inside-the-language)).
 - **Policy for agents, windows and people** ([§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)). A person is a name the
   caller gives (`--who`): the engine tells people apart by it and does not
-  prove who they are; that is what stands in front of `leash serve`. A
+  prove who they are; that is what stands in front of `leash serve`, or a door
+  that is `signed_in` ([§12](https://github.com/nooticr/leash/blob/main/SPEC.md#12-the-server)). A
   window is a fixed slice of time unless it says `sliding`, and a fixed one
   lets a burst across a boundary be twice the limit; a judge's turn is paid
   for in a run's money and is not counted in a window; `business_hours`
@@ -119,9 +120,9 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
 
 - **Memory, knowledge and sessions** ([§3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code), [§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)) are the first form of each.
   A recall by meaning (`cases similar(q)`) and an `index: meaning` compare
-  every subject or passage with the question each time, in the process: no
-  vector is kept on disk, and nothing is indexed for a nearest-neighbour
-  search. A passage that holds a kind denied to the embedding model stops
+  every subject or passage with the question each time, in the process:
+  their vectors are kept on disk beside the board, but nothing is indexed for
+  a nearest-neighbour search. A passage that holds a kind denied to the embedding model stops
   every search of its source until it is taken out: the policy refuses the
   whole batch rather than compare without it. The one embedding model of the catalogue was served for real once
   (`tests/live.rs`: fetched, built with `llama-server`, and it found the one

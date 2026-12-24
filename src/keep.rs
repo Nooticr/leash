@@ -617,6 +617,16 @@ impl Op {
             _ => false,
         }
     }
+
+    /// The memory something was taken out of for good, or all of them
+    /// (`Some(None)`).
+    pub fn forgets(&self, out: &Value) -> Option<Option<&str>> {
+        match self {
+            Op::Memory(crate::memory::Mop::Erase { memory, .. }) => Some(Some(memory)),
+            Op::Sweep { .. } if out["memories"] != 0 => Some(None),
+            _ => None,
+        }
+    }
 }
 
 fn section(doc: &mut Value) -> &mut Map<String, Value> {
@@ -1434,6 +1444,7 @@ fn act(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
             memory,
         } => {
             let (mut dropped, mut scrubbed) = crate::memory::sweep(m, memory, now);
+            let memories = dropped + scrubbed;
             let age = |at: u64| now.saturating_sub(at);
             let kinds_for = |at: u64| -> Vec<Kind> {
                 redact
@@ -1497,7 +1508,7 @@ fn act(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
                     scrubbed += touched as usize;
                 }
             }
-            Ok(json!({"dropped": dropped, "scrubbed": scrubbed}))
+            Ok(json!({"dropped": dropped, "scrubbed": scrubbed, "memories": memories}))
         }
     }
 }

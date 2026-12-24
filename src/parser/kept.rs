@@ -42,7 +42,8 @@ impl<'s> Parser<'s> {
                 keep,
                 redact,
                 erasable,
-                recall,
+                recall_of: recall.as_ref().map_or(vec![], |r| r.1.clone()),
+                recall: recall.map(|r| r.0),
                 line,
             });
         } else if self.eat_kw("lessons") {
@@ -156,7 +157,7 @@ impl<'s> Parser<'s> {
         Vec<(Vec<String>, String)>,
         bool,
         Option<usize>,
-        Option<String>,
+        Option<(String, Vec<String>)>,
         (bool, bool),
     )> {
         let (mut keep, mut redact, mut erasable, mut window) = (None, vec![], false, None);
@@ -209,7 +210,15 @@ impl<'s> Parser<'s> {
                 // `recall by embedder`: subjects found by what they mean.
                 self.bump();
                 self.expect_kw("by")?;
-                recall = Some(self.ident()?);
+                let by = self.ident()?;
+                let mut of = vec![];
+                if self.eat_kw("of") {
+                    of.push(self.ident()?);
+                    while self.eat_sym(",") {
+                        of.push(self.ident()?);
+                    }
+                }
+                recall = Some((by, of));
             } else if session && self.is_kw("window") {
                 self.bump();
                 let n = self.int()?;

@@ -53,6 +53,12 @@ pub trait Board: Send + Sync {
     fn settle(&self) -> Result<(), String> {
         Ok(())
     }
+    /// The folder of this machine where the vectors of what this board holds
+    /// are kept (`vectors.rs`). None for a board whose erasures another
+    /// machine may make: it would not hear of them.
+    fn vectors(&self) -> Option<PathBuf> {
+        None
+    }
 }
 
 /// Carries a kept operation out on a board.
@@ -62,6 +68,9 @@ pub fn kept(board: &dyn Board, key: &str, op: &crate::keep::Op, now: u64) -> Res
     })?;
     if op.erases(&out) {
         board.settle()?;
+    }
+    if let (Some(memory), Some(dir)) = (op.forgets(&out), board.vectors()) {
+        crate::vectors::forget(&dir, memory)?;
     }
     Ok(out)
 }
@@ -285,6 +294,11 @@ impl Board for FileBoard {
             }
             Ok(())
         })
+    }
+    fn vectors(&self) -> Option<PathBuf> {
+        let mut p = self.0.as_os_str().to_owned();
+        p.push(".vectors");
+        Some(p.into())
     }
 }
 

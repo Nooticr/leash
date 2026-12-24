@@ -10047,6 +10047,8 @@ impl<'s> Parser<'s> {
                 field("failed", why),
                 field("attempts", Expr::Lit(Value::from(1))),
                 field("turns", Expr::Lit(Value::from(0))),
+                field("tokens_in", Expr::Lit(Value::from(0))),
+                field("tokens_out", Expr::Lit(Value::from(0))),
             ],
         )
     }

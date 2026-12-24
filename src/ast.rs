@@ -3020,6 +3020,9 @@ pub struct MemoryDecl {
     /// `recall by embedder`: subjects may be recalled by what they mean
     /// (`reads: [customer similar(q) top 3]`), compared by this agent.
     pub recall: Option<String>,
+    /// `recall by embedder of problem, title`: the fields that are compared.
+    /// None written, the whole record is.
+    pub recall_of: Vec<String>,
     pub line: usize,
 }
 

@@ -1,0 +1,105 @@
+// What keeps a flood of events from becoming a flood of runs, by the names
+// event platforms give it: debounce, batch, singleton, concurrency, throttle,
+// idempotency.
+//
+//   leash test examples/patterns
+
+type Edit { doc: Text, says: Text }
+signal doc_edited: Edit
+signal item_sold: Text
+signal parcel_ready: Text
+signal payment_came: Text
+
+lock packers(house: Text) at most 3
+
+policy {
+  // Throttle: what is over eighty a minute waits for room, and is not refused.
+  limit tool_call office.ship to 80 per sliding 1m else wait
+}
+
+// Debounce: one run for each document, which works once nothing has been said
+// of it for 30 seconds, on the last that was said.
+workflow debounce(first: Edit) -> Text {
+  on signal doc_edited as owner
+  one per first.doc
+  last = repeat until next == none {
+    let before = previous(newest) ?? first
+    wait for signal doc_edited where next.doc == first.doc timeout 30s -> next
+    let newest = next ?? before
+    yield newest
+  }
+  call file(order: last.doc, what: last.says) -> kept: Text
+  return kept
+}
+
+// Batch: what comes within two minutes is one run, given it all, and there are
+// six runs an hour at the most.
+workflow batch(sold: List<Text>) -> Text {
+  on signal item_sold as owner gather 2m at most 6 per hour
+  call file(order: "stock", what: sold.join(", ")) -> kept: Text
+  return kept
+}
+
+// Concurrency and throttle: three at a time in a house, and as many parcels a
+// minute as the carrier takes, whatever runs ask for them.
+workflow throttle(parcel: Text) -> Text {
+  on signal parcel_ready as owner
+  hold packers("north") {
+    call pack(order: parcel) -> packed: Text
+    call ship(order: packed, with: "the post") -> sent: Text
+  }
+  return sent
+}
+
+// Idempotency: the same payment told twice within a day is taken once. Its
+// runs come one after the other, and share the note.
+workflow idempotency(payment: Text) -> Text {
+  on signal payment_came as owner
+  one per payment
+  notes { taken: Text = "" }
+  let at = now()
+  if taken != "" && at.is_before(taken.add_hours(24)) { return "taken before" }
+  note taken = at
+  call bill(order: payment) -> paper: Text
+  return paper
+}
+
+test "a burst is one run, on the last that was said" {
+  run debounce(first: Edit { doc: "a", says: "one" }) as owner
+  later 20s
+  signal doc_edited(Edit { doc: "a", says: "two" })
+  signal doc_edited(Edit { doc: "b", says: "no matter" })
+  later 20s
+  expect waiting
+  signal doc_edited(Edit { doc: "a", says: "three" })
+  later 30s
+  tool file returns "kept"
+  expect result == "kept"
+  expect called file(order: "a", what: "three")
+}
+
+test "a batch is given everything that came" {
+  run batch(sold: ["lamp", "chair"]) as owner
+  tool file returns "kept"
+  expect called file(order: "stock", what: "lamp, chair")
+}
+
+test "a parcel is packed, then shipped" {
+  run throttle(parcel: "p1") as owner
+  tool pack returns "p1, packed"
+  tool ship returns "gone"
+  expect result == "gone"
+  expect called pack then ship(order: "p1, packed")
+}
+
+test "a payment told twice is taken once, and again a day later" {
+  tool bill returns "a bill"
+  run idempotency(payment: "p1") as owner
+  expect result == "a bill"
+  run idempotency(payment: "p1") as owner
+  expect result == "taken before"
+  expect !called bill
+  later 24h
+  run idempotency(payment: "p1") as owner
+  expect result == "a bill"
+}

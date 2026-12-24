@@ -2799,6 +2799,7 @@ speaks of them as `leash.<tool>`.
 | `word_count`, `char_count` | `text: Text` | `Int` |
 | `first_words` | `text: Text, words: Int` | `Text` |
 | `contains` | `text: Text, part: Text` | `Bool` |
+| `count` | `name: Text`; `by: Int`, `labels: Map<Text, Text>` if wanted | how much was added: a counter of yours on the server's `/metrics` |
 | `run_python`, `run_js` | `code: Text` | `Text`: what the code printed, run in the sandbox |
 | `run_shell` | `script: Text` | `Text`: what the bash script printed, then its error output |
 | `read_file` | `path`; `from_line`, `lines` if wanted | the file's text, or the lines asked for |
@@ -2813,7 +2814,7 @@ speaks of them as `leash.<tool>`.
 | `move_file` | `from`, `to` | what was moved (nothing is replaced) |
 | `diff_files`, `diff_text` | `a`, `b`; `old`, `new` | a unified diff, `""` when the same |
 | `file_info` | `path` | size, lines, when it was changed |
-| `fetch_page` | `url: Url` | the page as text (headings, lists, `text (url)` links, code), untrusted |
+| `fetch_page` | `url: Url` | the page as text (headings, lists, `text (url)` links, tables a row a line, code), untrusted |
 | `web_search` | `query: Text` | the first results: title, address, a few words; untrusted |
 | `download_file` | `url: Url`, `path` | what was written; it acts |
 | `start_process` | `program`, `args` | the id of a process of a listed program (`p1`) |
@@ -4506,6 +4507,8 @@ work(<task>).so_far
 work(<task or call>).failed
 work(<task or call>).attempts
 work(<task>).turns
+work(<task>).tokens_in
+work(<task>).tokens_out
 ```
 
 **Meaning.** What the agent of a task did, read in the steps after the one the task is
@@ -4514,7 +4517,8 @@ answered. `calls` is a `List<TaskCall>`, each with `tool`, `input`, `answer` and
 `so_far` is the answer, or as much of it as was written when the task was stopped or its model
 failed. `failed` (a `Text?`) is why it gave nothing, none when it gave its result, and
 `attempts` how often it was tried: of a task, or of a `call`, by the name it gives. `turns` is how
-many times its model answered, over all its attempts.
+many times its model answered, over all its attempts, `tokens_in` and `tokens_out` how many tokens it was sent and
+wrote over all of them, as its provider counts them (0 in a test).
 
 - A task that never began did nothing. A task of a loop is read in the loop.
 - It is as untrusted, and as private, as what the agent read.
@@ -6725,7 +6729,7 @@ memory <name>: <record type> by <field> {
   keep <duration>
   redact <emails | phones | cards | ibans | ssns>, … after <duration>
   erase on request
-  recall by <agent>                                    // an agent that `does: embedding`
+  recall by <agent> [of <field>, …]                    // an agent that `does: embedding`
 }
 ```
 
@@ -6752,7 +6756,7 @@ Three steps do it with no task: `recall customer(id) -> found` (a `Profile?`), `
 
 `recall by` lets a task read the subjects nearest a text in meaning: `reads:
 [cases similar(problem) top 3]` binds `cases`, a `List` of the three nearest,
-recorded as `memory.recalled`. `where cases.open` after it, or in its place, keeps those the condition holds for. A task that recalls may not write that memory.
+recorded as `memory.recalled`. With `of problem`, the text is compared with that field and not with the whole record. `where cases.open` after it, or in its place, keeps those the condition holds for. A task that recalls may not write that memory.
 
 **Example.**
 

@@ -2349,6 +2349,7 @@ with no server behind them:
 | `char_count` | `text: Text` | `Int` |
 | `first_words` | `text: Text, words: Int` | `Text`: the text cut to that many words |
 | `contains` | `text: Text, part: Text` | `Bool`, letter for letter |
+| `count` | `name: Text`; `by: Int` (1 unless said) and `labels: Map<Text, Text>` if wanted | `Int`: how much was added. For whoever watches the server, not for the run: a counter of the program on `/metrics` (§12), held by the process until it stops. A name is letters, digits and `_`, not begun with `leash_`; a counter only goes up. Up to 1,000 counters, each kept apart for up to 1,000 sets of labels (what comes after is counted under `leash_more="true"`), so a label is a reason or a kind, never an id. In `leash test` nothing is counted, but what would be refused is |
 
 **Every model task is offered `calc`**, whether the program names the
 engine's tools or not: a figure a task writes and was not given (a total, a
@@ -2450,7 +2451,9 @@ file:
 **`fetch_page`** reads HTML as its text: headings as `#`, lists as `-` and
 `1.`, a link as `its words (its address)`, the address read against the
 page, code in a sentence between backticks, a `<pre>` block between lines of
-three backticks as it is laid out, a picture by its `alt` text; no script,
+three backticks as it is laid out, a table a row a line as in Markdown
+(`| Plan | Price |`; a cell over several rows is said in each, and a table that only lays the page
+out is read cell after cell), a picture by its `alt` text; no script,
 no style. JSON, plain text, XML and CSV come as they are; a PDF by the text
 it shows (as `read_file` reads one). Anything else is refused, and says
 `download_file` keeps it. A page is taken up to 10 MB, within 30 seconds,
@@ -3488,9 +3491,9 @@ question are each turned into a vector, and a passage's score is the cosine
 of its vector and the question's. Every passage is an answer, the nearest
 first (equal scores keep the order of the files): a question that shares no
 word with a passage ("cash credited when?", a passage on refunds) can find
-it. The vectors of the passages are kept by the process, by server, model and
-text, so a source is embedded once and not once a task; the question is asked
-each time. What the task was given goes on the journal as before
+it. The vectors of the passages are kept, by server, model and text, in
+`board.json.vectors/` beside the board, so a source is embedded once, not once a task nor once a process, and one that changed is
+embedded where it did; the question is asked each time and kept nowhere. That folder may be deleted: what is missing is made again. What the task was given goes on the journal as before
 (`knowledge.retrieved`, with `index: meaning` and `by`), so a run played
 again asks no model. In `leash test` no model is asked: a stand-in takes the
 embedding agent's place that hashes each word into one of 256 places, which
@@ -6070,6 +6073,7 @@ It is a `TaskWork`, a type the compiler makes as it makes a session's turn:
 | `failed: Text?` | why it gave nothing: the reason of its last failure, where the program went on without it (`skip`); none when it gave its result |
 | `attempts: Int` | how often it was tried |
 | `turns: Int` | how many times its model answered, over all its attempts; 0 of a `call` |
+| `tokens_in: Int`, `tokens_out: Int` | what its model was sent, the part its server had kept included, and what it wrote, over all its turns, as the provider counts them; 0 in `leash test` |
 | `log: Text` | what the agent said, what it called and what was answered, in order, as a text for the next agent; an answer longer than 4,000 characters is cut there, and is whole in `calls` |
 
 - **Stopped is not lost.** When another way of a `race` comes in first, a limit on time or
@@ -9385,8 +9389,10 @@ task advise(problem: Text) -> fix: Text {
 the task begins, every subject the memory holds (not erased) is turned into a
 vector from its record as a model reads it, the text too, and the nearest
 are given to the task as a list, as for a knowledge source (§3, *Or by
-meaning*: OpenAI's `/embeddings`, the vectors kept by the process, a
-stand-in in `leash test`). What was found goes on the journal as
+meaning*: OpenAI's `/embeddings`, a stand-in in `leash test`). `recall by embedder of problem` compares the question with that field alone, and `of
+title, problem` with both: nothing else of the record is sent to the embedding model. The vectors are kept beside the
+board for as long as the memory holds what they were made from: at the next recall those of what was written over go, and an
+erasure, or a sweep that drops or scrubs a subject, takes them all from the disk at once. What was found goes on the journal as
 `memory.recalled`: the memory, the text, `top`, the agent, and each subject's
 key, version, score and value; a run played again reads it there. A recall
 only reads: a task that recalls a memory may not `remembers` it (a write is
@@ -12320,7 +12326,10 @@ leash serve app/ --host 0.0.0.0 --runs /runs \
   this process), `leash_model_turns_total`, `leash_model_tokens_total{kind}`,
   `leash_model_cost_total{currency}` (where an agent declares a `price`),
   `leash_tool_calls_total{tool}` and `leash_tool_errors_total{tool}`. They are
-  the process's: a replica counts its own.
+  the process's: a replica counts its own. The program's own come after them:
+  what it counts with `count` (§3, *The engine's own tools*), under the name it gave, and
+  `leash_figure{name}` (and `member`, in a workspace), a gauge for each `Int` or `Bool` metric of its
+  `team`, read from the board at that moment.
 - **Logs.** `--log json` writes every line, the server's, the engine's and
   those of the programs it starts, as one JSON object: `{"ts", "level",
   "msg"}`, `info` on the standard output and `warn` on the error; and one
@@ -13733,9 +13742,9 @@ prints the command if it is not; `leash deploy` never stores credentials.
 
 - **Memory, knowledge and sessions** (§3, §8) are the first form of each.
   A recall by meaning (`cases similar(q)`) and an `index: meaning` compare
-  every subject or passage with the question each time, in the process: no
-  vector is kept on disk, and nothing is indexed for a nearest-neighbour
-  search. A passage that holds a kind denied to the embedding model stops
+  every subject or passage with the question each time, in the process:
+  their vectors are kept on disk beside the board, but nothing is indexed for
+  a nearest-neighbour search. A passage that holds a kind denied to the embedding model stops
   every search of its source until it is taken out: the policy refuses the
   whole batch rather than compare without it. The one embedding model of the catalogue was served for real once
   (`tests/live.rs`: fetched, built with `llama-server`, and it found the one

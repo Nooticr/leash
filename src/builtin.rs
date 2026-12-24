@@ -182,6 +182,17 @@ fn table() -> Vec<Entry> {
             vec![("text", text()), ("part", text())],
             Type::Bool,
         ),
+        // For whoever watches the server, not for a run.
+        (
+            "count",
+            "Add to a counter of the program, which the server shows on its metrics page. Give the counter's name, how much to add if it is not 1, and labels to tell one count from another.",
+            vec![
+                ("name", text()),
+                ("by", opt(Type::Int)),
+                ("labels", opt(Type::Map(Box::new(Type::Text)))),
+            ],
+            Type::Int,
+        ),
     ];
     // The web: `fetch_page`, `web_search`, `download_file` (`web.rs`).
     all.extend(crate::web::table());
@@ -358,6 +369,11 @@ pub fn call_reading_in(
             Ok(json!(kept.join(" ")))
         }
         "contains" => Ok(json!(text("text").contains(&text("part")))),
+        // (A test counts in no server's name.)
+        "count" => {
+            let by = args["by"].as_i64().unwrap_or(1);
+            crate::serve_ops::count(&text("name"), by, &args["labels"], writes).map(|_| json!(by))
+        }
         _ => return None,
     })
 }

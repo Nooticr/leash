@@ -206,102 +206,111 @@ impl<'a, 'h> Runtime<'a, 'h> {
     ) -> R<Value> {
         let file: &'a File = self.file;
         let ty = crate::memory::read_type(file, &r.name).expect("checked at compile time");
-        let subjects: Vec<Value> =
-            if let Some(ev) = self.journal.recorded(a, "memory.recalled", i) {
-                ev["data"]["subjects"]
-                    .as_array()
-                    .cloned()
-                    .unwrap_or_default()
-            } else {
-                let query: String = match r.any {
-                    true => String::new(),
-                    false => expr::text(&self.ev(&r.key)?).chars().take(2000).collect(),
-                };
-                let board = self.board.clone().ok_or_else(|| {
-                    Stop::Failed(format!("{shown}: this run has nowhere to keep it"))
-                })?;
-                let all = crate::board::kept(
-                    &*board,
-                    "",
-                    &crate::keep::Op::Memory(Mop::List {
-                        memory: r.name.clone(),
-                    }),
-                    self.clock(),
-                )
-                .map_err(|m| Stop::Failed(format!("{shown}: {m}")))?;
-                let mut held: Vec<&Value> = all
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter(|s| s["erased"] != true && !s["value"].is_null())
-                    .collect();
-                if let Some((e, src)) = &r.filter {
-                    let mut meant = vec![];
-                    for s in held {
-                        self.scopes
-                            .push(HashMap::from([(r.name.clone(), s["value"].clone())]));
-                        let is = self.eval(e);
-                        self.scopes.pop();
-                        let is = is.map_err(|m| {
-                            Stop::Failed(format!("{shown}: `where {src}`, of {}: {m}", s["key"]))
-                        })?;
-                        if is == true {
-                            meant.push(s);
-                        }
+        let subjects: Vec<Value> = if let Some(ev) = self.journal.recorded(a, "memory.recalled", i)
+        {
+            ev["data"]["subjects"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+        } else {
+            let query: String = match r.any {
+                true => String::new(),
+                false => expr::text(&self.ev(&r.key)?).chars().take(2000).collect(),
+            };
+            let board = self
+                .board
+                .clone()
+                .ok_or_else(|| Stop::Failed(format!("{shown}: this run has nowhere to keep it")))?;
+            let all = crate::board::kept(
+                &*board,
+                "",
+                &crate::keep::Op::Memory(Mop::List {
+                    memory: r.name.clone(),
+                }),
+                self.clock(),
+            )
+            .map_err(|m| Stop::Failed(format!("{shown}: {m}")))?;
+            let mut held: Vec<&Value> = all
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|s| s["erased"] != true && !s["value"].is_null())
+                .collect();
+            if let Some((e, src)) = &r.filter {
+                let mut meant = vec![];
+                for s in held {
+                    self.scopes
+                        .push(HashMap::from([(r.name.clone(), s["value"].clone())]));
+                    let is = self.eval(e);
+                    self.scopes.pop();
+                    let is = is.map_err(|m| {
+                        Stop::Failed(format!("{shown}: `where {src}`, of {}: {m}", s["key"]))
+                    })?;
+                    if is == true {
+                        meant.push(s);
                     }
-                    held = meant;
                 }
-                let d = if r.any {
-                    // The last written first.
-                    held.sort_by_key(|s| std::cmp::Reverse(s["at"].as_u64()));
-                    // Of those written in one moment, as this run wrote them.
-                    if held.windows(2).any(|w| w[0]["at"] == w[1]["at"]) {
-                        let mine: HashMap<String, usize> = self.journal.with(|j| {
-                            j.of_kind("memory.written")
-                                .filter(|e| e["data"]["memory"] == r.name.as_str())
-                                .filter_map(|e| e["data"]["key"].as_str().map(String::from))
-                                .enumerate()
-                                .map(|(n, key)| (key, n + 1))
-                                .collect()
-                        });
-                        let nth = |s: &Value| mine.get(s["key"].as_str().unwrap_or("")).copied();
-                        held.sort_by_key(|s| std::cmp::Reverse((s["at"].as_u64(), nth(s))));
-                    }
-                    held.truncate(top);
-                    let subjects: Vec<Value> = held
+                held = meant;
+            }
+            let d = if r.any {
+                // The last written first.
+                held.sort_by_key(|s| std::cmp::Reverse(s["at"].as_u64()));
+                // Of those written in one moment, as this run wrote them.
+                if held.windows(2).any(|w| w[0]["at"] == w[1]["at"]) {
+                    let mine: HashMap<String, usize> = self.journal.with(|j| {
+                        j.of_kind("memory.written")
+                            .filter(|e| e["data"]["memory"] == r.name.as_str())
+                            .filter_map(|e| e["data"]["key"].as_str().map(String::from))
+                            .enumerate()
+                            .map(|(n, key)| (key, n + 1))
+                            .collect()
+                    });
+                    let nth = |s: &Value| mine.get(s["key"].as_str().unwrap_or("")).copied();
+                    held.sort_by_key(|s| std::cmp::Reverse((s["at"].as_u64(), nth(s))));
+                }
+                held.truncate(top);
+                let subjects: Vec<Value> = held
                     .iter()
                     .map(|s| json!({"key": s["key"], "version": s["version"], "value": s["value"]}))
                     .collect();
-                    json!({"memory": r.name, "top": top, "subjects": subjects})
-                } else {
-                    let by = file
-                        .memory(&r.name)
-                        .and_then(|m| m.recall.as_deref())
-                        .and_then(|n| file.agent(n))
-                        .expect("checked at compile time");
-                    // A subject is compared by its record as a model would
-                    // read it.
-                    let texts: Vec<String> = held.iter().map(|s| expr::text(&s["value"])).collect();
-                    let found = self
-                        .embed_held(by, a, p, i, &mut |embed| {
-                            crate::knowledge::nearest(&query, &texts, top, embed)
-                        })
-                        .map_err(|m| Stop::Failed(format!("{shown}: {m}")))?;
-                    let subjects: Vec<Value> = found
-                        .iter()
-                        .map(|(n, score)| {
-                            let s = held[*n];
-                            json!({"key": s["key"], "version": s["version"],
+                json!({"memory": r.name, "top": top, "subjects": subjects})
+            } else {
+                let decl = file.memory(&r.name).expect("checked at compile time");
+                let by = (decl.recall.as_deref().and_then(|n| file.agent(n)))
+                    .expect("checked at compile time");
+                let texts: Vec<String> = held.iter().map(|s| compared(decl, &s["value"])).collect();
+                let mut shelf = board.vectors().map(|dir| {
+                    let live = remembered(decl, &all);
+                    crate::vectors::Shelf::at(&dir, "memory", &r.name, by, live.iter())
+                });
+                let found = self
+                    .embed_held(by, a, p, i, &mut shelf, &mut |embed| {
+                        crate::knowledge::nearest(&query, &texts, top, embed)
+                    })
+                    .map_err(|m| Stop::Failed(format!("{shown}: {m}")))?;
+                // What was erased while this was written is not to stay.
+                if let Some(shelf) = shelf.filter(|s| s.save()) {
+                    let op = crate::keep::Op::Memory(Mop::List {
+                        memory: r.name.clone(),
+                    });
+                    let now = crate::board::kept(&*board, "", &op, self.clock());
+                    shelf.still(remembered(decl, &now.unwrap_or_default()).iter());
+                }
+                let subjects: Vec<Value> = found
+                    .iter()
+                    .map(|(n, score)| {
+                        let s = held[*n];
+                        json!({"key": s["key"], "version": s["version"],
                                 "score": (score * 1000.0).round() / 1000.0, "value": s["value"]})
-                        })
-                        .collect();
-                    json!({"memory": r.name, "query": query, "top": top, "by": by.name,
+                    })
+                    .collect();
+                json!({"memory": r.name, "query": query, "top": top, "by": by.name,
                         "subjects": subjects})
-                };
-                let subjects = d["subjects"].as_array().cloned().unwrap_or_default();
-                self.emit(a, p, "memory.recalled", i, d);
-                subjects
             };
+            let subjects = d["subjects"].as_array().cloned().unwrap_or_default();
+            self.emit(a, p, "memory.recalled", i, d);
+            subjects
+        };
         // What an erasure took out of a finished run is not given back.
         let values: Vec<Value> = subjects
             .iter()
@@ -330,13 +339,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
         a: &str,
         p: &str,
         n: u32,
+        shelf: &mut Option<crate::vectors::Shelf>,
         search: &mut dyn FnMut(&mut crate::knowledge::Embed) -> Result<T, String>,
     ) -> Result<T, String> {
         let mut sieve =
             crate::data_policy::Sieve::new(self.file, by, crate::hardening::Spotlight::off());
         if !sieve.active() {
             let host = &mut *self.host;
-            return search(&mut |xs| host.embed(by, xs));
+            return shelved(shelf, search, &mut |xs| Ok(xs.to_vec()), &mut |xs| {
+                host.embed(by, xs)
+            });
         }
         // Every text the search would send, held to the policy before the
         // first is sent: the search played once with a model that answers
@@ -356,13 +368,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let got = if denied.is_some() {
             Err(String::new())
         } else {
-            search(&mut |xs| match sieve.embedding(xs) {
-                Ok(held) => host.embed(by, &held),
-                Err(d) => {
+            let mut masked = |xs: &[String]| {
+                sieve.embedding(xs).map_err(|d| {
                     denied = Some(d);
-                    Err(String::new())
-                }
-            })
+                    String::new()
+                })
+            };
+            shelved(shelf, search, &mut masked, &mut |xs| host.embed(by, xs))
         };
         for (k, count, values) in sieve.masker.take() {
             self.emit(
@@ -419,10 +431,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 (None, Some(by)) => {
                     let agent = self.file.agent(by).expect("checked at compile time");
                     data["by"] = json!(by);
-                    match self.embed_held(agent, a, p, j, &mut |embed| {
+                    let mut shelf = self.board.as_ref().and_then(|b| b.vectors()).map(|dir| {
+                        let live = crate::knowledge::chunks_of(decl);
+                        let live = live.iter().map(|c| &c.text);
+                        crate::vectors::Shelf::at(&dir, "knowledge", &k.source, agent, live)
+                    });
+                    match self.embed_held(agent, a, p, j, &mut shelf, &mut |embed| {
                         crate::knowledge::search_meaning(decl, &query, k.top, embed)
                     }) {
-                        Ok(hits) => hits.iter().map(|h| h.json()).collect(),
+                        Ok(hits) => {
+                            shelf.inspect(|s| {
+                                s.save();
+                            });
+                            hits.iter().map(|h| h.json()).collect()
+                        }
                         Err(m) => {
                             return self
                                 .task_failed(
@@ -1061,4 +1083,44 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .unwrap_or_default();
         self.kept_apply(a, p, &proposals)
     }
+}
+
+/// What a question is compared with of one subject: the fields named after
+/// `recall by ... of`, or its record as a model would read it.
+fn compared(m: &crate::ast::MemoryDecl, value: &Value) -> String {
+    if m.recall_of.is_empty() {
+        return expr::text(value);
+    }
+    let of = (m.recall_of.iter().map(|f| &value[f])).filter(|v| !v.is_null());
+    of.map(expr::text).collect::<Vec<_>>().join("\n")
+}
+
+/// It, of all that a memory holds now, as `Mop::List` answers it.
+fn remembered(m: &crate::ast::MemoryDecl, all: &Value) -> Vec<String> {
+    (all.as_array().into_iter().flatten())
+        .filter(|s| s["erased"] != true && !s["value"].is_null())
+        .map(|s| compared(m, &s["value"]))
+        .collect()
+}
+
+/// Texts as a policy lets them leave: masked, or refused.
+type Leaves<'m> = dyn FnMut(&[String]) -> Result<Vec<String>, String> + 'm;
+
+/// Plays `search` with the vectors that are kept, `ask` making the others of
+/// the texts as `may` lets them leave. Vectors that another model made under
+/// the same name are of no use beside those of this one: all are made anew.
+fn shelved<T>(
+    shelf: &mut Option<crate::vectors::Shelf>,
+    search: &mut dyn FnMut(&mut crate::knowledge::Embed) -> Result<T, String>,
+    may: &mut Leaves,
+    ask: &mut crate::knowledge::Embed,
+) -> Result<T, String> {
+    let Some(shelf) = shelf else {
+        return search(&mut |xs| ask(&may(xs)?));
+    };
+    let got = search(&mut |xs| shelf.through(xs, &may(xs)?, ask))?;
+    if !shelf.was_of_another() {
+        return Ok(got);
+    }
+    search(&mut |xs| shelf.through(xs, &may(xs)?, ask))
 }

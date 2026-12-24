@@ -785,6 +785,16 @@ const RUN_BOUNDS: &[f64] = &[
     1.0, 5.0, 15.0, 60.0, 300.0, 900.0, 3600.0, 14400.0, 86400.0, 604800.0,
 ];
 
+/// The figures of a team that are shown.
+#[derive(Clone)]
+struct Figures {
+    /// The member of a workspace it is, or nothing.
+    member: String,
+    board: std::path::PathBuf,
+    /// Each, and what it is before anyone moves it.
+    of: Vec<(String, Value)>,
+}
+
 #[derive(Default)]
 struct Registry {
     http: BTreeMap<(String, u16), u64>,
@@ -803,6 +813,10 @@ struct Registry {
     tokens: BTreeMap<&'static str, u64>,
     money: BTreeMap<String, i64>,
     tools: BTreeMap<String, (u64, u64)>,
+    /// The program's own counters (`leash.count`): by name, then by labels
+    /// as they are written on the page.
+    counters: BTreeMap<String, BTreeMap<String, u64>>,
+    figures: Vec<Figures>,
     /// The state of each run the server has looked at, by journal.
     states: HashMap<String, String>,
 }
@@ -939,6 +953,108 @@ fn label(v: &str) -> String {
     v.replace('\\', "\\\\")
         .replace('"', "\\\"")
         .replace('\n', "\\n")
+}
+
+/// The most counts one counter is kept in, told apart by their labels: a
+/// label that is another text each time (an id) would grow for ever.
+const MOST_COUNTS: usize = 1000;
+
+/// `call count(name: "refusals", labels: Map { "reason": why })`: adds to a
+/// counter of the program. What cannot be a counter's name is refused, in a
+/// test too, where nothing is counted.
+pub(crate) fn count(name: &str, by: i64, labels: &Value, really: bool) -> Result<(), String> {
+    let word = |t: &str| {
+        t.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    };
+    if !word(name) || name.starts_with("leash_") {
+        return Err(format!(
+            "a counter's name is letters, digits and `_`, and does not begin with `leash_`, which are the engine's: not `{name}`"
+        ));
+    }
+    let Ok(by) = u64::try_from(by) else {
+        return Err(format!("a counter only goes up: `{name}` by {by}"));
+    };
+    let mut told = vec![];
+    for (k, v) in labels.as_object().into_iter().flatten() {
+        if !word(k) || k.starts_with("__") {
+            return Err(format!(
+                "a label's name is letters, digits and `_`: not `{k}`, of `{name}`"
+            ));
+        }
+        let v: String = v.as_str().unwrap_or("").chars().take(200).collect();
+        told.push(format!("{k}=\"{}\"", label(&v)));
+    }
+    if really {
+        let mut told = told.join(",");
+        with(|r| {
+            // (Names an agent makes up are held to as many.)
+            if r.counters.len() >= MOST_COUNTS && !r.counters.contains_key(name) {
+                return;
+            }
+            let of = r.counters.entry(name.to_string()).or_default();
+            if of.len() >= MOST_COUNTS && !of.contains_key(&told) {
+                told = "leash_more=\"true\"".into();
+            }
+            *of.entry(told).or_default() += by;
+        });
+    }
+    Ok(())
+}
+
+/// The figures of a team, read from its board whenever the page is.
+pub(crate) fn show_figures(member: &str, board: std::path::PathBuf, team: &crate::ast::Team) {
+    let counted = |v: &Value| v.is_i64() || v.is_u64() || v.is_boolean();
+    let of: Vec<(String, Value)> = (team.metrics.iter())
+        .filter(|m| counted(&m.start))
+        .map(|m| (m.name.clone(), m.start.clone()))
+        .collect();
+    if !of.is_empty() {
+        with(|r| {
+            r.figures.retain(|f| f.member != member || f.board != board);
+            let member = member.to_string();
+            r.figures.push(Figures { member, board, of });
+        });
+    }
+}
+
+/// The program's own part of the page: its counters, and its team's figures
+/// as they stand.
+fn own_metrics(counters: &BTreeMap<String, BTreeMap<String, u64>>, figures: &[Figures]) -> String {
+    let mut out = String::new();
+    for (name, of) in counters {
+        out.push_str(&format!(
+            "# HELP {name} Counted by the program.\n# TYPE {name} counter\n"
+        ));
+        for (told, n) in of {
+            match told.as_str() {
+                "" => out.push_str(&format!("{name} {n}\n")),
+                _ => out.push_str(&format!("{name}{{{told}}} {n}\n")),
+            }
+        }
+    }
+    if !figures.is_empty() {
+        out.push_str("# HELP leash_figure The figures of the program's team, as they stand (a Bool is 0 or 1).\n# TYPE leash_figure gauge\n");
+    }
+    for Figures { member, board, of } in figures {
+        use crate::board::Board;
+        let now = crate::board::FileBoard(board.clone())
+            .read()
+            .unwrap_or_default();
+        for (name, start) in of {
+            let v = now.get(name).unwrap_or(start);
+            let n = v.as_bool().map(i64::from).or(v.as_i64()).unwrap_or(0);
+            let of = match member.as_str() {
+                "" => String::new(),
+                m => format!(",member=\"{}\"", label(m)),
+            };
+            out.push_str(&format!(
+                "leash_figure{{name=\"{}\"{of}}} {n}\n",
+                label(name)
+            ));
+        }
+    }
+    out
 }
 
 /// Everything measured, in the Prometheus text format (version 0.0.4).
@@ -1174,7 +1290,9 @@ pub fn metrics_text() -> String {
             ));
         }
     });
-    out
+    // (A board is read with nobody waiting on the registry.)
+    let (counters, figures) = with(|r| (r.counters.clone(), r.figures.clone()));
+    out + &own_metrics(&counters, &figures)
 }
 
 // ---- logs ----

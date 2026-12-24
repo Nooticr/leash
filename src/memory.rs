@@ -668,6 +668,16 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                     format!("memory `{}`: `recall by {by}`: {why}", m.name),
                 ));
             }
+            let Type::Named(base) = &m.ty else { continue };
+            let fields = f.type_decl(base).map(|t| &t.fields);
+            for of in &m.recall_of {
+                if fields.is_some_and(|fs| !fs.iter().any(|(n, _)| n == of)) {
+                    out.push((
+                        m.line,
+                        format!("memory `{}`: `recall by {by} of {of}`: `{base}` has no field `{of}`: after `of` come the fields that a question is compared with", m.name),
+                    ));
+                }
+            }
         }
     }
     for s in &f.sessions {

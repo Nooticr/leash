@@ -532,7 +532,14 @@ three subjects nearest the problem in meaning, the nearest first. What was
 found goes on the journal as `memory.recalled`, with each subject's key,
 version and score, so a run played again recalls nothing. A recall only
 reads: the task may not `remembers: cases(...)`, since a write is held to the
-one subject a task read for its key. In `leash test`, `given cases("c-1") =
+one subject a task read for its key.
+
+The problem is compared with the whole record, its `id` and its `fix` included. Say which fields count when the others only get in the
+way: `memory cases: Case by id { recall by embedder of problem }`. Only those fields are sent to the embedding model.
+What it made of them is kept beside the board, in `board.json.vectors/`, so a program started again sends the question alone.
+A subject that is erased takes that with it.
+
+In `leash test`, `given cases("c-1") =
 Case { ... }` fills the memory, and the stand-in that hashes words plays the
 embedding agent.
 

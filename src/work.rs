@@ -134,6 +134,8 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
                 field("failed", Type::Optional(Box::new(Type::Text))),
                 field("attempts", Type::Int),
                 field("turns", Type::Int),
+                field("tokens_in", Type::Int),
+                field("tokens_out", Type::Int),
             ],
             vec![
                 doc(
@@ -151,6 +153,8 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
                 ),
                 doc("attempts", "how many times it was tried"),
                 doc("turns", "how many times its model answered, over all its attempts"),
+                doc("tokens_in", "how many tokens its model was sent, over all its turns, those it had kept included"),
+                doc("tokens_out", "how many tokens its model wrote, over all its turns"),
             ],
         ),
         (
@@ -263,6 +267,7 @@ pub fn read<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
     // How often it was tried, and what the last try fell on.
     let mut tried = 0;
     let mut turns = 0;
+    let (mut tokens_in, mut tokens_out) = (0, 0);
     let mut failed = Value::Null;
     let words = |v: &Value| match v {
         Value::String(s) => s.clone(),
@@ -284,6 +289,9 @@ pub fn read<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
             }
             "agent.turn" => {
                 turns += 1;
+                let of = |k: &str| d[k].as_u64().unwrap_or(0);
+                tokens_in += of("input_tokens") + of("cache_read") + of("cache_write");
+                tokens_out += of("output_tokens");
                 let said = d["reply"]["text"].as_str().or(d["text"].as_str());
                 let said = said.unwrap_or("").trim();
                 if !said.is_empty() {
@@ -361,7 +369,8 @@ pub fn read<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
         }
     }
     json!({"so_far": so_far, "calls": calls, "log": log.join("\n"),
-        "failed": failed, "attempts": tried, "turns": turns})
+        "failed": failed, "attempts": tried, "turns": turns,
+        "tokens_in": tokens_in, "tokens_out": tokens_out})
 }
 
 /// What a task hands in, as a text: the one value it is given under its own

@@ -832,7 +832,17 @@ LEASH_TOKEN=s3cret leash serve . --host 0.0.0.0 --runs /runs \
   and status and their durations, connections, runs started, ended, by
   state, walking and queued, how long runs took, model turns, tokens and
   cost, tool calls and errors. It asks for the token; `--metrics open`
-  serves it to anyone, `--metrics off` not at all.
+  serves it to anyone, `--metrics off` not at all. Your own numbers are
+  there too: each `Int` or `Bool` metric of the `team` as `leash_figure{name="..."}`, and what
+  the program counts itself:
+
+  ```leash,fragment
+  use tools { count }
+
+  call count(name: "payments_refused_total", labels: Map { "reason": why }) -> n: Int
+  ```
+
+  A label is a kind or a reason, not an id: each new one is a line more on the page.
 - **Logs.** `--log json`: one JSON object a line (`ts`, `level`, `msg`),
   and one line for each request with its `request_id`, `status` and `ms`.
 - **Replicas.** Several servers may share one folder of runs: a run is

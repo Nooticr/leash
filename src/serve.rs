@@ -1368,6 +1368,10 @@ fn start_member(server: &Arc<Server>, addr: &str) {
     let is_default = server.tenant == "default";
     if is_default {
         *lock(&server.tenants.addr) = addr.to_string();
+        if let Some(team) = &server.program.file.team {
+            let board = std::path::Path::new(&server.runs).join("board.json");
+            crate::serve_ops::show_figures(&server.me, board, team);
+        }
     }
     // With no address, it is spoken to by the one who started it.
     let heard = is_default && !addr.is_empty();
