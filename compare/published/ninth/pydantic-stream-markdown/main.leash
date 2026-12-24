@@ -1,0 +1,122 @@
+// The same question to three models, one after the other, each answer shown while it is written.
+// A model whose key this machine does not have is passed over, with a line that names the key.
+//
+// `leash run` does not start while a variable that any `key:` names is missing, so the `.env`
+// beside this file holds the word "unset" for each; the machine's own environment wins over it.
+
+use roles { owner }
+
+agent gemini {
+  provider: openai
+  url:      "https://generativelanguage.googleapis.com/v1beta/openai"
+  model:    "gemini-4-hydrogen"
+  key:      GEMINI_API_KEY
+}
+
+agent luna {
+  provider: openai
+  model:    "gpt-6-luna"
+  key:      OPENAI_API_KEY
+}
+
+agent oss {
+  provider: openai
+  url:      "https://api.groq.com/openai/v1"
+  model:    "openai/gpt-oss-120b"
+  key:      GROQ_API_KEY
+}
+
+tools machine { allow: [sh]  env: [GEMINI_API_KEY, OPENAI_API_KEY, GROQ_API_KEY]  timeout: 5s }
+
+type Candidate { who: Agent, name: Text, variable: Text }
+
+// What a terminal shows in cyan, dim and bold. The escape character is written as itself: a text has no `\u`.
+fn cyan(t: Text) -> Text = "[36m{t}[0m"
+fn dim(t: Text) -> Text = "[2m{t}[0m"
+fn bold(t: Text) -> Text = "[1m{t}[0m"
+
+fn is_fence(line: Text) -> Bool = line.trim.starts_with("```")
+fn plain(line: Text) -> Text = line.replace("**", "").replace("`", "")
+
+// One line of Markdown as a terminal shows it; `code` is the language of the block it stands in.
+fn painted(line: Text, code: Text) -> Text =
+  if is_fence(line) && code == "" { dim(line.trim.without("`")) }
+  else if is_fence(line) { dim("/{code}") }
+  else if code != "" { line }
+  else if line.starts_with("#") { bold(line.without("#").trim) }
+  else { plain(line) }
+
+main(prompt: Text = "Show me a short example of using Pydantic.") -> Text {
+  on fail { notify owner "A model did not answer: {failure_reason}"  abort }
+  let candidates = [
+    Candidate { who: gemini, name: "google:gemini-4-hydrogen", variable: "GEMINI_API_KEY" },
+    Candidate { who: luna, name: "openai:gpt-6-luna", variable: "OPENAI_API_KEY" },
+    Candidate { who: oss, name: "groq:openai/gpt-oss-120b", variable: "GROQ_API_KEY" },
+  ]
+  say cyan("Asking: {prompt}...")
+  asked = for c in candidates {
+    call sh(args: ["-c", "[ -n \"${c.variable}\" ] && [ \"${c.variable}\" != unset ] && echo yes || echo no"]) -> set: Text
+    if set.trim == "yes" {
+      say "Using model: {c.name}"
+      task reply -> answer: Text {
+        by:     c.who
+        prompt: "{prompt}"
+        ensure answer.exists
+        unchecked: ok
+      }
+      for line in answer.lines as it comes {
+        let before = previous(code) ?? ""
+        let code = if !is_fence(line) { before } else if before == "" { line.trim.without("`") } else { "" }
+        say painted(line, before)
+      }
+      say "Usage: {work(reply).turns} request(s), {work(reply).tokens_in} tokens in, {work(reply).tokens_out} out"
+      yield c.name
+    } else {
+      say "{c.name} requires {c.variable} to be set."
+      yield ""
+    }
+  }
+  return "{asked.filter(a => a != "").len} model(s) answered"
+}
+
+test "each model whose key is there answers, in order" {
+  run main() as owner
+  tool sh returns "yes\n"
+  task reply returns "# Pydantic\n\nA **short** one:\n```python\nclass User: pass\n```\nDone."
+  expect done
+  expect told reply "Show me a short example of using Pydantic."
+  expect said "Using model: google:gemini-4-hydrogen"
+  expect said "Using model: groq:openai/gpt-oss-120b"
+  expect said "class User: pass"
+  expect said "/python"
+  expect !said "```"
+  expect result == "3 model(s) answered"
+}
+
+test "a model without its key is passed over" {
+  run main() as owner
+  tool sh when args.at(2).contains("OPENAI") returns "yes\n"
+  tool sh returns "no\n"
+  task reply returns "Hello."
+  expect done
+  expect said "google:gemini-4-hydrogen requires GEMINI_API_KEY to be set."
+  expect said "Using model: openai:gpt-6-luna"
+  expect said "groq:openai/gpt-oss-120b requires GROQ_API_KEY to be set."
+  expect result == "1 model(s) answered"
+}
+
+test "no key at all: three lines, and it ends well" {
+  run main() as owner
+  tool sh returns "no\n"
+  expect done
+  expect !said "Using model"
+  expect result == "0 model(s) answered"
+}
+
+test "a model that fails ends the run, and the next ones are not asked" {
+  run main() as owner
+  tool sh returns "yes\n"
+  task reply fails "500 internal error"
+  expect failed
+  expect !said "Using model: openai:gpt-6-luna"
+}

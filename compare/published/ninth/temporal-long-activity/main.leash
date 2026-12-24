@@ -1,0 +1,120 @@
+// The long-running activity of the Temporal pattern page: a large file, line by line, and a batch of items.
+use roles { owner }
+use tools { read_file }
+
+api work {
+  url: WORK_URL
+  tries: 1                        // the program says when to try again; the batch never does
+  tool process_line(line: Text) -> Text  acts  post "/lines"  "Process one line of the file."
+  tool process_item(id: Text) -> Text    acts  post "/items/{id}"  "Process one item of the batch."
+}
+
+handlers app { url: WORK_HOOKS_URL  use: [cleanup_resources] }
+
+policy {
+  limit rounds unlimited          // a file may be of any length
+}
+
+type Progress { line: Int, note: Text }
+
+workflow process_large_file(file_path: Text) -> Int {
+  shows Progress
+  budget { time: 12h }            // the whole; each line has a much shorter limit of its own
+  on cancel { log stopped  call cleanup_resources }
+  on error { notify owner "The file {file_path} was not processed to its end" }
+
+  // One line more than is processed is read, to know whether a next piece is there: reading past the end fails.
+  let total = repeat until ahead.len <= 100 {
+    let before = (round - 1) * 100
+    call read_file(path: file_path, from_line: before + 1, lines: 101) -> text: Text
+    let ahead = text.lines
+    let chunk = ahead.take(100)
+    for line in chunk {
+      call process_line(line: line) -> _done: Text {
+        within: 30s
+        on fail { retry 5  backoff 1s by 2 up to 1m  abort }
+      }
+    }
+    let reached = before + chunk.len
+    show Progress { line: reached, note: "of {file_path}" }
+    say "{reached} lines of {file_path} processed"
+    yield reached
+  }
+  return total
+}
+
+type Counts { processed_count: Int, failed_count: Int }
+
+workflow process_batch(item_ids: List<Text>) -> Counts {
+  shows Counts
+  let counts = for id in item_ids {
+    let so_far = previous(now) ?? Counts { processed_count: 0, failed_count: 0 }
+    call process_item(id: id) -> done: Text? { on fail { skip } }
+    let now = if done.exists {
+      Counts { ...so_far, processed_count: so_far.processed_count + 1 }
+    } else {
+      Counts { ...so_far, failed_count: so_far.failed_count + 1 }
+    }
+    show now
+    yield now
+  }
+  return counts.last ?? Counts { processed_count: 0, failed_count: 0 }
+}
+
+test "the normal way: 250 lines, three pieces, every line once and in order" {
+  run process_large_file(file_path: "data/big.txt") as owner
+  tool process_line returns "ok"
+  expect done
+  expect result == 250
+  expect called process_line 250 times
+  expect said "100 lines of data/big.txt processed"
+  expect said "250 lines of data/big.txt processed"
+}
+
+test "a line that is stuck is tried again, and the lines before it are not" {
+  run process_large_file(file_path: "data/big.txt") as owner
+  tool process_line when line == "line 120" takes 2h returns "late" then returns "ok"
+  tool process_line returns "ok"
+  later 1m
+  expect done
+  expect called process_line 250 times
+}
+
+test "a file of exactly two pieces ends after the second" {
+  run process_large_file(file_path: "data/exact.txt") as owner
+  tool process_line returns "ok"
+  expect done
+  expect result == 200
+}
+
+test "an empty file has nothing to process" {
+  run process_large_file(file_path: "data/empty.txt") as owner
+  expect done
+  expect result == 0
+}
+
+test "a file that is not there" {
+  run process_large_file(file_path: "data/none.txt") as owner
+  expect failed "none.txt"
+  expect !event handler.called
+}
+
+test "stopped half way: the line in hand ends, no other begins, and the clean-up is called" {
+  run process_large_file(file_path: "data/big.txt") as owner
+  tool process_line when line == "line 2" takes 20s returns "ok"
+  tool process_line returns "ok"
+  later 10s
+  cancel as owner "wrong file"
+  expect cancelled
+  expect !called process_line(line: "line 3")
+  expect called cleanup_resources
+}
+
+test "an item that fails is counted and the batch goes on" {
+  run process_batch(item_ids: ["a", "b", "c"]) as owner
+  tool process_item when id == "b" fails "500 broken"
+  tool process_item returns "ok"
+  expect done
+  expect result == Counts { processed_count: 2, failed_count: 1 }
+  expect called process_item(id: "b") 1 times
+}

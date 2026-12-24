@@ -1,0 +1,145 @@
+// A basic agentic loop: Claude, three tools, and a loop until it calls none.
+
+use roles { owner }
+
+agent claude {
+  provider:   anthropic
+  model:      "claude-sonnet-4-5-20250929"
+  key:        ANTHROPIC_API_KEY
+  max_tokens: 4096
+  max_turns:  1000000
+  timeout:    30s
+  tries:      1            // the engine's own patience is off: what is tried again is said below
+  system: """
+    You are a helpful agent that can use tools to help the user.
+    You will be given input from the user and a list of tools to use.
+    You may or may not need to use the tools to satisfy the user ask.
+    If no tools are needed, respond in haikus.
+    """
+  // What can never succeed on a retry fails at once, with the API's own words.
+  on fail auth, validation, capability { notify owner "{failure_reason}"  abort }
+  // Rate limits, 5xx, timeouts: until it works.
+  on fail transient, quota, unavailable { retry unlimited backoff 1s up to 100s }
+  on fail { retry 0  notify owner "{failure_reason}"  abort }
+}
+
+api icanhazip {
+  url: "https://icanhazip.com"
+  timeout: 30s
+  tries: 1
+  tool ip_address() -> Text get "" "The address this machine is seen under."
+}
+
+type Place { city: Text, regionName: Text, country: Text }
+
+api ip_api {
+  url: "http://ip-api.com"
+  timeout: 30s
+  tries: 1
+  tool locate(ipaddress: Text) -> Place get "/json/{ipaddress}" "Where an address is."
+}
+
+api weather {
+  url: "https://api.weather.gov"
+  timeout: 30s
+  tries: 1
+  tool alerts(area: Text) -> Json get "/alerts/active" "The weather alerts of a US state."
+}
+
+/// Get the IP address of the current machine.
+workflow get_ip_address() -> Text {
+  say "[Agent] Calling tool: get_ip_address"
+    calls { on fail transient, quota, auth, validation, capability, unavailable, other { retry unlimited backoff 1s up to 100s } }
+  call ip_address() -> found: Text
+  return found.trim
+}
+
+/// Get the location information for an IP address. This includes the city, state, and country.
+workflow get_location_info(
+  ipaddress: Text   /// An IP address
+) -> Text {
+  say "[Agent] Calling tool: get_location_info"
+    calls { on fail transient, quota, auth, validation, capability, unavailable, other { retry unlimited backoff 1s up to 100s } }
+  call locate(ipaddress: ipaddress) -> found: Place
+  return "{found.city}, {found.regionName}, {found.country}"
+}
+
+/// Get weather alerts for a US state.
+workflow get_weather_alerts(
+  state: Text       /// Two-letter US state code (e.g. CA, NY)
+) -> Text {
+  say "[Agent] Calling tool: get_weather_alerts"
+    calls { on fail transient, quota, auth, validation, capability, unavailable, other { retry unlimited backoff 1s up to 100s } }
+  call alerts(area: state) -> found: Json
+  return found.to_json
+}
+
+main(input: Text = "Tell me about recursion") -> Text {
+  agent: claude
+  say "[User] {input}"
+  task think -> response: Text? {
+    prompt: "{input}"
+    tools:  [get_weather_alerts, get_location_info, get_ip_address]
+    ensure response == none || response.exists
+  }
+  let answer = response ?? "No text response from Claude"
+  say "[Agent] Final response: {answer}"
+  return answer
+}
+
+test "no tool is needed: the answer comes directly" {
+  run main() as owner
+  task think returns "A thing calls itself / smaller each time it returns / until it is done"
+  expect result.starts_with("A thing calls itself")
+  expect told think "Tell me about recursion"
+  expect said "[User] Tell me about recursion"
+}
+
+test "two tools in turn, then the answer" {
+  run main(input: "are there any weather alerts for where I am?") as owner
+  task think calls get_ip_address() then calls get_location_info(ipaddress: "203.0.113.7")
+    then calls get_weather_alerts(state: "CA") calls get_ip_address() then returns "One alert: high surf in California."
+  tool ip_address returns "203.0.113.7\n"
+  tool locate returns { city: "Los Angeles", regionName: "California", country: "United States" }
+  tool alerts returns { features: [{ properties: { event: "High Surf Advisory" } }] }
+  expect result == "One alert: high surf in California."
+  expect called locate(ipaddress: "203.0.113.7")
+  expect said "[Agent] Calling tool: get_location_info"
+}
+
+test "a tool is down for a while: the engine asks again, the model is not told" {
+  run main(input: "what is my ip address?") as owner
+  task think calls get_ip_address() returns "It is 203.0.113.7."
+  tool ip_address fails "503 down" then fails "500 down" then returns "203.0.113.7\n"
+  later 10m
+  expect result == "It is 203.0.113.7."
+}
+
+test "a retired model is not asked for again" {
+  run main() as owner
+  task think fails "404 not_found_error: model: claude-sonnet-4-5-20250929"
+  expect failed "not_found_error"
+  expect event task.started in think 1 times
+}
+
+test "a busy model is asked until it answers" {
+  run main() as owner
+  task think fails "529 overloaded" then fails "429 rate limit" then fails "500 api_error" then returns "Here it is"
+  later 1h
+  expect result == "Here it is"
+}
+
+test "no text at all" {
+  run main() as owner
+  task think returns none
+  expect result == "No text response from Claude"
+}
+
+test "a model lost after a tool answered does not have the tool called again" {
+  run main(input: "what is my ip address?") as owner
+  task think calls get_ip_address() then fails "529 overloaded" then returns "It is 203.0.113.7."
+  tool ip_address returns "203.0.113.7\n"
+  later 1m
+  expect result == "It is 203.0.113.7."
+  expect called ip_address 1 time
+}

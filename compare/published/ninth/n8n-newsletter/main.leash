@@ -1,0 +1,213 @@
+// The personal tech newsletter of the n8n template: news kept every day, a letter written once a week.
+use roles { owner }
+
+// ---- Edit this ----
+fn feed_list() -> List<Url> = [
+  "https://www.engadget.com/rss.xml",
+  "https://feeds.arstechnica.com/arstechnica/index",
+  "https://www.theverge.com/rss/index.xml",
+  "https://www.wired.com/feed/rss",
+  "https://www.technologyreview.com/topnews.rss",
+  "https://techcrunch.com/feed/"
+]
+fn interests() -> Text = "eink/epaper devices, AI, Linux, open source, automation, no-code, low-code, productivity, quantum computing, quantum resistant crypto, groundbreaking innovation"
+fn items() -> Int = 5
+fn my_address() -> Text = "your@email.com"
+// -------------------
+
+agent embedder { provider: openai  model: "text-embedding-3-small"  key: OPENAI_API_KEY  url: OPENAI_URL  does: embedding }
+agent editor   { provider: openai  model: "gpt-4o"  key: OPENAI_API_KEY  url: OPENAI_URL }
+
+api feeds {
+  tool read_feed(address: Url) -> Text untrusted  get "{address}"  "Read one RSS or Atom feed."
+}
+
+api gmail {
+  url: GMAIL_URL
+  oauth { token: "https://oauth2.googleapis.com/token"  client: GMAIL_CLIENT  secret: GMAIL_SECRET  refresh: GMAIL_REFRESH }
+  tool send_mail(raw: Text) -> Json  once  post "/users/me/messages/send"  "Send a mail, written as RFC 2822 in base64url."
+}
+
+type Article { title: Text untrusted, content: Text untrusted, date: Text untrusted, link: Text untrusted }
+
+type Piece {
+  id:           Text
+  text:         Text untrusted
+  title:        Text untrusted
+  create_date:  Text
+  publish_date: Text untrusted
+  link:         Text untrusted
+}
+memory news: Piece by id { recall by embedder of text }
+
+// ---- Reading a feed ----
+
+/// What stands in the first of these tags, with its entities and CDATA read.
+fn inside(item: Text, tag: Text) -> Text? {
+  item.capture("(?s)<{tag}(?: [^>]*)?>(.*?)</{tag}>")?.replace("<![CDATA[", "")?.replace("]]>", "")?.trim
+}
+
+/// The words of a piece of HTML. `from_html` writes a link's address beside it and cuts lines at 120 characters: both are undone.
+fn plain(html: Text) -> Text {
+  html.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
+    .replace_all(r"</?a( [^>]*)?>", "").from_html.replace_all(r"([^\n])\n([^\n])", "$1 $2")
+}
+
+fn month_of_name(name: Text) -> Int {
+  ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].position(m => m == name) ?? 1
+}
+
+/// A date of a feed (`Tue, 22 Dec 2026 14:03:00 +0200`, or already ISO) as a moment in UTC.
+fn iso(date: Text) -> Text {
+  let p = date.captures(r"(\d{1,2}) (\w{3})\w* (\d{4}) (\d{2}:\d{2})(:\d{2})? *([+-]?)(\d{0,2})(\d{0,2})")
+  if p.is_empty { date } else {
+    let there = "{p.at(3)}-{month_of_name(p.at(2)).padded(2)}-{p.at(1).pad_start(2, "0")}T{p.at(4)}{if p.at(5) == "" { ":00" } else { p.at(5) }}Z"
+    let ahead = (p.at(7).int ?? 0) * 60 + (p.at(8).int ?? 0)
+    there.add_minutes(if p.at(6) == "-" { ahead } else { 0 - ahead })
+  }
+}
+
+fn articles_of(feed: Text) -> List<Article> {
+  feed.find_all(r"(?s)(<(?:item|entry)[ >].*?</(?:item|entry)>)").map(item => Article {
+      title:   plain(inside(item, "title") ?? ""),
+      content: plain(inside(item, "content:encoded") ?? inside(item, "content") ?? inside(item, "description") ?? inside(item, "summary") ?? ""),
+      date:    iso(inside(item, "pubDate") ?? inside(item, "published") ?? inside(item, "updated") ?? ""),
+      link:    (inside(item, "link") ?? item.capture(r"<link[^>]*href=\x22([^\x22]*)\x22") ?? "").replace("&amp;", "&")
+  })
+}
+
+/// In pieces of at most `n` characters, cut at a space where there is one.
+fn cut(text: Text, n: Int) -> List<Text> {
+  if text.len <= n { [text] } else {
+    let head = text.first_chars(n)
+    let at = head.replace_all(r"\s\S*$", "").len
+    let taken = if at > 0 && at < n { at } else { n }
+    [text.first_chars(taken)] + cut(text.slice(taken + 1, text.len).trim, n)
+  }
+}
+
+workflow save_news() -> Int {
+  schedule cron "0 0 * * *" as owner
+  // Every feed is read before anything is kept: one that cannot be read fails the day, and nothing of it stays.
+  let read = for address in feed_list() {
+    call read_feed(address: address) -> feed: Text
+    if !feed.matches(r"<(rss|feed|rdf:RDF)[ >]") { fail "{address} did not answer with a feed" }
+    yield articles_of(feed)
+  }
+  let at = now()
+  let pieces = read.flatten.flat_map(a =>
+    cut("# {a.title}\n{a.content}", 3000).enumerate.map(p => Piece {
+        id: "{a.link}#{p.0}", text: p.1, title: a.title, create_date: at, publish_date: a.date, link: a.link
+  }))
+  for p in pieces {
+    let key = p.id.vouch("it only names the article's own place in the store")
+    remember news(key) { text: p.text  title: p.title  create_date: p.create_date  publish_date: p.publish_date  link: p.link }
+  }
+  return pieces.len
+}
+
+// ---- The weekly letter ----
+
+/// Call this tool to get the latest news articles.
+workflow get_news(query: Text) -> List<Piece> {
+  recall news similar(query) top 20 -> near
+  return near
+}
+
+/// A mail as Gmail takes it. (A text cannot be written with a carriage return: it is read out of base64.)
+fn mail(to: Text, subject: Text, html: Text) -> Text {
+  ["To: {to}", "Subject: {subject}", "MIME-Version: 1.0", "Content-Type: text/html; charset=utf-8", "", html]
+    .join("DQo=".from_base64 ?? "\n").to_base64.replace("+", "-").replace("/", "_").replace("=", "")
+}
+
+workflow newsletter() -> Text {
+  schedule cron "0 5 * * 0" as owner
+  agent: editor
+  let at = now()
+  task write -> letter: Text {
+    system: """
+      Write in clear, concise, and easy-to-understand English, as if curating a weekly tech newsletter.
+
+      Prioritize stories related to the following topics: {interests()}.
+      If those topics aren't present, choose the most impactful, widely reported, and noteworthy tech events from the week.
+
+      For each news item:
+
+      Provide a short, informative summary (1–3 sentences max)
+
+      Include the article title and a direct link to the original source
+
+      Avoid duplicate stories.
+
+      Include exactly {items()} distinct news items.
+      Maintain a tone that's friendly yet professional, suitable for a broad audience of tech enthusiasts.
+      """
+    prompt: "Summarize the most relevant tech news published in the past 7 days. Today is {at}"
+    tools:  [get_news]
+    ensure !letter.is_blank
+  }
+  let html = letter.to_html.vouch("it goes to its owner alone, as text: no tag of the letter is used, and links are http(s) only")
+  call send_mail(raw: mail(my_address(), "Weekly tech newsletter", html)) -> _sent: Json
+  return letter
+}
+
+fn rss(items: Text) -> Text { "<rss version=\"2.0\"><channel><title>The site</title>{items}</channel></rss>" }
+
+test "the day: every article of every feed is kept, cut and dated" {
+  clock "2026-12-24T00:00:00Z"
+  run save_news() as owner
+  tool read_feed when address == "https://www.engadget.com/rss.xml" returns rss("<item><title><![CDATA[E-ink & you]]></title><link>https://e.example/1</link><description>short</description><content:encoded><![CDATA[<p>A <b>long</b> text.</p>]]></content:encoded><pubDate>Tue, 22 Dec 2026 14:03:00 +0200</pubDate></item>")
+  tool read_feed when address == "https://www.theverge.com/rss/index.xml" returns "<feed><title>The Verge</title><entry><title type=\"html\">Linux &amp;amp; friends</title><link rel=\"alternate\" type=\"text/html\" href=\"https://v.example/2\" /><published>2026-12-23T10:00:00-05:00</published><content type=\"html\">&lt;p&gt;Hello&lt;/p&gt;</content></entry></feed>"
+  tool read_feed returns rss("")
+  expect done
+  expect result == 2
+  expect news.len == 2
+  expect news.find(n => n.id == "https://e.example/1#1")?.text == "# E-ink & you\nA long text."
+  expect news.find(n => n.id == "https://e.example/1#1")?.publish_date == "2026-12-22T12:03:00Z"
+  expect news.find(n => n.link == "https://v.example/2")?.title == "Linux & friends"
+  expect news.find(n => n.link == "https://v.example/2")?.create_date == "2026-12-24T00:00:00Z"
+}
+
+test "a feed that cannot be read fails the day, and nothing of the day is kept" {
+  run save_news() as owner
+  tool read_feed when address == "https://techcrunch.com/feed/" fails "404 not found"
+  tool read_feed returns rss("<item><title>One</title><link>https://e.example/1</link></item>")
+  expect failed "404"
+  expect news.len == 0
+}
+
+test "a page that is no feed fails the day too" {
+  run save_news() as owner
+  tool read_feed when address == "https://techcrunch.com/feed/" returns "<html><body>We are down</body></html>"
+  tool read_feed returns rss("<item><title>One</title><link>https://e.example/1?a=1&amp;amp;b=2</link></item>")
+  expect failed "https://techcrunch.com/feed/ did not answer with a feed"
+  expect news.len == 0
+}
+
+test "a long article is cut in pieces of 3000 characters" {
+  run save_news() as owner
+  tool read_feed when address == "https://www.engadget.com/rss.xml" returns rss("<item><title>Long</title><link>https://e.example/1</link><description>{"word ".repeat(1300)}</description></item>")
+  tool read_feed returns rss("")
+  expect result == 3
+  expect news.all(n => n.text.len <= 3000)
+}
+
+test "the week: the model searches by itself, and the letter goes out as HTML with nobody asked" {
+  clock "2026-12-27T05:00:00Z"
+  given news("a") = Piece { id: "a", text: "# Linux 7\nOut now", title: "Linux 7", create_date: "2026-12-24", publish_date: "2026-12-23", link: "https://l.example/7" }
+  run newsletter() as owner
+  task write calls get_news(query: "Linux news this week") then returns "# This week\n\n**[Linux 7](https://l.example/7)** is out."
+  tool send_mail returns { id: "m-1" }
+  expect done
+  expect called send_mail 1 times
+  expect begun get_news
+  expect told write "Today is 2026-12-27T05:00:00Z"
+}
+
+test "the letter that cannot be sent is a failure somebody hears of" {
+  run newsletter() as owner
+  task write returns "Nothing this week."
+  tool send_mail fails "401 expired"
+  expect failed "401"
+  expect notified owner
+}

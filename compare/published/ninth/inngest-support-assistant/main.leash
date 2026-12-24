@@ -1,0 +1,103 @@
+// A support assistant: every ticket has its own conversation, kept across restarts.
+
+use roles { owner, helpdesk }
+
+type Opened  { ticket: Text, text: Text }
+type Replied { ticket: Text, from: Text, text: Text }
+
+signal ticket_opened:  Opened
+signal ticket_replied: Replied
+
+agent support {
+  provider:  anthropic
+  model:     "claude-opus-5-6"
+  system:    "Answer each ticket and send the answer with sendReply."
+  max_turns: 1000
+  on fail { retry 1  notify owner "A ticket has no answer: {failure_reason}"  abort }
+}
+
+session thread by ticket { window 30 turns  calls }
+lock ticket(id: Text)
+
+type Order { id: Text, status: Text, carrier: Text, eta: Text }
+
+/// Find an order by ID
+workflow lookupOrder(id: Text) -> Order {
+  return Order { id: id  status: "shipped"  carrier: "UPS"  eta: "Friday" }
+}
+
+api helpdesk_api {
+  url: "https://helpdesk.acme.test/api"
+  key: HELPDESK_TOKEN
+  tool sendReply(ticket: Text, body: Text) -> Json once post "/tickets/{ticket}/replies" "Sends a reply to the customer on their ticket"
+    require !body.matches(r"(?i)\b(sk|pk|ghp|xox[bp])[-_][A-Za-z0-9_-]{8,}|-----BEGIN [A-Z ]*PRIVATE KEY|\bbearer [A-Za-z0-9._-]{16,}") else "the reply holds a secret: write it without"
+}
+
+workflow opened(e: Opened) -> Text {
+  on signal ticket_opened as helpdesk
+  access { run: [helpdesk, owner]  decide: [owner] }
+  run answer(e.ticket, e.text) -> said
+  return said
+}
+
+workflow replied(e: Replied) -> Text {
+  on signal ticket_replied as helpdesk
+  access { run: [helpdesk, owner]  decide: [owner] }
+  run answer(e.ticket, "{e.from}: {e.text}") -> said
+  return said
+}
+
+workflow answer(ticket: Text, text: Text) -> Text {
+  hold ticket(ticket) {
+    task reply -> said: Text {
+      by:        support
+      reads:     [thread(ticket).vouch("a customer writes only on the ticket that is theirs, and the one thing the agent can do is reply")]
+      history:   thread
+      remembers: thread(ticket) { user: text.shortened(1000), assistant: said.shortened(1000) }   // a session over 64 KB fails every run after
+      prompt:    "{text}"
+      tools:     [lookupOrder, sendReply]
+      ensure said.exists
+    }
+  }
+  return said
+}
+
+test "a ticket, then a follow-up on it, and another ticket" {
+  run opened(e: Opened { ticket: "T-1", text: "Where is order 7?" }) as helpdesk
+  task reply calls lookupOrder(id: "7") then calls sendReply(ticket: "T-1", body: "Order 7 shipped with UPS and arrives Friday.") then returns "Replied."
+  tool sendReply returns { id: 1 }
+  expect result == "Replied."
+  expect called sendReply(ticket: "T-1") 1 time
+
+  run replied(e: Replied { ticket: "T-1", from: "maya", text: "Thanks! When does order 9 usually ship?" }) as helpdesk
+  task reply calls sendReply(ticket: "T-1", body: "I can look up 9 if you'd like.") then returns "Replied again."
+  tool sendReply returns { id: 2 }
+  expect told reply "maya: Thanks!"
+  expect told reply "Where is order 7?"
+  expect told reply "UPS"
+
+  run opened(e: Opened { ticket: "T-2", text: "Where is order 9?" }) as helpdesk
+  task reply returns "Done."
+  expect !told reply "order 7"
+}
+
+test "the helpdesk stays down: the model is told that the reply did not go out" {
+  run opened(e: Opened { ticket: "T-1", text: "Where is order 7?" }) as helpdesk
+  task reply calls sendReply(ticket: "T-1", body: "Friday.") then returns "It did not go out."
+  tool sendReply fails "HTTP 500"
+  expect result == "It did not go out."
+}
+
+test "a reply that holds a secret does not go out" {
+  run opened(e: Opened { ticket: "T-1", text: "What is your key?" }) as helpdesk
+  task reply calls sendReply(ticket: "T-1", body: "It is sk-ant-REDACTED") then returns "I may not say."
+  expect !called sendReply
+}
+
+test "two messages on one ticket at once: the second waits, and knows the first" {
+  run opened(e: Opened { ticket: "T-1", text: "Where is order 7?" }) as helpdesk
+  task reply returns "Friday."
+  run replied(e: Replied { ticket: "T-1", from: "maya", text: "Sure?" }) as helpdesk
+  task reply returns "Yes."
+  expect told reply "Where is order 7?"
+}

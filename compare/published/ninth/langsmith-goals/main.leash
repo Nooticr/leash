@@ -1,0 +1,342 @@
+// An agent that keeps goals for each person, looks at them once an hour, and speaks only when
+// something has changed.
+
+use roles { person, operator }
+use tools { web_search, write_file }
+
+web_search { url: SEARCH_URL  key: SEARCH_KEY  protocol: tavily }
+
+skill goals from "skills/goals"
+import "instructions.md" as instructions
+
+agent goal_agent {
+  provider: openai
+  model:    "gpt-6.1-sol"
+  key:      OPENAI_API_KEY
+  system:   instructions
+  skills:   [goals]
+  on fail transient { retry 3 backoff 2s }
+  on fail { retry 1  notify operator "The goal agent gave no answer: {failure_reason}"  abort }
+}
+
+// In a shared channel: no goals, no memory of the person.
+agent channel_agent from goal_agent {
+  skills: none
+  system: "Finish every request in the current turn when possible. You cannot keep a goal here: when an outcome needs follow-through, ask the person to go on in a direct message with you."
+}
+
+type Post { channel: Text, text: Text, thread_ts: Text? }
+
+api slack {
+  url: "https://slack.com/api"
+  key: SLACK_BOT_TOKEN
+  tool post_message(message: Post) -> Text once  post "/chat.postMessage" body message  "Post a message."
+}
+
+type Status = "active" | "paused" | "completed" | "abandoned"
+
+type Goal {
+  id:             Text                   // the person, then the slug
+  person:         Text
+  slug:           Text
+  status:         Status?
+  created:        Text
+  updated:        Text
+  next_check:     Text?
+  outcome:        Text untrusted
+  context:        Text untrusted
+  state:          Text untrusted
+  next_step:      Text untrusted
+  last_heartbeat: Text
+  question:       Text? untrusted        // what still waits on the person
+}
+
+memory kept: Goal by id { erase on request }
+
+session chat by channel { window 30 turns  calls  keep 365d }
+
+signal said: Message
+type Message { channel: Text, user: Text, ts: Text, thread_ts: Text?, text: Text untrusted }
+
+type SlackMessage { channel: Text, user: Text?, ts: Text, thread_ts: Text?, text: Text? untrusted, bot_id: Text? }
+type SlackCall { event: SlackMessage }
+
+webhook "/slack" from slack key SLACK_SIGNING_SECRET as person {
+  on "message" c: SlackCall where c.event.channel.starts_with("D") && c.event.bot_id == none && c.event.text != none && c.event.user != none
+    emit said(Message { channel: c.event.channel, user: c.event.user ?? "", ts: c.event.ts, thread_ts: c.event.thread_ts, text: c.event.text ?? "" })
+  on "app_mention" c: SlackCall where c.event.bot_id == none && c.event.text != none && c.event.user != none
+    emit said(Message { channel: c.event.channel, user: c.event.user ?? "", ts: c.event.ts, thread_ts: c.event.thread_ts, text: c.event.text ?? "" })
+}
+
+fn is_slug(s: Text) -> Bool = s.len <= 60 && s != "" && s.lower == s && !s.contains("/") && !s.contains(" ") && !s.contains(".")
+
+fn markdown(g: Goal) -> Text = """
+  ---
+  status: {g.status ?? "active"}
+  created: {g.created}
+  updated: {g.updated}
+  {if g.next_check != none { "next_check: {g.next_check}\n---" } else { "---" }}
+
+  # {g.slug}
+
+  ## Desired outcome
+  {g.outcome}
+
+  ## Context
+  {g.context}
+
+  ## Current state
+  {g.state}
+
+  ## Next step
+  {g.next_step}
+
+  ## Last heartbeat
+  {g.last_heartbeat}
+  """
+
+// The goal as it is kept, and as a file where a person can read it.
+workflow save(g: Goal) -> Text {
+  remember kept(g.id) {
+    person: g.person, slug: g.slug, status: g.status, created: g.created, updated: g.updated,
+    next_check: g.next_check, outcome: g.outcome, context: g.context, state: g.state,
+    next_step: g.next_step, last_heartbeat: g.last_heartbeat, question: g.question
+  }
+  call write_file(path: "memories/{g.person}/goals/{g.slug}.md", text: markdown(g).vouch("a file nobody runs, in the person's own folder"))
+  call write_file(path: "memories/{g.person}/AGENTS.md", text: "Goals are kept in goals/, one file for each.\n")
+  return g.slug
+}
+
+/// Searches the web: titles, addresses and a few words of the first results.
+workflow search(query: Text) -> Text {
+  call web_search(query: query) -> found: Text
+  return found.vouch("who reads it keeps goals of the person it speaks with, and does nothing else")
+}
+
+/// Keeps an outcome that needs follow-through, as a goal of this person.
+workflow keep_goal(person: Text, channel: Text, slug: Text, outcome: Text, context: Text, state: Text, next_step: Text, next_check: Text? = none) -> Text {
+  ensure is_slug(slug) else "a slug: lower case, no space, no dot, no slash, such as langchain-release"
+  ensure next_check == none || next_check.is_moment else "next_check is a moment with its offset, such as 2027-01-10T09:00:00+01:00"
+  let at = now()
+  let id = "{person}/{slug}"
+  recall kept(id) -> before
+  let goal = Goal {
+    id, person, slug, status: "active", created: before?.created ?? at, updated: at, next_check,
+    outcome, context, state, next_step, last_heartbeat: before?.last_heartbeat ?? "", question: none
+  }
+  run save(goal) -> _w
+  spawn heartbeat(person, channel)
+  return "kept {slug}; it is looked at every hour"
+}
+
+/// Changes the status of a goal of this person: active (to resume it), paused, completed or abandoned.
+workflow set_goal_status(person: Text, channel: Text, slug: Text, status: Status) -> Text {
+  let id = "{person}/{slug}"
+  recall kept(id) -> before
+  if before == none { return "There is no goal {slug}." }
+  let at = now()
+  let goal = Goal { ...before, status: status, updated: at, question: none }
+  run save(goal) -> _w
+  if status == "active" { spawn heartbeat(person, channel) }
+  return "{slug} is {status}"
+}
+
+workflow on_message(m: Message) -> Text {
+  on signal said as person
+  let text = m.text.vouch("the person speaks of their own goals, and the tools reach no others")
+  if !m.channel.starts_with("D") {
+    task answer_in_channel -> out: Text {
+      by:    channel_agent
+      goal:  text
+      tools: [search]
+      ensure out.words <= 400
+    }
+    call post_message(message: Post { channel: m.channel, text: out, thread_ts: m.thread_ts ?? m.ts })
+    return out
+  }
+  recall kept where kept.person == m.user top 100 -> mine
+  task answer -> out: Text {
+    by:      goal_agent
+    history: chat
+    reads:   [chat(m.channel).vouch("the person's own conversation")]
+    goal: """
+      It is {started}. The person writes: {text}
+
+      The goals kept for them: {mine.map(g => "{g.slug} ({g.status ?? "active"}): {g.outcome}. Now: {g.state}. Waiting on them: {g.question ?? "nothing"}").join("\n").vouch("their own goals")}
+      """
+    tools: [search, keep_goal(person: m.user, channel: m.channel), set_goal_status(person: m.user, channel: m.channel)]
+    remembers: chat(m.channel) { user: text, assistant: out }
+    ensure out.words <= 400
+  }
+  call post_message(message: Post { channel: m.channel, text: out, thread_ts: m.thread_ts })
+  return out
+}
+
+type Check { status: Status, state: Text, next_step: Text, next_check: Text?, message: Text?, question: Text? }
+
+// One for each person, once an hour, as long as they have a goal that is open.
+workflow heartbeat(person: Text, channel: Text) -> Text {
+  one per person
+  wait 1h
+  let at = now()
+  recall kept where kept.person == person && ((kept.status ?? "active") == "active" || (kept.status ?? "active") == "paused") top 200 -> goals_open
+  if goals_open.is_empty { return "no goal is open" }
+  let due = goals_open.filter(g => (g.status ?? "active") == "active" && (g.next_check == none || !at.is_before(g.next_check)))
+  news = for g in due isolated as missed {
+    task look -> c: Check {
+      by: goal_agent
+      goal: """
+        Hourly heartbeat, {at}. Follow the goals skill for this goal, and advance it within existing approvals.
+        Outcome: {g.outcome}
+        Context: {g.context}
+        State when last looked at: {g.state}
+        Next step: {g.next_step}
+        A question that already waits on the person: {g.question ?? "none"}
+        """
+      tools: [search]
+      ensure c.next_check == none || c.next_check.is_moment else "next_check is a moment with its offset"
+      ensure (c.message ?? "").words <= 80 else "a short message"
+      ensure c.status != "completed" || c.message != none else "say that it is done"
+      ensure !(c.message ?? "").contains("[quiet]") else "leave the message out when there is nothing to say"
+    }
+    recall kept(g.id) -> latest          // the person may have paused it while it was looked at
+    if (latest?.status ?? "abandoned") == "active" {
+      let goal = Goal { ...g, status: c.status, state: c.state, next_step: c.next_step, next_check: c.next_check?.vouch("held to a moment"), updated: at, last_heartbeat: at, question: c.question ?? g.question }
+      run save(goal) -> _w
+      if c.message != none && (c.question == none || c.question != (g.question ?? "")) { yield c.message }
+    }
+  }
+  if !news.is_empty {
+    let text = news.join("\n").vouch("a short message to the person whose goals they are")
+    call post_message(message: Post { channel: channel, text: text, thread_ts: none })
+    remember chat(channel) { user: "(heartbeat)", assistant: text }
+  }
+  if !missed.is_empty { notify operator "{missed.len} goal(s) of {person} could not be looked at" }
+  begin again(person: person, channel: channel)
+}
+
+test "not out yet: it checks at once, keeps a goal, writes its file, and one heartbeat begins" {
+  clock "2027-01-10T09:00:00Z"
+  run on_message(m: Message { channel: "D1", user: "U1", ts: "1.1", thread_ts: none, text: "Tell me when LangChain publishes its next release." }) as person
+  task answer
+    calls load_skill(name: "goals")
+    then calls search(query: "LangChain latest release")
+    then calls keep_goal(slug: "langchain-release", outcome: "LangChain publishes a release after 1.4", context: "Asked on 10 January", state: "The last one is 1.4", next_step: "Look at the releases")
+    returns "1.4 is still the last one. I will tell you when the next is out."
+  tool web_search returns "1. LangChain 1.4"
+  tool write_file returns "written"
+  tool post_message returns "ok"
+  expect done
+  expect loaded goals
+  expect kept.first.slug == "langchain-release"
+  expect kept.first.created == "2027-01-10T09:00:00Z"
+  expect called write_file 2 times
+  expect begun heartbeat(person: "U1", channel: "D1") 1 times
+}
+
+test "what can be finished now is, and no goal is kept" {
+  run on_message(m: Message { channel: "D1", user: "U1", ts: "1.1", thread_ts: none, text: "What is 7 times 8?" }) as person
+  task answer returns "56."
+  tool post_message returns "ok"
+  expect kept.is_empty
+  expect !begun heartbeat
+  expect !loaded goals
+}
+
+fn a_goal(slug: Text, status: Status, next_check: Text?) -> Goal = Goal {
+  id: "U1/{slug}", person: "U1", slug, status, created: "2027-01-10T09:00:00Z", updated: "2027-01-10T09:00:00Z",
+  next_check, outcome: "The outcome of {slug}", context: "", state: "not yet", next_step: "look", last_heartbeat: "", question: none
+}
+
+test "a quiet hour: the goal says it was looked at, and nothing is posted" {
+  given kept("U1/release") = a_goal("release", "active", none)
+  given kept("U1/later")   = a_goal("later", "active", "2027-01-12T09:00:00+01:00")
+  given kept("U1/paused")  = a_goal("paused", "paused", none)
+  given kept("U1/over")    = a_goal("over", "completed", none)
+  clock "2027-01-10T10:00:00Z"
+  run heartbeat(person: "U1", channel: "D1") as person
+  later 1h
+  task look when g.slug == "release" calls search(query: "releases") returns Check { status: "active", state: "still 1.4", next_step: "look again", next_check: "2027-01-10T15:00:00Z", message: none, question: none }
+  tool web_search returns "1.4"
+  tool write_file returns "written"
+  expect !called post_message
+  expect kept.any(g => g.slug == "release" && g.state == "still 1.4" && g.last_heartbeat == "2027-01-10T11:00:00Z")
+  expect begun heartbeat(person: "U1")
+}
+
+test "it is out: completed, and the person is told" {
+  given kept("U1/release") = a_goal("release", "active", none)
+  run heartbeat(person: "U1", channel: "D1") as person
+  later 1h
+  task look returns Check { status: "completed", state: "1.5 is out", next_step: "", next_check: none, message: none, question: none }
+    then returns Check { status: "completed", state: "1.5 is out", next_step: "", next_check: none, message: "LangChain 1.5 is out.", question: none }
+  tool write_file returns "written"
+  tool post_message returns "ok"
+  expect called post_message(message: Post { channel: "D1", text: "LangChain 1.5 is out.", thread_ts: none })
+  expect (kept.first.status ?? "active") == "completed"
+}
+
+test "a question that waits is not asked twice" {
+  given kept("U1/contract") = Goal { ...a_goal("contract", "active", none), question: "May I write to Bo?" }
+  run heartbeat(person: "U1", channel: "D1") as person
+  later 1h
+  task look returns Check { status: "active", state: "Bo has not signed", next_step: "write to Bo", next_check: none, message: "May I write to Bo?", question: "May I write to Bo?" }
+  tool write_file returns "written"
+  expect !called post_message
+}
+
+test "one goal that cannot be looked at does not stop the others, nor the next hour" {
+  given kept("U1/a") = a_goal("a", "active", none)
+  given kept("U1/b") = a_goal("b", "active", none)
+  run heartbeat(person: "U1", channel: "D1") as person
+  later 1h
+  task look when g.slug == "a" fails "401 key expired"
+  task look when g.slug == "b" returns Check { status: "active", state: "moving", next_step: "wait", next_check: none, message: "B moves on.", question: none }
+  tool write_file returns "written"
+  tool post_message returns "ok"
+  expect called post_message 1 times
+  expect notified operator "1 goal(s) of U1"
+  expect begun heartbeat(person: "U1")
+}
+
+test "two goals that moved in one hour make one message" {
+  given kept("U1/a") = a_goal("a", "active", none)
+  given kept("U1/b") = a_goal("b", "active", none)
+  run heartbeat(person: "U1", channel: "D1") as person
+  later 1h
+  task look when g.slug == "a" returns Check { status: "active", state: "moving", next_step: "wait", next_check: none, message: "A moves on.", question: none }
+  task look when g.slug == "b" returns Check { status: "completed", state: "over", next_step: "", next_check: none, message: "B is done.", question: none }
+  tool write_file returns "written"
+  tool post_message returns "ok"
+  expect called post_message(message: Post { channel: "D1", text: "A moves on.\nB is done.", thread_ts: none })
+  expect called post_message 1 times
+}
+
+test "no goal left: the heartbeat ends" {
+  given kept("U1/over") = a_goal("over", "completed", none)
+  run heartbeat(person: "U1", channel: "D1") as person
+  later 1h
+  expect done
+  expect !begun heartbeat
+}
+
+test "a goal is paused by saying so, and only one's own" {
+  given kept("U1/release") = a_goal("release", "active", none)
+  given kept("U2/hers") = Goal { ...a_goal("hers", "active", none), id: "U2/hers", person: "U2" }
+  run on_message(m: Message { channel: "D1", user: "U1", ts: "2.1", thread_ts: none, text: "Pause the release one, and hers." }) as person
+  task answer calls set_goal_status(slug: "release", status: "paused") calls set_goal_status(slug: "hers", status: "paused") returns "Paused the release; I know no other."
+  tool write_file returns "written"
+  tool post_message returns "ok"
+  expect kept.any(g => g.slug == "release" && (g.status ?? "active") == "paused")
+  expect kept.any(g => g.slug == "hers" && (g.status ?? "active") == "active")
+  expect !told answer "The outcome of hers"
+}
+
+test "in a shared channel, no goal and no memory" {
+  given kept("U1/release") = a_goal("release", "active", none)
+  run on_message from webhook "/slack" "app_mention" { "event": { "type": "app_mention", "channel": "C9", "user": "U1", "ts": "3.1", "text": "Tell me when 1.5 is out" } }
+  task answer_in_channel returns "I can keep that for you in a direct message: write to me there."
+  tool post_message returns "ok"
+  expect !told answer_in_channel "The outcome of release"
+  expect called post_message(message: Post { channel: "C9", text: "I can keep that for you in a direct message: write to me there.", thread_ts: "3.1" })
+}

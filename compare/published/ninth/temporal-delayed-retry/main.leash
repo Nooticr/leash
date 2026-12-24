@@ -1,0 +1,148 @@
+// A call that waits as long as the service asked before it is made again, and by a schedule where it did not say.
+
+use roles { owner }
+
+api web {
+  timeout: 10s
+  tries:   1          // each attempt is counted here, not in the engine
+  tool call_api(address: Url) -> HttpReply untrusted get "{address}" "Any address, and all it answers."
+}
+
+api downstream {
+  url:   DOWNSTREAM_URL
+  tries: 1
+  tool downstream_call(input: Text) -> Text untrusted post "/call" body input "The service behind."
+}
+
+policy {
+  egress allow ["http://*"]
+  limit rounds unlimited
+}
+
+// 1 s, 2 s, 4 s, ... as the retry policy says, 100 s at most.
+fn by_policy(attempt: Int) -> Int = if attempt > 7 { 100 } else { 2.pow(attempt - 1) }
+
+// The seconds a service asked for: the engine writes them behind the failure's words.
+fn asked(why: Text) -> Int? = (why.capture(r"^HTTP 429 .*\(retry after (\d+)s\)$") ?? "").to_int
+
+fn read_as(why: Text) -> Text =
+  if !why.starts_with("HTTP 429") { why }
+  else if asked(why) != none { "RateLimitError: Rate limited — retrying after {asked(why)}s" }
+  else { "RateLimitError: Rate limited — retrying per RetryPolicy" }
+
+/// The text at an address. `within` is the budget for all attempts and waits, in seconds; 0 is none.
+main(endpoint: Url, budget: Int = 0) -> Text {
+  let begun = now("ms")
+  got = for attempt in range(1, 10) {
+    call call_api(address: endpoint) -> reply: HttpReply? { within: 10s  on fail { skip } }
+    if reply != none {
+      yield reply.body
+      break
+    }
+    let why = work(reply).failed ?? "no answer"
+    if why.matches(r"^HTTP 5\d\d from ") {        // a 5xx never becomes a reply: its text is in the failure's words
+      yield (why.capture(r"(?s)^HTTP 5\d\d from GET \S+: (.*)$") ?? "").replace_all(r" \(retry after \d+s\)$", "")
+      break
+    }
+    let failure = read_as(why)
+    if attempt == 10 { fail "{failure}" }
+    let seconds = asked(why) ?? by_policy(attempt)
+    let now_is = now("ms")
+    if budget > 0 && begun.ms_until(now_is) + seconds * 1000 > budget * 1000 {
+      fail "{failure} (the budget of {budget}s ends before that)"
+    }
+    say "attempt {attempt}: {failure}"
+    wait seconds * 1s
+  }
+  return got.first ?? ""
+}
+
+/// Hands a text to the service behind, for as long as it takes.
+workflow process(input: Text) -> Text {
+  done = repeat until answer != none untold {
+    let attempt = (previous(attempt) ?? 0) + 1
+    call downstream_call(input: input) -> answer: Text? { within: 30s  on fail { skip } }
+    if answer == none {
+      let why = work(answer).failed ?? "no answer"
+      let hour = why.capture(r"(?i)maintenance until (\d\d:\d\d) UTC")
+      let at = now()
+      if hour != none {
+        say "ServiceUnavailable: maintenance until {hour} UTC (attempt {attempt})"
+        wait until at.next_at(hour, "UTC")
+      } else if why.starts_with("HTTP 503") {
+        say "ServiceUnavailable: Service unavailable on attempt {attempt} ({why})"
+        wait attempt * 3s
+      } else {
+        say "attempt {attempt}: {why}"
+        wait by_policy(attempt) * 1s
+      }
+    }
+    yield answer ?? ""
+  }
+  return done
+}
+
+test "the service says a minute, then nothing, then answers" {
+  run main(endpoint: "https://api.example/x") as owner
+  tool call_api fails "HTTP 429 from GET https://api.example/x: slow down (retry after 60s)" then fails "HTTP 429 from GET https://api.example/x: slow down" then returns HttpReply { status: 200 body: "fine" }
+  later 61s
+  expect waiting
+  later 1s              // a minute, then the two seconds of the schedule
+  expect result == "fine"
+  expect said "attempt 1: RateLimitError: Rate limited — retrying after 60s"
+  expect said "attempt 2: RateLimitError: Rate limited — retrying per RetryPolicy"
+}
+
+test "ten attempts, and the last failure is what the caller gets" {
+  run main(endpoint: "https://api.example/x") as owner
+  tool call_api fails "HTTP 429 from GET https://api.example/x: slow down (retry after 5s)"
+  later 44s
+  expect waiting
+  later 1s
+  expect failed "Rate limited — retrying after 5s"
+  expect called call_api 10 times
+}
+
+test "a wait longer than the budget is not begun" {
+  run main(endpoint: "https://api.example/x", budget: 30) as owner
+  tool call_api fails "HTTP 429 from GET https://api.example/x: slow down (retry after 60s)"
+  expect failed "the budget of 30s ends before that"
+  expect called call_api 1 time
+}
+
+test "a 500 and a 404 are results" {
+  run main(endpoint: "https://api.example/x") as owner
+  tool call_api fails "HTTP 500 from GET https://api.example/x: oops"
+  expect result == "oops"
+
+  run main(endpoint: "https://api.example/y") as owner
+  tool call_api returns HttpReply { status: 404 body: "not here" }
+  expect result == "not here"
+}
+
+test "a connection that fails follows the schedule" {
+  run main(endpoint: "https://api.example/x") as owner
+  tool call_api fails "connection refused" then returns HttpReply { status: 200 body: "there" }
+  later 1s
+  expect result == "there"
+}
+
+test "three seconds more at each attempt, and other failures by the schedule" {
+  run process(input: "a text") as owner
+  tool downstream_call fails "HTTP 503 from POST x: away" then fails "HTTP 503 from POST x: away" then fails "HTTP 500 from POST x: oops" then returns "done: a text"
+  later 12s
+  expect waiting
+  later 1s              // 3 + 6 + 4
+  expect result == "done: a text"
+  expect said "Service unavailable on attempt 2"
+}
+
+test "away until two in the morning" {
+  clock "2026-03-02T22:30:00Z"
+  run process(input: "a text") as owner
+  tool downstream_call fails "HTTP 503 from POST x: maintenance until 02:00 UTC" then returns "back"
+  later 209m
+  expect waiting
+  later 1m
+  expect result == "back"
+}

@@ -1,0 +1,75 @@
+// An agent that answers a question about one video. The model asks a video-understanding
+// service what it wants to know; which video, the program says.
+
+agent video_agent {
+  provider: openai
+  model:    "gpt-6.1-terra"
+  key:      OPENAI_API_KEY
+  system:   "You help users understand a video. Use the `analyze_video` tool to ask the video-understanding model questions, then answer the user concisely based on what it returns."
+}
+
+type Source  { type: Text, url: Text }
+type Analysis { data: Text? }
+
+api twelvelabs {
+  url:     "https://api.twelvelabs.io/v1.3"
+  headers: { "x-api-key": TWELVELABS_API_KEY }
+  tool analyze(model_name: Text, video: Source, prompt: Text, max_tokens: Int, stream: Bool) -> Analysis
+  reads post "/analyze" "Ask Pegasus about a video."
+}
+
+/// Analyze the video with TwelveLabs Pegasus and return a text answer.
+workflow analyze_video(
+  /// What to ask about the video, e.g. "Summarize this video" or "What objects appear in the first 10 seconds?".
+  prompt: Text
+) -> Text {
+  let video_url = env("VIDEO_URL", "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4")
+  call analyze(
+    model_name: "pegasus1.5",
+    video: Source { type: "url", url: video_url },
+    prompt: prompt,
+    max_tokens: 2048,
+    stream: false
+  ) -> response: Analysis
+  return response.data ?? ""
+}
+
+main -> Text {
+  agent: video_agent
+  task video -> output: Text {
+    prompt: "Give me a one-sentence summary of this video."
+    tools:  [analyze_video]
+    ensure output != ""
+    unchecked: ok
+    on fail other { retry 0 }
+  }
+  let broken = work(video).calls.filter(c => !c.ok && c.answer.contains("`analyze_video` failed"))
+  if !broken.is_empty { fail "{broken.at(1).answer}" }
+  return "Response: {output}"
+}
+
+test "the model asks about the video, and answers" {
+  run main()
+  given video_url = "https://v.example/a.mp4"
+  tool analyze returns Analysis { data: "Two men walk in a machine." }
+  task video calls analyze_video(prompt: "Summarize this video") returns "Two men explore a machine."
+  expect result == "Response: Two men explore a machine."
+  expect called analyze(model_name: "pegasus1.5", video: Source { type: "url", url: "https://v.example/a.mp4" }, prompt: "Summarize this video", max_tokens: 2048)
+  expect !told video "v.example"
+}
+
+test "it asks twice, and an answer with no text is an empty text" {
+  run main()
+  tool analyze when prompt == "Who?" returns Analysis { data: none }
+  tool analyze when prompt == "What?" returns Analysis { data: "A machine." }
+  task video calls analyze_video(prompt: "Who?") then calls analyze_video(prompt: "What?") then returns "A machine."
+  expect called analyze 2 times
+  expect result == "Response: A machine."
+}
+
+test "TwelveLabs is down: the command fails" {
+  run main()
+  tool analyze fails "HTTP 500: boom"
+  task video calls analyze_video(prompt: "Who?") then returns "I could not see it."
+  expect failed "boom"
+}

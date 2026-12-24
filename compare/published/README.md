@@ -1,14 +1,14 @@
 # Published workflows, written by readers of the book
 
 The other pages of this folder were written by whoever knows Leash best. This one asks what
-somebody else can do with it. In eight rounds, AI agents that had never seen Leash were given the book, the
+somebody else can do with it. In nine rounds, AI agents that had never seen Leash were given the book, the
 compiler and the pages where other projects show their workflows, and told to read nothing
 of this repository. What they found missing or broken was then repaired, and the next round began with others.
-Here are the 130 programs they wrote, of 85 workflows, with their verdicts.
+Here are the 146 programs they wrote, of 101 workflows, with their verdicts.
 
-**In short.** All 130 run, and none of the workflows was out of reach as a whole. Few are the original in everything: of what
-somebody outside can notice, the last round found 81% the same or as good as the same, on pages nobody had tried and after a second reader
-of six of the sixteen, and called 2 things in 378 not possible.
+**In short.** All 146 run, and none of the workflows was out of reach as a whole. Few are the original in everything: of what
+somebody outside can notice, the last round found 85% the same or as good as the same, on pages nobody had tried and after a second reader
+of eight of the sixteen, and called 4 things in 342 not possible.
 
 ## The first and the second round
 
@@ -26,7 +26,7 @@ These are their words, and not ours. No verdict was changed after something was 
 | First readers, three of them | 24 | 7 | 17 | 0 | 41 times |
 | Another reader, after the repairs, on ten of those seventeen | 10 | 5 | 5 | 0 | 21 times |
 
-The 909 tests of all eight rounds are played by this project's own (`tests/published.rs`).
+The 1008 tests of all nine rounds are played by this project's own (`tests/published.rs`).
 
 ### What each found
 
@@ -111,7 +111,8 @@ said of each of those things whether it is
 - **not possible**.
 
 The pages were not chosen: they were drawn at random, by a number written down beforehand, from the workflows the seven
-projects publish. In the seventh round, only from the 122 that no reader had tried before, and in the eighth from the 106 that were left.
+projects publish. In the seventh round, only from the 122 that no reader had tried before, in the eighth from the 106 that were left, and in the ninth
+from 90. One page of the ninth was no longer there (404), and the next number took its place.
 
 | | Workflows | Things | Same | Same or by another road | Not possible |
 |---|---|---|---|---|---|
@@ -121,14 +122,17 @@ projects publish. In the seventh round, only from the 122 that no reader had tri
 | Seventh, as the readers gave them | 16 | 345 | 69% | 80% | 8 |
 | Eighth, as the readers gave them | 16 | 362 | 74% | 88% | 2 |
 | Eighth, after a second reader | 16 | 378 | 70% | 81% | 2 |
+| Ninth, as the readers gave them | 16 | 328 | 75% | 91% | 3 |
+| Ninth, after a second reader | 16 | 342 | 68% | 85% | 4 |
 
 **These figures are kinder than the truth.** In the fifth round, ten of the twenty programs were read again by somebody who
 had not written them. The second readers found 13 things that the first had not listed, 25 verdicts that were too kind and one that was
 too harsh, and the share fell from 82% to 75% with half of the programs read. In the eighth, six of the sixteen were read again: 16 things that were not listed,
 17 verdicts too kind, 3 too harsh, and for these six the share fell from 92% to 77%. Most of the 17 were the program's doing (a check that the page does not have,
-a wait with an end), and not something that Leash could not say; but the program is what somebody meets. The sixth and the seventh were not read a second time.
-**Nor do the rounds make a curve**: the sixth had pages that earlier rounds had led to repairs for, and the seventh and the eighth had none
-of those. It is these two that say what a page nobody has looked at will find.
+a wait with an end), and not something that Leash could not say; but the program is what somebody meets. In the ninth, eight were read again: 14 things not listed, 17 verdicts too
+kind (two of them only the same where it is another road), 3 too harsh, and for these eight the share fell from 91% to 81%. The sixth and the seventh were not read a second time.
+**Nor do the rounds make a curve**: the sixth had pages that earlier rounds had led to repairs for, and those after it had none
+of those. It is these three that say what a page nobody has looked at will find.
 
 ### The fifth
 
@@ -231,6 +235,34 @@ book and the compiler of the day of the eighth, and changed the programs where t
 22 still different and 2 not possible (the cache of an OpenAI prompt, and a header `Accept` of one's own, **since:** taken); one was
 not on its page at all. One thing that had been called the same was not.
 
+### The ninth
+
+A star marks a program that was read a second time; its figures are the second reader's.
+
+| Workflow | Same | Another road | Different | Left out | Cannot | What somebody would notice |
+|---|---|---|---|---|---|---|
+| [A swarm that goes on talking](https://docs.langchain.com/langsmith/python/managed-agents-swarm) (LangSmith): [program](ninth/langsmith-swarm/main.leash) | 18 | 2 | · | · | · |  |
+| [An agent that keeps goals](https://docs.langchain.com/langsmith/python/managed-agents-goal-oriented) (LangSmith): [program](ninth/langsmith-goals/main.leash)\* | 18 | 3 | 4 | · | 1 | The web search that a model's provider makes itself cannot be asked for: another service is needed, and its key. A goal's file is a copy, and what one writes in it by hand changes nothing. An answer over 400 words ends the run, and so does a message that Slack refuses for a minute |
+| [Retries within a fixed time](https://docs.temporal.io/design-patterns/fixed-wall-time-retries) (Temporal): [program](ninth/temporal-wall-time-retries/main.leash) | 14 | · | 2 | · | · | The two minutes begin with the run's first step, not while it waits for its place. The operator is told by a `notify`, and the server's log had no line (**since:** the run that failed, and its step) |
+| [Questions to a set of pages](https://docs.langchain.com/oss/python/deepagents/rag) (LangChain): [program](ninth/langchain-rag/main.leash)\* | 21 | 5 | 4 | 1 | · | A judge that says no four times leaves no answer. Two judged criteria for a rubric, which could not be shown the sources (**since:** `rubric grounded with [found]`). Indexing and asking are two commands |
+| [Long-running activity](https://docs.temporal.io/design-patterns/long-running-activity) (Temporal): [program](ninth/temporal-long-activity/main.leash) | 17 | 2 | 1 | · | · | The record keeps every line that was read and sent: 29 MB for a file of 0.9 MB |
+| [The loop of an agent and its tools](https://www.inngest.com/docs/durable-execution/durable-agents/agent-tool-loops) (Inngest): [program](ninth/inngest-agent-loop/main.leash)\* | 12 | 3 | 2 | · | · | The tools are shapes of the answer, so that the program can count and stop between two turns: the request offers no `tools`. The budget is looked at after the last answer, and not before |
+| [Newsletter from six feeds](https://n8n.io/workflows/3986) (n8n): [program](ninth/n8n-newsletter/main.leash) | 15 | 3 | 1 | · | · | What was read outlives a restart, where the original forgets it |
+| [Clean-up after a cancelled import](https://www.inngest.com/docs/examples/cleanup-after-function-cancellation) (Inngest): [program](ninth/inngest-cleanup-cancelled/main.leash)\* | 10 | 4 | 1 | 1 | · | `leash cancel` with no server up cancelled the run, and began no clean-up (**since:** it does) |
+| [Markdown while it is written, at a terminal](https://pydantic.dev/docs/ai/examples/streaming/stream-markdown/) (Pydantic AI): [program](ninth/pydantic-stream-markdown/main.leash) | 9 | 1 | 5 | · | 1 | Line by line, and not word by word; nothing is drawn again in place, code has no colours. It asked for the keys of all three models (**since:** of those it can reach, and that of one is said to be enough where it chooses). An OpenAI model is not asked to keep its prompt |
+| [Sub-agents](https://docs.langchain.com/oss/python/deepagents/subagents) (LangChain): [program](ninth/langchain-subagents/main.leash)\* | 15 | 10 | 9 | 1 | 1 | A helper called as a tool is not given the conversation so far, and so shares no kept prompt with the one that calls it. The files are real ones. Who approves a call cannot change it. While a helper hands in a record, nothing of it is seen. What it wrote before a call was refused stays written |
+| [Questions about a video](https://pydantic.dev/docs/ai/examples/data-analytics/twelvelabs-video-agent/) (Pydantic AI): [program](ninth/pydantic-video-agent/main.leash) | 10 | 2 | 2 | · | 1 | A missing key is told in the engine's words, and not in the program's. A faulty call is sent back three times, and not twice. An OpenAI model is not asked to keep its prompt |
+| [Chat with models on one's own machine](https://n8n.io/workflows/2384) (n8n): [program](ninth/n8n-local-chat/main.leash)\* | 6 | 3 | 4 | 1 | · | `OPENAI_API_KEY`, where the machine has one, was sent to the address of the local model (**since:** an agent asked elsewhere names its key). An answer that is refused is asked for with other words. The page is open to whoever reaches it, 600 messages an hour |
+| [The loop of a durable agent](https://docs.temporal.io/ai/cookbook/agentic-loop-tool-call-claude-python) (Temporal): [program](ninth/temporal-agentic-loop/main.leash) | 23 | 5 | 2 | · | · | A tool that is not there is told to the model, where the original's run stops. An answer of two texts is both, and not the first |
+| [A first agent](https://n8n.io/workflows/6270) (n8n): [program](ninth/n8n-first-agent/main.leash)\* | 12 | 8 | 1 | · | · | Each text was cut at 1,000 characters, since a conversation over 64 KB failed (**since:** 512 KB, and past that its oldest turns go) |
+| [The wait that the service names](https://docs.temporal.io/design-patterns/delayed-retry) (Temporal): [program](ninth/temporal-delayed-retry/main.leash) | 18 | · | 1 | · | · | What a service says as it fails is cut at 300 characters |
+| [Help desk](https://www.inngest.com/docs/labs/agents/recipes/support-assistant) (Inngest): [program](ninth/inngest-support-assistant/main.leash)\* | 16 | 5 | 5 | · | · | A model that ended without a word was asked everything again, and the customer read two replies (**since:** it is asked for its words). A tool's rule was told to the model the wrong way round (**since:** put right). Three calls alike are one |
+| **16 workflows, 342 things** | **234** | **56** | **44** | **4** | **4** | |
+
+**Judged again: what the eighth had found lacking.** Two other readers took the 45 things that the readers of the eighth round had not called the same, with the
+book and the compiler of the day of the ninth. They found 22 the same, 16 the same by another road, 7 still different and none not possible. They also played those they doubted
+most among the ones that had been called the same, and would call seven of them different.
+
 ## What it was worth
 
 The readers found more faults than missing words, and the worst were ones that the project's
@@ -252,7 +284,7 @@ have besides is a run that goes on after a crash, and a check before it starts.
   programs of the second round, and some of the first, were also run against servers put up
   for it on the same machine, and killed in the middle of a run.
 - **The pages are those of seven projects.** They show what these find worth showing.
-- **"Since" is our word**, but for the seventh round, where other readers judged it: of 68 things that had not been the same, 43 were by then.
+- **"Since" is our word**, but for the seventh and the eighth round, where other readers judged it: of 68 things that had not been the same, 43 were by then, and of 45, 38.
 - **What was changed in the programs since**, beside the layout (`leash fmt`): `first/openai-guardrails` sent itself a
   signal in a test, to get round a fault that is mended. `first/langchain-async-subagents` says `.vouch` three times, for texts
   that the compiler now holds to be somebody else's. `sixth/langgraph-functional-api` had a `main` that nothing used.
