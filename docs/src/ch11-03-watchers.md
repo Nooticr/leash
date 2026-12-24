@@ -344,7 +344,7 @@ $ leash run . --journal runs/f.jsonl
 #7    1             follow           follow.looked       
 #8    1.2[0]        say[0]           said                refund of A-17: still pending
 #9    1.3           follow           signal.waiting      
--- waiting: waiting for signal refund_updated (id = A-17) until 2026-12-15 01:46 UTC; `leash emit` or `POST /signals` wakes it, `leash serve` looks at its time, or play it again with `leash run <program> --journal runs/f.jsonl`
+-- waiting for signal refund_updated (id = A-17) until 2026-12-15 01:46 UTC; `leash emit` or `POST /signals` wakes it, `leash serve` looks at its time, or play it again with `leash run <program> --journal runs/f.jsonl`
 ```
 
 ```bash

@@ -8,9 +8,10 @@ moment it ends, or the signal it waits for, is written on its journal, the
 process ends, and the run is played on from the journal when the time comes.
 Nothing is held in memory, and a restart changes nothing.
 
-This section follows one customer through three forms of waiting: a fixed
-wait, a wait for their answer, and, on the side of the listeners, the
-waiting that turns a flood of signals into a few runs.
+This section follows one customer through a fixed wait and a wait for their
+answer; then a run that waits until what the program itself keeps is as it
+says; and, on the side of the listeners, the waiting that turns a flood of
+signals into a few runs.
 
 ## A fixed wait: `wait`
 
@@ -191,7 +192,7 @@ test "two days is not three" {
 The form:
 
 ```leash,fragment
-wait for signal <signal> [where <condition>] timeout <duration> -> <name>
+wait for signal <signal> [where <condition>] [from now] timeout <duration> -> <name>
 ```
 
 - `customer_replied` is the signal waited for, declared as in [the previous
@@ -200,6 +201,10 @@ wait for signal <signal> [where <condition>] timeout <duration> -> <name>
   Inside the condition, `reply` (the name after `->`) is the signal's value,
   and every other name is the run's: here, the workflow's input `thread`.
   Many runs may wait on `customer_replied` at once, each for its own thread.
+- `from now`, when it is written, leaves out what was said before the wait
+  began. Without it a signal that came since the run began is heard, however
+  long before the wait: nothing is missed because a step took its time. A
+  bell that rang while nobody was at the door is one to leave out.
 - `timeout 3d` is required, from 1 second to 10 years: no run is left waiting
   for ever. In a way of a `race`, which another way ends, it may be [left
   out](#waiting-for-one-thing-or-another). The run may work it out, from an
@@ -235,7 +240,7 @@ $ leash run . --journal runs/r1.jsonl
 #2    1             main             workflow.started    
 #3    1.1           say              said                We wrote to the customer on thread t-17
 #4    1.2           reply            signal.waiting      
--- waiting: waiting for signal customer_replied (thread = t-17) until 2026-12-17 19:45 UTC; `leash emit` or `POST /signals` wakes it, `leash serve` looks at its time, or play it again with `leash run <program> --journal runs/r1.jsonl`
+-- waiting for signal customer_replied (thread = t-17) until 2026-12-17 19:45 UTC; `leash emit` or `POST /signals` wakes it, `leash serve` looks at its time, or play it again with `leash run <program> --journal runs/r1.jsonl`
 ```
 
 The run is parked, as for `wait 3d`. The line says `(thread = t-17)`: from the
@@ -365,6 +370,114 @@ way of a `race`: `race { wait for signal paid -> bill … } or { wait 30d … }`
 the end of the wait, so it needs no `timeout` of its own, and `bill` is there for certain. If
 every way waits for a signal, one of them says a `timeout`. The run is parked just the same, and wakes on the first. [Side by
 side, and whichever comes first](ch11-05-side-by-side.md) covers it.
+
+## Waiting until something holds: `wait until`
+
+What a run waits for is not always told. Often it is there to be read: the stock is no longer
+empty, the queue has been worked off, the margin of a loan has fallen below its limit. `wait until`
+takes the condition itself, and the run goes on as soon as it holds, whoever made it so:
+
+*Listing 11-14a: an order that waits for its mug (shop/main.leash)*
+
+```leash
+use roles { owner }
+
+notes shop { mugs: Int = 0 }
+lock shelf
+
+workflow restock(n: Int) -> Int {
+  note shop.mugs += n
+  return shop.mugs
+}
+
+workflow pack(order: Text) -> Text {
+  repeat up to 20 until mine {
+    wait until shop.mugs > 0 timeout 7d
+    let mine = hold shelf {
+      let there = shop.mugs > 0
+      if there { note shop.mugs = shop.mugs - 1 }
+      yield there
+    }
+  }
+  return "{order} is packed"
+}
+
+test "it is packed once there is a mug" {
+  run pack(order: "A-17") as owner
+  expect waiting
+  run restock(n: 2) as owner
+  expect event until.held
+  expect shop.mugs == 1
+}
+
+test "a mug is there already" {
+  given shop.mugs = 5
+  run pack(order: "A-17") as owner
+  expect result == "A-17 is packed"
+  expect event until.waiting 0 times
+}
+
+test "none comes in a week" {
+  run pack(order: "A-17") as owner
+  later 7d
+  expect failed "did not hold within 7d"
+}
+```
+
+The form:
+
+```leash,fragment
+wait until <condition> timeout <duration> [-> <name>]
+```
+
+- **What it can wait for** is what the program keeps between its runs and any of them may change:
+  a [note](ch12-03-notes.md) (`shop.mugs`), one of the team's
+  [figures](ch11-04-figures.md) (`margin`), how an item of a queue stands
+  (`fixes.status(id).state == "done"`), or how the whole queue does (`fixes.figures().open == 0`).
+  The rest of the condition may read anything the run has. One that reads none of
+  these is refused, since nothing could make it come true.
+- If the condition holds already, there is no wait at all.
+- `timeout` is required, as for a signal: it may be worked out, and in a way of a `race` it may be left out.
+- `-> held` names how it ended: `true`, or `false` when the time ran out. With no name, a wait
+  that ran out fails the run, which is what the last test shows.
+
+```bash
+$ leash run . --workflow pack --journal runs/r1.jsonl order=A-17
+```
+
+```text
+#1    1             pack             run.started         pack by owner  plan 29374f6b1996…
+#2    1             pack             workflow.started    
+#3    1.1[0]        wait[0]          until.waiting       until shop.mugs > 0, at most 7d
+-- waiting until shop.mugs > 0, at most until 2026-12-31 20:45 UTC; `leash serve` goes on with it as soon as it holds, or play it again with `leash run <program> --journal runs/r1.jsonl`
+```
+
+**Two may see the same mug.** All the runs that wait for `shop.mugs > 0` wake when one mug comes, and
+only one of them can have it. That is why the listing takes a [lock](ch12-04-locks.md) and looks again:
+under it, one run at a time reads what is there and takes from it. The others go
+round and wait for the next. Where nothing is taken, as when a run waits for a queue to be empty, no lock is needed. Do not
+wait *inside* a `hold` that whoever makes the condition true needs too: neither would go on.
+
+**When it is looked at.** Under `leash serve`, at once when a run of that server writes, and within a second when something else does
+(`leash notes … set`, `leash carried … close`, another server on the same folder). A run is played only when something its condition reads
+has changed. If the condition was true for a moment while nobody looked, that moment may be missed: a signal is what is never missed.
+
+To wait for each item of several, wait in a loop:
+
+```leash,fragment
+let all = for id in ids parallel 10 {
+  wait until fixes.status(id).state == "done" timeout 2d -> mended
+  yield mended
+}
+```
+
+Which of the three to write follows from who knows:
+
+| It is | Write |
+|---|---|
+| told: somebody says it, once, with a value | `wait for signal paid where … timeout 3d -> bill` |
+| kept: the program's own runs write it down | `wait until shop.mugs > 0 timeout 7d -> held` |
+| known to a service, which says nothing by itself | [`follow get_loan(id: id) -> loan: Loan every 10m for 2d until loan.margin < 85`](ch11-03-watchers.md) |
 
 ## Signals that do not flood: `gather`, `at most`, `skip`
 
@@ -593,7 +706,10 @@ signal alert (evt-9): already received at 2026-12-15 10:00:00Z: the same event, 
 - `wait 3d` parks a run until a moment; up to an hour, the process sleeps.
   `wait n * 6h` and `wait until day` wait what the run works out.
 - `wait for signal … where … timeout … -> name` parks it until its own signal
-  comes, or the time runs out, and takes the signal exactly once.
+  comes, or the time runs out, and takes the signal exactly once. With
+  `from now`, one said before the wait began is not heard.
+- `wait until … timeout … -> held` parks it until the program's notes, figures or
+  queues are as the condition says.
 - `gather`, `at most` and `skip` let a listener turn many signals into few
   runs, with no model asked for those it skips; `urgent` lets the few that
   cannot wait begin their run at once, alone; `received` says which

@@ -6,7 +6,7 @@
 type Note { order: Text, says: Text }
 signal customer_wrote: Note
 signal carrier_called: Note
-type Ring { door: Text, at: Text }
+type Ring { door: Text }
 signal bell_rang: Ring
 
 // One pair of hands: what is done at the desk is done one thing at a time, by
@@ -43,21 +43,31 @@ workflow p17_interleaved_parallel_routing(order: Text) -> Text {
 }
 
 // 18. Milestone: an order may be changed, as often as the customer writes,
-// for as long as it has not left; and not after.
+// from when it is packed until the carrier has come for it: not before, and
+// not after. How far it has got is a note of the order.
 workflow p18_milestone(order: Text) -> Text {
-  let end = race {
-    repeat up to 20 until note == none {
-      wait for signal customer_wrote where w.order == order timeout 30d -> w
-      let note = w
-      if w != none { call change(order: order, to: w.says) -> done: Text }
-    }
-    yield "nobody came for it"
-  } or {
+  one per order
+  notes { stage: Text = "new" }
+  parallel {
+    call pack(order: order) -> parcel: Text
+    note stage = "packed"
     wait for signal carrier_called where c.order == order timeout 30d -> c
-    call ship(order: order, with: "the post") -> sent: Text
-    yield sent
+    note stage = "gone"
+  } and changes {
+    wait until stage == "packed" timeout 30d
+    let made = race {
+      repeat up to 20 until note == none {
+        wait for signal customer_wrote where w.order == order timeout 30d -> w
+        let note = w
+        if w != none { call change(order: order, to: w.says) -> done: Text }
+      }
+      yield "all heard"
+    } or {
+      wait until stage == "gone"
+      yield "it has left"
+    }
   }
-  return end
+  return made
 }
 
 // 24. Persistent trigger: a signal is kept until it is taken up, though
@@ -69,11 +79,11 @@ workflow p24_persistent_trigger(note: Note) -> Text {
 }
 
 // 23. Transient trigger: it counts only if somebody is there when it comes.
-// Signals are kept, so one that is over says when it was: what rang before
-// this run began to listen is let go by.
+// What rang before this run began to listen is not heard.
 workflow p23_transient_trigger(door: Text) -> Text {
-  let listening = now()
-  wait for signal bell_rang where b.door == door && !b.at.is_before(listening) timeout 1h -> b
+  call pack(order: door) -> parcel: Text
+  wait 10m
+  wait for signal bell_rang where b.door == door from now timeout 1h -> b
   return if b == none { "nobody" } else { "opened" }
 }
 
@@ -121,27 +131,40 @@ test "17. Interleaved parallel routing" {
   expect result == "wrapped, billed"
 }
 
-test "18. Milestone: two changes, and it leaves" {
+test "18. Milestone: two changes once it is packed, and it leaves" {
   run p18_milestone(order: "A-1") as owner
+  tool pack takes 1h returns "packed"
+  tool change returns "changed"
+  later 1h
   signal customer_wrote(Note { order: "A-1", says: "two of them" })
   signal customer_wrote(Note { order: "A-1", says: "no, three" })
   signal carrier_called(Note { order: "A-1", says: "at the door" })
-  tool change returns "changed"
-  tool ship returns "sent"
-  expect done
-  expect result == "sent"
+  expect called change 2 times
+  expect result == "it has left"
+}
+
+test "18. Milestone: it leaves, and nobody can change it any more" {
+  run p18_milestone(order: "A-1") as owner
+  tool pack returns "packed"
+  signal carrier_called(Note { order: "A-1", says: "at the door" })
+  expect called change 0 times
+  expect result == "it has left"
 }
 
 test "23. Transient trigger: a ring from before is not heard" {
   run p23_transient_trigger(door: "back door") as owner
-  signal bell_rang(Ring { door: "back door", at: "2020-01-01T09:00:00Z" })
+  tool pack returns "packed"
+  signal bell_rang(Ring { door: "back door" })
+  later 10m
   later 2h
   expect result == "nobody"
 }
 
 test "23. Transient trigger: one from now on is" {
   run p23_transient_trigger(door: "back door") as owner
-  signal bell_rang(Ring { door: "back door", at: "2999-01-01T09:00:00Z" })
+  tool pack returns "packed"
+  later 10m
+  signal bell_rang(Ring { door: "back door" })
   expect result == "opened"
 }
 

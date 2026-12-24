@@ -86,7 +86,7 @@ pub fn kept(board: &dyn Board, key: &str, op: &crate::keep::Op, now: u64) -> Res
     if op.erases(&out) {
         board.settle()?;
     }
-    if matches!(op, crate::keep::Op::Write { .. }) {
+    if op.is_news() {
         crate::bell::written();
     }
     if let (Some(memory), Some(dir)) = (op.forgets(&out), board.vectors()) {

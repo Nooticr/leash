@@ -100,6 +100,7 @@ Five steps need no agent:
 | `call tool(name: value) -> out: Type` | the engine calls a tool itself, with no model in between; what the tool answers is held to the type. With `{ on fail { … } }` after it, it is made again when the tool fails (§7) |
 | `say "text {x}"` | a line for whoever follows the run; on record, said once |
 | `wait 30s` | nothing happens for that long; a run killed while it waits waits only what is left. Past an hour (up to 10 years) the run is parked until its moment (§6). `wait n * 1m` and `wait until day` wait what the run works out |
+| `wait until desk.free > 0 timeout 3d -> held` | the run is parked until the program's notes, figures or queues are as it says, or the time is out (§6) |
 | `notify owner "text {x}"` | tells a role something, and waits for nobody; on record (`notify.sent`), told once |
 | `fail "reason"` | the workflow stops there, failed, for that reason |
 
@@ -6948,6 +6949,7 @@ wait for signal customer_replied where reply.thread == tid timeout 3d -> reply
 // `reply` is a Reply, or none when the three days went by
 
 wait for signal customer_replied timeout days * 1d -> later   // a time the run works out
+wait for signal bell_rang from now timeout 1h -> ring         // not one that rang before
 ```
 
 The run is parked on its journal, as for `wait 3d`: no process holds it. A
@@ -6985,7 +6987,8 @@ can do both.
 - **A signal just before the wait** is kept: a run takes the signals that
   arrived from the moment it was asked for (`POST /runs`, `spawn`, `leash run`),
   up to the end of its wait. One that came before is not its own, unless the run
-  goes on after another (`begin again`).
+  goes on after another (`begin again`). With `from now` (after the `where`) it takes only
+  those that arrive once the wait has begun, a moment that is on the journal.
 - **A run hears what it says itself.** A signal the run emits is there for a wait of
   its own that comes after, as for any other run.
 - **Time.** `timeout` is written to the journal as a moment
@@ -7001,6 +7004,34 @@ can do both.
 - **Stopped while waiting**: wound up as a run that waits on a person (§11).
 - **Tests**: `signal customer_replied(Reply { … })` sends the signal while
   the run waits, `later 3d` brings the timeout on.
+
+### Waiting until something holds: `wait until`
+
+```
+wait until margin < 85 timeout 7d -> held              // a figure of the team; held: Bool
+wait until shop.mugs > 0 timeout 7d                    // a note; if it never does, the step fails
+wait until fixes.status(f.id).state == "done" timeout 3d -> mended
+wait until fixes.figures().open == 0 timeout 1d
+```
+
+The run is parked, as for a signal, until the condition holds.
+
+- **What it reads.** At least one thing that other runs may change: a figure of the team, a note (of the
+  workflow's own or shared), an item of a queue (`q.status(key)`) or the queue's figures (`q.figures()`); one that
+  reads none is refused. Everything else in it is what the run has. The key of a `status` is worked out
+  as the wait is asked, and cannot be the item of a lambda: one waits in a `for … parallel` for each of several.
+- **What it reads is as it stands now**, not as the run read it before: a run otherwise holds its notes as they
+  stood when it began. It goes on with the notes it held on (they are on the line that ends it).
+- **An end.** `timeout` from 1 second to 10 years, worked out once as the wait begins; left out only in a way of a `race`
+  (one way at least has an end). `-> held` is true, or false when the time ran out; with no name the step fails then: `it did not hold within 7d`.
+- **When it is asked.** As the run is played: where it holds already, there is no wait. Under `leash serve`, whenever something it reads
+  has changed since it was last asked: at once where a run of that server wrote it, and within a second where another process did.
+  What was so for a moment only, between two looks, may be missed.
+- **Several runs that wait for the same** all go on. Where one takes what the others wait for too, it does so in a
+  `hold`, and looks again there.
+- **On record.** `until.waiting` (the condition, what it reads and how that stood, `until`), then `until.held` or `until.timeout`. A run played again does
+  not ask what has been answered. `leash status` and `GET /runs/{id}` give `waits_until` and `wakes_at`; the state is `waiting`.
+- **Tests**: a later `run` of the same test changes it, or another branch of the run; `later 7d` brings the timeout on.
 
 ### Events that do not flood: `gather`, `at most`, `skip`
 
@@ -10495,7 +10526,7 @@ workflow no test played. It counts the plan, not lines:
 
 | | Played when |
 |---|---|
-| a step: a `task`, an `ask`, a `call`, a `run` or `spawn`, a nested `workflow`, `say`, `emit`, `wait`, `wait for signal`, `follow`, `post`, `note` and the steps of carried work, an `ensure` of the workflow | a test reached it (an event at its address) |
+| a step: a `task`, an `ask`, a `call`, a `run` or `spawn`, a nested `workflow`, `say`, `emit`, `wait`, `wait for signal`, `wait until`, `follow`, `post`, `note` and the steps of carried work, an `ensure` of the workflow | a test reached it (an event at its address) |
 | an `if` | it was true in one test, and false (its `else`, written or not) in one |
 | an arm of a `match` among the steps | it took the value in one test |
 | a `for` | it had an item in one test |
@@ -10503,7 +10534,7 @@ workflow no test played. It counts the plan, not lines:
 | the `on fail` behind a task (the task's, its workflow's, its agent's) | an attempt of the task was refused or failed |
 | `on error`, `on cancel` of a workflow | the workflow failed, was stopped |
 | an `ask` of an `Approval` | it was answered no |
-| a `timeout` of an `ask`, a `wait for signal` | the time ran out; and, for the wait, a signal came |
+| a `timeout` of an `ask`, a `wait for signal`, a `wait until` | the time ran out; and, for a wait, a signal came, or it held |
 
 A step in a loop counts once, whatever the number of items; a workflow run
 from another, or started by an agent as a tool, counts where it is

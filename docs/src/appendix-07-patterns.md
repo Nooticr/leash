@@ -17,15 +17,15 @@ A workflow is named by the numbers it is for: `p16_deferred_choice`,
 leash test examples/patterns
 ```
 
-The tables below are ours: 38 of the forty-three are called *yes*, written as they are described, and 5 *another
+The tables below are ours: 39 of the forty-three are called *yes*, written as they are described, and 4 *another
 way*, where the work comes out the same but the program is not a drawing of the pattern. Leash has blocks and no arrows, so
 a pattern that leads from anywhere to anywhere becomes a loop.
 
 **Somebody else rated it lower.** In December 2026 four readers who had never seen Leash rated it by the initiative's own criteria, with this book
 and the compiler. They gave direct support to 23 of these forty-three, partial support to 19 and none to one, the general synchronizing merge (38): a
 merge that finds out by itself whether another branch may still come. **That was before** a branch could come `after` others,
-be left out, or `return`, and before a loop could go on after the first few or take more items (9, 15, 28, 30, 31, 34, 36 to 38 and 43 below); nobody
-has rated these. The page
+be left out, or `return`, before a loop could go on after the first few or take more items (9, 15, 28, 30, 31, 34, 36 to 38 and 43 below), and before a run could
+wait until something holds or hear only what is said from now on (18 and 23); nobody has rated these. The page
 [*Published workflows*](https://github.com/nooticr/leash/blob/main/compare/published/README.md#the-thirteenth-by-somebody-elses-list)
 has their verdicts and their programs, and where to be careful with them.
 
@@ -84,8 +84,8 @@ the others are stopped (29, 32, 35: `race` and `first`), or they go on and are f
 |---|---|---|---|
 | 16 | Deferred Choice | yes | a `race` of two `wait for signal` |
 | 17 | Interleaved Parallel Routing | yes | `parallel { … } and { … }`, each step in a `hold` of the same lock |
-| 18 | Milestone | yes | a `race` of what may be done until then, and of the signal that ends it |
-| 23 | Transient Trigger | another way | signals are kept, so one says when it was: `!ring.at.is_before(listening)`, with `let listening = now()` |
+| 18 | Milestone | yes | how far it has got is a note: `wait until stage == "packed" timeout 30d`, and a `race` of what may be done with `wait until stage == "gone"` |
+| 23 | Transient Trigger | yes | `wait for signal bell_rang from now timeout 1h -> b` |
 | 24 | Persistent Trigger | yes | `on signal`, `wait for signal`, or a `queue` |
 | 39 | Critical Section | yes | `hold desk { … }` |
 | 40 | Interleaved Routing | yes | a `parallel` of `hold`s of the same lock |

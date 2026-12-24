@@ -776,6 +776,7 @@ impl Step {
             Step::WaitHeld(w) => {
                 out.extend(w.long.value_mut());
                 out.push(&mut w.cond);
+                out.extend(w.looks.iter_mut().filter_map(|l| l.key.as_mut()));
             }
             Step::Follow(f) => {
                 out.push(&mut f.until);
@@ -1676,12 +1677,24 @@ pub struct WaitSignal {
     pub def: u32,
 }
 
+/// `fixes.status(id)`, or `fixes.figures()` (no key), inside the condition of
+/// a `wait until`: how it stands each time the condition is asked, under the
+/// name put in its place.
+#[derive(Debug, Clone)]
+pub struct QueueRead {
+    pub queue: String,
+    pub key: Option<Expr>,
+    pub bind: String,
+}
+
 /// `wait until desk.free > 0 timeout 3d -> held`: until what the program
-/// keeps (its notes, the team's figures) is as the condition says.
+/// keeps (its notes, its queues, the team's figures) is as the condition says.
 #[derive(Debug, Clone)]
 pub struct WaitHeld {
     pub cond: Expr,
     pub cond_src: String,
+    /// What the condition reads of a queue: each stands in `cond` as a name.
+    pub looks: Vec<QueueRead>,
     /// As for a signal: how long at the most, and whether it may leave that
     /// to the other ways of a `race`.
     pub timeout: String,

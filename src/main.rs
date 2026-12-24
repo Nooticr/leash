@@ -5233,7 +5233,11 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
             Outcome::Waiting
                 if run.pending.is_empty() && parked_until(journal.as_deref()).is_some() =>
             {
-                println!("-- waiting: {}", timer_said(journal.as_deref()));
+                let said = timer_said(journal.as_deref());
+                match said.strip_prefix("waiting ") {
+                    Some(what) => println!("-- waiting {what}"),
+                    None => println!("-- waiting: {said}"),
+                }
                 gone_off(journal.as_deref()).into_iter().for_each(aside);
                 Ok(2)
             }
@@ -5497,7 +5501,11 @@ fn told_in_tree(
             Ok(Some(2))
         }
         Outcome::Waiting if run.pending.is_empty() && parked_until(journal).is_some() => {
-            println!("{DIM}waiting:{OFF} {}", timer_said(journal));
+            let said = timer_said(journal);
+            match said.strip_prefix("waiting ") {
+                Some(what) => println!("{DIM}waiting{OFF} {what}"),
+                None => println!("{DIM}waiting:{OFF} {said}"),
+            }
             Ok(Some(2))
         }
         Outcome::Waiting => {

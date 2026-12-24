@@ -1973,6 +1973,27 @@ impl<'a> Typer<'a> {
         }
     }
 
+    /// The key `fixes.status(...)` is given is what the queue keeps its items
+    /// by.
+    fn queue_key(&mut self, queue: &str, key: &Expr, scopes: &Scopes, line: usize) {
+        let Some(q) = self.f.queue(queue) else {
+            return;
+        };
+        let by = match &q.ty {
+            Type::Named(base) => self
+                .f
+                .type_decl(base)
+                .and_then(|t| t.fields.iter().find(|(n, _)| n == &q.by))
+                .map(|(_, t)| t.clone()),
+            _ => None,
+        };
+        let got = self.expr(key, scopes, &mut vec![], line);
+        if let Some(want) = by {
+            let what = format!("the key `{queue}.status` is given (its `{}`)", q.by);
+            self.fits(&got, &want, line, &what);
+        }
+    }
+
     /// `account(user)`, in a step that speaks of a run: what the workflow is
     /// `one per` of, or the id of the run.
     fn which_run(&mut self, workflow: &str, which: &Expr, scopes: &Scopes, k: &crate::ast::Keep) {
@@ -6734,7 +6755,19 @@ impl<'a> Typer<'a> {
             }
             Step::WaitHeld(w) => {
                 self.lasts(&w.long, scopes, w.line, "it is waited for");
-                let cond = self.expr(&w.cond, scopes, &mut vec![], w.line);
+                let mut inner = scopes.clone();
+                inner.push(HashMap::new());
+                for l in &w.looks {
+                    let of = match &l.key {
+                        Some(key) => {
+                            self.queue_key(&l.queue, key, scopes, w.line);
+                            crate::ast::ITEM_STATUS
+                        }
+                        None => crate::ast::FIGURES,
+                    };
+                    bind(&mut inner, &l.bind, Some(Type::Named(of.into())), None);
+                }
+                let cond = self.expr(&w.cond, &inner, &mut vec![], w.line);
                 self.boolean(&cond, w.line, &format!("`wait until {}`", w.cond_src));
                 if let Some(b) = &w.out_name {
                     bind(scopes, b, Some(Type::Bool), None);
@@ -7246,28 +7279,7 @@ impl<'a> Typer<'a> {
                         key,
                         bind: name,
                     } => {
-                        if let Some(q) = self.f.queue(queue) {
-                            let by = match &q.ty {
-                                Type::Named(base) => self
-                                    .f
-                                    .type_decl(base)
-                                    .and_then(|t| t.fields.iter().find(|(n, _)| n == &q.by))
-                                    .map(|(_, t)| t.clone()),
-                                _ => None,
-                            };
-                            let got = self.expr(key, scopes, &mut vec![], k.line);
-                            if let Some(want) = by {
-                                self.fits(
-                                    &got,
-                                    &want,
-                                    k.line,
-                                    &format!(
-                                        "the key `{}.status` is given (its `{}`)",
-                                        queue, q.by
-                                    ),
-                                );
-                            }
-                        }
+                        self.queue_key(queue, key, scopes, k.line);
                         bind(
                             scopes,
                             name,

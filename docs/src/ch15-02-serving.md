@@ -216,6 +216,7 @@ curl -H "Authorization: Bearer s3cret" "localhost:7700/runs/r1a2761c550e000?as=o
     ],
     "wakes_at": null,
     "waits_for": [],
+    "waits_until": [],
     "follows": [],
     "output": null,
     "reason": null,
@@ -232,7 +233,7 @@ curl -H "Authorization: Bearer s3cret" "localhost:7700/runs/r1a2761c550e000?as=o
 choices and what they show. `cost` is what the run spent (turns, tokens,
 money); `output` is its result once done, `reason` why it failed, and
 `cancelled` who stopped it. `wakes_at` and `waits_for` say when a `wait`
-ends and which signals the run waits for; `origin` says what began it (a
+ends and which signals the run waits for, `waits_until` what has to hold before it goes on; `origin` says what began it (a
 signal, a schedule, a `spawn`). `newest`
 says whether the run is on the program the server now holds
 ([Versions and migration](ch15-03-versions.md)). `GET /runs?as=owner&state=waiting`

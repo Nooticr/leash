@@ -4761,10 +4761,37 @@ main(customer: Text = "Ana") {
 
 [SPEC §6, Waiting for days](https://github.com/nooticr/leash/blob/main/SPEC.md#waiting-for-days-wait-3d)
 
+### wait until … timeout
+
+```leash,fragment
+wait until <condition> timeout <duration> [-> <name>]
+```
+
+**Meaning.** The run is parked until the condition holds, or until the timeout (1 second to 10
+years; it may be worked out). The condition reads something that other runs may change: a note, a figure of
+the team, `<queue>.status(<key>)` or `<queue>.figures()`, and whatever else the run has. `<name>` is `true`, or
+`false` when the time ran out; with no name, the step fails then. In a way of a `race`, `timeout` may be left out.
+What a run does once it holds, another run may do as well: take a [lock](#lock) and look again.
+
+**Example.**
+
+```leash
+type Fix { id: Text, what: Text }
+queue fixes: Fix by id
+
+main(f: Fix) {
+  add fixes f
+  wait until fixes.status(f.id).state == "done" timeout 3d -> mended
+  return if mended { "{f.id} is mended" } else { "{f.id} is still open" }
+}
+```
+
+[SPEC §6, Waiting until something holds](https://github.com/nooticr/leash/blob/main/SPEC.md#waiting-until-something-holds-wait-until)
+
 ### wait for signal
 
 ```leash,fragment
-wait for signal <signal> [where <condition>] timeout <duration> -> <name>
+wait for signal <signal> [where <condition>] [from now] timeout <duration> -> <name>
 ```
 
 **Meaning.** The run is parked until a signal of that name arrives whose
@@ -4772,7 +4799,8 @@ value makes the condition true (inside `where`, `<name>` is the signal's
 value), or until the timeout (1 second to 10 years; it may be worked out:
 `timeout days * 1d`). `<name>` is then the
 signal's value, or `none` when the time ran out. A signal is taken by a run
-once, however often the run is played. Signals come from `emit`, `leash emit`
+once, however often the run is played. One that came after the run began and before the wait
+is heard, unless the wait says `from now`. Signals come from `emit`, `leash emit`
 or `POST /signals`.
 
 **Example.**

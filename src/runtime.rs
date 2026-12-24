@@ -3061,24 +3061,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let kv = self.ev(key)?;
                 let id =
                     crate::keep::identity(&json!({ q.by.clone(): kv }), &q.by).map_err(&fail)?;
-                let res = crate::board::kept(
-                    &*board,
-                    "",
-                    &Op::Status {
-                        queue: queue.clone(),
-                        id: id.clone(),
-                    },
-                    self.clock(),
-                )
-                .map_err(&fail)?;
-                let mut status = res;
-                status["owner"] = json!(q.owner.clone().unwrap_or_default());
-                let assignee = status["assignee"].as_str().unwrap_or("").to_string();
-                status["responsible"] = if assignee.is_empty() {
-                    status["owner"].clone()
-                } else {
-                    json!(assignee)
-                };
+                let status = crate::until::status(q, &id, &*board, self.clock()).map_err(&fail)?;
                 self.emit(
                     &a,
                     &p,
@@ -3272,16 +3255,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 );
             }
             KeepOp::Count { queue, bind } => {
-                let res = crate::board::kept(
-                    &*board,
-                    "",
-                    &Op::Figures {
-                        queue: queue.clone(),
-                    },
-                    self.clock(),
-                )
-                .map_err(&fail)?;
-                let figures = crate::keep::program_figures(&res);
+                let figures = crate::until::figures(queue, &*board, self.clock()).map_err(&fail)?;
                 self.emit(
                     &a,
                     &p,

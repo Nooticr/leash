@@ -11155,6 +11155,58 @@ impl<'s> Parser<'s> {
         Ok(Some((long, said, false)))
     }
 
+    /// Takes `fixes.status(id)` and `fixes.figures()` out of a condition, and
+    /// puts a name in the place of each. `each`: the names a lambda gives.
+    fn queue_reads(
+        &self,
+        e: &mut Expr,
+        each: &[String],
+        out: &mut Vec<QueueRead>,
+    ) -> Result<(), String> {
+        let of = match &*e {
+            Expr::Call(o, how, args) => match (&**o, how.as_str(), args.as_slice()) {
+                (Expr::Var(q), "status", [Arg::Expr(key)]) if self.is_queue(q) => {
+                    Some((q.clone(), Some(key.clone())))
+                }
+                (Expr::Var(q), "figures", []) if self.is_queue(q) => Some((q.clone(), None)),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some((queue, key)) = of {
+            let mut read = vec![];
+            if let Some(k) = &key {
+                crate::expr::reads(k, &mut vec![], &mut read);
+            }
+            if let Some(x) = read.iter().find(|n| each.contains(n)) {
+                return Err(format!(
+                    "`{queue}.status(...)` is read once each time this is asked, so its key cannot be `{x}`, one of a list: wait for each, `for {x} in ... parallel 10 {{ wait until {queue}.status({x}).state == \"done\" timeout 3d }}`, or for all of the queue, `{queue}.figures().open == 0`"
+                ));
+            }
+            let same =
+                |l: &&QueueRead| l.queue == queue && format!("{:?}", l.key) == format!("{key:?}");
+            let bind = match out.iter().find(same) {
+                Some(l) => l.bind.clone(),
+                None => {
+                    let bind = format!("{queue}\u{b7}{}", out.len());
+                    out.push(QueueRead {
+                        queue,
+                        key,
+                        bind: bind.clone(),
+                    });
+                    bind
+                }
+            };
+            *e = Expr::Var(bind);
+            return Ok(());
+        }
+        for (inner, named) in e.inner_mut() {
+            let each: Vec<String> = each.iter().cloned().chain(named).collect();
+            self.queue_reads(inner, &each, out)?;
+        }
+        Ok(())
+    }
+
     /// `wait until desk.free > 0 timeout 3d -> held`, its condition read.
     #[inline(never)]
     fn step_wait_held(
@@ -11162,8 +11214,11 @@ impl<'s> Parser<'s> {
         n: &mut usize,
         line: usize,
         start: usize,
-        (cond, cond_src): (Expr, String),
+        (mut cond, cond_src): (Expr, String),
     ) -> PResult<Step> {
+        let mut looks = vec![];
+        self.queue_reads(&mut cond, &[], &mut looks)
+            .map_err(|m| format!("line {line}: `wait until {cond_src}`: {m}"))?;
         let Some((long, timeout, open)) = self.waits_at_most(line)? else {
             return Err(format!(
                 "line {line}: a wait until something holds has an end, so that the run is never left waiting for ever: `wait until {cond_src} timeout 3d -> held`"
@@ -11176,6 +11231,7 @@ impl<'s> Parser<'s> {
         Ok(Step::WaitHeld(Box::new(WaitHeld {
             cond,
             cond_src,
+            looks,
             timeout,
             long,
             open,

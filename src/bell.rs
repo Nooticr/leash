@@ -175,8 +175,8 @@ pub fn let_go(house: &str, on: &[Want], next: Option<&[&str]>) {
     }
 }
 
-/// A note was written, or a figure posted: a run may stand parked until it is
-/// as it says (`until.rs`).
+/// A note or a queue was written, or a figure posted: a run may stand parked
+/// until it is as it says (`until.rs`).
 pub fn written() {
     let mut l = line();
     let l = l.as_mut().expect("just made");

@@ -145,6 +145,15 @@ no later step of theirs begins.
 - `main { if new { return "a" } else { return "b" } }` was refused, for a step that nobody had written. A branch that reads what another makes is told how to come after it, and
   `body: untrusted Text` that the word goes after the type.
 
+**A run waits until something the program keeps is as it says.** ([Waiting until something holds](docs/src/ch11-02-waiting.md))
+- `wait until shop.mugs > 0 timeout 7d -> held`: the run is parked until the condition holds, whoever makes it so. It may read notes, the team's figures, an item of a queue
+  (`fixes.status(id).state == "done"`) and how a whole queue stands (`fixes.figures().open == 0`), beside what the run has. With no `-> held`, a wait that runs out fails the step.
+- `leash serve` plays such a run at once when another of its runs writes what it reads, and within a second when a command or another server does. A run for which nothing has
+  changed is left alone.
+- `wait for signal bell_rang from now timeout 1h -> b` does not hear what was said before the wait began.
+- `leash test --from` leaves out, and says so, what came only of the order in which things side by side ended.
+- `leash run` said "waiting: waiting for signal …".
+
 **What the thirteenth readers met.** They rated Leash by the [Workflow Patterns Initiative](http://www.workflowpatterns.com)'s list, 152 patterns of control, data, resources and
 exceptions: 88 with direct support, 63 with partial support, 1 with none ([what they said](compare/published/README.md#the-thirteenth-by-somebody-elses-list)). Mended since:
 - **`not starter` and `quorum` were passed by giving no name**, or another spelling of it (`Ana`, `ana`). A yes with no name is refused where it could be that of the one left

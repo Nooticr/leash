@@ -16,6 +16,24 @@ team { goal: "sound loans"  metric margin: Int = 97 }
 notes desk { free: Int = 0 }
 signal kick: Text
 lock seats
+type Fix { id: Text, what: Text }
+queue fixes: Fix by id
+workflow repair(f: Fix) -> Text {
+  add fixes f
+  wait until fixes.status(f.id).state == "done" || fixes.status(f.id).state == "blocked" timeout 3d -> over
+  let how = fixes.status(f.id)
+  return if over { how.state } else { "still open" }
+}
+workflow quiet() -> Text {
+  wait until fixes.figures().open == 0 timeout 1d
+  return "quiet"
+}
+workflow mend(id: Text) -> Text {
+  for f in fixes.ready {
+    if f.id == id { close fixes f done } else { defer fixes f for 1m }
+  }
+  return id
+}
 workflow set_margin(to: Int) -> Int { post margin = to  return to }
 workflow give(n: Int) -> Int { note desk.free += n  return desk.free }
 workflow rebalance(least: Int) -> Text {
@@ -109,6 +127,58 @@ test "one waits for what the other does" {
 }
 
 #[test]
+fn a_run_waits_until_a_queue_stands_as_it_says() {
+    plays(
+        r#"
+test "until its item is closed" {
+  run repair(f: Fix { id: "a", what: "tap" }) as owner
+  expect waiting
+  run mend(id: "b") as owner
+  expect event until.held 0 times
+  later 5m
+  run mend(id: "a") as owner
+  expect event until.held 1 times
+}
+test "nobody closes it" {
+  run repair(f: Fix { id: "a", what: "tap" }) as owner
+  later 3d
+  expect result == "still open"
+}
+test "nothing is open" {
+  run quiet() as owner
+  expect result == "quiet"
+  expect event until.waiting 0 times
+}
+test "until all are closed" {
+  given queue fixes has [{ id: "a", what: "tap" }, { id: "b", what: "sink" }]
+  run quiet() as owner
+  expect waiting
+  run mend(id: "a") as owner
+  expect event until.held 0 times
+  later 5m
+  run mend(id: "b") as owner
+  expect event until.held 1 times
+}
+workflow each(ids: List<Text>) -> Text {
+  let all = for id in ids parallel 5 {
+    wait until fixes.status(id).state == "done" timeout 1d -> ok
+    yield ok
+  }
+  return "{all.filter(x => x).len} of {all.len}"
+}
+test "several items, each in its own time" {
+  given queue fixes has [{ id: "a", what: "tap" }, { id: "b", what: "sink" }]
+  run each(ids: ["a", "b"]) as owner
+  run mend(id: "a") as owner
+  later 2d
+  expect event until.held 1 times
+  expect event until.timeout 1 times
+}
+"#,
+    );
+}
+
+#[test]
 fn one_way_of_a_race_waits_until_something_holds() {
     plays(
         r#"
@@ -180,6 +250,26 @@ fn what_cannot_be_waited_for_is_said_when_it_is_written() {
     refused(
         "wait until n < 85 timeout 3d",
         "nothing it reads changes while the run waits",
+    );
+    refused(
+        "wait until [\"a\"].all(id => fixes.status(id).state == \"done\") timeout 3d",
+        "its key cannot be `id`, one of a list: wait for each",
+    );
+    refused(
+        "wait until fixes.status(n).state == \"done\" timeout 3d",
+        "the key `fixes.status` is given (its `id`) is an Int, where a Text is expected",
+    );
+    refused(
+        "wait until fixes.status(who).state == \"done\" timeout 3d",
+        "`who` is read before anything produces it",
+    );
+    refused(
+        "wait until fixes.figures().opn == 0 timeout 3d",
+        "has no field `opn`",
+    );
+    refused(
+        "wait until fixes.ready.len == 0 timeout 3d",
+        "`fixes` is a queue, not a value",
     );
     refused(
         "wait until margin timeout 3d",
@@ -341,7 +431,26 @@ fn a_server_plays_a_run_as_what_it_waits_for_changes() {
     for run in &seats {
         s.is(run, "waiting", 10);
     }
+    let fix = |id: &str| json!({"f": {"id": id, "what": "tap"}});
+    let (a, b) = (s.begin("repair", fix("a")), s.begin("repair", fix("b")));
+    s.is(&a, "waiting", 10);
+    let stands = s.is(&b, "waiting", 10);
+    assert_eq!(
+        stands["waits_until"][0]["reads"]["items"][0],
+        json!(["fixes", "b"])
+    );
     let began = Instant::now();
+    // The item of one is closed by a run, that of the other by a person.
+    s.begin("mend", json!({"id": "a"}));
+    let mended = s.is(&a, "done", 15);
+    assert_eq!(mended["output"], "done", "{mended}");
+    assert_eq!(s.state(&b)["state"], "waiting");
+    let by_hand = [
+        "carried", ".", "fixes", "close", "b", "blocked", "no part", "--runs", "runs",
+    ];
+    assert!(leash(&dir).args(by_hand).status().unwrap().success());
+    let blocked = s.is(&b, "done", 15);
+    assert_eq!(blocked["output"], "blocked", "{blocked}");
     let first = s.begin("set_margin", json!({"to": 90}));
     s.is(&first, "done", 10);
     let then = s.begin("set_margin", json!({"to": 70}));

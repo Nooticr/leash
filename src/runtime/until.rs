@@ -1,5 +1,5 @@
 //! `wait until desk.free > 0 timeout 3d -> held` (`until.rs`): the condition
-//! is asked of the notes and the figures as they stand now, each time the run
+//! is asked of the notes, the queues and the figures as they stand now, each time the run
 //! is played. What it was asked of when it held is what the run goes on with.
 
 use super::*;
@@ -47,15 +47,58 @@ impl<'a, 'h> Runtime<'a, 'h> {
         None
     }
 
+    /// Which items and queues its condition reads: the key of each item is
+    /// worked out from what the run has.
+    fn looked_at(&mut self, w: &WaitHeld) -> Result<Vec<(String, Option<String>)>, String> {
+        let mut out = vec![];
+        for l in &w.looks {
+            let id = match &l.key {
+                Some(key) => {
+                    let q = self.file.queue(&l.queue).expect("checked at compile time");
+                    let of = json!({ q.by.clone(): self.eval(key)? });
+                    Some(crate::keep::identity(&of, &q.by)?)
+                }
+                None => None,
+            };
+            out.push((l.queue.clone(), id));
+        }
+        Ok(out)
+    }
+
+    /// How each of them stands now, under the name the condition has for it.
+    fn queues_now(
+        &mut self,
+        w: &WaitHeld,
+        looks: &[(String, Option<String>)],
+    ) -> Result<(), String> {
+        for (l, (queue, id)) in w.looks.iter().zip(looks) {
+            let board = self
+                .board
+                .clone()
+                .ok_or("nothing is kept between runs here")?;
+            let now = self.clock();
+            let stands = match id {
+                Some(id) => {
+                    let q = self.file.queue(queue).expect("checked at compile time");
+                    crate::until::status(q, id, &*board, now)?
+                }
+                None => crate::until::figures(queue, &*board, now)?,
+            };
+            self.bind(&l.bind, stands);
+        }
+        Ok(())
+    }
+
     fn ask_board(&mut self, w: &'a WaitHeld, a: &str, p: &str) -> R<bool> {
         let fail = |m: String| Stop::Failed(format!("`wait until {}`: {m}", w.cond_src));
+        let looks = self.looked_at(w).map_err(&fail)?;
         // How it stood is read before it is asked: what changes meanwhile is
         // asked again.
         let begins = match self.journal.recorded(a, "until.waiting", 0) {
             Some(_) => None,
             None => {
                 let holder = self.holder.clone();
-                let reads = crate::until::reads(self.file, &w.cond, &self.kept_wf, &holder);
+                let reads = crate::until::reads(self.file, &w.cond, &looks, &self.kept_wf, &holder);
                 let board = self.board.as_ref();
                 let stood = board.map(|b| crate::until::stands(&**b, [&reads], self.clock()));
                 Some((reads, stood))
@@ -71,7 +114,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
             };
             self.hold_note(set, name, n["value"].clone());
         }
-        let holds = self.ev(&w.cond);
+        let holds = match self.queues_now(w, &looks) {
+            Ok(()) => self.ev(&w.cond),
+            Err(m) => Err(fail(m)),
+        };
+        for l in &w.looks {
+            self.scopes.last_mut().unwrap().remove(&l.bind);
+        }
         self.notes_again(&before);
         let held = match holds? {
             Value::Bool(b) => b,

@@ -6506,14 +6506,19 @@ impl<'a> Checker<'a> {
                     if let Some(e) = w.long.value() {
                         self.names(e, scopes, &mut vec![], w.line);
                     }
-                    self.names(&w.cond, scopes, &mut vec![], w.line);
+                    for key in w.looks.iter().filter_map(|l| l.key.as_ref()) {
+                        self.names(key, scopes, &mut vec![], w.line);
+                    }
+                    let mut inner = w.looks.iter().map(|l| l.bind.clone()).collect();
+                    self.names(&w.cond, scopes, &mut inner, w.line);
                     let mut reads = vec![];
                     crate::expr::reads(&w.cond, &mut vec![], &mut reads);
-                    if !reads.iter().any(|n| crate::until::changes(self.f, n)) {
+                    let kept = reads.iter().any(|n| crate::until::changes(self.f, n));
+                    if !kept && w.looks.is_empty() {
                         self.err(
                             w.line,
                             format!(
-                                "`wait until {}`: nothing it reads changes while the run waits. What does: the team's figures (`margin`), a note (`desk.free`). `follow get_loan(id: id) -> loan: Loan every 10m for 2d until loan.margin < 85` looks again at what a service says, and `wait for signal ...` hears what is told",
+                                "`wait until {}`: nothing it reads changes while the run waits. What does: the team's figures (`margin`), a note (`desk.free`), a queue (`fixes.status(id).state`). `follow get_loan(id: id) -> loan: Loan every 10m for 2d until loan.margin < 85` looks again at what a service says, and `wait for signal ...` hears what is told",
                                 w.cond_src
                             ),
                         );

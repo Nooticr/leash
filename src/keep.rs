@@ -534,6 +534,14 @@ impl Op {
 }
 
 impl Op {
+    /// Whether a run may stand parked until what this changes is as it says
+    /// (`wait until`): the notes and the queues. What a server does of its
+    /// own accord at each sweep, it looks at then.
+    pub fn is_news(&self) -> bool {
+        let swept = matches!(self, Op::Sweep { .. } | Op::Escalate | Op::Said { .. });
+        self.changes() && !swept && !matches!(self, Op::Memory(_) | Op::Lock(_))
+    }
+
     /// What it answers and changes, where a look tells (`Board::keep_by`).
     pub fn glance(&self, doc: &Value, now: u64) -> Option<crate::board::Glance> {
         match self {

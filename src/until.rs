@@ -1,10 +1,10 @@
 //! `wait until desk.free > 0 timeout 3d -> held`: a run that waits until what
-//! the program keeps between runs, its notes and the team's figures, is as a
-//! condition says.
+//! the program keeps between runs, its notes, its queues and the team's
+//! figures, is as a condition says.
 //!
 //! The condition reads what the run has too, so it is the run that asks it,
 //! each time it is played. Here is what tells whoever plays runs that there
-//! is something new to ask it of: which notes and figures a wait reads
+//! is something new to ask it of: which notes, items and figures a wait reads
 //! (written on the journal as it begins, `until.waiting`, with how they stood
 //! then), and how they stand on the board.
 
@@ -21,9 +21,29 @@ pub fn changes(file: &File, name: &str) -> bool {
         || file.workflows.iter().any(own)
 }
 
-/// What a condition reads of the board: the figures, and under whom the
-/// notes are kept (`holder`: the workflow that plays it, for its own).
-pub fn reads(file: &File, cond: &Expr, workflow: &str, holder: &str) -> Value {
+/// Whether any workflow of the program waits so.
+pub fn waited_for(file: &File) -> bool {
+    use crate::ast::Step;
+    fn some(steps: &[Step]) -> bool {
+        steps.iter().any(|s| match s {
+            Step::WaitHeld(_) => true,
+            Step::Workflow(w) => some(&w.body.steps),
+            _ => s.blocks().into_iter().any(some),
+        })
+    }
+    file.workflows.iter().any(|w| some(&w.body.steps))
+}
+
+/// What a condition reads of the board: the figures, under whom the notes
+/// are kept (`holder`: the workflow that plays it, for its own), and of the
+/// queues (`looks`) an item, by its id, or how the whole stands.
+pub fn reads(
+    file: &File,
+    cond: &Expr,
+    looks: &[(String, Option<String>)],
+    workflow: &str,
+    holder: &str,
+) -> Value {
     let mut names = vec![];
     crate::expr::reads(cond, &mut vec![], &mut names);
     let of = |n: &&String| file.metric(n).is_some();
@@ -37,7 +57,18 @@ pub fn reads(file: &File, cond: &Expr, workflow: &str, holder: &str) -> Value {
     {
         notes.push(holder);
     }
-    json!({"figures": figures, "notes": notes})
+    let mut out = json!({"figures": figures, "notes": notes});
+    let queues = looks.iter().filter(|(_, id)| id.is_none());
+    let queues: Vec<&String> = queues.map(|(q, _)| q).collect();
+    let items = looks.iter().filter(|(_, id)| id.is_some());
+    let items: Vec<&(String, Option<String>)> = items.collect();
+    if !queues.is_empty() {
+        out["queues"] = json!(queues);
+    }
+    if !items.is_empty() {
+        out["items"] = json!(items);
+    }
+    out
 }
 
 /// The waits a run has not yet ended: `{addr, step, cond, reads, until}`. A
@@ -70,6 +101,36 @@ pub fn open_waits(events: &[Value]) -> Vec<Value> {
             said
         })
         .collect()
+}
+
+/// How an item stands, `fixes.status(id)`, as a program reads it: with whose
+/// the queue is, and who answers for the item.
+pub fn status(
+    q: &crate::ast::QueueDecl,
+    id: &str,
+    board: &dyn Board,
+    now: u64,
+) -> Result<Value, String> {
+    let op = Op::Status {
+        queue: q.name.clone(),
+        id: id.to_string(),
+    };
+    let mut status = crate::board::kept(board, "", &op, now)?;
+    status["owner"] = json!(q.owner.clone().unwrap_or_default());
+    let assignee = status["assignee"].as_str().unwrap_or("").to_string();
+    status["responsible"] = match assignee.is_empty() {
+        true => status["owner"].clone(),
+        false => json!(assignee),
+    };
+    Ok(status)
+}
+
+/// A queue's work figures, `fixes.figures()`, as a program reads them.
+pub fn figures(queue: &str, board: &dyn Board, now: u64) -> Result<Value, String> {
+    let op = Op::Figures {
+        queue: queue.to_string(),
+    };
+    crate::board::kept(board, "", &op, now).map(|f| crate::keep::program_figures(&f))
 }
 
 /// How what these waits read stood as each began. Where two saw it differ, it
@@ -140,6 +201,26 @@ pub fn stands<'v>(
             .map(|(name, n)| (name.clone(), n["version"].clone()))
             .collect();
         out.insert(format!("notes {n}"), Value::Object(versions));
+    }
+    // Of a queue it is enough to know that it is not as it was.
+    let short = |v: Result<Value, String>| json!(crate::events::hash_of(&v.unwrap_or_default()));
+    for q in named("queues") {
+        out.insert(format!("queue {q}"), short(self::figures(q, board, now)));
+    }
+    let items = all
+        .clone()
+        .into_iter()
+        .filter_map(|r| r["items"].as_array());
+    for one in items.flatten() {
+        let (queue, id) = (one[0].as_str().unwrap_or(""), one[1].as_str().unwrap_or(""));
+        let op = Op::Status {
+            queue: queue.to_string(),
+            id: id.to_string(),
+        };
+        out.insert(
+            format!("item {queue} {id}"),
+            short(crate::board::kept(board, "", &op, now)),
+        );
     }
     Value::Object(out)
 }

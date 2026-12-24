@@ -3258,6 +3258,29 @@ fn start_loops(root: &Arc<Server>, tag: &str) {
             }
         });
     }
+    // So it is with what `leash notes ... set` or another replica writes, for
+    // the runs that wait until it is as they say.
+    if crate::until::waited_for(file) {
+        let data = root.clone();
+        std::thread::spawn(move || {
+            let mut seen: std::collections::HashMap<String, _> = Default::default();
+            loop {
+                std::thread::sleep(Duration::from_secs(1));
+                let all = looked_after(&data);
+                let some = |s: &&Arc<Server>| !lock(&s.for_data).is_empty();
+                let mut now: std::collections::HashMap<String, _> = Default::default();
+                for server in all.iter().filter(some) {
+                    let board = std::path::Path::new(&server.runs).join("board.json");
+                    let moved = crate::board::moved_at(&board);
+                    if seen.get(&server.tenant) != Some(&moved) {
+                        look_at_data(server);
+                    }
+                    now.insert(server.tenant.clone(), moved);
+                }
+                seen = now;
+            }
+        });
+    }
     if !file.queues.is_empty() {
         let ready = root.clone();
         let every = ready_every();
