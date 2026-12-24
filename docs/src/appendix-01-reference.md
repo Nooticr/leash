@@ -2802,7 +2802,7 @@ speaks of them as `leash.<tool>`.
 | `first_words` | `text: Text, words: Int` | `Text` |
 | `contains` | `text: Text, part: Text` | `Bool` |
 | `pass` | `run: Text`, `at: Text`; `minutes: Int` if wanted | `Text`: a key to look at one run for a few minutes ([A pass to one run](ch15-02-serving.md#a-pass-to-one-run)) |
-| `count` | `name: Text`; `by: Int`, `labels: Map<Text, Text>` if wanted | how much was added: a counter of yours on the server's `/metrics` |
+| `count` | `name: Text`; `by: Int`, `labels: Map<Text, Text>`, `describe: Text` if wanted | how much was added: a counter of yours on the server's `/metrics` |
 | `run_python`, `run_js` | `code: Text` | `Text`: what the code printed, run in the sandbox |
 | `run_shell` | `script: Text` | `Text`: what the bash script printed, then its error output |
 | `read_file` | `path`; `from_line`, `lines` if wanted | the file's text, or the lines asked for |
@@ -7251,7 +7251,7 @@ expose "<path>" as <role> {
   [a2a: <yes | no>]
   [ag_ui: <yes | no>]
   [mcp: <yes | no>]
-  [page: <yes | no | chat>]
+  [page: <yes | no | chat>]                 // chat { hello: "…"  try: ["…"]  placeholder: "…" }
   [streams: <task> | [<task>, <workflow>.<task>, ...]]
 }
 ```

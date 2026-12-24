@@ -6982,12 +6982,16 @@ fn events(
             return Ok(());
         }
         let mut wrote = false;
-        for line in pieces.more() {
-            write!(stream, "event: token\ndata: {line}\n\n")?;
-            wrote = true;
-        }
         let mut ended = false;
-        for line in journal.more() {
+        // The journal is read first: the words written before an event of it
+        // are then there to be sent before it.
+        let lines = journal.more();
+        for (piece, line) in crate::aloud::together(lines, pieces.more()) {
+            if piece {
+                write!(stream, "event: token\ndata: {line}\n\n")?;
+                wrote = true;
+                continue;
+            }
             if line.trim().is_empty() {
                 continue;
             }

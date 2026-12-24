@@ -831,7 +831,7 @@ team {
 workflow pay(why: Text) -> Int {
   access { run: [app] }
   call count(name: "refusals_total", labels: Map { "reason": why }) -> n: Int
-  call count(name: "tries_total", by: 4) -> tries: Int
+  call count(name: "tries_total", by: 4, describe: "Payments tried, \\ refused ones too.") -> tries: Int
   post paid += 2
   return n + tries
 }
@@ -867,7 +867,8 @@ workflow wrong(name: Text, by: Int) -> Int {
     let m = page();
     for want in [
         "# TYPE refusals_total counter\nrefusals_total{reason=\"la\\\"te\"} 1\nrefusals_total{reason=\"slow\"} 2\n",
-        "\ntries_total 12\n",
+        "# HELP refusals_total Counted by the program.\n",
+        "# HELP tries_total Payments tried, \\\\ refused ones too.\n# TYPE tries_total counter\ntries_total 12\n",
         "\nleash_figure{name=\"paid\"} 9\nleash_figure{name=\"open\"} 1\n",
         ended,
     ] {

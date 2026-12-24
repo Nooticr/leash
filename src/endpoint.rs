@@ -776,6 +776,15 @@ pub fn card(file: &File, wf: &Workflow, e: &Expose, plan: &str) -> Value {
     }
     if e.chat {
         card["chat"] = crate::ag_ui::Hears::of(file, wf, e).card();
+        let o = &e.opens;
+        for (k, v) in [("hello", &o.hello), ("placeholder", &o.placeholder)] {
+            if let Some(v) = v {
+                card["chat"][k] = json!(v);
+            }
+        }
+        if !o.ideas.is_empty() {
+            card["chat"]["try"] = json!(o.ideas);
+        }
     }
     if e.mcp {
         card["calls"]["mcp"] =

@@ -1119,6 +1119,15 @@ pub struct Require {
     pub line: usize,
 }
 
+/// What a chat page shows before the first message: words of its own, a few
+/// messages to begin with, and what stands in the empty box.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Opens {
+    pub hello: Option<String>,
+    pub ideas: Vec<String>,
+    pub placeholder: Option<String>,
+}
+
 /// `expose "/sdr" as visitor { key: SDR_KEY  limit: 60 per minute }`, in a
 /// workflow: the server answers at that path, over HTTP and over a socket,
 /// and each request begins a run of the workflow as that role.
@@ -1164,6 +1173,9 @@ pub struct Expose {
     pub page: bool,
     /// `page: chat`: that page is a conversation, each message a run.
     pub chat: bool,
+    /// `page: chat { hello: "…"  try: ["…"]  placeholder: "…" }`: what the
+    /// page says before anything was said.
+    pub opens: Opens,
     /// `files: ["reports"]`: folders of the program whose files its runs may
     /// hand their caller, beside those the engine made.
     pub files: Vec<String>,

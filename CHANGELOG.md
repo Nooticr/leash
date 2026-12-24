@@ -57,6 +57,14 @@ they answer, with the agent's own key. What was searched for and what was found 
 approval, a gate or a limit cannot hold a search that the engine hears of afterwards: the compiler refuses these, and an agent of another provider. `allow` and `deny`
 hold the results of a search service to sites too. Tried against a scripted server, not yet against Anthropic's own.
 
+**A page to talk on says something first: `page: chat { hello: "Good morning."  try: ["Where to eat on a Sunday?"]  placeholder: "Your question" }`.** `try` holds messages
+that are sent with a click. The agent is told none of it.
+
+**The words of a turn come before what the turn brings about.** Who followed a run as it goes could be sent the last words of a turn after the event of the tool that it called.
+
+**`call count(… describe: "Payments refused, by reason.")`** is the `# HELP` of a counter on `/metrics`. What a service says when it refuses a call is kept to 1,000
+characters, and not 300.
+
 **What Claude Opus 5.6 and Sonnet 5.6 read back from the cache is counted at its price**, a twentieth of the input's and not a tenth.
 
 **Code an agent writes may speak to the hosts you name: `sandbox { root: "work"  network: ["pypi.org", "files.pythonhosted.org"] }`.** It had no

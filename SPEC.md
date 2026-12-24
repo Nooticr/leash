@@ -2357,7 +2357,7 @@ with no server behind them:
 | `first_words` | `text: Text, words: Int` | `Text`: the text cut to that many words |
 | `contains` | `text: Text, part: Text` | `Bool`, letter for letter |
 | `pass` | `run: Text`, `at: Text`; `minutes: Int` (10 unless said, at most 1440) if wanted | `Text`: a pass to look at one run for so long, at the `expose` whose path is `at` (§12, *A pass to one run*). Made in a run that `leash serve` plays; in a test it is `leash-pass.test`, which opens nothing |
-| `count` | `name: Text`; `by: Int` (1 unless said) and `labels: Map<Text, Text>` if wanted | `Int`: how much was added. For whoever watches the server, not for the run: a counter of the program on `/metrics` (§12), held by the process until it stops. A name is letters, digits and `_`, not begun with `leash_`; a counter only goes up. Up to 1,000 counters, each kept apart for up to 1,000 sets of labels (what comes after is counted under `leash_more="true"`), so a label is a reason or a kind, never an id. In `leash test` nothing is counted, but what would be refused is |
+| `count` | `name: Text`; `by: Int` (1 unless said), `labels: Map<Text, Text>` and `describe: Text` (what `/metrics` says of it) if wanted | `Int`: how much was added. For whoever watches the server, not for the run: a counter of the program on `/metrics` (§12), held by the process until it stops. A name is letters, digits and `_`, not begun with `leash_`; a counter only goes up. Up to 1,000 counters, each kept apart for up to 1,000 sets of labels (what comes after is counted under `leash_more="true"`), so a label is a reason or a kind, never an id. In `leash test` nothing is counted, but what would be refused is |
 
 **Every model task is offered `calc`**, whether the program names the
 engine's tools or not: a figure a task writes and was not given (a total, a
@@ -12864,7 +12864,8 @@ the program already says, with nothing to write for it:
   `Text`), `thread: Text` is given the name of the conversation, 32 figures made
   at random by the page, and an input that is a list of turns (`history:`, §4) what was said and
   answered so far, without what failed. The other inputs have their boxes above the message and are
-  sent with each; a file goes with one. A workflow with no such text, or neither `thread` nor such a list, is refused
+  sent with each; a file goes with one. `page: chat { hello: "…"  try: ["…"]  placeholder: "…" }` says what the page shows
+  before the first message: its first words, up to six messages to begin with, and what stands in the empty box. No agent is told them. A workflow with no such text, or neither `thread` nor such a list, is refused
   by `leash check`: it would not know what was said. The card says which they are (`chat`). What was said is kept in the browser until the
   tab is closed; the program keeps what its `session` keeps.
 

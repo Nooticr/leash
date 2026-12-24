@@ -890,6 +890,8 @@ struct Registry {
     /// The program's own counters (`leash.count`): by name, then by labels
     /// as they are written on the page.
     counters: BTreeMap<String, BTreeMap<String, u64>>,
+    /// What each of them counts, where the program says it.
+    counted: BTreeMap<String, String>,
     figures: Vec<Figures>,
     /// The state of each run the server has looked at, by journal.
     states: HashMap<String, String>,
@@ -1036,7 +1038,13 @@ const MOST_COUNTS: usize = 1000;
 /// `call count(name: "refusals", labels: Map { "reason": why })`: adds to a
 /// counter of the program. What cannot be a counter's name is refused, in a
 /// test too, where nothing is counted.
-pub(crate) fn count(name: &str, by: i64, labels: &Value, really: bool) -> Result<(), String> {
+pub(crate) fn count(
+    name: &str,
+    by: i64,
+    labels: &Value,
+    help: Option<&str>,
+    really: bool,
+) -> Result<(), String> {
     let word = |t: &str| {
         t.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
             && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
@@ -1066,6 +1074,10 @@ pub(crate) fn count(name: &str, by: i64, labels: &Value, really: bool) -> Result
             if r.counters.len() >= MOST_COUNTS && !r.counters.contains_key(name) {
                 return;
             }
+            if let Some(help) = help.map(str::trim).filter(|h| !h.is_empty()) {
+                let help: String = help.chars().take(500).collect();
+                r.counted.insert(name.to_string(), help);
+            }
             let of = r.counters.entry(name.to_string()).or_default();
             if of.len() >= MOST_COUNTS && !of.contains_key(&told) {
                 told = "leash_more=\"true\"".into();
@@ -1094,12 +1106,17 @@ pub(crate) fn show_figures(member: &str, board: std::path::PathBuf, team: &crate
 
 /// The program's own part of the page: its counters, and its team's figures
 /// as they stand.
-fn own_metrics(counters: &BTreeMap<String, BTreeMap<String, u64>>, figures: &[Figures]) -> String {
+fn own_metrics(
+    counters: &BTreeMap<String, BTreeMap<String, u64>>,
+    counted: &BTreeMap<String, String>,
+    figures: &[Figures],
+) -> String {
     let mut out = String::new();
     for (name, of) in counters {
-        out.push_str(&format!(
-            "# HELP {name} Counted by the program.\n# TYPE {name} counter\n"
-        ));
+        let help = (counted.get(name)).map_or("Counted by the program.".to_string(), |h| {
+            h.replace('\\', "\\\\").replace('\n', "\\n")
+        });
+        out.push_str(&format!("# HELP {name} {help}\n# TYPE {name} counter\n"));
         for (told, n) in of {
             match told.as_str() {
                 "" => out.push_str(&format!("{name} {n}\n")),
@@ -1365,8 +1382,9 @@ pub fn metrics_text() -> String {
         }
     });
     // (A board is read with nobody waiting on the registry.)
-    let (counters, figures) = with(|r| (r.counters.clone(), r.figures.clone()));
-    out + &own_metrics(&counters, &figures)
+    let (counters, counted, figures) =
+        with(|r| (r.counters.clone(), r.counted.clone(), r.figures.clone()));
+    out + &own_metrics(&counters, &counted, &figures)
 }
 
 // ---- logs ----

@@ -360,6 +360,28 @@ fn a_page_to_talk_on_is_told_what_was_said_before() {
         hears("said: Text, before: List<Line> = []")["talk"]["by_role"],
         true
     );
+    // What the page says before anything is said.
+    let opens = |of: &str| {
+        let src =
+            talk("said: Text, thread: Text").replace("page: chat", &format!("page: chat {of}"));
+        Program::parse(&src).map(|p| {
+            let (w, e) = leash::endpoint::all(&p.file).remove(0);
+            leash::endpoint::card(&p.file, w, e, "plan")["chat"].clone()
+        })
+    };
+    assert_eq!(
+        opens(r#"{ hello: "Hello."  try: ["One?", "Two?"]  placeholder: "Ask" }"#).unwrap(),
+        json!({"message": "said", "thread": "thread", "talk": null, "hello": "Hello.",
+            "try": ["One?", "Two?"], "placeholder": "Ask"})
+    );
+    for (of, why) in [
+        ("{ title: \"x\" }", "Its title is the workflow's `label`"),
+        ("{ hello: \" \" }", "`hello` is empty"),
+        ("{ try: [] }", "`try` is empty"),
+    ] {
+        let said = opens(of).err().unwrap().join("\n");
+        assert!(said.contains(why), "{said}");
+    }
     let refused = |inputs: &str| Program::parse(&talk(inputs)).err().unwrap().join("\n");
     let why = refused("asked: Text");
     assert!(

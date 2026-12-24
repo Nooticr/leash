@@ -84,7 +84,14 @@ session told by thread { window 5 turns }
 workflow guide(question: Text, /// what you want to know
   thread: Text, place: Text = "Lyon", map: File?) -> Text {
   label: "City guide"
-  expose "/guide" as client { open: yes  page: chat }
+  expose "/guide" as client {
+    open: yes
+    page: chat {
+      hello: "Good morning. Ask me about a town."
+      try: ["Where to sleep?", "What is open on Sunday?"]
+      placeholder: "Your question"
+    }
+  }
   access { run: [owner, client]  decide: [owner, client] }
   if question == "fail" { fail "we do not speak of that" }
   if question == "ask" {
@@ -357,6 +364,10 @@ async function main() {
     await chat.goto(`${base}/guide?question=${encodeURIComponent("Where to eat?")}`);
     await chat.getByRole("heading", { name: "City guide" }).waitFor();
     const say = chat.getByLabel("Question", { exact: true }), answers = chat.locator(".talk > li .result");
+    await chat.getByText("Good morning. Ask me about a town.").waitFor();
+    assert.equal(await say.getAttribute("placeholder"), "Your question");
+    assert.equal(await chat.locator(".ideas button").count(), 2);
+    await shot(chat, "chat-opens");
     assert.equal(await say.inputValue(), "Where to eat?");
     assert.equal(await chat.getByText("Thread").count(), 0);
     await chat.getByText("What you want to know.").waitFor();
@@ -402,6 +413,12 @@ async function main() {
     await say.press("Enter");
     await chat.getByText("Hello in Lyon, after: ", { exact: true }).waitFor();
     assert.equal(await answers.count(), 1);
+    // One of the messages the page offers to begin with.
+    assert.equal(await chat.locator(".ideas").isVisible(), false);
+    await chat.getByRole("link", { name: "New conversation" }).click();
+    await chat.getByRole("button", { name: "Where to sleep?" }).click();
+    await chat.getByText("Where to sleep? in Lyon, after: ", { exact: true }).waitFor();
+    assert.equal(await chat.locator(".ideas").isVisible(), false);
     // One that takes what was said is given it, and not what failed.
     await chat.goto(`${base}/echo`);
     const more = chat.getByLabel("Said", { exact: true });

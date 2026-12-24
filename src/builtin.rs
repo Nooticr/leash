@@ -201,6 +201,7 @@ fn table() -> Vec<Entry> {
                 ("name", text()),
                 ("by", opt(Type::Int)),
                 ("labels", opt(Type::Map(Box::new(Type::Text)))),
+                ("describe", opt(Type::Text)),
             ],
             Type::Int,
         ),
@@ -387,7 +388,9 @@ pub fn call_reading_in(
         // (A test counts in no server's name.)
         "count" => {
             let by = args["by"].as_i64().unwrap_or(1);
-            crate::serve_ops::count(&text("name"), by, &args["labels"], writes).map(|_| json!(by))
+            let help = args["describe"].as_str();
+            crate::serve_ops::count(&text("name"), by, &args["labels"], help, writes)
+                .map(|_| json!(by))
         }
         _ => return None,
     })

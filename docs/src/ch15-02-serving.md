@@ -839,10 +839,10 @@ LEASH_TOKEN=s3cret leash serve . --host 0.0.0.0 --runs /runs \
   ```leash,fragment
   use tools { count }
 
-  call count(name: "payments_refused_total", labels: Map { "reason": why }) -> n: Int
+  call count(name: "payments_refused_total", labels: Map { "reason": why }, describe: "Payments refused, by reason.") -> n: Int
   ```
 
-  A label is a kind or a reason, not an id: each new one is a line more on the page.
+  `describe` is what the page says of the counter. A label is a kind or a reason, not an id: each new one is a line more on the page.
 - **Logs.** `--log json`: one JSON object a line (`ts`, `level`, `msg`),
   and one line for each request with its `request_id`, `status` and `ms`. A run that fails is a line
   too, in both forms (`run failed`): its id, the step and the [kind](ch10-02-kinds.md) of the failure. Why is on its journal.
@@ -1256,7 +1256,15 @@ workflow visit(
   language: Text = "English",
 ) -> Text {
   label: "Town guide"
-  expose "/guide" as visitor { open: yes  limit: 30 per hour  page: chat  streams: [reply] }
+  expose "/guide" as visitor {
+    open: yes
+    limit: 30 per hour
+    page: chat {
+      hello: "Good morning. What would you like to see?"
+      try: ["Where to eat on a Sunday?", "A walk of two hours"]
+    }
+    streams: [reply]
+  }
   access { run: [visitor, owner]  decide: [visitor, owner] }
 
   task reply -> answer: Text {
@@ -1279,6 +1287,10 @@ Each message is a run of its own, with its own limits, journal and cost. The pag
 - **A list of turns** (records of `user` and `assistant`, or of `role` and `text`) is given what was said and answered on
   the page so far, for a workflow that keeps nothing.
 - **The other inputs** have their boxes above the message, those that may be left out under *More*, and hold for each message.
+
+Between braces is what the page shows before the first message, all of it optional: `hello`, what it says first; `try`, up
+to six messages one can send with a click; `placeholder`, what stands in the empty box. Its title is the workflow's
+`label`, and the line under it what `describe` or the comment above the workflow says. The agent is told none of it.
 
 `leash check` refuses `page: chat` on a workflow that has no such text, or nothing to tell it what was said before. Where each
 message is to stand on its own, take `thread: Text` and read it nowhere: that says so. A

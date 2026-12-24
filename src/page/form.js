@@ -338,7 +338,7 @@ function conversation(id) {
 
   const bad = el("p", { class: "wrong", role: "alert", hidden: true }), go = el("button", { class: "main" }, "Send");
   const about = card.input.properties[c.message].description;
-  const box = el("textarea", { id: "message", rows: 1, required: true, "aria-describedby": about && "message-about", onkeydown: (ev) => {
+  const box = el("textarea", { id: "message", rows: 1, required: true, "aria-describedby": about && "message-about", placeholder: c.placeholder, onkeydown: (ev) => {
     if (ev.key !== "Enter" || ev.shiftKey || ev.isComposing) return;
     ev.preventDefault();
     form.requestSubmit();
@@ -352,6 +352,10 @@ function conversation(id) {
     el("label", { for: "message" }, title(c.message)), about && el("p", { class: "quiet", id: "message-about" }, sentence(about)),
     el("div", { class: "row" }, box, go), bad);
   const anew = el("a", { class: "button", href: "#", hidden: !kept.turns.length }, "New conversation");
+  // What the page says first, and messages to begin with, until one was sent.
+  const ideas = c.try && el("div", { class: "row ideas", role: "group", "aria-label": "To begin with", hidden: kept.turns.length > 0 },
+    c.try.map((t) => el("button", { type: "button", onclick: () => { box.value = t; send(); } }, t)));
+  if (c.hello) log.append(el("li", { class: "hello" }, el("div", { class: "theirs" }, el("span", { class: "text" }, c.hello))));
 
   /// What was answered before, as the workflow takes it.
   const before = () => kept.turns.filter((t) => t.state === "done").flatMap((t) => (c.talk.by_role
@@ -372,6 +376,7 @@ function conversation(id) {
       history.replaceState(null, "", `#~${id}`);
       box.value = "";
       anew.hidden = false;
+      if (ideas) ideas.hidden = true;
       // A file goes with the message it was chosen for.
       all.forEach((f, i) => {
         if (!f.node.querySelector("input[type=file]")) return;
@@ -413,7 +418,7 @@ function conversation(id) {
   addEventListener("scroll", scrolled, { passive: true });
   grows.observe(log);
   document.title = name();
-  fill($("main"), head(), el("p", { class: "row" }, anew), log, form);
+  fill($("main"), head(), el("p", { class: "row" }, anew), log, ideas, form);
   kept.turns.forEach(put);
   go.disabled = Boolean(live);
   box.focus({ preventScroll: true });

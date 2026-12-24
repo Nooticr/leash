@@ -337,6 +337,64 @@ impl Tail {
     }
 }
 
+/// A turn that the journal says is over.
+struct Turn<'a> {
+    path: &'a str,
+    attempt: u64,
+    turn: u64,
+}
+
+impl<'a> Turn<'a> {
+    fn over(ev: &'a Value) -> Option<Turn<'a>> {
+        let of_a_task = ev["kind"] == "agent.turn" && ev["data"]["judge"] != true;
+        Some(Turn {
+            path: ev["path"].as_str().filter(|_| of_a_task)?,
+            attempt: ev["k"].as_str()?.split('|').nth(2)?.parse().ok()?,
+            turn: ev["data"]["turn"].as_u64()?,
+        })
+    }
+
+    /// Whether a piece is of this turn, or of one before it.
+    fn wrote(&self, path: &str, attempt: u64, turn: u64) -> bool {
+        path == self.path && attempt == self.attempt && turn <= self.turn
+    }
+}
+
+/// The events of a run with the pieces of its answers among them, for whoever
+/// follows all of it: the words of a turn come before what the turn is
+/// followed by. `lines` was read from the journal before `pieces` was.
+pub fn together(lines: Vec<String>, pieces: Vec<String>) -> Vec<(bool, String)> {
+    let mut left: Vec<(Value, String)> = pieces
+        .into_iter()
+        .filter_map(|l| Some((serde_json::from_str(&l).ok()?, l)))
+        .collect();
+    let mut out = vec![];
+    for line in lines {
+        let ev: Value = match left.is_empty() {
+            true => Value::Null,
+            false => serde_json::from_str(&line).unwrap_or_default(),
+        };
+        let turn = Turn::over(&ev);
+        let run = matches!(
+            ev["kind"].as_str(),
+            Some("run.done" | "run.failed" | "run.cancelled")
+        );
+        if turn.is_some() || run {
+            let of = |v: &Value, k: &str| v[k].as_u64().unwrap_or(0);
+            let (now, later): (Vec<_>, Vec<_>) = left.into_iter().partition(|(v, _)| {
+                let path = v["path"].as_str().unwrap_or("");
+                turn.as_ref()
+                    .is_none_or(|t| t.wrote(path, of(v, "attempt"), of(v, "turn")))
+            });
+            left = later;
+            out.extend(now.into_iter().map(|(_, l)| (true, l)));
+        }
+        out.push((false, line));
+    }
+    out.extend(left.into_iter().map(|(_, l)| (true, l)));
+    out
+}
+
 /// A piece as it is read back.
 struct Bit {
     path: String,
@@ -438,6 +496,18 @@ impl<'a> Feed<'a> {
                     crate::endpoint::caller_event(self.file, &self.wf.name, self.e, &self.id, &ev)
                 }
             };
+            if let (true, Some(turn)) = (self.pieces.is_some(), Turn::over(&ev)) {
+                // All it wrote was kept before the turn was put on record: it
+                // is sent before what the turn brought about.
+                let (now, later): (Vec<Bit>, Vec<Bit>) = bits
+                    .into_iter()
+                    .partition(|b| turn.wrote(&b.path, b.attempt, b.turn));
+                bits = later;
+                old = old.min(bits.len());
+                if !had {
+                    out.extend(self.say(now));
+                }
+            }
             if self.pieces.is_some() && (kind.starts_with("task.") || kind.starts_with("run.")) {
                 let task = path.rsplit('/').next().unwrap_or("");
                 let task = task.split('[').next().unwrap_or(task);
@@ -638,6 +708,62 @@ main() -> Text {
         );
         // One who had read as far as the crash is sent the new answer alone.
         assert_eq!(read(2), ["step null started", "token 2 The sun"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Read in one look, a turn's words come before what the turn asked for,
+    /// for a caller and for who follows the whole run.
+    #[test]
+    fn the_words_of_a_turn_come_before_what_it_brought_about() {
+        let src = r#"use roles { owner }
+agent a { provider: openai  model: "m"  key: K }
+/// Looks it up.
+workflow look() -> Text { say "looking"  return "found" }
+main() -> Text {
+  expose "/x" as owner { key: DOOR  streams: [say] }
+  agent: a
+  task say -> r: Text { prompt: "Say"  tools: [look]  ensure r.exists }
+  return r
+}
+"#;
+        let p = crate::Program::parse(src).unwrap_or_else(|e| panic!("{e:?}"));
+        let dir = std::env::temp_dir().join(format!("leash-aloud-turn-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let at = dir.join("turn.jsonl").to_string_lossy().to_string();
+        let event = |path: &str, kind: &str, nth: u64, data: Value| {
+            json!({"addr": "1.1", "path": path, "kind": kind,
+                "k": format!("1.1|{kind}|1|{nth}"), "data": data})
+            .to_string()
+        };
+        let piece = |turn: u64, text: &str| {
+            json!({"path": "main/say", "task": "say", "attempt": 1, "turn": turn,
+                "kind": "text", "text": text})
+            .to_string()
+        };
+        let journal = vec![
+            event("main/say", "task.started", 0, json!({"attempt": 1})),
+            event("main/say", "agent.turn", 0, json!({"turn": 0})),
+            event(
+                "main/say",
+                "tool.called",
+                0,
+                json!({"tool": "workflow.look"}),
+            ),
+            event("main/look", "said", 0, json!({"text": "looking"})),
+        ];
+        let pieces = vec![piece(0, "I will "), piece(0, "look."), piece(1, "It is")];
+        std::fs::write(&at, journal.join("\n") + "\n").unwrap();
+        std::fs::write(format!("{at}.stream"), pieces.join("\n") + "\n").unwrap();
+        let wf = p.file.workflows.iter().find(|w| w.name == "main").unwrap();
+        let mut feed = Feed::new(&p.file, (wf, &wf.body.exposes[0]), &at, "r", 0);
+        let words: Vec<String> = feed
+            .more()
+            .into_iter()
+            .filter_map(|(_, v)| v["text"].as_str().map(str::to_string))
+            .collect();
+        assert_eq!(words, ["I will look.", "looking", "It is"]);
+        let all: Vec<bool> = together(journal, pieces).into_iter().map(|p| p.0).collect();
+        assert_eq!(all, [false, true, true, false, false, false, true]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -3471,6 +3471,36 @@ impl<'s> Parser<'s> {
         Ok(s)
     }
 
+    /// `page: chat { hello: "…"  try: ["…", "…"]  placeholder: "…" }`.
+    fn opens(&mut self) -> PResult<Opens> {
+        let mut o = Opens::default();
+        self.expect_sym("{")?;
+        while !self.is_sym("}") {
+            let l = self.line();
+            let k = self.ident()?;
+            self.expect_sym(":")?;
+            let all = match k.as_str() {
+                "try" => self.texts()?,
+                "hello" | "placeholder" => vec![self.string()?],
+                _ => return Err(format!("line {l}: a chat page takes `hello` (what it says first), `try` (messages to begin with) and `placeholder` (in the empty box), not `{k}`. Its title is the workflow's `label`")),
+            };
+            if all.is_empty() || all.iter().any(|t| t.trim().is_empty()) {
+                return Err(format!("line {l}: `{k}` is empty"));
+            }
+            if all.len() > 6 {
+                return Err(format!("line {l}: `try` holds six messages at most"));
+            }
+            match k.as_str() {
+                "try" => o.ideas = all,
+                "hello" => o.hello = all.into_iter().next(),
+                _ => o.placeholder = all.into_iter().next(),
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        Ok(o)
+    }
+
     /// `["a.example", "b.example"]`.
     fn texts(&mut self) -> PResult<Vec<String>> {
         let mut all = vec![];
@@ -8332,6 +8362,9 @@ impl<'s> Parser<'s> {
                 "page" if self.is_kw("chat") => {
                     self.bump();
                     (e.page, e.chat) = (true, true);
+                    if self.is_sym("{") {
+                        e.opens = self.opens()?;
+                    }
                 }
                 "page" => {
                     e.page = (self.yes_or_no("page", l))

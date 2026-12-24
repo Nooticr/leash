@@ -175,7 +175,7 @@ impl Turned {
             .wait
             .map(|w| format!(" (retry after {w}s)"))
             .unwrap_or_default();
-        let short: String = self.text.chars().take(300).collect();
+        let short = cut(&self.text);
         crate::redact::text(&format!(
             "HTTP {} from {}: {short}{after}",
             self.code,
@@ -826,7 +826,7 @@ impl LiveHost {
                         let kind = kind.as_str().unwrap_or("");
                         return Ok(value_of(text, kind, tool.output.as_ref()));
                     }
-                    let short: String = text.chars().take(300).collect();
+                    let short = cut(&text);
                     // Services echo the key they were given, and the address
                     // with it.
                     return Err(crate::redact::text(&format!(
@@ -5045,6 +5045,16 @@ fn keep_conversation(messages: &mut [Value], sent: &[Msg], tools: &[ToolSpec]) {
         if let Some(m) = messages.get_mut(i).filter(|m| m["role"] == "user") {
             keep_message(m);
         }
+    }
+}
+
+/// How much of what a service says when it refuses is kept and passed on.
+const SAID: usize = 1000;
+
+fn cut(said: &str) -> String {
+    match said.char_indices().nth(SAID) {
+        Some((at, _)) => format!("{}…", &said[..at]),
+        None => said.to_string(),
     }
 }
 
