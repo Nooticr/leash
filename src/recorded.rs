@@ -229,7 +229,13 @@ impl Tape {
                         continue;
                     };
                     let had = now.calls.len();
-                    for c in d["reply"]["calls"].as_array().into_iter().flatten() {
+                    // A `prompt:` is answered in words.
+                    let calls = d["reply"]["calls"].as_array();
+                    let worded = task_of(&name).is_some_and(|t| t.exact);
+                    if worded && calls.is_none_or(|c| c.is_empty()) {
+                        now.says = Says::Returns(text(&d["reply"]["text"]).trim().into());
+                    }
+                    for c in calls.into_iter().flatten() {
                         let called = text(&c["name"]);
                         if called == "submit" {
                             now.says = Says::Returns(match task_of(&name) {
@@ -658,6 +664,10 @@ impl Tape {
                 }
                 Err(why.clone())
             }
+            Says::Returns(v) if !req.tools.iter().any(|t| t.name == "submit") => Ok(Turn {
+                text: v.as_str().unwrap_or_default().to_string(),
+                ..Default::default()
+            }),
             Says::Returns(v) => {
                 let out = req
                     .tools

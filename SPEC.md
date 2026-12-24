@@ -10781,6 +10781,31 @@ model turn at a time.
    read as such. `leash analyze` gives `hint[unsaid-rounds]` on a task in
    a `repeat` whose goal does not name `{rounds}`: it is told them all the
    same, and no line of the file says so.
+
+   **`prompt:` in place of `goal:` is sent as it is written.** The model
+   gets those words and no other of the engine's: no word on what it can
+   read, no list of its checks unless the text says `{checks}`, no earlier
+   rounds unless it says `{rounds}`, no `calc`, no note on the team. What the
+   task's own settings name still goes beside it: its `system` and its
+   agent's, its `tools`, what `reads:`, `knows:` and `learns:` bring, an
+   `example`. **Where the result is a `Text` (or a `Text?`), what the model
+   answers in words is the result**: there is no `submit`, no shape is asked
+   of a server, and with tools the task ends at the first turn that calls
+   none. A result of another type is handed in as ever. Nothing else changes:
+   each `ensure` and `should` holds the answer, a refusal is told at the next
+   attempt, masks, marks on outside text, gates and limits apply.
+
+   ```
+   task joke -> said: Text {
+     prompt: "Write one short joke about {topic}."
+     ensure said.words <= 40
+   }
+   ```
+
+   A task says one or the other. The engine's own wording was measured (§2):
+   it is what a small model does best with, and what tells any model what
+   its result is held to. `prompt:` is for words that are already the ones
+   wanted: brought from another program, tuned, or to be compared.
 2. The model asks for a tool. The engine reads the placeholders it wrote back
    as the values they stand for (§8, *Data in flight*), checks the allowlist
    (`tool.denied`), the contract, where the call goes and what it is given

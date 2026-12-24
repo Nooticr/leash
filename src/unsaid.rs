@@ -204,6 +204,7 @@ fn steps<'a>(
                 let turns: Vec<String> = made
                     .iter()
                     .filter(|t| !measures.contains(&&t.out_name) && afresh.contains(&t.out_name))
+                    .filter(|t| !t.exact)
                     .map(|t| format!("`{}`", t.name))
                     .collect();
                 if !turns.is_empty() && !r.untold {
@@ -306,13 +307,17 @@ pub fn names(t: &Task, name: &str) -> bool {
 /// it says `untold`, or those that read what somebody just said. One whose
 /// goal names `{rounds}` is always told.
 pub fn not_told(r: &crate::ast::Repeat) -> Vec<String> {
-    if !r.untold {
-        return heard_afresh(&r.steps);
-    }
     let mut all = vec![];
     tasks_of(&r.steps, &mut all);
-    let quiet = all.into_iter().filter(|t| !names(t, "rounds"));
-    quiet.map(|t| t.out_name.clone()).collect()
+    // A `prompt:` is sent as it is written, in a loop too.
+    let quiet = all
+        .into_iter()
+        .filter(|t| (r.untold || t.exact) && !names(t, "rounds"));
+    let mut quiet: Vec<String> = quiet.map(|t| t.out_name.clone()).collect();
+    if !r.untold {
+        quiet.extend(heard_afresh(&r.steps));
+    }
+    quiet
 }
 
 /// The tasks of a round that read what somebody said in that very round: an
@@ -467,6 +472,18 @@ fn task(file: &File, t: &Task, agent: Option<&str>, around: &[Level]) -> Vec<Str
         t.ensures.as_slice(),
         [Ensure::Expr(_, src, Some(_))] if *src == format!("{}.exists", t.out_name)
     );
+    if t.exact {
+        lines.push(
+            "`prompt:`: these words go to the model as they are written, with nothing added"
+                .to_string(),
+        );
+        if !implied && !t.ensures.is_empty() && !names(t, "checks") {
+            lines.push(
+                "    it is told of its checks when an answer is refused (`{checks}` in the prompt says them before)"
+                    .to_string(),
+            );
+        }
+    }
     if implied {
         lines.push(format!(
             "no `ensure` written: any {} is accepted, provided something is handed in",

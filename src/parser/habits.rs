@@ -527,8 +527,8 @@ impl Parser<'_> {
             return None;
         }
         let meant = match w.as_str() {
-            "prompt" | "instructions" | "instruction" | "description" | "ask" | "question"
-            | "message" | "input" => "what a model is asked is the task's `goal: \"...\"`",
+            "instructions" | "instruction" | "description" | "ask" | "question" | "message"
+            | "input" => "what a model is asked is the task's `goal: \"...\"`",
             "agent" | "agents" | "performed_by" => "a task names who does it with `by: writer`",
             "model" | "temperature" | "max_tokens" | "provider" => {
                 "the model and how it is asked are settings of an `agent`, which the task names: `by: writer`"

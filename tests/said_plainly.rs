@@ -193,3 +193,22 @@ test "too early" { run main(n: 1) as boss  expect failed  answer ok with provide
         "{said:?}"
     );
 }
+
+#[test]
+fn the_most_rounds_of_a_loop_are_said_first() {
+    for head in [
+        "repeat until n > 2 max 3",
+        "repeat max 3 until n > 2",
+        "repeat until n > 2 up to 3",
+        "repeat until n > 2 at most 3",
+    ] {
+        let src = format!("main() -> Int {{\n  let m = 1\n  k = {head} {{\n    let n = round\n    yield n\n  }}\n  return k\n}}\n");
+        let said = Program::parse(&src).err().unwrap_or_default().join("\n");
+        assert!(
+            said.contains("`repeat up to 3 until <condition> { ... }`"),
+            "{head}: {said}"
+        );
+    }
+    let src = "main() -> Int {\n  k = repeat up to 3 until n > 2 {\n    let n = round\n    yield n\n  }\n  return k\n}\n";
+    assert!(Program::parse(src).is_ok());
+}

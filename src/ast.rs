@@ -2642,6 +2642,11 @@ pub struct Task {
     pub by: Option<AgentRef>,
     pub system: Option<Vec<Part>>,
     pub goal: Vec<Part>,
+    /// `prompt: "..."` in place of `goal:`: the model is sent these words as
+    /// they are, with nothing of the engine's beside them (what it can read,
+    /// the checks, how to hand in, `calc`), and what it answers in words is
+    /// the result where the result is a text.
+    pub exact: bool,
     /// `history: chat`: what was said before, sent as the messages they
     /// were, and the value as written (`crate::history`).
     pub history: Option<(Expr, String)>,
@@ -2728,6 +2733,24 @@ pub struct TaskKept {
     pub knows: Vec<Knows>,
     /// `learns: copy_lessons`: its entry in `reads` is made by the parser.
     pub learns: Option<Learns>,
+}
+
+impl Task {
+    /// Whether the words this agent answers in are the result: a `prompt:`
+    /// whose task hands in a text. Not of a model that is shown its tools in
+    /// words and answers in JSON, once there is one to show.
+    pub fn in_words(&self, agent: &AgentDecl) -> bool {
+        let text = match &self.out_type {
+            Type::Optional(inner) => **inner == Type::Text,
+            t => *t == Type::Text,
+        };
+        let shaped = agent.provider == "local" || agent.tool_calls.as_deref() == Some("json");
+        self.exact
+            && text
+            && agent.does.is_none()
+            && agent.provider != "remote"
+            && !(shaped && !(self.tools.is_empty() && agent.skills.is_empty()))
+    }
 }
 
 impl TaskKept {

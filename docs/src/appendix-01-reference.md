@@ -3444,6 +3444,7 @@ main(name: Text = "Ana") {
 | Setting | Meaning |
 |---|---|
 | `goal: "…"` | what to do; `{name}` writes a value in; may be a value (`goal: brief(ticket)`) |
+| `prompt: "…"` | in place of `goal:`: these words are sent as they are, with nothing of the engine's beside them, and for a `Text` what the model answers in words is the result ([Sent as it is written](ch06-01-tasks.md#sent-as-it-is-written-prompt)) |
 | `label: "…"` | the name shown to people; fixed text |
 | `by: <agent>` | the agent that does this task |
 | `system: "…"` | added to the system prompt |

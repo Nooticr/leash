@@ -1573,6 +1573,8 @@ impl LiveHost {
                     body["tools"] = json!(beside);
                 }
             }
+            // One that is put as it is written, with no tool: none is sent.
+            None if req.tools.is_empty() => {}
             None => {
                 body["tools"] = req.tools.iter().map(tool).collect();
             }
@@ -1772,7 +1774,10 @@ impl LiveHost {
             .iter()
             .map(|t| json!({"type": "function", "function": {"name": t.name, "description": t.description, "parameters": t.schema}}))
             .collect();
-        let mut body = json!({"model": a.model, "messages": messages, "tools": tools});
+        let mut body = json!({"model": a.model, "messages": messages});
+        if !tools.is_empty() {
+            body["tools"] = json!(tools);
+        }
         if let Some(level) = a.thinking.as_deref().filter(|l| *l != "off") {
             body["reasoning_effort"] = json!(level);
         }
@@ -1866,7 +1871,7 @@ impl LiveHost {
                     shape_of(schema)
                 ));
             }
-        } else {
+        } else if !req.tools.is_empty() {
             system.push_str(
                 "\n\nYou act only by replying with ONE JSON object and nothing else:\n\
                  {\"tool\": \"<tool name>\", \"args\": {<arguments>}}\n\
@@ -1882,7 +1887,10 @@ impl LiveHost {
                 ));
             }
         }
-        let mut messages = vec![json!({"role": "system", "content": system})];
+        let mut messages = vec![];
+        if !system.is_empty() {
+            messages.push(json!({"role": "system", "content": system}));
+        }
         for m in req.messages {
             match m {
                 Msg::Earlier { agent, text } => {
@@ -2001,12 +2009,19 @@ impl LiveHost {
         };
         // A silence is told from a long answer by the pieces it comes in, and
         // so is what had been written of one that is stopped.
-        let pieces = req.begun.is_some() || crate::quiet::limit().is_some();
+        // Words asked for as they are go to who listens as they come.
+        let worded = req.tools.is_empty();
+        let pieces = match worded {
+            true => self.in_pieces(req),
+            false => req.begun.is_some() || crate::quiet::limit().is_some(),
+        };
         let ask = |body: &Value| match pieces {
-            true => self.openai_streamed(req, &url, &headers, body, false),
+            true => self.openai_streamed(req, &url, &headers, body, worded),
             false => self.post_json(&url, &headers, body),
         };
         let v = match settled {
+            // Asked in words, and answered in words: no shape is asked for.
+            _ if worded => ask(&body)?,
             Some(level) => {
                 body["response_format"] = said(level);
                 match ask(&body) {
@@ -2075,6 +2090,9 @@ impl LiveHost {
             output_tokens: v["usage"]["completion_tokens"].as_u64().unwrap_or(0),
             ..Default::default()
         };
+        if worded {
+            return Ok(turn);
+        }
         // The object may come wrapped in a few words: take what is between
         // the first `{` and the last `}`.
         let object = match (text.find('{'), text.rfind('}')) {

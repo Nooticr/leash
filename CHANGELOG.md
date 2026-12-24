@@ -53,6 +53,11 @@ and a web page were cut for the program as for a model, at 64 KB to 200,000 char
 - A model server that answers whole where a stream was asked for is read. The turn was asked again until the task failed.
 - An empty text handed in for a `Text?` is `none`. It was refused, or kept as `""`.
 
+**Your words, sent as they are: `prompt:` in place of a task's `goal:`.**
+- The model is sent what is written and nothing of the engine's: no list of values, no checks (unless the text says
+  `{checks}`), no `calc`. For a `Text`, what it answers in words is the result, with or without tools.
+- Every `ensure`, limit, mask and gate applies as before, and a refusal is told at the next attempt.
+
 **Smaller things people met who had only the book.**
 - `leash run` asks for the keys of agents only when the workflow it plays may ask a model; `--runs DIR` alone keeps the run there.
   It asked for every agent's, and left `--runs` aside without a word.

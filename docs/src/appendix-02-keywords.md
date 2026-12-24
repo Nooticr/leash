@@ -112,6 +112,7 @@ every word below as taken.
 | Word | What it does | Chapter |
 |---|---|---|
 | `goal` | what a task asks; what a team works towards | [Tasks](ch06-01-tasks.md) |
+| `prompt` | in place of `goal`: the words sent to the model as they are written | [Tasks](ch06-01-tasks.md#sent-as-it-is-written-prompt) |
 | `by` | the agent of one task; the key of a queue or a watch | [Tasks](ch06-01-tasks.md) |
 | `should` | a condition asked for once more and never refused; a criterion of a rubric that refuses nothing | [`ensure`](ch06-02-ensure.md) |
 | `check` | inside `ensure`: the engine calls a tool to check | [`ensure`](ch06-02-ensure.md) |

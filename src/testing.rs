@@ -614,6 +614,13 @@ impl TestHost<'_> {
             .unwrap_or("result")
             .to_string();
         let value = eval_in(self.file, e, req.scope)?;
+        // A task put as it is written answers in words.
+        if !req.tools.iter().any(|t| t.name == "submit") {
+            return Ok(Turn {
+                text: value.as_str().unwrap_or_default().to_string(),
+                ..Default::default()
+            });
+        }
         Ok(Turn {
             calls: vec![ToolCall {
                 id: "submit".into(),

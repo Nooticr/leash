@@ -7633,7 +7633,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     .map_err(|m| Fault::Attempt(m, 0))?,
             );
         }
-        if let Some(note) = self.team_note() {
+        if let Some(note) = self.team_note().filter(|_| !t.exact) {
             system.push(note);
         }
         // What an agent with skills is told of them: each one's name and what
@@ -7892,6 +7892,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 });
             }
         }
+        // A `prompt:` whose result is a text: what the model answers in words
+        // is the result, and there is nothing to hand it in with.
+        let in_words = t.in_words(agent);
         tools.push(ToolSpec {
             name: "submit".into(),
             description: format!(
@@ -7905,6 +7908,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 "required": [t.out_name],
             }),
         });
+        if in_words {
+            tools.pop();
+        }
         // Each attempt asks afresh: a page may have changed since.
         self.early.clear();
         // What the task's tools worked out stays worked out from one
@@ -7931,12 +7937,25 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // is written, or put the task before a block of JSON, the smallest
         // (under a billion weights) hand in a piece of the message itself
         // ("<text>", "What you can read:") more often than a result.
-        let plain = (agent.provider == "local" || agent.tool_calls.as_deref() == Some("json"))
+        let plain = !t.exact
+            && (agent.provider == "local" || agent.tool_calls.as_deref() == Some("json"))
             && tools.len() == 1;
         // A long text the task writes out whole is sent once, not twice:
         // where it would be said again, its place is kept and its size.
         let mut read = inputs.clone();
         if let Some(values) = read.as_object_mut() {
+            // Beside a `prompt:` goes what the task's own settings name, and
+            // no value because its words mention one: they hold it already.
+            if t.exact {
+                values.retain(|name, _| {
+                    let shown = task_files
+                        .files
+                        .iter()
+                        .any(|f| f["path"] == scope[name.as_str()]);
+                    let named = t.reads.contains(name) && !shown;
+                    named || t.kept.reads.iter().any(|r| r.name == *name)
+                });
+            }
             for v in values.values_mut() {
                 let Some(text) = v.as_str() else { continue };
                 let words = text.split_whitespace().count();
@@ -8022,6 +8041,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
         );
         let mut prompt = if plain {
             can_read.trim_start().to_string()
+        } else if t.exact {
+            let bare = read.as_object().is_none_or(|v| v.is_empty());
+            let beside = format!("{}{}", self.know_text(), self.lessons_text(t));
+            match (bare, beside.is_empty()) {
+                (true, true) => goal.clone(),
+                (true, false) => format!("{goal}{beside}"),
+                _ => format!("{goal}{can_read}"),
+            }
         } else if agent.provider == "anthropic"
             && tools.iter().all(|t| t.name == "submit" || t.name == "calc")
         {
@@ -8049,7 +8076,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .filter(|(_, measures)| !measures.contains(&t.out_name))
             .map(|(note, _)| note.clone())
             .collect();
-        if !says_rounds {
+        if !says_rounds && !t.exact {
             for note in &notes {
                 prompt.push_str("\n\n");
                 prompt.push_str(note);
@@ -8058,7 +8085,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // The contract is no secret: found with real models, every one of
         // which, the strongest included, failed a task whose rules it had to
         // discover one refusal at a time.
-        if !t.requires.is_empty() {
+        if !t.requires.is_empty() && !t.exact {
             let all: Vec<String> = t.requires.iter().map(|r| format!("`{r}`")).collect();
             prompt.push_str(&format!(
                 "\n\nThis task is done with {}: call it first. You can hand in only after it has answered.",
@@ -8235,6 +8262,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // this machine) keeps its checks where it was taught to read them:
         // its system text ends with how to answer.
         let checks_apart = !says_checks
+            && !t.exact
             && !plain
             && contract.iter().chain(&wished).any(|(_, same)| *same)
             && (agent.provider == "anthropic" || agent.provider == "openai")
@@ -8271,7 +8299,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 ));
             }
             prompt.push_str(&should(Some(false)));
-        } else if !says_checks {
+        } else if !says_checks && !t.exact {
             prompt.push_str(&must(None));
             prompt.push_str(&should(None));
         }
@@ -8288,10 +8316,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
             prompt.push_str("\nThe result must get past all of these at once.");
             // Too long, it is told what to shorten: starting from nothing, a
             // model writes another text as long (433 words, then 533).
-            if let Some(whole) = self.refused_as_long(a) {
-                prompt.push_str(&format!(
+            match self.refused_as_long(a) {
+                // One who answers in words reads the words, and no JSON.
+                Some(Value::String(said)) if in_words => prompt.push_str(&format!(
+                    "\nIt was too long. Do not write it anew: shorten your last answer, which is this, leaving out what matters least:\n\n{said}"
+                )),
+                Some(whole) => prompt.push_str(&format!(
                     "\nIt was too long. Do not write it anew: shorten what you handed in last, which is this (as JSON), leaving out what matters least:\n{whole}"
-                ));
+                )),
+                None => {}
             }
         }
         // What a person has already said about this task's calls. After an
@@ -8364,7 +8397,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .unwrap_or("");
             prompt = prompt.replace(CHECKS_HERE, list);
         }
-        if let (Some(b), true) = (&t.best, self.picking.cand > 0) {
+        if let (Some(b), true, false) = (&t.best, self.picking.cand > 0, t.exact) {
             // In brackets and addressed to the agent, as `explore` does it.
             prompt.push_str(&format!(
                 "\n\n(A note to you, not part of the answer: {} candidates are written for this task, apart from each other, and the best is kept; this is number {}. Make it as good as you can, in a way of your own rather than the most obvious.)",
@@ -9098,6 +9131,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // Asked once more, it said something and handed in nothing: what
             // it had handed in stands.
             if self.picking.kept.is_some()
+                && !(in_words && reply.calls.is_empty())
                 && !reply.calls.iter().any(|c| {
                     c.name == "submit"
                         || c.args
@@ -9110,17 +9144,31 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // The result written out as the answer, with no call to hand it
             // in: taken when it surely is one. Asked for again, a model
             // writes the whole text a second time.
-            let written = if reply.calls.is_empty()
+            let made_up = sieve.masker.unknown_in(&reply.text);
+            let written = if in_words && reply.calls.is_empty() && owed.is_empty() {
+                // What it answers is the result, as it is.
+                if !made_up.is_empty() {
+                    failed_last = None;
+                    stuck = 0;
+                    messages.push(Msg::User(format!(
+                        "{} stand for no value you were given. Write your answer again, whole, with only the placeholders you read, written exactly.",
+                        made_up.join(", ")
+                    )));
+                    continue;
+                }
+                let said = sieve.masker.restore(&reply.text);
+                Some(nothing_said(t, Value::from(said.trim())))
+            } else if reply.calls.is_empty()
                 && owed.is_empty()
                 && !shaped
                 && self.picking.kept.is_none()
-                && sieve.masker.unknown_in(&reply.text).is_empty()
+                && made_up.is_empty()
             {
                 self.written_out(t, agent, &sieve.masker.restore(&reply.text))
             } else {
                 None
             };
-            if let Some(v) = &written {
+            if let Some(v) = written.as_ref().filter(|_| !in_words) {
                 self.emit(
                     a,
                     p,
@@ -9128,7 +9176,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     attempt,
                     json!({"from": "the answer's text", "output": v}),
                 );
-            } else if reply.calls.is_empty() {
+            } else if reply.calls.is_empty() && written.is_none() {
                 failed_last = None;
                 stuck = 0;
                 messages.push(Msg::User(if owed.is_empty() {
@@ -9355,7 +9403,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         have.push(crate::skills::LOAD.to_string());
                         have.push(crate::skills::READ.to_string());
                     }
-                    if owed.is_empty() {
+                    if owed.is_empty() && !in_words {
                         have.push("submit".to_string());
                     }
                     self.emit(
@@ -10481,7 +10529,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 attempt,
                                 json!({"unmet": unmet.iter().map(|u| json!({"should": u.src, "why": u.why})).collect::<Vec<_>>()}),
                             );
-                            let said = again_said(&t.out_name, &unmet);
+                            let mut said = again_said(&t.out_name, &unmet);
+                            if in_words {
+                                said = in_its_words(&said);
+                            }
                             for (id, name) in handed_in {
                                 results.push(ToolResult {
                                     id,
@@ -10558,6 +10609,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             // Each answer under the name its call was made by.
             for r in &mut results {
+                if in_words {
+                    r.content = in_its_words(&r.content);
+                }
                 if !r.name.contains('.') && self.file.offered_workflow(&r.name).is_some() {
                     let shown = crate::offered::shown(&r.name);
                     r.content = r
@@ -14132,6 +14186,19 @@ fn finished_text<'t>(said: &'t str, out: &str) -> Option<&'t str> {
     Some(text)
 }
 
+/// What the engine tells an agent of handing in, to one whose answer is the
+/// result: it has no `submit` to call.
+fn in_its_words(said: &str) -> String {
+    said.replace("hand in the result with `submit`", "answer with the result")
+        .replace("Hand in the result with `submit`", "Answer with the result")
+        .replace("hand it in with `submit`", "answer with it")
+        .replace("call `submit`", "answer with it")
+        .replace(
+            "Call no other tool: hand it in again, whole, with `submit`.",
+            "Call no tool: write it again, whole, and nothing else.",
+        )
+}
+
 /// What the agent reads when it is asked once more: what its result falls
 /// short of, and that the one to mend is the one it has just handed in.
 fn again_said(out: &str, unmet: &[Unmet]) -> String {
@@ -14333,11 +14400,12 @@ const APPROVED: &str = "A person approved these calls. Make them exactly as writ
 /// answered, a check can tell a figure worked out from one made up. Small
 /// models on the machine itself (`local`, or `tool_calls: json`) are put a
 /// task with no tool as plainly as can be, and get `calc` only when the
-/// task names it; a remote agent works with its own tools.
+/// task names it; a remote agent works with its own tools; and a `prompt:`
+/// is sent with the tools the task names and no other.
 fn offered_tools(t: &Task, agent: &AgentDecl) -> Vec<String> {
     let mut out = t.tools.clone();
     let small = agent.provider == "local" || agent.tool_calls.as_deref() == Some("json");
-    if !small && agent.provider != "remote" && !out.iter().any(|n| n == "calc") {
+    if !small && !t.exact && agent.provider != "remote" && !out.iter().any(|n| n == "calc") {
         out.push("calc".into());
     }
     out

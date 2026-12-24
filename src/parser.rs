@@ -11228,10 +11228,12 @@ impl<'s> Parser<'s> {
             self.expect_kw("to")?;
             self.int()?
         };
+        self.most_rounds()?;
         if !self.eat_kw("until") {
             return self.no_end();
         }
         let (until, src) = self.head(Self::expr_src)?;
+        self.most_rounds()?;
         let untold = self.eat_kw("untold");
         if self.is_sym("->") {
             return self.name_first();
@@ -11251,6 +11253,15 @@ impl<'s> Parser<'s> {
             seq,
             def,
         })
+    }
+
+    /// The most rounds of a loop, said in another way or in another place.
+    fn most_rounds(&mut self) -> PResult<()> {
+        let another = ["max", "limit", "most", "times", "at", "up"];
+        if !another.iter().any(|k| self.is_kw(k)) {
+            return Ok(());
+        }
+        self.stop("the most rounds a loop makes are said first: `repeat up to 3 until <condition> { ... }`")
     }
 
     /// Whether a `race` begins here, and not a value of that name.
@@ -11971,6 +11982,7 @@ impl<'s> Parser<'s> {
             fixes: vec![],
             example: None,
             allow_empty: false,
+            exact: false,
             unchecked_ok: false,
             reuse: None,
             ensures: vec![Ensure::Expr(
@@ -12090,6 +12102,7 @@ impl<'s> Parser<'s> {
             quiet: None,
             example: None,
             allow_empty: false,
+            exact: false,
             unchecked_ok: false,
             reuse: None,
             ensures: vec![],
@@ -12106,7 +12119,10 @@ impl<'s> Parser<'s> {
         }
         while open && !self.is_sym("}") {
             let l = self.line();
-            if short && self.is_kw("goal") && matches!(self.peek_n(1), Tok::Sym(":")) {
+            if short
+                && (self.is_kw("goal") || self.is_kw("prompt"))
+                && matches!(self.peek_n(1), Tok::Sym(":"))
+            {
                 return self.err(
                     "this task's goal is written before its braces: it is not said again inside",
                 );
@@ -12150,7 +12166,22 @@ impl<'s> Parser<'s> {
                 t.by = Some(self.agent_ref()?);
             } else if self.setting("system")? {
                 t.system = Some(self.system_text(l)?);
-            } else if self.setting("goal")? {
+            } else if (self.is_kw("goal") || self.is_kw("prompt"))
+                && matches!(self.peek_n(1), Tok::Sym(":"))
+            {
+                let exact = self.is_kw("prompt");
+                if !t.goal.is_empty() {
+                    return self.err(if exact != t.exact {
+                        "a task says what is asked once: by its `goal`, which the engine puts to the model with what it can read and the checks, or by a `prompt`, sent as it is written"
+                    } else if exact {
+                        "a task says `prompt:` once"
+                    } else {
+                        "a task says `goal:` once"
+                    });
+                }
+                self.bump();
+                self.bump();
+                t.exact = exact;
                 // Written here, or a value: a text kept in a file and given
                 // what it reads (`goal: brief(ticket, team)`).
                 if matches!(self.peek(), Tok::Str(_)) {
@@ -12269,6 +12300,7 @@ impl<'s> Parser<'s> {
                             "by",
                             "system",
                             "goal",
+                            "prompt",
                             "history",
                             "tools",
                             "without",

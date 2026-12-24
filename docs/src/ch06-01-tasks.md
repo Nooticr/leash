@@ -138,7 +138,9 @@ task <name> -> <result>: <type> {
   to `<result>` for the steps after the task, and the `ensure` lines read it by
   that name.
 - `goal:` is what the agent is asked, in words. `{name}` writes a value in.
-  The goal may also be a value, `goal: brief(ticket)`.
+  The goal may also be a value, `goal: brief(ticket)`. The engine adds what
+  the agent can read, the checks and how to hand in; `prompt:` in its place
+  [sends your words alone](#sent-as-it-is-written-prompt).
 - `ensure` lines say when the result is ready. Each is a condition the engine
   checks, in order; `else` says it in plain words, for the model and for the
   person who reads why a run failed. They are the subject of the
@@ -327,6 +329,50 @@ The compiler holds the settings to each other: a `requires` tool must be in
 `tools`, an `example` must be of the task's type, a `fix` must give the same
 type (a record's fix rebuilds the record: `fix: Answer { ...answer, reply:
 answer.reply.trim }`), and an `answer` task may not use `check` or `judge`.
+
+## Sent as it is written: `prompt:`
+
+A `goal` is worked into a message: the engine adds what the task can read,
+the list of its checks, a calculator, and a tool to hand the result in with.
+That wording was measured, and it is what most tasks want. When you already
+have the exact words, brought from another program or tuned by hand, write
+`prompt:` in place of `goal:`.
+
+```leash
+use roles { app }
+
+agent writer { provider: anthropic  model: "claude-haiku-5-5" }
+
+main(topic: Text) -> Text {
+  agent: writer
+  task joke -> said: Text {
+    prompt: "Write one short joke about {topic}."
+    ensure said.words <= 40 else "at most forty words"
+  }
+  return said
+}
+
+test "it is sent these words" {
+  run main(topic: "crabs") as app
+  task joke returns "Why did the crab blush? The sea weed."
+  expect told joke "Write one short joke about crabs."
+  expect !told joke "forty words"
+}
+```
+
+The model is sent that sentence, and nothing else. **For a `Text` or a `Text?`,
+what it answers in words is the result**, with no tool to call. With `tools:`
+it works until a turn that calls none, and that turn's words are the result.
+For any other type it hands the result in, as it does for a `goal`.
+
+The checks hold the answer all the same. The model does not know them before
+its first answer unless you say so: write `{checks}` where the list should
+stand (and `{rounds}`, in a `repeat`, for what the earlier rounds gave). An
+answer that is refused is tried again, and that time it is told why.
+
+What the task itself names still goes beside your words: `system:`, `tools:`,
+`reads:`, `knows:`, `learns:`, an `example:`. A value your words only mention is
+not sent a second time.
 
 ## `explore` and `pick`: several candidates, one kept
 

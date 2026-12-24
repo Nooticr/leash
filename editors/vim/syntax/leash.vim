@@ -52,7 +52,7 @@ syn keyword leashModifier    verified only shared held once idempotent retries u
 " Actions and clauses.
 " `route get "/x"`: a word like any other elsewhere.
 syn match leashKeyword       /\<route\ze\s\+\(get\|post\|put\|patch\|delete\)\>/
-syn keyword leashKeyword     run call start spawn ask expose ensure forbid disclose persona check judge learns reuse without teaches told must should by emit post notify escalate backoff replacing jitter fails schedule cron every webhook zone shift choices overlap late on before after gate approve approves limit log expect cancel given returns takes calls called as allow deny quorum starter queued asked edits who clock mask egress spotlight quarantined pii secret datamark delimit cascade trial sample best picks trusted snapshot unsure with quota goal
+syn keyword leashKeyword     run call start spawn ask expose ensure forbid disclose persona check judge learns reuse without teaches told must should by emit post notify escalate backoff replacing jitter fails schedule cron every webhook zone shift choices overlap late on before after gate approve approves limit log expect cancel given returns takes calls called as allow deny quorum starter queued asked edits who clock mask egress spotlight quarantined pii secret datamark delimit cascade trial sample best picks trusted snapshot unsure with quota goal prompt
 " `one per user`, `shows State`, `show value`, `tell account(user) "..."`.
 syn match   leashKeyword     "\<one\>\ze\s\+per\>"
 syn match   leashKeyword     "^\s*\zsfork\>\ze\s\+\%(before\|with\)\>"

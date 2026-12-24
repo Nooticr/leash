@@ -307,8 +307,8 @@ fn a_habit_of_another_language_is_answered_with_the_form_of_this_one() {
             "`task draft -> reply: Text { goal: \"...\" }`",
         ),
         (
-            "prompt",
-            "task hello -> a: Text { §prompt§: \"x\" }",
+            "instructions",
+            "task hello -> a: Text { §instructions§: \"x\" }",
             "the task's `goal: \"...\"`",
         ),
         (
