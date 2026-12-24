@@ -1060,7 +1060,8 @@ north            ready     normal  (pricer) attempts 0  by desk    last: handed 
 ### Work figures: `figures()`
 
 The history of the items says how the work goes. `let w = fixes.figures()`
-gives a `CarriedFigures`: how many items are `open`, `ready`, `taken`,
+gives a `CarriedFigures`: how many items are `open`, `ready` (and of each priority: `ready_urgent`,
+`ready_high`, `ready_normal`, `ready_low`), `taken`,
 `done`, `blocked`, `overdue`, `reopened`, `escalated` and `handed_in`, and
 the mean minutes from put to taken (`take_minutes`), to closed
 (`close_minutes`) and from handed to accepted (`accept_minutes`). It is a

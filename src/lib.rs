@@ -102,6 +102,7 @@ pub mod packages;
 mod page;
 pub mod parser;
 pub mod parts;
+mod pass;
 pub mod pause;
 pub mod plan;
 pub mod policy_scope;

@@ -2352,6 +2352,7 @@ with no server behind them:
 | `char_count` | `text: Text` | `Int` |
 | `first_words` | `text: Text, words: Int` | `Text`: the text cut to that many words |
 | `contains` | `text: Text, part: Text` | `Bool`, letter for letter |
+| `pass` | `run: Text`, `at: Text`; `minutes: Int` (10 unless said, at most 1440) if wanted | `Text`: a pass to look at one run for so long, at the `expose` whose path is `at` (§12, *A pass to one run*). Made in a run that `leash serve` plays; in a test it is `leash-pass.test`, which opens nothing |
 | `count` | `name: Text`; `by: Int` (1 unless said) and `labels: Map<Text, Text>` if wanted | `Int`: how much was added. For whoever watches the server, not for the run: a counter of the program on `/metrics` (§12), held by the process until it stops. A name is letters, digits and `_`, not begun with `leash_`; a counter only goes up. Up to 1,000 counters, each kept apart for up to 1,000 sets of labels (what comes after is counted under `leash_more="true"`), so a label is a reason or a kind, never an id. In `leash test` nothing is counted, but what would be refused is |
 
 **Every model task is offered `calc`**, whether the program names the
@@ -6997,6 +6998,11 @@ read as JSON when it is) is the tool's answer, to the agent and to a `call`
 step alike. A `fails` outranks the engine's reading and the first that matches
 holds.
 
+**A tool can answer with the whole reply: `-> HttpReply`.** `status`, `body` (as it was sent, a text),
+`type` (its media type) and `location`, for a program that goes one way on a 422 and another on a 409. Any
+`4xx` is then an answer, and no failure. A `429` and a `5xx` are asked again as for any tool, and fail if they stay.
+The program has the type once it has such a tool, or a route.
+
 **What an `on fail` can hold.**
 
 - `on fail <kind> { ... }` is written beside the plain `on fail`, in a workflow,
@@ -8964,7 +8970,8 @@ together; `.ready` takes what is left of the three, the rest stays ready
 for the next run. One transaction, as taking always is.
 
 **Work figures.** `let w = fixes.figures()` reads, from the queue's items
-and their history, a `CarriedFigures`: `w.open`, `w.ready`, `w.taken`,
+and their history, a `CarriedFigures`: `w.open`, `w.ready` (and of these `w.ready_urgent`, `w.ready_high`,
+`w.ready_normal`, `w.ready_low`, by their priority), `w.taken`,
 `w.done`, `w.blocked`, `w.aside`, `w.overdue`, `w.reopened`, `w.escalated`,
 `w.handed_in`, and the mean minutes from carried to taken
 (`w.take_minutes`), to closed (`w.close_minutes`) and from handed to
@@ -12792,6 +12799,26 @@ POST /sdr/a2a                           JSON-RPC: SendMessage, SendStreamingMess
   `tasks/get`, …). Over JSON-RPC only; it calls nobody back (push
   notifications) and signs no card.
 
+**A pass to one run.** A browser that follows a run needs no key of yours. `POST /sdr/runs/{id}/pass`, by whoever may see
+the run, answers `201` with a `pass`, `until` when it is good and the address of its `events`; `{"minutes": 5}` says how long, from
+1 to 1440, 10 if unsaid. `?pass=…` on `GET /sdr/runs/{id}`, `/events` or `/files/{name}` (or the pass as the bearer token) is let in
+to that run, at that endpoint, until then. It answers nothing, cancels nothing and gives no other pass. A program makes one itself,
+of any run of the workflow that is exposed at `at`, also one the endpoint did not begin:
+
+```
+use tools { pass }
+
+workflow begin(q: Text) -> Begun {
+  route post "/begin" as visitor { open: yes  limit: 60 per hour }
+  spawn desk(q: q) -> id
+  call pass(run: id, at: "/desk") -> p: Text
+  return Begun { eventId: id, pass: p }
+}
+```
+
+It is signed with the secret of the runs folder (`.server-secret`), so each server that shares the folder takes it, and
+none keeps it. It cannot be taken back: say few minutes. One a program makes is on that run's record, as any answer of a tool.
+
 **To a page written for agents: `ag_ui: yes`.** A front end that speaks the
 [Agent User Interaction protocol](https://docs.ag-ui.com) (CopilotKit and others) is given
 the endpoint's own address, and nothing else. A `POST` there whose body has a `threadId` and `messages` is
@@ -13083,7 +13110,7 @@ nobody hears its answer. `keep journals last 1000` keeps so many of them.
 **Limits.** 1 MB of body, 16 MB where the route takes a file;
 `leash test` plays the workflow, not the address.
 
-**Text in a page.** `text.escape_html` writes `& < > " '` so that they are shown. `text.to_html`
+**Text in a page.** `html.from_html` is the words of a page, as `fetch_page` gives them. `text.escape_html` writes `& < > " '` so that they are shown. `text.to_html`
 reads Markdown (headings, paragraphs, lists, quotes, tables, code, rules; bold, italic, struck out,
 code and links in a line). No tag written in the text comes through: it is shown. A link's address is `http`, `https`, `mailto` or a
 place of the same site, and is otherwise dropped; a picture is written as a link to it.

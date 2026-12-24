@@ -1234,6 +1234,7 @@ fn build_for(
 ) -> Result<Arc<Server>, String> {
     crate::private::create_dir_all(runs).map_err(|e| format!("{runs}: {e}"))?;
     crate::sent::a_server(&program.file);
+    crate::pass::a_server(&secret.runs);
     // An endpoint's key is read once, here: a server that cannot check its
     // callers does not open the door.
     let mut keys = std::collections::HashMap::new();
@@ -3387,7 +3388,7 @@ impl Secret {
     }
 }
 
-fn kept_secret(runs: &str) -> Vec<u8> {
+pub(crate) fn kept_secret(runs: &str) -> Vec<u8> {
     let path = std::path::Path::new(runs).join(".server-secret");
     let read = |p: &std::path::Path| {
         std::fs::read_to_string(p)
@@ -7481,6 +7482,16 @@ fn exposed_prefix(e: &Expose) -> String {
 /// The journal of a run of this endpoint. A run of another endpoint, or one
 /// begun by the application, is no run at all here.
 fn exposed_run(server: &Server, e: &Expose, id: &str) -> Option<String> {
+    // Who made the pass answers for the run being one to look at here.
+    if let Some(one) = &e.pass {
+        let path = (one == id).then(|| journal_path(server, id)).flatten()?;
+        let began = first_line(&path)?;
+        let of = began["data"]["workflow"].as_str().unwrap_or("");
+        let mut wfs = endpoint::all(&server.program.file).into_iter();
+        return wfs
+            .any(|(w, x)| w.name == of && x.path == e.path)
+            .then_some(path);
+    }
     id.starts_with(&exposed_prefix(e))
         .then(|| journal_path(server, id))
         .flatten()
@@ -8070,7 +8081,29 @@ fn exposed(
         let card = a2a::card(file, wf, e, &server.program.plan, &base);
         return respond_with(stream, 200, &card, &headers);
     }
-    let e = &match let_in(server, e, req.token.as_deref()) {
+    // A pass, in the address or as the token, opens one run to look at.
+    let pass = query_value(&req.query, "pass").map(decoded);
+    let pass = pass.or(req.token.clone().filter(|t| crate::pass::is(t)));
+    let looks = match (req.method.as_str(), rest) {
+        ("GET", ["runs", id] | ["runs", id, "events"] | ["runs", id, "files", _]) => Some(*id),
+        _ => None,
+    };
+    if let (Some(pass), Some(id)) = (&pass, looks) {
+        let now = crate::inbox::now_ms();
+        if !crate::pass::opens(server.secret.get(), pass, &e.path, id, now) {
+            let said = json!({"error": "this pass does not open this run, or its time is over"});
+            return respond_with(stream, 401, &said, &headers);
+        }
+    }
+    let by_pass = pass.is_some().then_some(looks).flatten();
+    let let_in = match by_pass {
+        Some(id) => Ok(Expose {
+            pass: Some(id.to_string()),
+            ..e.clone()
+        }),
+        None => let_in(server, e, req.token.as_deref()),
+    };
+    let e = &match let_in {
         Ok(e) => e,
         Err(shut) => {
             let (code, why) = shut_out(req, e, &e.path, &shut, &mut headers);
@@ -8151,6 +8184,22 @@ fn exposed(
             }
             None => respond_with(stream, 404, &no_run, &headers),
         },
+        // A key to this run alone, for whoever is to follow it.
+        ("POST", ["runs", id, "pass"]) => {
+            if exposed_run(server, e, id).is_none() {
+                return respond_with(stream, 404, &no_run, &headers);
+            }
+            let minutes = req.body["minutes"].as_i64();
+            let now = crate::inbox::now_ms();
+            match crate::pass::make(server.secret.get(), &e.path, id, minutes, now) {
+                Ok((pass, until)) => {
+                    let said = json!({"pass": pass, "until": crate::keep::stamp(until),
+                        "events": format!("{}/runs/{id}/events?pass={pass}", e.at())});
+                    respond_with(stream, 201, &said, &headers)
+                }
+                Err(m) => respond_with(stream, 400, &json!({"error": m}), &headers),
+            }
+        }
         // A file the run gives: its result, or what it shows.
         ("GET", ["runs", id, "files", name]) => {
             let found = exposed_run(server, e, id).and_then(|path| {
@@ -8271,7 +8320,7 @@ fn exposed(
             []
             | ["openapi.json"]
             | ["runs", _]
-            | ["runs", _, "events" | "answers" | "cancel"]
+            | ["runs", _, "events" | "answers" | "cancel" | "pass"]
             | ["runs", _, "files", _],
         ) => respond_with(
             stream,

@@ -83,6 +83,7 @@ workflow look(store: Text) -> Text {
 workflow count() -> Text {
   agent: ops
   let w = fixes.figures()
+  if w.ready != w.ready_urgent + w.ready_high + w.ready_normal + w.ready_low { fail "{w}" }
   return "{w.open}/{w.done}/{w.reopened}/{w.overdue}"
 }
 "#;

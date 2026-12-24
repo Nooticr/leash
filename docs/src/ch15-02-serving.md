@@ -1108,6 +1108,50 @@ A task whose result is a record sends `partial` instead of `token`: the whole re
 What the model thinks, the tools it calls and the tasks you did not name are not sent. `page: yes` (next) shows the
 words by itself. A task of a workflow that this one runs is named with it: `streams: [helper.answer]`.
 
+### A pass to one run
+
+The key of an endpoint opens every run of it, so it stays on your server. A browser that is to follow one run is given a
+**pass**: it opens that run, to look at, for a few minutes. Your server asks for it with the key:
+
+```bash
+curl -X POST localhost:7701/desk/runs/$RUN/pass -H "Authorization: Bearer $DESK_KEY" -d '{"minutes": 5}'
+```
+
+```text
+{"pass":"leash-pass.1798102200.Zk3…","until":"2026-12-24T09:30:00Z","events":"/desk/runs/e27dfb5c3-…/events?pass=leash-pass.1798102200.Zk3…"}
+```
+
+The page opens `events` with an `EventSource`, which could send no key. Ten minutes if you say nothing, a day at most. A pass
+answers no question, cancels nothing, and opens no other run.
+
+The program can hand one out itself, to whoever begins the work at an address of yours:
+
+*Listing 15-4c: begin the work, and give a pass to follow it (passes/main.leash)*
+
+```leash
+use roles { visitor, app }
+use tools { pass }
+
+type Begun { eventId: Text, pass: Text }
+
+workflow desk(question: Text) -> Text {
+  expose "/desk" as app { key: DESK_KEY }
+  access { run: [app, visitor] }
+  return "About {question}"
+}
+
+workflow begin(question: Text) -> Begun {
+  route post "/begin" as visitor { open: yes  limit: 60 per hour }
+  access { run: [app, visitor] }
+  spawn desk(question: question) -> id
+  call pass(run: id, at: "/desk", minutes: 5) -> p: Text
+  return Begun { eventId: id, pass: p }
+}
+```
+
+An endpoint shows its callers only the runs that they began there. A pass from the program opens this one all the same: the program answers
+for it. It cannot be taken back, so give it few minutes.
+
 ## A page for people: `page`
 
 Not every caller is a program. `page: yes` gives the endpoint a page: somebody opens its address

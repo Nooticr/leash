@@ -558,9 +558,21 @@ fn said_of(
 /// The type of an answer whose status the program says: `HttpReply`.
 pub const REPLY: &str = "HttpReply";
 
-/// The type a route's workflow may return, put in a program that has a route.
+/// Whether a tool answers with the whole of what the service sent back.
+pub fn gives_reply(out: Option<&Type>) -> bool {
+    matches!(out, Some(Type::Named(n)) if n == REPLY)
+}
+
+/// The type a route's workflow may return, put in a program that has a route,
+/// and what a tool of an `api` may answer with (`-> HttpReply`).
 pub fn derive_types(file: &mut File) -> Vec<String> {
-    if routes(file).is_empty() {
+    let whole = |t: &crate::ast::ApiTool| gives_reply(t.output.as_ref());
+    let asked = file
+        .tools
+        .iter()
+        .flat_map(|e| e.apis.iter().chain(&e.contracts))
+        .any(whole);
+    if routes(file).is_empty() && !asked {
         return vec![];
     }
     if routes(file).iter().any(|(_, r)| !r.scripts.is_empty()) {
@@ -576,7 +588,7 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
         Some(t) if t.line == 0 => return vec![],
         Some(t) => {
             return vec![format!(
-                "line {}: `{REPLY}` is the type of what a `route` answers with a status of its own, and this program has a type of that name: choose another",
+                "line {}: `{REPLY}` is the type of an answer with its status (what a `route` sends, what a tool `-> HttpReply` got), and this program has a type of that name: choose another",
                 t.line
             )]
         }
@@ -740,6 +752,7 @@ pub fn card(file: &File, wf: &Workflow, e: &Expose, plan: &str) -> Value {
             "file":    {"method": "GET",  "path": format!("{p}/runs/{{id}}/files/{{name}}")},
             "answer":  {"method": "POST", "path": format!("{p}/runs/{{id}}/answers")},
             "cancel":  {"method": "POST", "path": format!("{p}/runs/{{id}}/cancel")},
+            "pass":    {"method": "POST", "path": format!("{p}/runs/{{id}}/pass")},
             "socket":  {"method": "GET",  "path": format!("{p}/socket")},
             "openapi": {"method": "GET",  "path": format!("{p}/openapi.json")},
         },
@@ -907,6 +920,15 @@ pub fn openapi(file: &File, wf: &Workflow, e: &Expose, plan: &str) -> Value {
                     "requestBody": {"required": false, "content": {"application/json": {"schema": {
                         "type": "object", "properties": {"reason": {"type": "string"}}}}}},
                     "responses": {"200": run.clone(), "202": run.clone(), "401": error.clone(), "404": error.clone(), "409": error.clone()}},
+            },
+            format!("{p}/runs/{{id}}/pass"): {
+                "post": {"operationId": format!("{name}_pass"), "summary": "A key to look at this run alone, for a few minutes: `?pass=` on its address, its events and its files",
+                    "parameters": [id.clone()],
+                    "requestBody": {"required": false, "content": {"application/json": {"schema": {
+                        "type": "object", "properties": {"minutes": {"type": "integer", "minimum": 1, "maximum": crate::pass::MOST, "default": crate::pass::MINUTES}}}}}},
+                    "responses": {"201": {"description": "The pass, and until when it is good", "content": {"application/json": {"schema": {
+                        "type": "object", "properties": {"pass": {"type": "string"}, "until": {"type": "string"}, "events": {"type": "string"}}}}}},
+                        "400": error.clone(), "401": error.clone(), "404": error.clone()}},
             },
             format!("{p}/runs/{{id}}/events"): {
                 "get": {"operationId": format!("{name}_events"), "summary": "The run as it happens",

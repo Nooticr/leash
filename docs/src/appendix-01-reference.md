@@ -913,6 +913,7 @@ A method with nothing to give may be written with or without `()`:
 | `.line_count` | `Int` |
 | `.sha256`, `.to_base64`, `.url_encoded` | `Text` |
 | `.from_base64`, `.url_decoded` | `Text?` |
+| `.from_html` | `Text`: the words of an HTML page |
 | `.escape_html`, `.to_html` | `Text`: to put in a page, as it is or from the Markdown it is in ([Written as HTML](std/text.md#written-as-html)) |
 
 **Example.**
@@ -2514,7 +2515,8 @@ tool <name>(...) ... "<description>"
 is not right for that tool. A status, or words found anywhere in what the
 tool said (case ignored), then `as` one of the [failure kinds](#failure-kinds)
 or `as ok`. `as ok` makes what the service said the tool's answer. The first
-`fails` that matches wins over the engine's reading.
+`fails` that matches wins over the engine's reading. A tool `-> HttpReply` answers with the `status`,
+`body`, `type` and `location` of the reply, and a `4xx` is then an answer.
 
 **Example.**
 
@@ -2799,6 +2801,7 @@ speaks of them as `leash.<tool>`.
 | `word_count`, `char_count` | `text: Text` | `Int` |
 | `first_words` | `text: Text, words: Int` | `Text` |
 | `contains` | `text: Text, part: Text` | `Bool` |
+| `pass` | `run: Text`, `at: Text`; `minutes: Int` if wanted | `Text`: a key to look at one run for a few minutes ([A pass to one run](ch15-02-serving.md#a-pass-to-one-run)) |
 | `count` | `name: Text`; `by: Int`, `labels: Map<Text, Text>` if wanted | how much was added: a counter of yours on the server's `/metrics` |
 | `run_python`, `run_js` | `code: Text` | `Text`: what the code printed, run in the sandbox |
 | `run_shell` | `script: Text` | `Text`: what the bash script printed, then its error output |
@@ -5132,7 +5135,7 @@ hands. The clauses go on the same line as the step, in any order.
 | `mark q f …` | changes them without taking the item; a helper may only add `evidence` and `comment` |
 | `hand q f to r within 1d done within 3d` | closes `f` in `q` (stage `handed to r`), puts it in `r` with the terms; accepted when a workflow of `r` takes it. Not taken in time: once, `escalated`, made `urgent`, and the role of `else notify` named on it |
 | `refuse r f "why"` | the receiver says no: blocked in `r`, and open again where it came from, `reopened` |
-| `q.figures()` | a `CarriedFigures`: `open`, `ready`, `taken`, `done`, `blocked`, `overdue`, `reopened`, `escalated`, `handed_in`, `take_minutes`, `close_minutes`, `accept_minutes` |
+| `q.figures()` | a `CarriedFigures`: `open`, `ready` (by priority: `ready_urgent`, `ready_high`, `ready_normal`, `ready_low`), `taken`, `done`, `blocked`, `overdue`, `reopened`, `escalated`, `handed_in`, `take_minutes`, `close_minutes`, `accept_minutes` |
 
 A taken item reads `f.priority`, `f.due`, `f.assignee`, `f.stage`, `f.next`,
 `f.evidence`, `f.reopened` and `f.overdue`; `q.status(key)` adds

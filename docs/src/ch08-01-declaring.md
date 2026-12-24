@@ -755,6 +755,18 @@ tool book(day: Text) -> Text  once post "/bookings"  "Book a table."
   fails 422 as ok                   // the agent reads why, and books another day
 ```
 
+Where the *program* must know which refusal it was, have the tool answer with the whole reply:
+
+```leash,fragment
+tool book(day: Text) -> HttpReply  post "/bookings"  "Book a table."
+
+call book(day: day) -> r: HttpReply
+if r.status == 422 { say "Not that day: {r.body}" }
+```
+
+`HttpReply` has the `status`, the `body` as a text, its `type`, and where it leads (`location`). Any `4xx` is then an
+answer. A service that is busy or broken (`429`, `5xx`) is still asked again, and still fails.
+
 ## A tool server: `tools`
 
 A tool on an MCP server is declared in a `tools` block:

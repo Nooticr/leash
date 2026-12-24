@@ -182,6 +182,17 @@ fn table() -> Vec<Entry> {
             vec![("text", text()), ("part", text())],
             Type::Bool,
         ),
+        // For a browser that follows a run it has no key to.
+        (
+            "pass",
+            "Make a pass to one run: a key that lets whoever has it look at the run for a few minutes, and nothing else. Give the run's id and the path of the endpoint it is looked at.",
+            vec![
+                ("run", text()),
+                ("at", text()),
+                ("minutes", opt(Type::Int)),
+            ],
+            Type::Text,
+        ),
         // For whoever watches the server, not for a run.
         (
             "count",
@@ -369,6 +380,10 @@ pub fn call_reading_in(
             Ok(json!(kept.join(" ")))
         }
         "contains" => Ok(json!(text("text").contains(&text("part")))),
+        "pass" => {
+            let minutes = args["minutes"].as_i64();
+            crate::pass::call(&text("run"), &text("at"), minutes, writes).map(|p| json!(p))
+        }
         // (A test counts in no server's name.)
         "count" => {
             let by = args["by"].as_i64().unwrap_or(1);

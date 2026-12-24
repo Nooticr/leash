@@ -1174,6 +1174,8 @@ pub struct Expose {
     /// Who asks, once what they signed in with is checked. The program does
     /// not say it.
     pub who: Option<std::sync::Arc<crate::signed::Person>>,
+    /// The one run its caller came with a pass to (`pass.rs`).
+    pub pass: Option<String>,
     pub line: usize,
 }
 

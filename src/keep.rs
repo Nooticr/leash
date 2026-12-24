@@ -858,6 +858,11 @@ pub fn figures(items: &[Value], now: u64) -> Value {
         count("blocked"),
     );
     let aside = items.iter().filter(|i| is_aside(i)).count();
+    let of = |p: &str| {
+        let is = |i: &&Value| i["priority"].as_str().unwrap_or("normal") == p;
+        let ready = items.iter().filter(|i| i["state"] == "ready");
+        ready.filter(is).count()
+    };
     let (mut take, mut close, mut accept) = (vec![], vec![], vec![]);
     let (mut reopened, mut escalated, mut handed) = (0u64, 0u64, 0u64);
     for it in items {
@@ -910,6 +915,8 @@ pub fn figures(items: &[Value], now: u64) -> Value {
     };
     json!({
         "open": ready + deferred + taken, "ready": ready, "deferred": deferred, "taken": taken,
+        "ready_urgent": of("urgent"), "ready_high": of("high"),
+        "ready_normal": of("normal"), "ready_low": of("low"),
         "done": done, "blocked": blocked, "aside": aside,
         "overdue": items.iter().filter(|i| overdue(i, now)).count(),
         "reopened": reopened, "escalated": escalated, "handed_in": handed,
@@ -2276,9 +2283,13 @@ pub fn program_figures(f: &Value) -> Value {
 }
 
 /// The fields of `CarriedFigures`, each a whole number.
-pub const FIGURE_FIELDS: [(&str, &str); 13] = [
+pub const FIGURE_FIELDS: [(&str, &str); 17] = [
     ("open", "items ready, deferred or taken"),
     ("ready", "items ready"),
+    ("ready_urgent", "items ready whose priority is urgent"),
+    ("ready_high", "items ready whose priority is high"),
+    ("ready_normal", "items ready whose priority is normal"),
+    ("ready_low", "items ready whose priority is low"),
     ("taken", "items held by runs"),
     ("done", "items closed done"),
     ("blocked", "items closed blocked"),

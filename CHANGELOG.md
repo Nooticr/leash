@@ -48,6 +48,12 @@ that it calls. Tried with the protocol's own client, `@ag-ui/client` 1.0.7.
 **A value under a name, for a program that follows the run: `say progress: { at: 2, of: 5 }`.** A caller is sent an event of that name. What a workflow shows (`show`) is
 sent as it changes too, as `shown`: before, a caller had to ask for the run again to see it.
 
+**A browser follows one run without your key: a pass.** `POST /desk/runs/{id}/pass` gives one, good for ten minutes or as many as you say, that opens
+that run to look at (`…/events?pass=…`) and does nothing else. `use tools { pass }`, then `call pass(run: id, at: "/desk") -> p: Text`, has the program give it.
+
+**Smaller:** a tool `-> HttpReply` answers with the status of what the service sent, so a program tells a 422 from a 409; `.from_html` is the words of a page;
+`queue.figures()` counts what is ready by priority (`ready_urgent`, `ready_high`, `ready_normal`, `ready_low`).
+
 **So does whoever calls an address of your own: `route post "/api/chat" as visitor { … streams: answer  reply: text }`.**
 The body is the words, as they are written: what a page reads with `fetch` alone. An answer that a check refuses after it has begun, or a
 run that fails, breaks the body off without its end, so nobody takes half an answer for a whole one. With `reply: json` the caller is sent

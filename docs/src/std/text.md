@@ -1317,6 +1317,7 @@ that is HTML. Whoever wrote the text, no tag of it is used by the page: it is sh
 
 | Method | What it gives |
 |---|---|
+| `from_html(self) -> Text` | the other way: the words of a page, headings as `#`, lists, a table a row a line, a link as `text (address)`, no script and no style |
 | `escape_html(self) -> Text` | the text as it is, `& < > " '` written so that they are shown |
 | `to_html(self) -> Text` | read as Markdown: headings, lists, quotes, tables, code, bold, italic, links |
 
@@ -1330,6 +1331,7 @@ test "written as HTML" {
   expect "a < b & c".escape_html == "a &lt; b &amp; c"
   expect "**Three** nights".to_html == "<p><strong>Three</strong> nights</p>"
   expect "<b>x</b>".to_html == "<p>&lt;b&gt;x&lt;/b&gt;</p>"
+  expect "<h1>Hours</h1><p>9 to 5 &amp; <i>late</i></p>".from_html.contains("9 to 5 & ")
 }
 ```
 

@@ -100,6 +100,17 @@ pub(crate) struct Reply {
     session: Option<String>,
 }
 
+/// An answer whole, for a tool `-> HttpReply`: its status, what it says and
+/// what kind of thing that is. A key that a service sends back is masked.
+fn whole_reply(r: ureq::Response) -> Result<Value, String> {
+    let of = |h: &str| r.header(h).map_or(Value::Null, |v| json!(v));
+    let (status, location, kind) = (r.status(), of("location"), of("content-type"));
+    let body = r.into_string().map_err(|e| e.to_string())?;
+    Ok(
+        json!({"status": status, "body": crate::redact::text(&body), "location": location, "type": kind}),
+    )
+}
+
 impl Reply {
     /// The message it holds, alone or at the end of a stream of them.
     fn message(&self, url: &str) -> Result<Value, String> {
@@ -655,6 +666,9 @@ impl LiveHost {
                     if payment.is_some() {
                         self.settled(settlement(&r).as_ref());
                     }
+                    if crate::endpoint::gives_reply(tool.output.as_ref()) {
+                        return whole_reply(r).map_err(|e| format!("{shown}: {e}"));
+                    }
                     // A file (a picture, a PDF, a recording...) is kept under
                     // `out/files/`, and its path is the answer.
                     let ctype = r.content_type().to_string();
@@ -751,6 +765,14 @@ impl LiveHost {
                     if matches!(tool.output, Some(Type::Optional(_))) =>
                 {
                     return Ok(Value::Null);
+                }
+                // A tool that answers with the whole reply: a refusal is one
+                // too, with its status. What passes (429, 5xx) was asked
+                // again above, and is a failure.
+                Err(ureq::Error::Status(code @ 400..=499, r))
+                    if code != 429 && crate::endpoint::gives_reply(tool.output.as_ref()) =>
+                {
+                    return whole_reply(r).map_err(|e| format!("{shown}: {e}"));
                 }
                 Err(ureq::Error::Status(code, r)) => {
                     let after = r

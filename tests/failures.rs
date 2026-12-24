@@ -226,6 +226,41 @@ fn adds(n: usize, last: Value) -> Vec<Value> {
     v
 }
 
+/// `-> HttpReply`: the program reads the status of what the service sent, and a
+/// refusal is an answer; what passes is asked again, and is still a failure.
+#[test]
+fn a_tool_can_answer_with_the_whole_reply() {
+    let (crm, seen) = service(|n, line| match line {
+        l if l.contains("/c/1 ") => said(422, r#"{"why":"no such day"}"#),
+        l if l.contains("/c/2 ") => said(200, r#"{"ref":"b-2"}"#),
+        _ if n == 2 => said(503, "busy"),
+        _ => said(201, "late"),
+    });
+    let src = format!(
+        r#"
+use roles {{ owner }}
+api crm {{
+  url: "{crm}"
+  tool book(id: Int) -> HttpReply get "/c/{{id}}" "Book."
+}}
+workflow main() -> Text {{
+  call book(id: 1) -> a: HttpReply
+  call book(id: 2) -> b: HttpReply
+  call book(id: 3) -> c: HttpReply
+  if a.status == 422 {{ say "refused: {{a.body}}" }}
+  return "{{a.status}} {{b.status}} {{b.body}} {{b.type}} {{c.status}}"
+}}"#
+    );
+    let r = play(&src, "whole.jsonl");
+    let done = r.events.iter().find(|e| e["kind"] == "run.done");
+    let done = done.unwrap_or_else(|| panic!("{:?}", r.outcome));
+    assert_eq!(
+        done["data"]["output"],
+        r#"422 200 {"ref":"b-2"} application/json 201"#
+    );
+    assert_eq!(seen.lock().unwrap().len(), 4);
+}
+
 const PLAIN: &str = "  on fail { retry 0 notify owner \"gave up\" abort }";
 
 // ------------------------------------------------------------- transient
