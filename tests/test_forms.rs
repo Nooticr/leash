@@ -244,7 +244,9 @@ test "t" {
 "#,
     );
     assert!(
-        said[0].1.contains("wants Int, and was given many"),
+        said[0]
+            .1
+            .contains("wants Int, and was given the text \"many\""),
         "{}",
         said[0].1
     );
