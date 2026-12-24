@@ -438,7 +438,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 &Value::Null,
                 self.file.root.as_deref(),
                 self.host.writes_files(),
-                self.file.sandbox.as_ref(),
+                crate::egress::sandbox_for(self.file, None).as_ref(),
             )
         };
         let result = match own {
@@ -482,6 +482,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             };
             returned["answer"] = json!(text.chars().take(20_000).collect::<String>());
         }
+        on_the_network(&mut returned, &full);
         if let Some((_, by, value)) = &once_key {
             let said = match &result {
                 Ok(v) => {

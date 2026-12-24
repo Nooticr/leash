@@ -446,7 +446,7 @@ impl Host for Guard<'_> {
                 &Value::Null,
                 self.root,
                 writes,
-                self.file.sandbox.as_ref(),
+                crate::egress::sandbox_for(self.file, None).as_ref(),
             )
         };
         let r = match own {
@@ -10656,7 +10656,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         &inputs,
                         self.file.root.as_deref(),
                         self.host.writes_files(),
-                        self.file.sandbox.as_ref(),
+                        crate::egress::sandbox_for(self.file, Some(&agent.name)).as_ref(),
                     )
                 };
                 let answered = match (own, self.file.offered_workflow(&full)) {
@@ -10872,6 +10872,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         returned["status"] = st.into();
                     }
                 }
+                on_the_network(&mut returned, &full);
                 // Kept for every run after this one: done, with its answer,
                 // or failed (and so sent again, under its key, when asked).
                 if let Some((_, by, value)) = &once_key {
@@ -15385,6 +15386,16 @@ fn checked_only(v: &Value) -> Option<String> {
         ),
         _ => "(a value the checks below read: not shown here)".to_string(),
     })
+}
+
+/// The hosts the code of a call spoke to, on its record.
+fn on_the_network(returned: &mut Value, full: &str) {
+    if full.starts_with("leash.run_") {
+        let hosts = crate::code::reached();
+        if !hosts.is_empty() {
+            returned["hosts"] = json!(hosts);
+        }
+    }
 }
 
 /// What a tool answered, whole up to [`WHOLE_CHARS`], as `tool.returned` keeps it in `whole`:

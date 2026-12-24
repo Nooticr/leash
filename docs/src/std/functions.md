@@ -578,7 +578,7 @@ The policy speaks of them as `leash.calc`, `leash.read_file`, and so on.
 | `find_files` | `pattern: Text` | `List<Text>` | the paths that match, `*` for any characters |
 | `grep` | `text: Text, path: Text` | `Text` | `path:line: text` for each line that holds the text |
 | `file_exists` | `path: Text` | `Bool` | whether a file or folder exists |
-| `run_python` | `code: Text` | `Text` | runs Python the model writes, with no network and 15 seconds, and answers what it printed |
+| `run_python` | `code: Text` | `Text` | runs Python the model writes, with 15 seconds and no network unless [`sandbox`](../appendix-01-reference.md#sandbox) says otherwise, and answers what it printed |
 | `moderate` | `text: Text` | `Text` | asks the moderation service the program names: `ok`, or `flagged` and why |
 | `injection_scan` | `text: Text` | `Text` | asks the service the program names whether a text holds orders for a model |
 

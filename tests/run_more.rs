@@ -328,8 +328,8 @@ fn a_sandbox_names_a_folder_inside_the_program() {
     assert!(refused(&with(r#"sandbox { root: "/tmp" }"#)).contains("without `..`"));
     assert!(refused(&with(r#"sandbox { root: ".git" }"#)).contains("not a folder code may work on"));
     assert!(refused(&with(r#"sandbox { timeout: 20m }"#)).contains("from 1s to 10m"));
-    assert!(refused(&with(r#"sandbox { network: none }"#))
-        .contains("takes `root`, `timeout`, `memory` and `file`"));
+    assert!(refused(&with(r#"sandbox { disk: 5 }"#))
+        .contains("takes `root`, `timeout`, `memory`, `file` and `network`"));
     for ok in ["memory: 8 GB", "memory: \"512 MB\"  file: 256 MB"] {
         assert!(
             Program::parse(&with(&format!("sandbox {{ {ok} }}"))).is_ok(),

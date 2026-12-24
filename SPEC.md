@@ -2568,7 +2568,8 @@ own, removed afterwards: `python3 -I` (no site packages of the user, nothing
 read from where it stands), `bash --noprofile --norc`, or `node`. The
 values the task can read are in `inputs` (Python, JavaScript) and in the
 file `$HOME/inputs.json` (all three). It has no network (a network namespace
-of its own, so not even this machine's own addresses), none of the engine's
+of its own, so not even this machine's own addresses; *The network*, below),
+none of the engine's
 environment (no key, no address), 15 seconds on the clock and as many of
 processor (at least 10), 2 GB of memory, files of 16 MB at most and 256
 open, and what it prints read up to 64 KB. When it ends, or its time is up,
@@ -2601,6 +2602,37 @@ under it): a folder that holds one is refused at the call, and one of more
 than 400,000 entries too. `timeout` is from 1 second to 10
 minutes; `memory` is what one piece of code may take (2 GB if unset, 64 MB
 at least) and `file` what one file it writes may weigh (16 MB if unset).
+
+**The network.** The code has none, unless the program names the hosts it may
+speak to:
+
+```
+use tools { run_shell, run_python }
+sandbox { root: "work"  timeout: 5m  network: ["pypi.org", "files.pythonhosted.org"] }
+```
+
+It still has no network of its own: in its namespace there is one door, a
+proxy that the engine answers, and nothing else. `curl`, `git`, `pip`, `npm`
+and most libraries find it by the variables they read (`HTTPS_PROXY`). The
+engine opens a connection to a host that is named, on the ports 80 and 443 or
+the one that is said (`"git.internal:8443"`), and refuses any other: the code
+is told which host was refused and what the list is. `"*.npmjs.org"` is every
+host below that name; `"*"` is refused. The hosts are held to the policy's
+`egress` too, before the program runs and at each connection, and one that
+turns out to be an address of this machine or its network is refused unless
+`egress allow` names it. The hosts a call spoke to are on its record
+(`hosts`). The engine sees which host the code speaks to, not what it says
+there: name hosts where nothing of yours could be left for someone else.
+
+- Code that can speak to a host acts, as code on the program's files does, and
+  a task that reads private data and untrusted text is refused such a tool.
+- What it reads there is trusted, like the answer of an `api` you named. Where
+  anyone can write, say so: `network: ["github.com"] untrusted`.
+- In a test it reaches nothing, whatever is named.
+- Packages stay if they are in the `root`: those of `work/.venv` (`python3 -m
+  venv .venv`, then `.venv/bin/pip install pandas`) are found by `run_python`
+  there, and those of `work/node_modules` by `run_js`. A big package may need
+  more than the 16 MB a file (`file: 256 MB`).
 
 **Git.** Where the folder is a git repository, the code reads its `.git`
 (`git log`, `git diff`, `git status`) and cannot write it: its hooks and
@@ -3706,9 +3738,10 @@ policy for support { egress allow [api.crm.example] }  // narrower, for one agen
   hook's `handler.failed`), and of a call the engine itself makes with `call`
   or `check`. A run played again reads those lines and looks nothing up.
 - *What it does not do.* It holds the engine's own requests: not what a tool
-  does on the other side, nor the code a model writes (`run_python`,
-  `run_shell` and `run_js` have no network at all), nor a `cli` program of
-  the machine or a process it starts.
+  does on the other side, nor a `cli` program of the machine or a process it
+  starts. The code a model writes (`run_python`, `run_shell`, `run_js`) has no
+  network, or speaks to the hosts of `sandbox { network }` alone, which are
+  held to the policy like the engine's own.
 
 ## 4. Workflow and task
 

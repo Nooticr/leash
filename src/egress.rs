@@ -64,6 +64,15 @@ pub fn rules(f: &File, agent: Option<&str>) -> Rules {
     r
 }
 
+/// The program's sandbox, as it holds for what this agent runs in it.
+pub fn sandbox_for(f: &File, agent: Option<&str>) -> Option<crate::ast::Sandbox> {
+    let mut s = f.sandbox.clone()?;
+    if !s.network.is_empty() {
+        s.egress = rules(f, agent);
+    }
+    Some(s)
+}
+
 /// Whether a pattern of an `egress allow` list names a host: an exact name,
 /// or `*.example.com` for every host below `example.com` (not the name
 /// itself), or `*` for any.
@@ -411,6 +420,19 @@ pub fn destinations(f: &File) -> Vec<Dest> {
                 url,
                 literal: s.issuer.var().is_none(),
                 var: s.issuer.var().map(String::from),
+                agent: None,
+                line: s.line,
+            });
+        }
+    }
+    // What the code of the engine's sandbox may speak to.
+    for s in f.sandbox.iter().filter(|_| crate::code::offered(f)) {
+        for host in &s.network {
+            out.push(Dest {
+                what: "code in the sandbox (`network`)".into(),
+                url: format!("https://{}", crate::way_out::host_of(host)),
+                literal: true,
+                var: None,
                 agent: None,
                 line: s.line,
             });

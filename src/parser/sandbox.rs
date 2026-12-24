@@ -71,9 +71,16 @@ impl<'s> Parser<'s> {
                 },
                 "memory" => s.memory = Some(self.weight(at, "memory", 64 << 20, 1 << 40)?),
                 "file" => s.file = Some(self.weight(at, "file", 1 << 20, 1 << 40)?),
+                "network" => {
+                    s.network = self.sandbox_network(at)?;
+                    if self.is_kw("untrusted") {
+                        self.bump();
+                        s.untrusted = true;
+                    }
+                }
                 _ => {
                     return Err(format!(
-                        "line {at}: `sandbox` takes `root`, `timeout`, `memory` and `file`, not `{key}`"
+                        "line {at}: `sandbox` takes `root`, `timeout`, `memory`, `file` and `network`, not `{key}`"
                     ))
                 }
             }
@@ -82,6 +89,32 @@ impl<'s> Parser<'s> {
         self.expect_sym("}")?;
         f.sandbox = Some(s);
         Ok(())
+    }
+
+    /// `["pypi.org", "files.pythonhosted.org"]`, or `none`.
+    fn sandbox_network(&mut self, at: usize) -> PResult<Vec<String>> {
+        if self.is_kw("none") {
+            self.bump();
+            return Ok(vec![]);
+        }
+        if !self.is_sym("[") {
+            return Err(format!(
+                "line {at}: `sandbox`: `network` takes the hosts the code may speak to: `[\"pypi.org\", \"files.pythonhosted.org\"]`, or `none`"
+            ));
+        }
+        self.bump();
+        let mut hosts: Vec<String> = vec![];
+        while !self.is_sym("]") {
+            let at = self.line();
+            let host = self.string()?;
+            if let Some(why) = crate::way_out::problem(&host) {
+                return Err(format!("line {at}: `sandbox`: `network`: {why}"));
+            }
+            hosts.push(host.to_ascii_lowercase());
+            self.eat_sym(",");
+        }
+        self.expect_sym("]")?;
+        Ok(hosts)
     }
 
     /// `8 GB`, `256 MB`, in quotes or not.

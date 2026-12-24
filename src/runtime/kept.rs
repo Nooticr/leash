@@ -587,7 +587,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 &Value::Null,
                 self.file.root.as_deref(),
                 self.host.writes_files(),
-                self.file.sandbox.as_ref(),
+                crate::egress::sandbox_for(self.file, t.by.as_ref().map(|r| r.name.as_str()))
+                    .as_ref(),
             )
         };
         let result = match own {

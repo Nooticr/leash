@@ -209,9 +209,10 @@ policy for support { egress allow [api.crm.example] }  // narrower, for one agen
   hook's `handler.failed`), and of a call the engine itself makes with `call`
   or `check`. A run played again reads those lines and looks nothing up.
 - *What it does not do.* It holds the engine's own requests: not what a tool
-  does on the other side, nor the code a model writes (`run_python`,
-  `run_shell` and `run_js` have no network at all), nor a `cli` program of
-  the machine or a process it starts.
+  does on the other side, nor a `cli` program of the machine or a process it
+  starts. The code a model writes (`run_python`, `run_shell`, `run_js`) has no
+  network, or speaks to the hosts of `sandbox { network }` alone, which are
+  held to the policy like the engine's own.
 
 <!-- spec:end -->
 

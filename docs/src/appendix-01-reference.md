@@ -2856,7 +2856,8 @@ main(order: Order = Order { quantity: 3, unit_cents: 250 }) {
 ### sandbox
 
 ```leash,fragment
-sandbox { [root: "<folder>"]  [timeout: <duration>]  [memory: <N> MB|GB]  [file: <N> MB|GB] }
+sandbox { [root: "<folder>"]  [timeout: <duration>]  [memory: <N> MB|GB]  [file: <N> MB|GB]
+          [network: [<"host">, ...] [untrusted] | none] }
 ```
 
 **Meaning.** Where the code a model writes (`run_python`, `run_shell`,
@@ -2868,11 +2869,15 @@ the three tools then act. `timeout` is from 1s to 10m; `memory` (2 GB if
 unset) and `file` (16 MB) are what the code may take and what one file it
 writes may weigh. `run_shell(folder: "work/{me}")` keeps it to one folder
 inside `root`: the program gives it, never the agent. A `.git` at the top
-of the folder is read and not written. In every case the
-code has no network, none of the engine's environment, and limits on
-memory, processor time, files and processes; on a machine that cannot cut
-it off from the network the call is refused. A test runs no code on the
-program's files: it says what the tool answers.
+of the folder is read and not written. The code has no network, or
+with `network` speaks to those hosts and no other: `"pypi.org"`,
+`"*.npmjs.org"`, `"git.internal:8443"` (ports 80 and 443 where none is
+said), each held to the policy's `egress`; the three tools then act, and
+with `untrusted` what they answer is untrusted text. In every case it has
+none of the engine's environment, and limits on memory, processor time,
+files and processes; on a machine that cannot cut it off from the network
+the call is refused. A test runs no code on the program's files, where it
+says what the tool answers, and reaches no host.
 
 **Example.**
 

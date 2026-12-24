@@ -671,7 +671,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         &Value::Null,
                         self.file.root.as_deref(),
                         self.host.writes_files(),
-                        self.file.sandbox.as_ref(),
+                        crate::egress::sandbox_for(self.file, spec["agent"].as_str()).as_ref(),
                     )
                 };
                 let result = match own {
@@ -693,6 +693,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         "answer": text(v).chars().take(20_000).collect::<String>(), "ms": ms}),
                     Err(m) => json!({"tool": full, "ok": false, "result": m, "ms": ms}),
                 };
+                on_the_network(&mut returned, &full);
                 if let Some((by, value)) = &once {
                     let said = match &result {
                         Ok(v) => self.once_settle(&full, value, Ok((&text(v), true))),

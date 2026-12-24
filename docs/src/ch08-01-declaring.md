@@ -988,6 +988,23 @@ program's, and the code tools act: the policy can hold them (`owner
 approves leash.run_shell`). `memory: 8 GB` and `file: 256 MB` give a build more
 room than the 2 GB, and the 16 MB a file, it has if you say nothing.
 
+To let it install a package or fetch a file, name the hosts it may speak to:
+
+```leash,fragment
+sandbox { root: "work"  timeout: 5m  file: 256 MB  network: ["pypi.org", "files.pythonhosted.org"] }
+```
+
+`curl`, `git`, `pip` and `npm` then work as usual for those hosts, and any other
+is refused, by name, to the code. The hosts are held to your policy's
+[`egress`](ch08-03-data.md#where-the-engine-may-go-egress) as well, and what a
+call spoke to is on its record.
+An agent can write `python3 -m venv .venv && .venv/bin/pip install pandas` in a
+`run_shell`, and its next `run_python` finds the package. Name a host only if
+nothing of yours could be left there for someone else to read: the engine holds
+where the code speaks, not what it says. If anyone can write what is read there
+(`github.com`), say `network: ["github.com"] untrusted`, and the
+[rules on text from outside](ch08-02-untrusted.md) hold for it.
+
 Two runs that share `work` write over each other. Give each a folder of its own
 inside it, with `folder`, an input only the program gives:
 

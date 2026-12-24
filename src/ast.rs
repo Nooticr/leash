@@ -2518,6 +2518,13 @@ pub struct Sandbox {
     /// weigh, in bytes: 2 GB and 16 MB if unset.
     pub memory: Option<u64>,
     pub file: Option<u64>,
+    /// `network: ["pypi.org"]`: the hosts the code may speak to, and through
+    /// the engine alone (`way_out.rs`). None if unset.
+    pub network: Vec<String>,
+    /// `network: [...] untrusted`: anyone may write what the code reads there.
+    pub untrusted: bool,
+    /// The policy's `egress` for whoever runs the code, put there for a call.
+    pub egress: crate::egress::Rules,
     pub line: usize,
 }
 

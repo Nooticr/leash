@@ -48,6 +48,12 @@ that it calls. Tried with the protocol's own client, `@ag-ui/client` 1.0.7.
 **A value under a name, for a program that follows the run: `say progress: { at: 2, of: 5 }`.** A caller is sent an event of that name. What a workflow shows (`show`) is
 sent as it changes too, as `shown`: before, a caller had to ask for the run again to see it.
 
+**Code an agent writes may speak to the hosts you name: `sandbox { root: "work"  network: ["pypi.org", "files.pythonhosted.org"] }`.** It had no
+network at all, and still has none beside this: `curl`, `git`, `pip` and `npm` go out through the engine, which opens a connection to a named host
+and refuses the others by name, under your policy's `egress`. Never to an address of your machine or its network, unless `egress allow` names it. So an
+agent installs a package and uses it: `run_python` finds what is in `work/.venv`, `run_js` what is in `work/node_modules`. What a call spoke to is
+on its record. Say `untrusted` after the list where anyone may write (`github.com`). Folders left by an engine that was killed while its code ran are now cleared.
+
 **A browser follows one run without your key: a pass.** `POST /desk/runs/{id}/pass` gives one, good for ten minutes or as many as you say, that opens
 that run to look at (`…/events?pass=…`) and does nothing else. `use tools { pass }`, then `call pass(run: id, at: "/desk") -> p: Text`, has the program give it.
 

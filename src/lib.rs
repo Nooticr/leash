@@ -162,6 +162,7 @@ pub mod uuid;
 mod vectors;
 pub mod versions;
 pub mod view;
+mod way_out;
 pub mod web;
 pub mod webhook;
 pub mod whatif;

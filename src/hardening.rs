@@ -418,6 +418,15 @@ pub fn result_problem(f: &File, ty: &Type) -> Option<String> {
 pub fn reaches_network(f: &File, full: &str) -> Option<String> {
     let set = full.split('.').next()?;
     let e = f.tools.iter().find(|e| e.name == set)?;
+    // Code of the sandbox reaches the hosts the program lets it speak to.
+    if e.builtin
+        && crate::code::NAMES
+            .iter()
+            .any(|n| full.ends_with(&format!(".{n}")))
+    {
+        let hosts = &f.sandbox.as_ref()?.network;
+        return (!hosts.is_empty()).then(|| hosts.join(", "));
+    }
     if e.builtin || e.cli || e.hub {
         return None;
     }
