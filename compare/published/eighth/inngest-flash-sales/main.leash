@@ -1,0 +1,275 @@
+// Orders under a flash sale: shipping labels held to each carrier's rate, ten
+// orders at a time in each warehouse, a burst of updates synced once, a payment
+// captured once. Then one workflow that has all four.
+
+use roles { ops, app }
+use tools { char_count }
+
+type Created { order_id: Text, warehouse_id: Text, sku: Text, quantity: Int, shipping_address: Json }
+type Ready { order_id: Text, warehouse_id: Text, carrier: Text, shipping_address: Json }
+type Updated { order_id: Text, status: Text? }
+type Authorized { payment_id: Text, payment_intent_id: Text, order_id: Text, customer_email: Text }
+type Asked { idempotency_key: Text, order_id: Text, warehouse_id: Text, carrier: Text, shipping_address: Json }
+
+type Label { tracking_number: Text }
+type Stock { available: Int, preferred_carrier: Text }
+type ShopOrder { id: Text, status: Text, line_items: Json, shipping_address: Json }
+type Capture { id: Text, amount: Int }
+
+signal order_created: Created
+signal fulfillment_ready: Ready
+signal order_updated: Updated
+signal payment_authorized: Authorized
+signal fulfillment_asked: Asked
+
+api shipping {
+  url: SHIPPING_URL
+  tries: 1
+  key: SHIPPING_KEY
+  tool create_label(order_id: Text, address: Json, carrier: Text) -> Label  once post "/labels" "Creates a shipping label."
+}
+
+api warehouse {
+  url: WAREHOUSE_URL
+  tries: 1
+  tool check_stock(warehouse_id: Text, sku: Text) -> Stock  get "/warehouses/{warehouse_id}/stock" "The stock of a sku."
+  tool reserve_units(warehouse_id: Text, sku: Text, quantity: Int) -> Json  once post "/warehouses/{warehouse_id}/reservations" "Reserves units of a sku."
+}
+
+api shopify {
+  url: SHOPIFY_URL
+  tries: 1
+  key: SHOPIFY_TOKEN
+  header: "X-Shopify-Access-Token"
+  tool get_order(id: Text) -> ShopOrder  get "/orders/{id}" "An order as it stands now."
+}
+
+api fulfillment {
+  url: FULFILLMENT_URL
+  tries: 1
+  tool sync_order(order_id: Text, status: Text, line_items: Json, shipping_address: Json) -> Json  post "/orders/sync" "Syncs an order."
+}
+
+api stripe {
+  url: STRIPE_URL
+  tries: 1
+  key: STRIPE_KEY
+  tool capture(intent: Text) -> Capture  once post "/v1/payment_intents/{intent}/capture" "Captures an authorized payment."
+}
+
+api db {
+  url: DB_URL
+  tries: 1
+  tool set_tracking(id: Text, tracking_number: Text) -> Json  patch "/orders/{id}" "Writes the tracking number on an order."
+  tool create_payment(order_id: Text, amount: Int, status: Text) -> Json  once post "/payments" "Records a payment."
+}
+
+api mail {
+  url: MAIL_URL
+  tries: 1
+  tool send(to: Text, template: Text, data: Json) -> Json  once post "/send" "Sends an email."
+}
+
+// Only a call can be held to a rate, not the beginning of a run. So a run takes a ticket first: a
+// call of an engine tool that does nothing here but be counted, for each text it is given.
+policy {
+  limit tool_call leash.char_count to 80 per sliding 1m per budget(text) else wait
+}
+
+lock at_warehouse(id: Text) at most 10
+
+// 1. Throttle. One gate for each carrier lets the orders through in the order they came, 80 a minute.
+workflow throttle_label(o: Ready) -> Int {
+  on signal fulfillment_ready as app
+  one per o.carrier
+  call char_count(text: o.carrier) -> ticket: Int
+  spawn generate_shipping_label(o)
+  return ticket
+}
+
+workflow generate_shipping_label(o: Ready) -> Text {
+    calls {
+      on fail transient { retry 4 backoff 2s }
+      on fail { retry 4  notify ops "No label for {o.order_id}: {failure_reason}"  abort }
+    }
+  call create_label(order_id: o.order_id, address: o.shipping_address, carrier: o.carrier) -> label: Label
+  call set_tracking(id: o.order_id, tracking_number: label.tracking_number) -> saved: Json
+  return label.tracking_number
+}
+
+// 2. Concurrency: ten runs at a time in each warehouse.
+workflow process_order_fulfillment(o: Created) -> Text {
+  on signal order_created as app
+    calls {
+      on fail transient { retry 4 backoff 2s }
+      on fail { retry 4  notify ops "Order {o.order_id} stands still: {failure_reason}"  abort }
+    }
+  hold at_warehouse(o.warehouse_id) within 7d {
+    call check_stock(warehouse_id: o.warehouse_id, sku: o.sku) -> stock: Stock
+    call reserve_units(warehouse_id: o.warehouse_id, sku: o.sku, quantity: o.quantity) -> reserved: Json
+    emit fulfillment_ready(Ready { order_id: o.order_id, warehouse_id: o.warehouse_id, carrier: stock.preferred_carrier, shipping_address: o.shipping_address })
+  }
+  return stock.preferred_carrier
+}
+
+// 3. Debounce: one run for each order, which waits until nothing has been said of it for 30 seconds.
+workflow sync_order_to_fulfillment(first: Updated) -> Text {
+  on signal order_updated as app
+  one per first.order_id
+    calls {
+      on fail transient { retry 4 backoff 2s }
+      on fail { retry 4  notify ops "Order {first.order_id} is not synced: {failure_reason}"  abort }
+    }
+  event = repeat until next == none {
+    let before = previous(last) ?? first
+    wait for signal order_updated where next.order_id == first.order_id timeout 30s -> next
+    let last = next ?? before
+    yield last
+  }
+  call get_order(id: event.order_id) -> order: ShopOrder
+  call sync_order(order_id: order.id, status: order.status, line_items: order.line_items, shipping_address: order.shipping_address) -> synced: Json
+  return order.status
+}
+
+// 4. Idempotency: one execution for each payment id, forgotten after 24 hours.
+workflow capture_payment(p: Authorized) -> Text {
+  on signal payment_authorized as app
+  one per p.payment_id
+  notes { begun_at: Text = "" }
+    calls {
+      on fail transient { retry 4 backoff 2s }
+      on fail { retry 4  notify ops "Payment {p.payment_id}: {failure_reason}"  abort }
+    }
+  let at = now()
+  if begun_at != "" && at.is_before(begun_at.add_hours(24)) { return "already done" }
+  note begun_at = at
+  call capture(intent: p.payment_intent_id) -> captured: Capture
+  call create_payment(order_id: p.order_id, amount: captured.amount, status: "captured") -> recorded: Json
+  call send(to: p.customer_email, template: "payment-receipt", data: { amount: captured.amount, orderId: p.order_id }) -> sent: Json
+  return "captured"
+}
+
+// All four at once.
+workflow fulfill_order(first: Asked) -> Text {
+  on signal fulfillment_asked as app
+  one per first.order_id
+  notes { seen: Map<Text, Text> = {} }
+    calls {
+      on fail transient { retry 4 backoff 2s }
+      on fail { retry 4  notify ops "Order {first.order_id} is not fulfilled: {failure_reason}"  abort }
+    }
+  let at = now()
+  let recent = seen.filter((key, when) => at.is_before(when.add_hours(24)))
+  if recent.has(first.idempotency_key) { return "already done" }
+  burst = repeat until next == none {
+    let before = previous(last) ?? first
+    wait for signal fulfillment_asked where next.order_id == first.order_id timeout 30s -> next
+    let last = if next == none || recent.has(next.idempotency_key) { before } else { next }
+    let keys = (previous(keys) ?? [first.idempotency_key]) + [last.idempotency_key]
+    yield (last, keys)
+  }
+  let (event, keys) = burst
+  note seen = recent.merge(keys.unique.map(k => (k, at)).to_map)
+  call char_count(text: "all four: {event.carrier}") -> ticket: Int
+  hold at_warehouse(event.warehouse_id) within 7d {
+    call create_label(order_id: event.order_id, address: event.shipping_address, carrier: event.carrier) -> label: Label
+    call set_tracking(id: event.order_id, tracking_number: label.tracking_number) -> saved: Json
+  }
+  return label.tracking_number
+}
+
+test "a label is made, and its number written on the order" {
+  run generate_shipping_label(o: Ready { order_id: "o1", warehouse_id: "w1", carrier: "ups", shipping_address: { city: "Lyon" } }) as app
+  tool create_label returns { tracking_number: "T-1", cost: 3 }
+  tool set_tracking returns { ok: true }
+  expect result == "T-1"
+  expect called create_label(carrier: "ups") then set_tracking(id: "o1", tracking_number: "T-1")
+}
+
+test "the database is down: the label is not made again" {
+  run generate_shipping_label(o: Ready { order_id: "o1", warehouse_id: "w1", carrier: "ups", shipping_address: {} }) as app
+  tool create_label returns { tracking_number: "T-1" }
+  tool set_tracking fails "503 down" then fails "503 down" then returns { ok: true }
+  later 1m
+  expect result == "T-1"
+  expect called create_label 1 time
+  expect called set_tracking 1 time       // three requests of one call
+}
+
+test "stock is checked, then reserved, then the order goes to shipping" {
+  run process_order_fulfillment(o: Created { order_id: "o1", warehouse_id: "w1", sku: "lamp", quantity: 2, shipping_address: {} }) as app
+  tool check_stock returns { available: 9, preferred_carrier: "dhl" }
+  tool reserve_units returns { ok: true }
+  expect called check_stock then reserve_units(sku: "lamp", quantity: 2)
+  expect emitted fulfillment_ready(order_id: "o1", carrier: "dhl")
+  expect begun throttle_label
+}
+
+test "the gate lets an order through to its label" {
+  run throttle_label(o: Ready { order_id: "o1", warehouse_id: "w1", carrier: "ups", shipping_address: {} }) as app
+  expect begun generate_shipping_label
+}
+
+test "the stock cannot be checked: nothing is reserved" {
+  run process_order_fulfillment(o: Created { order_id: "o1", warehouse_id: "w1", sku: "lamp", quantity: 2, shipping_address: {} }) as app
+  tool check_stock fails "404 no such sku"
+  expect failed
+  expect !called reserve_units
+  expect !emitted fulfillment_ready
+  expect notified ops "o1"
+}
+
+test "a burst of updates is one sync, thirty seconds after the last, of the order as it is" {
+  run sync_order_to_fulfillment(first: Updated { order_id: "o1", status: "a" }) as app
+  later 20s
+  signal order_updated(Updated { order_id: "o1", status: "b" })
+  signal order_updated(Updated { order_id: "o2", status: "z" })
+  later 20s
+  expect waiting
+  signal order_updated(Updated { order_id: "o1", status: "c" })
+  later 30s
+  tool get_order returns { id: "o1", status: "paid", line_items: [1], shipping_address: {}, noise: 1 }
+  tool sync_order returns {}
+  expect result == "paid"
+  expect called sync_order 1 time
+  expect called sync_order(order_id: "o1", status: "paid")
+}
+
+test "the same payment twice is captured once, and again a day later" {
+  tool capture returns { id: "ch_1", amount: 4500 }
+  tool create_payment returns {}
+  tool send returns {}
+  run capture_payment(p: Authorized { payment_id: "p1", payment_intent_id: "pi_1", order_id: "o1", customer_email: "ana@x.example" }) as app
+  expect result == "captured"
+  expect called capture(intent: "pi_1") then create_payment(amount: 4500, status: "captured") then send(to: "ana@x.example", template: "payment-receipt")
+  run capture_payment(p: Authorized { payment_id: "p1", payment_intent_id: "pi_1", order_id: "o1", customer_email: "ana@x.example" }) as app
+  expect result == "already done"
+  expect !called capture
+  later 24h
+  run capture_payment(p: Authorized { payment_id: "p1", payment_intent_id: "pi_1", order_id: "o1", customer_email: "ana@x.example" }) as app
+  expect result == "captured"
+}
+
+test "the database is down after a capture: the money is not taken twice" {
+  run capture_payment(p: Authorized { payment_id: "p1", payment_intent_id: "pi_1", order_id: "o1", customer_email: "ana@x.example" }) as app
+  tool capture returns { id: "ch_1", amount: 4500 }
+  tool create_payment fails "500 down" then returns {}
+  tool send returns {}
+  later 1m
+  expect result == "captured"
+  expect called capture 1 time
+  expect called send 1 time
+}
+
+test "all four: a repeated webhook does nothing, a burst is one label" {
+  tool create_label returns { tracking_number: "T-9" }
+  tool set_tracking returns {}
+  run fulfill_order(first: Asked { idempotency_key: "k1", order_id: "o1", warehouse_id: "w1", carrier: "ups", shipping_address: {} }) as app
+  signal fulfillment_asked(Asked { idempotency_key: "k2", order_id: "o1", warehouse_id: "w1", carrier: "dhl", shipping_address: {} })
+  later 30s
+  expect result == "T-9"
+  expect called create_label 1 time
+  expect called create_label(carrier: "dhl")
+  run fulfill_order(first: Asked { idempotency_key: "k1", order_id: "o1", warehouse_id: "w1", carrier: "ups", shipping_address: {} }) as app
+  expect result == "already done"
+}

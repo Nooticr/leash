@@ -1,14 +1,14 @@
 # Published workflows, written by readers of the book
 
 The other pages of this folder were written by whoever knows Leash best. This one asks what
-somebody else can do with it. In seven rounds, AI agents that had never seen Leash were given the book, the
+somebody else can do with it. In eight rounds, AI agents that had never seen Leash were given the book, the
 compiler and the pages where other projects show their workflows, and told to read nothing
 of this repository. What they found missing or broken was then repaired, and the next round began with others.
-Here are the 114 programs they wrote, of 69 workflows, with their verdicts.
+Here are the 130 programs they wrote, of 85 workflows, with their verdicts.
 
-**In short.** All 114 run, and none of the workflows was out of reach as a whole. Few are the original in everything: of what
-somebody outside can notice, the last round found 80% the same or as good as the same, on pages nobody had tried, and called
-8 things in 345 not possible.
+**In short.** All 130 run, and none of the workflows was out of reach as a whole. Few are the original in everything: of what
+somebody outside can notice, the last round found 81% the same or as good as the same, on pages nobody had tried and after a second reader
+of six of the sixteen, and called 2 things in 378 not possible.
 
 ## The first and the second round
 
@@ -26,7 +26,7 @@ These are their words, and not ours. No verdict was changed after something was 
 | First readers, three of them | 24 | 7 | 17 | 0 | 41 times |
 | Another reader, after the repairs, on ten of those seventeen | 10 | 5 | 5 | 0 | 21 times |
 
-The 794 tests of all seven rounds are played by this project's own (`tests/published.rs`).
+The 909 tests of all eight rounds are played by this project's own (`tests/published.rs`).
 
 ### What each found
 
@@ -97,7 +97,7 @@ would notice.
 | [Checkpoints](https://docs.crewai.com/en/concepts/checkpointing) (CrewAI): [fourth](fourth/crewai-checkpointing/main.leash) | – | partly | No agent whose words are not kept (**since:** `record: result`), nor only the newest runs (**since:** `keep journals last 1000`) |
 | [Lead and specialists](https://www.inngest.com/docs/labs/agents/recipes/agent-teams) (Inngest): [fourth](fourth/inngest-agent-teams/main.leash) | – | partly | The specialists are those the program lists: none is found by itself in the other apps |
 
-## The fifth, sixth and seventh round: page by page, thing by thing
+## The fifth round and those after it: page by page, thing by thing
 
 "Partly" says little: it is the same word for a missing button and for a missing step. From the fifth round on, each reader
 first wrote down, from the page alone and before any Leash, everything the original does that **somebody outside its
@@ -111,7 +111,7 @@ said of each of those things whether it is
 - **not possible**.
 
 The pages were not chosen: they were drawn at random, by a number written down beforehand, from the workflows the seven
-projects publish. In the seventh round, only from the 122 that no reader had tried before.
+projects publish. In the seventh round, only from the 122 that no reader had tried before, and in the eighth from the 106 that were left.
 
 | | Workflows | Things | Same | Same or by another road | Not possible |
 |---|---|---|---|---|---|
@@ -119,12 +119,16 @@ projects publish. In the seventh round, only from the 122 that no reader had tri
 | Fifth, after a second reader | 20 | 447 | 62% | 75% | 13 |
 | Sixth, as the readers gave them | 16 | 368 | 79% | 93% | 2 |
 | Seventh, as the readers gave them | 16 | 345 | 69% | 80% | 8 |
+| Eighth, as the readers gave them | 16 | 362 | 74% | 88% | 2 |
+| Eighth, after a second reader | 16 | 378 | 70% | 81% | 2 |
 
 **These figures are kinder than the truth.** In the fifth round, ten of the twenty programs were read again by somebody who
 had not written them. The second readers found 13 things that the first had not listed, 25 verdicts that were too kind and one that was
-too harsh, and the share fell from 82% to 75% with half of the programs read. The sixth and the seventh were not read a second time.
-**Nor do the rounds make a curve**: the sixth had pages that earlier rounds had led to repairs for, and the seventh had none
-of those. It is the seventh that says what a page nobody has looked at will find.
+too harsh, and the share fell from 82% to 75% with half of the programs read. In the eighth, six of the sixteen were read again: 16 things that were not listed,
+17 verdicts too kind, 3 too harsh, and for these six the share fell from 92% to 77%. Most of the 17 were the program's doing (a check that the page does not have,
+a wait with an end), and not something that Leash could not say; but the program is what somebody meets. The sixth and the seventh were not read a second time.
+**Nor do the rounds make a curve**: the sixth had pages that earlier rounds had led to repairs for, and the seventh and the eighth had none
+of those. It is these two that say what a page nobody has looked at will find.
 
 ### The fifth
 
@@ -198,6 +202,35 @@ A star marks a program that was read a second time; its figures are the second r
 | [Files on one host](https://docs.temporal.io/design-patterns/worker-specific-taskqueue) (Temporal): [program](seventh/temporal-same-host-files/main.leash) | 17 | 3 | 1 | · | · | A host that is down costs an attempt before another is asked |
 | **16 workflows, 345 things** | **238** | **39** | **60** | **0** | **8** | |
 
+### The eighth
+
+A star marks a program that was read a second time; its figures are the second reader's.
+
+| Workflow | Same | Another road | Different | Left out | Cannot | What somebody would notice |
+|---|---|---|---|---|---|---|
+| [Token streaming](https://www.inngest.com/docs/patterns/durable/durable-token-streaming) (Inngest): [program](eighth/inngest-token-streaming/main.leash) | 18 | 5 | 7 | · | 2 | A browser could not be given a short-lived key to its stream, and a door did not show a run that the program had begun (**since:** a pass). Calls of one turn were made one after another (**since:** side by side). Nothing marks the end of a turn |
+| [Flash sales](https://www.inngest.com/docs/patterns/flow/flash-sales-and-bursty-workflows) (Inngest): [program](eighth/inngest-flash-sales/main.leash) | 22 | 2 | · | · | · |  |
+| [Chatbot that searches the web](https://n8n.io/workflows/1959) (n8n): [program](eighth/n8n-search-chatbot/main.leash) | 12 | 2 | 3 | · | · | A key could go in a header only, and an input had no name and no description of its own for the model (**since:** all three) |
+| [Chat pages over AG-UI](https://pydantic.dev/docs/ai/examples/ag-ui/) (Pydantic AI): [program](eighth/pydantic-ag-ui/main.leash)\* | 19 | 1 | 13 | 1 | · | The events were Leash's own, which a page written for AG-UI does not read (**since:** `ag_ui: yes`). A page cannot bring tools of its own. Twelve turns are the most, unless the program says more. A check that fails twice ends the run |
+| [Custom workflow](https://docs.langchain.com/oss/python/langchain/multi-agent/custom-workflow) (LangChain): [program](eighth/langchain-custom-workflow/main.leash) | 14 | · | 2 | · | · | A record was embedded whole, its key too, and again by each process (**since:** `recall … of`, and vectors are kept) |
+| [Deep agent](https://docs.langchain.com/oss/python/langchain/deep-agent-from-scratch) (LangChain): [program](eighth/langchain-deep-agent/main.leash) | 14 | 2 | 6 | · | · | No sandbox on another machine, and nothing can be installed in the one there is. The keys of eight models were needed to use one (**since:** the one used). A conversation is cut by its turns, not by its size |
+| [Life manager on Telegram](https://n8n.io/workflows/8237) (n8n): [program](eighth/n8n-voice-assistant/main.leash)\* | 21 | · | 2 | · | · | The webhook was made known by hand (**since:** a run as the server starts). A service that answers 500 is asked six times (`tries: 1` asks once) |
+| [Priorities](https://docs.temporal.io/design-patterns/priority-task-queues) (Temporal): [program](eighth/temporal-priority/main.leash)\* | 15 | 2 | 3 | · | · | A priority out of range was given a run that failed (**since:** refused at the door, in the program's words). No figure for each level (**since:** there is). A step waits 30 days, not for ever |
+| [A first model](https://pydantic.dev/docs/ai/examples/getting-started/pydantic-model/) (Pydantic AI): [program](eighth/pydantic-first-model/main.leash) | 9 | 2 | 2 | · | · | The keys of three providers, for one (**since:** one). The tokens could not be read by the program (**since:** `work(x).tokens_in`) |
+| [Errors not to try again](https://docs.temporal.io/design-patterns/non-retryable-errors) (Temporal): [program](eighth/temporal-non-retryable-errors/main.leash)\* | 12 | 4 | 6 | · | · | A 400, 401, 403 or 409 is not tried again, where the original tries it. A 200 without its number was read as a refusal (**since:** `-> HttpReply` keeps the status). An order's number has a form that the original does not ask for |
+| [Deep research](https://docs.langchain.com/oss/python/deepagents/deep-research) (LangChain): [program](eighth/langchain-deep-research/main.leash) | 20 | 5 | 5 | · | · | Searches of one turn were made one after another (**since:** side by side). A search that fails is told to the agent and does not end the run. No conversation goes on after the report. `fetch_page` has its own `User-Agent` |
+| [Questions as Slack forms](https://docs.langchain.com/langsmith/python/managed-agents-agent-owned-interrupts) (LangSmith): [program](eighth/langsmith-slack-interrupts/main.leash) | 18 | 11 | 2 | · | · | What a form carries is not encrypted: there is no method for it. The Slack app is one's own to make |
+| [Large datasets](https://www.inngest.com/docs/patterns/durable/process-large-datasets-without-starting-over) (Inngest): [program](eighth/inngest-large-datasets/main.leash)\* | 24 | 2 | 7 | · | · | A run under way stays on the code it began with. 110 pages began under a limit of 100 (**since:** 100: a fault, mended). An `api` waits 60 seconds unless told otherwise. A lock for each customer is no lock for all of them |
+| [Instagram posts from trends](https://n8n.io/workflows/2803) (n8n): [program](eighth/n8n-instagram-trends/main.leash)\* | 18 | 4 | 5 | · | · | A video without a caption ends the run, where the original has dropped the videos by then. An error of the database ends the run once it is told |
+| [Fast, then slow](https://docs.temporal.io/design-patterns/fast-slow-retries) (Temporal): [program](eighth/temporal-fast-slow-retries/main.leash) | 14 | 1 | 2 | · | · | What `say` tells was not in the server's log, nor a figure of the program on `/metrics` (**since:** both) |
+| [Figures of retries](https://docs.temporal.io/design-patterns/retry-metrics) (Temporal): [program](eighth/temporal-retry-metrics/main.leash) | 14 | 1 | 2 | · | · | As above. A figure has the labels one gives it, and not the engine's usual ones |
+| **16 workflows, 378 things** | **264** | **44** | **67** | **1** | **2** | |
+
+**Judged again: what the seventh had found lacking.** Two other readers took the 68 things of the seventh round that were not the same, with the
+book and the compiler of the day of the eighth, and changed the programs where there was now a way. They found 28 the same, 15 the same by another road,
+22 still different and 2 not possible (the cache of an OpenAI prompt, and a header `Accept` of one's own, **since:** taken); one was
+not on its page at all. One thing that had been called the same was not.
+
 ## What it was worth
 
 The readers found more faults than missing words, and the worst were ones that the project's
@@ -219,7 +252,7 @@ have besides is a run that goes on after a crash, and a check before it starts.
   programs of the second round, and some of the first, were also run against servers put up
   for it on the same machine, and killed in the middle of a run.
 - **The pages are those of seven projects.** They show what these find worth showing.
-- **"Since" is our word.** What was mended after a round was not judged again by the reader who had missed it.
+- **"Since" is our word**, but for the seventh round, where other readers judged it: of 68 things that had not been the same, 43 were by then.
 - **What was changed in the programs since**, beside the layout (`leash fmt`): `first/openai-guardrails` sent itself a
   signal in a test, to get round a fault that is mended. `first/langchain-async-subagents` says `.vouch` three times, for texts
   that the compiler now holds to be somebody else's. `sixth/langgraph-functional-api` had a `main` that nothing used.
@@ -227,6 +260,7 @@ have besides is a run that goes on after a crash, and a check before it starts.
   of the seventh) kept an answer for a call that was never made, which a test may no longer do in silence.
   `seventh/temporal-weather-mcp` said that its tool may answer nothing (`-> Json?`), and then an address that is not there (404)
   is that nothing, in a run and now in a test too: it says `-> Json`, and is asked again as its page has it.
+  `eighth/temporal-fast-slow-retries` returned `slow ?? ""` where `slow` is never none, which is refused now: it returns `slow`.
 - The texts, prompts and styles in these programs are those of the pages they follow, and belong to their authors.
 
 ## Play them again

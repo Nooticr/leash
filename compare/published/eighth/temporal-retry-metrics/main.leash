@@ -1,0 +1,94 @@
+// A call that is tried until it works, and a counter that goes up at each
+// attempt past the fifth, so that on-call sees it while it goes on.
+
+use roles { owner, app, scraper }
+
+policy {
+  limit rounds unlimited
+  keep journals last 200
+}
+
+type Answer { data: Text }
+
+api downstream {
+  url:     DOWNSTREAM_URL
+  timeout: 30s
+  tries:   1
+  tool call_downstream_service(endpoint: Text) -> Answer get "/call" "Asks the downstream service at an endpoint."
+}
+
+// high_activity_error_count, by endpoint
+notes metrics { high_errors: Map<Text, Int> = Map {} }
+lock counting
+
+fn alert_threshold() -> Int = 5
+
+// 5s, 10s, 20s ... never more than 5 minutes
+fn pause_after(attempt_no: Int) -> Int = min(5 * pow(2, min(attempt_no - 1, 6)), 300)
+
+workflow monitored_retry(endpoint: Text) -> Text {
+  access { run: [app, owner]  decide: [owner] }
+
+  got = repeat until answer != none {
+    if round > alert_threshold() {
+      hold counting {
+        note metrics.high_errors = metrics.high_errors.with(endpoint, (metrics.high_errors.get(endpoint) ?? 0) + 1)
+      }
+    }
+    call call_downstream_service(endpoint: endpoint) -> answer: Answer? {
+      within: 30s
+      on fail { retry 0  skip }
+    }
+    if answer == none { wait pause_after(round) * 1s }
+    yield answer
+  }
+  return got?.data ?? ""
+}
+
+fn label(t: Text) -> Text = t.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
+
+// What a Prometheus server scrapes: the engine's own /metrics has no place for a figure of the program
+workflow program_metrics() -> HttpReply {
+  route get "/program-metrics" as scraper { open: yes  reply: text }
+  access { run: [scraper, owner]  decide: [owner] }
+  let lines = metrics.high_errors.entries.map((endpoint, n) =>
+    "high_activity_error_count\{activity_type=\"call_downstream_service\",endpoint=\"{label(endpoint)}\"\} {n}")
+  let head = "# HELP high_activity_error_count Activity has exceeded the failure attempt threshold\n# TYPE high_activity_error_count counter"
+  return HttpReply { status: 200  body: "{head}\n{lines.join("\n")}\n"  type: "text/plain" }
+}
+
+test "the first attempt is answered: nothing is counted" {
+  run monitored_retry(endpoint: "/pay") as app
+  tool call_downstream_service returns Answer { data: "paid" }
+  expect result == "paid"
+  expect metrics.high_errors == Map {}
+}
+
+test "five failures, and the sixth attempt works: counted once" {
+  run monitored_retry(endpoint: "/pay") as app
+  tool call_downstream_service fails "503 a" then fails "503 a" then fails "503 a" then fails "503 a" then fails "422 a" then returns Answer { data: "paid" }
+  expect result == "paid"
+  expect metrics.high_errors.get("/pay") == 1
+}
+
+test "four failures: not counted" {
+  run monitored_retry(endpoint: "/pay") as app
+  tool call_downstream_service fails "503 a" then fails "503 a" then fails "503 a" then fails "503 a" then returns Answer { data: "paid" }
+  expect result == "paid"
+  expect metrics.high_errors == Map {}
+}
+
+test "down for an hour: still trying, and counted at each attempt" {
+  run monitored_retry(endpoint: "/pay") as app
+  tool call_downstream_service fails "503 down"
+  later 1h
+  expect waiting
+  expect metrics.high_errors.get("/pay") == 12
+}
+
+test "what is scraped" {
+  given metrics.high_errors = Map { "/pay": 3, "/a\"b": 1 }
+  run program_metrics() as scraper
+  expect result.body.contains("high_activity_error_count\{activity_type=\"call_downstream_service\",endpoint=\"/pay\"\} 3")
+  expect result.body.contains("endpoint=\"/a\\\"b\"\} 1")
+}

@@ -1,0 +1,66 @@
+// A text in, a structured city and country out.
+
+use roles { owner }
+
+type MyModel { city: Text, country: Text }
+
+agent gpt(id: Text) { provider: openai  model: id  key: OPENAI_API_KEY }
+
+// Gemini, by the address where Google speaks the OpenAI protocol.
+agent gemini(id: Text) {
+  provider: openai
+  url:      "https://generativelanguage.googleapis.com/v1beta/openai"
+  model:    id
+  key:      GOOGLE_API_KEY
+}
+
+agent claude(id: Text) { provider: anthropic  model: id  key: ANTHROPIC_API_KEY }
+
+main(text: Text = "The windy city in the US of A.") {
+  on fail { retry 1  notify owner "No city was found: {failure_reason}"  abort }
+  let model = env("PYDANTIC_AI_MODEL", "openai:gpt-5.2")
+  say "Using model: {model}"
+  let id = model.split(":").skip(1).join(":")
+  let who: Agent = match model.split(":").first ?? "" {
+    "openai"    => gpt(id)
+    "google"    => gemini(id)
+    "anthropic" => claude(id)
+    _           => gpt(model)
+  }
+  task build -> found: MyModel {
+    by:     who
+    prompt: "{text}"
+    ensure found.city.exists && found.country.exists else "both the city and the country"
+  }
+  say "city='{found.city}' country='{found.country}'"
+  say "requests={work(build).turns}"
+}
+
+test "the windy city" {
+  run main()
+  task build returns MyModel { city: "Chicago", country: "United States" }
+  expect said "Using model: openai:gpt-5.2"
+  expect said "city='Chicago' country='United States'"
+  expect told build "The windy city in the US of A."
+}
+
+test "gemini is chosen by the machine" {
+  run main()
+  given model = "google:gemini-4-hydrogen"
+  task build returns MyModel { city: "Chicago", country: "United States" }
+  expect said "Using model: google:gemini-4-hydrogen"
+  expect done
+}
+
+test "a model that never gives the country" {
+  run main()
+  task build returns MyModel { city: "Chicago", country: "" }
+  expect failed
+  expect event ensure.failed in build
+}
+
+test "corrected at the second try" {
+  run main()
+  task build returns MyModel { city: "", country: "" } then returns MyModel { city: "Chicago", country: "USA" }
+  expect said "country='USA'"
+}

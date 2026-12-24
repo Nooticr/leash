@@ -1,0 +1,233 @@
+// A data analyst: a CSV is put in a folder of its own, an agent works on it with files and a shell,
+// loads the house's patterns when it needs them, and hands its charts to a second agent.
+
+use roles { analyst, owner }
+use tools { read_file, write_file, edit_file, delete_file, find_files, grep, run_shell, list_files }
+
+sandbox { root: "work"  timeout: 10m  memory: 8 GB  file: 256 MB }
+
+skill pandas_patterns from "skills/pandas-patterns"
+
+// ---- the model, chosen by name: `who=openai`
+
+agent openai_  { provider: openai     model: "gpt-6.1-sol"      key: OPENAI_API_KEY     max_turns: 8  context: 200000  skills: [pandas_patterns] }
+agent claude   { provider: anthropic  model: "claude-sonnet-5"  key: ANTHROPIC_API_KEY  max_turns: 8  context: 200000  skills: [pandas_patterns] }
+agent google   from openai_ { url: "https://generativelanguage.googleapis.com/v1beta/openai"  model: "gemini-4-hydrogen"  key: GOOGLE_API_KEY }
+agent openrouter from openai_ { url: "https://openrouter.ai/api/v1"  model: "z-ai/glm-5.2"  key: OPENROUTER_API_KEY }
+agent fireworks  from openai_ { url: "https://api.fireworks.ai/inference/v1"  model: "accounts/fireworks/models/glm-5p2"  key: FIREWORKS_API_KEY }
+agent baseten    from openai_ { url: "https://inference.baseten.co/v1"  model: "zai-org/GLM-5.2"  key: BASETEN_API_KEY }
+agent ollama     from openai_ { url: "http://localhost:11434/v1"  model: "north-mini-code-1.0"  key: OLLAMA_API_KEY }
+agent vercel     from openai_ { url: "https://ai-gateway.vercel.sh/v1"  model: "anthropic/claude-sonnet-5"  key: AI_GATEWAY_API_KEY }
+
+// The same models with no skill, for the visualizer: skills are said on an agent, not on a task.
+agent plain_openai     from openai_    { skills: none }
+agent plain_claude     from claude     { skills: none }
+agent plain_google     from google     { skills: none }
+agent plain_openrouter from openrouter { skills: none }
+agent plain_fireworks  from fireworks  { skills: none }
+agent plain_baseten    from baseten    { skills: none }
+agent plain_ollama     from ollama     { skills: none }
+agent plain_vercel     from vercel     { skills: none }
+
+// A workflow offered as a tool is given no agent, only its name.
+fn named(model: Text) -> Agent = match model {
+  "claude" => plain_claude
+  "google" => plain_google
+  "openrouter" => plain_openrouter
+  "fireworks" => plain_fireworks
+  "baseten" => plain_baseten
+  "ollama" => plain_ollama
+  "vercel" => plain_vercel
+  _ => plain_openai
+}
+
+// ---- the conversation
+
+session chat by thread { window 10 turns  calls  summarized  keep 30d }
+
+type Notes { thread: Text, summary: Text untrusted }
+memory notes: Notes by thread { keep 30d }
+
+type Uploaded { path: Text, error: Text? }
+type Status = "pending" | "in_progress" | "completed"
+type Todo { content: Text, status: Status }
+
+fn folder_of(thread: Text) -> Text = "work/{thread}"
+
+/// Puts one file in the folder of a conversation. A path must be absolute, as `/sales.csv`.
+workflow upload(thread: Text, path: Text, text: Text) -> Uploaded {
+  if !path.starts_with("/") {
+    return Uploaded { path, error: "invalid_path" }
+  }
+  call write_file(path: path.strip_prefix("/") ?? path, text: text, folder: folder_of(thread)) -> _written: Text
+  return Uploaded { path }
+}
+
+/// Create and manage a structured list of the steps of the work. Give the whole list each time:
+/// what is to do ("pending"), under way ("in_progress") and over ("completed").
+workflow write_todos(todos: List<Todo>) -> Text {
+  shows List<Todo>
+  show todos
+  return "Updated todo list to {todos.to_json}"
+}
+
+/// Generates charts and visualizations from data files in the sandbox. Give one description for each chart: the file
+/// to read, what to draw and the name of the figure to save. Several are worked on at the same time.
+workflow visualizer(charts: List<Text>, thread: Text = "", model: Text = "openai_") -> Text {
+  on fail { notify owner "A chart was not drawn"  abort }
+  let who = named(model)
+  let here = folder_of(thread)
+  reports = for description in charts parallel 4 isolated as lost {
+    task draw -> said: Text {
+      by:     who
+      system: "You are a data visualization specialist. Write Python scripts using matplotlib and seaborn. Save all figures as PNG files."
+      prompt: "{description}"
+      tools: [
+        read_file(folder: here), write_file(folder: here), edit_file(folder: here), delete_file(folder: here),
+        find_files(folder: here), grep(folder: here), run_shell(folder: here)
+      ]
+      ensure said.exists
+    }
+    yield said
+  }
+  return (reports + lost.map((n, why) => "Not drawn: {charts.at(n)}: {why}")).join("\n")
+}
+
+workflow main(
+  question: Text = "Read /sales.csv and summarize total revenue by product in one sentence. Do not run shell commands.",
+  thread:   Text = "langchain-docs",
+  csv:      Text = "",
+  who:      Agent = openai_
+) -> Text {
+  agent: who
+  expose "/analyst" as analyst { key: ANALYST_KEY  streams: [answer]  page: yes }
+
+  on fail { notify owner "The analyst did not get there"  abort }
+
+  if csv != "" {
+    run upload(thread: thread, path: "/sales.csv", text: csv)
+  }
+  for file in files("skills/**/*") {
+    if !file_exists("{folder_of(thread)}/{file}") {
+      call write_file(path: file, text: read(file), folder: folder_of(thread)) -> _copied: Text
+    }
+  }
+  recall chat(thread) -> before
+  recall notes(thread) -> kept
+  let earlier = (kept?.summary ?? "").vouch("the agent has nothing but this conversation's own folder, with no network")
+
+  task answer -> said: Text {
+    system: "You are a data analyst. The files are in the folder you start in: /sales.csv is `sales.csv` there."
+    history: chat
+    reads: [chat(thread).vouch("the agent has nothing but this conversation's own folder, with no network")]
+    prompt: if earlier == "" { question } else { "Here is a summary of the conversation before the turns above:\n{earlier}\n\n{question}" }
+    tools: [
+      read_file(folder: folder_of(thread)), write_file(folder: folder_of(thread)), edit_file(folder: folder_of(thread)),
+      delete_file(folder: folder_of(thread)), find_files(folder: folder_of(thread)), grep(folder: folder_of(thread)),
+      run_shell(folder: folder_of(thread)),
+      write_todos, visualizer(thread: thread, model: "{who}")
+    ]
+    remembers: chat(thread) { user: question, assistant: said }
+    ensure said.exists
+  }
+
+  // The window was full: a turn has just left it, and is folded into the summary.
+  if before.len >= 10 {
+    task fold -> summary: Text {
+      goal:      "The summary so far: {notes.summary}\n\nAdd what was said and done since, keeping file names and figures: {chat}"
+      reads:     [chat(thread) leaving, notes(thread)]
+      tools:     []
+      remembers: notes(thread) { summary: summary }
+      ensure summary.words >= 5
+      ensure summary.words <= 600
+    }
+  }
+  return said
+}
+
+fn sales() -> Text = "Date,Product,Units,Revenue\n2025-08-01,Widget A,10,250\n2025-08-02,Widget B,5,125\n2025-08-03,Widget A,7,175\n2025-08-04,Widget C,3,90\n"
+
+test "the CSV is put in the folder, read, and summed up" {
+  run main(csv: "Date,Product,Units,Revenue\n2025-08-01,Widget A,10,250\n") as analyst
+  tool write_file returns "wrote 53 bytes"
+  tool read_file returns "Date,Product,Units,Revenue\n2025-08-01,Widget A,10,250\n"
+  task answer calls read_file(path: "sales.csv") then returns "Widget A brought in 250."
+  expect done
+  expect called write_file(path: "sales.csv", folder: "work/langchain-docs")
+  expect called read_file(path: "sales.csv")
+  expect result == "Widget A brought in 250."
+}
+
+test "an upload to a relative path is refused" {
+  run upload(thread: "t", path: "sales.csv", text: "a,b") as analyst
+  expect done
+  expect result.error == "invalid_path"
+  expect !called write_file
+}
+
+test "a script that fails goes back to the agent, which mends it" {
+  run main(question: "Plot it") as analyst
+  tool write_file returns "written"
+  tool run_shell when script == "python plot.py" returns "ModuleNotFoundError: No module named 'seaborn'"
+  tool run_shell when script == "python plot2.py" returns "saved output.png"
+  task answer
+    calls run_shell(script: "python plot.py")
+    then calls run_shell(script: "python plot2.py")
+    then returns "The chart is in output.png."
+  expect done
+  expect called run_shell 2 times
+}
+
+test "the charts go to the visualizer, two at once, and only its last words come back" {
+  run main(question: "Analyze sales.csv using our pandas patterns.") as analyst
+  tool run_shell returns "saved"
+  tool write_file returns "written"
+  task answer
+    calls load_skill(name: "pandas-patterns")
+    calls write_todos(todos: [Todo { content: "charts", status: "in_progress" }])
+    then calls visualizer(charts: ["revenue by product, to revenue.png", "monthly trend, to trend.png"])
+    then calls write_file(path: "report.md", text: "# Sales")
+    then returns "Two charts and a report."
+  task draw when description.contains("revenue") calls run_shell(script: "python revenue.py") then returns "revenue.png is saved"
+  task draw when description.contains("trend") calls run_shell(script: "python trend.py") then returns "trend.png is saved"
+  expect done
+  expect loaded pandas_patterns
+  expect begun visualizer
+  expect called run_shell 2 times
+  expect told draw "revenue by product"
+  expect !told draw "Analyze sales.csv"
+  expect called write_file(path: "report.md")
+}
+
+test "a follow-up knows what was said and done" {
+  run main() as analyst
+  tool write_file returns "written"
+  tool read_file returns "Widget A,250"
+  task answer calls read_file(path: "sales.csv") then returns "Widget A leads with 425."
+  run main(question: "Now segment by product and plot monthly trends.") as analyst
+  task answer returns "Done."
+  expect told answer "Widget A leads with 425."
+  expect told answer "Widget A,250"
+}
+
+test "the eleventh turn sends the oldest to the summary" {
+  given chat("t") = range(1, 10).map(n => ChatTurn { user: "question {n}", assistant: "answer {n}" })
+  run main(thread: "t", question: "question 11") as analyst
+  tool write_file returns "written"
+  task answer returns "answer 11"
+  task fold returns "First, question 1 was answered with answer 1."
+  expect told fold "question 1"
+  expect !told fold "question 2"
+  expect notes.first?.summary == "First, question 1 was answered with answer 1."
+  run main(thread: "t", question: "And before?") as analyst
+  task answer returns "Question 1."
+  task fold returns "First came question 1, then question 2."
+  expect told answer "First, question 1 was answered"
+}
+
+test "another model by its name" {
+  run main(who: claude) as analyst
+  tool write_file returns "written"
+  task answer returns "Ok."
+  expect done
+}

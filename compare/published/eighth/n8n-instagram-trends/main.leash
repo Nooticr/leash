@@ -1,0 +1,215 @@
+// Twice a day: a top 3D post that was not seen before becomes a picture and a caption of our own, put on Instagram.
+
+use roles { owner, clock }
+
+// ---- the services ----
+
+api instagram_scraper {
+  url:    SCRAPER_URL            // https://instagram-scraper-api2.p.rapidapi.com
+  key:    RAPIDAPI_KEY
+  header: "x-rapidapi-key"
+  headers { "x-rapidapi-host": "instagram-scraper-api2.p.rapidapi.com" }
+  tries:  1
+  tool hashtag_posts(hashtag: Text, feed_type: Text) -> Feed get "/v1/hashtag" "The posts of a hashtag."
+}
+
+api replicate {
+  url:     REPLICATE_URL         // https://api.replicate.com
+  key:     REPLICATE_TOKEN
+  headers { "Prefer": "wait" }
+  tries:   1
+  timeout: 90s
+  tool draw(input: Drawing) -> Prediction post "/v1/models/black-forest-labs/flux-schnell/predictions" "Draws a picture."
+}
+
+api graph {
+  url:   GRAPH_URL               // https://graph.facebook.com
+  key:   FACEBOOK_TOKEN
+  tries: 1
+  tool prepare_media(account: Text, image_url: Text, caption: Text) -> Made once post "/v20.0/{account}/media?image_url={image_url}&caption={caption}" "Makes a media, not yet published."
+  tool media_state(id: Text, fields: Text) -> MediaState                       get  "/v20.0/{id}" "The state of a media."
+  tool publish_media(account: Text, creation_id: Text) -> Made once            post "/v20.0/{account}/media_publish?creation_id={creation_id}" "Publishes a media."
+}
+
+api telegram {
+  url:   TELEGRAM_URL            // https://api.telegram.org/bot<token>
+  tries: 1
+  tool send_message(chat_id: Text, text: Text) -> Json once post "/sendMessage" "Sends a message."
+}
+
+// A picture whose address has a query (`.jpg?stp=...`) is no `Image` to Leash, so it is fetched and shown as a file
+api pictures {
+  tries: 1
+  tool fetch_picture(from: Url) -> Image get "{from}" "The picture at an address."
+}
+
+// Postgres: Leash has no SQL, so psql is started, with its values as variables of its own
+tools db { allow: [psql]  paths: any  env: [PGHOST, PGPORT, PGUSER, PGPASSWORD, PGDATABASE]  timeout: 20s }
+
+agent eyes  { provider: openai  url: OPENAI_URL  key: OPENAI_API_KEY  model: "gpt-4o-mini"  tries: 1  on fail { retry 0  notify owner "The model did not answer: {failure_reason}"  abort } }
+
+// ---- what they say ----
+
+type Caption    { text: Text untrusted }
+type Item       { id: Text, is_video: Bool, caption: Caption, code: Text, thumbnail_url: Url }
+type Extra      { name: Text }
+type FeedData   { items: List<Item>, additional_data: Extra }
+type Feed       { data: FeedData }
+type Post       { id: Text, prompt: Text untrusted, code: Text, thumbnail_url: Url, tag: Text }
+type Drawing    { prompt: Text, output_format: Text, output_quality: Int, go_fast: Bool }
+type Prediction { output: List<Text> }
+type Made       { id: Text }
+type MediaState { id: Text, status: Text?, status_code: Text }
+
+fn pictures(f: Feed) -> List<Post> =
+  f.data.items.filter(i => !i.is_video).map(i => Post {
+      id: i.id  prompt: i.caption.text  code: i.code  thumbnail_url: i.thumbnail_url  tag: f.data.additional_data.name
+  })
+
+workflow share_a_model(blender: Text = "blender3d", isometric: Text = "isometric") -> Text {
+  schedule cron "5 13,19 * * *" zone "Europe/Istanbul" as clock
+  access { run: [clock, owner]  decide: [owner] }
+  agent: eyes
+
+  let account = env("INSTAGRAM_ACCOUNT")
+  let chat = env("TELEGRAM_CHAT")
+
+  call hashtag_posts(hashtag: isometric, feed_type: "top") -> second: Feed
+  call hashtag_posts(hashtag: blender, feed_type: "top") -> first: Feed
+
+  // the first post that is not in the table
+  found = for post in pictures(first) + pictures(second) {
+    call psql(args: ["-X", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-v", "code={post.code}", "-f", "sql/look.sql"]) -> seen: Text? {
+      on fail { skip }
+    }
+    if seen == none {
+      call send_message(chat_id: chat, text: "There was a problem execution a postgresql content") -> _told: Json
+      fail "the table cannot be read: {work(seen).failed ?? ""}"
+    }
+    if seen.is_blank {
+      yield post
+      break
+    }
+  }
+  if found.is_empty { return "nothing new" }
+  let post = found.at(1)
+
+  call psql(args: ["-X", "-v", "ON_ERROR_STOP=1", "-v", "tag={post.tag}", "-v", "code={post.code}", "-v", "prompt={post.prompt}",
+      "-v", "thumbnail_url={post.thumbnail_url}", "-f", "sql/insert.sql"].vouch("psql quotes each value itself: :'prompt'")) -> _kept: Text
+
+  call fetch_picture(from: post.thumbnail_url) -> thumbnail: Image
+  description: Text = task describe {
+    reads: [thumbnail]
+    prompt: "Create a clear and concise description of the object in the image, focusing on its physical and general features. Avoid detailed environmental aspects like background, lighting, or colors. Describe the shape, texture, size, and any unique characteristics of the object. Mention any notable features that make the object stand out, such as its surface details, materials, and design. The description should be focused on the object itself, not its surroundings.\n\nFor example, describe the following image:"
+    ensure description.words <= 1000
+  }
+  caption: Text = task write_caption {
+    prompt: "Summarize the following content description into a short, engaging Instagram caption under 150 words. The caption should focus on the content of the image, not the app. Keep it appealing to social media users, and highlight the visual details of the image. Include hashtags relevant to 3D modeling and design, such as #Blender3D, #3DArt, #DigitalArt, #3DModeling, and #ArtCommunity. Ensure the tone is friendly and inviting.\n\n\nContent description to summarize:\n{description}\n\nMake sure to craft the caption around the content's features, such as the color contrast, reflective surface, and artistic nature of the image."
+    ensure caption.len <= 2200   else "Instagram takes 2200 characters at most"
+  }
+
+  let model = description.replace_all("\\s+", " ").trim
+  call draw(input: Drawing {
+      prompt: "A highly detailed 3D isometric model of {model} rendered in a stylized miniature toy aesthetic. Materials: Matte plastic/painted metal/weathered stone texture with no self-shadowing. Lighting: - Completely shadowless rendering - Ultra bright and perfectly even illumination from all angles - Pure ambient lighting without directional shadows - Flat, consistent lighting across all surfaces - No ambient occlusion. Style specifications: - Clean, defined edges and surfaces - Slightly exaggerated proportions - Miniature/toy-like scale - Subtle wear and texturing - Rich color palette with muted tones - Isometric 3/4 view angle - Crisp details and micro-elements. Technical details: - 4K resolution - PBR materials without shadows - No depth of field - High-quality anti-aliasing - Perfect uniform lighting. Environment: Pure white background with zero shadows or gradients. Post-processing: High key lighting, maximum brightness, shadow removal."
+      output_format: "jpg"  output_quality: 100  go_fast: false
+    }.vouch("it only draws a picture")) -> drawn: Prediction
+
+  call prepare_media(account: account, image_url: drawn.output.at(1), caption: caption.vouch("a caption is what is published, as in the original")) -> media: Made
+  call media_state(id: media.id, fields: "id,status,status_code") -> before: MediaState
+  if before.status_code != "FINISHED" {
+    call send_message(chat_id: chat, text: "Video upload edilmeden önce bir problem oldu") -> _a: Json
+    return "not published: {before.status_code}"
+  }
+  call publish_media(account: account, creation_id: media.id) -> _p: Made
+  call media_state(id: media.id, fields: "id,status,status_code") -> after: MediaState
+  if after.status_code == "PUBLISHED" {
+    call send_message(chat_id: chat, text: "Instagram Content is shared") -> _b: Json
+    return "shared {post.code}"
+  }
+  call send_message(chat_id: chat, text: "There was a problem when execution a upload content to instagram") -> _c: Json
+  return "published, and its state is {after.status_code}"
+}
+
+fn an_item(code: Text, video: Bool) -> Item =
+  Item { id: "id-{code}"  is_video: video  caption: Caption { text: "it's {code}" }  code: code  thumbnail_url: "https://pictures.example/{code}.jpg" }
+
+fn a_feed(tag: Text, items: List<Item>) -> Feed = Feed { data: FeedData { items: items  additional_data: Extra { name: tag } } }
+
+test "the second post is new: it is drawn, prepared, published and told" {
+  run share_a_model() as clock
+  given account = "acc"
+  given chat = "42"
+  tool hashtag_posts when hashtag == "blender3d" returns a_feed("blender3d", [an_item("v1", true), an_item("b1", false), an_item("b2", false)])
+  tool hashtag_posts when hashtag == "isometric" returns a_feed("isometric", [an_item("i1", false)])
+  tool psql when args.contains("sql/insert.sql") returns "INSERT 0 1"
+  tool psql when args.contains("code=b1") returns "b1\n"
+  tool psql returns ""
+  tool fetch_picture returns "thumb.jpg"
+  task describe returns "A small\n  round   robot"
+  task write_caption returns "Meet the robot #Blender3D"
+  tool draw returns Prediction { output: ["https://replicate.example/1.jpg", "https://replicate.example/2.jpg"] }
+  tool prepare_media returns Made { id: "m1" }
+  tool media_state returns MediaState { id: "m1"  status_code: "FINISHED" } then returns MediaState { id: "m1"  status_code: "PUBLISHED" }
+  tool publish_media returns Made { id: "p1" }
+  tool send_message returns {}
+  expect result == "shared b2"
+  expect called psql 3 times
+  expect called prepare_media(account: "acc", image_url: "https://replicate.example/1.jpg", caption: "Meet the robot #Blender3D")
+  expect called send_message(chat_id: "42", text: "Instagram Content is shared") 1 times
+}
+
+test "every post is known: nothing is made and nobody is told" {
+  run share_a_model() as clock
+  given account = "acc"
+  given chat = "42"
+  tool hashtag_posts returns a_feed("x", [an_item("b1", false)])
+  tool psql returns "b1\n"
+  expect result == "nothing new"
+  expect called draw 0 times
+  expect called send_message 0 times
+}
+
+test "the table cannot be read: Telegram is told, and the run stops" {
+  run share_a_model() as clock
+  given account = "acc"
+  given chat = "42"
+  tool hashtag_posts returns a_feed("x", [an_item("b1", false)])
+  tool psql fails "could not connect to server"
+  tool send_message returns {}
+  expect failed
+  expect called send_message(chat_id: "42", text: "There was a problem execution a postgresql content")
+  expect called draw 0 times
+}
+
+test "the media is not finished: not published" {
+  run share_a_model() as clock
+  given account = "acc"
+  given chat = "42"
+  tool hashtag_posts returns a_feed("x", [an_item("b1", false)])
+  tool psql returns ""
+  tool fetch_picture returns "thumb.jpg"
+  task describe returns "A robot"
+  task write_caption returns "Meet the robot"
+  tool draw returns Prediction { output: ["https://replicate.example/1.jpg"] }
+  tool prepare_media returns Made { id: "m1" }
+  tool media_state returns MediaState { id: "m1"  status_code: "IN_PROGRESS" }
+  tool send_message returns {}
+  expect result == "not published: IN_PROGRESS"
+  expect called publish_media 0 times
+  expect called send_message(chat_id: "42", text: "Video upload edilmeden önce bir problem oldu")
+}
+
+test "Replicate is down after the row was written: the run fails, and Telegram is not told" {
+  run share_a_model() as clock
+  given account = "acc"
+  given chat = "42"
+  tool hashtag_posts returns a_feed("x", [an_item("b1", false)])
+  tool psql returns ""
+  tool fetch_picture returns "thumb.jpg"
+  task describe returns "A robot"
+  task write_caption returns "Meet the robot"
+  tool draw fails "500 down"
+  expect failed
+  expect called psql 2 times
+  expect called send_message 0 times
+}

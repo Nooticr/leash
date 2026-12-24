@@ -1,0 +1,349 @@
+// Six small programs in which an agent and a page work on the same thing: the page is sent what
+// changes while the agent works, and does what only a page can do when the agent asks it to.
+
+use roles { owner, client }
+
+import "page.js" as page_js
+
+type Role = "user" | "assistant"
+type StepStatus = "pending" | "completed"
+type SkillLevel = "Beginner" | "Intermediate" | "Advanced"
+type Preference = "High Protein" | "Low Carb" | "Spicy" | "Budget-Friendly" | "One-Pot Meal" | "Vegetarian" | "Vegan"
+type CookingTime = "5 min" | "15 min" | "30 min" | "45 min" | "60+ min"
+
+type Message { role: Role, content: Text }
+type Said { role: Role, text: Text }
+type Step { description: Text, status: StepStatus }
+type Choice { description: Text, enabled: Bool }
+type Review { accepted: Bool, steps: List<Choice>? }
+
+type Ingredient {
+  /// The icon: the emoji itself (🥕), never its code
+  icon:   Text?
+  name:   Text
+  amount: Text
+}
+type Recipe {
+  skill_level:         SkillLevel?
+  special_preferences: List<Preference>?
+  cooking_time:        CookingTime?
+  ingredients:         List<Ingredient>?
+  instructions:        List<Text>?
+}
+
+agent gpt {
+  provider: openai
+  model:    "gpt-6.1-terra"
+  key:      OPENAI_API_KEY
+  on fail transient { retry 3 backoff 1s }
+  on fail { retry 1  notify owner "No answer: {failure_reason}"  abort }
+}
+
+agent planner from gpt {
+  system: """
+    When planning use tools only, without any other messages.
+    IMPORTANT:
+    - Use the `create_plan` tool to set the initial state of the steps
+    - Use the `update_plan_step` tool to update the status of each step
+    - Do NOT repeat the plan or summarise it in a message
+    - Do NOT confirm the creation or updates in a message
+    - Do NOT ask the user for additional information or next steps
+    Only one plan can be active at a time, so do not call the `create_plan` tool
+    again until all the steps in current plan are completed.
+    """
+}
+
+agent task_planner from gpt {
+  system: """
+    When planning tasks use tools only, without any other messages.
+    IMPORTANT:
+    - Use the `generate_task_steps` tool to display the suggested steps to the user
+    - Never repeat the plan, or send a message detailing steps
+    - If accepted, confirm the creation of the plan and the number of selected (enabled) steps only
+    - If not accepted, ask the user for more information, DO NOT use the `generate_task_steps` tool again
+    """
+}
+
+fn before(messages: List<Message>) -> List<Said> =
+  messages.take(messages.len - 1).map(m => Said { role: m.role, text: m.content })
+
+fn asked(messages: List<Message>) -> Text = messages.last?.content ?? ""
+
+/// A recipe with nothing missing.
+fn full(r: Recipe) -> Recipe = Recipe {
+  skill_level:         r.skill_level ?? "Beginner"
+  special_preferences: r.special_preferences ?? []
+  cooking_time:        r.cooking_time ?? "5 min"
+  ingredients:         (r.ingredients ?? []).map(i => Ingredient { icon: i.icon ?? "ingredient", name: i.name, amount: i.amount })
+  instructions:        r.instructions ?? []
+}
+
+// ---- Agentic chat ---------------------------------------------------------------------------
+
+/// The current time in ISO format, in a time zone.
+workflow current_time(timezone: Text = "UTC") -> Text {
+  let at = now()
+  let local = "{at.day_in(timezone)}T{at.time_in(timezone)}:{at.slice(18, 2)}"
+  let ahead = at.minutes_until("{local}Z")
+  let sign = if ahead < 0 { "-" } else { "+" }
+  return "{local}{sign}{(ahead.abs / 60).padded(2)}:{(ahead.abs % 60).padded(2)}"
+}
+
+test "the time, in ISO format" {
+  run current_time(timezone: "America/New_York") as client
+  clock "2027-01-14T09:00:07Z"
+  expect result == "2027-01-14T04:00:07-05:00"
+  run current_time() as client
+  expect result.ends_with("+00:00")
+  run current_time(timezone: "Asia/Kolkata") as client
+  expect result.ends_with("+05:30")
+}
+
+/// Sets the background color of the person's window.
+workflow background(color: Text) -> Text {
+  ask client -> done: Bool { label: "background"  show: { background: color } }
+  return if done { "the background is {color}" } else { "the page could not do it" }
+}
+
+workflow agentic_chat(messages: List<Message>) -> Text {
+  expose "/agentic_chat" as client { open: yes  limit: 60 per minute  streams: [reply] }
+  access { run: [client, owner]  decide: [client, owner] }
+  agent: gpt
+  task reply -> answer: Text {
+    history: before(messages)
+    prompt:  "{asked(messages)}"
+    tools:   [current_time, background]
+    ensure answer.exists
+  }
+  return answer
+}
+
+// ---- Agentic generative UI ------------------------------------------------------------------
+
+/// Create a plan with multiple steps, from their descriptions.
+workflow create_plan(steps: List<Text>) -> Text {
+  say { type: "STATE_SNAPSHOT", snapshot: { steps: steps.map(s => Step { description: s, status: "pending" }) } }.to_json
+  return "the plan has {steps.len} steps"
+}
+
+/// Update one step of the plan: its index from 0, and what changes of it.
+workflow update_plan_step(index: Int, description: Text? = none, status: StepStatus? = none) -> Text {
+  let renamed = if description == none { [] } else { [{ op: "replace", path: "/steps/{index}/description", value: "{description}" }] }
+  let moved = if status == none { [] } else { [{ op: "replace", path: "/steps/{index}/status", value: "{status}" }] }
+  say { type: "STATE_DELTA", delta: renamed + moved }.to_json
+  return "step {index} is updated"
+}
+
+workflow agentic_generative_ui(messages: List<Message>) -> Text {
+  expose "/agentic_generative_ui" as client { open: yes  limit: 60 per minute  streams: [plan] }
+  access { run: [client, owner]  decide: [client, owner] }
+  agent: planner
+  task plan -> answer: Text? {
+    history: before(messages)
+    prompt:  "{asked(messages)}"
+    tools:   [create_plan, update_plan_step]
+    ensure answer == none || answer.exists    // it may well say nothing
+  }
+  return answer ?? ""
+}
+
+// ---- Human in the loop ----------------------------------------------------------------------
+
+/// Shows the suggested steps to the user, who turns some off, and accepts or refuses.
+workflow generate_task_steps(steps: List<Text>) -> Review {
+  ask client -> review: Review {
+    label: "steps"
+    show:  steps.map(s => Choice { description: s, enabled: true })
+  }
+  return review
+}
+
+workflow human_in_the_loop(messages: List<Message>) -> Text {
+  expose "/human_in_the_loop" as client { open: yes  limit: 60 per minute  streams: [reply] }
+  access { run: [client, owner]  decide: [client, owner] }
+  agent: task_planner
+  task reply -> answer: Text {
+    history: before(messages)
+    prompt:  "{asked(messages)}"
+    tools:   [generate_task_steps]
+    ensure answer.exists
+  }
+  return answer
+}
+
+// ---- Predictive state updates ---------------------------------------------------------------
+
+workflow predictive_state_updates(messages: List<Message>, document: Text = "") -> Text {
+  expose "/predictive_state_updates" as client { open: yes  limit: 60 per minute  streams: [write, sum_up] }
+  access { run: [client, owner]  decide: [client, owner] }
+  agent: gpt
+  task write -> written: Text {
+    history: before(messages)
+    prompt:  """
+      You are a helpful assistant for writing documents.
+      Answer with the whole document and nothing else.
+      This is the current document:
+      {document}
+
+      {asked(messages)}
+      """
+    ensure written.exists
+  }
+  ask client -> accepted: Bool { label: "document"  show: written }
+  if !accepted { return "What would you like me to change?" }
+  say { type: "STATE_SNAPSHOT", snapshot: { document: written } }.to_json
+  task sum_up -> summary: Text {
+    prompt: """
+      In 2 sentences at most, summarize the changes from the first document to the second. Do not repeat it.
+      First: {document}
+      Second: {written}
+      """
+    ensure summary.sentences.len <= 2
+  }
+  return summary
+}
+
+// ---- Shared state ---------------------------------------------------------------------------
+
+/// Display the recipe to the user.
+workflow display_recipe(recipe: Recipe) -> Text {
+  say { type: "STATE_SNAPSHOT", snapshot: { recipe: full(recipe) } }.to_json
+  return "displayed"
+}
+
+workflow shared_state(messages: List<Message>, recipe: Recipe = {}) -> Text {
+  expose "/shared_state" as client { open: yes  limit: 60 per minute  streams: [cook] }
+  access { run: [client, owner]  decide: [client, owner] }
+  agent: gpt
+  task cook -> answer: Text {
+    history: before(messages)
+    prompt:  """
+      You are a helpful assistant for creating recipes.
+      IMPORTANT:
+      - Create a complete recipe using the existing ingredients
+      - Append new ingredients to the existing ones
+      - Use the `display_recipe` tool to present the recipe to the user
+      - Do NOT repeat the recipe in the message, use the tool instead
+      - Do NOT run the `display_recipe` tool multiple times in a row
+      Once you have created the updated recipe and displayed it to the user,
+      summarise the changes in one sentence, don't describe the recipe in
+      detail or send it as a message to the user.
+      The current state of the recipe is:
+      {full(recipe).to_json}
+
+      {asked(messages)}
+      """
+    tools:   [display_recipe]
+    ensure answer.sentences.len == 1
+  }
+  return answer
+}
+
+// ---- Tool based generative UI ---------------------------------------------------------------
+
+/// Displays a haiku in English and Japanese, three lines each, and gives what the user said of it.
+workflow generate_haiku(japanese: List<Text>, english: List<Text>) -> Text {
+  ask client -> kept: Bool { label: "haiku"  show: { japanese: japanese, english: english } }
+  return if kept { "the user keeps it" } else { "the user does not want it" }
+}
+
+workflow tool_based_generative_ui(messages: List<Message>) -> Text {
+  expose "/tool_based_generative_ui" as client { open: yes  limit: 60 per minute  streams: [reply] }
+  access { run: [client, owner]  decide: [client, owner] }
+  agent: gpt
+  task reply -> answer: Text {
+    history: before(messages)
+    prompt:  "{asked(messages)}"
+    tools:   [generate_haiku]
+    ensure answer.exists
+  }
+  return answer
+}
+
+// ---- The page -------------------------------------------------------------------------------
+
+workflow page() -> Text {
+  route get "/" as client { open: yes  limit: 120 per minute  reply: html  scripts: [page_js] }
+  access { run: [client, owner]  decide: [owner] }
+  return "<!doctype html><title>Six examples</title><select id=which></select><form id=say><input id=q required><button>Send</button></form><pre id=state></pre><div id=log></div>"
+}
+
+// ---- Tests ----------------------------------------------------------------------------------
+
+test "chat: the time in a zone, then the page changes its colour" {
+  run agentic_chat(messages: [{ role: "user", content: "What is the time in New York? Then make it red." }]) as client
+  clock "2027-01-14T09:00:00Z"
+  task reply calls current_time(timezone: "America/New_York") then calls background(color: "red") then returns "It is 4 in the morning, and red."
+  answer done with provide true
+  expect event workflow.done in current_time
+  expect result == "It is 4 in the morning, and red."
+}
+
+test "chat: a zone that does not exist is told to the agent, and the chat goes on" {
+  run agentic_chat(messages: [{ role: "user", content: "Time on Mars?" }]) as client
+  task reply calls current_time(timezone: "Mars/Olympus") then returns "I know no such zone."
+  expect result == "I know no such zone."
+}
+
+test "chat: the model does not answer: the run fails and the owner hears" {
+  run agentic_chat(messages: [{ role: "user", content: "Hello" }]) as client
+  task reply fails "401 bad key"
+  expect failed
+  expect notified owner "No answer"
+}
+
+test "plan: the page is sent the plan, then only what changes" {
+  run agentic_generative_ui(messages: [{ role: "user", content: "Go to Mars" }]) as client
+  task plan calls create_plan(steps: ["Build", "Fly"]) then calls update_plan_step(index: 0, status: "completed") then returns ""
+  expect said "STATE_SNAPSHOT"
+  expect said "/steps/0/status"
+  expect !said "/steps/0/description"
+  expect done
+}
+
+test "steps: one is turned off, and the rest accepted" {
+  run human_in_the_loop(messages: [{ role: "user", content: "Clean a car" }]) as client
+  task reply calls generate_task_steps(steps: ["Wash", "Dry", "Wax"]) then returns "The plan is made, with 2 steps."
+  answer review with provide { accepted: true, steps: [{ description: "Wash", enabled: true }, { description: "Dry", enabled: true }, { description: "Wax", enabled: false }] }
+  expect result.contains("2 steps")
+}
+
+test "steps: refused" {
+  run human_in_the_loop(messages: [{ role: "user", content: "Clean a car" }]) as client
+  task reply calls generate_task_steps(steps: ["Wash"]) then returns "What should it have instead?"
+  answer review with provide { accepted: false }
+  expect result == "What should it have instead?"
+}
+
+test "document: accepted, and summed up" {
+  run predictive_state_updates(messages: [{ role: "user", content: "Complete my story" }], document: "Bruce was a good dog,") as client
+  task write returns "Bruce was a good dog, and he slept all day."
+  answer accepted with provide true
+  task sum_up returns "The story now has an end."
+  expect result == "The story now has an end."
+  expect told write "Bruce was a good dog,"
+}
+
+test "document: refused, it asks what to change and writes nothing" {
+  run predictive_state_updates(messages: [{ role: "user", content: "Complete my story" }]) as client
+  task write returns "Bruce ran."
+  answer accepted with provide false
+  expect result == "What would you like me to change?"
+  expect !said "STATE_SNAPSHOT"
+}
+
+test "recipe: what is missing has its default, and the page is sent the whole" {
+  run shared_state(messages: [{ role: "user", content: "Improve it" }], recipe: { ingredients: [{ name: "Carrot", amount: "3" }] }) as client
+  task cook calls display_recipe(recipe: { ingredients: [{ name: "Carrot", amount: "3" }, { name: "Salt", amount: "1 pinch" }], instructions: ["Boil"] }) then returns "I added salt."
+  expect told cook "Beginner"
+  expect told cook "ingredient"
+  expect said "5 min"
+  expect result == "I added salt."
+}
+
+test "haiku: shown in two languages, and kept" {
+  run tool_based_generative_ui(messages: [{ role: "user", content: "Generate a haiku about formula 1" }]) as client
+  task reply calls generate_haiku(japanese: ["一", "二", "三"], english: ["one", "two", "three"]) then returns "There it is."
+  answer kept with provide true
+  expect result == "There it is."
+}

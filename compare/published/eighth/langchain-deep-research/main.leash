@@ -1,0 +1,201 @@
+// Deep research: an orchestrator plans, sends researchers out at the same time, looks at what
+// they bring, may send more, then writes one report with its sources and checks it against the request.
+
+use roles { owner }
+use tools { write_file, read_file, fetch_page }
+
+agent orchestrator {
+  provider: anthropic  model: "claude-sonnet-5-5"     // for Gemini: provider: openai  url: ...  model: "gemini-3-pro-preview"
+  system: """
+    You coordinate research: you plan it, give topics to researchers, and put together what they find. You never research yourself.
+    One researcher is the rule: "What is quantum computing?", "List the top 10 coffee shops in San Francisco",
+    "Research context engineering for AI agents" are one topic each. Give several topics only where the request compares
+    things by name (one topic for each of them) or has parts that are clearly apart, such as three continents.
+    """
+}
+
+agent researcher {
+  provider: anthropic  model: "claude-sonnet-5-5"  max_turns: 8
+  system: """
+    You are a research assistant. Use the search tool to gather information on the topic you are given, in series or in
+    parallel. Begin with broad searches; after each, ask what you found and what is missing; then narrow.
+    Simple topics: 2 or 3 searches. Complex ones: up to 5. Always stop after 5.
+    Stop at once when you can answer fully, when you have three relevant sources, or when the last two searches said the same.
+    Answer with clear headings and detailed explanations, cite sources inline as [1], [2], and end with a section
+    "### Sources" that lists each numbered source with its title and its URL.
+    """
+}
+
+// ---- search ----
+
+type Topic = "general" | "news" | "finance"
+type Hit { title: Text untrusted, url: Url untrusted }
+type Hits { results: List<Hit>? }
+
+api tavily {
+  url: TAVILY_API                 // https://api.tavily.com
+  key: TAVILY_API_KEY
+  tool discover(query: Text, max_results: Int, topic: Topic) -> Hits reads post "/search" "Pages of the web on a query."
+}
+
+/// Search the web for information on a given query. Finds pages with Tavily, then gives their whole text as markdown.
+workflow tavily_search(
+  /// Search query to execute
+  query: Text,
+  max_results: Int = 1,
+  topic: Topic = "general"
+) -> Text {
+  call discover(query: query, max_results: max_results, topic: topic) -> found: Hits
+  pages = for hit in found.results ?? [] {
+    call fetch_page(url: hit.url) -> page: Text? { within: 10s  on fail { skip } }
+    yield "## {hit.title}\n**URL:** {hit.url}\n\n{page ?? "Error fetching {hit.url}: {work(page).failed ?? "?"}"}\n---"
+  }
+  return "Found {pages.len} result(s) for '{query}':\n\n{pages.join("\n")}"
+}
+
+// ---- what the report must be ----
+
+/// The lines "[1] Title: URL" under "### Sources".
+fn listed(report: Text) -> List<Text> = report.section("Sources").lines.filter(l => l.matches("^\\[[0-9]+\\] .+: https?://"))
+fn numbers(report: Text) -> List<Int> = listed(report).map(l => (l.capture("^\\[([0-9]+)\\]") ?? "0").int ?? 0)
+fn addresses(report: Text) -> List<Text> = listed(report).map(l => l.capture("(https?://.+)$") ?? l)
+fn cited(report: Text) -> List<Int> = report.find_all("\\[([0-9]+)\\]").map(n => n.int ?? 0).unique
+
+// ---- the research ----
+
+type Plan { todos: List<Text>, topics: List<Text> }
+type Next { enough: Bool, topics: List<Text> }
+type Seen { missing: List<Text> }
+
+main(question: Text, at_a_time: Int = 3, rounds: Int = 3) -> Text {
+  agent: orchestrator
+  expose "/research" as owner { describe: "A report on one question, with its sources"  key: RESEARCH_KEY  page: yes  streams: write }
+  on fail { retry 1  notify owner "No report on: {question} ({failure_reason})"  abort }
+  let me = run_id()
+  let folder = "out/{me}"
+
+  task plan -> plan: Plan {
+    goal: "Break this request down into a short todo list, similar work in one line, and name the topics to research first (one, or one for each thing compared): {question}"
+    ensure plan.todos.len >= 1
+    ensure plan.topics.len >= 1 && plan.topics.len <= at_a_time * rounds else "one to {at_a_time * rounds} topics"
+  }
+  say "To do:\n{plan.todos.map(t => "- {t}").join("\n")}"
+  call write_file(path: "{folder}/research_request.md", text: question) -> _: Text
+
+  findings = repeat until next.enough || next.topics.is_empty || round >= rounds untold {
+    brought = for topic in previous(next)?.topics ?? plan.topics parallel at_a_time isolated as lost {
+      task look_up -> found: Text {
+        by: researcher
+        goal: "Research this topic: {topic}. For context, today's date is {today}."
+        tools: [tavily_search(max_results: 1, topic: "general")]
+        ensure found.contains("### Sources") else "ends with ### Sources, each source with its title and URL"
+      }
+      yield "# {topic}\n{found}"
+    }
+    let so_far = (previous(so_far) ?? []) + brought
+    say "Round {round}: {brought.len} researcher(s) back, {lost.len} lost"
+    task judge_findings -> next: Next {
+      goal: """
+        The request: {question}
+        What the researchers brought:
+        {so_far.join("\n\n")}
+        Is it enough to answer fully? If not, name what to research next (at most {at_a_time} topics), leaving out what is already here.
+        """
+      ensure next.topics.len <= at_a_time
+      ensure next.enough || next.topics.len >= 1 else "not enough: say what to look for"
+    }
+    yield so_far
+  }
+
+  final = repeat up to 2 until seen.missing.is_empty || round == 2 {
+    task write -> report: Text {
+      goal: """
+        Write the final report on this request: {question}
+
+        From these findings:
+        {findings.join("\n\n")}
+
+        {if previous(seen) != none { "The last draft left out: {previous(seen)?.missing?.join("; ")}" } else { "" }}
+
+        For a comparison: introduction, an overview of each, a detailed comparison, a conclusion. For a list or a ranking:
+        the items with their details, no introduction. For an overview: the overview, its key concepts one after the other,
+        a conclusion. ## for sections, ### for subsections; paragraphs rather than bullets; detailed.
+        A professional report: nothing on yourself or on how it was made.
+        Cite inline as [1], [2]. Each URL has one number across all the findings, from 1 without a gap.
+        End with "### Sources", one line for each: [1] Title: URL
+        """
+      ensure listed(report).len >= 1                                    else "ends with ### Sources, a line for each: [1] Title: URL"
+      ensure numbers(report) == range(1, listed(report).len)            else "the sources are numbered 1, 2, 3 without a gap"
+      ensure addresses(report).unique.len == addresses(report).len      else "each URL is listed once"
+      ensure cited(report).all(n => numbers(report).contains(n))      else "every number cited is in the sources"
+      ensure !report.lower.contains_any(["i found", "i researched"])    else "nothing on yourself"
+    }
+    let kept = report.vouch("a text for a person to read, written in a file of its own folder")
+    call write_file(path: "{folder}/final_report.md", text: kept) -> _: Text
+    call read_file(path: "{folder}/research_request.md") -> request: Text
+    task verify -> seen: Seen {
+      goal: "Name every aspect of this request the report does not address, or none.\nThe request: {request}\n\nThe report:\n{report}"
+      ensure seen.missing.len <= 10
+    }
+    yield report
+  }
+  return final
+}
+
+fn a_report(title: Text) -> Text = "# {title}\n## Overview\nIt holds [1], and more [2].\n### Sources\n[1] A paper: https://a.example/p\n[2] A study: https://b.example/s"
+
+test "one topic, one round: the request and the report are kept, each source once" {
+  run main(question: "What is quantum computing?") as owner
+  given me = "r-1"
+  clock "2026-12-24T09:00:00Z"
+  task plan returns Plan { todos: ["Research it", "Write"], topics: ["quantum computing"] }
+  task look_up calls tavily_search(query: "quantum computing overview") returns "# Found\nQubits [1].\n### Sources\n[1] A paper: https://a.example/p"
+  tool discover returns Hits { results: [Hit { title: "A paper", url: "https://a.example/p" }] }
+  tool fetch_page returns "Qubits hold two states."
+  task judge_findings returns Next { enough: true, topics: [] }
+  task write returns a_report("Quantum computing")
+  tool write_file returns "written"
+  tool read_file returns "What is quantum computing?"
+  task verify returns Seen { missing: [] }
+  expect done
+  expect result.contains("### Sources")
+  expect called discover(query: "quantum computing overview", max_results: 1, topic: "general") 1 time
+  expect called write_file(path: "out/r-1/research_request.md", text: "What is quantum computing?")
+  expect called write_file(path: "out/r-1/final_report.md")
+  expect told look_up "today's date is 2026-12-24"
+}
+
+test "a comparison: three at once, a round more for what is missing, and the first draft's numbers are refused" {
+  run main(question: "Compare OpenAI, Anthropic and DeepMind on safety") as owner
+  task plan returns Plan { todos: ["One each", "Compare"], topics: ["OpenAI", "Anthropic", "DeepMind"] }
+  task look_up when topic == "DeepMind" && round == 1 fails "529 overloaded"
+  task look_up when topic == "DeepMind" returns "Late facts [1].\n### Sources\n[1] C: https://c.example/s"
+  task look_up returns "Facts [1].\n### Sources\n[1] A paper: https://a.example/p"
+  task judge_findings when round == 1 returns Next { enough: false, topics: ["DeepMind"] }
+  task judge_findings returns Next { enough: true, topics: [] }
+  task write returns "## All\nBoth [1] [3].\n### Sources\n[1] A: https://a.example/p\n[3] B: https://a.example/p" then returns a_report("Safety")
+  tool write_file returns "written"
+  tool read_file returns "Compare OpenAI, Anthropic and DeepMind on safety"
+  task verify returns Seen { missing: [] }
+  expect done
+  expect said "Round 1: 2 researcher(s) back, 1 lost"
+  expect said "Round 2: 1 researcher(s) back, 0 lost"
+  expect told write "without a gap"
+  expect !told look_up "Facts"
+}
+
+test "a page that cannot be read leaves its error in the results" {
+  run tavily_search(query: "tea")
+  tool discover returns Hits { results: [Hit { title: "Tea", url: "https://a.example/t" }, Hit { title: "Leaves", url: "https://b.example/l" }] }
+  tool fetch_page when url == "https://a.example/t" fails "403 forbidden"
+  tool fetch_page returns "# Leaves"
+  expect result.starts_with("Found 2 result(s) for 'tea':")
+  expect result.contains("Error fetching https://a.example/t:")
+  expect result.contains("## Leaves\n**URL:** https://b.example/l\n\n# Leaves\n---")
+}
+
+test "a search that fails is not hidden" {
+  run tavily_search(query: "tea")
+  tool discover fails "401 bad key"
+  expect failed "401"
+}

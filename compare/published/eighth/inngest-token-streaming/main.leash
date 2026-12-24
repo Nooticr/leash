@@ -1,0 +1,120 @@
+// A chat whose answers are read while they are written, from a run that does
+// not depend on the connection of whoever reads it.
+
+use roles { owner, browser }
+
+import "chat.js" as chat_js
+
+type Role = "user" | "assistant"
+type ChatMessage { role: Role, content: Text }
+type Said { role: Role, text: Text }
+
+agent haiku {
+  provider:   anthropic
+  model:      "claude-haiku-4-5"
+  key:        ANTHROPIC_API_KEY
+  system:     "You are a helpful weather assistant. Look the weather up with your tools before you answer."
+  max_tokens: 16384
+  max_turns:  10
+  on fail transient { retry 3 backoff 2s }
+  on fail { retry 3  notify owner "A chat turn failed: {failure_reason}"  abort }
+}
+
+agent opus from haiku { model: "claude-opus-4-8" }
+
+signal stopped: Text
+
+api weather {
+  url: WEATHER_URL
+  tool forecast(place: Text) -> Json get "/forecast" "The current weather and the forecast of a place."
+}
+
+/// The current weather and the forecast of a place.
+workflow get_weather(place: Text) -> Text {
+  say { type: "tool.called", name: "get_weather", input: { place: place } }.to_json
+  call forecast(place: place) -> found: Json
+  say { type: "tool.result", name: "get_weather", output: found }.to_json
+  return found.to_json
+}
+
+workflow chat(sessionId: Text, messages: List<ChatMessage>) -> Text {
+  expose "/api/chat" as browser {
+    open:    yes
+    limit:   30 per minute
+    streams: [reply]
+  }
+  access { run: [browser, owner]  decide: [owner] }
+  let variant = random(1, 2)
+  let writer = if variant == 1 { haiku } else { opus }
+  race {
+    task reply -> answer: Text {
+      by:      writer
+      history: messages.take(messages.len - 1).map(m => Said { role: m.role, text: m.content })
+      prompt:  "{messages.last?.content ?? ""}"
+      tools:   [get_weather]
+      ensure answer.exists
+    }
+  } or {
+    wait for signal stopped where s == sessionId -> s
+    say { type: "run.stopped" }.to_json
+  }
+  return work(reply).so_far
+}
+
+/// The stop button.
+workflow stop(sessionId: Text) -> Text {
+  route post "/api/stop" as browser { open: yes  limit: 60 per minute }
+  access { run: [browser, owner]  decide: [owner] }
+  emit stopped(sessionId)
+  return "stopped"
+}
+
+/// The page.
+workflow page() -> Text {
+  route get "/" as browser { open: yes  reply: html  scripts: [chat_js] }
+  access { run: [browser, owner]  decide: [owner] }
+  return "<!doctype html><title>Chat</title><div id=log></div><form id=ask><input id=q required><button id=send>Send</button><button id=stop type=button disabled>Stop</button></form>"
+}
+
+test "the tools are called, and the answer is told" {
+  run chat(sessionId: "s1", messages: [{ role: "user", content: "Weather in Omaha?" }]) as browser
+  task reply calls get_weather(place: "Omaha") calls get_weather(place: "Lincoln") then returns "Snow in both."
+  tool forecast returns { c: -3, sky: "snow" }
+  expect result == "Snow in both."
+  expect called forecast 2 times
+  expect said "tool.called"
+  expect said "tool.result"
+  expect told reply "Weather in Omaha?"
+}
+
+test "the model is down three times: the turn is written again" {
+  run chat(sessionId: "s1", messages: [{ role: "user", content: "Hi" }]) as browser
+  task reply fails "529 overloaded" then fails "529 overloaded" then fails "529 overloaded" then returns "Hello."
+  later 1m
+  expect result == "Hello."
+}
+
+test "the model refuses the key: the run fails, and the owner hears" {
+  run chat(sessionId: "s1", messages: [{ role: "user", content: "Hi" }]) as browser
+  task reply fails "401 bad key"
+  expect failed
+  expect notified owner "failed"
+}
+
+test "stopped midway, it gives what had come, and another session goes on" {
+  run chat(sessionId: "s1", messages: [{ role: "user", content: "A long report" }]) as browser
+  task reply takes 30s so_far "Once it" returns "never seen"
+  signal stopped("another")
+  expect waiting
+  signal stopped("s1")
+  expect result == "Once it"
+  expect said "run.stopped"
+}
+
+test "what was said before comes from the page" {
+  run chat(sessionId: "s1", messages: [
+      { role: "user", content: "I live in Omaha" }, { role: "assistant", content: "Noted" }, { role: "user", content: "Weather?" },
+  ]) as browser
+  task reply returns "Snow."
+  expect told reply "I live in Omaha"
+}
