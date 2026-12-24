@@ -3707,7 +3707,18 @@ fn play_run<'f>(
                 } else if times > 0 {
                     None
                 } else {
-                    Some(format!("`{task}`'s agent was never told \"{text}\""))
+                    // It read it all the same, in what a tool answered or in
+                    // its own words: `told` is what the program says to it.
+                    let from = |who: &str| {
+                        let mut all = told.iter().flat_map(|x| &x.messages);
+                        all.any(|(w, m)| *w == who && m.contains(text.as_str()))
+                    };
+                    let hint = match (from("tool"), from("agent")) {
+                        (true, _) => ": a tool answered it, and `told` looks at what the program and the engine tell the agent (which tool was called, and with what, is `expect called`)",
+                        (_, true) => ": it wrote that itself, and `told` looks at what the program and the engine tell the agent",
+                        _ => "",
+                    };
+                    Some(format!("`{task}`'s agent was never told \"{text}\"{hint}"))
                 }
             }
             Expectation::Called(one) if one.len() == 1 && file.handlers.contains(&one[0].tool) => {

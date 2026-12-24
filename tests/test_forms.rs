@@ -1216,3 +1216,35 @@ main() -> Int {
     assert_eq!(all.len(), 1, "{}", all.join("\n"));
     assert!(all[0].contains("start w("), "{}", all[0]);
 }
+
+/// `expect told` that finds the words in what a tool answered says so.
+#[test]
+fn a_text_the_agent_read_elsewhere_is_said_to_be_there() {
+    let program = |text: &str| {
+        format!(
+            r#"api web {{ url: "https://w.example"  tool look(n: Int) -> Text get "/{{n}}" "Looks." }}
+agent a {{ provider: anthropic  model: "claude-haiku-5-5" }}
+main() {{
+  task t -> x: Text {{ by: a  goal: "Look it up."  tools: [look]  ensure x != "" }}
+  return x
+}}
+test "told" {{
+  tool look returns "the answer is blue"
+  task t calls look(n: 1) then returns "Blue it is"
+  run main()
+  expect told t "{text}"
+}}
+"#
+        )
+    };
+    let says = |text: &str| {
+        let p = leash::Program::parse(&program(text)).unwrap_or_else(|e| panic!("{e:?}"));
+        p.test()[0].failures.join("\n")
+    };
+    assert_eq!(says("Look it up."), "");
+    let of_tool = says("the answer is blue");
+    assert!(of_tool.contains("a tool answered it"), "{of_tool}");
+    let of_none = says("green");
+    assert!(of_none.contains("never told \"green\""), "{of_none}");
+    assert!(!of_none.contains("answered it"), "{of_none}");
+}
