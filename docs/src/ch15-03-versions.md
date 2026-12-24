@@ -106,13 +106,16 @@ the run is on:
    values and inside the same blocks: a loop that has begun, the branch an
    `if` took, a workflow `ensure` that passed, the type of an output, the
    settings and hooks of every workflow it has entered, and everything
-   declared outside workflows (agents, tools, types). Everything not reached
-   yet is free to change.
+   declared outside workflows (agents, tools, types). A `let` that stands
+   before a step the run has played, or before the one it waits at, is the
+   same too: the steps after it are to read the value the run went on with.
+   What was said (`say`, `notify`) and a `wait` that is over may be worded
+   anew. Everything not reached yet is free to change.
 2. **What it waits for is there, and compatible.** At the same address, the
    same kind of step. For a question: the same role, the same name for the
    answer, the same kind of answer and, for a value, the same type down to
    its fields. For a `wait`: nothing more; its moment is on record and
-   stays.
+   stays. For a `wait for signal`: the same step, written the same way.
 3. **Whoever asks may.** With `--as`, the rule for stopping a run applies:
    whoever began it, a role that may run the workflow, or one that decides
    in it.
@@ -240,8 +243,8 @@ policy {
   the most cautious holds.
 
 The proof is the one `leash migrate` makes, and nothing weaker. A run moves
-by itself only if it waits at a question or a `wait` (a run cut short goes
-on from where it is) and only if its own version was kept. The policy line
+by itself only if it waits at a question, a `wait` or a signal (a run cut
+short goes on from where it is) and only if its own version was kept. The policy line
 itself is not part of what a run is compared on, so a program can adopt it
 and move its runs in the same deployment.
 

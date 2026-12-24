@@ -258,7 +258,7 @@ fn verdict(program: &Program, runs: &Path, id: &str, from: &str) -> Verdict {
         Err(why) => stays(&workflow, why),
         Ok(p) if p.waiting.is_empty() => stays(
             &workflow,
-            vec!["it is not waiting at a question or a `wait` (it was cut short, or is held): it goes on from where it is, on its own version".into()],
+            vec!["it is not waiting at a question, a `wait` or a signal (it was cut short, or is held): it goes on from where it is, on its own version".into()],
         ),
         Ok(p) => Verdict {
             run: id.to_string(),

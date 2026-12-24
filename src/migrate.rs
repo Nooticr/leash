@@ -431,14 +431,106 @@ pub fn seal(file: &mut File) {
     }
 }
 
-type Places = HashMap<String, (String, u32)>;
+/// The places of one version of a program: what each is called and how it is
+/// written, and the `let`s worked out before it, which it may read.
+#[derive(Default)]
+struct Places {
+    at: HashMap<String, (String, u32)>,
+    /// Every `let`: its name, how it is written, and the one before it.
+    lets: Vec<(String, u32, Option<usize>)>,
+    /// The last `let` before each place.
+    before: HashMap<String, Option<usize>>,
+    last: Option<usize>,
+}
+
+impl Places {
+    fn insert(&mut self, at: String, what: (String, u32)) {
+        self.before.insert(at.clone(), self.last);
+        self.at.insert(at, what);
+    }
+    fn get(&self, at: &str) -> Option<&(String, u32)> {
+        self.at.get(at)
+    }
+    fn contains_key(&self, at: &str) -> bool {
+        self.at.contains_key(at)
+    }
+    /// The `let`s before a place, the first one first.
+    fn read_at(&self, at: &str) -> Vec<(&str, u32)> {
+        let mut out = vec![];
+        let mut next = self.before.get(at).copied().flatten();
+        while let Some(i) = next {
+            let (name, def, earlier) = &self.lets[i];
+            out.push((name.as_str(), *def));
+            next = *earlier;
+        }
+        out.reverse();
+        out
+    }
+
+    /// Every place of a workflow, and of those its run went on to by a name
+    /// only the run knew.
+    fn of(program: &Program, wf: &Workflow, events: &[Value]) -> Places {
+        let mut now = Places::default();
+        now.insert(
+            "1@frame".into(),
+            (format!("the settings of `{}`", wf.name), wf.frame),
+        );
+        now.insert(
+            "@decl".into(),
+            (
+                "the declarations (agents, tools, handlers, types, imported texts)".into(),
+                program.file.decl,
+            ),
+        );
+        places(&program.file, &wf.body.steps, "1", "", &mut now);
+        for (w, at) in crate::deep::went(&program.file, events) {
+            let at = open_loops(&at);
+            if now.contains_key(&at) {
+                now.last = now.before.get(&at).copied().flatten();
+                places(&program.file, &w.body.steps, &at, "", &mut now);
+            }
+        }
+        now
+    }
+}
+
+/// A `let` that is not what it was, though something played stands after it.
+fn unlike(was: &[(&str, u32)], now: &[(&str, u32)]) -> Option<String> {
+    if was == now {
+        return None;
+    }
+    let same = |a: &[(&str, u32)], l: &(&str, u32)| a.contains(l);
+    if let Some((name, _)) = was.iter().find(|l| !same(now, l)) {
+        let there = now.iter().any(|(n, _)| n == name);
+        let how = if there { "has changed" } else { "is gone" };
+        return Some(format!(
+            "`let {name}`, which was worked out before it, {how}"
+        ));
+    }
+    match now.iter().find(|l| !same(was, l)) {
+        Some((name, _)) => Some(format!("`let {name}` now stands before it")),
+        None => Some("the `let`s before it are in another order".into()),
+    }
+}
 
 /// Everything of a workflow that a journal can point at, by its place, loops
 /// left open: `1.2.1[].2` for a step, `1.2[]#3` for the third block there,
 /// `1.2@frame` for a workflow's settings.
 fn places(file: &File, steps: &[Step], addr: &str, idx: &str, out: &mut Places) {
+    // What a block names is named in it only.
+    let outside = out.last;
+    places_in(file, steps, addr, idx, out);
+    out.last = outside;
+}
+
+fn places_in(file: &File, steps: &[Step], addr: &str, idx: &str, out: &mut Places) {
     for s in steps {
         match s {
+            Step::Let(name, e, _, ty) => {
+                let def = key_of(&[&format!("{name} {e:?} {ty:?}")]);
+                out.lets.push((name.clone(), def, out.last));
+                out.last = Some(out.lets.len() - 1);
+            }
             Step::Task(t) => {
                 out.insert(format!("{addr}.{}{idx}", t.num), (t.name.clone(), t.def));
             }
@@ -466,10 +558,7 @@ fn places(file: &File, steps: &[Step], addr: &str, idx: &str, out: &mut Places) 
             Step::Call(c) => {
                 out.insert(
                     format!("{addr}.{}{idx}", c.num),
-                    (
-                        format!("call {}", c.tool),
-                        key_of(&[&c.def.to_string(), &spelled(&c.out_type, file)]),
-                    ),
+                    (format!("call {}", c.tool), c.def),
                 );
             }
             Step::Say(say) => {
@@ -562,7 +651,9 @@ fn places(file: &File, steps: &[Step], addr: &str, idx: &str, out: &mut Places) 
                     places(file, b, addr, &format!("{idx}[]"), out);
                 }
             }
-            Step::Parallel(list, _) | Step::Seq(list) => places(file, list, addr, idx, out),
+            Step::Parallel(list, _) => places(file, list, addr, idx, out),
+            // Several steps written as one: what they name is named after them.
+            Step::Seq(list) => places_in(file, list, addr, idx, out),
             Step::Hold(h) => {
                 out.insert(
                     format!("{addr}.{}{idx}", h.num),
@@ -743,6 +834,23 @@ fn waiting(j: &Journal) -> Vec<(String, String, Value)> {
             ));
         }
     }
+    for w in j.events.iter().filter(|e| e["kind"] == "signal.waiting") {
+        let a = w["addr"].as_str().unwrap_or("");
+        let over = |d: &Value| {
+            matches!(
+                d["kind"].as_str(),
+                Some("signal.received" | "signal.timeout")
+            ) && d["addr"] == w["addr"]
+                && d["data"]["round"] == w["data"]["round"]
+        };
+        if !behind.has(a) && !j.events.iter().any(over) {
+            at.push((
+                open_loops(a),
+                w["path"].as_str().unwrap_or("").to_string(),
+                w.clone(),
+            ));
+        }
+    }
     at
 }
 
@@ -763,7 +871,9 @@ fn waiting(j: &Journal) -> Vec<(String, String, Value)> {
 /// - for a step that waits to be tried again, or for room under a limit: a
 ///   step at that address;
 /// - for a `wait`: nothing more. Its moment is on record and stays; the time
-///   written in the new program is for a `wait` not begun yet.
+///   written in the new program is for a `wait` not begun yet;
+/// - for a `wait for signal`: the same step, as it was written (`prove`
+///   compares it): which signals are its own is on record from its `where`.
 fn check_waiting(
     j: &Journal,
     program: &Program,
@@ -774,6 +884,9 @@ fn check_waiting(
 ) {
     for (addr, path, ev) in waiting(j) {
         let d = &ev["data"];
+        if ev["kind"] == "signal.waiting" {
+            continue;
+        }
         // Held back inside a step, before it is tried again or until a limit
         // has room (`1.2#limit31`): no step of its own, and the one it holds
         // back has not been done.
@@ -880,7 +993,7 @@ pub struct Proof {
     pub from: String,
     pub to: String,
     pub workflow: String,
-    /// Steps already played that are the same in both (tasks and questions).
+    /// Steps already played that are the same in both.
     pub played: usize,
     /// Everything that was compared, each as `path (address) what-it-was`:
     /// steps played, branches taken, loops begun, checks passed, settings.
@@ -931,26 +1044,7 @@ pub fn prove(
             "the program no longer has a workflow `{name}`"
         )]);
     };
-    let mut now: Places = HashMap::new();
-    now.insert(
-        "1@frame".into(),
-        (format!("the settings of `{}`", wf.name), wf.frame),
-    );
-    now.insert(
-        "@decl".into(),
-        (
-            "the declarations (agents, tools, handlers, types, imported texts)".into(),
-            program.file.decl,
-        ),
-    );
-    places(&program.file, &wf.body.steps, "1", "", &mut now);
-    for (w, at) in crate::deep::went(&program.file, &j.events) {
-        let at = open_loops(&at);
-        if now.contains_key(&at) {
-            places(&program.file, &w.body.steps, &at, "", &mut now);
-        }
-    }
-
+    let now = Places::of(program, wf, &j.events);
     let mut problems: Vec<String> = vec![];
     // The version the run is on, when it is kept: the types of what waits are
     // then compared with what they were. Who may move a run is the rule of
@@ -971,6 +1065,21 @@ pub fn prove(
         .as_ref()
         .and_then(|p| p.file.workflow(&name).map(|w| points_of(p, w, &j.events)));
     check_waiting(j, program, &ahead, behind.as_ref(), &now, &mut problems);
+    let were = on
+        .as_ref()
+        .and_then(|p| p.file.workflow(&name).map(|w| Places::of(p, w, &j.events)));
+    // What a person was asked about, or what the wait is for, was worked out
+    // from the values before it: the steps after it are to read the same.
+    for (addr, path, _) in waiting(j) {
+        let at = addr.split('#').next().unwrap_or(&addr);
+        let how = were
+            .as_ref()
+            .filter(|w| w.contains_key(at) && now.contains_key(at))
+            .and_then(|w| unlike(&w.read_at(at), &now.read_at(at)));
+        if let Some(how) = how {
+            problems.push(format!("the run waits at `{path}` ({addr}), and {how}"));
+        }
+    }
     problems.dedup();
     let mut proof = Proof {
         from: old,
@@ -1011,13 +1120,57 @@ pub fn prove(
                 "def",
                 "decided",
             ),
+            // What gave a value, or did something.
+            "call.done" | "uuid.made" | "now.read" | "events.counted" | "random.drawn"
+            | "run.named" | "env.read" | "note.written" | "queue.put" | "queue.closed"
+            | "queue.taken" | "queue.looked" | "queue.marked" | "queue.handed"
+            | "queue.refused" | "queue.counted" | "memory.recalled" | "memory.read"
+            | "memory.written" | "memory.forgotten" | "rule.proposed" | "run.shown"
+            | "run.looked" | "run.stopped" | "run.spoken" | "metric.posted" | "signal.emitted"
+            | "signal.received" | "signal.timeout" | "follow.done" | "watch.done"
+            | "undo.ready"
+                if d["def"].is_u64() =>
+            {
+                let at = open_loops(addr);
+                // What a `watch` sends is numbered under it.
+                let under = at.strip_suffix("[]").filter(|_| !now.contains_key(&at));
+                (under.unwrap_or(&at).to_string(), "def", "played")
+            }
+            "signal.waiting" | "follow.started" if d["def"].is_u64() => {
+                (open_loops(addr), "def", "begun")
+            }
+            // What was said, how long was waited, and the locks round some
+            // steps: past, and read by nothing after. The words may change;
+            // the step is still of its kind.
+            "said" | "notify.sent" | "wait.done" | "lock.taken" if !addr.contains('#') => {
+                (open_loops(addr), "", "played")
+            }
             // A workflow's own check, passed. A task's checks are part of the task.
             "ensure.passed" if d["seq"].is_u64() => {
                 (format!("{}#{seq}", open_loops(addr)), "def", "passed")
             }
             _ => continue,
         };
-        let Some(was) = d[field].as_u64() else {
+        // A place neither version has is the engine's own.
+        if were.as_ref().is_some_and(|w| !w.contains_key(&place)) && !now.contains_key(&place) {
+            continue;
+        }
+        let kinds = match kind {
+            "said" => &["say", "show"][..],
+            "notify.sent" => &["notify"],
+            "wait.done" => &["wait"],
+            "lock.taken" => &["hold"],
+            _ => &[],
+        };
+        let of_kind = |label: &str| {
+            let word = label.split_whitespace().next().unwrap_or("");
+            kinds.is_empty() || kinds.contains(&word)
+        };
+        let was = match field {
+            "" => Some(0),
+            _ => d[field].as_u64(),
+        };
+        let Some(was) = was else {
             let p = "this run was recorded by an older Leash that kept no fingerprints: it cannot be carried over".to_string();
             if !problems.contains(&p) {
                 problems.push(p);
@@ -1028,16 +1181,22 @@ pub fn prove(
             None => Some(format!(
                 "`{path}` ({addr}) was {what}, and is no longer at that place in the program"
             )),
-            Some((label, def)) if *def as u64 != was => Some(format!(
+            Some((label, _)) if !of_kind(label) => Some(format!(
+                "`{path}` ({addr}) was {what}, and the program now has `{label}` at that place"
+            )),
+            Some((label, def)) if !field.is_empty() && *def as u64 != was => Some(format!(
                 "`{label}` ({addr}) was {what}, and has changed since"
             )),
-            Some(_) => None,
+            Some((label, _)) => were
+                .as_ref()
+                .and_then(|w| unlike(&w.read_at(&place), &now.read_at(&place)))
+                .map(|how| format!("`{label}` ({addr}) was {what}, and {how}")),
         };
         match problem {
             Some(p) if !problems.contains(&p) => problems.push(p),
             Some(_) => {}
             None => {
-                if matches!(kind, "task.done" | "ask.done") {
+                if what == "played" {
                     proof.played += 1;
                 }
                 let line = if path.is_empty() {
