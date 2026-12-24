@@ -501,6 +501,22 @@ pub fn candidates(acts: &[Action], kind: FailKind) -> Vec<(usize, Section<'_>)> 
     some
 }
 
+/// The kind a failure is treated as where nothing is written for its own.
+/// Nobody was listening at the address: a service that is started again is
+/// back in a moment, and a program that says what it does with a passing
+/// failure means this one too.
+pub fn read_as(acts: &[Action], kind: FailKind, reason: &str) -> FailKind {
+    let refused = || {
+        let said = reason.to_ascii_lowercase();
+        said.contains("connection refused") || said.contains("nothing is listening")
+    };
+    let own = || sections(acts).iter().any(|s| s.takes(kind));
+    match kind {
+        FailKind::Unavailable if refused() && !own() => FailKind::Transient,
+        k => k,
+    }
+}
+
 /// How a section's retries read: the count, the wait before each, and the
 /// base of the backoff, in milliseconds.
 pub struct Retries {

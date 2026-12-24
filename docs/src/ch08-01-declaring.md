@@ -75,7 +75,8 @@ How a call becomes a request:
 - An input named in the path (`{order}`) goes into the path, encoded as one
   segment: a value of `..` or `/` cannot reach another route.
 - The other inputs go in the query for `get` and `delete`, and in a JSON
-  body for `post`, `put` and `patch`.
+  body for `post`, `put` and `patch`. A picture or another file is sent itself:
+  [A file that is sent](#a-file-that-is-sent).
 - A JSON answer is read as the value it is, and held to the answer type. Of
   a record, only the fields the type names are passed on.
 - An input or an answer of type [`Json`](std/json.md) is any JSON value, for a
@@ -213,9 +214,56 @@ they cannot reach themselves, so more is refused here than for a `url:` you wrot
 
 - no `key:` may stand in such an `api`: whoever gave the address would be sent it;
 - only `https://`, and never this machine or its network, by what the name resolves to at
-  that moment. A host that the policy's `egress allow` names is let through;
+  that moment. A host that the policy's `egress allow` names is let through. A refused address
+  fails at once, and is not tried again;
 - with an `egress allow`, no host but those it names. [Protecting data](ch08-03-data.md)
   says more of `egress`.
+
+### A file that is sent
+
+A run holds a picture, a recording or a document as the path of a file. To the service, that path
+means nothing: what is sent is the file.
+
+*Listing 8-26c: a photo stored, and a report posted (main.leash)*
+
+```leash
+use roles { owner }
+
+api store {
+  url: "https://store.example"
+  key: STORE_KEY
+  tool put_photo(id: Int, photo: Image) -> Text  put "/photos/{id}" body photo "Stores the photo of an order."
+}
+
+api chat {
+  url: "https://chat.example"
+  key: CHAT_KEY
+  tool share(channel: Text, files: List<File>) -> Text  post "/files" "Posts files in a channel."
+}
+
+main(photo: Image, report: File) -> Text {
+  call put_photo(id: 17, photo: photo) -> stored: Text
+  call share(channel: "orders", files: [photo, report]) -> posted: Text
+  return posted
+}
+
+test "the photo is stored, then both are posted" {
+  run main(photo: "photos/17.png", report: "reports/17.pdf") as owner
+  tool put_photo returns "ok"
+  tool share returns "posted"
+  expect called put_photo(photo: "photos/17.png") then share
+}
+```
+
+`body photo` sends the bytes of the photo and nothing else, as `image/png`. Without `body`, the inputs
+go as the parts of a form (`multipart/form-data`), as a browser would send them: here `channel`, then `files`
+twice, each with its name and what it is.
+
+- A file known by its address (`https://…`) is sent as that address, in JSON.
+- The engine looks before it sends: an `Image` that is no picture, a file that is not there and one that holds keys
+  (`.env`) fail the call.
+- An agent sends the files of the program, and those its task was given. A page it read may tell it to send
+  another: it is told no.
 
 ### The `call` step
 

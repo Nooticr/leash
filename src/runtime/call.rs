@@ -273,8 +273,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             );
             return Err(Stop::Failed(format!("`{full}` blocked by gate: {src}")));
         }
-        // Not connected earlier in this run: not asked again.
-        if let Some(said) = self.journal.tool_broken(&full).filter(|_| n == 0) {
+        // Not connected a moment ago: not asked again yet.
+        if let Some(said) = self.tool_out(&full).filter(|_| n == 0) {
             self.emit(
                 a,
                 p,
@@ -282,11 +282,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 n,
                 json!({"tool": full, "broken": true}),
             );
-            let why = format!("not connected in this run ({said}); it is not called again");
+            let why = format!("not connected ({said}); it is not called again for now");
             let mut f = Failure::of_tool(&full, &said, &[]);
             f.kind = FailKind::Unavailable;
             f.reason = why;
             return Ok(Err(f));
+        }
+        if let Some(why) = self.not_to_send(&full, &args, None) {
+            self.emit(a, p, "tool.denied", n, json!({"tool": full, "why": why}));
+            return Err(Stop::Failed(format!("`call {}`: {why}", c.tool)));
         }
         // Where the call goes, and what it is given: the policy's
         // word, before anyone is asked to approve it.
@@ -410,6 +414,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         );
         let began = Instant::now();
         let whole = crate::amount::Whole::when(true);
+        // From here: what a person took to say yes is not of it.
+        let due = crate::quiet::Due::of(limit);
         let own = if self.host.answers_for(&full) {
             None
         } else {
@@ -424,12 +430,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         let result = match own {
             Some(own) => own,
-            None => {
-                // From here: what a person took to say yes is not of it.
-                let _due = crate::quiet::Due::of(limit);
-                self.tool_from(a, None, &full, &args, &key)
-            }
+            None => self.tool_from(a, None, &full, &args, &key),
         };
+        drop(due);
         drop(whole);
         // What the tool's own declaration says of its failures,
         // and the kind the failure is of.
@@ -487,18 +490,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 returned["status"] = st.into();
             }
             if f.kind == FailKind::Unavailable {
-                self.emit(
-                    a,
-                    p,
-                    "tool.broken",
-                    crate::journal::key_of(&[&full]),
-                    json!({"tool": full, "source": f.source, "reason": expr::short(&Value::from(m.clone()), 300)}),
-                );
+                self.tool_gone(a, p, &full, &f);
             }
         }
         self.emit(a, p, "tool.returned", n, returned);
         let answer = match result {
             Ok(v) => v,
+            // An address that only its lookup showed to be a private one: no
+            // other try would be let through either.
+            Err(m) if crate::web::refused(&m).is_some() => {
+                let why = crate::web::refused(&m).unwrap_or_default();
+                return Err(Stop::Failed(format!(
+                    "`call {}` blocked by egress: {why}",
+                    c.tool
+                )));
+            }
             Err(m) => return Ok(Err(Failure::of_tool(&full, &m, &rules))),
         };
         // A tool answers in text. Held to another type, the

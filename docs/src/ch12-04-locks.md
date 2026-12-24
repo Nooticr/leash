@@ -191,9 +191,14 @@ workflow reprice(item: Text, cents: Int) -> Text {
 
 Any number of `basket` runs hold `prices` together. A `reprice` waits until
 they are done and is then alone, so no basket is made of half the old prices
-and half the new. Runs are served in the order they came: a `basket` that
+and half the new. Runs are served in the order they reached the `hold`: a `basket` that
 arrives after a waiting `reprice` waits behind it, so that the one that writes
 has its turn however many read.
+
+That is not always the order in which they were begun. Of ten runs begun by ten messages
+in one second, the third may reach the `hold` first. Where the order of what comes matters
+(the messages of one chat, the commands of one account), let one run hear it all, in order:
+[One for each](ch11-07-one-for-each.md).
 
 ## Two locks at once
 

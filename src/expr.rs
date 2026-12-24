@@ -684,6 +684,8 @@ pub(crate) fn built_in(name: &str, given: Vec<Val>, file: &File) -> Result<Val, 
                 "path"
             };
             let args = serde_json::json!({ key: given[0].clone() });
+            // Whole, however long: the program reads it, not a model.
+            let _whole = crate::amount::Whole::when(true);
             crate::files::call(tool, &args, file.root.as_deref(), false)
                 .unwrap_or_else(|| Err(format!("no file tool `{tool}`")))
                 .map_err(|e| format!("`{name}`: {e}"))?
@@ -1332,6 +1334,11 @@ pub fn from_cell(_: &Type, cell: &str, ty: &Type, f: &File) -> Option<Result<Val
     })
 }
 
+/// The type a list is of, where a value is read as `List<T>`.
+pub(crate) fn listed(t: &str) -> Option<&str> {
+    t.strip_prefix("List<")?.strip_suffix('>')
+}
+
 /// `T.from_csv(text)` and `T.from_json(text)`.
 fn from_text(how: &str, given: &[Value], f: &File) -> Result<Value, String> {
     let t = given[0].as_str().unwrap_or("");
@@ -1345,10 +1352,15 @@ fn from_text(how: &str, given: &[Value], f: &File) -> Result<Value, String> {
         }
         return Ok(v);
     }
-    let ty = Type::Named(t.to_string());
+    let of = listed(t);
+    let ty = Type::Named(of.unwrap_or(t).to_string());
     let decl = f
-        .type_decl(t)
+        .type_decl(of.unwrap_or(t))
         .ok_or_else(|| format!("type `{t}` is not declared"))?;
+    let ty = match of {
+        Some(_) => Type::List(Box::new(ty)),
+        None => ty,
+    };
     if how == "from_json" {
         let v: Value = match given.get(1) {
             // A `Json` is read already.
@@ -1674,7 +1686,9 @@ fn read_in(v: &Value, t: &Type, f: &File) -> Value {
                     v.clone()
                 }
             }
-            _ => from_parts(s, t, f).unwrap_or_else(|| v.clone()),
+            _ => by_name(s.trim(), t, f)
+                .or_else(|| from_parts(s, t, f))
+                .unwrap_or_else(|| v.clone()),
         },
         (Type::List(inner), Value::Array(items)) => {
             Value::Array(items.iter().map(|x| read_in(x, inner, f)).collect())
@@ -1693,6 +1707,15 @@ fn read_in(v: &Value, t: &Type, f: &File) -> Value {
         },
         _ => v.clone(),
     }
+}
+
+/// A shape of an enum that has no parts, given by its name alone: `Accept`.
+fn by_name(name: &str, t: &Type, f: &File) -> Option<Value> {
+    let Type::Named(of) = t else { return None };
+    let its = f.type_decl(of)?.variants.iter().find(|x| x.tag() == name)?;
+    its.fields
+        .is_empty()
+        .then(|| serde_json::json!({"is": name}))
 }
 
 /// The fields of a record type; `None` for any other.

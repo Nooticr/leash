@@ -171,6 +171,12 @@ pub(crate) fn watched() -> Option<Watch> {
 }
 
 impl Watch {
+    /// Whether something else than a silence may end the wait: another way of
+    /// its race, or the time its step has.
+    pub(crate) fn ends(&self) -> bool {
+        self.race.is_some() || self.due.is_some()
+    }
+
     pub(crate) fn lost(&self) -> bool {
         self.race.as_ref().is_some_and(Halt::lost)
     }

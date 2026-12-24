@@ -35,6 +35,61 @@ In a test of several runs, a line under a run now answers before one under anoth
 `leash test --from` writes a test of such a run without the tries that failed. It also wrote a wrong `given` line for a `once`
 tool asked twice in one run, and a wrong result where two workflows have a task of the same name: both fixed.
 
+**A judge is never told which verdict ends the loop.** In a `repeat until verdict.ok`, the task that gives the verdict was
+told "your result must make this hold" when the round also yields the verdict, when it reaches the condition through a `let` or an
+`if`, or when the round yields nothing. It is told nothing of the loop now. An agent that ends the loop on its own word (`until
+step.done`) is told what the loop waits for, and no longer that it must bring it about. **This changes what a model is sent**,
+and loops judged by a model may take more rounds: their judge says no more freely.
+
+**A file is sent, and not its path.** An `api` tool with an input that is an `Image`, a `File` or another file sent the path it
+has on this machine, in JSON. It sends the file now: alone with `body photo`, else as a part of a form (`multipart/form-data`).
+An agent may send the files of the program and those it was given, no other, and none that holds keys. **A file in a `get`, a
+`delete` or inside a record is refused by `leash check`**: the address of a file is a `Url`, its name a `Text`.
+
+**A tool that is not connected is tried again.** One refused connection, and a run of several days never called that tool
+again. It is left alone for 5 seconds now (a minute where the service itself says it is not connected), twice as long each
+time in a row, 10 minutes at most. And `on fail transient { retry 5 }` holds for a refused connection, where nothing is written
+for `unavailable`: a service that is started again is back in a moment.
+
+**Work begins at its moment.** An item put off until 9:00 began its run when the server next looked: up to a minute later, more after a
+restart. `leash serve` looks every second, and at the very moment. Several servers on one folder begin one run for it.
+
+**A stopped workflow is wound up wherever it stands.** `leash cancel` did not play the `undo`s and the `on cancel` of a
+workflow that was being run in a round of a `repeat`, as an agent's tool, inside a `race` or while it followed something. What was booked stayed booked.
+
+**Signals are heard in the order they came**, also by a `race` between two of them in a loop: which way was written first decided, and
+the second message was often answered before the first.
+
+**An answer is held to its type when it is given.** A record, a list or a choice of the wrong shape was recorded, and the question
+asked again without a word. `leash answer`, `POST /answers` and an exposed workflow refuse it, and say why. A shape without parts is given by
+its name alone (`Accept`), also by a model.
+
+**What is given up is closed.** The losing way of a `race` and a step past its `within` close their connections, so a model stops writing
+what nobody reads. `within` holds `fetch_page` and `web_search` too. An address a caller gave that is refused fails at once: it was tried six times.
+
+**Tests that passed and should not have.**
+- `task t returns "a" then returns "b"` fails the test if `"b"` was never asked for.
+- A task whose words are sent as written (`prompt:`), and that calls tools, says what it answers after them. It passed with nothing handed in.
+- `expect called send 2 times` says, when it is false, that a call made again after it failed is one call.
+
+**`one per` holds where a workflow is begun, so it is refused where it would not.** Played with `run`, or as an agent's tool, a
+workflow that is `one per` account was played twice at once for one account, and nothing said so. `spawn` it, or hold a `lock`.
+`one per "drive"`, a fixed text, is one run of the workflow at a time.
+
+**Smaller things.**
+- `read("notes.txt")` in a program gives the whole file: it was cut after 200,000 characters.
+- `leash fmt .` leaves the folders that begin with a dot alone. It rewrote the versions kept for runs under way, which could then never go on.
+- `answer: [tool]` takes a tool's answer that is a JSON text where the result is a `Text`.
+- `List<Row>.from_json(text)` reads a JSON list as records.
+- A JSON body of a `route` may hold fields the workflow has no input for, as a form may.
+- Whoever calls an endpoint that is `open: yes` is no longer told the names of steps (`unchecked`).
+- A file an agent hands in has to be there: a made-up path was taken.
+- A wait with no `timeout` is no longer shown as one until 2036: `leash runs` and `leash status` give the moment the run goes on.
+- `leash fork` prints the command that plays the fork as the role that began the run. `leash doctor` no longer says that an `api` with no address, or the
+  commands of this machine, are for tests only.
+- Clearer refusals of `fn f() -> Int = { let … }`, `let x: T = race { … }`, `model: A_VARIABLE`, a typed `let` in an `fn`, a style sheet's braces in a text, and
+  a record taken apart as a tuple.
+
 **A tree of runs.** A workflow may `spawn` itself, each part a run of its own, and says how many may begin one another:
 `depth: 12`. It was refused, whatever it said. `spawn archive(note)` and `run archive(note)` no longer need a name for what
 they give.

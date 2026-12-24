@@ -132,7 +132,7 @@ test "<what it shows>" {
   write it as a sentence that says what the test shows.
 - **`run`** begins the run: the workflow, its inputs by name, and the role
   it is begun as. The role is held to the workflow's `access` as for a real
-  run. A test has exactly one `run`.
+  run. A test has one `run`, or [several](#several-runs-in-one-test).
 - **The scripted lines** say what each outside party answers when the run
   reaches it: `task` for a model doing a task, `tool` for a tool, `answer`
   for a person, `judge` for a model judging, and a few more below.
@@ -473,7 +473,8 @@ run has 29 events now, against 22 before: the refused attempt is on record.
 `returns … then returns …` counts attempts of one execution of the task.
 Inside a `for` loop, each item begins the count again, so a line that is
 refused once is refused once for each item; inside a `repeat`, each round
-does.
+does. An answer that was never asked for fails the test, as a line that was never used does: the
+second `returns` says that the first one is refused, and it was taken.
 
 For a tool, the turns are counted for each set of inputs: `tool stock returns 3 then returns 2` answers
 `stock(id: 1)` with 3, then `stock(id: 2)` with 3 too, and `stock(id: 1)` again with 2.

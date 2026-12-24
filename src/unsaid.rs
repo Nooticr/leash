@@ -388,14 +388,15 @@ fn heard_afresh(steps: &[Step]) -> Vec<String> {
 /// loop aims for, what the rounds before handed in) though no line of
 /// them says so: not the ones that measure the round's work, which are
 /// told nothing of it, and not the ones whose goal names `{rounds}`.
-pub fn told_unsaid(r: &crate::ast::Repeat) -> Vec<&Task> {
+pub fn told_unsaid<'r>(file: &File, r: &'r crate::ast::Repeat) -> Vec<&'r Task> {
     let mut aims = vec![];
     expr::reads(&r.until, &mut vec![], &mut aims);
     let mut yielded = vec![];
     yields_read(&r.steps, &mut yielded);
     let mut made = vec![];
     tasks_of(&r.steps, &mut made);
-    let afresh = not_told(r);
+    let mut afresh = not_told(r);
+    afresh.extend(crate::aim::of(file, r).judges);
     made.into_iter()
         .filter(|t| !afresh.contains(&t.out_name))
         .filter(|t| {

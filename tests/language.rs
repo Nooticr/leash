@@ -1273,7 +1273,7 @@ fn repeat_stops_when_its_condition_holds_or_fails_at_its_ceiling() {
         ) + r#"
 test "never short enough: the ceiling holds" {
   run main() as owner
-  task write returns "much too long" then returns "x"
+  task write returns "much too long"
   expect failed
 }
 "#),
@@ -14552,7 +14552,10 @@ test "each is told from the other" {
         "main(task: Text) { let x = task }",
         "main(task: Text) { let x: Text = task }",
         "main(task: Text) { let x = task\nsay x }",
+        "main(task: Text) { let x = task say x }",
         "main(agent: Text) -> Text { return agent }",
+        // And a task may be named by a step's word.
+        "use roles { owner }\nagent a { provider: local model: \"m\" }\nmain() -> Text { agent: a\non fail { notify owner \"x\" abort }\nt: Text = task say { goal: \"g\" ensure t.exists }\nlet u: Text = task sort { goal: \"g\" ensure u.exists }\ntask run -> v: Text { goal: \"g\" ensure v.exists }\nreturn t + u + v }",
     ] {
         Program::parse(one).unwrap_or_else(|e| panic!("{one}: {}", e.join("\n")));
     }

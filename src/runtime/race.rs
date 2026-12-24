@@ -18,15 +18,44 @@
 //! looked at again every second or so: what it waits for may come first.
 
 use super::*;
+use crate::inbox::Moment;
 use crate::race::Places;
 use std::collections::VecDeque;
-use std::sync::Condvar;
+use std::sync::{Condvar, MutexGuard};
 
 /// How long before a lane that waits is looked at again, the first time and
 /// at most.
 const LOOK_MS: (u64, u64) = (250, 2_000);
 /// The longest a worker sleeps with nothing to do: a word to stop may come.
 const MOST: Duration = Duration::from_millis(200);
+
+/// How long one that a signal brought to its end waits for the others to
+/// have looked whether theirs came before it.
+const IN_TURN: Duration = Duration::from_millis(500);
+/// What a lane writes down that waits, hears and decides, and does nothing.
+const IDLE: &[&str] = &[
+    "signal.received",
+    "signal.waiting",
+    "signal.timeout",
+    "wait.started",
+    "wait.done",
+    "branch.taken",
+    "ensure.passed",
+    "repeat.round",
+    "loop.expanded",
+    "loop.enough",
+    "loop.broke",
+    "item.ended",
+    "item.skipped",
+    "race.won",
+    "race.failed",
+    "race.settled",
+    "way.failed",
+    "lock.waiting",
+    "lock.taken",
+    "lock.timeout",
+    "lock.released",
+];
 
 /// One of those that race: a way of a `race`, or an item of a loop.
 pub(super) struct Lane<'a> {
@@ -72,6 +101,10 @@ struct Board {
     begun: HashSet<usize>,
     yields: HashMap<usize, Vec<Value>>,
     won: Vec<usize>,
+    /// Those being played now.
+    under_way: HashSet<usize>,
+    /// At their end, and by a signal: when it came. See `in_turn`.
+    arrived: HashMap<usize, Moment>,
     aside: Vec<(usize, String, &'static str)>,
     end: Option<End>,
     words: Vec<Word>,
@@ -430,11 +463,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             let gone: Vec<&str> = gone.filter_map(Value::as_str).collect();
                             heard.retain(|id| !gone.contains(&id.as_str()));
                         }
-                        "signal.waiting" | "signal.timeout" | "wait.started" | "wait.done"
-                        | "branch.taken" | "ensure.passed" | "repeat.round" | "loop.expanded"
-                        | "loop.enough" | "loop.broke" | "item.ended" | "item.skipped"
-                        | "race.won" | "race.failed" | "way.failed" | "lock.waiting"
-                        | "lock.taken" | "lock.timeout" | "lock.released" => {}
+                        k if IDLE.contains(&k) => {}
                         _ => heard.clear(),
                     }
                 }
@@ -622,13 +651,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if forks.is_empty() {
             drop(forks);
             let seed = self.worker(nobody());
-            seed.compete(host, c, at, &board, &bell, &over);
+            seed.compete(host, c, at, &board, &bell, &over, false);
         } else {
             let seeds: Vec<Runtime> = forks.iter().map(|_| self.worker(nobody())).collect();
             std::thread::scope(|sc| {
                 for (seed, fork) in seeds.into_iter().zip(forks.iter_mut()) {
                     let (board, bell, over) = (&board, &bell, &over);
-                    sc.spawn(move || seed.compete(&mut **fork, c, at, board, bell, over));
+                    sc.spawn(move || seed.compete(&mut **fork, c, at, board, bell, over, true));
                 }
             });
             drop(forks);
@@ -637,10 +666,95 @@ impl<'a, 'h> Runtime<'a, 'h> {
         board.into_inner().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Holds back a lane that a signal brought to its end, while one of the
+    /// others may have heard a signal that came before it. Two that came
+    /// while the run was away are both there when it is played again, and
+    /// each lane hears its own: which was the quicker to do so says nothing
+    /// of which came first.
+    fn in_turn<'b>(
+        &self,
+        at: &Place,
+        lane: usize,
+        mut b: MutexGuard<'b, Board>,
+        bell: &Condvar,
+    ) -> MutexGuard<'b, Board> {
+        let (Some(mine), false) = self.what_it_heard(at, lane) else {
+            return b;
+        };
+        b.arrived.insert(lane, mine.clone());
+        let began = Instant::now();
+        let mut asked: HashSet<usize> = HashSet::new();
+        while b.end.is_none() && began.elapsed() < IN_TURN {
+            // One that has yet to look, or is at it. One that does something
+            // else since what it heard is a race like any other.
+            let busy = b.under_way.iter().filter(|l| **l != lane);
+            let mut hold = busy.into_iter().any(|l| match b.arrived.get(l) {
+                Some(its) => *its < mine,
+                None => !self.what_it_heard(at, *l).1,
+            });
+            hold |= b.ready.iter().any(|l| *l != lane);
+            // One that waits, and has not looked since.
+            for i in 0..b.waiting.len() {
+                let l = b.waiting[i].0;
+                if asked.contains(&l) || !self.hears_before(at, l, &mine) {
+                    continue;
+                }
+                asked.insert(l);
+                b.waiting[i].1 = Instant::now();
+                hold = true;
+            }
+            if !hold {
+                break;
+            }
+            bell.notify_all();
+            b = bell
+                .wait_timeout(b, Duration::from_millis(5))
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+        b
+    }
+
+    /// When the last signal a lane heard came, and whether it has done
+    /// anything but hear and wait.
+    fn what_it_heard(&self, at: &Place, lane: usize) -> (Option<Moment>, bool) {
+        self.journal.with(|j| {
+            let (mut last, mut worked) = (None, false);
+            for e in &j.events {
+                if !at.of(lane, e["addr"].as_str().unwrap_or("")) {
+                    continue;
+                }
+                let kind = e["kind"].as_str().unwrap_or("");
+                if kind == "signal.received" {
+                    let d = &e["data"];
+                    last = d["id"].as_str().map(|id| {
+                        let n = d["n"].as_u64().unwrap_or(0);
+                        (d["at"].as_u64().unwrap_or(0), n, id.to_string())
+                    });
+                }
+                worked |= !IDLE.contains(&kind);
+            }
+            (last, worked)
+        })
+    }
+
+    /// Whether the inbox holds a signal that this lane waits for, and that
+    /// came before this moment.
+    fn hears_before(&self, at: &Place, lane: usize, moment: &Moment) -> bool {
+        let Some(inbox) = &self.inbox else {
+            return false;
+        };
+        let heard = self
+            .journal
+            .with(|j| crate::inbox::heard_by(&j.events, &**inbox, |a| at.of(lane, a)));
+        heard.iter().any(|m| m < moment)
+    }
+
     /// One worker: takes a lane that may be played, plays it as far as it
     /// goes, and takes the next, until it is decided and wound up. `self` is
     /// how the run stood when the contest began: each look at a lane starts
     /// from there.
+    #[allow(clippy::too_many_arguments)]
     fn compete(
         self,
         host: &mut dyn Host,
@@ -649,6 +763,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         board: &Mutex<Board>,
         bell: &Condvar,
         over: &crate::host::Finish,
+        beside: bool,
     ) {
         // A worker that panics is heard once the others have let go.
         let _unwinding = Panicked(board, bell);
@@ -728,6 +843,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 continue;
             }
             b.running += 1;
+            b.under_way.insert(lane);
             b.begun.insert(lane);
             b.seen.insert(lane);
             b.news.insert(lane, news);
@@ -749,7 +865,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             };
 
             let mut b = board.lock().unwrap_or_else(|e| e.into_inner());
+            if r.is_ok() && b.end.is_none() && c.lanes.len() > 1 && beside {
+                b = w.in_turn(at, lane, b, bell);
+            }
             b.running -= 1;
+            b.under_way.remove(&lane);
             b.words.extend(words);
             match r {
                 // It waits: looked at again in a moment, or, if it was told

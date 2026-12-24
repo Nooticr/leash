@@ -23,6 +23,7 @@
 
 use crate::ast::{ApiTool, Endpoint, File, Type};
 use crate::egress::Rules;
+use crate::wire::Wire;
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::io::Read;
@@ -113,13 +114,26 @@ fn rules_for(f: &File, full: &str) -> Rules {
     })
 }
 
-/// What the fence of a call refuses of a web tool's address, by its name.
-pub fn first_refusal(full: &str, args: &Value, rules: &Rules) -> Option<String> {
-    if !is_web(full) {
-        return None;
-    }
-    let url = args["url"].as_str()?;
+/// What the fence of a call refuses of an address that comes with it, by its
+/// name: a web tool's, and that of a `post "{to}"`.
+pub fn first_refusal(f: &File, full: &str, args: &Value, rules: &Rules) -> Option<String> {
+    let input = match is_web(full) {
+        true => "url",
+        false => {
+            let (set, name) = full.split_once('.')?;
+            let set = f.tools.iter().find(|e| e.name == set)?;
+            let tool = set.apis.iter().find(|t| t.name == name)?;
+            tool.addressed_by()?
+        }
+    };
+    let url = args[input].as_str()?;
     refusal(rules, url).map(|why| format!("`{full}`: {why}"))
+}
+
+/// Whether a call failed because the engine will not speak to its address:
+/// no other try of it would go through.
+pub fn refused(said: &str) -> Option<&str> {
+    said.strip_prefix("egress: ")
 }
 
 /// Why an address the model gave may not be fetched, by its name alone: its
@@ -159,7 +173,16 @@ pub fn refusal(rules: &Rules, url: &str) -> Option<String> {
 /// The connection to an address: its name looked up, each address it
 /// resolves to checked, and the connection pinned to them. Behind a proxy a
 /// public name goes through the proxy, which resolves it.
-pub(crate) fn agent_for(rules: &Rules, url: &str, limit: Duration) -> Result<ureq::Agent, String> {
+pub(crate) fn agent_for(
+    rules: &Rules,
+    url: &str,
+    limit: Duration,
+    wire: Option<&Wire>,
+) -> Result<ureq::Agent, String> {
+    let direct = |client: ureq::AgentBuilder, addrs: Vec<SocketAddr>| match wire {
+        Some(w) => w.carry(client, Some(addrs)),
+        None => client.resolver(move |_: &str| Ok(addrs.clone())),
+    };
     if let Some(why) = refusal(rules, url) {
         return Err(format!("egress: {why}"));
     }
@@ -195,7 +218,7 @@ pub(crate) fn agent_for(rules: &Rules, url: &str, limit: Duration) -> Result<ure
     if private.is_none() && crate::egress::proxied() {
         return Ok(base().try_proxy_from_env(true).build());
     }
-    Ok(base().resolver(move |_: &str| Ok(addrs.clone())).build())
+    Ok(direct(base(), addrs).build())
 }
 
 /// What an address answered, after its redirects.
@@ -207,7 +230,29 @@ struct Got {
 
 /// A GET, its redirects followed and each held to the rules, the answer
 /// read up to `most` bytes within `limit`.
+/// The step that asked for it may have less time, or be of a race that
+/// another way of it wins: then it is waited for no longer.
 fn get(rules: &Rules, url: &str, most: u64, limit: Duration) -> Result<Got, String> {
+    let Some(watch) = crate::quiet::watched() else {
+        return got(rules, url, most, limit, None);
+    };
+    let wire = Wire::default();
+    let (r, u, w) = (rules.clone(), url.to_string(), wire.clone());
+    crate::quiet::attended(&watch, move |_| got(&r, &u, most, limit, Some(&w))).unwrap_or_else(
+        |why| {
+            wire.cut();
+            Err(format!("{}: {why}", crate::net::hide(url)))
+        },
+    )
+}
+
+fn got(
+    rules: &Rules,
+    url: &str,
+    most: u64,
+    limit: Duration,
+    wire: Option<&Wire>,
+) -> Result<Got, String> {
     let began = Instant::now();
     let mut at = url::Url::parse(url.trim())
         .map_err(|e| format!("`{}` is not an address: {e}", crate::net::hide(url)))?;
@@ -224,7 +269,7 @@ fn get(rules: &Rules, url: &str, most: u64, limit: Duration) -> Result<Got, Stri
             })?;
         let here = at.as_str().to_string();
         let shown = crate::net::hide(&here);
-        let agent = agent_for(rules, &here, left)?;
+        let agent = agent_for(rules, &here, left, wire)?;
         let resp = match agent
             .get(&here)
             .set("accept", "text/html, application/xhtml+xml, application/pdf, application/json, text/plain;q=0.9, */*;q=0.5")

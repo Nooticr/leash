@@ -956,7 +956,7 @@ main() {{
 }
 
 /// A caller's answer says which asking it answers (`n`, as `asks` lists it), as the owner's
-/// does: an answer late for its asking never answers the question asked again after it.
+/// does: an answer of another asking is refused, and so is one of the wrong shape.
 #[test]
 fn an_exposed_answer_names_its_asking() {
     let base = server();
@@ -976,29 +976,22 @@ fn an_exposed_answer_names_its_asking() {
     // An asking that is not open is refused, and nothing is recorded.
     let (code, v, _) = answer(1, "sent");
     assert_eq!(code, 409, "{v}");
-    // No report as the program has it: recorded, and asked again as asking 1.
+    // No report as the program has it: whoever gave it is told so, and the
+    // question stands as it stood.
     let (code, v, _) = answer(0, "maybe");
-    assert_eq!(code, 200, "{v}");
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
-    loop {
-        let (_, v, _) = call("GET", &format!("{base}/said/runs/{id}"), &[], None);
-        if v["asks"][0]["n"] == 1 {
-            break;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "never asked again: {v}"
-        );
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    let (code, v, _) = answer(0, "maybe");
-    assert_eq!((code, v["again"].clone()), (200, json!(true)), "{v}");
-    let (code, v, _) = answer(0, "sent");
-    assert_eq!(code, 409, "{v}");
+    assert_eq!(code, 400, "{v}");
+    let why = v["error"].as_str().unwrap_or("");
+    assert!(
+        why.starts_with("the question wants Report: Report.word: expected a Said"),
+        "{v}"
+    );
     let (_, still, _) = call("GET", &format!("{base}/said/runs/{id}"), &[], None);
-    assert_eq!(still["asks"][0]["n"], 1, "{still}");
-    let (code, v, _) = answer(1, "sent");
+    assert_eq!(still["asks"][0]["n"], 0, "{still}");
+    let (code, v, _) = answer(0, "sent");
     assert_eq!(code, 200, "{v}");
+    // Said twice, it is the same answer; another is late.
+    let (code, v, _) = answer(0, "sent");
+    assert_eq!((code, v["again"].clone()), (200, json!(true)), "{v}");
     let (_, done, _) = call("GET", &format!("{base}/said/runs/{id}?wait=5"), &[], None);
     assert_eq!(done["result"], "sent", "{done}");
 }

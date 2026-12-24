@@ -2279,8 +2279,22 @@
             "type": "FIELD",
             "name": "value",
             "content": {
-              "type": "SYMBOL",
-              "name": "_primary"
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "SYMBOL",
+                  "name": "_primary"
+                },
+                {
+                  "type": "ALIAS",
+                  "content": {
+                    "type": "SYMBOL",
+                    "name": "_list_of"
+                  },
+                  "named": true,
+                  "value": "generic_type"
+                }
+              ]
             }
           },
           {
@@ -2352,6 +2366,31 @@
           }
         ]
       }
+    },
+    "_list_of": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "FIELD",
+          "name": "name",
+          "content": {
+            "type": "SYMBOL",
+            "name": "type_identifier"
+          }
+        },
+        {
+          "type": "STRING",
+          "value": "<"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "_type"
+        },
+        {
+          "type": "STRING",
+          "value": ">"
+        }
+      ]
     },
     "call_expression": {
       "type": "PREC",
@@ -3777,6 +3816,19 @@
     [
       "_type",
       "generic_type"
+    ],
+    [
+      "_primary",
+      "_list_of"
+    ],
+    [
+      "_list_of",
+      "_name"
+    ],
+    [
+      "_primary",
+      "_list_of",
+      "_type_name"
     ],
     [
       "_primary",

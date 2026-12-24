@@ -1404,7 +1404,8 @@ The other inputs go in the query or the body, as for any tool. It gets no `key`,
 `oauth` or `x402`: whoever gave the address would be sent the key. It is held to the
 policy's `egress` as any `Url` argument, and further: `https://` only, and never this
 machine or its network by what the name resolves to, but at a host an `egress allow`
-names. An address marked `untrusted` is untrusted text like another, and this tool acts:
+names. One that is refused so fails at once and is not tried again: no other try would be let through.
+An address marked `untrusted` is untrusted text like another, and this tool acts:
 the call is refused until a person approves it, or the program vouches for the address.
 
 **One input as the whole body.** The body of a `post`, a `put` or a `patch` is an object of the
@@ -1418,9 +1419,30 @@ api callbacks {
 }
 ```
 
-A `Text` goes as `text/plain`, and any other value as the JSON it is. The other inputs go in the
+A `Text` goes as `text/plain`, a file as itself (below), and any other value as the JSON it is. The other inputs go in the
 query (`?kind=done`). It is refused for a `get` or a `delete`, which have no body, and of an input
-that may be none, that is a file, or that is in the path.
+that may be none, or that is in the path.
+
+**A file is sent itself.** An input that is an `Image`, an `Audio`, a `Video`, a `Document`, a `Model3D` or a `File`
+is held in a run as the path of a file of this machine, which means nothing to another. What goes is the file:
+
+```
+api store {
+  url: "https://store.example"  key: STORE_KEY
+  tool put_photo(id: Int, photo: Image) -> Text   put  "/photos/{id}" body photo   "Stores the photo of an order."
+  tool send(channel: Text, files: List<File>) -> Text   post "/files"   "Posts files in a channel."
+}
+```
+
+- `body photo` sends its bytes as the body, with the media type they have (`image/png`).
+- Without it, the inputs the path does not take go as `multipart/form-data`: a part for each, under its name, a file with its
+  name and its media type, a list of files as so many parts of one name.
+- A file known by its address (`https://…`) is sent as that address, in JSON as before, which the service can fetch;
+  with `body` it is refused.
+- What is sent is looked at first: an `Image` that is no picture, a file that is not there, one that holds keys (`.env`) or a run
+  fails the call. An agent sends a file of the program, or one its task was given or a tool of this machine named; for any
+  other it is told no. Under `leash serve`, a file is one of the program's folder, one the engine made, or one of `LEASH_FILES`.
+- The compiler refuses a file in a `get` or a `delete`, and one that is a field of a record: it is an input of its own.
 
 What goes into the path is one segment of it: a value is percent-encoded, and
 `.` or `..` is refused, since a server folds them into the path and the call
@@ -3348,6 +3370,9 @@ call render(scene: s.id) -> file: Url { within: s.seconds * 20s  quiet: 15s  on 
   1s`), worked out as each attempt begins: an item of a loop has the time that is its own. The
   time a person takes to approve a call is not counted, and the attempt has its time again after
   the yes. A workflow that the agent calls as a tool is let finish, and the limit looked at then.
+- **The other end is told.** A call or a model given up, for its time or because another way of a `race` came first, has
+  its connection closed: the service sees it go, and a model stops writing what nobody reads. The tools of the engine
+  that go out (`fetch_page`, `web_search`) are held to `within` and `quiet` like the others.
 - **What it is, when it is over.** A failure of kind `transient` (§7): *it went quiet: nothing came for 20s*,
   *it was not done within 2m*. The engine does not ask again by itself after one: `on fail
   transient { retry 2 }` does. A call that does its thing `once` goes again under the same key. That a call was
@@ -4658,7 +4683,7 @@ itself names `Number` is used in place of this one.
 | `read(path)` | `Text`: a file of the program's directory, read where it is needed: a text file as it is, a PDF by the text it shows, a Word `.docx` by its paragraphs. Kept to the program's directory, as the engine's file tools are |
 | `files(pattern)`, `file_exists(path)` | `List<Text>`, `Bool`: the program's files that match a pattern (`files("data/invoices/*.pdf")`), and whether one exists |
 | `T.from_csv(text)` | `List<T>`: a CSV text as records of a type, each field from the column of its name (capitals, spaces and dashes aside; other columns left out). A field is a `Text`, an `Int`, a `Number`, a `Bool` (yes/no, true/false), one of a few texts, or optional (an empty cell, or no column, is none). A cell that is not what its field is stops the run, naming the row and the field: `OrderLine.from_csv(read("data/orders.csv"))` |
-| `T.from_json(text)` | `T`: a JSON text as a value of a type, held to it: `Rates.from_json(read("rates.json"))` |
+| `T.from_json(text)` | `T`: a JSON text as a value of a type, held to it: `Rates.from_json(read("rates.json"))`; a JSON list as records, `List<Rate>.from_json(text)` |
 
 A program's own `fn` of the same name comes first (`range`, `min` and `max`
 cannot be taken).
@@ -4916,7 +4941,7 @@ back would have been taken. The run goes on, and says so at its end:
 - It is on the record: `task.done` carries `unchecked` (the texts), and
   `run.done` the list for the run. `leash status`, the library's
   `Run.unchecked`, and what an exposed workflow answers its caller (§12)
-  give it too. With `--quiet yes` it is printed on the error stream.
+  give it too, unless anybody may call it (`open: yes`): it names steps. With `--quiet yes` it is printed on the error stream.
 - `leash run --unchecked fail` ends with `4` when the list is not empty:
   for whoever reads the exit code and not the lines.
 - `unchecked: ok`, in a task, says its text is free: taken as it comes, and
@@ -5617,11 +5642,12 @@ parallel {
   the condition measured on it (`draft.words is 5`). A goal that names
   `{rounds}` is told all this there, and says so in the file (§11).
 
-  A round yields its work. When the condition reads something the round
-  does not yield (a verdict another task gives on the work, a report a tool
-  makes of it), that is a measure of the work. The task that makes it is
-  told nothing of the loop: asked to make `verdict.evaluation == "PASS"`
-  hold, a judge would say PASS. The others are told that what they hand in
+  A round yields its work. When the condition reads something else (a report a
+  tool makes of the work, a verdict another task gives on it, yielded with the
+  work or not, and through a `let` or an `if` too), that is a measure of the work. The task that
+  makes it is told nothing of the loop: asked to make `verdict.evaluation == "PASS"`
+  hold, a judge would say PASS. An agent whose own word ends the loop (`until step.done`: a `Bool`,
+  a choice, a value that is there or not) is told what the loop waits for, and not that it must bring it about. The others are told that what they hand in
   is then measured, and on the next round they are given the measure whole
   (the verdict with its reasons, not only the word the condition read). A task
   that reads what a person said in the round, or what a signal brought, is told
@@ -6247,7 +6273,7 @@ workflow support(user: Text) -> Text {
   servers that share a folder of runs. Its own `notes` are kept for each (`account("ana")`), and so
   are read and set: `leash notes main.leash 'account("ana")'`, `GET /notes/account(%22ana%22)`;
   `leash notes main.leash account` lists them. `on signal … gather` is refused beside it: what is
-  gathered may be of several.
+  gathered may be of several. A fixed text, `one per "drive"`, is of nothing but itself: one run of the workflow at a time.
 - **`shows T`** and **`show value`**: what others may see of a run while it goes on, held to its type,
   each `show` in place of the one before. `leash status`, `leash runs`, `GET /runs/{id}` (`shown`), the
   page, and the caller of an endpoint that began the run read it. It is on record (`run.shown`), and
@@ -6558,6 +6584,8 @@ can do both.
   same signal reaches a run once, however often it is played, and a second
   wait of the same run does not take it again. The same signal is taken
   separately by each run whose wait it fits.
+- **In the order they came.** Of several signals that a wait may take, it takes the one that came first; so does a `race`
+  between two of them, whichever way is written first, and a loop on it hears them as they were sent.
 - **A signal just before the wait** is kept: a run takes the signals that
   arrived from the moment it was asked for (`POST /runs`, `spawn`, `leash run`),
   up to the end of its wait. One that came before is not its own, unless the run
@@ -6796,6 +6824,10 @@ on fail { retry 2  notify owner "…"  abort }          // every other failure, 
 | `declined` | the model will not do it, and said so: asked the same again, it says the same | the provider's own word (`stop_reason: refusal`, a `refusal` in the message), or a filter that kept the answer back (`content_filter`) |
 | `other` | none of these (a gate that is shut, a person's no, a limit of the policy) | |
 
+**A refused connection is a passing failure too.** Nobody listened at the address (*connection refused*): most often a service that is
+being started again. The kind is `unavailable`, and a level that has no section for it but has one for `transient`
+plays that one, so that `on fail transient { retry 5 backoff 2s }` holds through a restart.
+
 The status is read first, then the words (a 502 that says "not connected" is
 `unavailable`); what neither places is `other`. A tool's failure is read from
 what the tool said, a model's from what its provider said, the same way
@@ -6908,16 +6940,22 @@ kind and the source (`fail:auth:crm`) however many tasks meet the failure: a
 credential that lapsed under three tasks of a parallel loop is one question
 to the owner, and its answer is each task's.
 
-**A tool that is not connected is not called again.** The first time a tool
-says it is not connected (kind `unavailable`), the engine gives up on it for
-the run: `tool.broken` is written, and from then on the tool is not offered to
+**A tool that is not connected is left alone for a while.** When a tool
+says it is not connected (kind `unavailable`), the engine writes `tool.broken`, with until when, and
+until then the tool is not offered to
 a model at the start of an attempt (and not on later turns, for a model whose
 tools the engine writes into the prompt), a call to it anyway (from a model
 that was offered it earlier in the same attempt, from a `call` step) is
 answered by the engine without reaching the tool (`tool.denied` with
-`broken`), and `leash status` lists it under `cost.tools_broken`. The journal
-holds it, so a resumed run and a replay keep it. A section for `unavailable`
-ends the attempt on the first of these.
+`broken`), and `leash status` lists it under `cost.tools_broken`. Then it is tried again.
+
+- It is left alone for 5 seconds where nobody answered at its address (a service that is being started again), for a
+  minute where a service answered that it is not connected; twice as long each time in a row, 10 minutes at
+  most. One answer, and the count begins anew.
+- A `call` that has retries of its own (`on fail { retry 3 backoff 2s }`) makes them, whatever was written: it says itself
+  how long it waits.
+- The journal holds it, so a resumed run and a replay keep it: an attempt that began without the tool is played again without it.
+- A section for `unavailable` ends the attempt on the first of these.
 
 **The engine's own retries.** A service that answers 429, 500, 502, 503 or
 529 is asked again by the engine itself before the run hears of it (up to six
@@ -8732,7 +8770,7 @@ sender's, of the same type: it is closed there, `done`, with the stage
   handoff escalates, once for each: the item becomes `urgent`, its history
   says `escalated` (with who was told, and what), and the escalation is on
   the board for `leash carried`, `GET /carried` and the figures. `leash
-  serve` looks at each of its looks (every ten seconds), `leash tick` when
+  serve` looks at each of its looks (every ten seconds at least), `leash tick` when
   asked, and a run before it takes work (the `queue.taken` line then holds
   what escalated). A time that passes is the board's to see, not a run's:
   nobody need be running for it to be said.
@@ -8768,8 +8806,9 @@ backup and how many nobody answered.
 **Same-day continuation.** `on ready fixes as ops` in a workflow (every input
 needs a default) begins a run of it, as `ops`, when `fixes` has an item that
 is ready by `add`, by a `defer` whose moment has come, or by a person or the
-application saying so. `leash serve` looks every ten seconds, and begins one
-unless a run it began that way is still going. An item a run failed on waits,
+application saying so. `leash serve` looks every second (with more than 64 tenants, at each of them every ten
+seconds), and at the very moment an item put off is due. It begins one
+run, however many servers share the folder, unless a run begun that way is still going. An item a run failed on waits,
 and is set aside after three (*Failed*, above); one that runs that ended well
 have taken three times without closing it or putting it back no longer begins
 runs, and waits for the next scheduled or hand-made run. An item waiting on a rule does not begin one by itself, since a rule is
@@ -8909,7 +8948,9 @@ workflow transfer(from: Text, to: Text, cents: Int) -> Text {
   what is true then, and not on what was when the run began.
 - **First come, first served.** A run that finds the lock taken keeps its
   place, and who comes later does not go before it: a run that reads does not
-  pass one that waits to write.
+  pass one that waits to write. The order is that in which the runs came to the `hold`, and not that in which they
+  were begun: of ten begun by ten messages in one second, the third may be there first. Where the order of what
+  comes matters, a workflow that is `one per` chat, or per account, hears it in order (§6, *One run for each thing*).
 
 **Nobody waits for ever for each other.** A `hold` inside another takes only
 locks declared after those held around it, and the compiler says so,
@@ -9652,6 +9693,9 @@ An attempt that waits on a person's yes to one of its calls is one attempt,
 before and after the answer.
 Each item of a `for` and each round of a `repeat` begins the sequence again,
 so a result refused once is refused once an item.
+An answer that was written and never asked for fails the test: *`task write` has 2 answers in turn (`then`), and the last was
+never asked for: its first answer was taken*. (Those of a `tool` may be left.) A task whose text is sent as it is written
+(`prompt:`), and that calls tools, says what it answers after them: `task write calls look() then returns "..."`.
 
 `expect called` reads the calls that went out, to a tool or to a handler of the
 application (`call archive_run` in a hook): with the inputs named, those that have
@@ -10642,8 +10686,9 @@ read.
 - a test that speaks of what does not exist, or expects nothing;
 - a `start` with no `await` in the same block, a result read before its
   `await`, an `await` out of turn;
-- `one per` what reads no input of the workflow, is not a text, a whole number or a record or tuple of
-  such, or stands beside `gather`; `shows` with no `show`, and the reverse; a `status`, a `cancel` or a `tell` of
+- `one per` what reads no input of the workflow (but one fixed text, `one per "drive"`: one run at a time), is not a text, a whole number or a record or tuple of
+  such, or stands beside `gather`; a workflow that is `one per` something and is played inside another, with `run` or
+  as a tool of an agent (it would be no run of its own: `spawn` it, or hold a `lock`); `shows` with no `show`, and the reverse; a `status`, a `cancel` or a `tell` of
   what is no workflow, that names a run by another type than the workflow is `one per`, or by a role its
   `access` does not let; untrusted text told to a run (§6);
 - a workflow that would begin itself again, through a `spawn` or a ring of

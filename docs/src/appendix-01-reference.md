@@ -846,7 +846,7 @@ main {
 | `read(path)` | `Text`: a file of the program's directory (text, PDF or `.docx`) |
 | `files(pattern)`, `file_exists(path)` | `List<Text>`, `Bool` |
 | `Type.from_csv(text)` | `List<Type>`: CSV rows as records, by column name |
-| `Type.from_json(text)` | `Type`: a JSON text held to the type |
+| `Type.from_json(text)`, `List<Type>.from_json(text)` | `Type`, or a list of them: a JSON text held to the type |
 | `previous(name)` | inside a loop: see [previous and round](#previous-and-round) |
 | `work(task)` | `TaskWork`: what the agent of a task did: see [work](#work) |
 | `today`, `started` | the day (`YYYY-MM-DD`, in the program's [zone](#zone)) and the moment (UTC) the run began |
@@ -2430,6 +2430,9 @@ JSON answer is read as the value it is. A `post`, `put`, `patch` or
 `delete` acts, unless marked `reads`. A tool whose type is optional
 (`-> Company?`) reads a 404 as none. `tries` is how many times one call is sent at
 most while the service is busy or briefly down (6 if unset).
+
+An input that is a file (`Image`, `File`…) is sent itself: alone with `body photo`, else as a part of a form
+(`multipart/form-data`).
 
 An `api` with no `url` holds tools whose address comes with the call: `tool tell(to:
 Url, job: Text) -> Text once post "{to}" "..."`. It takes no key, goes to `https://`
@@ -5220,7 +5223,7 @@ is refused.
 | `quota` | a limit is reached; room later | 402, 429, "rate limit"; a 402 that names a price is `validation` |
 | `validation` | the call was malformed | 400, 409, 413, 415, 422 |
 | `capability` | the tool cannot do this | 404, 405, 410, 501 |
-| `unavailable` | the tool's server is not there | "not connected", a refused connection |
+| `unavailable` | the tool's server is not there (a refused connection plays the section for `transient` where there is none for `unavailable`) | "not connected", a refused connection |
 | `output` | the model's result was refused (type or `ensure`) | the engine |
 | `declined` | the model will not do it | the provider's `refusal`, or its filter |
 | `other` | none of these (a shut gate, a person's no, a policy limit) | |
@@ -7226,7 +7229,7 @@ never asked for.
 | `given <workflow>(<which>) done [after <duration>] returns v`, `failed "<why>"`, `cancelled "<why>"` | one that is over, or will be after so long |
 | `given queue q has [<item>, ...]` | items in a queue before the run: the type's fields, and `state`, `priority`, `due`, `assignee`, `stage`, `next`, `evidence`, `reopened`, `handoff` |
 | `task t returns v` | what the agent hands in for task `t` |
-| `task t returns v then returns w` | by attempt: the first, the next, the last for every attempt after |
+| `task t returns v then returns w` | by attempt: the first, the next, the last for every attempt after. The test fails if one of them was never asked for |
 | `task t calls tool(a: v) returns v` | the agent calls a tool, then hands in; `calls a(…) calls b(…)` are two calls of one turn |
 | `task t calls a(…) then calls b(…) then returns v` | turn by turn: it calls `a`, reads the answer, calls `b`, hands in. Where a call fails the attempt, what is left is for the next attempt |
 | `task t fails "<words>" then returns v` | its model does not answer, with these words (`529 overloaded`): the kind of the failure is read from them; then it does |

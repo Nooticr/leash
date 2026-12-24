@@ -1787,7 +1787,12 @@ fn cmd_fork(path: &str, journal: &str, flags: &HashMap<String, String>) -> Resul
             false => println!("{name} was {}", leash::expr::short(&was, 120)),
         }
     }
-    println!("play it on with: leash run {path} --journal {to} --as {by}");
+    // As the role the run was begun by: it goes on as that one, whoever forks.
+    let first = std::fs::read_to_string(to).unwrap_or_default();
+    let first = first.lines().next().map(serde_json::from_str::<Value>);
+    let its = first.and_then(|e| e.ok()?["data"]["by"].as_str().map(String::from));
+    let its = its.as_deref().unwrap_or(by);
+    println!("play it on with: leash run {path} --journal {to} --as {its}");
     Ok(0)
 }
 
@@ -3002,6 +3007,12 @@ fn cmd_doctor(path: &str, flags: &HashMap<String, String>) -> Result<i32, String
             ),
             (Some(u), _) => u.clone(),
             (None, Some(v)) => format!("${v}"),
+            // The folder and the commands of this machine.
+            (None, None) if e.cli => format!("commands of this machine: {}", e.names.join(", ")),
+            // Each of its tools is given the address it calls.
+            (None, None) if !e.apis.is_empty() && !e.db => {
+                "no address of its own: each call is given one".to_string()
+            }
             (None, None) => "(no url: usable in tests only)".to_string(),
         };
         println!("{:<24} {at}", e.name);
@@ -3341,7 +3352,15 @@ fn cmd_fmt(paths: &[String], check: bool) -> Result<i32, String> {
                     .map_err(|e| format!("{}: {e}", p.display()))?
                     .flatten()
                 {
-                    stack.push(e.path());
+                    // Not what is no one's to lay out: a hidden folder, above
+                    // all `.versions`, the program as the runs under way
+                    // began on it, which is held to its digest.
+                    let name = e.file_name().to_string_lossy().to_string();
+                    let skipped =
+                        name.starts_with('.') || matches!(name.as_str(), "target" | "node_modules");
+                    if !(skipped && e.path().is_dir()) {
+                        stack.push(e.path());
+                    }
                 }
             } else if p.extension().is_some_and(|x| x == "leash") {
                 files.push(p);
@@ -5078,11 +5097,10 @@ fn parked_until(journal: Option<&str>) -> Option<i64> {
 }
 
 /// What a run waiting for a signal says: which, until when.
-fn waiting_for_said(w: &Value) -> String {
-    let until = w["until"]
-        .as_i64()
+fn waiting_for_said(status: &Value, w: &Value) -> String {
+    let until = leash::inbox::looked_at(status, w)
         .and_then(chrono::DateTime::from_timestamp_millis)
-        .map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string())
+        .map(|t| t.format(" until %Y-%m-%d %H:%M UTC").to_string())
         .unwrap_or_default();
     let fits = match w["match"].as_object() {
         Some(m) if !m.is_empty() => format!(
@@ -5095,8 +5113,8 @@ fn waiting_for_said(w: &Value) -> String {
         _ => String::new(),
     };
     match w["signal"].as_str() {
-        Some(s) => format!("waiting for signal {s}{fits} until {until}"),
-        None => format!("following: the next look at {until}"),
+        Some(s) => format!("waiting for signal {s}{fits}{until}"),
+        None => format!("following: the next look at{}", until.replace(" until", "")),
     }
 }
 
@@ -5131,7 +5149,7 @@ fn timer_said(journal: Option<&str>) -> String {
     if let Some(first) = waits.first() {
         return format!(
             "{}; `leash emit` or `POST /signals` wakes it, `leash serve` looks at its time, or play it again with `leash run <program> --journal {}`",
-            waiting_for_said(first),
+            waiting_for_said(&status, first),
             journal.unwrap_or("RUN.jsonl")
         );
     }
@@ -5287,7 +5305,7 @@ fn told_in_tree(
                     let value = typed.map(|t| {
                         typed_value(&q["context"], &t).unwrap_or_else(|_| Value::String(t))
                     });
-                    match leash::answer(j, id, &answer, value, role) {
+                    match leash::answer_to(program, j, id, &answer, value, role, None) {
                         Ok(()) => break,
                         // An answer that cannot be one: it is asked for again.
                         Err(why) if answer == "provide" => println!("  \x1b[31m{why}{OFF}"),
@@ -5614,6 +5632,13 @@ fn typed_value(context: &Value, typed: &str) -> Result<serde_json::Value, String
         Ok(v) if !words || v.is_string() || v.is_null() => Ok(v),
         _ if words => Ok(typed.into()),
         Ok(v) => Ok(v),
+        // A bare name: a variant of an enum (`--value Accept`).
+        Err(_)
+            if typed.starts_with(|c: char| c.is_uppercase())
+                && typed.chars().all(char::is_alphanumeric) =>
+        {
+            Ok(typed.into())
+        }
         Err(e) => Err(format!(
             "--value: {e} (it is JSON: a text goes in quotes of its own, `--value '\"Alice\"'`)"
         )),
@@ -5773,13 +5798,20 @@ fn cmd_answer(
         return Ok(0);
     }
     let who = flags.get("who").map(String::as_str);
+    let program = flags.get("program").map(String::as_str).unwrap_or(".");
     match &edits {
         Some(e) => {
             // The program the edits are held to: named, or this directory's.
-            let program = load(flags.get("program").map(String::as_str).unwrap_or("."))?;
+            let program = load(program)?;
             leash::answer_edited(&program, path, id, answer, e, role, who)?
         }
-        None => leash::answer_as(path, id, answer, value, role, who)?,
+        // Held to the type the question wants, where the program is at hand:
+        // named, or this directory's.
+        None => match (load(program), flags.contains_key("program")) {
+            (Ok(program), _) => leash::answer_to(&program, path, id, answer, value, role, who)?,
+            (Err(why), true) => return Err(why),
+            (Err(_), false) => leash::answer_as(path, id, answer, value, role, who)?,
+        },
     }
     println!(
         "recorded: {}{role} answered `{answer}` to {id}. Run again with the same journal to continue.",
@@ -6306,7 +6338,7 @@ fn print_waits(s: &Value) {
     }
     for w in s["waits_for"].as_array().into_iter().flatten() {
         if w["follow"] != true {
-            println!("{}", waiting_for_said(w));
+            println!("{}", waiting_for_said(s, w));
         }
     }
     for w in s["waits_lock"].as_array().into_iter().flatten() {

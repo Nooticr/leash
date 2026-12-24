@@ -95,7 +95,7 @@ pub fn each_file(
     })
 }
 
-fn is_address(s: &str) -> bool {
+pub(crate) fn is_address(s: &str) -> bool {
     s.starts_with("http://") || s.starts_with("https://")
 }
 
@@ -313,7 +313,7 @@ pub fn is_keys(name: &str) -> bool {
 /// Whether a path under the program's folder is one that is shown to
 /// nobody: its keys, what the engine keeps of its runs, git's folder, and
 /// the program itself.
-fn is_private(rel: &Path) -> bool {
+pub(crate) fn is_private(rel: &Path) -> bool {
     crate::files::kept(rel)
         || rel.components().any(|c| match c {
             Component::Normal(n) => {

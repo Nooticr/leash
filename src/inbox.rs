@@ -46,16 +46,32 @@ pub struct Signal {
     pub value: Value,
     /// Milliseconds since 1970, when it arrived.
     pub at: u64,
+    /// Which it was of those this process took in: two of the same
+    /// millisecond are heard in the order they came.
+    pub nth: u64,
     /// Who said it: a role, or the run that emitted it.
     pub by: String,
+}
+
+/// When a signal came, as signals are put in order.
+pub type Moment = (u64, u64, String);
+
+/// The number of the next signal to come.
+fn next() -> u64 {
+    static NTH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NTH.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
 }
 
 impl Signal {
     pub fn to_json(&self) -> Value {
         json!({
             "id": self.id, "signal": self.name,
-            "value": self.value, "at": self.at, "by": self.by,
+            "value": self.value, "at": self.at, "n": self.nth, "by": self.by,
         })
+    }
+
+    pub fn moment(&self) -> Moment {
+        (self.at, self.nth, self.id.clone())
     }
 
     pub fn from_json(v: &Value) -> Option<Signal> {
@@ -64,6 +80,7 @@ impl Signal {
             name: v["signal"].as_str()?.to_string(),
             value: v["value"].clone(),
             at: v["at"].as_u64()?,
+            nth: v["n"].as_u64().unwrap_or(0),
             by: v["by"].as_str().unwrap_or("").to_string(),
         })
     }
@@ -113,6 +130,7 @@ pub fn signal_for(
         name: name.to_string(),
         value: value.clone(),
         at,
+        nth: next(),
         by: by.to_string(),
     })
 }
@@ -158,7 +176,7 @@ fn earliest(
     let mut v: Vec<Signal> = all
         .filter(|s| s.name == name && s.at >= since && s.at <= until && !taken.contains(&s.id))
         .collect();
-    v.sort_by(|a, b| (a.at, &a.id).cmp(&(b.at, &b.id)));
+    v.sort_by_cached_key(Signal::moment);
     v
 }
 
@@ -434,13 +452,33 @@ pub fn open_waits(events: &[Value]) -> Vec<Value> {
         .filter(|e| !followed.contains(e["addr"].as_str().unwrap_or("")))
         .filter(|e| !behind.holds(e))
         .map(|w| {
-            json!({
+            let mut said = json!({
                 "addr": w["addr"], "step": w["path"], "round": w["data"]["round"],
                 "signal": w["data"]["signal"], "match": w["data"]["match"],
                 "until": w["data"]["until"], "follow": w["data"]["follow"],
-            })
+            });
+            // A way of a race with no `timeout` of its own: its time is a
+            // bound of the engine's, and nobody's deadline.
+            if w["data"]["for"] == NO_END {
+                said["open"] = true.into();
+            }
+            said
         })
         .collect()
+}
+
+/// How long a way of a race waits that says no `timeout`: until another way
+/// comes.
+pub const NO_END: &str = "3650d";
+
+/// When a run is next looked at if the signal `w` it waits for does not come:
+/// none for a wait with no end, where nothing else of the run has one either.
+pub fn looked_at(status: &Value, w: &Value) -> Option<i64> {
+    let at = w["until"].as_i64()?;
+    if w["open"] != true {
+        return Some(at);
+    }
+    status["wakes_at"].as_i64().filter(|t| *t < at)
 }
 
 /// What began a run that goes on in the place of another (`begin again`), or
@@ -499,10 +537,19 @@ pub fn ready(events: &[Value], inbox: &dyn Inbox) -> bool {
 /// is more than an equality is asked only when the run is played, and may
 /// refuse one: whoever plays the run for these does so once.
 pub fn to_hear(events: &[Value], inbox: &dyn Inbox) -> Vec<String> {
+    let all = heard_by(events, inbox, |_| true);
+    all.into_iter().map(|(_, _, id)| id).collect()
+}
+
+/// The same for the waits at some addresses, each with when it came.
+pub fn heard_by(events: &[Value], inbox: &dyn Inbox, of: impl Fn(&str) -> bool) -> Vec<Moment> {
     let since = began(events);
     let taken = taken(events);
     let mut ids = vec![];
     for w in open_waits(events) {
+        if !of(w["addr"].as_str().unwrap_or("")) {
+            continue;
+        }
         let Some(name) = w["signal"].as_str() else {
             continue;
         };
@@ -511,7 +558,7 @@ pub fn to_hear(events: &[Value], inbox: &dyn Inbox) -> Vec<String> {
         ids.extend(
             came.into_iter()
                 .filter(|s| s.fits(&w["match"]))
-                .map(|s| s.id),
+                .map(|s| s.moment()),
         );
     }
     ids.sort_unstable();
@@ -630,6 +677,7 @@ mod tests {
             name: "s".into(),
             value: json!({"thread": thread}),
             at,
+            nth: 0,
             by: "x".into(),
         }
     }

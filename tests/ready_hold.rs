@@ -247,3 +247,55 @@ fn a_listener_whose_runs_fail_is_held_back_across_a_restart_and_let_go_by_new_wo
 
     served.stop();
 }
+
+/// An item put off begins its run at its moment, and not at some look after
+/// it; and of two servers on one folder, one begins it.
+#[test]
+fn work_put_off_begins_at_its_moment_and_once() {
+    let d = dir("due");
+    std::fs::write(
+        d.join("main.leash"),
+        r#"
+use roles { owner }
+type Item { key: Text, due: Text }
+queue later_on: Item by key
+
+workflow put(key: Text) -> Text {
+  access { run: [owner]  watch: [owner] }
+  let t = now()
+  let due = t.add_seconds(6)
+  defer later_on Item { key: key, due: due } until due "later"
+  return due
+}
+
+workflow work() -> Text {
+  access { run: [owner]  watch: [owner] }
+  on ready later_on as owner
+  let t = now()
+  late = for i in later_on.ready limit 10 {
+    close later_on i done
+    yield "{i.due.seconds_until(t)}"
+  }
+  return late.join(",")
+}
+"#,
+    )
+    .unwrap();
+    let runs = dir("due-runs");
+    let (one, two) = (free_port(), free_port());
+    let servers = [Served::start(&d, &runs, one), Served::start(&d, &runs, two)];
+    put(one, "put", "a");
+    wait_for("the run for it", 30, || {
+        work_runs(&runs).iter().any(|n| {
+            leash::status(&runs.join(n).to_string_lossy()).is_ok_and(|s| s["state"] == "done")
+        })
+    });
+    // Time for another to be begun, were there one.
+    std::thread::sleep(Duration::from_secs(3));
+    let all = work_runs(&runs);
+    let said: Vec<String> = servers.into_iter().map(Served::stop).collect();
+    assert_eq!(all.len(), 1, "{all:?}\n{}", said.join("\n"));
+    let s = leash::status(&runs.join(&all[0]).to_string_lossy()).unwrap();
+    let late: i64 = s["output"].as_str().unwrap().parse().unwrap();
+    assert!((0..=5).contains(&late), "{late} s late");
+}

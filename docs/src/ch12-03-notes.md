@@ -632,8 +632,8 @@ failure, however often it does.
 
 `on ready fixes as ops`, in the desk, makes a run begin, as `ops`, when the
 queue has an item ready: added, deferred to a moment that came, or made ready
-from outside. `leash serve` looks every ten seconds, and begins one unless a
-run it began that way is still going. An item a run failed on waits, and is
+from outside. `leash serve` looks every second, and at the very moment a deferred item is due, and begins one unless a
+run it began that way is still going; several servers on one folder begin one between them. An item a run failed on waits, and is
 set aside in the end; one taken three times by runs that ended well and
 neither closed it nor put it back no longer begins runs by itself. So no
 item begins runs without end. An item waiting on a rule does not begin a run,

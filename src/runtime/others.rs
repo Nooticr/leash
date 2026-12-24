@@ -373,11 +373,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         continue;
                     }
                 }
-                left.push((s.at, s.id.clone(), s.by.clone(), with, l));
+                left.push((s.moment(), s.by.clone(), with, l));
             }
         }
-        left.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
-        let Some((since, id, by, with, l)) = left.into_iter().next() else {
+        left.sort_by(|a, b| a.0.cmp(&b.0));
+        let Some(((since, _, id), by, with, l)) = left.into_iter().next() else {
             return Ok(());
         };
         let taken: serde_json::Map<String, Value> = at

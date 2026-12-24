@@ -274,29 +274,13 @@ pub fn hear(
     if !hint.is_empty() {
         fields.push(("prompt", hint));
     }
-    // A boundary no part can hold: the parts are a few words and a file
-    // whose bytes are looked through for it.
-    let mut boundary = format!("leash-{:016x}", bytes.len() as u64 ^ 0x9e37_79b9_7f4a_7c15);
-    while bytes
-        .windows(boundary.len())
-        .any(|w| w == boundary.as_bytes())
-    {
-        boundary.push('x');
-    }
-    let mut body = vec![];
-    for (k, v) in &fields {
-        body.extend_from_slice(
-            format!("--{boundary}\r\ncontent-disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n")
-                .as_bytes(),
-        );
-    }
-    body.extend_from_slice(
-        format!("--{boundary}\r\ncontent-disposition: form-data; name=\"file\"; filename=\"{name}\"\r\ncontent-type: application/octet-stream\r\n\r\n")
-            .as_bytes(),
-    );
-    body.extend_from_slice(&bytes);
-    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
-    let ctype = format!("multipart/form-data; boundary={boundary}");
+    use crate::form::{multipart, Part, Sent};
+    let mime = "application/octet-stream".to_string();
+    let mut parts: Vec<(&str, Part)> = (fields.iter())
+        .map(|(k, v)| (*k, Part::Text(v.to_string())))
+        .collect();
+    parts.push(("file", Part::File(Sent { name, mime, bytes })));
+    let (ctype, body) = multipart(&parts);
     let r = sent(&url, || {
         keyed(http.post(&url), headers)
             .set("content-type", &ctype)

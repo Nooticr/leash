@@ -414,16 +414,21 @@ of `lost` a `(Int, Text, Text)`: position, reason and kind.
 
 ## A tool that is not connected
 
-A tool that said once that it is not connected (kind `unavailable`) will not
-be connected a second later. Calling it again in the same run only wastes
-time, and a model offered it keeps trying. So the first time a tool says it,
-**the engine gives up on that tool for the rest of the run**:
+A tool that says that it is not connected (kind `unavailable`) will not
+be connected in the same instant. Calling it again at once only wastes
+time, and a model offered it keeps trying. So when a tool says it,
+**the engine leaves it alone for a while**:
 
-- `tool.broken` is written on the journal;
-- the tool is no longer offered to a model at the start of an attempt;
+- `tool.broken` is written on the journal, with until when;
+- until then the tool is not offered to a model at the start of an attempt;
 - a call to it anyway (from a model that was offered it earlier, or a `call`
   step) is answered by the engine without reaching the tool: `tool.denied`,
-  "not connected in this run".
+  "not connected".
+
+Then it is tried again. A tool is left alone for 5 seconds where nobody answered at its
+address, for a minute where a service answered that it is not connected, and
+twice as long each time in a row, up to 10 minutes. One answer, and it is a tool like
+any other. A `call` that says how it retries (`on fail { retry 3 backoff 2s }`) does as it says.
 
 Here a loop looks up two contacts with a tool whose server is not there:
 
@@ -455,19 +460,21 @@ $ leash run .
 #2    1             main             workflow.started    
 #3    1             main             loop.expanded       2 x e
 #4    1.1[0]        who[0]           tool.called         crm.find({"email":"ana@nord.example"})
-#5    1.1[0]        who[0]           tool.broken         crm.find is not called again in this run: http://127.0.0.1:9/v2/contacts/ana%40nord
+#5    1.1[0]        who[0]           tool.broken         crm.find is not called again for 5s: http://127.0.0.1:9/v2/contacts/ana%40nord.exa
 #6    1.1[0]        who[0]           tool.returned       error (unavailable)  http://127.0.0.1:9/v2/contacts/ana%40nord.example …
-#7    1.1[1]        who[1]           tool.denied         crm.find is not connected in this run
-#8    1             main             item.failed         `call find`: http://127.0.0.1:9/v2/contacts/ana%40nord.example could not be reached
-#9    1             main             item.failed         `call find`: not connected in this run (http://127.0.0.1:9/v2/contacts/ana%40nord.e
-#10   1             main             workflow.done       
-#11   1             main             run.done            0 found, 2 set aside
+#7    1.1[0]        who[0]           call.failed         http://127.0.0.1:9/v2/contacts/ana%40nord.example could not be reached
+#8    1.1[1]        who[1]           tool.denied         crm.find is not connected
+#9    1.1[1]        who[1]           call.failed         not connected (http://127.0.0.1:9/v2/contacts/ana%40nord.example could not be
+#10   1             main             item.failed         `call find`: http://127.0.0.1:9/v2/contacts/ana%40nord.example could not be reached
+#11   1             main             item.failed         `call find`: not connected (http://127.0.0.1:9/v2/contacts/ana%40nord.example could
+#12   1             main             workflow.done       
+#13   1             main             run.done            0 found, 2 set aside
 -- done
 "0 found, 2 set aside"
 ```
 
 The first call reached for the server and found nothing (line 5). The second
-never left the engine (line 7). The loop set both items aside, and the
+never left the engine (line 8). The loop set both items aside, and the
 program says so itself, from `lost`: a program that names its failures has
 them in hand, and the engine tells nobody. `isolated as _lost` says that they
 do not matter. A name that nothing reads is a loss nobody would hear of:
@@ -479,9 +486,12 @@ step of the loop is retried as it says, but its `notify` ("the daily run
 stopped") waits: it is said once, if the run itself then fails, and not at
 all if it ends well. A `notify` written on the task is said as it stands.
 
-This holds for one run. The next run tries the tool again: by then someone
-may have started its server. The journal holds `tool.broken`, so a run that
+This holds for one run: another tries the tool at once. The journal holds `tool.broken`, so a run that
 is resumed, or played again from its journal, keeps it.
+
+**A refused connection** is read as `unavailable`, and most often it passes: the service is being started again. So
+where a level has no section for `unavailable` and has one for `transient`, that one is played:
+`calls { on fail transient { retry 5 backoff 2s } }` holds through a restart of the service.
 
 ## A tool that says what its failures mean
 
@@ -696,7 +706,7 @@ tools](ch08-01-declaring.md)).
   take. Both are `transient` failures.
 - Levels are read nearest first; a plain `on fail` ends the search.
 - An `ask` in a section is one question per kind and source.
-- A tool that is not connected is not called again in the same run.
+- A tool that is not connected is left alone for a while, then tried again.
 
 A cure that fits its kind still leaves what was already done when nothing helped:
 the hotel that is booked, for a trip that is not. The next section, [Putting right

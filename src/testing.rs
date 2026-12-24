@@ -58,6 +58,10 @@ pub struct Denied {
     pub reason: String,
 }
 
+/// By the place of a `task` line among the steps: the furthest of its answers
+/// that was asked for, from 0.
+type Parts = Arc<Mutex<HashMap<usize, usize>>>;
+
 /// One turn of an agent, as the engine made it: what `leash explain`
 /// shows, so that nothing an agent is told has to be guessed.
 #[derive(Debug, Clone)]
@@ -91,6 +95,8 @@ struct TestHost<'a> {
     said: Arc<Mutex<Vec<Exchange>>>,
     /// The `task` and `tool` lines that answered at least once.
     played: Arc<Mutex<Vec<usize>>>,
+    /// The furthest answer (`then returns ...`) each `task` line got to.
+    parts: Parts,
     /// How many times each judge was asked about each task, and each `tool`
     /// line with the same arguments, over the whole test.
     asked: Arc<Mutex<HashMap<String, usize>>>,
@@ -208,20 +214,24 @@ fn runs_begun(
 /// again after it failed is one call, as it is for a limit.
 fn calls_seen(file: &File, e: &Expectation, events: &[Value], scope: &Value) -> Option<String> {
     let mut keys = std::collections::HashSet::new();
-    let made: Vec<(&str, &Value)> = events
+    let sent = events
         .iter()
-        .filter(|ev| ev["kind"] == "tool.called" && ev["data"]["by"] != "ensure")
+        .filter(|ev| ev["kind"] == "tool.called" && ev["data"]["by"] != "ensure");
+    let call = |ev: &'_ Value| -> (String, Value) {
+        let d = &ev["data"];
+        (
+            d["tool"].as_str().unwrap_or("").to_string(),
+            d["args"].clone(),
+        )
+    };
+    let tries: Vec<(String, Value)> = sent.clone().map(call).collect();
+    let made: Vec<(String, Value)> = sent
         .filter(|ev| {
             ev["data"]["key"]
                 .as_str()
                 .is_none_or(|k| keys.insert(k.to_string()))
         })
-        .map(|ev| {
-            (
-                ev["data"]["tool"].as_str().unwrap_or(""),
-                &ev["data"]["args"],
-            )
-        })
+        .map(call)
         .collect();
     let mut want: Vec<(&CallSeen, Vec<(&str, Value)>)> = vec![];
     for c in e.seen() {
@@ -239,7 +249,7 @@ fn calls_seen(file: &File, e: &Expectation, events: &[Value], scope: &Value) -> 
         (Some(a), Some(b)) => a == b,
         _ => a == b,
     };
-    let fits = |(c, args): &(&CallSeen, Vec<(&str, Value)>), (tool, given): &(&str, &Value)| {
+    let fits = |(c, args): &(&CallSeen, Vec<(&str, Value)>), (tool, given): &(String, Value)| {
         (c.tool == *tool || c.tool == short(tool)) && args.iter().all(|(n, v)| same(v, &given[*n]))
     };
     let said = |c: &CallSeen, args: &[(&str, Value)]| {
@@ -253,7 +263,7 @@ fn calls_seen(file: &File, e: &Expectation, events: &[Value], scope: &Value) -> 
     let all = || {
         let list: Vec<String> = made
             .iter()
-            .map(|(t, args)| format!("{}{}", short(t), crate::expr::short(args, 80)))
+            .map(|(t, args)| format!("{}{}", short(t), crate::expr::short(args, 300)))
             .collect();
         match list.is_empty() {
             true => " (no tool was called)".to_string(),
@@ -266,13 +276,24 @@ fn calls_seen(file: &File, e: &Expectation, events: &[Value], scope: &Value) -> 
         Expectation::NotCalled(_) if count > 0 => {
             Some(format!("{} was called {}", said(first, args), times(count)))
         }
-        Expectation::CalledTimes(_, n) if count != *n => Some(format!(
-            "{} was called {}, and not {}{}",
-            said(first, args),
-            times(count),
-            times(*n),
-            all()
-        )),
+        Expectation::CalledTimes(_, n) if count != *n => {
+            // Sent again after it failed: one call, tried so many times.
+            let tried = tries.iter().filter(|m| fits(&want[0], m)).count();
+            let tried = match tried > count {
+                true => format!(
+                    " (a call made again after it failed is one call: this was tried {})",
+                    times(tried)
+                ),
+                false => String::new(),
+            };
+            Some(format!(
+                "{} was called {}, and not {}{tried}{}",
+                said(first, args),
+                times(count),
+                times(*n),
+                all()
+            ))
+        }
         Expectation::Called(_) => {
             let mut left = made.iter();
             for (k, w) in want.iter().enumerate() {
@@ -592,6 +613,11 @@ impl TestHost<'_> {
             })?;
         let (nth, calls) = self.part(req, attempts);
         let script = &attempts[nth];
+        if let Some(line) = at {
+            let mut parts = self.parts.lock().unwrap();
+            let got = parts.entry(line).or_insert(0);
+            *got = nth.max(*got);
+        }
         // First the scripted tool calls, turn by turn, then the result.
         if calls {
             let mut calls = vec![];
@@ -622,6 +648,14 @@ impl TestHost<'_> {
             return Err(text_in(self.file, e, req.scope)?);
         }
         let Some(e) = &script.returns else {
+            // Put as it is written, a task takes any words for its result:
+            // these would be it, and the test would pass on nothing.
+            if !req.tools.iter().any(|t| t.name == "submit") {
+                self.met(format!(
+                    "`task {}` called what the test says, and the test does not say what it answers then: add `then returns ...`",
+                    req.task
+                ));
+            }
             return Ok(Turn {
                 text: "(nothing handed in)".into(),
                 ..Default::default()
@@ -694,6 +728,7 @@ impl Host for TestHost<'_> {
             said: self.said.clone(),
             played: self.played.clone(),
             asked: self.asked.clone(),
+            parts: self.parts.clone(),
             stands: self.stands.clone(),
             open: self.open.clone(),
             tape: self.tape.clone(),
@@ -1630,6 +1665,7 @@ struct World {
     /// Which lines have answered, and how often each tool was asked the same.
     played: Arc<Mutex<Vec<usize>>>,
     asked: Arc<Mutex<HashMap<String, usize>>>,
+    parts: Parts,
     stands: Arc<Mutex<HashMap<String, Stand>>>,
     /// Where the clock stands as the next run begins, once one has been.
     clock: Option<u64>,
@@ -1681,6 +1717,7 @@ struct With<'a, 'f> {
     runs: crate::runtime::others::Runs,
     played: Arc<Mutex<Vec<usize>>>,
     asked: Arc<Mutex<HashMap<String, usize>>>,
+    parts: Parts,
     spawner: crate::runtime::Spawner<'a>,
     holes: Arc<Mutex<Vec<crate::runtime::Hole>>>,
     said: Arc<Mutex<Vec<Exchange>>>,
@@ -1733,6 +1770,7 @@ fn wake(asleep: &mut [Asleep], with: &With, skew: u64) -> Vec<String> {
             said: with.said.clone(),
             played: with.played.clone(),
             asked: with.asked.clone(),
+            parts: with.parts.clone(),
             stands: one.stands.clone(),
             open: Arc::default(),
             tape: None,
@@ -2380,6 +2418,7 @@ fn play_run<'f>(
     // What was answered in turn goes on where it was when the run had to
     // wait for someone.
     let asked = world.asked.clone();
+    let parts = world.parts.clone();
     let stands = world.stands.clone();
     // The runs queued calls were handed to: each with its journal and where
     // it stands.
@@ -2410,6 +2449,7 @@ fn play_run<'f>(
         runs: runs.clone(),
         played: played.clone(),
         asked: asked.clone(),
+        parts: parts.clone(),
         spawner: spawner.clone(),
         holes: holes.clone(),
         said: said.clone(),
@@ -2439,6 +2479,7 @@ fn play_run<'f>(
             said: said.clone(),
             played: played.clone(),
             asked: asked.clone(),
+            parts: parts.clone(),
             stands: stands.clone(),
             open: open.clone(),
             tape: tape.clone(),
@@ -2496,6 +2537,7 @@ fn play_run<'f>(
                 said: said.clone(),
                 played: played.clone(),
                 asked: asked.clone(),
+                parts: parts.clone(),
                 stands: stands.clone(),
                 open: Arc::default(),
                 tape: tape.clone(),
@@ -3007,6 +3049,7 @@ fn play_run<'f>(
             ));
         }
         let played = played.lock().unwrap();
+        let reached = |i: usize| parts.lock().unwrap().get(&i).copied();
         // Which line it is, among the test's lines for the same task or tool.
         let nth = |same: &dyn Fn(&TestStep) -> bool| {
             let k = test.steps[..=i].iter().filter(|x| same(x)).count();
@@ -3030,6 +3073,29 @@ fn play_run<'f>(
                 let k = nth(&|x| matches!(x, TestStep::Tool(m, ..) if m == n));
                 report.failures.push(format!(
                     "the {k} `tool {n}` line never answered: no call made its `when` hold"
+                ))
+            }
+            // An answer after a `then` is there for a refusal, or a call, that
+            // the test counts on. (Not where the run stopped at a call the
+            // agent made, waiting on a person or left by a race: what would
+            // have come next may be said.)
+            TestStep::Task(n, says, _)
+                if played.contains(&i)
+                    && reached(i)
+                        .is_some_and(|k| k + 1 < says.len() && says[k].calls.is_empty()) =>
+            {
+                let got = reached(i).unwrap_or(0) + 1;
+                let what = match got {
+                    1 => "its first answer was taken".to_string(),
+                    k => format!("its first {k} answers were enough"),
+                };
+                report.failures.push(format!(
+                    "`task {n}` has {} answers in turn (`then`), and {} never asked for: {what}",
+                    says.len(),
+                    match says.len() - got {
+                        1 => "the last was".to_string(),
+                        k => format!("the last {k} were"),
+                    }
                 ))
             }
             // A line with no `when` answers what the others leave: one that

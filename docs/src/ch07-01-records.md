@@ -240,7 +240,8 @@ leash run . --quiet yes ticket='{"id": "T-2"}'
 ```
 
 The same holds for a record read from a text inside the program:
-`Ticket.from_json(text)` gives a `Ticket` or fails the run there, and
+`Ticket.from_json(text)` gives a `Ticket` or fails the run there (`List<Ticket>.from_json(text)`, a
+list of them), and
 `Ticket.from_csv(text)` gives a `List<Ticket>`, one per row, matched to the
 fields by the column names. Both are in the [Standard library](std/functions.md).
 

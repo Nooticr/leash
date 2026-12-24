@@ -1464,3 +1464,74 @@ main() {
     let (code, out) = leash(&["cancel", &p, &j, "--as", "owner"]);
     assert_eq!(code, 0, "{out}");
 }
+
+/// Wherever a workflow under way stands: in a round of a `repeat`, in the
+/// look of a `follow`, in a way of a `race`, or called by an agent.
+#[test]
+fn a_workflow_under_way_is_wound_up_wherever_it_stands() {
+    let p = Program::parse(UNDER_WAY).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let reports = p.test();
+    assert_eq!(reports.len(), 5);
+    for r in reports {
+        assert!(r.failures.is_empty(), "{}: {:?}", r.name, r.failures);
+    }
+}
+
+const UNDER_WAY: &str = r#"
+use roles { owner }
+agent clerk { provider: anthropic  model: "claude-haiku-5-5" }
+api s { url: "https://s.example"  tool look() -> Text get "/x" "Looks." }
+
+/// Books a hotel in a city.
+workflow booked(city: Text) -> Text {
+  agent: clerk
+  access { run: [owner]  decide: [owner] }
+  say "Booked {city}"
+  undo { say "Let go of {city}" }
+  on cancel { notify owner "stopped in {city}" }
+  ask owner -> ok: Text { label: "Go on?" }
+  return ok
+}
+workflow in_second_round() -> Text {
+  access { run: [owner]  decide: [owner] }
+  last = repeat up to 5 until round == 4 {
+    if round == 2 { run booked(city: "Lyon") -> ok }
+    yield "x"
+  }
+  return last
+}
+workflow nested() -> Text {
+  access { run: [owner]  decide: [owner] }
+  last = repeat up to 3 until round == 3 {
+    all = for c in ["a", "b"] {
+      in_it = repeat up to 2 until round == 2 { run booked(city: c) -> ok  yield ok }
+      yield in_it
+    }
+    yield all.join(" ")
+  }
+  return last
+}
+workflow as_a_tool() -> Text {
+  agent: clerk
+  access { run: [owner]  decide: [owner] }
+  task plan -> answer: Text { goal: "Book Porto."  tools: [booked]  ensure answer.exists }
+  return answer
+}
+workflow raced() -> Text {
+  access { run: [owner]  decide: [owner] }
+  got = race { run booked(city: "Oslo") -> ok  yield ok } or { wait 3d  yield "late" }
+  return got
+}
+workflow followed() -> Text {
+  access { run: [owner]  decide: [owner] }
+  follow look() -> seen: Text every 1m for 1d until seen == "z" {
+    run booked(city: "Bern") -> ok
+  }
+  return seen
+}
+test "second round" { run in_second_round() as owner cancel as owner expect cancelled expect said "Let go of Lyon" expect notified owner "stopped in Lyon" 1 time }
+test "nested" { run nested() as owner cancel as owner expect cancelled expect said "Let go of a" expect !said "Booked b" }
+test "as a tool" { run as_a_tool() as owner task plan calls booked(city: "Porto") then returns "ok" cancel as owner expect cancelled expect said "Let go of Porto" expect notified owner "stopped in Porto" 1 time }
+test "raced" { run raced() as owner cancel as owner expect cancelled expect said "Let go of Oslo" expect notified owner "stopped in Oslo" 1 time }
+test "followed" { run followed() as owner tool look returns "x" cancel as owner expect cancelled expect said "Let go of Bern" expect notified owner "stopped in Bern" 1 time }
+"#;

@@ -56,6 +56,31 @@ pub(super) const A_RANGE: &str = "there is no `1..5`: `range(1, 5)` is the whole
 /// An arm of a `match`, or a side of an `if`, that does something.
 pub(super) const AN_ARM: &str = "an arm that does something holds its steps between braces, and hands its value out with `yield`: `\"billing\" => { run bill(q) -> said  yield said }`";
 
+/// A brace of a text that holds no value.
+pub(super) const A_BRACE: &str = "What stands between `{` and `}` in a text is a value; a brace meant as itself is written `\\{`, and in a raw text, `r\"...\"`, every one is";
+
+/// The body of an `fn`, after an `=`.
+#[cold]
+pub(super) fn a_body(name: &str) -> String {
+    format!("the body of `fn {name}` stands between braces with no `=` before them: `fn {name}(...) -> Type {{ let ...  value }}`; `= value` is for one on a line")
+}
+
+/// `let x: T = ...` in an `fn`.
+#[cold]
+pub(super) fn a_typed_let(name: &Tok, of: &str) -> String {
+    let name = match name {
+        Tok::Ident(n) => n.as_str(),
+        _ => "x",
+    };
+    format!("inside {of} a `let` has no type written, it has its value's: `let {name} = ...`")
+}
+
+/// `x: T = race { ... }`.
+#[cold]
+pub(super) fn untyped(name: &str, step: &str) -> String {
+    format!("what `{step}` gives has no type written, it has that of what is handed out with `yield`: `{name} = {step} {{ ... }}`")
+}
+
 /// Which agent does a task.
 pub(super) const BY_WHOM: &str = "who does a task is said between its braces: `task draft -> reply: Text { by: writer  goal: \"...\" }`";
 
@@ -520,6 +545,11 @@ impl Parser<'_> {
             let Tok::Ident(ty) = self.peek_n(2) else {
                 return a_step();
             };
+            if let Tok::Ident(k) = self.peek_n(n + 1) {
+                if matches!(k.as_str(), "race" | "for" | "repeat" | "if" | "match") {
+                    return untyped(w, k);
+                }
+            }
             return format!(
                 "a value is named with `let`: `let {w}: {ty} = ...` (without it, `{w}: {ty} = task ...` names what a task hands in)"
             );

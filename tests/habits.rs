@@ -1024,3 +1024,47 @@ fn a_workflow_or_a_tool_called_as_a_function_is_answered_with_its_step() {
         assert_eq!(errors, Vec::<String>::new(), "{name}");
     }
 }
+
+/// What people wrote who had the book and no more.
+#[test]
+fn what_the_sixth_readers_wrote() {
+    for (name, src, why) in [
+        (
+            "body-after-equals",
+            "fn f(n: Int) -> Int = §{§ let m = n + 1  m }\nmain() { return \"{f(1)}\" }\n",
+            "the body of `fn f` stands between braces with no `=` before them",
+        ),
+        (
+            "typed-let-in-fn",
+            "fn f(n: Int) -> Int {\n  §let§ m: Int = n + 1\n  m\n}\nmain() { return \"{f(1)}\" }\n",
+            "a `let` has no type written, it has its value's: `let m = ...`",
+        ),
+    ] {
+        points(name, src, why);
+    }
+    for (name, src, why) in [
+        (
+            "typed-race",
+            "main() {\n  let x: Text = race { wait 1s  yield \"a\" } or { wait 2s  yield \"b\" }\n  return x\n}\n",
+            "what `race` gives has no type written, it has that of what is handed out with `yield`: `x = race { ... }`",
+        ),
+        (
+            "typed-loop",
+            "main() {\n  x: List<Int> = for i in [1, 2] { yield i }\n  return \"{x.len}\"\n}\n",
+            "what `for` gives has no type written",
+        ),
+        (
+            "style-sheet",
+            "main() { return \"<style>p { color: red; }</style>\" }\n",
+            "a brace meant as itself is written `\\{`, and in a raw text",
+        ),
+        (
+            "a-record-by-place",
+            "type R { a: Int }\nmain(rs: List<R> = []) {\n  for (n, item) in rs { say \"{n}\" }\n  return \"x\"\n}\n",
+            "`.0` reads a part of a tuple, and this is",
+        ),
+    ] {
+        let said = first(name, src).3;
+        assert!(said.contains(why), "{name}: `{why}` is not in: {said}");
+    }
+}

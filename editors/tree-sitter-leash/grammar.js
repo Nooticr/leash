@@ -66,6 +66,9 @@ module.exports = grammar({
     [$.tool_declaration, $.arrow_binding],
     [$._pattern, $.variant_pattern],
     [$._type, $.generic_type],
+    [$._primary, $._list_of],
+    [$._list_of, $._name],
+    [$._primary, $._list_of, $._type_name],
     [$._primary, $.struct_expression, $._type],
     [$._primary, $.struct_expression, $._type_name],
     [$.arrow_binding, $.optional_type],
@@ -395,7 +398,7 @@ module.exports = grammar({
     },
 
     field_expression: $ => prec(PREC.postfix, seq(
-      field('value', $._primary),
+      field('value', choice($._primary, alias($._list_of, $.generic_type))),
       choice('.', '?.'),
       field('field', choice(
         alias($.identifier, $.field_identifier),
@@ -405,6 +408,9 @@ module.exports = grammar({
         alias('*', $.field_identifier),
       )),
     )),
+
+    // `List<Rate>.from_json(text)`
+    _list_of: $ => seq(field('name', $.type_identifier), '<', $._type, '>'),
 
     call_expression: $ => prec(PREC.postfix, seq(
       field('function', $._primary),

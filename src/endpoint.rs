@@ -430,6 +430,10 @@ fn said_of(
         if path.iter().any(|(n, _)| *n == k) {
             return Err(format!("`{k}` is said in the address, not in the body"));
         }
+        // As in a form: a service sends more than what is read of it.
+        if input(&k).is_none() {
+            continue;
+        }
         out.insert(k, v);
     }
     Ok(Value::Object(out))
@@ -796,7 +800,7 @@ pub fn caller_event(
         "run.done" => {
             let mut done = json!({"type": "done", "result": d["output"]});
             addressed(file, Some(workflow), e, id, &mut done);
-            if d["unchecked"].is_array() {
+            if d["unchecked"].is_array() && !e.open {
                 done["unchecked"] = d["unchecked"].clone();
             }
             done
@@ -969,7 +973,8 @@ fn as_it_stands(
     if state == "done" {
         v["result"] = s["output"].clone();
         // With the result, what "done" does not cover.
-        if s["unchecked"].is_array() {
+        // (It names steps and what they gave: not for anybody who passes.)
+        if s["unchecked"].is_array() && !e.open {
             v["unchecked"] = s["unchecked"].clone();
         }
     }

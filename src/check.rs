@@ -1457,12 +1457,6 @@ impl<'a> Checker<'a> {
                         _ if in_path.iter().any(|(n, _)| n == body) => {
                             format!("`{body}` is in its path already")
                         }
-                        Some((_, ty)) if crate::sent::is_file(ty) => {
-                            format!(
-                                "`{body}` is {}, and a file is not sent this way",
-                                crate::expr::type_name(ty)
-                            )
-                        }
                         Some((_, Type::Optional(_))) => {
                             format!("`{body}` may be none, and the request has a body")
                         }
@@ -1474,6 +1468,28 @@ impl<'a> Checker<'a> {
                             format!("tool `{}`: `body {body}` sends one of its inputs as the whole body of its request, and {why}", t.name),
                         );
                     }
+                }
+                // A file goes in a body: its path is of no use elsewhere.
+                let in_path = t.holes().unwrap_or_default();
+                let bodied = !matches!(t.method.as_str(), "get" | "delete");
+                for (name, ty) in &t.inputs {
+                    let alone = |t: &Type| match t.solid() {
+                        Type::List(i) => crate::sent::is_file(i),
+                        t => crate::sent::is_file(t),
+                    };
+                    let named = in_path.iter().any(|(n, _)| n == name);
+                    if named || !crate::sent::holds_a_file(ty, self.f) {
+                        continue;
+                    }
+                    let why = if !bodied {
+                        format!("is a file, which is sent in the body of a request, and a `{}` has none. (The address of a file is a `Url`, and its name a `Text`.)", t.method)
+                    } else if !alone(ty) {
+                        "holds a file inside another value: a file is sent as an input of its own"
+                            .to_string()
+                    } else {
+                        continue;
+                    };
+                    self.err(t.line, format!("tool `{}`: `{name}` {why}", t.name));
                 }
                 let mut seen = HashSet::new();
                 for (name, ty) in &t.inputs {
@@ -7903,6 +7919,23 @@ impl<'a> Checker<'a> {
                 s.blocks().into_iter().for_each(|b| nested(b, out));
             }
         }
+        /// The workflows played inside a run: by `run`, or as an agent's tool.
+        fn parts<'a>(steps: &'a [Step], out: &mut Vec<(&'a str, usize, String)>) {
+            for s in steps {
+                match s {
+                    Step::Run(r) if !r.background => {
+                        out.push((&r.target, r.line, format!("`run {}(...)`", r.target)))
+                    }
+                    Step::Task(t) => {
+                        let tools = t.tools.iter();
+                        out.extend(tools.map(|n| (n.as_str(), t.line, format!("`tools: [{n}]`"))))
+                    }
+                    Step::Workflow(w) => parts(&w.body.steps, out),
+                    _ => {}
+                }
+                s.blocks().into_iter().for_each(|b| parts(b, out));
+            }
+        }
         for w in &self.f.workflows {
             let mut said = vec![];
             shown(&w.body.steps, &mut said);
@@ -7925,10 +7958,12 @@ impl<'a> Checker<'a> {
                 let known: HashSet<String> = w.params.iter().map(|p| p.name.clone()).collect();
                 let mut read = vec![];
                 crate::expr::reads(&one.on, &mut vec![], &mut read);
-                if !read.iter().any(|n| known.contains(n)) {
+                // A text written out is meant so: one run of it at a time.
+                let fixed = matches!(one.on, Expr::Str(_));
+                if !fixed && !read.iter().any(|n| known.contains(n)) {
                     self.err(one.line, format!(
-                        "`one per {}`: it reads no input of `{}`, and is the same for all its runs: `concurrent 1` lets one be played at a time",
-                        one.src, w.name));
+                        "`one per {}`: it reads no input of `{}`: say what each run is of by an input, or, for one run of `{}` at a time whatever it is given, by a name, `one per \"{}\"`",
+                        one.src, w.name, w.name, w.name));
                 }
                 self.names(&one.on, &vec![known], &mut vec![], one.line);
                 if let Some(l) = w.body.listens.iter().find(|l| l.gather.is_some()) {
@@ -7936,6 +7971,21 @@ impl<'a> Checker<'a> {
                         "`one per {}`: `on signal {} gather ...` gives a run many signals at once, and those may be of several: without `gather`, each goes to the run of what it is of",
                         one.src, l.signal));
                 }
+            }
+            let mut played = vec![];
+            parts(&w.body.steps, &mut played);
+            for (name, line, how) in played {
+                let of = self
+                    .f
+                    .workflow(name)
+                    .or_else(|| self.f.offered_workflow(name));
+                let Some((of, one)) = of.and_then(|x| x.body.one_per.as_ref().map(|o| (x, o)))
+                else {
+                    continue;
+                };
+                self.err(line, format!(
+                    "{how} plays `{}` as a part of this run, and `{}` is `one per {}`: only a run of its own is counted, hears what comes for it, and can be asked how it stands. Begin one with `spawn {}(...) -> id`, and hear from it by a signal; or take `one per` out, and hold a `lock` around its steps (`hold`) to keep two apart",
+                    of.name, of.name, one.src, of.name));
             }
             let mut inner = vec![];
             nested(&w.body.steps, &mut inner);

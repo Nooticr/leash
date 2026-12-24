@@ -1000,3 +1000,163 @@ test "two rounds" {
         "{said}"
     );
 }
+
+/// An answer the test holds ready and nobody asks for says that the first was
+/// refused, and it was taken.
+#[test]
+fn an_answer_that_was_never_asked_for() {
+    let src = r#"
+use roles { owner }
+agent writer { provider: anthropic model: "claude-haiku-4-5" }
+main() -> Text {
+  on fail { retry 2 notify owner "x" abort }
+  agent: writer
+  task draft -> d: Text { goal: "Draft" ensure d.len > 3 else "too short" }
+  return d
+}
+test "refused, then taken" { run main() as owner  task draft returns "no" then returns "good"  expect result == "good" }
+test "taken at once" { run main() as owner  task draft returns "good" then returns "better"  expect result == "good" }
+test "two too many" { run main() as owner  task draft returns "no" then returns "good" then returns "b" then returns "c"  expect done }"#;
+    let said = told(src);
+    assert_eq!(said[0].1, "");
+    assert_eq!(said[1].1, ": `task draft` has 2 answers in turn (`then`), and the last was never asked for: its first answer was taken");
+    assert_eq!(said[2].1, ": `task draft` has 4 answers in turn (`then`), and the last 2 were never asked for: its first 2 answers were enough");
+}
+
+/// Words sent as they are written are answered in words: what a test makes
+/// such a task call is not what it answers.
+#[test]
+fn a_task_of_plain_words_says_what_it_answers_after_its_calls() {
+    let src = r#"
+use roles { owner }
+agent a { provider: anthropic model: "claude-haiku-4-5" }
+/// Hands back plain words.
+workflow look(n: Int) -> Text { return "n is {n}" }
+/// Hands back a JSON text.
+workflow rows(n: Int) -> Text { return "\{\"n\": {n}\}" }
+main() -> Text {
+  agent: a
+  on fail { retry 0 notify owner "x" abort }
+  task turn -> said: Text { prompt: "Look." tools: [look, rows] ensure said.len <= 100 else "short" }
+  return said
+}
+workflow taken() -> Text {
+  agent: a
+  on fail { retry 0 notify owner "x" abort }
+  task turn -> said: Text { prompt: "Look." tools: [look, rows] answer: [look, rows] ensure said.len <= 100 else "short" }
+  return said
+}
+test "nothing said" { run main() as owner  task turn calls look(n: 3)  expect done }
+test "said" { run main() as owner  task turn calls look(n: 3) then returns "three"  expect result == "three" }
+test "words taken" { run taken() as owner  task turn calls look(n: 3)  expect result == "n is 3" }
+test "a JSON text taken" { run taken() as owner  task turn calls rows(n: 3)  expect result == "\{\"n\": 3\}" }"#;
+    let said = told(src);
+    assert!(
+        said[0]
+            .1
+            .contains("does not say what it answers then: add `then returns ...`"),
+        "{}",
+        said[0].1
+    );
+    for (name, why) in &said[1..] {
+        assert_eq!(why, "", "{name}");
+    }
+}
+
+#[test]
+fn a_call_made_again_is_one_call() {
+    let src = r#"
+use roles { owner }
+api shop { url: "https://shop.example"  tool book(name: Text) -> Text once post "/book/{name}" "Books." }
+main() -> Text {
+  call book(name: "ana") -> r: Text { on fail transient { retry 2 } on fail { abort } }
+  return r
+}
+test "twice" {
+  run main() as owner
+  tool book fails "503 busy" then returns "ok"
+  expect called book(name: "ana") 2 times
+}"#;
+    let said = &told(src)[0].1;
+    assert!(
+        said.contains("was called once, and not 2 times (a call made again after it failed is one call: this was tried 2 times)"),
+        "{said}"
+    );
+}
+
+/// Only a run of its own is counted: played inside another, a workflow that is
+/// `one per` account went on twice at once for one.
+#[test]
+fn one_per_is_of_runs() {
+    let with = |per: &str, body: &str| {
+        format!(
+            r#"use roles {{ owner }}
+agent a {{ provider: anthropic model: "claude-haiku-4-5" }}
+/// Moves money.
+workflow move(who: Text) -> Text {{ one per {per}  return who }}
+main() -> Text {{
+  agent: a
+  on fail {{ notify owner "x" abort }}
+  {body}
+  return "x"
+}}"#
+        )
+    };
+    let why = "is counted, hears what comes for it, and can be asked how it stands. Begin one with `spawn move(...) -> id`";
+    refused(&with("who", "run move(who: \"ana\") -> x"), why);
+    refused(
+        &with(
+            "who",
+            "task t -> n: Text { goal: \"g\" tools: [move] ensure n.exists }",
+        ),
+        why,
+    );
+    accepted(&with("who", "spawn move(who: \"ana\") -> id"));
+    // One of the workflow at a time, by a name.
+    accepted(&with("\"drive\"", "spawn move(who: \"ana\") -> id"));
+    refused(
+        &with("1 + 1", "spawn move(who: \"ana\") -> id"),
+        "for one run of `move` at a time whatever it is given, by a name, `one per \"move\"`",
+    );
+}
+
+#[test]
+fn a_json_list_is_read_as_records() {
+    plays(
+        r#"use roles { owner }
+type Row { a: Int, b: Text? }
+main(printed: Text) -> Int { let rows = List<Row>.from_json(printed)  return rows.map(r => r.a).sum }
+test "two" { run main(printed: "[\{\"a\": 1\}, \{\"a\": 2, \"b\": \"x\"\}]") as owner  expect result == 3 }
+test "none" { run main(printed: "[]") as owner  expect result == 0 }
+test "a wrong one" { run main(printed: "[\{\"a\": 1\}, \{\"b\": \"x\"\}]") as owner  expect failed "item 1: Row has no `a`" }"#,
+    );
+    refused(
+        "type Row { a: Int }\nmain(t: Text) { let r = List<Row>.from_csv(t)  return \"{r.len}\" }\n",
+        "a CSV text is a list of records already: `Row.from_csv(text)` gives a `List<Row>`",
+    );
+}
+
+/// `read` in a program gives the whole file: it was cut after 200,000
+/// characters, and nothing said so.
+#[test]
+fn a_file_is_read_whole() {
+    let dir = std::env::temp_dir().join(format!("leash-forms-read-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("long.txt"), "abcdefghi\n".repeat(30_000)).unwrap();
+    std::fs::write(
+        dir.join("main.leash"),
+        "use roles { owner }\nmain() -> Int { return read(\"long.txt\").len }\n",
+    )
+    .unwrap();
+    let p = Program::load(&dir.to_string_lossy()).unwrap();
+    let none = serde_json::json!({});
+    let r = leash::Engine::live(&p)
+        .run(None, &none, &none, "owner")
+        .unwrap();
+    assert!(
+        matches!(&r.outcome, leash::Outcome::Done(v) if v == 300_000),
+        "{:?}",
+        r.outcome
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

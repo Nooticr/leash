@@ -3038,7 +3038,7 @@ impl<'a> Typer<'a> {
             self.err(
                 line,
                 format!(
-                    "`.{name}` reads a part of a tuple, and this is {}",
+                    "`.{name}` reads a part of a tuple, and this is {} (`(a, b)` takes a tuple apart; anything else goes by one name, and a record's fields are read from it: `x.name`)",
                     article(t)
                 ),
             );
@@ -3551,6 +3551,10 @@ impl<'a> Typer<'a> {
                 if t == "Json" && name == "from_json" && self.f.type_decl(t).is_none() {
                     return Some(Type::Json);
                 }
+                let (t, a_list) = match crate::expr::listed(t) {
+                    Some(of) => (of, true),
+                    None => (t.as_str(), false),
+                };
                 let ok = match self.f.type_decl(t) {
                     Some(d)
                         if d.params.is_empty() && d.variants.is_empty() && d.choices.is_empty() =>
@@ -3579,9 +3583,14 @@ impl<'a> Typer<'a> {
                         false
                     }
                 };
-                let one = Type::Named(t.clone());
+                if a_list && name == "from_csv" {
+                    self.err(line, format!("a CSV text is a list of records already: `{t}.from_csv(text)` gives a `List<{t}>`"));
+                    return None;
+                }
+                let one = Type::Named(t.to_string());
                 match (ok, name.as_str()) {
                     (false, _) => None,
+                    (true, "from_json") if a_list => Some(Type::List(Box::new(one))),
                     (true, "from_csv") => Some(Type::List(Box::new(one))),
                     (true, _) => Some(one),
                 }

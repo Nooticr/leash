@@ -165,7 +165,11 @@ fn why(s: &Value) -> String {
             }
             if let Some(w) = first("waits_for") {
                 if let Some(signal) = w["signal"].as_str() {
-                    return format!("for the signal {signal}, until {}", hour(&w["until"]));
+                    let until = match crate::inbox::looked_at(s, &w) {
+                        Some(at) => format!(", until {}", hour(&at.into())),
+                        None => String::new(),
+                    };
+                    return format!("for the signal {signal}{until}");
                 }
             }
             match hour(&s["wakes_at"]) {

@@ -2428,7 +2428,18 @@ pub fn ready_listeners(
     board: &dyn crate::board::Board,
     now: u64,
 ) -> Vec<(String, String, String)> {
+    ready_and_next(file, board, now).0
+}
+
+/// The same, and when the next item of theirs that is put off is ready.
+#[allow(clippy::type_complexity)]
+pub(crate) fn ready_and_next(
+    file: &File,
+    board: &dyn crate::board::Board,
+    now: u64,
+) -> (Vec<(String, String, String)>, Option<u64>) {
     let mut out = vec![];
+    let mut next: Option<u64> = None;
     for w in &file.workflows {
         for l in &w.body.ready_listens {
             let Ok(items) = crate::board::kept(
@@ -2441,6 +2452,12 @@ pub fn ready_listeners(
             ) else {
                 continue;
             };
+            for i in items.as_array().into_iter().flatten() {
+                let at = i["until"]["at"].as_u64().filter(|at| *at > now);
+                if let ("deferred", Some(at)) = (i["state"].as_str().unwrap_or(""), at) {
+                    next = Some(next.map_or(at, |n| n.min(at)));
+                }
+            }
             let ready = items
                 .as_array()
                 .into_iter()
@@ -2456,5 +2473,5 @@ pub fn ready_listeners(
             }
         }
     }
-    out
+    (out, next)
 }

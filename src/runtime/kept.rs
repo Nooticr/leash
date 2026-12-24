@@ -445,7 +445,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .task_failed(a, p, &format!("{shown}: `{full}` blocked by gate: {src}"))
                 .map(|_| vec![]);
         }
-        if let Some(said) = self.journal.tool_broken(&full) {
+        if let Some(said) = self.tool_out(&full) {
             self.emit(
                 a,
                 p,
@@ -457,7 +457,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .task_failed(
                     a,
                     p,
-                    &format!("{shown}: `{full}` is not connected in this run ({said})"),
+                    &format!("{shown}: `{full}` is not connected ({said})"),
                 )
                 .map(|_| vec![]);
         }

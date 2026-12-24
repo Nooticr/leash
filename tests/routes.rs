@@ -576,3 +576,26 @@ fn json_sent_under_the_name_of_a_form_is_read_as_json() {
     let s = ask("POST", "/orders/o-9", &[FORM], Some("what=tea&count=2"));
     assert_eq!(s.json()["count"], 2, "{}", s.text);
 }
+
+/// A service adds fields to what it sends when it likes: one the workflow has
+/// no input for is passed over, in JSON as in a form.
+#[test]
+fn a_field_there_is_no_input_for_is_passed_over() {
+    let json = ("content-type", "application/json");
+    let body = r#"{"name": "Ana", "age": 4, "utm": {"a": 1}}"#;
+    let s = ask("POST", "/interview/s-9", &[json], Some(body));
+    assert_eq!(
+        (s.code, s.text.as_str()),
+        (303, "Ana 4  false"),
+        "{}",
+        s.text
+    );
+    // One it has, of the wrong type, is still refused.
+    let s = ask(
+        "POST",
+        "/interview/s-9",
+        &[json],
+        Some(r#"{"name": "Ana", "age": "four"}"#),
+    );
+    assert_eq!(s.code, 400, "{}", s.text);
+}

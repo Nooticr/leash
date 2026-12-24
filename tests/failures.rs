@@ -867,6 +867,75 @@ workflow main() -> Text {{
     assert_eq!(r.kinds("tool.broken").len(), 1);
 }
 
+/// It is tried again after a while: a run of days does not do without a tool
+/// for the rest of its life because its service was started again once.
+#[test]
+fn a_tool_that_was_not_connected_is_tried_again_after_its_pause() {
+    let (crm, hits) = service(|i, _| match i {
+        0 | 1 => said(424, "not connected"),
+        _ => said(200, "\"found\""),
+    });
+    let src = format!(
+        r#"
+api crm {{ url: "{crm}" tool add(id: Int) -> Text get "/c/{{id}}" "Find." }}
+use roles {{ owner }}
+workflow main() -> Text {{
+  got = repeat up to 7 until s != none {{
+    call add(id: round) -> found: Text? {{ on fail {{ skip }} }}
+    let s = found
+    if s == none {{ wait 50s }}
+    yield s
+  }}
+  return got ?? "never"
+}}"#
+    );
+    let r = play(&src, "breaker-after.jsonl");
+    assert!(
+        matches!(&r.outcome, Outcome::Done(v) if v == "found"),
+        "{:?}",
+        r.outcome
+    );
+    // Called at 0 s, left alone at 50 s, called at 100 s, left alone for two
+    // minutes at 150 s and 200 s, and called at 250 s.
+    let paused: Vec<u64> = r
+        .kinds("tool.broken")
+        .iter()
+        .map(|e| e["data"]["for"].as_u64().unwrap())
+        .collect();
+    assert_eq!(paused, [60_000, 120_000]);
+    assert_eq!(hits.lock().unwrap().len(), 3);
+}
+
+/// Nobody listening is most often a service that is being started again: the
+/// section for passing failures takes it, where none is written for it.
+#[test]
+fn a_refused_connection_is_a_passing_failure_where_nothing_else_is_said() {
+    let at = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = at.local_addr().unwrap().port();
+    drop(at);
+    let with = |sections: &str| {
+        format!(
+            r#"
+api crm {{ url: "http://127.0.0.1:{port}" tries: 1 tool add(id: Int) -> Text get "/c/{{id}}" "Find." }}
+use roles {{ owner }}
+workflow main() -> Text {{
+  call add(id: 1) -> found: Text {{ {sections} }}
+  return found
+}}"#
+        )
+    };
+    let tries = |sections: &str, name: &str| {
+        let r = play(&with(sections), name);
+        assert!(matches!(r.outcome, Outcome::Failed(_)), "{:?}", r.outcome);
+        r.kinds("tool.returned").len()
+    };
+    let transient = "on fail transient { retry 3 backoff 1s } on fail { abort }";
+    assert_eq!(tries(transient, "refused-passing.jsonl"), 4);
+    let both = "on fail transient { retry 3 backoff 1s } on fail unavailable { retry 1 } on fail { abort }";
+    assert_eq!(tries(both, "refused-own.jsonl"), 2);
+    assert_eq!(tries("on fail { abort }", "refused-plain.jsonl"), 1);
+}
+
 // ---------------------------------------------------------------- output
 
 #[test]

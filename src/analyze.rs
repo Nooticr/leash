@@ -1491,7 +1491,7 @@ fn lints(f: &ast::File, report: &mut Report) {
         let mut all = vec![];
         loops(&w.body.steps, &mut all);
         for r in all {
-            for t in crate::unsaid::told_unsaid(r) {
+            for t in crate::unsaid::told_unsaid(f, r) {
                 out.push((
                     t.line,
                     None,

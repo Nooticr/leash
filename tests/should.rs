@@ -419,7 +419,12 @@ test "t" {{
         );
         let p = Program::parse(&s).unwrap_or_else(|e| panic!("{}", e.join("\n")));
         let failures = p.test()[0].failures.clone();
-        assert!(failures.len() <= 1, "{failures:?}");
+        // Taken as it was, the second answer is left, which the test says too.
+        let left = |f: &String| f.contains("was never asked for");
+        assert!(
+            failures.is_empty() || failures.len() == 2 && left(&failures[0]),
+            "{failures:?}"
+        );
         failures.is_empty()
     };
     // Eleven words where ten are asked for, in an item of a list.

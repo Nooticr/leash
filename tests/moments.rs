@@ -186,3 +186,50 @@ main -> Text {{ call look() -> x: Text  return x }}
     assert!(told.try_recv().is_err());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A signal waited for with no end of its own ends with what it races
+/// against: the run goes on at that moment, and not in ten years.
+#[test]
+fn a_run_says_the_moment_it_goes_on() {
+    let dir = std::env::temp_dir().join(format!("leash-moments-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let main = dir.join("main.leash");
+    std::fs::write(
+        &main,
+        r#"
+use roles { owner }
+signal change: Text
+main(due: Text) -> Text {
+  got = race {
+    wait for signal change -> c
+    yield c
+  } or {
+    wait until due
+    yield "over"
+  }
+  return got
+}
+"#,
+    )
+    .unwrap();
+    let at = chrono::Utc::now() + chrono::Duration::hours(50);
+    let due = at.format("%Y-%m-%dT%H:%M:00Z").to_string();
+    let journal = dir.join("r.jsonl");
+    let leash = |args: &[&str]| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_leash"))
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr)
+    };
+    let (dir_, journal) = (dir.to_string_lossy(), journal.to_string_lossy());
+    let given = format!("due={due}");
+    let began = leash(&["run", &dir_, &given, "--as", "owner", "--journal", &journal]);
+    let day = at.format("%Y-%m-%d %H:%M").to_string();
+    for said in [began, leash(&["status", &journal]), leash(&["runs", &dir_])] {
+        assert!(said.contains(&day), "no {day} in: {said}");
+        assert!(!said.contains("2036"), "{said}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

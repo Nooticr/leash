@@ -579,7 +579,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     .any(|l| l.counts(&full, &call.args))
                 && !self.reads_clock(&full, who)
                 && self.gate_for(&full, who).is_none()
-                && self.journal.tool_broken(&full).is_none()
+                && self.tool_out(&full).is_none()
                 && crate::data_policy::Fence::new(file, who, self.host.live())
                     .call(file, who, &full, &call.args)
                     .is_ok();

@@ -958,6 +958,29 @@ pub fn yields_read(steps: &[Step], out: &mut Vec<String>) {
     }
 }
 
+/// What the tasks of a round are told of their loop.
+#[derive(Clone, Debug)]
+struct Told {
+    note: String,
+    /// How it begins for one that is asked to make the condition hold.
+    must: String,
+    /// Those that are only told what the loop waits for: see `aim`.
+    plainly: Vec<String>,
+}
+
+/// The last line of it, once a round has not met the condition.
+const ANOTHER: &str = "\nHand in something different from all of these, that does make it hold.";
+
+impl Told {
+    fn to(&self, task: &str) -> String {
+        if !self.plainly.iter().any(|p| p == task) {
+            return self.note.clone();
+        }
+        let note = self.note.strip_prefix(&self.must).unwrap_or(&self.note);
+        note.strip_suffix(ANOTHER).unwrap_or(note).to_string()
+    }
+}
+
 static UNSAID: [Action; 2] = [Action::Retry(2), Action::Abort];
 
 /// The places a goal keeps for what the engine words once the prompt is
@@ -1153,7 +1176,7 @@ pub struct Runtime<'a, 'h> {
     /// Whether the task being played can go up to another agent.
     climbs: bool,
     /// What the tasks inside a `repeat` are told about it, innermost last.
-    rounds: Vec<String>,
+    rounds: Vec<Told>,
     /// For each enclosing `repeat`, the results that measure its round's
     /// work (read by the condition, and not what the round yields), and those
     /// made of what somebody said in the round. The task that makes one is
@@ -2426,6 +2449,60 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // Paused: it waits here, as it would for a person.
             None if self.held_back() => Err(Stop::Waiting),
             None => Ok(()),
+        }
+    }
+
+    /// The same before a task. A run told to stop asks its agent nothing
+    /// more; but a workflow that the agent had called, and that is under way
+    /// (it waits for a person, for a signal), is a workflow of the run like
+    /// another: it is walked to, and wound up.
+    fn stop_task(&mut self, t: &'a Task, a: &str, p: &str) -> R<()> {
+        let Err(stop) = self.stop_here() else {
+            return Ok(());
+        };
+        if !matches!(stop, Stop::Cancelled) {
+            return Err(stop);
+        }
+        let called: Vec<(u32, Value)> = self.journal.with(|j| {
+            let over: HashSet<&str> = j
+                .at(a)
+                .filter(|e| e["kind"] == "workflow.returned")
+                .filter_map(|e| e["data"]["child"].as_str())
+                .collect();
+            let calls = j.at(a).filter(|e| e["kind"] == "workflow.called");
+            calls
+                .filter(|e| !over.contains(e["data"]["child"].as_str().unwrap_or("")))
+                .map(|e| (e["n"].as_u64().unwrap_or(0) as u32, e["data"].clone()))
+                .collect()
+        });
+        for (attempt, d) in called {
+            let of = |k: &str| d[k].as_str().unwrap_or("").to_string();
+            let (full, agent, key) = (of("tool"), of("agent"), of("key"));
+            if self
+                .journal
+                .recorded(&of("child"), "workflow.cancelled", 0)
+                .is_some()
+            {
+                continue;
+            }
+            if let Some(wf) = self.file.offered_workflow(&full) {
+                let told = (attempt, usize::MAX);
+                let _ =
+                    self.workflow_tool(wf, &full, &d["args"], (a, p, &t.name, &agent), &key, told);
+            }
+        }
+        Err(stop)
+    }
+
+    /// Whether a round of a `repeat` left anything on the journal.
+    fn round_begun(&self, r: &Repeat, addr: &str, idx: &str, round: usize) -> bool {
+        let at = format!("{addr}{idx}");
+        let key = key_of(&[&r.seq.to_string(), &round.to_string()]);
+        let judged = self.journal.recorded(&at, "repeat.round", key).is_some();
+        judged || {
+            let steps = crate::race::Places::of([r.steps.as_slice()], addr, idx);
+            let its = |e: &Value| steps.lane(e["addr"].as_str().unwrap_or("")) == Some(round);
+            self.journal.with(|j| j.events.iter().any(its))
         }
     }
 
@@ -4470,6 +4547,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         // What it is worked out from is asked once: a run
                         // played again waits for the moment it wrote down.
                         let begun = self.journal.recorded(&a, "wait.started", 0);
+                        let fresh = begun.is_none();
                         let (long, said) = match begun {
                             Some(e) => (
                                 e["data"]["until"]
@@ -4526,8 +4604,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 self.stop_here()?;
                             }
                         } else {
-                            // Slept through in a test: its clock moves on.
-                            self.skew_ms += left;
+                            // Slept through in a test: its clock moves on, by
+                            // the whole of it (what the test itself took is
+                            // no part of the time it plays).
+                            self.skew_ms += if fresh { long } else { left };
                         }
                         self.emit(&a, &p, "wait.done", 0, json!({"def": w.def}));
                     }
@@ -4906,7 +4986,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // to say yes.
                     let mut yielded = vec![];
                     yields_read(&r.steps, &mut yielded);
-                    let measures: Vec<String> = if yielded.is_empty() {
+                    let aim = crate::aim::of(self.file, r);
+                    let mut measures: Vec<String> = if yielded.is_empty() {
                         vec![]
                     } else {
                         aims.iter()
@@ -4914,9 +4995,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             .cloned()
                             .collect()
                     };
+                    // So is a verdict that the round yields with the work.
+                    for name in &aim.measures {
+                        if !measures.contains(name) {
+                            measures.push(name.clone());
+                        }
+                    }
                     // Nor is who reads what a person said in the round: the
                     // next round is the next thing they say.
                     let mut untold = measures.clone();
+                    untold.extend(aim.judges);
                     untold.extend(crate::unsaid::not_told(r));
                     // What the round before left, read with `previous(name)`.
                     let mut left = HashMap::new();
@@ -4930,7 +5018,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let mut broke = false;
                     let mut yielded_any = false;
                     for round in 0..ceiling {
-                        self.stop_here()?;
+                        // A round that had begun is walked all the same:
+                        // what is under way in it is wound up.
+                        if let Err(stop) = self.stop_here() {
+                            if !self.round_begun(r, addr, idx, round) {
+                                return Err(stop);
+                            }
+                        }
                         let mut scope = carry(&left);
                         scope.insert("round".to_string(), json!(round + 1));
                         self.scopes.push(scope);
@@ -4962,11 +5056,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             for t in &tried {
                                 note.push_str(&format!("\n- {}", expr::one_line(t)));
                             }
-                            note.push_str(
-                                "\nHand in something different from all of these, that does make it hold.",
-                            );
+                            note.push_str(ANOTHER);
                         }
-                        self.rounds.push(note);
+                        self.rounds.push(Told {
+                            note,
+                            must: format!("Your result must make this hold: {}. ", r.src),
+                            plainly: aim.plainly.clone(),
+                        });
                         self.round_reads.push(aims.clone());
                         self.round_measures.push(untold.clone());
                         let body = self.steps(&r.steps, addr, path, &format!("{idx}[{round}]"));
@@ -6258,6 +6354,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     .filter_map(|n| self.scopes.iter().rev().find_map(|s| s.get(n)))
                     .any(|v| crate::sent::says(v, path))
         };
+        // A name made up, by a model that makes no files.
+        let mut gone = None;
+        if self.host.live() {
+            let _ = crate::sent::each_file(v, &t.out_type, self.file, &mut |v, _| {
+                let path = v.as_str().filter(|p| !crate::sent::is_address(p));
+                let is_not = |p: &&str| !crate::sent::found(p, self.file).exists();
+                if let (None, Some(p)) = (&gone, path.filter(is_not)) {
+                    gone = Some(format!(
+                        "`{}` names a file, {}, that is not there: hand in the path of one that is, from the program's folder",
+                        t.out_name,
+                        expr::short(&Value::from(p), 200)
+                    ));
+                }
+                Ok(Value::Null)
+            });
+        }
         crate::sent::misplaced(v, &t.out_type, self.file, &given).map(|path| {
             format!(
                 "`{}` names a file, {}, that is not one of the program's, nor one this task was given: hand in one that was",
@@ -6265,6 +6377,46 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 expr::short(&Value::String(path), 200)
             )
         })
+        .or(gone)
+    }
+
+    /// The file a call would send to a service that is not the caller's to
+    /// send. An agent (`t`) hands on a file of the program, or one it was
+    /// given; the program, any that it may read.
+    pub(crate) fn not_to_send(&self, full: &str, args: &Value, t: Option<&Task>) -> Option<String> {
+        let (set, _) = full.split_once('.')?;
+        if !(self.file.tools.iter()).any(|e| e.name == set && !e.apis.is_empty() && !e.db) {
+            return None;
+        }
+        let known = |path: &str| {
+            self.named_by_its_owner(path)
+                || t.is_none()
+                || self.tool_files.iter().any(|p| p == path)
+                || (t.iter().flat_map(|t| &t.reads))
+                    .filter_map(|n| self.scopes.iter().rev().find_map(|s| s.get(n)))
+                    .any(|v| crate::sent::says(v, path))
+        };
+        let c = self.file.contract(full)?;
+        let path = (c.inputs.iter())
+            .find_map(|(n, ty)| crate::sent::misplaced(args.get(n)?, ty, self.file, &known));
+        if let Some(path) = path {
+            return Some(format!(
+                "{} is not a file of the program, nor one this task was given: it is not sent",
+                expr::short(&Value::String(path), 200)
+            ));
+        }
+        let mut why = None;
+        for (n, ty) in &c.inputs {
+            let v = args.get(n).unwrap_or(&Value::Null);
+            let _ = crate::sent::each_file(v, ty, self.file, &mut |v, _| {
+                if let (None, Some(path)) = (&why, v.as_str()) {
+                    let owner = |p: &str| self.named_by_its_owner(p);
+                    why = crate::sent::read_by_a_server(path, self.file, owner).err();
+                }
+                Ok(Value::Null)
+            });
+        }
+        why
     }
 
     /// What a tool answered, as its type. A tool elsewhere may give the
@@ -6590,7 +6742,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             self.task_run(t, addr, path, idx)?;
             return self.kept_finish(&a, &p);
         }
-        self.stop_here()?;
+        self.stop_task(t, &a, &p)?;
         let mut saved = vec![];
         let begun = self.kept_begin(t, &a, &p, &mut saved);
         let r = match begun {
@@ -6673,7 +6825,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             self.bind(&t.out_name, v);
             return Ok(());
         }
-        self.stop_here()?;
+        self.stop_task(t, &a, &p)?;
         let level = t.autonomy.unwrap_or(*self.autonomy.last().unwrap());
         let deciders = self.decide.last().cloned().unwrap_or_default();
         if level == Autonomy::Ask {
@@ -7228,6 +7380,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         self.stop_here()?;
         let parked = ms > HOLD_PARKS_PAST_MS || self.leaves(ms);
+        let fresh = self.journal.recorded(&at, "wait.started", 0).is_none();
         self.emit(
             &at,
             p,
@@ -7254,7 +7407,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 self.stop_here()?;
             }
         } else if !self.timed && !self.racing {
-            self.skew_ms += left;
+            self.skew_ms += if fresh { ms } else { left };
         }
         self.emit(&at, p, "wait.done", 0, json!({"why": "retry"}));
         Ok(())
@@ -7723,6 +7876,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if !left_out.is_empty() {
                 said["without"] = json!(left_out);
             }
+            let gone = self.not_connected(&task_tools);
+            if !gone.is_empty() {
+                said["not_connected"] = json!(gone);
+            }
             self.emit(a, p, "task.started", attempt, said);
         }
         if let (Some(b), true) = (&t.best, self.picking.cand > 0) {
@@ -7877,11 +8034,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         let task_media: Vec<crate::host::Attachment> = task_files.media.clone();
         let mut tools: Vec<ToolSpec> = vec![];
+        // A tool that said it is not connected is not offered for a while
+        // (`tool.broken`): what this attempt began without, played again too.
+        let gone: Vec<String> = match self.journal.recorded(a, "task.started", attempt) {
+            Some(e) => (e["data"]["not_connected"].as_array().into_iter().flatten())
+                .filter_map(|n| n.as_str().map(String::from))
+                .collect(),
+            None => self.not_connected(&task_tools),
+        };
         for short in &task_tools {
             let full = self.file.full_tool(short).unwrap_or_else(|| short.clone());
-            // A tool that said it is not connected is not offered again in
-            // this run: the journal holds it (`tool.broken`).
-            if self.journal.tool_broken(&full).is_some() {
+            if gone.contains(short) {
                 continue;
             }
             // Nor a workflow that stands inside itself as often as it may:
@@ -8110,7 +8273,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .iter()
             .zip(&self.round_measures)
             .filter(|(_, measures)| !measures.contains(&t.out_name))
-            .map(|(note, _)| note.clone())
+            .map(|(note, _)| note.to(&t.out_name))
             .collect();
         if !says_rounds && !t.exact {
             for note in &notes {
@@ -8957,7 +9120,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     if self
                         .file
                         .full_tool(&own)
-                        .is_some_and(|f| self.journal.tool_broken(&f).is_some())
+                        .is_some_and(|f| self.tool_out(&f).is_some())
                     {
                         return false;
                     }
@@ -9725,9 +9888,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         }
                     }
                 }
-                // A tool that said it is not connected is not called again in
-                // this run, whoever asks.
-                if let Some(said) = self.journal.tool_broken(&full) {
+                // A tool that said it is not connected is not called again
+                // for a while, whoever asks. (A turn read back is answered
+                // what it was: the time may have gone by since.)
+                let denied = || self.was_denied(a, (&key, &print), &full);
+                if let Some(said) = self.tool_out(&full).or_else(denied) {
                     self.emit(
                         a,
                         p,
@@ -9737,7 +9902,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     );
                     let mut f = Failure::of_tool(&full, &said, &[]);
                     f.kind = FailKind::Unavailable;
-                    f.reason = format!("`{full}` is not connected in this run: {said}");
+                    f.reason = format!("`{full}` is not connected: {said}");
                     if self.sectioned(&f, turns)? {
                         return Err(Fault::Kinded(f, turns));
                     }
@@ -9745,9 +9910,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         id: call.id.clone(),
                         name: call.name.clone(),
                         content: format!(
-                            "`{}` is not connected in this run (it said: {said}) and is not called again. Do the task without it, or hand in the result with `submit`.",
+                            "`{}` is not connected (it said: {said}) and is not called again for now. Do the task without it, or hand in the result with `submit`.",
                             call.name
                         ),
+                        is_error: true,
+                        media: vec![],
+                    });
+                    certain = true;
+                    continue;
+                }
+                if let Some(why) = self.not_to_send(&full, &call.args, Some(t)) {
+                    let d = json!({"tool": full, "why": why});
+                    self.emit(a, p, "tool.denied", attempt, d);
+                    results.push(ToolResult {
+                        id: call.id.clone(),
+                        name: call.name.clone(),
+                        content: why,
                         is_error: true,
                         media: vec![],
                     });
@@ -10401,15 +10579,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
                 self.emit(a, p, "tool.returned", attempt, returned);
                 if let Some(mut f) = failure {
-                    // Not connected: not asked again in this run.
+                    // Not connected: not asked again for a while.
                     if f.kind == FailKind::Unavailable {
-                        self.emit(
-                            a,
-                            p,
-                            "tool.broken",
-                            crate::journal::key_of(&[&full]),
-                            json!({"tool": full, "source": f.source, "reason": expr::short(&Value::from(f.reason.clone()), 300)}),
-                        );
+                        self.tool_gone(a, p, &full, &f);
                     }
                     // A kind the policy has a section for ends the attempt:
                     // the section says what is done. Without one the agent
@@ -11159,8 +11331,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
             && t.answer_from.contains(&call.name)
             && t.requires.iter().all(|r| answered_by.contains(r))
         {
+            // Read as JSON where that is of the result's type; as the text it
+            // is otherwise, a text that happens to be JSON included.
             let v = serde_json::from_str::<Value>(content.trim())
-                .unwrap_or_else(|_| Value::from(content.trim()));
+                .ok()
+                .filter(|v| conform(v, &t.out_type, self.file).is_ok())
+                .unwrap_or_else(|| Value::from(content.trim()));
             if self.would_pass(t, &v) {
                 self.emit(
                     a,
@@ -11200,6 +11376,62 @@ impl<'a, 'h> Runtime<'a, 'h> {
             is_error,
             media: tool_files.media,
         }
+    }
+
+    /// What a tool said when it was not connected, if it is still left alone.
+    pub(crate) fn tool_out(&self, full: &str) -> Option<String> {
+        self.journal.tool_broken(full, self.clock())
+    }
+
+    /// Those of a task's tools that are left alone at this moment.
+    fn not_connected(&self, tools: &[String]) -> Vec<String> {
+        let out = |n: &&String| {
+            let full = self.file.full_tool(n).unwrap_or_else(|| n.to_string());
+            self.tool_out(&full).is_some()
+        };
+        tools.iter().filter(out).cloned().collect()
+    }
+
+    /// A tool said that it is not connected: it is left alone for a while,
+    /// longer each time in a row, and then tried again. Said once for calls
+    /// that find it so together.
+    fn tool_gone(&mut self, a: &str, p: &str, full: &str, f: &Failure) {
+        if self.tool_out(full).is_some() {
+            return;
+        }
+        let now = self.clock();
+        let ms = (self.journal).with(|j| j.broken_for(full, f.status.is_some()));
+        let mut d = json!({"tool": full, "source": f.source, "for": ms, "until": now + ms});
+        d["reason"] = expr::short(&Value::from(f.reason.clone()), 300).into();
+        let nth = crate::journal::key_of(&[full, &(now + ms).to_string()]);
+        self.emit(a, p, "tool.broken", nth, d);
+    }
+
+    /// Whether a call of this turn, read back, was answered that the tool is
+    /// not connected, and with what words.
+    fn was_denied(&self, a: &str, (turn, print): (&str, &str), full: &str) -> Option<String> {
+        self.journal.with(|j| {
+            let mut its = false;
+            let mut denied = false;
+            for e in j.at(a) {
+                let d = &e["data"];
+                match e["kind"].as_str() {
+                    Some("agent.turn") => its = d["key"] == turn && d["print"] == print,
+                    Some("tool.denied") if its && d["broken"] == true && d["tool"] == full => {
+                        denied = true
+                    }
+                    _ => {}
+                }
+            }
+            if !denied {
+                return None;
+            }
+            let said = |e: &&Value| e["data"]["tool"] == full;
+            let last = j.of_kind("tool.broken").rev().find(said);
+            Some(last.map_or(String::new(), |e| {
+                e["data"]["reason"].as_str().unwrap_or("").into()
+            }))
+        })
     }
 
     /// What a call of a turn that is read back was answered: in the attempt
@@ -13320,6 +13552,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let kind = f["kind"].as_str().and_then(FailKind::parse);
         let kind = kind.unwrap_or(FailKind::Other);
         for (nth, l) in levels.iter().enumerate() {
+            let reason = f["reason"].as_str().unwrap_or("");
+            let kind = failure::read_as(l.acts, kind, reason);
             for (i, sect) in failure::candidates(l.acts, kind) {
                 if let Some(w) = sect.when {
                     if !self.applies(w, f)? {
@@ -13635,7 +13869,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     p,
                     "signal.received",
                     round,
-                    json!({"signal": s.name, "id": s.id, "value": s.value, "at": s.at,
+                    json!({"signal": s.name, "id": s.id, "value": s.value, "at": s.at, "n": s.nth,
                            "by": s.by, "round": round, "def": w.def}),
                 );
                 return Ok(Some(s.value));
@@ -13669,7 +13903,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             self.bind(&look.out_name, done["data"]["value"].clone());
             return Ok(());
         }
-        self.stop_here()?;
+        if self.journal.recorded(&a, "follow.started", 0).is_none() {
+            self.stop_here()?;
+        }
         let every = expr::duration_ms(&f.every).unwrap_or(0) as u64;
         let within = expr::duration_ms(&f.within).unwrap_or(0) as u64;
         self.emit(
@@ -13688,7 +13924,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .unwrap_or(0);
         let mut round: u32 = 0;
         let (reason, value) = loop {
-            self.stop_here()?;
+            // (A run told to stop does not look again: that is a call. What
+            // is under way in a round that had begun is walked to.)
             let ridx = format!("{idx}[{round}]");
             self.steps(&f.look, addr, path, &ridx)?;
             let value = self

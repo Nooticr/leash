@@ -181,3 +181,34 @@ main {
               (field_name
                 (identifier))
               (boolean))))))))
+
+================================================================================
+A list read from a JSON text
+================================================================================
+
+main {
+  let rates = List<Rate>.from_json(text)
+  let less = List < Rate
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (clause
+    (identifier)
+    (block
+      (let_statement
+        (identifier)
+        (call_expression
+          (field_expression
+            (generic_type
+              (type_identifier)
+              (type_identifier))
+            (field_identifier))
+          (arguments
+            (identifier))))
+      (let_statement
+        (identifier)
+        (binary_expression
+          (type_identifier)
+          (type_identifier))))))

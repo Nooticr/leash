@@ -42,7 +42,7 @@ pub fn why_not(answer: &Value) -> Option<&str> {
 /// Whether a value given to a question can be its answer, as far as the
 /// question itself says what it takes: one of its texts, or a plain type.
 /// The person hears it at once, and not from a question that is asked again.
-fn fits_question(context: &Value, given: &Value) -> Result<(), String> {
+pub(crate) fn fits_question(context: &Value, given: &Value) -> Result<(), String> {
     let wants = context["wants"].as_str().unwrap_or("");
     let (plain, optional) = match wants.strip_suffix('?') {
         Some(t) => (t, true),
@@ -343,6 +343,16 @@ impl Drop for Journal {
     }
 }
 
+/// A tool that said it is not connected.
+#[derive(Default)]
+struct Broken {
+    said: String,
+    /// Until when it is left alone (none: for the run, as earlier engines
+    /// had it), and how many times in a row it was found so.
+    until: Option<u64>,
+    times: u32,
+}
+
 pub struct Journal {
     /// The hash of the last line this process wrote: kept beside the file
     /// (`chain::keep_head`) when it lets the journal go.
@@ -404,7 +414,7 @@ pub struct Journal {
     micros: HashMap<String, i64>,
     /// Tools that answered "not connected" or "unavailable": not called
     /// again in this run. By full name, with what they said.
-    broken_tools: HashMap<String, String>,
+    broken_tools: HashMap<String, Broken>,
     /// Workflows an agent started as a tool: the place each is played at,
     /// and what every line written there carries (`call`: the workflow's
     /// path and the call's key), so that grep or jq finds them all.
@@ -882,9 +892,10 @@ impl Journal {
             }
             "tool.broken" => {
                 if let Some(t) = d["tool"].as_str() {
-                    self.broken_tools
-                        .entry(t.to_string())
-                        .or_insert_with(|| d["reason"].as_str().unwrap_or("").to_string());
+                    let b = self.broken_tools.entry(t.to_string()).or_default();
+                    b.said = d["reason"].as_str().unwrap_or("").to_string();
+                    b.until = d["until"].as_u64();
+                    b.times += 1;
                 }
             }
             "ask.answered" => {
@@ -1246,9 +1257,20 @@ impl Journal {
     pub fn last_failure(&self, addr: &str) -> Value {
         self.last_failure.get(addr).cloned().unwrap_or(Value::Null)
     }
-    /// What a tool said when it was given up on for this run, if it was.
-    pub fn tool_broken(&self, full: &str) -> Option<String> {
-        self.broken_tools.get(full).cloned()
+    /// What a tool said when it was given up on, if it is not to be called at
+    /// this moment.
+    pub fn tool_broken(&self, full: &str, now: u64) -> Option<String> {
+        let b = self.broken_tools.get(full)?;
+        b.until.is_none_or(|t| now < t).then(|| b.said.clone())
+    }
+
+    /// How long a tool that says it is not connected is left alone, from now:
+    /// each time in a row twice as long. `answered`: by a service that is
+    /// there, and says that it is not connected to what it needs.
+    pub fn broken_for(&self, full: &str, answered: bool) -> u64 {
+        let times = self.broken_tools.get(full).map_or(0, |b| b.times);
+        let first: u64 = if answered { 60_000 } else { 5_000 };
+        first.saturating_mul(1 << times.min(10)).min(600_000)
     }
 
     pub fn errors(&self, addr: &str) -> Vec<String> {
@@ -1734,8 +1756,8 @@ impl Shared {
     pub fn last_failure(&self, addr: &str) -> Value {
         self.with(|j| j.last_failure(addr))
     }
-    pub fn tool_broken(&self, full: &str) -> Option<String> {
-        self.with(|j| j.tool_broken(full))
+    pub fn tool_broken(&self, full: &str, now: u64) -> Option<String> {
+        self.with(|j| j.tool_broken(full, now))
     }
     pub fn errors(&self, addr: &str) -> Vec<String> {
         self.with(|j| j.errors(addr))
@@ -2142,11 +2164,19 @@ pub fn fmt_event(ev: &Value) -> String {
         "task.failed" if d["kind"].is_string() => {
             format!("{}: {}", s(&d["kind"]), s(&d["reason"]))
         }
-        "tool.broken" => format!(
-            "{} is not called again in this run: {}",
-            s(&d["tool"]),
-            s(&d["reason"])
-        ),
+        "tool.broken" => match d["for"].as_u64() {
+            Some(ms) => format!(
+                "{} is not called again for {}: {}",
+                s(&d["tool"]),
+                crate::recorded::duration(ms),
+                s(&d["reason"])
+            ),
+            None => format!(
+                "{} is not called again in this run: {}",
+                s(&d["tool"]),
+                s(&d["reason"])
+            ),
+        },
         "handler.failed" => format!("{}: {}", s(&d["handler"]), s(&d["reason"])),
         "task.attempt_interrupted" if d["failed"] == true => format!(
             "{}: {} (tried again since: `fork --failed`)",
@@ -2233,7 +2263,7 @@ pub fn fmt_event(ev: &Value) -> String {
         ),
         "run.migrated" => format!("carried over to plan {}", short(&d["to"], 12)),
         "tool.denied" if d["broken"] == true => {
-            format!("{} is not connected in this run", s(&d["tool"]))
+            format!("{} is not connected", s(&d["tool"]))
         }
         "tool.denied" if d["reason"].is_string() => {
             format!("{}: {} ({})", s(&d["tool"]), s(&d["why"]), s(&d["reason"]))

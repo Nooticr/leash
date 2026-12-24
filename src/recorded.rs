@@ -875,7 +875,7 @@ fn others<'a>(e: &'a Value, own: &str) -> Vec<&'a Value> {
 }
 
 /// `48h`, `20m`, `95s`: at least so long, in the largest unit that says it.
-fn duration(ms: u64) -> String {
+pub(crate) fn duration(ms: u64) -> String {
     let s = ms.div_ceil(1000).max(1);
     let m = s.div_ceil(60);
     let h = m.div_ceil(60);

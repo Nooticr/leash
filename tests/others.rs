@@ -56,7 +56,7 @@ workflow account(first: Command) -> Int {
   note seen = 1
   show State { balance: balance  commands: seen }
   repeat until next == none {
-    wait for signal command where next.user == first.user timeout 2s -> next
+    wait for signal command where next.user == first.user timeout 6s -> next
     if next != none {
       note balance += next.amount
       note seen += 1

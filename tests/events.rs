@@ -578,6 +578,7 @@ fn review(id: &str, stars: i64, at: u64) -> Signal {
         name: "review_received".into(),
         value: json!({"id": id, "stars": stars, "text": "t"}),
         at,
+        nth: 0,
         by: "owner".into(),
     }
 }

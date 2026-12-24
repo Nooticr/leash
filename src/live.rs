@@ -6,6 +6,7 @@
 use crate::ast::{AgentDecl, ApiTool, Endpoint, File, KeyVar, OAuth, Type};
 use crate::host::{open_spec, Call, Host, Msg, ToolCall, ToolResult, ToolSpec, Turn, TurnRequest};
 use crate::quiet::{attended, watched, Quiet, Racing, LOST};
+use crate::wire::Wire;
 use crate::work::Handing;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -473,6 +474,19 @@ impl LiveHost {
         let of = |name: &String| tool.inputs.iter().find(|(n, _)| n == name);
         let ty = tool.whole.as_ref().and_then(of).map(|(_, ty)| ty);
         let as_text = matches!(ty, Some(crate::ast::Type::Text | crate::ast::Type::Url));
+        // A file is sent itself: its path is one of this machine's.
+        let alone = match (&whole, ty) {
+            (Some(Value::String(path)), Some(t)) if crate::sent::is_file(t) => {
+                if crate::sent::is_address(path) {
+                    return Err(format!(
+                        "`{}` sends a file, and this is the address of one: {path}",
+                        tool.name
+                    ));
+                }
+                Some(crate::form::file(path, t, &self.file)?)
+            }
+            _ => None,
+        };
         let method = tool.method.to_uppercase();
         let in_query = whole.is_some() || matches!(method.as_str(), "GET" | "DELETE");
         let mut url = given.clone().unwrap_or_else(|| format!("{base}{path}"));
@@ -484,6 +498,23 @@ impl LiveHost {
             url.push_str(if url.contains('?') { "&" } else { "?" });
             url.push_str(&q.join("&"));
         }
+        let (body, kind): (Option<Vec<u8>>, String) = match (alone, &whole) {
+            (Some(f), _) => (Some(f.bytes), f.mime),
+            (None, Some(Value::String(text))) if as_text => (
+                Some(text.clone().into_bytes()),
+                "text/plain; charset=utf-8".into(),
+            ),
+            (None, Some(v)) => (Some(v.to_string().into_bytes()), "application/json".into()),
+            (None, None) if in_query => (None, String::new()),
+            (None, None) => match crate::form::of(&left, &tool.inputs, &self.file)? {
+                Some((kind, body)) => (Some(body), kind),
+                None => (
+                    Some(Value::Object(left.clone()).to_string().into_bytes()),
+                    "application/json".into(),
+                ),
+            },
+        };
+        let body: Option<std::sync::Arc<[u8]>> = body.map(Into::into);
         let mut key_set = self.key_for(ep)?;
         let mut renewed = false;
         let mut payment: Option<String> = None;
@@ -492,17 +523,26 @@ impl LiveHost {
             .collect();
         crate::net::guard(&url, key_set.is_some() || crate::net::carries_a_key(&named))?;
         let shown = crate::net::hide(&url);
-        let agent = match given {
-            None => self.agent_for(&url),
-            Some(_) => {
+        let watch = watched();
+        // One that may be given up is given up at the other end too.
+        let wire = watch.as_ref().filter(|w| w.ends()).map(|_| Wire::default());
+        let given_up = |m: String| {
+            if let Some(w) = &wire {
+                w.cut();
+            }
+            of_whom(&shown, m)
+        };
+        let agent = match (&given, &wire) {
+            (None, None) => self.agent_for(&url),
+            (None, Some(w)) => through(w, &url),
+            (Some(_), _) => {
                 let rules = crate::egress::rules(&self.file, None);
-                crate::web::agent_for(&rules, &url, call_limit(ep))?
+                crate::web::agent_for(&rules, &url, call_limit(ep), wire.as_ref())?
             }
         };
         // A busy service is asked again so often, one that broke off half as
         // often: it may have done what it was asked.
         let most = ep.tries.unwrap_or(6);
-        let watch = watched();
         let mut tries = 0;
         loop {
             tries += 1;
@@ -525,27 +565,18 @@ impl LiveHost {
             if let Some(p) = &payment {
                 req = req.set("payment-signature", p);
             }
-            let (body, kind) = match &whole {
-                Some(Value::String(text)) if as_text => {
-                    (Some(text.clone()), "text/plain; charset=utf-8")
-                }
-                Some(v) => (Some(v.to_string()), "application/json"),
-                None => (
-                    (!in_query).then(|| Value::Object(left.clone()).to_string()),
-                    "application/json",
-                ),
-            };
+            let (body, kind) = (body.clone(), kind.clone());
             let send = move || {
                 Box::new(match body {
                     None => req.call(),
-                    Some(b) => req.set("content-type", kind).send_string(&b),
+                    Some(b) => req.set("content-type", &kind).send_bytes(&b),
                 })
             };
             // What only reads is not waited for once its race is over, nor
             // anything that says nothing for longer than the program allows.
             let sent = match &watch {
                 None => send(),
-                Some(w) => attended(w, |_| send()).map_err(|m| of_whom(&shown, m))?,
+                Some(w) => attended(w, |_| send()).map_err(given_up)?,
             };
             match *sent {
                 Ok(r) => {
@@ -582,8 +613,9 @@ impl LiveHost {
                     }
                     let text = match &watch {
                         None => crate::quiet::body_of(r),
-                        Some(w) => attended(w, |pulse| crate::quiet::body(r, pulse))
-                            .map_err(|m| of_whom(&shown, m))?,
+                        Some(w) => {
+                            attended(w, |pulse| crate::quiet::body(r, pulse)).map_err(given_up)?
+                        }
                     };
                     let text = text.map_err(|e| format!("{shown}: {e}"))?;
                     // JSON is read as the value it is; anything else is text.
@@ -4171,6 +4203,18 @@ fn of_whom(shown: &str, why: String) -> String {
         true => why,
         false => format!("{shown}: {why}"),
     }
+}
+
+/// A client of its own for one call, whose connection can be cut. As
+/// `agent_for`, it goes to the address that was looked up and checked, and
+/// past no proxy but to this machine.
+fn through(wire: &Wire, url: &str) -> ureq::Agent {
+    let addrs = crate::egress::pinned(url).filter(|_| !crate::egress::proxied());
+    let client = ureq::AgentBuilder::new()
+        .try_proxy_from_env(addrs.is_none() && !crate::net::is_local(url))
+        .redirects(0)
+        .timeout(Duration::from_secs(600));
+    wire.carry(client, addrs).build()
 }
 
 fn call_limit(ep: &Endpoint) -> Duration {

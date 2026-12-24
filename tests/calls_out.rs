@@ -199,6 +199,85 @@ fn a_race_is_over_when_it_is_won() {
     assert!(acts >= Duration::from_secs(3), "{acts:?}");
 }
 
+/// The service of a call that is given up sees its caller go, and may stop.
+#[test]
+fn a_call_that_is_given_up_is_closed_at_the_other_end() {
+    let gone = |step: &str| -> (Duration, Outcome) {
+        let far = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = far.local_addr().unwrap().port();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut s, _) = far.accept().unwrap();
+            let mut buf = [0; 4096];
+            let _ = s.read(&mut buf);
+            let began = Instant::now();
+            s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+            let _ = s.read(&mut buf);
+            let _ = tx.send(began.elapsed());
+        });
+        let src = format!(
+            "use roles {{ owner }}\nuse tools {{ fetch_page }}\npolicy {{ egress allow [\"127.0.0.1\"] }}\napi s {{ url: \"http://127.0.0.1:{port}\"  tool slow(n: Int) -> Text reads get \"/slow\" \"Is slow.\" }}\nmain() -> Text {{\n  {step}\n}}\n"
+        );
+        let src = src.replace("PORT", &port.to_string());
+        let p = Program::parse(&src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+        let r = Engine::live(&p)
+            .run(None, &json!({}), &json!({}), "owner")
+            .unwrap();
+        (rx.recv().unwrap(), r.outcome)
+    };
+    let (after, out) = gone(
+        "got = race { call slow(n: 1) -> r: Text  yield r } or { wait 1s  yield \"other\" }\n  return got",
+    );
+    assert!(matches!(&out, Outcome::Done(v) if v == "other"), "{out:?}");
+    assert!(after < Duration::from_secs(4), "{after:?}");
+    let (after, out) =
+        gone("call slow(n: 1) -> r: Text? { within: 1s  on fail { skip } }\n  return \"{r ?? \"late\"}\"");
+    assert!(matches!(&out, Outcome::Done(v) if v == "late"), "{out:?}");
+    assert!(after < Duration::from_secs(4), "{after:?}");
+    // The engine's own tools are held to the time of the step as any other.
+    let (after, out) = gone(
+        "call fetch_page(url: \"http://127.0.0.1:PORT/page\") -> r: Text { within: 1s }\n  return r",
+    );
+    assert!(
+        matches!(&out, Outcome::Failed(why) if why.contains("not done within 1s")),
+        "{out:?}"
+    );
+    assert!(after < Duration::from_secs(4), "{after:?}");
+}
+
+/// An address the engine will not send to is refused at once, however often
+/// the step may be tried again: no other try would be let through.
+#[test]
+fn a_refused_address_is_not_tried_again() {
+    let src = HOOKS.replace("POLICY", "").replace(
+        "-> r: Text",
+        "-> r: Text { on fail { retry 1000000 backoff 1s up to 100s } }",
+    );
+    for (to, why) in [
+        ("http://hooks.example/x", "is plain http"),
+        ("https://10.0.0.8/x", "only at a host an `egress allow`"),
+    ] {
+        let began = Instant::now();
+        let p = Program::parse(&src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+        let r = Engine::live(&p)
+            .run(None, &json!({ "callback": to }), &json!({}), "owner")
+            .unwrap();
+        let said = format!("{:?}", r.outcome);
+        assert!(
+            said.contains(why) && said.contains("blocked by egress"),
+            "{said}"
+        );
+        assert!(began.elapsed() < Duration::from_secs(3));
+    }
+    // A test of the program finds it too.
+    let test = format!(
+        "{src}\ntest \"t\" {{\n  run main(callback: \"http://hooks.example/x\")\n  tool tell returns \"ok\"\n  expect failed \"is plain http\"\n}}\n"
+    );
+    let p = Program::parse(&test).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let r = p.test().remove(0);
+    assert!(r.failures.is_empty(), "{:?}", r.failures);
+}
+
 const HOOKS: &str = r#"
 use roles { owner }
 api callbacks {
@@ -386,8 +465,8 @@ fn an_input_is_the_whole_body_of_a_request() {
             "`a` may be none",
         ),
         (
-            "tool t(a: File) -> Text once post \"/x\" body a \"T.\"",
-            "a file is not sent this way",
+            "tool t(a: File?) -> Text once post \"/x\" body a \"T.\"",
+            "`a` may be none",
         ),
     ] {
         refused(&(api(tool) + main), why);

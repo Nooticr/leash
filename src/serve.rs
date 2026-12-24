@@ -2838,6 +2838,9 @@ struct ReadyState {
     /// looked at.
     board_changed: Option<crate::board::Moved>,
     looked: Option<std::time::Instant>,
+    /// When an item that is put off is ready, or a listener held back is let
+    /// go of: the first of them, in milliseconds.
+    next: Option<u64>,
     /// The run each `on ready` workflow last began, by workflow.
     previous: std::collections::HashMap<String, String>,
     /// For each listener held back, how many runs in a row had failed when
@@ -2859,26 +2862,29 @@ fn ready_every() -> Duration {
 }
 
 /// One look at one tenant's carried work, if there can be something new:
-/// its board changed, a run it began has ended, or it was last looked at a
-/// while ago. With many tenants most boards have not moved since the last
-/// look, and reading them all every ten seconds is most of the work.
-fn ready_tick(server: &Arc<Server>, st: &mut ReadyState, every: Duration) {
+/// its board changed, a run it began has ended, the moment of an item that
+/// was put off has come, or it was last looked at a while ago. With many
+/// tenants most boards have not moved since the last look, and reading them
+/// all every ten seconds is most of the work. `sure`: a run that ended is
+/// told by all of its journal, not by its last line.
+fn ready_tick(server: &Arc<Server>, st: &mut ReadyState, every: Duration, sure: bool) {
     if !crate::tenant::from_file_ok(&server.program.file, &server.tenant) {
         return;
     }
     let changed = crate::board::moved_at(&std::path::Path::new(&server.runs).join("board.json"));
     let runs = std::path::Path::new(&server.runs);
-    let ended = st
-        .previous
-        .values()
-        .any(|id| !crate::schedule::going(runs, id));
-    let due = st.looked.is_none_or(|t| t.elapsed() >= every);
+    let ended = st.previous.values().any(|id| match sure {
+        true => !crate::schedule::going(runs, id),
+        false => crate::schedule::seen_over(runs, id),
+    });
+    let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
+    let due = st.looked.is_none_or(|t| t.elapsed() >= every) || st.next.is_some_and(|t| t <= now);
     if changed == st.board_changed && !ended && !due {
         return;
     }
     st.board_changed = changed;
     st.looked = Some(std::time::Instant::now());
-    begin_ready(server, &mut st.previous, &mut st.held_said);
+    st.next = begin_ready(server, &mut st.previous, &mut st.held_said);
 }
 
 /// Shard `i` of `n` (`leash serve --shard i/n`): this process serves the
@@ -3015,21 +3021,30 @@ fn start_loops(root: &Arc<Server>, tag: &str) {
         let every = ready_every();
         std::thread::spawn(move || {
             let mut states: std::collections::HashMap<String, ReadyState> = Default::default();
-            loop {
-                std::thread::sleep(Duration::from_secs(10));
+            for look in 0u64.. {
+                std::thread::sleep(Duration::from_secs(1));
                 if crate::serve_ops::draining() {
                     continue;
                 }
                 let all = looked_after(&ready);
                 states.retain(|id, _| all.iter().any(|s| &s.tenant == id));
+                // Every tenant every ten seconds, and each second as long as
+                // there are few of them, or where a moment has come.
+                let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
+                let whole = look % 10 == 0;
                 for server in &all {
                     let st = states.entry(server.tenant.clone()).or_default();
-                    ready_tick(server, st, every);
+                    if whole || all.len() <= FEW_TENANTS || st.next.is_some_and(|t| t <= now) {
+                        ready_tick(server, st, every, whole);
+                    }
                 }
             }
         });
     }
 }
+
+/// As many tenants as have their boards looked at each second.
+const FEW_TENANTS: usize = 64;
 
 /// How often the sweeper looks at the runs that are not over, and how often
 /// at every journal of the folder: 30 seconds and 10 minutes
@@ -3156,14 +3171,25 @@ fn run_id_of(path: &std::path::Path) -> Option<String> {
     first["data"]["id"].as_str().map(String::from)
 }
 
+/// The ids of the runs in this folder that begin with these words.
+fn begun_as(runs: &std::path::Path, prefix: &str) -> Vec<String> {
+    let all = std::fs::read_dir(runs).into_iter().flatten().flatten();
+    let names = all.map(|e| e.file_name().to_string_lossy().to_string());
+    names
+        .filter(|n| n.starts_with(prefix))
+        .filter_map(|n| n.strip_suffix(".jsonl").map(String::from))
+        .collect()
+}
+
 /// One look at the queues: each workflow with ready work and no run of its
 /// own under way begins one, as the role it says, with the inputs it has by
-/// default.
+/// default. Gives back when there is something to look at again, if that is
+/// known: an item put off is ready, a listener held back is let go of.
 fn begin_ready(
     server: &Arc<Server>,
     previous: &mut std::collections::HashMap<String, String>,
     held_said: &mut std::collections::HashMap<String, u32>,
-) {
+) -> Option<u64> {
     let board = crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
     let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
     // A handoff whose time has passed escalates, once, at the first look.
@@ -3172,7 +3198,8 @@ fn begin_ready(
             eprintln!("{}", crate::keep::escalation_line(&e));
         }
     }
-    for (wf, role, queue) in crate::keep::ready_listeners(&server.program.file, &board, now) {
+    let (ready, mut next) = crate::keep::ready_and_next(&server.program.file, &board, now);
+    for (wf, role, queue) in ready {
         let name: String = wf
             .chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
@@ -3183,14 +3210,13 @@ fn begin_ready(
         let runs = std::path::Path::new(&server.runs);
         let busy = match previous.get(&wf) {
             Some(id) => crate::schedule::going(runs, id),
-            None => std::fs::read_dir(&server.runs).is_ok_and(|dir| {
-                dir.flatten().any(|e| {
-                    let n = e.file_name().to_string_lossy().to_string();
-                    n.starts_with(&prefix)
-                        && n.ends_with(".jsonl")
-                        && crate::schedule::going(runs, n.trim_end_matches(".jsonl"))
-                })
-            }),
+            None => {
+                let its = begun_as(runs, &prefix);
+                if let Some(last) = its.iter().max() {
+                    previous.insert(wf.clone(), last.clone());
+                }
+                its.iter().any(|id| crate::schedule::going(runs, id))
+            }
         };
         if busy || crate::pause::holds_workflow(runs, &wf).is_some() {
             continue;
@@ -3214,10 +3240,23 @@ fn begin_ready(
                     );
                     held_said.insert(wf.clone(), h.failed);
                 }
+                next = Some(next.map_or(h.until, |n| n.min(h.until)));
                 continue;
             }
         }
         held_said.remove(&wf);
+        // One server at a time, of those that share this folder: the run
+        // another has just begun is the one that takes the work.
+        let turn = runs.join(format!(".{prefix}begins"));
+        let Ok(_turn) = crate::journal::take_turn(&turn.to_string_lossy()) else {
+            continue;
+        };
+        if let Some(last) = begun_as(runs, &prefix).into_iter().max() {
+            if previous.get(&wf).is_none_or(|id| *id < last) {
+                previous.insert(wf.clone(), last);
+                continue;
+            }
+        }
         let id = format!("{prefix}{now}");
         let origin = json!({"ready": queue});
         let ahead = server.program.file.workflow(&wf).is_some_and(|w| {
@@ -3235,6 +3274,7 @@ fn begin_ready(
             Err(m) => eprintln!("leash: work ready in `{queue}`: {m}"),
         }
     }
+    next
 }
 
 /// The secret the ids of runs begun from outside are made from, kept in the
@@ -4660,7 +4700,16 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                     b["who"].as_str(),
                 )
             } else {
-                crate::answer_as(&path, ask, answer, value.clone(), role, b["who"].as_str())
+                let who = b["who"].as_str();
+                crate::answer_to(
+                    &server.program,
+                    &path,
+                    ask,
+                    answer,
+                    value.clone(),
+                    role,
+                    who,
+                )
             };
             match done {
                 Ok(()) => {
@@ -7832,7 +7881,7 @@ fn answer_exposed(
     };
     let value = given_with(b, answer);
     if b["edits"].is_null() {
-        crate::answer(path, ask, answer, value, &e.role)?;
+        crate::answer_to(&server.program, path, ask, answer, value, &e.role, None)?;
     } else {
         crate::answer_edited(
             &server.program,

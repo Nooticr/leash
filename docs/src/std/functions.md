@@ -424,6 +424,8 @@ test "from_csv fills records by column name" {
 
 ### `Type.from_json(text: Text) -> Type`
 
+`List<Type>.from_json(text)` gives a list of them, from a text that is a JSON list.
+
 A JSON text as a value of a declared type, held to it: a field missing, a
 field of the wrong type, or a text that is not JSON stops the run with the
 reason (`` `Row.from_json`: the text is not JSON: … ``). To read a part of a
@@ -441,6 +443,7 @@ main(answer: Text = "{\"rate\": {\"code\": \"USD\", \"per_100\": 92}}") {
 test "from_json holds the text to the type" {
   run main()
   expect Rate.from_json("{\"code\": \"USD\", \"per_100\": 92}").per_100 == 92
+  expect List<Rate>.from_json("[{\"code\": \"USD\", \"per_100\": 92}]").len == 1
 }
 ```
 

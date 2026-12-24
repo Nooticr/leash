@@ -585,7 +585,9 @@ fn a_failed_run_is_taken_up_over_http() {
     );
     let first = v["id"].as_str().unwrap().to_string();
     assert_eq!(rest(&first)["state"], "failed");
-    shop.asked();
+    // On a machine with much to do, `left` may have failed the run before
+    // `right` was begun: it is asked then for the first time.
+    let begun = paths(&shop.asked()).contains(&"/ask/right");
     shop.says_no_to(&[]);
     let fork = |body: Value| post(&format!("/runs/{first}/fork"), body);
     let (code, v) = fork(json!({"failed": true, "as": "guest"}));
@@ -610,7 +612,11 @@ fn a_failed_run_is_taken_up_over_http() {
     assert_eq!(v["again"], json!(["trip/p"]), "{v}");
     let run = rest(v["id"].as_str().unwrap());
     assert_eq!(run["output"], "did first did left did right", "{run}");
-    assert_eq!(paths(&shop.asked()), ["/ask/left"]);
+    let now = shop.asked();
+    match begun {
+        true => assert_eq!(paths(&now), ["/ask/left"]),
+        false => assert_eq!(paths(&now), ["/ask/left", "/ask/right"]),
+    }
     let _ = child.kill();
     let _ = child.wait();
 }

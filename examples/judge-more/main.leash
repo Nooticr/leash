@@ -165,10 +165,8 @@ test "a cascade goes on after a no, and the last judge decides" {
   task hook returns "Warm hands." then returns "Slow mornings." then returns "Held by hand."
   judge hook by expert picks 1 "warmest"
   task caption returns "Guaranteed to change your life."
-    then returns "A mug made slowly, for slow mornings."
   judge caption by haiku returns false "it promises too much"
   judge caption by sonnet returns true
-  judge caption by haiku returns true
   task tagline returns "Made by hand."
   judge tagline by expert returns true
   task shot returns "A ceramic mug on a wooden table."

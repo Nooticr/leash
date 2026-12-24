@@ -8,6 +8,7 @@
 pub mod a2a;
 mod about;
 pub mod access;
+mod aim;
 pub mod aloud;
 mod amount;
 pub mod analyze;
@@ -46,6 +47,7 @@ mod fault;
 pub mod files;
 pub mod flow;
 mod footprint;
+mod form;
 pub mod format;
 pub mod generic;
 pub mod hardening;
@@ -157,6 +159,7 @@ pub mod view;
 pub mod web;
 pub mod webhook;
 pub mod whatif;
+mod wire;
 pub mod work;
 pub mod workspace;
 pub mod x402;
@@ -1851,6 +1854,11 @@ fn name_models(file: &mut ast::File) -> Vec<String> {
                     a.with = m.with.clone();
                     a.served = m.serve.clone();
                 }
+                // An environment variable, by its looks.
+                None if name.chars().all(|c| c.is_ascii_uppercase() || c == '_' || c.is_ascii_digit()) => wrong.push(format!(
+                    "line {}: agent `{}`: a model is named by a text in the program, `model: \"gpt-5.5\"`, and not by a variable: `leash run --model NAME` and `leash serve --model NAME` put another in its place",
+                    a.line, a.name
+                )),
                 None => wrong.push(format!(
                     "line {}: agent `{}`: no model `{name}`; name one at the top of a file: `let {name} = await hub::text::qwen_0_5b`",
                     a.line, a.name
@@ -2826,6 +2834,46 @@ pub fn answer_as(
         j.record_answer_as(id, answer, value, role, who)
     })();
     out
+}
+
+/// As `answer_as`, with the program at hand: what is provided is held to the
+/// type the question wants, a record's fields and an enum's variants
+/// included, and whoever gave something else is told so now. `answer_as`
+/// knows the plain types only, and takes the rest: the run then asks again.
+/// `program`: the run's, or a later version of it (its own is read from
+/// beside the journal; where it was not kept, nothing more is held).
+pub fn answer_to(
+    program: &Program,
+    journal: &str,
+    id: &str,
+    answer: &str,
+    value: Option<Value>,
+    role: &str,
+    who: Option<&str>,
+) -> Result<(), String> {
+    let mut given = None;
+    if let (true, Some(v)) = (answer == "provide", &value) {
+        let on = versions::on_shared(program, journal)?;
+        let own = on.as_deref().unwrap_or(program);
+        let its = || versions::plan_of(&std::fs::read_to_string(journal).ok()?);
+        if on.is_some() || its().is_some_and(|p| p == own.plan) {
+            let open = pending(journal)?;
+            let asked = open.iter().find(|q| q["data"]["id"] == id);
+            let context = asked.map_or(&Value::Null, |q| &q["data"]["context"]);
+            // (What is wrong with a plain value, `answer_as` says shorter.)
+            let ty = endpoint::answer_type(&own.file, context);
+            let ty = ty.filter(|_| journal::fits_question(context, v).is_ok());
+            if let Some(ty) = ty {
+                // An enum's shape by its name alone, a record as JSON text.
+                given = expr::read_as(v, &ty, &own.file);
+                if let Err(why) = expr::conform(given.as_ref().unwrap_or(v), &ty, &own.file) {
+                    let wants = context["wants"].as_str().unwrap_or("");
+                    return Err(format!("the question wants {wants}: {why}"));
+                }
+            }
+        }
+    }
+    answer_as(journal, id, answer, given.or(value), role, who)
 }
 
 /// Approves a queued call with some of its inputs changed (`edits`: each

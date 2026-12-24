@@ -6242,6 +6242,12 @@ impl<'s> Parser<'s> {
         let out = self.ty()?;
         let mut written = true;
         let body = if self.eat_sym("=") {
+            // `= { let ... }`: a record has `name: value` between its braces.
+            let named = matches!(self.peek_n(2), Tok::Sym(":" | "," | "}"));
+            let a_record = named || matches!(self.peek_n(1), Tok::Sym("}" | "..."));
+            if self.is_sym("{") && !a_record {
+                return self.stop(&habits::a_body(&name));
+            }
             Block {
                 lets: vec![],
                 value: self.expr()?,
@@ -6522,6 +6528,8 @@ impl<'s> Parser<'s> {
                 let name = self.binder("a value")?;
                 self.bump();
                 lets.push((name, self.expr()?));
+            } else if self.is_kw("let") && matches!(self.peek_n(2), Tok::Sym(":")) {
+                return self.stop(&habits::a_typed_let(self.peek_n(1), of));
             } else {
                 break;
             }
@@ -10076,6 +10084,9 @@ impl<'s> Parser<'s> {
         if self.is_kw("parallel") && matches!(self.peek_n(1), Tok::Ident(w) if w == "for") {
             return self.stop(habits::PARALLEL);
         }
+        if ty.is_some() && self.races(self.pos) {
+            return self.stop(&habits::untyped(&name, "race"));
+        }
         if let Some(made) = self.let_made(&name, &ty, start, n, line)? {
             return Ok(*made);
         }
@@ -10390,7 +10401,7 @@ impl<'s> Parser<'s> {
                 }
             }
         } else if open {
-            "3650d".to_string()
+            crate::inbox::NO_END.to_string()
         } else {
             return Err(format!(
                 "line {line}: a wait for a signal has an end, so that the run is never left waiting for ever: `wait for signal {signal} timeout 3d -> reply`"
@@ -11157,7 +11168,8 @@ impl<'s> Parser<'s> {
 
     /// Whether a task is written `n` tokens on, and not a value named `task`
     /// (`let first = task`): what a task is comes after the word, on its line
-    /// or between quotes or braces.
+    /// or between quotes or braces. (`task say { ... }` is one named `say`,
+    /// and in `let first = task say "..."` the next step begins.)
     fn task_written(&self, n: usize) -> bool {
         let of = self.pos + n;
         self.is_kw_at(n, "task")
@@ -11165,7 +11177,8 @@ impl<'s> Parser<'s> {
                 Tok::Str(_) | Tok::Sym("{") => true,
                 Tok::Ident(w) => {
                     self.toks[of].line == self.toks[of + 1].line
-                        && !habits::STEPS.contains(&w.as_str())
+                        && (!habits::STEPS.contains(&w.as_str())
+                            || matches!(self.peek_n(n + 2), Tok::Sym("{" | "->")))
                 }
                 _ => false,
             }
@@ -13183,6 +13196,16 @@ impl<'s> Parser<'s> {
             }
             return Ok(Expr::Rule(name, args));
         }
+        // `List<OrderLine>.from_json(text)`: a list of them.
+        let name = match name == "List" && self.a_list_read() {
+            true => {
+                self.bump();
+                let of = self.ident()?;
+                self.bump();
+                format!("List<{of}>")
+            }
+            false => name,
+        };
         // A capitalised name followed by `{` builds a value of that type.
         // (By the last of its path: in a module `Lead` is `model::Lead`.)
         let upper = name
@@ -13213,6 +13236,15 @@ impl<'s> Parser<'s> {
             return Ok(Expr::Struct(name, self.fields_written()?));
         }
         Ok(Expr::Var(name))
+    }
+
+    /// `<OrderLine>.from_json(` is next.
+    fn a_list_read(&self) -> bool {
+        self.is_sym("<")
+            && matches!(self.peek_n(1), Tok::Ident(_))
+            && matches!(self.peek_n(2), Tok::Sym(">"))
+            && matches!(self.peek_n(3), Tok::Sym("."))
+            && matches!(self.peek_n(4), Tok::Ident(m) if m == "from_csv" || m == "from_json")
     }
 
     /// `Map { "nord": 3, "{name}": 4 }`: values under texts, in the order they
@@ -13294,7 +13326,11 @@ impl<'s> Parser<'s> {
         let read = || {
             let toks = lex(inner).map_err(|e| {
                 let why = e.split_once(": ").map_or(e.as_str(), |(_, why)| why);
-                crate::fault::said_of(line, why)
+                // A style, a program: its braces are not those of a value.
+                match inner.contains(';') || inner.contains('#') {
+                    true => crate::fault::said_of(line, &format!("{why}. {}", habits::A_BRACE)),
+                    false => crate::fault::said_of(line, why),
+                }
             })?;
             let hidden = self.last_str.clone().unwrap_or_default();
             let (toks, _) = named(toks, self.resolve, &hidden);

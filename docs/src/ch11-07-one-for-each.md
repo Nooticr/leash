@@ -282,7 +282,10 @@ own word. (A goal may hold it, where it is marked as what somebody else wrote.)
 ## Summary
 
 - `one per x` keeps one run at a time for each `x`, with notes of its own. What comes meanwhile is heard by it, or
-  is done after it, in order.
+  is done after it, in order. `one per "drive"`, a fixed text, keeps one of the workflow.
+- It holds for runs: a workflow that is `one per` something is begun by a signal, a request or `spawn`. The compiler refuses to
+  play it inside another with `run`, or as an agent's tool, where it would be no run of its own. For a part of a run, hold a
+  [lock](ch12-04-locks.md).
 - `show` says what others see of a run; `w.status(x)` reads it at once, however busy the run is.
 - `tell w(x) "..."` speaks to its agents and `cancel w(x)` stops it. Both say whether somebody was there.
 - `leash notes main.leash 'account("ana")'` reads the notes of one.

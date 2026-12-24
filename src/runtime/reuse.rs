@@ -123,7 +123,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             read,
             self.know_text(),
             self.lessons_text(t),
-            self.rounds,
+            self.rounds
+                .iter()
+                .map(|r| r.to(&t.out_name))
+                .collect::<Vec<_>>(),
             tools,
             skills,
             checks,

@@ -634,7 +634,8 @@ fn a_run_that_died_as_the_race_was_won_winds_up_the_others() {
 }
 
 /// Signals that come while the run is busy are all there when its race
-/// begins: both ways hear one at the same moment, and one way loses.
+/// begins: both ways hear one at the same moment, and one way loses. The one
+/// that came first wins, not the one whose way was the quicker to look.
 #[test]
 fn a_signal_heard_by_the_way_that_lost_is_there_for_the_next_race() {
     let src = r#"
@@ -672,10 +673,16 @@ workflow main() -> Text {
         let journal = dir.join("r.jsonl").to_string_lossy().to_string();
         let now = leash::inbox::now_ms();
         let inbox = leash::inbox::FileInbox::beside(&journal);
-        for (i, name) in ["second", "first"].iter().enumerate() {
+        // Now one before the other, now the other; now in the same millisecond.
+        let names = match round % 2 {
+            0 => ["second", "first"],
+            _ => ["first", "second"],
+        };
+        for (i, name) in names.iter().enumerate() {
             use leash::inbox::Inbox;
+            let apart = if round % 4 < 2 { i as u64 } else { 0 };
             let s = json!({"signal": name, "id": format!("{name}-1"), "value": {"seq": i},
-                "at": now + 5_000 + i as u64, "by": "robot"});
+                "at": now + 5_000 + apart, "n": i + 1, "by": "robot"});
             assert!(inbox
                 .put(&leash::inbox::Signal::from_json(&s).unwrap())
                 .unwrap());
@@ -691,10 +698,7 @@ workflow main() -> Text {
             panic!("{:?}\n{text}", r.outcome)
         };
         let out = out.as_str().unwrap().to_string();
-        assert!(
-            ["first, second", "second, first"].contains(&out.as_str()),
-            "{out}\n{text}"
-        );
+        assert_eq!(out, names.join(", "), "{text}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

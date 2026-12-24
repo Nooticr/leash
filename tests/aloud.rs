@@ -126,6 +126,7 @@ workflow desk(q: Text) -> Text {
 
 workflow spotted() -> Whales {
   expose "/whales" as visitor { open: yes  streams: spot }
+  expose "/kept" as visitor { key: ALOUD_TEST_KEY }
   access { decide: [owner] }
   agent: clerk
   on fail { retry 1  notify owner "x"  abort }
@@ -252,6 +253,34 @@ fn a_caller_is_sent_the_words_as_they_are_written() {
         all.iter()
             .all(|v| v["state"].is_null() || v["result"].is_null()),
         "{all:?}"
+    );
+}
+
+/// Which texts nobody checks is for who has the key: it names the program's
+/// steps, and a door that is open is anybody's.
+#[test]
+fn an_open_door_does_not_say_what_nobody_checks() {
+    let (base, _) = server();
+    let of = |path: &str| -> Value {
+        let r = ureq::post(&format!("{base}{path}?wait=20"))
+            .set("authorization", &format!("Bearer {KEY}"))
+            .timeout(Duration::from_secs(20))
+            .send_string("{}")
+            .unwrap();
+        serde_json::from_str(&r.into_string().unwrap()).unwrap()
+    };
+    let (open, kept) = (of("/whales"), of("/kept"));
+    assert_eq!(
+        (&open["state"], &kept["state"]),
+        (&json!("done"), &json!("done")),
+        "{open} {kept}"
+    );
+    assert!(open.get("unchecked").is_none(), "{open}");
+    assert!(kept["unchecked"].is_array(), "{kept}");
+    let heard = asked("/whales", json!({}));
+    assert!(
+        heard.iter().all(|v| v.get("unchecked").is_none()),
+        "{heard:?}"
     );
 }
 

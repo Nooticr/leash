@@ -308,6 +308,28 @@ pub fn going(runs: &std::path::Path, id: &str) -> bool {
         })
 }
 
+/// Whether the last line of its journal says the run of this id has ended.
+/// Read from the end of the file alone, however long: for one looked at each
+/// second. (`going` reads the whole, and is the one that is sure.)
+pub(crate) fn seen_over(runs: &std::path::Path, id: &str) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let end = || -> std::io::Result<Vec<u8>> {
+        let mut f = std::fs::File::open(runs.join(format!("{id}.jsonl")))?;
+        let len = f.metadata()?.len();
+        f.seek(SeekFrom::Start(len.saturating_sub(64 * 1024)))?;
+        let mut last = vec![];
+        f.read_to_end(&mut last)?;
+        Ok(last)
+    };
+    let Ok(end) = end() else { return true };
+    let end = String::from_utf8_lossy(&end);
+    let last = end.trim_end().rsplit('\n').next().unwrap_or("");
+    serde_json::from_str::<serde_json::Value>(last).is_ok_and(|e| {
+        let kind = e["kind"].as_str().unwrap_or("");
+        matches!(kind, "run.done" | "run.failed" | "run.cancelled")
+    })
+}
+
 /// How long a tenant's moments of this schedule are put off: a share of its
 /// `spread` that is the tenant's own and the same at every moment (a hash of
 /// the tenant), to the second. The share is the tenant's, not the
