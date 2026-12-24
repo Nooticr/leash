@@ -1509,6 +1509,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
         origin
     }
 
+    /// How many of each workflow that says its `depth` stand in the line of
+    /// runs that began this one.
+    fn line(&self) -> Value {
+        self.journal.with(|j| {
+            let first = j.events.first();
+            first.map_or(Value::Null, |e| e["data"]["origin"]["line"].clone())
+        })
+    }
+
     /// How this run begins the runs its `spawn` steps ask for.
     pub fn spawner(&mut self, s: Spawner<'a>) {
         self.spawner = Some(s);
@@ -4596,6 +4605,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         continue;
                     }
                     self.stop_here()?;
+                    let line = self.line();
+                    if !r.again {
+                        crate::deep::may(target, path, &line)
+                            .map_err(|m| Stop::Failed(format!("`spawn {}`: {m}", r.target)))?;
+                    }
                     let mut inputs = serde_json::Map::new();
                     for (i, (e, param)) in r.args.iter().zip(&target.params).enumerate() {
                         let v = match param.ty {
@@ -4630,14 +4644,18 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             origin: json!({ "step": a }),
                         })));
                     }
+                    let mut origin =
+                        self.in_its_day(json!({"run": self.run_id, "step": a, "spawn": true}));
+                    if let Some(line) = crate::deep::line(self.file, path, &line) {
+                        origin["line"] = line;
+                    }
                     let mut req = Spawn {
                         id: format!("{}-{place}", self.run_id),
                         workflow: target.name.clone(),
                         inputs: Value::Object(inputs),
                         context: self.context_given(),
                         role: self.role.clone(),
-                        origin: self
-                            .in_its_day(json!({"run": self.run_id, "step": a, "spawn": true})),
+                        origin,
                     };
                     let of = self
                         .one_of(target, &req.inputs, &req.id)
@@ -4680,7 +4698,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         .file
                         .workflow(&r.target)
                         .expect("checked at compile time");
-                    crate::deep::may(target, path).map_err(Stop::Failed)?;
+                    crate::deep::may(target, path, &self.line()).map_err(Stop::Failed)?;
                     let mut scope = HashMap::new();
                     for (i, p) in target.params.iter().enumerate() {
                         let named = r.agents.get(i).and_then(|x| x.as_ref());
@@ -7869,15 +7887,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // Nor a workflow that stands inside itself as often as it may:
             // the agent there does the work.
             let own = self.file.offered_workflow(&full);
-            if own.is_some_and(|w| crate::deep::may(w, p).is_err()) {
+            if own.is_some_and(|w| crate::deep::may(w, p, &self.line()).is_err()) {
                 continue;
             }
             // A tool held to a contract is described by the program. What
             // its server says of it never reaches the agent: a description
             // is text a model reads, and a server can change it any day.
             let spec = match self.file.contract(&full) {
-                // A workflow of the program: the model is told it is one,
-                // by its name and in a sentence after what it does.
+                // A workflow of the program: the model is told it is one, in
+                // a sentence after what it does.
                 // (Not beside a `prompt:`: nothing is added to that.)
                 Some(c) if self.file.offered_workflow(&full).is_some() && !t.exact => ToolSpec {
                     name: crate::offered::shown(short),
@@ -9274,10 +9292,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 } else {
                     call
                 };
-                // The name the model was shown for a workflow of the
-                // program (`workflow_make_banner`) is read as the tool's
-                // own (`make_banner`): the policy, the journal and the
-                // checks all speak of it so.
+                // `workflow_make_banner`, which a model may have been shown for
+                // a workflow of the program, is read as the tool's own name
+                // (`make_banner`): the policy, the journal and the checks all
+                // speak of it so.
                 let renamed;
                 let call = match crate::offered::unshown(&call.name)
                     .filter(|n| self.file.offered_workflow(n).is_some())
@@ -10772,7 +10790,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let name = crate::offered::short(&wf.name);
         // How deep workflows started as tools stand inside one another.
         let depth = a.matches(".tool").count();
-        crate::deep::may(wf, p).map_err(Stop::Failed)?;
+        crate::deep::may(wf, p, &self.line()).map_err(Stop::Failed)?;
         if depth >= crate::offered::DEPTH && wf.body.depth.is_none() {
             return Err(Stop::Failed(format!(
                 "`{full}` is not started: {depth} workflows started as tools are open inside one another already, and {} is the most",

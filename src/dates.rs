@@ -26,10 +26,13 @@ pub const NAMES: &[&str] = &[
     "iso_week",
     "formatted",
     "is_moment",
+    "add_ms",
+    "add_seconds",
     "add_minutes",
     "add_hours",
     "minutes_until",
     "seconds_until",
+    "ms_until",
     "is_before",
     "day_in",
     "time_in",
@@ -69,8 +72,13 @@ fn iso(d: NaiveDate) -> Value {
     Value::String(d.format("%Y-%m-%d").to_string())
 }
 
+/// To the second, or to the millisecond where it does not fall on one.
 fn stamp(d: DateTime<Utc>) -> Value {
-    Value::String(d.to_rfc3339_opts(SecondsFormat::Secs, true))
+    let to = match d.timestamp_subsec_millis() {
+        0 => SecondsFormat::Secs,
+        _ => SecondsFormat::Millis,
+    };
+    Value::String(d.to_rfc3339_opts(to, true))
 }
 
 fn weekend(d: NaiveDate) -> bool {
@@ -246,6 +254,14 @@ pub fn call(name: &str, t: &str, args: &[Value]) -> Result<Value, String> {
         "iso_week" => Value::from(date(t, name)?.iso_week().week()),
         "formatted" => Value::String(formatted(date(t, name)?, text(0)?)),
         "is_moment" => Value::Bool(DateTime::parse_from_rfc3339(t.trim()).is_ok()),
+        "add_ms" | "add_seconds" => {
+            let n = bounded(int(0)?, 300_000_000_000)?;
+            let by = match name {
+                "add_ms" => Duration::milliseconds(n),
+                _ => Duration::seconds(n),
+            };
+            stamp(moment(t, name)?.checked_add_signed(by).ok_or_else(far)?)
+        }
         "add_minutes" => {
             let n = bounded(int(0)?, 5_000_000_000)?;
             stamp(
@@ -271,6 +287,11 @@ pub fn call(name: &str, t: &str, args: &[Value]) -> Result<Value, String> {
             let a = moment(t, name)?;
             let b = moment(text(0)?, name)?;
             Value::from((b - a).num_seconds())
+        }
+        "ms_until" => {
+            let a = moment(t, name)?;
+            let b = moment(text(0)?, name)?;
+            Value::from((b - a).num_milliseconds())
         }
         // Two days, or two moments.
         "is_before" => {

@@ -53,12 +53,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         takes: &str,
     ) -> R<(u64, String)> {
         let (ms, said) = match how {
-            Lasts::Fixed => (
-                expr::duration_ms(time).unwrap_or(0) as u64,
-                time.to_string(),
-            ),
+            Lasts::Fixed => (expr::fine_ms(time).unwrap_or(0) as u64, time.to_string()),
             Lasts::Times(e, unit) => {
-                let one = expr::duration_ms(unit).unwrap_or(0);
+                let one = expr::fine_ms(unit).unwrap_or(0);
                 let times = self.ev(e)?;
                 let ms = Num::read(&times)
                     .and_then(|n| n.times(&Num::read(&json!(one))?))

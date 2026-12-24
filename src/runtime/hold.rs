@@ -409,7 +409,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             None => {
                 self.stop_here()?;
                 let value = match u.what {
-                    Making::Moment => Value::from(crate::keep::stamp(self.clock())),
+                    Making::Moment => Value::from(match u.args.is_empty() {
+                        true => crate::keep::stamp(self.clock()),
+                        false => crate::keep::stamp_ms(self.clock()),
+                    }),
                     Making::Id => self.said_or(u, |me| me.new_id(&a).map(Value::from))?,
                     Making::Run => self.said_or(u, |me| {
                         // One of a test has no name of its own to keep.

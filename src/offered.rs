@@ -40,20 +40,22 @@ pub fn short(full: &str) -> &str {
     full.rsplit("::").next().unwrap_or(full)
 }
 
-/// What a model is told a workflow offered as a tool is called: its own
-/// name after `workflow_`, so that it can tell one from a tool that answers
-/// at once (`workflow_make_banner`). The program, the policy, the journal
-/// and the tests speak of it as before (`make_banner`,
-/// `workflow.make_banner`).
+/// Before the name of a workflow offered as a tool, where the engine has a
+/// tool of that name (`workflow_calc`). It once stood before each of them, so
+/// a call by such a name is read as one by the workflow's own.
 pub const SHOWN: &str = "workflow_";
 
-/// The name the model sees for a workflow offered as a tool.
+/// The name the model sees for a workflow offered as a tool: its own, as the
+/// program and the words of its goal have it.
 pub fn shown(name: &str) -> String {
-    format!("{SHOWN}{name}")
+    match crate::builtin::names().contains(&name) {
+        true => format!("{SHOWN}{name}"),
+        false => name.to_string(),
+    }
 }
 
-/// The name a model wrote, read back: `workflow_make_banner` is
-/// `make_banner`. Any other name is itself.
+/// The name a model wrote, read back: `workflow_calc` is the workflow `calc`.
+/// Any other name is itself.
 pub fn unshown(name: &str) -> Option<&str> {
     name.strip_prefix(SHOWN).filter(|n| !n.is_empty())
 }
@@ -65,9 +67,9 @@ pub fn own<'n>(file: &File, name: &'n str) -> &'n str {
         .unwrap_or(name)
 }
 
-/// The name the model is shown for a tool of a task: `workflow_` before a
-/// workflow of the program, any other as it is. Beside a `prompt:`, which goes
-/// to the model as it is written (`exact`), each has the name it has there.
+/// The name the model is shown for a tool of a task: its own, but for a
+/// workflow named as one of the engine's (`shown`). Beside a `prompt:`, which
+/// goes to the model as it is written (`exact`), it is its own there too.
 pub fn to_model(file: &File, name: &str, exact: bool) -> String {
     if !exact && !name.contains('.') && file.offered_workflow(name).is_some() {
         shown(name)
@@ -183,7 +185,7 @@ pub fn link(file: &mut File) -> Vec<String> {
         .iter()
         .map(|(n, full)| (full.clone(), n.clone()))
         .collect();
-    // The name the model is shown (`workflow_make_banner`) will do too.
+    // `workflow_make_banner`, as models were once shown it, will do too.
     let rename = |n: &mut String| {
         if let Some(s) = paths.get(n.as_str()) {
             *n = s.clone();

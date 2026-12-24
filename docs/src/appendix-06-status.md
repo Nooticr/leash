@@ -567,7 +567,7 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   or a model's turn already sent is waited for, and no later step begins.
 - **A workflow that runs itself** says how deep (`depth: 6`, 32 at most): work as deep as
   its data goes through a `queue`, or an `fn` that calls itself.
-- **`now()`** is read to the second, and the moment of a signal is to be carried
+- **`now()`** is read to the second, or with `now("ms")` to the millisecond; the moment of a signal is to be carried
   in its value where a run compares the two.
 - **A parked `wait`** goes on when something plays the run again: `leash
   serve` within half a minute of the moment, or `leash run` by hand. A

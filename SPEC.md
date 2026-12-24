@@ -4102,9 +4102,8 @@ plan: Plan = task produce {
 }
 ```
 
-- *What the agent sees.* A tool named after the workflow, with `workflow_`
-  before it (`workflow_make_banner`: the last part of its path), so that a
-  model can tell it from a tool that answers at once. It is described by the
+- *What the agent sees.* A tool with the workflow's own name (`make_banner`: the
+  last part of its path), as the goal that speaks of it has it. It is described by the
   `///` lines just above its declaration (or its `label:`; a workflow offered
   with neither is refused), followed by one sentence: *Calling it starts a
   workflow of this program: it may take a while, and may wait for a person's
@@ -4113,14 +4112,14 @@ plan: Plan = task produce {
   the workflow's result, as JSON:
 
   ```
-  {"name": "workflow_make_banner",
+  {"name": "make_banner",
    "description": "Draws one banner for a campaign, at the size given (\"1200x628\"). Calling it starts a workflow of this program: it may take a while, and may wait for a person's approval.",
    "input_schema": {"type": "object", "properties": {"theme": {"type": "string"}, "size": {"type": "string"}}, "required": ["theme"]}}
   ```
 
-  The prefix is only what the model is shown, and a call by the bare name is
-  read the same: the program, the policy, the journal and the tests name the
-  workflow by its path or as `make_banner`. An input that holds an `Agent` is not an
+  One named as a tool of the engine is (`calc`) is shown as `workflow_calc`. A call
+  by `workflow_` and the name is read as one by the name, whichever it is: models were
+  once shown each of them so. An input that holds an `Agent` is not an
   argument: it keeps its default, and a workflow whose such input has none
   cannot be offered (who works is the program's to say). Two workflows
   offered under one name, or one named as a tool of the program is, are
@@ -4174,9 +4173,8 @@ plan: Plan = task produce {
   a task it starts itself is refused by the compiler; a run never holds more
   than 8 such workflows inside one another.
 - *In a test* the agent's call is scripted like any (`task produce calls
-  workflows::design::make_banner(theme: "autumn") returns …`, the path, the
-  tool's name or the name the model is shown, `workflow_make_banner`; the
-  scripted agent calls it as a model would, by the last), the workflow's own
+  workflows::design::make_banner(theme: "autumn") returns …`, the path or the
+  tool's name), the workflow's own
   tasks are scripted as usual, and
   `expect begun workflows::design::make_banner` says it was started. It is
   played, not stood in for: `tool make_banner returns …` is refused.
@@ -4714,7 +4712,7 @@ program's method takes none of these names (§5, *Methods*).
 |---|---|---|
 | text | `.is_empty`, `.is_blank`, `.is_digits`, `.is_decimal(places)` (`"18.50".is_decimal(2)`), `.is_int`, `.is_number` (any written number, `"1 060,00 €"`), `.is_date` (`YYYY-MM-DD`, a real day), `.is_email`, `.is_url`, `.is_upper`, `.is_lower` | `.to_int` (`Int?`), `.to_number` (`Number?`, written with a point: `"0.87"`, `"1e-4"`), `.to_cents` (`Int?`, as `scaled(t, 2)`), `.to_scaled(places)` (`Int?`), `.to_date` (`Text?`, as `date_in`), `.to_upper`, `.to_lower`, `.to_words`, `.to_chars`, `.digits` (the digits alone), `.without(chars)` (`"1'060,00".without("',")`), `.trim_start`, `.trim_end`, `.strip_prefix(p)` / `.strip_suffix(s)` (`Text?`), `.find(t)` (`Int?`, from 1), `.count_of(t)`, `.repeat(n)`, `.labelled(label)` (`Text?`), `.currencies` (`List<Text>`: the currencies it mentions, by code: `"£1,340.00 (EUR 1,567.80)"` gives `["GBP", "EUR"]`) |
 | date (a text `YYYY-MM-DD`) | `.is_weekend` | `.add_days(n)`, `.days_until(other)` (`Int`), `.weekday`, `.add_months(n)` (the day kept, or the month's last), `.add_years(n)`, `.add_workdays(n)` (Monday to Friday), `.workdays_until(other)` (`Int`), `.month_start`, `.month_end`, `.week_start` (its Monday), `.year_of`, `.month_of`, `.day_of`, `.iso_week` (`Int`), `.moment_at("09:00", zone)` (that hour of that day there, as a moment), `.formatted(pattern)` (`YYYY`, `YY`, `MMMM`, `MMM`, `MM`, `M`, `DD`, `D`, `dddd`, `ddd`; names in English) |
-| moment (a text in RFC 3339, as `started`) | `.is_moment` | `.add_minutes(n)`, `.add_hours(n)` (in UTC), `.minutes_until(other)` and `.seconds_until(other)` (`Int`), `.is_before(other)` (`Bool`; of two dates too), `.day_in(zone)`, `.time_in(zone)` (`HH:MM`; an IANA zone), `.next_at("02:00", zone)` (the next moment, after this one, at which a clock there says so) |
+| moment (a text in RFC 3339, as `started`) | `.is_moment` | `.add_minutes(n)`, `.add_hours(n)`, `.add_seconds(n)`, `.add_ms(n)` (in UTC), `.minutes_until(other)`, `.seconds_until(other)` and `.ms_until(other)` (`Int`), `.is_before(other)` (`Bool`; of two dates too), `.day_in(zone)`, `.time_in(zone)` (`HH:MM`; an IANA zone), `.next_at("02:00", zone)` (the next moment, after this one, at which a clock there says so) |
 | IBAN (a text) | `.is_iban` (its country's length and its check digits, mod 97) | `.to_iban` (`Text?`: the first IBAN a text writes, checked, compact: `"Pay to: de89 3704 0044 0532 0130 00"` is `"DE89370400440532013000"`), `.iban_country`, `.iban_printed` (in groups of four) |
 | `Int` | `.is_zero`, `.is_positive`, `.is_negative`, `.is_even`, `.is_odd` | `.abs`, `.signum`, `.pow(e)`, `.div_round(b)`, `.min(b)`, `.max(b)`, `.clamp(lo, hi)`, `.to_decimal(places)`, `.to_grouped(places)`, `.to_money` (cents written `"4,920.09"`), `.padded(width)`, `.to_number` |
 | `Number` | `.is_zero`, `.is_positive`, `.is_negative` | `.rounded(places)`, `.round`, `.floor`, `.ceil` (`Int`), `.fixed(places)` (`"1060.50"`), `.grouped(places)` (`"1,060.50"`), `.percent(places)` (`0.875.percent(1)` is `"87.5%"`), `.abs`, `.min(b)`, `.max(b)`, `.clamp(lo, hi)`, `.pow(e)`, `.sqrt` (`Number?`) |
@@ -5721,10 +5719,14 @@ workflow summed_up(text: Text) -> Text {
 - `depth: n`, from 2 to 32, among the settings of a workflow of the file: at most `n` of it stand
   inside one another, the first counted. The `run` that would be one more is not played: it fails with
   that reason, as a workflow that failed does (`run … { on fail { skip } }` goes on without).
+- One that begins itself with `spawn` is held the same: at most `n` of it stand in the line of runs that
+  began one another, those that stand inside one another counted with them. Each run is told how many
+  as it begins (`origin.line` of its first line), whoever plays it. The `spawn` that would be one more begins nothing
+  and fails. It bounds how deep the tree goes, not how wide.
 - Without it, a workflow that runs itself is refused, directly or through others; in a ring of
   several, one must say it, and it is that one that is counted. A `depth` on a workflow in no ring is
-  refused. A ring that goes through a `spawn` or a signal is refused with it too: those begin runs, which
-  do not stand inside one another. What goes on for ever ends with `begin again` (below).
+  refused. A ring that goes through a signal is refused with it too: whoever says one does not know
+  who begins. What goes on for ever ends with `begin again` (below).
 - An agent may be offered the workflow it works in, as a tool (§3): it hands parts of its work to
   others like it. The deepest is not offered it. The bound of eight workflows started as tools inside one another holds
   for those that say no `depth`.
@@ -6143,8 +6145,10 @@ spawn archive(note) -> child       // a run of its own; this one does not wait
   `leash serve` a run on the same server, a Rust program gives
   `Engine::on_spawn`. With nothing to begin it the step fails and says so. What
   the program is given as a run starts (`use context`, §3), the child has as this
-  run had it. A workflow cannot spawn itself, directly or not: a run that goes on in a fresh
+  run had it. A workflow that spawns itself, directly or not, says how deep, `depth: 6` (below): work
+  cut in parts, each a run of its own. A run that goes on in a fresh
   one says `begin again` (below).
+- What is given back may be left unnamed: `spawn archive(note)`, `run archive(note)`.
 
 From the command line, `leash run … --journal run.jsonl --background yes`
 begins a run and returns at once; `leash status run.jsonl` follows it. Over
@@ -6291,7 +6295,7 @@ says (an `Int` or a `Number`; in parentheses when it is worked out: `wait (n + 1
 * 1h`), and `wait until day` waits up to a day or a moment, a text as everywhere: a day
 (`2027-01-04`) is its start where the program or the client is (`zone`, below), and
 a moment says its offset (`2027-01-04T09:00:00Z`). A moment gone by, or a time of
-nothing or less, is no wait. More than 10 years fails the workflow, which says
+nothing or less, is no wait. `wait 200ms` is one too. More than 10 years fails the workflow, which says
 what it came to. What was worked out is on the journal: a run played again waits
 for the same moment.
 
@@ -9041,7 +9045,7 @@ program that has an `fn uuid` of its own keeps it.
 
 `let at = now()` is made the same way: the moment the step is reached, a text in
 UTC to the second (`"2027-01-01T23:30:00Z"`), on the journal (`now.read`) and the
-same when the run is played again. `started` is the moment the run began. In a
+same when the run is played again. `now("ms")` is to the millisecond (`"2027-01-01T23:30:00.250Z"`). `started` is the moment the run began. In a
 test it is where the test's `clock` stands, moved on by `later`, and by a `wait` of an hour or less.
 
 `let n = random(1, 6)` draws a whole number between two, both included, each as likely as
@@ -10615,7 +10619,7 @@ read.
   it is named where no step begins);
 - an autonomy looser than the parent's, an access wider than the parent's;
 - a workflow that runs itself and says no `depth`, one that says it and does not, one that begins itself
-  by a `spawn` or a signal (§6); a workflow that does not produce its output;
+  by a signal (§6); a workflow that does not produce its output;
 - a step written after `return` or `begin again`, or after an `if` whose every branch
   ends with one (it would never be played); a `return` or a `begin again` in a loop,
   in what is played beside something else, or in an `undo` (§6);
@@ -10826,8 +10830,8 @@ model turn at a time.
    `example`. **Where the result is a `Text` (or a `Text?`), what the model
    answers in words is the result**: there is no `submit`, no shape is asked
    of a server, and with tools the task ends at the first turn that calls
-   none. A tool goes by the name and the words the program gives it, a
-   workflow too (no `workflow_` before it). A result of another type is handed in as ever. Nothing else changes:
+   none. A tool goes by the words the program gives it, a workflow too (no
+   sentence after them). A result of another type is handed in as ever. Nothing else changes:
    each `ensure` and `should` holds the answer, a refusal is told at the next
    attempt, masks, marks on outside text, gates and limits apply.
 
@@ -11847,6 +11851,8 @@ POST /runs                      {workflow, inputs, context, as, key?}   -> {id, 
                                 (or `key`): asked again under the same key, the run it began (200, `new: false`);
                                 and so the run that lives, for a workflow that is `one per` something (`lives: true`)
 GET  /runs/{id}?as=role         the state, every step, the open questions, the cost, what it `show`s (`shown`)
+                                For a workflow that is `one per` something, `{id}` may be what the run is of, here and
+                                in every route below: `/runs/account("ana")`, the run that lives for it or the last that did
 GET  /runs/{id}/events?as=role  the live feed (server-sent events); `Last-Event-ID: N` (or `?after=N`)
                                 goes on after the Nth event
 POST /runs/{id}/answers         {ask, answer, value, reason, as, always, when, n}   (`reason`: why a no;
@@ -12747,6 +12753,9 @@ come, in order of authority, from:
 
 A run that starts with a key missing says which variable, which agent needs
 it, and the line to write it at the right place (`echo 'NAME=...' >> .../.env`).
+Where a person is at the terminal, `leash run` asks them for it first: what is
+typed is not shown, is this process's, and is written nowhere (not under `--quiet`,
+nor on Windows).
 A model server on this machine that refuses the connection is said so
 at once, with the address once and what to do, and is not asked again for
 twenty seconds. A flag no command reads (`--tims 3`) is a warning with the
@@ -13848,7 +13857,7 @@ prints the command if it is not; `leash deploy` never stores credentials.
   or a model's turn already sent is waited for, and no later step begins.
 - **A workflow that runs itself** says how deep (`depth: 6`, 32 at most): work as deep as
   its data goes through a `queue`, or an `fn` that calls itself.
-- **`now()`** is read to the second, and the moment of a signal is to be carried
+- **`now()`** is read to the second, or with `now("ms")` to the millisecond; the moment of a signal is to be carried
   in its value where a run compares the two.
 - **A parked `wait`** goes on when something plays the run again: `leash
   serve` within half a minute of the moment, or `leash run` by hand. A

@@ -4058,9 +4058,26 @@ impl Program {
         self.missing(self.asks_a_model(workflow))
     }
 
-    fn missing(&self, agents: bool) -> Option<String> {
+    /// The variables a run of this workflow needs and does not find, each
+    /// once, with what needs it.
+    pub fn unset_for(&self, workflow: &str) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = vec![];
+        for n in self.unset(self.asks_a_model(workflow)) {
+            if !out.iter().any(|(var, _)| *var == n.var) {
+                out.push((n.var, n.what));
+            }
+        }
+        out
+    }
+
+    fn unset(&self, agents: bool) -> Vec<Need> {
         let mut needs = self.needs();
         needs.retain(|n| n.required && !n.set && (agents || !n.what.starts_with("agent ")));
+        needs
+    }
+
+    fn missing(&self, agents: bool) -> Option<String> {
+        let needs = self.unset(agents);
         let missing: Vec<String> = needs
             .iter()
             .map(|n| format!("  {} needs the variable {}", n.what, n.var))

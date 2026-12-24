@@ -51,6 +51,11 @@ fn fits_question(context: &Value, given: &Value) -> Result<(), String> {
     if given.is_null() && optional {
         return Ok(());
     }
+    if given.is_null() && !wants.is_empty() {
+        return Err(format!(
+            "the question wants {wants}, and was given nothing: one that may be answered with nothing asks for `{wants}?`"
+        ));
+    }
     let said = crate::expr::short(given, 60);
     if let Some(options) = context["options"].as_array() {
         if options.contains(given) {

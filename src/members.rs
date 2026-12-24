@@ -154,9 +154,12 @@ const MEMBERS: &[M] = &[
     M { name: "formatted", on: On::Text, params: &[P::Text], gives: G::Text, says: "the date written another way: YYYY, YY, MMMM (the month, in English), MMM, MM, M, DD, D, dddd (the day), ddd; \"2027-03-08\".formatted(\"D MMMM YYYY\") is \"8 March 2027\"" },
     // Moments, written as `started` is (2027-01-01T23:30:00Z).
     M { name: "is_moment", on: On::Text, params: &[], gives: G::Bool, says: "it is a moment written in RFC 3339, as `started` is" },
+    M { name: "add_ms", on: On::Text, params: &[P::Int], gives: G::Text, says: "the moment so many milliseconds on (back, below zero), in UTC" },
+    M { name: "add_seconds", on: On::Text, params: &[P::Int], gives: G::Text, says: "the moment so many seconds on (back, below zero), in UTC" },
     M { name: "add_minutes", on: On::Text, params: &[P::Int], gives: G::Text, says: "the moment so many minutes on (back, below zero), in UTC" },
     M { name: "add_hours", on: On::Text, params: &[P::Int], gives: G::Text, says: "the moment so many hours on (back, below zero), in UTC" },
     M { name: "minutes_until", on: On::Text, params: &[P::Text], gives: G::Int, says: "the whole minutes from it to another moment, below zero when that one comes first" },
+    M { name: "ms_until", on: On::Text, params: &[P::Text], gives: G::Int, says: "the milliseconds from it to another moment, below zero when that one comes first" },
     M { name: "seconds_until", on: On::Text, params: &[P::Text], gives: G::Int, says: "the whole seconds from it to another moment, below zero when that one comes first" },
     M { name: "is_before", on: On::Text, params: &[P::Text], gives: G::Bool, says: "whether it comes before another day, or before another moment" },
     M { name: "day_in", on: On::Text, params: &[P::Text], gives: G::Text, says: "the date it is at that moment in a time zone (IANA: \"Europe/Paris\")" },

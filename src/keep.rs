@@ -708,6 +708,16 @@ pub const ENGINE_FIELDS: [&str; 11] = [
     "reopened",
 ];
 
+/// A moment to the millisecond: `2026-12-20T09:00:00.250Z`.
+pub fn stamp_ms(ms: u64) -> String {
+    use chrono::TimeZone;
+    chrono::Utc
+        .timestamp_millis_opt(ms as i64)
+        .single()
+        .map(|t| t.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())
+        .unwrap_or_default()
+}
+
 /// A moment as a program reads it: `2026-12-20T09:00:00Z`.
 pub fn stamp(ms: u64) -> String {
     use chrono::TimeZone;

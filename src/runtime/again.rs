@@ -64,6 +64,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             "run": self.run_id, "step": a, "again": nth, "first": whole,
             "since": since, "taken": taken, "quick": quick,
         }));
+        if mine["line"].is_object() {
+            next.origin["line"] = mine["line"].clone();
+        }
         if let Some(who) = &self.who {
             next.origin["who"] = json!(who);
         } else if first["data"]["who"].is_string() {

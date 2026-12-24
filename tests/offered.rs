@@ -200,12 +200,13 @@ fn the_agent_is_offered_the_workflow_as_a_tool_with_a_schema_of_its_inputs() {
     assert!(matches!(play(&p, &host, &j, &d), Outcome::Done(_)));
     let offered = host.offered.lock().unwrap().clone();
     let tools = &offered.iter().find(|(t, _)| t == "produce").unwrap().1;
-    // Shown to the model as a workflow: by its name and in its description.
+    // Shown to the model by the name it has in the program, and as a workflow
+    // in its description.
     let banner = tools
         .iter()
-        .find(|t| t.name == "workflow_make_banner")
+        .find(|t| t.name == "make_banner")
         .expect("offered");
-    assert!(!tools.iter().any(|t| t.name == "make_banner"));
+    assert!(!tools.iter().any(|t| t.name.starts_with("workflow_")));
     assert!(
         banner
             .description
@@ -342,7 +343,7 @@ fn a_workflow_that_fails_is_a_tool_error_the_agent_reads() {
     let host = Studio::new(vec![(
         "produce",
         vec![
-            ("workflow_make_banner", json!({"theme": "winter"})),
+            ("make_banner", json!({"theme": "winter"})),
             ("submit", json!({"out": "no banner: old.png"})),
         ],
     )]);
@@ -353,8 +354,7 @@ fn a_workflow_that_fails_is_a_tool_error_the_agent_reads() {
     assert!(
         host.told()
             .iter()
-            .any(|t| t.contains("`workflow_make_banner` failed")
-                && t.contains("no winter palette yet")),
+            .any(|t| t.contains("`make_banner` failed") && t.contains("no winter palette yet")),
         "{:?}",
         host.told()
     );
@@ -372,7 +372,7 @@ fn arguments_that_do_not_fit_the_inputs_start_nothing() {
     let host = Studio::new(vec![(
         "produce",
         vec![
-            ("workflow_make_banner", json!({"theme": 3})),
+            ("make_banner", json!({"theme": 3})),
             ("submit", json!({"out": "old.png"})),
         ],
     )]);
@@ -384,7 +384,7 @@ fn arguments_that_do_not_fit_the_inputs_start_nothing() {
     assert!(
         host.told()
             .iter()
-            .any(|t| t.contains("`workflow_make_banner` was not called")),
+            .any(|t| t.contains("`make_banner` was not called")),
         "{:?}",
         host.told()
     );
@@ -400,7 +400,7 @@ fn a_crash_after_the_workflow_ended_does_not_start_it_again() {
             (
                 "produce",
                 vec![
-                    ("workflow_make_banner", json!({"theme": "autumn"})),
+                    ("make_banner", json!({"theme": "autumn"})),
                     ("submit", json!({"out": "out/b.png"})),
                 ],
             ),
@@ -458,7 +458,7 @@ fn a_crash_while_the_workflow_runs_goes_on_where_it_stood() {
             (
                 "produce",
                 vec![
-                    ("workflow_make_banner", json!({"theme": "autumn"})),
+                    ("make_banner", json!({"theme": "autumn"})),
                     ("submit", json!({"out": "out/c.png"})),
                 ],
             ),
@@ -520,7 +520,7 @@ fn the_policy_asks_a_person_before_the_workflow_starts() {
             "produce",
             vec![
                 // Asked for once: the turn is read back after the yes.
-                ("workflow_make_banner", json!({"theme": "autumn"})),
+                ("make_banner", json!({"theme": "autumn"})),
                 ("submit", json!({"out": "out/b.png"})),
             ],
         ),
@@ -557,8 +557,8 @@ fn a_limit_counts_the_workflows_started() {
         (
             "produce",
             vec![
-                ("workflow_make_banner", json!({"theme": "autumn"})),
-                ("workflow_make_banner", json!({"theme": "winter"})),
+                ("make_banner", json!({"theme": "autumn"})),
+                ("make_banner", json!({"theme": "winter"})),
                 ("submit", json!({"out": "out/b.png"})),
             ],
         ),
@@ -737,7 +737,7 @@ fn a_person_asked_inside_the_workflow_parks_the_task_until_answered() {
         (
             "produce",
             vec![
-                ("workflow_make_banner", json!({"theme": "autumn"})),
+                ("make_banner", json!({"theme": "autumn"})),
                 ("submit", json!({"out": "out/b.png"})),
             ],
         ),
@@ -824,9 +824,9 @@ fn reply(j: &str, word: &str) {
 fn a_workflow_that_failed_is_not_begun_again_when_the_run_goes_on() {
     let p = accepted(TILL);
     let host = till(vec![
-        ("workflow_pay", json!({"card": "4242"})),
-        ("workflow_check", json!({"question": "One?"})),
-        ("workflow_check", json!({"question": "Two?"})),
+        ("pay", json!({"card": "4242"})),
+        ("check", json!({"question": "One?"})),
+        ("check", json!({"question": "Two?"})),
         ("submit", json!({"out": "Done."})),
     ]);
     let d = dir("till");
@@ -853,10 +853,10 @@ fn a_workflow_that_failed_is_not_begun_again_when_the_run_goes_on() {
 fn a_workflow_that_failed_begins_afresh_when_the_agent_asks_again() {
     let p = accepted(TILL);
     let host = till(vec![
-        ("workflow_pay", json!({"card": "4242"})),
-        ("workflow_pay", json!({"card": "4242"})),
-        ("workflow_check", json!({"question": "Again?"})),
-        ("workflow_pay", json!({"card": "4242"})),
+        ("pay", json!({"card": "4242"})),
+        ("pay", json!({"card": "4242"})),
+        ("check", json!({"question": "Again?"})),
+        ("pay", json!({"card": "4242"})),
         ("submit", json!({"out": "Done."})),
     ]);
     let d = dir("till-again");
@@ -881,7 +881,7 @@ fn a_workflow_that_failed_is_not_begun_again_after_a_crash() {
     let d = dir("till-crash");
     let j = d.join("run.jsonl").to_string_lossy().to_string();
     let host = till(vec![
-        ("workflow_pay", json!({"card": "4242"})),
+        ("pay", json!({"card": "4242"})),
         ("submit", json!({"out": "Done."})),
     ]);
     play(&p, &host, &j, &d);
@@ -978,13 +978,44 @@ fn the_example_toolbox_checks_and_its_tests_pass() {
 
 // ------------------------------------------------- the name the model sees
 
+/// Its own, but for one named as a tool of the engine is; and `workflow_`
+/// before any of them, as models were once shown it, is read the same.
+#[test]
+fn a_workflow_named_as_a_tool_of_the_engine_is_told_from_it() {
+    let src = r#"
+use roles { owner }
+agent helper { provider: anthropic  model: "claude-haiku-5-5" }
+/// Adds one.
+workflow calc(a: Int) -> Int { return a + 1 }
+/// Takes one.
+workflow less(a: Int) -> Int { return a - 1 }
+workflow main(q: Text) -> Text {
+  agent: helper
+  task t -> r: Text { goal: "Answer {q}"  tools: [calc, less]  ensure r.words < 9  on fail { notify owner "x"  abort } }
+  return r
+}
+test "both" {
+  run main(q: "a") as owner
+  task t calls calc(a: 1) calls workflow_less(a: 3) then returns "3 and 2"
+  expect begun calc
+  expect begun less
+  expect result == "3 and 2"
+}
+"#;
+    let r = &accepted(src).test()[0];
+    assert!(r.failures.is_empty(), "{:?}", r.failures);
+    let mut tools = r.said[0].tools.clone();
+    tools.sort();
+    assert_eq!(tools, ["less", "workflow_calc"]);
+}
+
 #[test]
 fn a_test_scripts_the_call_by_the_name_the_model_sees() {
     let src = STUDIO.to_string()
         + r#"
 test "called as the model sees it" {
   run main() as owner
-  task produce calls workflow_make_banner(theme: "autumn") returns "out/b.png"
+  task produce calls make_banner(theme: "autumn") returns "out/b.png"
   task draw returns "out/b.png"
   expect done
   expect begun make_banner
@@ -998,7 +1029,7 @@ test "called as the model sees it" {
     // and the call as the model makes it.
     let produce = r.said.iter().find(|x| x.task == "produce").unwrap();
     assert!(
-        produce.tools.contains(&"workflow_make_banner".to_string()),
+        produce.tools.contains(&"make_banner".to_string()),
         "{:?}",
         produce.tools
     );
@@ -1008,7 +1039,7 @@ test "called as the model sees it" {
         produce.tools
     );
     assert!(
-        produce.answer.contains("workflow_make_banner("),
+        produce.answer.contains("make_banner("),
         "{}",
         produce.answer
     );
@@ -1031,7 +1062,7 @@ fn the_answer_comes_back_under_the_name_the_call_was_made_by() {
         (
             "produce",
             vec![
-                ("workflow_make_banner", json!({"theme": "autumn"})),
+                ("make_banner", json!({"theme": "autumn"})),
                 ("submit", json!({"out": "out/b.png"})),
             ],
         ),
@@ -1073,7 +1104,7 @@ fn played(name: &str, ask: bool) -> (Program, String, PathBuf) {
         (
             "produce",
             vec![
-                ("workflow_make_banner", json!({"theme": "autumn"})),
+                ("make_banner", json!({"theme": "autumn"})),
                 ("submit", json!({"out": "out/b.png"})),
             ],
         ),

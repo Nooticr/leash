@@ -4047,7 +4047,19 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
     if let Some(done) = over_rate(&stream, &req) {
         return done;
     }
-    let segments: Vec<&str> = req.path.trim_matches('/').split('/').collect();
+    let mut segments: Vec<&str> = req.path.trim_matches('/').split('/').collect();
+    // `/runs/account("ana")`: the run of `account` that is ana's.
+    let of_one;
+    if let ["runs", which, ..] = segments.as_slice() {
+        let which = decoded(&which.replace('+', "%2B"));
+        if which.contains('(') {
+            of_one = match run_of(server, &which) {
+                Ok(id) => id,
+                Err((code, why)) => return respond(&stream, code, &json!({"error": why})),
+            };
+            segments[1] = &of_one;
+        }
+    }
     match (req.method.as_str(), segments.as_slice()) {
         ("GET", ["runs"]) => {
             // Every run this caller may watch, the newest last, optionally
@@ -5293,6 +5305,16 @@ pub fn safe_id(id: &str) -> bool {
         && id
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// The run a workflow that is `one per` something has, or last had, for this
+/// one: `account("ana")`.
+fn run_of(server: &Server, which: &str) -> Result<String, (u16, String)> {
+    let named = crate::others::holder_of(&server.program.file, which).map_err(|m| (400, m))?;
+    let none = || (404, format!("there is no run of `{which}`"));
+    let (wf, of) = named.ok_or_else(none)?;
+    let place = crate::others::place_of(wf, &of, std::path::Path::new(&server.runs));
+    place.run().ok_or_else(none)
 }
 
 fn journal_path(server: &Server, id: &str) -> Option<String> {
@@ -7769,7 +7791,9 @@ fn given_with(b: &Value, answer: &str) -> Option<Value> {
         Value::Null if answer == "reject" => &b["reason"],
         v => v,
     };
-    (!v.is_null()).then(|| v.clone())
+    // `"value": null`, said outright, answers a question that takes it.
+    let said = answer == "provide" && b.get("value").is_some();
+    (said || !v.is_null()).then(|| v.clone())
 }
 
 /// A caller's answer, with the path of each file it sent in its place: before

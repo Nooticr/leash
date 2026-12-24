@@ -6485,7 +6485,11 @@ impl<'a> Typer<'a> {
                 scopes.pop();
             }
             Step::Made(u) => {
-                for (e, end) in u.args.iter().zip(["first", "last"]) {
+                let ends = match u.what {
+                    Making::Chance => &u.args[..],
+                    _ => &[],
+                };
+                for (e, end) in ends.iter().zip(["first", "last"]) {
                     let got = self.expr(e, scopes, &mut vec![], u.line);
                     self.fits(
                         &got,

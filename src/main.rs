@@ -4667,7 +4667,9 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
         .is_some_and(|v| !matches!(v.as_str(), "no" | "false" | "off"));
     let context = json_flag(flags, "context")?;
     if let Some(m) = program.missing_keys_of(&wf.name) {
-        return Err(m);
+        if quiet || !typed_in(&program.unset_for(&wf.name)) {
+            return Err(m);
+        }
     }
     if flags.contains_key("background") {
         return run_in_background(path, flags);
@@ -5616,6 +5618,72 @@ fn typed_value(context: &Value, typed: &str) -> Result<serde_json::Value, String
             "--value: {e} (it is JSON: a text goes in quotes of its own, `--value '\"Alice\"'`)"
         )),
     }
+}
+
+/// Asks whoever is at the terminal for the variables this run needs, one at a
+/// time and without showing what is typed. They are this process's, and are
+/// written nowhere. False where nobody is there to ask, or gives nothing.
+fn typed_in(needs: &[(String, String)]) -> bool {
+    use std::io::{IsTerminal, Write};
+    if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
+        return false;
+    }
+    for (var, what) in needs {
+        eprint!("{var}, for {what} (not shown, not kept): ");
+        let _ = std::io::stderr().flush();
+        let typed = unseen();
+        eprintln!();
+        match typed.as_deref().map(str::trim) {
+            Some(v) if !v.is_empty() => std::env::set_var(var, v),
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// A line of the terminal, read with its echo off. The keys that stop a
+/// program are read here too, so that the terminal is never left silent.
+#[cfg(unix)]
+fn unseen() -> Option<String> {
+    use std::io::Read;
+    // SAFETY: `termios` is plain data that `tcgetattr` fills; descriptor 0 is
+    // open, and was seen to be a terminal.
+    let mut was: libc::termios = unsafe { std::mem::zeroed() };
+    if unsafe { libc::tcgetattr(0, &mut was) } != 0 {
+        return None;
+    }
+    let mut quiet = was;
+    quiet.c_lflag &= !(libc::ECHO | libc::ICANON | libc::ISIG);
+    quiet.c_cc[libc::VMIN] = 1;
+    quiet.c_cc[libc::VTIME] = 0;
+    // SAFETY: as above; what it was is put back before anything else is done.
+    if unsafe { libc::tcsetattr(0, libc::TCSAFLUSH, &quiet) } != 0 {
+        return None;
+    }
+    let mut line = vec![];
+    let mut whole = false;
+    for b in std::io::stdin().lock().bytes().map_while(Result::ok) {
+        match b {
+            b'\n' | b'\r' => {
+                whole = true;
+                break;
+            }
+            // Ctrl-C, Ctrl-D.
+            3 | 4 => break,
+            8 | 127 => {
+                line.pop();
+            }
+            b => line.push(b),
+        }
+    }
+    // SAFETY: as above.
+    unsafe { libc::tcsetattr(0, libc::TCSADRAIN, &was) };
+    String::from_utf8(line).ok().filter(|_| whole)
+}
+
+#[cfg(not(unix))]
+fn unseen() -> Option<String> {
+    None
 }
 
 fn cmd_answer(

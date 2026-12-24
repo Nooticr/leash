@@ -183,6 +183,8 @@ at that step, in the same form (`"2027-01-01T23:30:00Z"`). It is a step and not
 a function: it stands alone in a `let` of a workflow, its answer is written on
 the journal, and a run played again reads the same moment. The day it falls on,
 or the hour, is asked of it: `at.day_in("Europe/Paris")`, `at.time_in("Europe/Paris")`.
+`now("ms")` reads it to the millisecond, `"2027-01-01T23:30:00.250Z"`, for what is over in less than
+a second.
 
 ```leash
 use roles { owner }
@@ -213,7 +215,8 @@ know; the methods below know the calendar and the time zones:
 |---|---|
 | `m.is_moment` | whether `m` is a moment written so |
 | `m.add_minutes(n)`, `m.add_hours(n)` | the moment `n` minutes (hours) later, in UTC |
-| `a.minutes_until(b)`, `a.seconds_until(b)` | the whole minutes, or seconds, from `a` to `b`, below zero when `b` comes first |
+| `m.add_seconds(n)`, `m.add_ms(n)` | the same in seconds, or milliseconds |
+| `a.minutes_until(b)`, `a.seconds_until(b)`, `a.ms_until(b)` | the whole minutes, seconds or milliseconds from `a` to `b`, below zero when `b` comes first |
 | `a.is_before(b)` | whether `a` comes first, of two moments (whatever zone each is written in) or of two dates |
 | `m.day_in(zone)`, `m.time_in(zone)` | the date, and the hour as `HH:MM`, at that moment in an IANA time zone (`"Europe/Paris"`) |
 | `m.next_at("02:00", zone)` | the next moment, after `m`, at which a clock there says so |
@@ -266,8 +269,8 @@ A duration is a whole number and a unit, written together:
 | `48h` | forty-eight hours |
 | `3d` | three days |
 
-There is no `w` for weeks, a week is `7d`, and no `ms`: a second is the
-shortest time a run waits. A
+There is no `w` for weeks, a week is `7d`. `200ms` is written too, for a `wait` and a `backoff`: the
+others count in seconds. A
 duration is not a value. It cannot be named with `let`, added, or passed to a
 function:
 

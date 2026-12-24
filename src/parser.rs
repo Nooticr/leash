@@ -9745,11 +9745,16 @@ impl<'s> Parser<'s> {
         self.bump();
         let target = self.ident()?;
         let (args, names) = self.given(&target)?;
-        self.expect_sym("->")?;
-        let out_name = self.ident()?;
+        let num = next_num(n);
+        // Nobody asks for what it gives: it has a name no program can write.
+        let out_name = match self.eat_sym("->") {
+            true => self.ident()?,
+            false => format!("\u{b7}given{num}"),
+        };
         if matches!(self.peek(), Tok::Sym(":")) {
             return self.err(&format!(
-                "`{target}` says what type it gives: here its result has a name and no type, `-> {out_name}`"
+                "`{target}` says what type it gives: here its result has a name and no type, `-> {}`",
+                if out_name.starts_with('\u{b7}') { "result" } else { &out_name }
             ));
         }
         let run = Run {
@@ -9759,7 +9764,7 @@ impl<'s> Parser<'s> {
             agents: vec![],
             out_name,
             line,
-            num: next_num(n),
+            num,
             background,
             again: false,
             deeper: false,
@@ -10144,6 +10149,34 @@ impl<'s> Parser<'s> {
                 within: None,
                 quiet: None,
                 shared: None,
+                line,
+                num: next_num(n),
+                def: self.fingerprint(start),
+            }));
+        }
+        // `let at = now("ms")`: the moment, to the millisecond.
+        let fine = |t: &Tok| matches!(t, Tok::Str(s) if s == "ms");
+        if self.is_kw("now")
+            && matches!(self.peek_n(1), Tok::Sym("("))
+            && matches!(self.peek_n(2), Tok::Str(_))
+            && !self.has_fn("now")
+        {
+            if !fine(self.peek_n(2))
+                || !matches!(self.peek_n(3), Tok::Sym(")"))
+                || self.goes_on(4)
+                || ty.as_ref().is_some_and(|t| *t != Type::Text)
+            {
+                return Err(format!(
+                    "line {line}: the moment to the millisecond is a step of its own: `let {name} = now(\"ms\")`; what is made of it is on the next line"
+                ));
+            }
+            for _ in 0..4 {
+                self.bump();
+            }
+            return some(Step::Made(Made {
+                name,
+                what: Making::Moment,
+                args: vec![Expr::Lit(Value::from("ms"))],
                 line,
                 num: next_num(n),
                 def: self.fingerprint(start),
@@ -11758,7 +11791,7 @@ impl<'s> Parser<'s> {
         let from = self.toks[self.pos].start;
         // One part of a product may be small: the whole is looked at when it
         // is worked out.
-        let unit = |d: String, least: i64| match crate::expr::duration_ms(&d) {
+        let unit = |d: String, least: i64| match crate::expr::fine_ms(&d) {
             Some(ms) if (least..=*allowed.end()).contains(&ms) => Ok(d),
             _ => Err(format!("line {line}: `{word}` takes {takes}")),
         };

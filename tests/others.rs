@@ -688,6 +688,14 @@ fn a_server_keeps_one_run_for_each_and_loses_no_signal() {
         result(url, "balance", json!({"user": "ana"})),
         "closed with 34"
     );
+    // Named by what it is of, as the application knows it.
+    let of = |which: &str| call("GET", &format!("{url}/runs/{which}?as=owner"), None);
+    let (code, named) = of("account(%22ana%22)");
+    assert_eq!((code, &named["output"]), (200, &json!(34)), "{named}");
+    assert_eq!(of("account(%22eve%22)").0, 404);
+    let (code, why) = of("close(%22ana%22)");
+    assert_eq!(code, 400, "{why}");
+    assert!(why.to_string().contains("not `one per` anything"), "{why}");
     // Its notes are its own, and there for a person to read.
     let notes = |of: &str| call("GET", &format!("{url}/notes/{of}"), None).1["notes"].clone();
     let all = notes("account");
@@ -712,6 +720,19 @@ fn a_server_keeps_one_run_for_each_and_loses_no_signal() {
         (&v2["id"], &v2["new"]),
         (&v["begun"][0]["id"], &json!(false))
     );
+    let (code, v3) = call(
+        "POST",
+        &format!("{url}/runs/account(%22ana%22)/pause"),
+        Some(json!({"as": "owner"})),
+    );
+    assert_eq!(code, 200, "{v3}");
+    assert_eq!(of("account(%22ana%22)").1["paused"]["by"], "owner");
+    let resumed = call(
+        "POST",
+        &format!("{url}/runs/account(%22ana%22)/resume"),
+        Some(json!({"as": "owner"})),
+    );
+    assert_eq!(resumed.0, 200, "{}", resumed.1);
     assert_eq!(result(url, "close", json!({"user": "ana"})), true);
     let id = v["begun"][0]["id"].as_str().unwrap();
     let end = until(&format!("{url}/runs/{id}?as=owner"), "cancelled");

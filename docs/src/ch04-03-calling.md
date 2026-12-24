@@ -293,8 +293,11 @@ does not need: archiving, a follow-up, a report to someone else. Stopping a
 run does not stop what it spawned unless asked (`leash cancel ... --spawned
 yes`). What this run was given from outside (`use context`) is given to the child too.
 
-A workflow cannot spawn itself, directly or through others: nothing would say when the
-runs stop coming, and the compiler refuses it.
+The id may be left unnamed where nobody reads it: `spawn archive(note)`. The same goes for the
+result of a `run`.
+
+A workflow that spawns itself, directly or through others, says how many may begin one
+another: nothing else would say when the runs stop coming.
 
 *Listing 4-18: a workflow that spawns itself*
 
@@ -311,9 +314,10 @@ main {
 ```
 
 ```text
-main.leash:1:10: workflow `again` runs itself, directly or through a spawn or a signal: it would never end (again -> again)
+main.leash:1:10: workflow `again` runs itself: it would never end (again -> again)
 ```
 
+`depth: 4` among its settings is the bound, and is [below](#a-tree-of-runs) with what it is for.
 A loop is the way to repeat work; see [Control flow](ch03-05-control-flow.md). For work
 that never ends, such as the account of a customer, a run ends with `begin again(...)`, and a
 fresh one goes on in its place: [A run that lives for years](ch11-06-long-lives.md).
@@ -371,6 +375,63 @@ test "four pieces, then their four notes" {
   stops goes on where it was, however deep.
 - Where two workflows run each other, one of them says `depth`: it is that one that is counted.
 
+### A tree of runs
+
+`run` keeps all of it in one run: one journal, and a run that is stopped stops with all that is
+inside. Where the parts are thousands, or each is to be seen, stopped and played again by itself,
+the workflow begins itself with `spawn`, and what each part found comes back as a signal:
+
+*Listing 4-18c: a list cut in halves, each half a run of its own (main.leash)*
+
+```leash
+use roles { owner }
+
+type Part { root: Text, sizes: List<Int> }
+signal measured: Part
+
+workflow leaf(root: Text, notes: List<Text>) -> Int {
+  emit measured(Part { root: root, sizes: notes.map(n => n.words) })
+  return notes.len
+}
+
+workflow node(root: Text, notes: List<Text>) -> Int {
+  depth: 12
+  if notes.len <= 10 {
+    spawn leaf(root, notes)
+    return 1
+  }
+  let half = notes.len / 2
+  spawn node(root, notes.take(half))
+  spawn node(root, notes.skip(half))
+  return 2
+}
+
+main(notes: List<Text>) -> Int {
+  let me = run_id()
+  spawn node(me, notes)
+  sizes = repeat until sizes.len >= notes.len {
+    let before = previous(sizes) ?? []
+    wait for signal measured where p.root == me timeout 10m -> p
+    let sizes = before + (p?.sizes ?? [])
+    yield sizes
+  }
+  return sizes.sum
+}
+
+test "eleven notes are cut in two" {
+  run node(root: "r", notes: range(1, 11).map(n => "note {n}")) as owner
+  expect begun node
+  expect result == 2
+}
+```
+
+- `depth: 12` counts the runs that began one another, from the first `node` down. The `spawn` that
+  would be one more begins nothing and fails, and so does the run that asked for it.
+- It bounds how deep the tree goes and not how wide: `node` cuts in two, and one that cut in a hundred
+  would begin a hundred.
+- Each run is in `leash runs` and on the page of runs with a journal of its own. Stopping the first
+  leaves the others at work, unless asked (`leash cancel ... --spawned yes`).
+
 A workflow that runs itself says the type it gives (`-> Text`).
 
 ## A workflow an agent starts itself
@@ -411,22 +472,20 @@ test "the producer draws a banner itself" {
 }
 ```
 
-The agent sees a tool named `workflow_make_banner`, described by the `///`
+The agent sees a tool named `make_banner`, described by the `///`
 lines above the workflow and one sentence more, whose arguments are the
 workflow's inputs (`size` has a default, so it may be left out) and whose
 answer is its result:
 
 ```text
-workflow_make_banner: Draws one banner for a campaign, at the size given
+make_banner: Draws one banner for a campaign, at the size given
   ("1200x628"), and answers the path of the picture. Calling it starts a
   workflow of this program: it may take a while, and may wait for a
   person's approval.
   {"theme": string, "size"?: string}
 ```
 
-The `workflow_` before its name, and the last sentence, tell the model this
-is not a tool that answers at once. Only the model sees them: the program,
-the policy and the tests call it `make_banner`, and `leash explain` shows
+The last sentence tells the model this is not a tool that answers at once. `leash explain` shows
 the tools as the model gets them. When it calls the
 tool, the engine plays the workflow inside the run, as `run` would, and hands
 its result back; a workflow that fails is a tool error the agent reads, and
@@ -444,8 +503,7 @@ is the run's. The journal holds `workflow.called` and `workflow.returned`
 under the task, and the workflow's own steps below it, so a run played again
 reads the result back instead of starting it twice. A person asked inside
 the workflow parks the task that started it until they answer. In a test the
-call is scripted like any (`task produce calls make_banner(...)`, or
-`workflow_make_banner(...)`), the workflow's own tasks are scripted as
+call is scripted like any (`task produce calls make_banner(...)`), the workflow's own tasks are scripted as
 usual, and `expect begun make_banner` says it ran. [Untrusted text and
 acting tools](ch08-02-untrusted.md) says which of these workflows *act*, and
 what that changes.

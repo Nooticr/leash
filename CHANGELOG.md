@@ -35,6 +35,26 @@ In a test of several runs, a line under a run now answers before one under anoth
 `leash test --from` writes a test of such a run without the tries that failed. It also wrote a wrong `given` line for a `once`
 tool asked twice in one run, and a wrong result where two workflows have a task of the same name: both fixed.
 
+**A tree of runs.** A workflow may `spawn` itself, each part a run of its own, and says how many may begin one another:
+`depth: 12`. It was refused, whatever it said. `spawn archive(note)` and `run archive(note)` no longer need a name for what
+they give.
+
+**Small times.** `now("ms")` reads the moment to the millisecond, `.add_seconds`, `.add_ms` and `.ms_until` go with it, and
+`wait 200ms` is a wait.
+
+**A run is named by what it is of.** Where a workflow is `one per` customer, `/runs/account("ana")/answers` answers her run
+without its id, and so does every route that takes one.
+
+**A missing key is asked for.** `leash run` at a terminal asks for it, shows nothing of what is typed and writes it nowhere
+(Linux and macOS).
+
+**Nothing, as an answer.** `"value": null` answers a question that asks for a `Json?` or another type that may be none. It was
+refused over HTTP. Given to one that may not be, it is refused at once, in place of being asked again.
+
+**An agent sees a workflow it may call by the workflow's own name.** `tools: [make_banner]` was shown to the model as
+`workflow_make_banner`, a name no goal speaks of. One named as a tool of the engine (`calc`) keeps the prefix.
+**This changes what a model is sent.**
+
 **A person answers in place, and is told at once when an answer cannot be one.**
 - At a terminal, a question that wants a text or a value takes it as it is typed; one of a few words lists them;
   `yes` and `no` answer a `Bool`; what cannot be an answer is refused with the reason and asked for again. A text

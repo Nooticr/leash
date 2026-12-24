@@ -247,6 +247,13 @@ Set them in the environment, in a `.env` file beside the program, or in a file g
 (The path in the last lines is the program's own directory, written out in
 full; here it is shortened to a home folder.)
 
+At a terminal on Linux or macOS, `leash run` first asks you for the key. What you type is not shown,
+serves this one run, and is written nowhere:
+
+```text
+ANTHROPIC_API_KEY, for agent writer (not shown, not kept):
+```
+
 ### A local model is fetched the first time
 
 A local model (`provider: local`) runs on your own machine, with no account

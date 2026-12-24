@@ -159,6 +159,98 @@ test "as deep as it goes" {
 }
 
 #[test]
+fn a_tree_of_runs_stops_where_it_says() {
+    let src = |depth: &str| {
+        format!(
+            r#"
+use roles {{ app, owner }}
+workflow node(xs: List<Int>) -> Int {{
+  access {{ run: [app, owner] }}
+  {depth}
+  if xs.len <= 1 {{ return 1 }}
+  let half = xs.len / 2
+  spawn node(xs.take(half))
+  spawn node(xs.skip(half)) -> other
+  say "{{other}}"
+  return 2
+}}
+test "halves" {{
+  run node(xs: [1, 2, 3]) as app
+  expect result == 2
+  expect begun node(xs: [1])
+  expect begun node(xs: [2, 3])
+}}
+"#
+        )
+    };
+    plays(&src("depth: 4"));
+    refused(
+        &src(""),
+        "`node` runs itself: it would never end (node -> node)",
+    );
+    // On disk: each run knows how many stand in the line that began it.
+    let dir = scratch("tree");
+    std::fs::write(dir.join("main.leash"), src("depth: 3")).unwrap();
+    std::fs::create_dir_all(dir.join("runs")).unwrap();
+    let (ok, out) = leash(
+        &dir,
+        &[
+            "run",
+            "main.leash",
+            "node",
+            "--input",
+            r#"{"xs":[1,2,3,4,5]}"#,
+            "--journal",
+            "runs/r.jsonl",
+            "--quiet",
+            "yes",
+            "--as",
+            "app",
+        ],
+    );
+    assert!(ok, "{out}");
+    let told = || {
+        let mut lines = vec![];
+        for f in std::fs::read_dir(dir.join("runs")).unwrap() {
+            let path = f.unwrap().path();
+            if path.extension().is_none_or(|e| e != "jsonl") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            let first: serde_json::Value =
+                serde_json::from_str(text.lines().next().unwrap_or("{}")).unwrap_or_default();
+            lines.push((
+                first["data"]["origin"]["line"]["node"].as_u64(),
+                text.contains("3 of it began one another already"),
+                text.contains("\"run.done\"") || text.contains("\"run.failed\""),
+            ));
+        }
+        lines.sort();
+        lines
+    };
+    // 5 is cut in 2 and 3, those in 1, 1, 1 and 2, and that 2 no further.
+    let all = [
+        (None, false),
+        (Some(1), false),
+        (Some(1), false),
+        (Some(2), false),
+        (Some(2), false),
+        (Some(2), false),
+        (Some(2), true),
+    ];
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let now = told();
+        let seen: Vec<_> = now.iter().map(|(n, cut, _)| (*n, *cut)).collect();
+        if seen == all && now.iter().all(|(_, _, over)| *over) {
+            break;
+        }
+        assert!(std::time::Instant::now() < until, "{now:?}");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+#[test]
 fn what_has_no_end_is_refused() {
     let one = |settings: &str, step: &str| {
         format!(
@@ -172,12 +264,8 @@ fn what_has_no_end_is_refused() {
     );
     // `depth` counts what stands inside, and begins no end to runs.
     refused(
-        &one("depth: 3", "spawn down(n - 1) -> id"),
-        "through a spawn or a signal",
-    );
-    refused(
         &one("depth: 3  on signal more as owner", "emit more(n - 1)"),
-        "through a spawn or a signal",
+        "`down` begins itself through a signal",
     );
     refused(&one("depth: 3", "say \"x\""), "`down` never runs itself");
     refused(&one("depth: 1", "run down(n - 1) -> r"), "from 2 to 32");

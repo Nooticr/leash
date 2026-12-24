@@ -134,6 +134,17 @@ with it (`"lives": true`), and `leash run` stops:
 
 A run lives until it is done, has failed or was cancelled. One that waits for a month lives.
 
+An application that knows its customer and not the run's id says which run by what it is of, in every
+route of `leash serve` that takes an id:
+
+```bash
+curl -g 'localhost:7700/runs/account("ana")?as=owner'
+curl -g -X POST 'localhost:7700/runs/account("ana")/answers' \
+  -d '{"ask": "1.4", "answer": "provide", "value": 12, "as": "owner"}'
+```
+
+It is the run that lives for Ana, or, where none does, the last that did.
+
 ## What `status` gives
 
 `account.status(user)` reads the journal of the run, not the run. It is answered in a moment, and what it

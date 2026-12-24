@@ -3276,8 +3276,7 @@ task <task> { tools: [<path::of::name>, <name>(<input>: <value>), ...] ... }
 ```
 
 **Meaning.** A workflow named in a task's `tools:` is offered to its agent as
-a tool named after it with `workflow_` before it (`workflow_make_banner`),
-described by its `///` lines (or its `label:`) and one sentence saying that
+a tool of its name (`make_banner`), described by its `///` lines (or its `label:`) and one sentence saying that
 calling it starts a workflow of the program, which may take a while and may
 wait for a person's approval, with
 its inputs as arguments (one with a default may be left out; one that holds
@@ -3952,6 +3951,7 @@ main(company: Text = "Nord") {
 
 ```leash,fragment
 spawn <workflow>(<values>) -> <id>
+spawn <workflow>(<values>)
 ```
 
 **Meaning.** Begins a separate run in the background, with its own id,
@@ -3959,7 +3959,8 @@ journal and audit, started as the same role. This run records `run.spawned`
 and goes on; `<id>` is the child's run id, a `Text`. The id is the same each
 time that step is played, so a run played again begins no second child. The
 child is given what this run was given with `use context`. A
-workflow cannot spawn itself, directly or not: see [begin again](#begin-again).
+workflow that spawns itself, directly or not, says how many may begin one another, `depth: 6`;
+one that goes on in a fresh run ends with [begin again](#begin-again).
 
 **Example.**
 
@@ -4878,11 +4879,13 @@ workflow begin_export(what: Text) -> Text {
 
 ```leash,fragment
 let <name> = now()
+let <name> = now("ms")
 ```
 
 **Meaning.** The moment the step is reached, as a `Text` in UTC:
 `"2027-01-01T23:30:00Z"`. A step of its own, written on the journal
-(`now.read`): a run played again reads the same one. It stands alone in a `let`
+(`now.read`): a run played again reads the same one. `now("ms")` is to the
+millisecond, `"2027-01-01T23:30:00.250Z"`. It stands alone in a `let`
 of a workflow, not in an `fn`, a rule or another value. `started` is the moment
 the run began. In a test it is where `clock` stands, moved on by `later`.
 

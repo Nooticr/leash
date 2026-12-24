@@ -338,7 +338,7 @@ workflow share(spike: Spike) -> Text {
 ```
 
 ```text
-main.leash:5:10: workflow `celebrate` runs itself, directly or through a spawn or a signal: it would never end (celebrate -> share -> celebrate)
+main.leash:5:10: workflow `celebrate` begins itself through a signal: it would never end (celebrate -> share -> celebrate)
 ```
 
 `on signal` is also refused in a nested workflow (one that another `run`s),

@@ -4,10 +4,12 @@
 //! offers itself to its own agent as a tool. What it is made of is known
 //! before it is played, except how often it goes down, and this bounds it.
 //!
-//! Runs that begin others (`spawn`, a signal) are not inside one another, and
-//! a ring of them has no end that could be counted: it stays refused.
+//! A run it begins of itself with `spawn` is counted the same: each run is told
+//! how many of it stand in the line that began it (`line`). A ring that goes
+//! through a signal stays refused: whoever says one does not know who begins.
 
 use crate::ast::*;
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
 /// The deepest a workflow may say it goes.
@@ -18,8 +20,10 @@ pub const MOST: usize = 32;
 struct Leads {
     /// Played inside it: a `run`, a tool of one of its agents.
     inside: Vec<String>,
-    /// Begun by it, as a run of its own: a `spawn`, a signal it says.
-    beside: Vec<String>,
+    /// Begun by it, as a run of its own, with `spawn`.
+    begun: Vec<String>,
+    /// Begun by a signal it says.
+    told: Vec<String>,
 }
 
 fn leads(file: &File) -> HashMap<String, Leads> {
@@ -27,7 +31,7 @@ fn leads(file: &File) -> HashMap<String, Leads> {
     fn steps(file: &File, offered: &[(String, String)], list: &[Step], out: &mut Leads) {
         let heard = |signal: &str, out: &mut Leads| {
             let all = file.listeners(signal);
-            out.beside.extend(all.iter().map(|(l, _)| l.name.clone()));
+            out.told.extend(all.iter().map(|(l, _)| l.name.clone()));
         };
         for s in list {
             match s {
@@ -35,7 +39,7 @@ fn leads(file: &File) -> HashMap<String, Leads> {
                 // that another goes on in its place.
                 Step::Run(r) if r.again => {}
                 Step::Run(r) => match r.background {
-                    true => out.beside.push(r.target.clone()),
+                    true => out.begun.push(r.target.clone()),
                     false => out.inside.push(r.target.clone()),
                 },
                 Step::Task(t) => {
@@ -63,8 +67,12 @@ fn leads(file: &File) -> HashMap<String, Leads> {
     let one = |w: &Workflow| {
         let mut out = Leads::default();
         steps(file, &offered, &w.body.steps, &mut out);
-        let (inside, beside) = (known(out.inside), known(out.beside));
-        (w.name.clone(), Leads { inside, beside })
+        let leads = Leads {
+            inside: known(out.inside),
+            begun: known(out.begun),
+            told: known(out.told),
+        };
+        (w.name.clone(), leads)
     };
     file.workflows.iter().map(one).collect()
 }
@@ -149,23 +157,26 @@ pub fn rings(file: &File) -> Vec<(usize, String)> {
     let graph = leads(file);
     let bounded = |n: &str| file.workflow(n).is_some_and(|w| w.body.depth.is_some());
     let all = |n: &str| -> Vec<&String> {
+        graph.get(n).map_or(vec![], |l| {
+            l.inside.iter().chain(&l.begun).chain(&l.told).collect()
+        })
+    };
+    let counted = |n: &str| -> Vec<&String> {
         graph
             .get(n)
-            .map_or(vec![], |l| l.inside.iter().chain(&l.beside).collect())
+            .map_or(vec![], |l| l.inside.iter().chain(&l.begun).collect())
     };
-    let inside =
-        |n: &str| -> Vec<&String> { graph.get(n).map_or(vec![], |l| l.inside.iter().collect()) };
     // A ring through one that says how deep it goes has an end.
     let unbounded = |n: &str| -> Vec<&String> {
         match bounded(n) {
             true => vec![],
-            false => inside(n),
+            false => counted(n),
         }
     };
     let mut out = vec![];
     for w in &file.workflows {
-        let begun = graph.get(&w.name).map_or(&[][..], |l| &l.beside);
-        let ring = begun.iter().find_map(|n| match *n == w.name {
+        let told = graph.get(&w.name).map_or(&[][..], |l| &l.told);
+        let ring = told.iter().find_map(|n| match *n == w.name {
             true => Some(vec![w.name.clone(), n.clone()]),
             false => way(&all, n, &w.name).map(|rest| {
                 let mut whole = vec![w.name.clone()];
@@ -175,20 +186,20 @@ pub fn rings(file: &File) -> Vec<(usize, String)> {
         });
         if let Some(ring) = ring {
             out.push((w.line, format!(
-                "workflow `{}` runs itself, directly or through a spawn or a signal: it would never end ({}). A run that goes on for ever ends with `begin again(input: value)`, and a fresh one goes on in its place",
+                "workflow `{}` begins itself through a signal: it would never end ({}). A run that goes on for ever ends with `begin again(input: value)`, and a fresh one goes on in its place; work cut in parts begins them with `spawn` and says its `depth`",
                 w.name, ring.join(" -> ")
             )));
         } else if let Some(ring) = way(&unbounded, &w.name, &w.name) {
             out.push((w.line, format!(
-                "workflow `{}` runs itself: it would never end ({}). Say among its settings how many of it may stand inside one another, `depth: 4`, and with an `if` that a part small enough is done without. A run that goes on for ever ends with `begin again(input: value)`",
+                "workflow `{}` runs itself: it would never end ({}). Say among its settings how many of it may stand inside one another, or begin one another, `depth: 4`, and with an `if` that a part small enough is done without. A run that goes on for ever ends with `begin again(input: value)`",
                 w.name, ring.join(" -> ")
             )));
         }
         if let Some((_, line)) = w.body.depth {
-            if way(&inside, &w.name, &w.name).is_none() {
+            if way(&counted, &w.name, &w.name).is_none() {
                 out.push((line, format!(
-                    "`depth` is how many of a workflow may stand inside one another, and `{}` never runs itself (`run {}(...)`, or among the `tools` of its own agent)",
-                    w.name, w.name
+                    "`depth` is how many of a workflow may stand inside one another, and `{}` never runs itself (`run {}(...)`, `spawn {}(...)`, or among the `tools` of its own agent)",
+                    w.name, w.name, w.name
                 )));
             }
         }
@@ -208,10 +219,10 @@ fn standing(path: &str, name: &str) -> usize {
 /// The workflow a path ends in, and how the journal spells its place, for
 /// each one that went back to itself in a run: what a run is compared with
 /// is unfolded as deep as it went.
-pub fn went<'f>(file: &'f File, events: &[serde_json::Value]) -> Vec<(&'f Workflow, String)> {
+pub fn went<'f>(file: &'f File, events: &[Value]) -> Vec<(&'f Workflow, String)> {
     let known: Vec<&Workflow> = again(file).collect();
     let begun = events.iter().filter(|e| e["kind"] == "workflow.started");
-    let one = |e: &serde_json::Value| {
+    let one = |e: &Value| {
         let last = e["path"].as_str()?.rsplit('/').next()?.split('[').next()?;
         let wf = known.iter().find(|w| w.name == last)?;
         Some((*wf, e["addr"].as_str()?.to_string()))
@@ -231,13 +242,40 @@ pub fn wants_room(wf: &Workflow, path: &str) -> bool {
     wf.body.depth.is_some() && standing(path, &wf.name).is_multiple_of(2)
 }
 
-/// Whether one more of this workflow may be played at a path, and why not.
-pub fn may(wf: &Workflow, path: &str) -> Result<(), String> {
-    match wf.body.depth {
-        Some((most, _)) if standing(path, &wf.name) >= most => Err(format!(
-            "`{}` is not played once more: {most} of it stand inside one another already, the most it may (`depth: {most}`)",
-            wf.name
-        )),
-        _ => Ok(()),
+/// How many of a workflow stand in the line that began a run (`origin.line`).
+fn before(line: &Value, name: &str) -> usize {
+    line[name].as_u64().unwrap_or(0) as usize
+}
+
+/// Whether one more of this workflow may be played, or begun, at a path of a
+/// run begun by such a line, and why not.
+pub fn may(wf: &Workflow, path: &str, line: &Value) -> Result<(), String> {
+    let Some((most, _)) = wf.body.depth else {
+        return Ok(());
+    };
+    let earlier = before(line, &wf.name);
+    if earlier + standing(path, &wf.name) < most {
+        return Ok(());
     }
+    let how = match earlier {
+        0 => "stand inside one another",
+        _ => "began one another",
+    };
+    Err(format!(
+        "`{}` is not played once more: {most} of it {how} already, the most it may (`depth: {most}`)",
+        wf.name
+    ))
+}
+
+/// What a run begun at a path is told of the line it stands in: how many there
+/// are of each workflow that says its `depth`. None where there is no such.
+pub fn line(file: &File, path: &str, line: &Value) -> Option<Value> {
+    let mut out = serde_json::Map::new();
+    for w in file.workflows.iter().filter(|w| w.body.depth.is_some()) {
+        let n = before(line, &w.name) + standing(path, &w.name);
+        if n > 0 {
+            out.insert(w.name.clone(), n.into());
+        }
+    }
+    (!out.is_empty()).then_some(Value::Object(out))
 }

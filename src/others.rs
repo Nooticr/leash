@@ -400,6 +400,25 @@ pub fn holder(file: &File, wf: &Workflow, inputs: &Value) -> Result<String, Stri
     })
 }
 
+/// The run a person names by what it is of: `account("ana")`, or, of more
+/// than one thing, `desk(["ana", 3])`. The workflow, and what it is of.
+pub fn holder_of<'f>(file: &'f File, name: &str) -> Result<Option<(&'f Workflow, Value)>, String> {
+    let Some((wf, of)) = name.split_once('(') else {
+        return Ok(None);
+    };
+    let (Some(w), Some(of)) = (file.workflow(wf), of.strip_suffix(')')) else {
+        return Ok(None);
+    };
+    if w.body.one_per.is_none() {
+        return Err(format!(
+            "`{wf}` is not `one per` anything: a run of it is named by its id"
+        ));
+    }
+    // A name a shell took the quotes of is still a text.
+    let of = serde_json::from_str(of).unwrap_or_else(|_| json!(of));
+    Ok(Some((w, of)))
+}
+
 /// The holder of notes a person names: `account("ana")`, the notes one run
 /// of `account` at a time has. Its workflow, and the name as it is kept.
 pub fn holder_named<'f>(
