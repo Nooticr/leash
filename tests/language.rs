@@ -6312,7 +6312,7 @@ fn what_the_compiler_refuses_of_a_team() {
             "task explain -> note: Text { goal: \"{what.errors} errors\" tools: [] ensure note.exists }",
             "task explain -> note: Text { goal: \"{what.errors} errors\" tools: [] ensure note.exists }\n  emit incident(what)",
         ),
-        "through a spawn or a signal",
+        "begins itself through a signal: it would never end",
     );
     // With listeners and nothing to begin them, the step fails and says so.
     let p = accepted(TEAM);
@@ -14501,4 +14501,59 @@ fn a_name_only_a_server_can_write_is_given_one_of_the_programs() {
         &format!("{HEAD}handlers app2 {{ url: \"https://app.example/hooks\" use: [\"x-y\" as x_y] }}\nworkflow main() -> Text {{\n  agent: a\n  on fail {{ retry 0 then notify owner \"x\" then abort }}\n{TASK}\n}}\n"),
         "a handler's name is the one the application is sent",
     );
+}
+
+/// What a caller sends is named by its own words, and `task` is the word an
+/// agent is most often asked by. A task is still told from it everywhere.
+#[test]
+fn a_value_may_be_called_task_agent_or_workflow() {
+    let src = r#"
+use roles { owner }
+agent helper { provider: local  model: "m" }
+type Job { task: Text, agent: Text? }
+api s { url: "https://x.example"  tool send(task: Text, agent: Text?) -> Text post "/{task}" "Sends." }
+fn long(task: Text) -> Text { task }
+fn both(task: Text, agent: Text) -> Text = task + agent
+fn pick(task: Text?) -> Text = match task { none => "no", _ => task ?? "x" }
+
+main(task: Text, agent: Text? = none, workflow: Int = 1) -> Text {
+  agent: helper
+  one per task
+  ensure task.starts_with("d")
+  let j = Job { task: task, agent: agent }
+  let task2 = task
+  task work -> answer: Text {
+    goal: "Do {task} as {agent ?? "you"}"
+    ensure answer != task
+  }
+  if task == "do" { say task }
+  for task in [task, long(task: task)] { say "{task} {workflow}" }
+  let all = [j].map(task => task.task)
+  let more = task "Again {all.at(1)}" { ensure more != task }
+  call send(task: task2, agent: agent) -> sent: Text
+  run sub(task) -> given
+  let other: Text = task
+  return "{answer} {more} {sent} {both(given, agent ?? "")} {pick(other)} {workflow}"
+}
+workflow sub(task: Text) -> Text { let task2 = task return task2 }
+test "each is told from the other" {
+  run main(task: "do") as owner
+  task work returns "w"
+  task more returns "g"
+  tool send returns "s"
+  expect result == "w g s do do 1"
+}
+"#;
+    let p = Program::parse(src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    for r in p.test() {
+        assert!(r.failures.is_empty(), "{:?}", r.failures);
+    }
+    for one in [
+        "main(task: Text) { let x = task }",
+        "main(task: Text) { let x: Text = task }",
+        "main(task: Text) { let x = task\nsay x }",
+        "main(agent: Text) -> Text { return agent }",
+    ] {
+        Program::parse(one).unwrap_or_else(|e| panic!("{one}: {}", e.join("\n")));
+    }
 }

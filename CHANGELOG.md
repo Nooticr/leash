@@ -48,6 +48,9 @@ without its id, and so does every route that takes one.
 **A missing key is asked for.** `leash run` at a terminal asks for it, shows nothing of what is typed and writes it nowhere
 (Linux and macOS).
 
+**`task`, as the name of an input.** `delegate(task: Text)`, `let task = ...` and `for task in tasks` are taken, and so are
+`agent` and `workflow`. Callers send these words, and a program had to ask them for another.
+
 **Nothing, as an answer.** `"value": null` answers a question that asks for a `Json?` or another type that may be none. It was
 refused over HTTP. Given to one that may not be, it is refused at once, in place of being asked again.
 

@@ -306,7 +306,8 @@ let plan = task """
 step could be read as (§10): `true` `false` `none` `self` `Self` `if` `else`
 `match` `for` `in` `let` `fn` `return` `yield` `not` `and` name nothing a
 program declares, and the words that begin a step name no value, input,
-`fn` or item of a loop. The others are accepted as names where a declaration
+`fn` or item of a loop (`task`, `agent` and `workflow` may: `delegate(task: Text)`
+is what a caller sends). The others are accepted as names where a declaration
 cannot stand (`let rule = …`), but an editor renames nothing to any of them.
 Other words say something in one place only (`to`,
 `note` `notes` `queue` `add` `defer` `close` `ready` `anyway` `limit`,
@@ -10613,10 +10614,10 @@ read.
 - a word of the language as a name: `true`, `false`, `none`, `self`, `Self`,
   `if`, `else`, `match`, `for`, `in`, `let`, `fn`, `return`, `yield`, `not`
   and `and` name nothing a program declares; the words that begin a step
-  (`task`, `run`, `call`, `ask`, `say`, `wait`, `fail`, `ensure`, `emit`,
-  `spawn`, `await`, `repeat`, `until`, `workflow`, `agent`) name no value,
+  (`run`, `call`, `ask`, `say`, `wait`, `fail`, `ensure`, `emit`,
+  `spawn`, `await`, `repeat`, `until`) name no value,
   input, `fn` or item of a loop (a workflow or an agent may be called `ask`:
-  it is named where no step begins);
+  it is named where no step begins; a value may be called `task`, `agent` or `workflow`);
 - an autonomy looser than the parent's, an access wider than the parent's;
 - a workflow that runs itself and says no `depth`, one that says it and does not, one that begins itself
   by a signal (§6); a workflow that does not produce its output;

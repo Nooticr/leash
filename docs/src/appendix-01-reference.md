@@ -330,7 +330,8 @@ main {
 `_`. Any alphabet works (`rédacteur`). Types, enum shapes and traits start
 with a capital by convention, and an `fn` must start with a small letter.
 
-These words are the language's and are never names:
+These words are the language's and are never names (but a value or an input may be called `task`,
+`agent` or `workflow`):
 
 `workflow` `task` `agent` `type` `enum` `fn` `rule` `tools` `api`
 `handlers` `signal` `policy` `team` `test` `use` `import` `public`

@@ -7777,7 +7777,7 @@ impl<'a> Checker<'a> {
                     _ if matches!(&**o, Expr::Var(q) if self.f.queues.iter().any(|d| &d.name == q)) => {
                         let Expr::Var(q) = &**o else { return };
                         if method == "status" {
-                            self.err(line, format!("`{q}.status(...)` is a step of its own, which looks at the queue as it stands: `let s = {q}.status(id)`, then `s.state`; for several, `let all = for id in ids {{ let s = {q}.status(id)  yield s.state }}`"));
+                            self.err(line, format!("`{q}.status(...)` is a step of its own, which looks at the queue as it stands: `let s = {q}.status(id)`, then `s.state`; for several, `let all = for id in ids {{ let s = {q}.status(id)  yield s.state }}`; a test reads `{q}` as a list of its items (`{q}.filter(x => ...).first.state`)"));
                             return;
                         }
                         self.err(

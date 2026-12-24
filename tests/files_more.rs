@@ -140,13 +140,18 @@ fn the_writers_act_and_the_new_inputs_may_be_left_out() {
             .optional
             .clone()
     };
-    assert_eq!(optional("read_file"), ["from_line", "lines"]);
-    assert_eq!(optional("edit_file"), ["all"]);
+    assert_eq!(optional("read_file"), ["from_line", "lines", "folder"]);
+    assert_eq!(optional("edit_file"), ["all", "folder"]);
     assert_eq!(
         optional("grep"),
-        ["regex", "ignore_case", "files", "context"]
+        ["regex", "ignore_case", "files", "context", "folder"]
     );
-    assert!(optional("write_file").is_empty());
+    assert_eq!(optional("write_file"), ["folder"]);
+    // The folder is the program's to say, and no agent is shown it.
+    for c in &e.contracts {
+        let takes = c.inputs.iter().any(|(n, _)| n == "folder");
+        assert_eq!(takes, c.own.contains(&"folder".to_string()), "{}", c.name);
+    }
 }
 
 #[test]

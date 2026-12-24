@@ -1120,8 +1120,11 @@ impl<'s> Parser<'s> {
         let line = self.line();
         let name = self.ident()?;
         let declared = what == "a workflow" || what == "an agent";
+        // `delegate(task: Text)`: a caller's own word for what it asks. No
+        // value is read where a step called so begins, nor the reverse.
+        let of_a_value = !declared && crate::names::A_VALUE_TOO.contains(&name.as_str());
         if crate::names::NOT_A_NAME.contains(&name.as_str())
-            || (!declared && crate::names::NOT_A_VALUE.contains(&name.as_str()))
+            || (!declared && !of_a_value && crate::names::NOT_A_VALUE.contains(&name.as_str()))
         {
             return Err(format!(
                 "line {line}: `{name}` is a reserved word of the language, and cannot name {what}: give it another name (`{name}_value`, `my_{name}`)"
@@ -9559,9 +9562,7 @@ impl<'s> Parser<'s> {
             ) {
                 k += 1;
             }
-            if matches!(self.peek_n(k), Tok::Sym("="))
-                && matches!(self.peek_n(k + 1), Tok::Ident(w) if w == "task")
-            {
+            if matches!(self.peek_n(k), Tok::Sym("=")) && self.task_written(k + 1) {
                 self.named_at = Some(self.pos);
                 let name = self.ident()?;
                 self.expect_sym(":")?;
@@ -11118,7 +11119,7 @@ impl<'s> Parser<'s> {
         if !(self.is_kw("let") && matches!(self.peek_n(1), Tok::Ident(_))) {
             return;
         }
-        if matches!(self.peek_n(2), Tok::Sym("=")) && is_task(self.peek_n(3)) {
+        if matches!(self.peek_n(2), Tok::Sym("=")) && self.task_written(3) {
             let here = self.toks[at + 1].clone();
             self.toks.remove(at);
             for (k, tok) in [Tok::Sym(":"), Tok::Ident("Text".into())]
@@ -11148,10 +11149,26 @@ impl<'s> Parser<'s> {
             {
                 k += 1;
             }
-            if matches!(self.peek_n(k), Tok::Sym("=")) && is_task(self.peek_n(k + 1)) {
+            if matches!(self.peek_n(k), Tok::Sym("=")) && self.task_written(k + 1) {
                 self.toks.remove(at);
             }
         }
+    }
+
+    /// Whether a task is written `n` tokens on, and not a value named `task`
+    /// (`let first = task`): what a task is comes after the word, on its line
+    /// or between quotes or braces.
+    fn task_written(&self, n: usize) -> bool {
+        let of = self.pos + n;
+        self.is_kw_at(n, "task")
+            && match self.peek_n(n + 1) {
+                Tok::Str(_) | Tok::Sym("{") => true,
+                Tok::Ident(w) => {
+                    self.toks[of].line == self.toks[of + 1].line
+                        && !habits::STEPS.contains(&w.as_str())
+                }
+                _ => false,
+            }
     }
 
     /// The words from token `start` to the one just read, as a number. Words,

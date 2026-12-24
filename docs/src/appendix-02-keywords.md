@@ -24,11 +24,12 @@ could be read as:
   a program declares: a value, an input, an `fn`, an agent or a workflow
   (`let if = 1` is refused: `` `if` is a reserved word of the language, and
   cannot name a value ``);
-- the words that begin a step (`task`, `run`, `call`, `ask`, `say`, `wait`,
-  `fail`, `ensure`, `emit`, `spawn`, `await`, `repeat`, `until`, `workflow`,
-  `agent`) never name a value, an input, an `fn` or the item of a loop. A
+- the words that begin a step (`run`, `call`, `ask`, `say`, `wait`,
+  `fail`, `ensure`, `emit`, `spawn`, `await`, `repeat`, `until`) never name a
+  value, an input, an `fn` or the item of a loop. A
   workflow or an agent may still be called `ask`, since it is named where a
-  step cannot begin (`run ask(...)`);
+  step cannot begin (`run ask(...)`). `task`, `agent` and `workflow` may name a
+  value or an input (`delegate(task: Text)`): callers send these words;
 - the built-in types are never the name of a type (a `type Text { … }` is
   refused: `` `Text` is a type of the language ``).
 

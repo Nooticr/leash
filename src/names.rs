@@ -50,6 +50,10 @@ pub const NOT_A_VALUE: [&str; 17] = [
     "repeat", "until", "workflow", "agent", "break", "continue",
 ];
 
+/// Those of [`NOT_A_VALUE`] that a value may be called all the same: what a
+/// caller sends is named by its own words, `task` more often than any.
+pub const A_VALUE_TOO: [&str; 3] = ["task", "agent", "workflow"];
+
 /// A stretch of one line of a file: where a name is written.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Spot {
