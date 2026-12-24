@@ -61,7 +61,7 @@ fn serve() -> String {
     std::thread::spawn(move || leash::serve::serve(program, &runs, &format!("127.0.0.1:{port}")));
     let at = format!("http://127.0.0.1:{port}");
     for _ in 0..100 {
-        if ureq::get(&format!("{at}/healthz")).call().is_ok() {
+        if ureq::get(&format!("{at}/health")).call().is_ok() {
             break;
         }
         std::thread::sleep(Duration::from_millis(50));
