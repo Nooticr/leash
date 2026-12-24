@@ -527,12 +527,50 @@ impl Place {
         Some((id.to_string(), v["at"].as_u64().unwrap_or(0)))
     }
 
-    fn write(&self, id: &str, now: u64) -> Result<(), String> {
-        crate::durable::replace(
-            &self.file,
-            json!({"run": id, "at": now}).to_string().as_bytes(),
-        )
-        .map_err(|e| format!("{}: {e}", self.file.display()))
+    /// `was`: the run that goes on as this one.
+    fn write(&self, id: &str, now: u64, was: Option<&str>) -> Result<(), String> {
+        let mut held = json!({"run": id, "at": now});
+        if let Some(was) = was {
+            held["was"] = json!(was);
+        }
+        crate::durable::replace(&self.file, held.to_string().as_bytes())
+            .map_err(|e| format!("{}: {e}", self.file.display()))
+    }
+
+    /// How the run that has the place stands. One that was handed it and has
+    /// written nothing yet lives, and shows what the one before it showed.
+    pub fn stand(&self, workflow: &str, now: u64) -> Result<Value, String> {
+        for _ in 0..3 {
+            let Some((id, at)) = self.read() else {
+                return Ok(none());
+            };
+            let mut s = stand(&self.dir, &id, workflow)?;
+            let new = s["state"] == "none" || s["state"] == "starting" && s["shown"].is_null();
+            let was = std::fs::read_to_string(&self.file).ok();
+            let was = was.and_then(|t| serde_json::from_str::<Value>(&t).ok());
+            let was = was.filter(|v| v["run"] == id.as_str());
+            let Some(was) = was
+                .as_ref()
+                .and_then(|v| v["was"].as_str())
+                .filter(|w| an_id(w))
+            else {
+                return Ok(s);
+            };
+            if !new || !lives(&self.dir, &id, at, now) {
+                return Ok(s);
+            }
+            let before = stand(&self.dir, was, workflow)?;
+            // It began while this was read.
+            if before["run"] == id.as_str() {
+                continue;
+            }
+            if s["state"] == "none" {
+                (s["state"], s["alive"], s["run"]) = (json!("starting"), json!(true), json!(id));
+            }
+            s["shown"] = before["shown"].clone();
+            return Ok(s);
+        }
+        Ok(none())
     }
 
     fn lock_file(&self) -> PathBuf {
@@ -582,7 +620,7 @@ impl Place {
                     return Ok(Some(held));
                 }
             }
-            self.write(id, now)?;
+            self.write(id, now, None)?;
             Ok(None)
         })
     }
@@ -601,7 +639,7 @@ impl Place {
     pub fn hand_over(&self, from: &str, to: &str, now: u64) -> Result<(), String> {
         self.locked(|| match self.read() {
             Some((held, _)) if held != from && held != to => Ok(()),
-            _ => self.write(to, now),
+            _ => self.write(to, now, Some(from)),
         })
     }
 }

@@ -378,6 +378,8 @@ fn said_of(
         k.trim()
             .eq_ignore_ascii_case("application/x-www-form-urlencoded")
     });
+    // JSON is JSON whatever it is called: `curl -d '{...}'` says a form.
+    let form = form && !serde_json::from_slice::<Value>(raw).is_ok_and(|v| v.is_object());
     let text = || std::str::from_utf8(raw).map_err(|_| "the body is not text in UTF-8".to_string());
     if let Some(p) = r.body.as_deref().and_then(input) {
         let v = match p.ty.solid() {

@@ -62,6 +62,22 @@ impl Halt {
     pub fn lost(&self) -> bool {
         self.lost.iter().any(|l| l.load(Ordering::SeqCst))
     }
+    /// Lets `ms` go by, or less if another way wins the race meanwhile: the
+    /// winner is not kept waiting for a way that only sleeps.
+    pub fn rest(&self, ms: u64) {
+        let whole = std::time::Duration::from_millis(ms);
+        if !self.races() {
+            return std::thread::sleep(whole);
+        }
+        let until = std::time::Instant::now() + whole;
+        while !self.lost() {
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return;
+            }
+            std::thread::sleep(left.min(std::time::Duration::from_millis(5)));
+        }
+    }
     /// Either of two: a run stops when whoever embeds it says so, or when
     /// the word was left beside its journal.
     pub fn or(self, other: Halt) -> Halt {
@@ -413,9 +429,9 @@ pub trait Host: Send {
     fn so_far(&mut self, _at: (&str, &str), _attempt: u32, _scope: &Value) -> Option<String> {
         None
     }
-    /// In a test: what `let id = uuid()` gives, where the test says it
-    /// (`given id = "t-1"`).
-    fn id_given(&mut self, _name: &str) -> Option<String> {
+    /// In a test: what `let id = uuid()` gives, or a `random` or a
+    /// `run_id`, where the test says it (`given id = "t-1"`).
+    fn id_given(&mut self, _name: &str) -> Option<Value> {
         None
     }
     /// In a test: a call that was not waited for to its end was made all the

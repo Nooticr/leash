@@ -2563,7 +2563,7 @@ use tools { read_file, write_file, list_files, find_files, grep, file_exists }
 
 | Tool | Takes | Answers |
 |---|---|---|
-| `read_file` | `path`; `from_line`, `lines` if wanted | the text of the file, or of the lines asked for |
+| `read_file` | `path`; `from_line`, `lines` if wanted | the text of the file, or of the lines asked for. As with every tool of the engine, a model is given the beginning of a long one and told what is left out, and a `call` of the program all of it: past 10 MB the call fails, and nothing is cut without a word |
 | `write_file` | `path`, `text` | what was written; the file is replaced whole, or not at all |
 | `list_files` | `path` | its names, a folder's ending with `/` |
 | `find_files` | `pattern` | the paths that match (`*.md`, `src/**/*.rs`, `*.{md,txt}`) |
@@ -3220,7 +3220,8 @@ main(plan: Document, site: List<Image>, walk: Video, memo: Audio, part: Model3D)
   (`image`, `audio`, `resource` parts; the answer is then the file's path, its
   paths, or `{text, files}` beside words), and the body of an `api` call
   answered as a file (`image/*`, `audio/*`, `video/*`, `model/*`, a PDF, an
-  office file). Inside the agent's loop, a file a tool answered by its path
+  office file, an archive). A tool declared `-> File` keeps any answer as one, a CSV or a JSON too, up to 512 MB; an
+  answer that is one web address and nothing else stays that address. Inside the agent's loop, a file a tool answered by its path
   (alone, in a list or a record) is shown to the model with that answer:
   in Anthropic's `tool_result` itself; for `openai`, whose tool messages hold
   words only, in a message that follows them; for `http`, in the result's
@@ -3764,7 +3765,8 @@ A fix does not make a wrong answer right; it does what trimming, cutting and
 lower-casing can do.
 
 **`empty: ok`.** A text with nothing in it is not a result, unless the task
-says it may be.
+says it may be. Where the result is a `Text?`, an empty text handed in is `none`: the model
+found nothing, and said so in its own way.
 
 **`requires`.** Tools the agent must have called, and been answered by,
 before it may hand in:
@@ -4679,7 +4681,7 @@ program's method takes none of these names (§5, *Methods*).
 |---|---|---|
 | text | `.is_empty`, `.is_blank`, `.is_digits`, `.is_decimal(places)` (`"18.50".is_decimal(2)`), `.is_int`, `.is_number` (any written number, `"1 060,00 €"`), `.is_date` (`YYYY-MM-DD`, a real day), `.is_email`, `.is_url`, `.is_upper`, `.is_lower` | `.to_int` (`Int?`), `.to_number` (`Number?`, written with a point: `"0.87"`, `"1e-4"`), `.to_cents` (`Int?`, as `scaled(t, 2)`), `.to_scaled(places)` (`Int?`), `.to_date` (`Text?`, as `date_in`), `.to_upper`, `.to_lower`, `.to_words`, `.to_chars`, `.digits` (the digits alone), `.without(chars)` (`"1'060,00".without("',")`), `.trim_start`, `.trim_end`, `.strip_prefix(p)` / `.strip_suffix(s)` (`Text?`), `.find(t)` (`Int?`, from 1), `.count_of(t)`, `.repeat(n)`, `.labelled(label)` (`Text?`), `.currencies` (`List<Text>`: the currencies it mentions, by code: `"£1,340.00 (EUR 1,567.80)"` gives `["GBP", "EUR"]`) |
 | date (a text `YYYY-MM-DD`) | `.is_weekend` | `.add_days(n)`, `.days_until(other)` (`Int`), `.weekday`, `.add_months(n)` (the day kept, or the month's last), `.add_years(n)`, `.add_workdays(n)` (Monday to Friday), `.workdays_until(other)` (`Int`), `.month_start`, `.month_end`, `.week_start` (its Monday), `.year_of`, `.month_of`, `.day_of`, `.iso_week` (`Int`), `.moment_at("09:00", zone)` (that hour of that day there, as a moment), `.formatted(pattern)` (`YYYY`, `YY`, `MMMM`, `MMM`, `MM`, `M`, `DD`, `D`, `dddd`, `ddd`; names in English) |
-| moment (a text in RFC 3339, as `started`) | `.is_moment` | `.add_minutes(n)`, `.add_hours(n)` (in UTC), `.minutes_until(other)` (`Int`), `.day_in(zone)`, `.time_in(zone)` (`HH:MM`; an IANA zone), `.next_at("02:00", zone)` (the next moment, after this one, at which a clock there says so) |
+| moment (a text in RFC 3339, as `started`) | `.is_moment` | `.add_minutes(n)`, `.add_hours(n)` (in UTC), `.minutes_until(other)` and `.seconds_until(other)` (`Int`), `.is_before(other)` (`Bool`; of two dates too), `.day_in(zone)`, `.time_in(zone)` (`HH:MM`; an IANA zone), `.next_at("02:00", zone)` (the next moment, after this one, at which a clock there says so) |
 | IBAN (a text) | `.is_iban` (its country's length and its check digits, mod 97) | `.to_iban` (`Text?`: the first IBAN a text writes, checked, compact: `"Pay to: de89 3704 0044 0532 0130 00"` is `"DE89370400440532013000"`), `.iban_country`, `.iban_printed` (in groups of four) |
 | `Int` | `.is_zero`, `.is_positive`, `.is_negative`, `.is_even`, `.is_odd` | `.abs`, `.signum`, `.pow(e)`, `.div_round(b)`, `.min(b)`, `.max(b)`, `.clamp(lo, hi)`, `.to_decimal(places)`, `.to_grouped(places)`, `.to_money` (cents written `"4,920.09"`), `.padded(width)`, `.to_number` |
 | `Number` | `.is_zero`, `.is_positive`, `.is_negative` | `.rounded(places)`, `.round`, `.floor`, `.ceil` (`Int`), `.fixed(places)` (`"1060.50"`), `.grouped(places)` (`"1,060.50"`), `.percent(places)` (`0.875.percent(1)` is `"87.5%"`), `.abs`, `.min(b)`, `.max(b)`, `.clamp(lo, hi)`, `.pow(e)`, `.sqrt` (`Number?`) |
@@ -6261,7 +6263,8 @@ what it came to. What was worked out is on the journal: a run played again waits
 for the same moment.
 
 A `wait` of an hour or less is slept through by the process that plays the
-run. A longer one (up to 10 years) is **parked**: the moment it ends is written
+run. In a test nothing sleeps: the test's clock goes on by as much, and so do the short waits of
+a `race`, the nearest first, where no person or signal could come before them. A longer one (up to 10 years) is **parked**: the moment it ends is written
 to the journal (`wait.started`, with `until`), the run says `waiting`, nothing
 is held in memory and no process sleeps. When the moment has passed, whoever
 plays the run again goes on from there: `leash serve` looks at its waiting
@@ -9006,7 +9009,17 @@ program that has an `fn uuid` of its own keeps it.
 `let at = now()` is made the same way: the moment the step is reached, a text in
 UTC to the second (`"2027-01-01T23:30:00Z"`), on the journal (`now.read`) and the
 same when the run is played again. `started` is the moment the run began. In a
-test it is where the test's `clock` stands, moved on by `later`.
+test it is where the test's `clock` stands, moved on by `later`, and by a `wait` of an hour or less.
+
+`let n = random(1, 6)` draws a whole number between two, both included, each as likely as
+another: two `Int` values, worked out if need be (`random(1, xs.len)`). It is on the journal
+(`random.drawn`), so a run played again does not draw again. Bounds the wrong way round fail
+the workflow, which says so. In a test it is the same each time the test is played, and `given n = 4`
+says what it is; a number the step could not draw fails the test.
+
+`let me = run_id()` is the name of the run itself: the id a server gave it (`POST /runs`
+answers it, `status`, `cancel` and `tell` take it), or its journal's (`run.named`). It is what an outside system is
+told, to speak of this run later. In a test `given me = "run-1"` says it.
 
 To name a thing by what it *is*, so that two runs come to the same name, use
 its key (`"{store}-{day}"`) and not an id.
@@ -9328,7 +9341,7 @@ quota {                              // what one tenant may use of a server
   runs 120 per hour
   runs 1000 per day
   concurrent 3                       // runs of it played at once; more wait their turn
-  weight 2                           // its share in the fair queue (1 if unsaid)
+  weight 2                           // its share in the fair queue (1 if unsaid), or `weight tenant.share`
   money "40.00" USD per day          // a `limit` of the policy, counted per tenant
 }
 
@@ -9434,7 +9447,8 @@ workflow main(order: Text, cents: Int) -> Text {
 - *Places.* `leash serve --max-runs N` plays at most N runs at
   once, over all tenants, in a fair queue: when places are fewer than runs that
   are ready, the next place goes to the tenant that has had the fewest for its
-  weight, the oldest run first within it, so a tenant with a hundred runs
+  weight (a number for all, or an `Int` of each one's own profile, `weight tenant.share`, read as
+  each run is taken up; not of a profile served by a tool), the oldest run first within it, so a tenant with a hundred runs
   waiting cannot keep another with one waiting behind them. Without
   `--max-runs` the server plays every run at once, as it did.
 - *The command line.* `--tenant ID` on a command that reads `--runs` points it at
@@ -9663,7 +9677,11 @@ overloaded"` what it had when it failed: what `work(draft).so_far` gives then.
 
 `signal` lines are sent one at a time, in the order written, each once the run waits
 again, so a `race` or a loop hears them in that order; and a run hears the signals it
-emits itself. `uuid()` gives the same ids each time a test is played.
+emits itself. `uuid()`, `random(a, b)` and `run_id()` give the same each time a test is played.
+
+A `when` is typed by what stands there: `tool send when block.at("text")?.text == "hi"` reads the
+`Json` the tool is given. An `expect` that reads the `result` of a run that is not done fails, and says how the run
+stands and why.
 
 ```
 task write when round == 1 returns "far too many words in this draft"
@@ -12492,6 +12510,7 @@ a form, its name given several times. Each is read as its type; an input
 missing without a default, or not of its type, is a 400 that says which and why, and
 no run is begun. An empty field of a form is a field left out. A field no input
 is named after is passed over. One given twice with two values, in the path and in the body, is a 400.
+A JSON object is read as one even where the request calls it a form, as `curl -d '{...}'` does.
 `body: order` hands the whole body to that one input: a `Json` takes any JSON,
 a `Text` the body as it was sent, a record the fields it has, the others left out.
 Text a caller sends is untrusted, as an exposed workflow's is.
@@ -12500,7 +12519,8 @@ Text a caller sends is untrusted, as an exposed workflow's is.
 `text/html` or `text/plain`. A workflow that returns `HttpReply { status: Int, body: Text,
 location: Text? }`, a type the program has once it has a route, says the status itself, from 200
 to 599, and where a `3xx` leads. `location` is a path of this server or an `https` address of a host in the policy's `egress
-allow`; any other makes the answer a 500, and is not sent.
+allow`; any other makes the answer a 500, and is not sent. Under `reply: json`, a body that is JSON already is sent as it
+is, and any other text as a JSON text.
 
 | Status | When |
 |---|---|

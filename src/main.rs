@@ -1780,7 +1780,7 @@ fn cmd_fork(path: &str, journal: &str, flags: &HashMap<String, String>) -> Resul
             false => println!("{name} was {}", leash::expr::short(&was, 120)),
         }
     }
-    println!("play it on with: leash run {path} --journal {to}");
+    println!("play it on with: leash run {path} --journal {to} --as {by}");
     Ok(0)
 }
 
@@ -2673,12 +2673,12 @@ fn emit_into(
     for (w, run) in &got.lives {
         println!("{w}: run {run} lives for it, and hears it: none is begun");
     }
-    if got.begun.is_empty()
-        && got.waiting.is_empty()
-        && got.gathered.is_empty()
-        && got.lives.is_empty()
-        && !got.duplicate
-    {
+    if got.nobody() {
+        if let Some((w, why)) = got.refused.first() {
+            return Err(format!("signal {signal}: `{w}` does not begin: {why}"));
+        }
+    }
+    if got.nobody() && !got.duplicate {
         println!("signal {signal}: nobody listens and no run waits for it now; it is kept for 7 days for a run that begins to wait for it");
     }
     for req in &got.begun {

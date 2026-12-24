@@ -86,6 +86,9 @@ struct Typer<'a> {
     unknown: Vec<(usize, String)>,
     /// What was learned of those names, for each loop (its place).
     learned: HashMap<usize, HashMap<String, Type>>,
+    /// What stands where each task and question that a test tells apart
+    /// (`task t when ...`) is asked for, by name and by place.
+    stands: HashMap<String, HashMap<usize, Scopes>>,
 }
 
 /// The name under which a step is told how often it was tried.
@@ -434,6 +437,7 @@ pub fn check(f: &File) -> Vec<String> {
 /// `fn` each method call is a call of, and the `fn`s written out for the
 /// types they are used with. `next` is the last number a call was given.
 pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
+    crate::about::begin();
     MADE.with(|m| *m.borrow_mut() = f.applied.clone());
     CHOICES.with(|c| {
         *c.borrow_mut() = f
@@ -470,6 +474,15 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         current: None,
         unknown: vec![],
         learned: Default::default(),
+        stands: (f.tests.iter().flat_map(|t| t.plays()))
+            .flat_map(|t| &t.steps)
+            .filter_map(|s| match s {
+                TestStep::Task(n, _, Some(_)) | TestStep::Answer(n, _, _, Some(_), _) => {
+                    Some((n.clone(), HashMap::new()))
+                }
+                _ => None,
+            })
+            .collect(),
     };
     let mut gates: Vec<(&Hook, usize)> = f
         .policy_gates
@@ -791,6 +804,32 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
             read(e, test.line, &mut t);
         }
         for s in &test.steps {
+            // What tells one call, task or question from the others reads
+            // what stands there. Where several go by the name, it may be
+            // any of them.
+            let told = match s {
+                TestStep::Tool(n, _, Some(e)) => tool_of(f, n).map(|c| {
+                    let takes = c.inputs.iter();
+                    let takes = takes.map(|(n, ty)| (n.clone(), Some(ty.clone())));
+                    (n, "tool", e, vec![takes.collect()])
+                }),
+                TestStep::Task(n, _, Some(e)) | TestStep::Answer(n, _, _, Some(e), _) => {
+                    let mut places = t.stands.get(n).into_iter().flat_map(|p| p.values());
+                    let what = match s {
+                        TestStep::Task(..) => "task",
+                        _ => "answer",
+                    };
+                    match (places.next(), places.next()) {
+                        (Some(only), None) => Some((n, what, e, only.clone())),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
+            if let Some((n, what, e, scopes)) = told {
+                let got = t.expr(e, &scopes, &mut vec![], test.line);
+                t.boolean(&got, test.line, &format!("the `when` of `{what} {n}`"));
+            }
             match s {
                 TestStep::Fork(fork) => {
                     for (_, e) in &fork.set {
@@ -808,9 +847,13 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
                     }
                     read(e, test.line, &mut t)
                 }
-                TestStep::Given(_, e) | TestStep::Answer(_, _, Some(e), ..) => {
+                TestStep::Answer(n, _, Some(e), ..) => {
+                    if let Some(a) = crate::memory::asks(f).iter().find(|a| a.out_name == *n) {
+                        t.mix_for(e, &a.out_type);
+                    }
                     read(e, test.line, &mut t)
                 }
+                TestStep::Given(_, e) => read(e, test.line, &mut t),
                 TestStep::Tool(n, says, _) => {
                     let gives = tool_of(f, n).and_then(|c| c.output.clone());
                     for s in says {
@@ -2224,11 +2267,46 @@ impl<'a> Typer<'a> {
         }
     }
 
+    /// Fields written with no name before them (`{ a: 1 }`) take the type
+    /// they are written for: a text, a number or a yes has no fields.
+    fn fields_for(&mut self, e: &Expr, want: &Type, line: usize) {
+        match (e, want.solid()) {
+            (Expr::List(items), Type::List(t)) => {
+                items.iter().for_each(|x| self.fields_for(x, t, line))
+            }
+            (Expr::Struct(name, _), t) if name.is_empty() => {
+                let text = *t == Type::Text;
+                let one =
+                    text || matches!(
+                        t,
+                        Type::Int | Type::Number | Type::Bool | Type::Url | Type::Money
+                    ) || crate::sent::is_file(t)
+                        || choices_of(t).is_some();
+                if one {
+                    let how = match text {
+                        true => ": `{ ... }.to_json` is the text of it, as JSON",
+                        false => "",
+                    };
+                    let want = article(t);
+                    self.err(
+                        line,
+                        format!("fields between braces are given, where {want} is expected{how}"),
+                    );
+                    if let Some(said) = self.errs.last() {
+                        crate::about::note(said, e);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// A text written out where one of a few texts is expected must be one
     /// of them.
     fn member(&mut self, e: &Expr, want: &Ty, line: usize) {
         if let Some(want) = want {
             self.mix_for(e, want);
+            self.fields_for(e, want, line);
         }
         // A text written out, with nothing worked into it.
         let written = match e {
@@ -3137,6 +3215,8 @@ impl<'a> Typer<'a> {
                 }
             }
             (_, Type::Named(_)) => None,
+            // A test tells one agent from another by its name.
+            ("agent", Type::Agent) if self.tests => Some(Type::Text),
             _ => {
                 self.err(
                     line,
@@ -3158,7 +3238,11 @@ impl<'a> Typer<'a> {
         locals: &mut Vec<(String, Ty)>,
         line: usize,
     ) -> Ty {
+        let before = self.errs.len();
         let mut t = self.typed(e, scopes, locals, line);
+        for said in self.errs.iter().skip(before) {
+            crate::about::note(said, e);
+        }
         if self.tests {
             while let Some(Type::Optional(inner)) = &t {
                 if inner.is_hole() {
@@ -3564,7 +3648,8 @@ impl<'a> Typer<'a> {
                         );
                     }
                 }
-                Some(Type::Bool)
+                // One of no name the program knows is said so elsewhere.
+                rule.map(|_| Type::Bool)
             }
             Expr::Struct(name, items) => {
                 // `Page { items: [lead] }`: which `Page` it is, from what
@@ -3924,7 +4009,7 @@ impl<'a> Typer<'a> {
                     ">" | "<" | ">=" | "<=" if texts(&a) && texts(&b) => {
                         self.err(
                             line,
-                            format!("`{op}` puts numbers and amounts in order, not texts: of two days, `a.days_until(b) > 0` says that `b` is later, of two moments `a.minutes_until(b) > 0`; texts are put in order by `xs.sort`"),
+                            format!("`{op}` puts numbers and amounts in order, not texts: of two days or two moments, `a.is_before(b)` says that `b` is later; texts are put in order by `xs.sort`"),
                         );
                         Some(Type::Bool)
                     }
@@ -6034,6 +6119,9 @@ impl<'a> Typer<'a> {
     fn step(&mut self, s: &Step, scopes: &mut Scopes, out: &Type, wf: &str) {
         match s {
             Step::Task(t) => {
+                if let Some(places) = self.stands.get_mut(&t.name) {
+                    places.insert(t as *const Task as usize, scopes.clone());
+                }
                 if let Some(by) = &t.by {
                     self.agent_ref(by, scopes);
                 }
@@ -6183,6 +6271,9 @@ impl<'a> Typer<'a> {
                 bind(scopes, &r.out_name, made, None);
             }
             Step::Ask(a) => {
+                if let Some(places) = self.stands.get_mut(&a.out_name) {
+                    places.insert(a as *const _ as usize, scopes.clone());
+                }
                 if let Some(e) = &a.show {
                     self.expr(e, scopes, &mut vec![], a.line);
                 }
@@ -6391,7 +6482,18 @@ impl<'a> Typer<'a> {
                 self.steps(&u.steps, scopes, out, wf);
                 scopes.pop();
             }
-            Step::Made(u) => bind(scopes, &u.name, Some(u.what.ty()), None),
+            Step::Made(u) => {
+                for (e, end) in u.args.iter().zip(["first", "last"]) {
+                    let got = self.expr(e, scopes, &mut vec![], u.line);
+                    self.fits(
+                        &got,
+                        &Type::Int,
+                        u.line,
+                        &format!("the {end} number `random` may draw"),
+                    );
+                }
+                bind(scopes, &u.name, Some(u.what.ty()), None)
+            }
             Step::Let(name, e, line, ty) => {
                 let got = self.expr(e, scopes, &mut vec![], *line);
                 let got = self.apart(name, got, *line);
@@ -6400,6 +6502,7 @@ impl<'a> Typer<'a> {
                     // in it is held now, whatever stands beside it.
                     self.written_in(e, t, scopes, &[], *line);
                     self.mix_for(e, t);
+                    self.fields_for(e, t, *line);
                 }
                 let (two, texts) = if ty.is_none() {
                     let texts = self.texts_mark(e, scopes, &[]);

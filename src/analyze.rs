@@ -206,6 +206,10 @@ fn place(all: &str, line: usize, message: &str) -> (usize, usize, usize) {
     if let Some(at) = crate::fault::place(all, line, message) {
         return at;
     }
+    // Inside the expression it is about, where that is known.
+    if let Some(at) = crate::about::stretch(all, line, message) {
+        return in_stretch(all, at, message);
+    }
     let lines: Vec<&str> = all.lines().collect();
     let Some(first) = line.checked_sub(1).and_then(|i| lines.get(i)) else {
         return (line, 1, 2);
@@ -248,6 +252,32 @@ fn place(all: &str, line: usize, message: &str) -> (usize, usize, usize) {
     (line, c, e)
 }
 
+/// The first name the message quotes that stands between these bytes of
+/// `all`, or what of it is on its first row.
+fn in_stretch(all: &str, (from, to): (usize, usize), message: &str) -> (usize, usize, usize) {
+    let mut rows = vec![];
+    let mut at = all[..from].rfind('\n').map_or(0, |i| i + 1);
+    let first = all[..at].matches('\n').count() + 1;
+    for row in all[at..].split_inclusive('\n') {
+        if at >= to {
+            break;
+        }
+        rows.push((at, row.trim_end()));
+        at += row.len();
+    }
+    for q in message.split('`').skip(1).step_by(2) {
+        for (i, (at, row)) in rows.iter().enumerate() {
+            let within = from.saturating_sub(*at)..(to - at).min(row.len());
+            if let Some((c, e)) = quoted_within(row, &format!("`{q}`"), within) {
+                return (first + i, c, e);
+            }
+        }
+    }
+    let (at, row) = rows[0];
+    let column = |byte: usize| row[..byte - at].chars().count() + 1;
+    (first, column(from), column(to.min(at + row.len())))
+}
+
 /// The columns of the first name the message quotes that the line holds.
 /// A message about a member of a workspace says which first (`member
 /// `editor`: ...`): what it is about comes after, when the line holds it.
@@ -267,6 +297,14 @@ fn quoted(text: &str, message: &str) -> Option<(usize, usize)> {
 }
 
 fn quoted_in(text: &str, message: &str) -> Option<(usize, usize)> {
+    quoted_within(text, message, 0..text.len())
+}
+
+fn quoted_within(
+    text: &str,
+    message: &str,
+    within: std::ops::Range<usize>,
+) -> Option<(usize, usize)> {
     let word = |c: char| c.is_alphanumeric() || c == '_';
     let mut quoted = message.split('`').skip(1).step_by(2);
     let found = quoted.find_map(|q| {
@@ -277,7 +315,9 @@ fn quoted_in(text: &str, message: &str) -> Option<(usize, usize)> {
             text.match_indices(t).find_map(|(at, _)| {
                 let before = text[..at].chars().next_back();
                 let after = text[at + t.len()..].chars().next();
-                let whole = !(t.starts_with(word) && before.is_some_and(word))
+                let whole = within.start <= at
+                    && at + t.len() <= within.end
+                    && !(t.starts_with(word) && before.is_some_and(word))
                     && !(t.ends_with(word) && after.is_some_and(word));
                 whole.then(|| {
                     let col = text[..at].chars().count() + 1;

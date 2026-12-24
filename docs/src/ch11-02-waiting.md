@@ -72,7 +72,8 @@ $ leash run . --journal r.jsonl
 Three rules complete the picture:
 
 - A wait of an hour or less is slept through by the process; a run killed
-  while it waits waits only what is left.
+  while it waits waits only what is left. In a test it goes by at once, and the
+  test's clock with it.
 - `leash serve` knows the moment each of its parked runs goes on at, and plays
   the run when it comes. What came before the `wait` is read back
   from the journal, not done again.

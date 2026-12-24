@@ -486,6 +486,11 @@ impl<'s> Parser<'s> {
                 } else if self.eat_kw("concurrent") {
                     q.concurrent = Some(self.int()?);
                 } else if self.eat_kw("weight") {
+                    if self.eat_kw("tenant") {
+                        self.expect_sym(".")?;
+                        q.weight_of = Some(self.ident()?);
+                        continue;
+                    }
                     q.weight = self.int()?;
                     if q.weight < 1 {
                         return Err(format!("line {l}: a weight is 1 or more"));
@@ -497,7 +502,7 @@ impl<'s> Parser<'s> {
                     f.policy.push(pol);
                 } else {
                     return Err(format!(
-                        "line {l}: a quota holds `runs N per hour`, `concurrent N`, `weight N` and `money \"50.00\" USD per day`, found {}",
+                        "line {l}: a quota holds `runs N per hour`, `concurrent N`, `weight N` (or `weight tenant.share`, a number of each tenant's profile) and `money \"50.00\" USD per day`, found {}",
                         super::describe(self.peek())
                     ));
                 }

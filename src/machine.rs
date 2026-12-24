@@ -98,8 +98,8 @@ pub fn arguments_in(args: &Value, dir: Option<&Path>) -> Result<Vec<String>, Str
     Ok(out)
 }
 
-/// Reads at most `MOST` characters' worth, and lets the rest go by.
-fn capped(mut from: impl Read, pulse: &Pulse) -> (Vec<u8>, bool) {
+/// Reads at most so many bytes, and lets the rest go by.
+fn capped(mut from: impl Read, pulse: &Pulse, most: usize) -> (Vec<u8>, bool) {
     let (mut kept, mut more) = (vec![], false);
     let mut piece = [0u8; 16 * 1024];
     loop {
@@ -108,7 +108,7 @@ fn capped(mut from: impl Read, pulse: &Pulse) -> (Vec<u8>, bool) {
             Ok(0) | Err(_) => return (kept, more),
             Ok(n) => {
                 pulse.beat();
-                let room = (MOST * 4).saturating_sub(kept.len()).min(n);
+                let room = most.saturating_sub(kept.len()).min(n);
                 kept.extend_from_slice(&piece[..room]);
                 more |= room < n;
             }
@@ -237,12 +237,14 @@ pub fn run(
     let quiet = crate::quiet::limit();
     let limit = crate::quiet::at_most(limit);
     let pulse = Pulse::new();
+    let whole = crate::amount::whole();
+    let most = if whole { crate::amount::STEP } else { MOST * 4 };
     for (from, to) in [
         (Box::new(out) as Box<dyn Read + Send>, to_out),
         (Box::new(err), to_err),
     ] {
         let pulse = pulse.clone();
-        std::thread::spawn(move || to.send(capped(from, &pulse)));
+        std::thread::spawn(move || to.send(capped(from, &pulse, most)));
     }
     let began = Instant::now();
     let status = loop {
@@ -281,7 +283,7 @@ pub fn run(
     stop_marked(&mark);
     let text = |(b, more): (Vec<u8>, bool)| {
         let t = String::from_utf8_lossy(&b).to_string();
-        if more || t.chars().count() > MOST {
+        if !whole && (more || t.chars().count() > MOST) {
             let kept: String = t.chars().take(MOST).collect();
             format!("{kept}\n… (cut: more than {MOST} characters)")
         } else {
@@ -301,6 +303,12 @@ pub fn run(
     let second = read_err
         .recv_timeout(Duration::from_secs(1))
         .map_err(|_| held)?;
+    if whole && first.1 {
+        return Err(crate::amount::too_much(
+            &format!("`{program}` printed"),
+            "have it write a file, or print less",
+        ));
+    }
     let (stdout, stderr) = (text(first), text(second));
     if status.success() || (status.code() == Some(1) && stderr.trim().is_empty()) {
         return Ok(json!(stdout));

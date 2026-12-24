@@ -29,6 +29,8 @@ pub const NAMES: &[&str] = &[
     "add_minutes",
     "add_hours",
     "minutes_until",
+    "seconds_until",
+    "is_before",
     "day_in",
     "time_in",
     "moment_at",
@@ -264,6 +266,24 @@ pub fn call(name: &str, t: &str, args: &[Value]) -> Result<Value, String> {
             let a = moment(t, name)?;
             let b = moment(text(0)?, name)?;
             Value::from((b - a).num_minutes())
+        }
+        "seconds_until" => {
+            let a = moment(t, name)?;
+            let b = moment(text(0)?, name)?;
+            Value::from((b - a).num_seconds())
+        }
+        // Two days, or two moments.
+        "is_before" => {
+            let other = text(0)?;
+            Value::Bool(match (date(t, name), date(other, name)) {
+                (Ok(a), Ok(b)) => a < b,
+                (Err(_), Err(_)) => moment(t, name)? < moment(other, name)?,
+                _ => {
+                    return Err(format!(
+                        "`.is_before` compares two days or two moments, not one of each: \"{t}\" and \"{other}\""
+                    ))
+                }
+            })
         }
         "day_in" => {
             let z = zone(text(0)?, name)?;

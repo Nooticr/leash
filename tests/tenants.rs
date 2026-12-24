@@ -1117,6 +1117,36 @@ fn the_fair_queue_gives_the_next_place_to_who_has_had_the_least_for_its_weight()
     assert!(second_light < order.len() - 1, "{order:?}");
 }
 
+/// A plan sold with a bigger share: the profile says it, and a change of it
+/// counts from the next run.
+#[test]
+fn a_tenants_profile_says_its_weight() {
+    let src = r#"
+tenant Shop { name: Text  share: Int = 1 }
+quota { concurrent 4  weight tenant.share }
+main() -> Int { return 1 }
+"#;
+    let dir = program_dir(
+        "weights",
+        src,
+        &[
+            ("big", r#"{"name": "Big", "share": 5}"#),
+            ("small", r#"{"name": "Small"}"#),
+            ("odd", r#"{"name": "Odd", "share": 0}"#),
+        ],
+    );
+    let program = Program::load(&s(&dir)).unwrap();
+    let share = |id: &str| leash::tenant::share(&program.file, id);
+    assert_eq!((share("big"), share("small"), share("odd")), (5, 1, 1));
+    let profile = dir.join("tenants/small.json");
+    std::fs::write(profile, r#"{"name": "Small", "share": 3}"#).unwrap();
+    assert_eq!(share("small"), 3);
+    // A plain number is every tenant's.
+    let all = src.replace("weight tenant.share", "weight 2");
+    let all = Program::parse(&all).unwrap();
+    assert_eq!(leash::tenant::share(&all.file, "big"), 2);
+}
+
 // ---------------------------------------------------------------------------
 // The command line
 

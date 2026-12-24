@@ -481,9 +481,9 @@ main(kind: Kind = "refund") {
 ```
 
 ```text
-main.leash:4:3: "refnud" is not a Kind: it is one of "refund", "question", "complaint"
+main.leash:4:6: "refnud" is not a Kind: it is one of "refund", "question", "complaint"
        4 |   if kind == "refnud" { say "money back" }
-         |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+         |      ^^^^^^^^^^^^^^^^
 1 error(s): nothing was run
 ```
 

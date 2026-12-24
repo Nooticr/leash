@@ -25,6 +25,8 @@ use std::sync::Condvar;
 /// How long before a lane that waits is looked at again, the first time and
 /// at most.
 const LOOK_MS: (u64, u64) = (250, 2_000);
+/// The longest a worker sleeps with nothing to do: a word to stop may come.
+const MOST: Duration = Duration::from_millis(200);
 
 /// One of those that race: a way of a `race`, or an item of a loop.
 pub(super) struct Lane<'a> {
@@ -455,8 +457,24 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// The moments lanes wait for that are past, each with its lane.
     fn moments_past(&self, at: &Place) -> Vec<(usize, u64)> {
         let now = now_ms() + self.skew_ms;
+        let mut past = self.moments(at);
+        past.retain(|(_, until)| *until <= now);
+        past
+    }
+
+    /// In how long this lane goes on by itself at the latest, if it stands
+    /// at a moment to come.
+    fn moment_next(&self, at: &Place, lane: usize) -> Option<u64> {
+        let now = now_ms() + self.skew_ms;
+        let all = self.moments(at).into_iter();
+        let its = all.filter(|(l, until)| *l == lane && *until > now);
+        its.map(|(_, until)| until - now).min()
+    }
+
+    /// The moments the lanes wait for, past or to come.
+    fn moments(&self, at: &Place) -> Vec<(usize, u64)> {
         self.journal.with(|j| {
-            let mut past = vec![];
+            let mut open = vec![];
             for e in &j.events {
                 let over: &[&str] = match e["kind"].as_str() {
                     Some("wait.started") => &["wait.done"],
@@ -469,11 +487,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     continue;
                 };
                 let n = e["data"]["round"].as_u64().unwrap_or(0) as u32;
-                if until <= now && !over.iter().any(|k| j.recorded(a, k, n).is_some()) {
-                    past.push((lane, until));
+                if !over.iter().any(|k| j.recorded(a, k, n).is_some())
+                    && j.recorded(a, "follow.done", 0).is_none()
+                {
+                    open.push((lane, until));
                 }
             }
-            past
+            open
         })
     }
 
@@ -683,8 +703,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     bell.notify_all();
                     continue;
                 }
+                // Until the first of those that wait is to be looked at.
+                let nap = b.waiting.iter().map(|w| w.1 - now).min();
+                let nap = nap.map_or(MOST, |n| n.clamp(Duration::from_millis(1), MOST));
                 b = bell
-                    .wait_timeout(b, Duration::from_millis(200))
+                    .wait_timeout(b, nap)
                     .unwrap_or_else(|e| e.into_inner())
                     .0;
             };
@@ -697,7 +720,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let news = self.news(at, lane);
             if again && !winding_up && !news.open && b.news.get(&lane) == Some(&news) {
                 let next = (pause * 2).clamp(LOOK_MS.0, LOOK_MS.1);
-                let look = Instant::now() + Duration::from_millis(next);
+                let soon = self
+                    .moment_next(at, lane)
+                    .map_or(next, |ms| next.min(ms + 1));
+                let look = Instant::now() + Duration::from_millis(soon);
                 b.waiting.push((lane, look, next));
                 continue;
             }
@@ -716,6 +742,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let (r, out) = w.lane(c, at, lane);
             let words = std::mem::take(&mut w.words);
             let spent = c.isolated && matches!(r, Err(Stop::Failed(_))) && w.spent_out();
+            // A lane that stands at a moment is looked at when it comes.
+            let comes = match r {
+                Err(Stop::Waiting) => w.moment_next(at, lane),
+                _ => None,
+            };
 
             let mut b = board.lock().unwrap_or_else(|e| e.into_inner());
             b.running -= 1;
@@ -727,8 +758,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     if !winding_up {
                         let next = pause.max(LOOK_MS.0 / 2) * 2;
                         let next = next.min(LOOK_MS.1);
+                        let soon = comes.map_or(next, |ms| next.min(ms + 1));
                         b.waiting
-                            .push((lane, Instant::now() + Duration::from_millis(next), next));
+                            .push((lane, Instant::now() + Duration::from_millis(soon), next));
                     }
                 }
                 _ if b.end.is_some() => {}

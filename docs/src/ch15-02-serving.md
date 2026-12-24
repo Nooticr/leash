@@ -1065,7 +1065,7 @@ never the ticket `new`. As with `expose`, a route says who may call it, `open: y
 and may say `limit:`, `origins:` and `wait:`.
 
 **What it is given.** The inputs that are not in the path are taken from the address
-(`?lang=fr`) or from the body: a form as a browser sends it, or a JSON object. Each is read as
+(`?lang=fr`) or from the body: a form as a browser sends it, or a JSON object, whatever the request calls it. Each is read as
 the type of its input, so `count=four` for an `Int` is a 400 that says so, and no run is begun. A field
 the workflow has no input for is passed over: links come with `utm_source`, forms with the name of
 their button. Where the whole body is one value, say which input takes it: `body: payment`. An
@@ -1077,6 +1077,9 @@ sent. That is a 200. To say more, return a `HttpReply`, a type every program wit
 ```leash,fragment
 HttpReply { status: 303  body: ""  location: "/tickets/{id}" }
 ```
+
+Under `reply: json`, a `body` that is JSON already is sent as it is (`body: { ok: true }.to_json`); any
+other text is sent as a JSON text.
 
 A `location` is a path of this server, or an `https` address whose host is in the policy's `egress
 allow`: a stranger who chooses part of an address cannot send your visitors elsewhere.

@@ -278,6 +278,18 @@ fn ending_of(mime: &str) -> &'static str {
         "application/json" => "json",
         "text/html" => "html",
         "text/plain" => "txt",
+        "application/zip" => "zip",
+        "application/gzip" | "application/x-gzip" => "gz",
+        "application/x-tar" => "tar",
+        "application/zstd" => "zst",
+        "application/x-bzip2" => "bz2",
+        "application/x-xz" => "xz",
+        "application/x-7z-compressed" => "7z",
+        "application/xml" | "text/xml" => "xml",
+        "application/yaml" => "yaml",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => "docx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => "xlsx",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation" => "pptx",
         _ => "bin",
     }
 }
@@ -1477,7 +1489,16 @@ pub fn is_file_type(ctype: &str) -> bool {
         || t.starts_with("model/")
         || matches!(
             t.as_str(),
-            "application/pdf" | "application/octet-stream" | "application/zip"
+            "application/pdf"
+                | "application/octet-stream"
+                | "application/zip"
+                | "application/gzip"
+                | "application/x-gzip"
+                | "application/x-tar"
+                | "application/zstd"
+                | "application/x-bzip2"
+                | "application/x-xz"
+                | "application/x-7z-compressed"
         )
         || t.starts_with("application/vnd.openxmlformats")
         || t.starts_with("application/vnd.oasis")

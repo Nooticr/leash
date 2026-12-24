@@ -821,8 +821,8 @@ impl Step {
             },
             Step::Hold(h) => out.extend(h.on.iter_mut().flat_map(|o| o.args.iter_mut())),
             Step::Wait(w) => out.extend(w.how.value_mut()),
-            Step::Made(_)
-            | Step::Parallel(..)
+            Step::Made(u) => out.extend(u.args.iter_mut()),
+            Step::Parallel(..)
             | Step::Race(_)
             | Step::Undo(_)
             | Step::Seq(_)
@@ -2851,6 +2851,8 @@ pub struct QuotaDecl {
     pub concurrent: Option<i64>,
     /// The tenant's share among the ready runs of all tenants (1 by default).
     pub weight: i64,
+    /// `weight tenant.share`: a field of the tenant's own profile.
+    pub weight_of: Option<String>,
     pub line: usize,
 }
 
@@ -3266,6 +3268,10 @@ pub enum Making {
     Moment,
     /// `events()`: how much the run has on its record so far.
     Length,
+    /// `random(1, 6)`: a whole number drawn between two, both included.
+    Chance,
+    /// `run_id()`: the name the run goes by, as in `/runs/ID`.
+    Run,
 }
 
 impl Making {
@@ -3274,6 +3280,8 @@ impl Making {
             Making::Id => "uuid",
             Making::Moment => "now",
             Making::Length => "events",
+            Making::Chance => "random",
+            Making::Run => "run_id",
         }
     }
 
@@ -3282,22 +3290,26 @@ impl Making {
             Making::Id => "uuid.made",
             Making::Moment => "now.read",
             Making::Length => "events.counted",
+            Making::Chance => "random.drawn",
+            Making::Run => "run.named",
         }
     }
 
     pub fn ty(self) -> Type {
         match self {
-            Making::Length => Type::Int,
+            Making::Length | Making::Chance => Type::Int,
             _ => Type::Text,
         }
     }
 }
 
-/// `let id = uuid()`, `let at = now()`.
+/// `let id = uuid()`, `let at = now()`, `let n = random(1, 6)`.
 #[derive(Debug, Clone)]
 pub struct Made {
     pub name: String,
     pub what: Making,
+    /// What it is given: the two ends of a `random`.
+    pub args: Vec<Expr>,
     pub line: usize,
     pub num: usize,
     pub def: u32,

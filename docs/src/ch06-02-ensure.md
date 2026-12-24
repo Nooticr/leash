@@ -115,7 +115,7 @@ first refusal ends the attempt:
 1. **The type.** A result of another shape, a word that is not one of a
    choice type's, a field missing from a record: refused.
 2. **The engine's own refusals.** A text with nothing in it (unless the task
-   says `empty: ok`); a text that is the task's goal said back, one of its
+   says `empty: ok`, or the result is a `Text?`: it is `none` then); a text that is the task's goal said back, one of its
    checks said back, its system text, or a placeholder such as `<note>`.
    These are never results, in any program.
 3. **The fixes**, in order.

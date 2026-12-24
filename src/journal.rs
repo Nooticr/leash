@@ -1828,14 +1828,19 @@ pub fn fmt_event(ev: &Value) -> String {
             short(&d["value"], 60),
             d["begun"]
                 .as_array()
-                .map(|b| if b.is_empty() {
-                    "nobody listens".to_string()
-                } else {
-                    b.iter()
-                        .filter_map(|x| x["workflow"].as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                })
+                .map(
+                    |b| if let (true, Some(no)) = (b.is_empty(), d["refused"][0].as_object()) {
+                        let text = |k: &str| no.get(k).and_then(|v| v.as_str()).unwrap_or("");
+                        format!("`{}` does not begin: {}", text("workflow"), text("why"))
+                    } else if b.is_empty() {
+                        "nobody listens".to_string()
+                    } else {
+                        b.iter()
+                            .filter_map(|x| x["workflow"].as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    }
+                )
                 .unwrap_or_default()
         ),
         "metric.posted" => format!(
@@ -1953,7 +1958,8 @@ pub fn fmt_event(ev: &Value) -> String {
             format!("{}: its steps failed", words(&d["locks"]))
         }
         "lock.released" => words(&d["locks"]),
-        "uuid.made" | "now.read" | "events.counted" => s(&d["value"]),
+        "uuid.made" | "now.read" | "run.named" => s(&d["value"]),
+        "events.counted" | "random.drawn" => d["value"].to_string(),
         "mandate.signed" => format!(
             "{} for checkout {}: {}",
             s(&d["total"]),

@@ -510,6 +510,12 @@ pub fn each_expr(file: &mut File, f: &mut dyn FnMut(&mut Expr)) {
                 go(value, f);
             }
             for s in &mut t.steps {
+                if let TestStep::Tool(_, _, Some(e))
+                | TestStep::Task(_, _, Some(e))
+                | TestStep::Answer(_, _, _, Some(e), _) = s
+                {
+                    go(e, f);
+                }
                 match s {
                     TestStep::Given(_, e) | TestStep::Answer(_, _, Some(e), ..) => go(e, f),
                     TestStep::Fork(fork) => fork.set.iter_mut().for_each(|(_, e)| go(e, f)),

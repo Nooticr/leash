@@ -433,19 +433,24 @@ pub fn tasks(f: &File) -> Vec<&Task> {
     out
 }
 
-/// Whether the program makes an id of that name (`let id = uuid()`).
-pub fn makes_id(f: &File, name: &str) -> bool {
-    fn walk(steps: &[Step], name: &str) -> bool {
-        steps.iter().any(|s| {
-            let here = match s {
-                Step::Made(u) => u.what == crate::ast::Making::Id && u.name == name,
-                Step::Workflow(w) => walk(&w.body.steps, name),
-                _ => false,
-            };
-            here || s.blocks().into_iter().any(|b| walk(b, name))
+/// What the program makes of that name that a test may say: `let id =
+/// uuid()`, `let n = random(1, 6)`, `let me = run_id()`.
+pub fn made(f: &File, name: &str) -> Option<crate::ast::Making> {
+    use crate::ast::Making::{Chance, Id, Run};
+    fn walk(steps: &[Step], name: &str) -> Option<crate::ast::Making> {
+        steps.iter().find_map(|s| {
+            match s {
+                Step::Made(u) if matches!(u.what, Id | Chance | Run) && u.name == name => {
+                    return Some(u.what)
+                }
+                Step::Workflow(w) => return walk(&w.body.steps, name),
+                _ => {}
+            }
+            s.blocks().into_iter().find_map(|b| walk(b, name))
         })
     }
-    f.workflows.iter().any(|w| walk(&w.body.steps, name))
+    let mut all = f.workflows.iter();
+    all.find_map(|w| walk(&w.body.steps, name))
 }
 
 /// Every `ask` step of the program, nested ones too.

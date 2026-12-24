@@ -375,6 +375,11 @@ its oldest run. A tenant with a hundred runs waiting cannot keep another,
 with one run waiting, behind them. Without `--max-runs`, the server plays
 every run at once.
 
+A plan that is sold with a bigger share says so in the profile. `weight
+tenant.share` reads it there, from an `Int` of the profile (`share: Int = 1`),
+each time a run is taken up: change `tenants/acme.json`, and the next run
+counts by it. It is not read from a profile a tool serves.
+
 The policy's windowed limits (`limit tool_call mail.send to 40 per hour`,
 `limit money "2.00" USD per day`) are always counted on the tenant's board,
 so they are per tenant already; `per tenant` may be written after them to

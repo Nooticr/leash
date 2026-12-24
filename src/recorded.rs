@@ -189,6 +189,7 @@ impl Tape {
         let mut sampled: HashSet<String> = HashSet::new();
         let mut signals: HashSet<String> = HashSet::new();
         let mut parked: HashSet<String> = HashSet::new();
+        let mut slept: Vec<(usize, Outside)> = vec![];
         // The calls of an attempt that is gone through again, once a person
         // said yes to one of them: those it had made are not others.
         let mut again: HashMap<String, Vec<(String, Value)>> = HashMap::new();
@@ -470,9 +471,19 @@ impl Tape {
                 "wait.started" if d["parked"] == true => {
                     parked.insert(addr);
                 }
-                // One slept through goes by at once in a test, but in a race
-                // with an answer that never comes.
-                "wait.done" if !raced && !parked.contains(&addr) => {}
+                // One slept through goes by at once in a test that says nothing
+                // of time, and so it does in one that says nothing else of it.
+                "wait.done" if !raced && !parked.contains(&addr) => {
+                    if d["why"] != "retry" {
+                        let time = Outside::Time {
+                            key: text(&e["k"]).to_string(),
+                            addr,
+                            kind: kind.to_string(),
+                            data: d.clone(),
+                        };
+                        slept.push((tape.outside.len(), time));
+                    }
+                }
                 "wait.done" | "signal.timeout" | "ask.timeout" | "ask.escalated"
                 | "lock.timeout" => {
                     tape.outside.push(Outside::Time {
@@ -511,6 +522,12 @@ impl Tape {
                 _ => {}
             }
         }
+        // Where the test says how time goes by, it says it of every wait.
+        if tape.timed() {
+            for (at, time) in slept.into_iter().rev() {
+                tape.outside.insert(at, time);
+            }
+        }
         // What a race left behind never answered.
         if raced {
             let left: Vec<String> = tape
@@ -534,6 +551,12 @@ impl Tape {
             }
         }
         tape
+    }
+
+    /// Whether something came to the end of its time: the test has a `later`.
+    pub(crate) fn timed(&self) -> bool {
+        let mut all = self.outside.iter();
+        all.any(|o| matches!(o, Outside::Time { .. }))
     }
 
     fn problem(&mut self, m: String) {
@@ -1689,10 +1712,16 @@ fn beginning(file: &File, events: &[Value], w: &mut Writer) -> Result<Vec<String
             }
         }
     }
-    // The ids it made, by the name each `let` gave them, in order: a test
+    // The ids it made and the numbers it drew, by the name each `let` gave them, in order: a test
     // makes others, and what its tools were called with would not be the same.
     let mut ids: Vec<(&str, Vec<&Value>)> = vec![];
-    for e in events.iter().filter(|e| e["kind"] == "uuid.made") {
+    let made = |e: &&Value| {
+        matches!(
+            e["kind"].as_str(),
+            Some("uuid.made" | "random.drawn" | "run.named")
+        )
+    };
+    for e in events.iter().filter(made) {
         let step = e["path"].as_str().unwrap_or("").rsplit('/').next();
         let name = step.unwrap_or("").split('[').next().unwrap_or("");
         match ids.iter_mut().find(|(n, _)| *n == name) {
@@ -1703,7 +1732,7 @@ fn beginning(file: &File, events: &[Value], w: &mut Writer) -> Result<Vec<String
     for (name, all) in ids {
         let taken =
             file.context.iter().any(|c| c == name) || wf.body.notes.iter().any(|n| n.name == name);
-        if !taken && crate::memory::makes_id(file, name) {
+        if !taken && crate::memory::made(file, name).is_some() {
             match all[..] {
                 [id] => given(name.to_string(), id, None),
                 _ => given(name.to_string(), &json!(all), None),

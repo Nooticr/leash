@@ -1086,3 +1086,112 @@ fn a_run_stopped_where_nothing_serves_leaves_the_next_to_a_server() {
         std::thread::sleep(Duration::from_millis(100));
     }
 }
+
+/// Each round of the keeper is a run of its own (`begin again`). Between two
+/// of them the next is there already, and shows what the last one showed; and
+/// a word that arrives as it hands over is heard by the next.
+#[test]
+fn a_run_that_hands_over_is_always_there() {
+    let dir = scratch("handover");
+    let s = serve(
+        r#"
+use roles { app }
+signal poke: Text
+workflow keeper(k: Text, n: Int = 0) -> Int {
+  access { run: [app]  watch: [app]  decide: [app] }
+  one per k
+  shows Int
+  show n
+  wait for signal poke where p == k timeout 30d -> p
+  begin again(k: k, n: n + 1)
+}
+workflow ask(k: Text) -> Text {
+  access { run: [app]  watch: [app]  decide: [app] }
+  route get "/ask/{k}" as app { open: yes  limit: 10000 per minute }
+  let there = keeper.status(k)
+  emit poke(k)
+  return "{there.state} {there.alive} {there.shown ?? -1}"
+}
+"#,
+        &dir,
+    );
+    let (code, v) = call(
+        "POST",
+        &format!("{}/runs", s.url),
+        Some(json!({"workflow": "keeper", "as": "app", "inputs": {"k": "a"}})),
+    );
+    assert_eq!(code, 201, "{v}");
+    let id = v["id"].as_str().unwrap().to_string();
+    until(&format!("{}/runs/{id}?as=app", s.url), "waiting");
+    let mut most = 0;
+    for _ in 0..40 {
+        let (code, said) = call("GET", &format!("{}/ask/a", s.url), None);
+        let said = said.as_str().unwrap_or("").to_string();
+        assert_eq!(code, 200, "{said}");
+        let mut words = said.split(' ');
+        let state = words.next().unwrap();
+        assert!(
+            ["waiting", "running", "starting"].contains(&state),
+            "{said}"
+        );
+        assert_eq!(words.next(), Some("true"), "{said}");
+        // What it shows may be a round behind, never one back.
+        let n: i64 = words.next().unwrap().parse().unwrap();
+        assert!(n >= most && (0..=40).contains(&n), "{said} after {most}");
+        most = n;
+    }
+    let began = Instant::now();
+    loop {
+        let (_, said) = call("GET", &format!("{}/ask/b", s.url), None);
+        assert_eq!(said, "none false -1");
+        let all = std::fs::read_dir(dir.join("runs")).unwrap().flatten();
+        let handed = all
+            .filter(|f| f.path().extension().is_some_and(|x| x == "jsonl"))
+            .filter(|f| {
+                let first = &events(&f.path())[0]["data"];
+                first["workflow"] == "keeper" && first["inputs"]["n"] == 40
+            });
+        if handed.count() == 1 {
+            return;
+        }
+        assert!(began.elapsed().as_secs() < 30, "a word was lost");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Three workflows listen, and one of them cannot begin with what came: the
+/// two others do.
+#[test]
+fn a_listener_that_cannot_begin_leaves_the_others_their_signal() {
+    let dir = scratch("listeners");
+    let s = serve(
+        r#"
+use roles { app }
+type Order { id: Text }
+signal order: Order
+workflow a_logs(x: Order) -> Text { on signal order as app  return "a '{x.id}'" }
+workflow b_each(x: Order) -> Text { on signal order as app  one per x.id  return "b '{x.id}'" }
+workflow c_logs(x: Order) -> Text { on signal order as app  return "c '{x.id}'" }
+"#,
+        &dir,
+    );
+    let send = |id: &str, n: &str| {
+        let body = json!({"signal": "order", "value": {"id": id}, "as": "app", "id": n});
+        call("POST", &format!("{}/signals", s.url), Some(body))
+    };
+    let (code, v) = send("", "n-1");
+    assert_eq!(code, 201, "{v}");
+    assert_eq!(v["begun"].as_array().map(Vec::len), Some(2), "{v}");
+    assert_eq!(v["refused"][0]["workflow"], "b_each", "{v}");
+    assert!(
+        v["refused"][0]["why"]
+            .as_str()
+            .unwrap_or("")
+            .contains("one per"),
+        "{v}"
+    );
+    let (code, v) = send("o-1", "n-2");
+    assert_eq!(code, 201, "{v}");
+    assert_eq!(v["begun"].as_array().map(Vec::len), Some(3), "{v}");
+    assert!(v.get("refused").is_none(), "{v}");
+}

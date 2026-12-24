@@ -400,8 +400,9 @@ fn run_in(
     let space = namespace_of(child.id());
     let mut so = child.stdout.take().unwrap();
     let mut se = child.stderr.take().unwrap();
-    let ro = std::thread::spawn(move || read_most(&mut so));
-    let re = std::thread::spawn(move || read_most(&mut se));
+    let whole = crate::amount::whole();
+    let ro = std::thread::spawn(move || read_most(&mut so, whole));
+    let re = std::thread::spawn(move || read_most(&mut se, false));
     let began = Instant::now();
     let status = loop {
         match child.try_wait() {
@@ -417,8 +418,8 @@ fn run_in(
     // What it left running goes with it, so that nothing it began outlives
     // the call and its output pipes close.
     stop_all(&mut child, &mark, space.as_deref());
-    let out = ro.join().unwrap_or_default();
-    let err = re.join().unwrap_or_default();
+    let (out, more) = ro.join().unwrap_or_default();
+    let (err, _) = re.join().unwrap_or_default();
     let Some(status) = status else {
         return Err(format!(
             "{} ran past its {} seconds and was stopped",
@@ -444,6 +445,12 @@ fn run_in(
             said.push_str(&format!("\n(what it printed)\n{}", tail_of(&out, 2000)));
         }
         return Err(said);
+    }
+    if whole && more {
+        return Err(crate::amount::too_much(
+            &format!("{} printed", lang.what()),
+            "print less, or write a file",
+        ));
     }
     let mut answer = out;
     if lang == Lang::Shell && !err.trim().is_empty() {
@@ -512,25 +519,26 @@ fn stop_namespace(space: &str) {
     }
 }
 
-fn read_most(r: &mut impl Read) -> String {
-    let mut buf = Vec::new();
+/// What it printed, and whether there was more than is read.
+fn read_most(r: &mut impl Read, whole: bool) -> (String, bool) {
+    let most = if whole { crate::amount::STEP } else { MOST };
+    let (mut buf, mut more) = (Vec::new(), false);
     let mut chunk = [0u8; 8192];
     loop {
         match r.read(&mut chunk) {
             Ok(0) | Err(_) => break,
             Ok(n) => {
-                if buf.len() < MOST {
-                    let room = MOST - buf.len();
-                    buf.extend_from_slice(&chunk[..n.min(room)]);
-                }
+                let room = most - buf.len();
+                buf.extend_from_slice(&chunk[..n.min(room)]);
+                more |= n > room;
             }
         }
     }
     let mut s = String::from_utf8_lossy(&buf).into_owned();
-    if buf.len() >= MOST {
+    if more && !whole {
         s.push_str("\n(cut: it printed more than 64 KB)");
     }
-    s
+    (s, more)
 }
 
 fn tail_of(s: &str, most: usize) -> String {

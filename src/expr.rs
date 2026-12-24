@@ -2058,6 +2058,13 @@ pub fn conform_answer(answer: &Value, ty: &Type, f: &File) -> Result<Value, Stri
     // One of a few texts is a text: `2` from a tool is the choice "2".
     let chosen =
         matches!(ty, Type::Named(n) if f.type_decl(n).is_some_and(|d| !d.choices.is_empty()));
+    if let Type::Optional(inner) = ty {
+        let none = answer.as_str().is_some_and(|t| t.trim() == "null");
+        return match none || answer.is_null() {
+            true => Ok(Value::Null),
+            false => conform_answer(answer, inner, f),
+        };
+    }
     let value = match (ty, answer) {
         (
             Type::Text
@@ -2308,10 +2315,12 @@ pub fn same(a: &Value, b: &Value, f: &File) -> bool {
         (Value::Array(x), Value::Array(y)) => {
             x.len() == y.len() && x.iter().zip(y).all(|(p, q)| same(p, q, f))
         }
+        // A field left out is none, as one written `none` is.
         (Value::Object(x), Value::Object(y)) => {
-            x.len() == y.len()
-                && x.iter()
-                    .all(|(k, p)| y.get(k).is_some_and(|q| same(p, q, f)))
+            x.iter().all(|(k, p)| match y.get(k) {
+                Some(q) => same(p, q, f),
+                None => p.is_null(),
+            }) && y.iter().all(|(k, q)| q.is_null() || x.contains_key(k))
         }
         (Value::Number(x), Value::Number(y)) => crate::number::same(x, y),
         _ => a == b,

@@ -293,10 +293,23 @@ pub(crate) fn lines(
     })
 }
 
+/// What is said of an answer that is not read to its end.
+const TOO_LONG: &str = "the answer is more than 10 MB, the most a step is given: a tool declared `-> File` keeps it as a file, up to 512 MB";
+
+/// The same with nobody watching.
+pub(crate) fn body_of(resp: ureq::Response) -> std::io::Result<String> {
+    let read = resp.into_string();
+    read.map_err(
+        |e| match e.to_string().contains("too big for into_string") {
+            true => std::io::Error::other(TOO_LONG),
+            false => e,
+        },
+    )
+}
+
 /// A body read to its end, every piece of it a sign of life. The same bound
 /// as `ureq::Response::into_string`: ten megabytes.
 pub(crate) fn body(resp: ureq::Response, pulse: &Pulse) -> std::io::Result<String> {
-    const MOST: usize = 10 * 1024 * 1024;
     let mut from = resp.into_reader();
     let mut all = vec![];
     let mut piece = [0u8; 16 * 1024];
@@ -306,10 +319,8 @@ pub(crate) fn body(resp: ureq::Response, pulse: &Pulse) -> std::io::Result<Strin
             0 => return Ok(String::from_utf8_lossy(&all).into_owned()),
             n => all.extend_from_slice(&piece[..n]),
         }
-        if all.len() > MOST {
-            return Err(std::io::Error::other(
-                "the answer is longer than 10 MB, the most that is read",
-            ));
+        if all.len() > crate::amount::STEP {
+            return Err(std::io::Error::other(TOO_LONG));
         }
     }
 }

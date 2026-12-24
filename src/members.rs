@@ -157,6 +157,8 @@ const MEMBERS: &[M] = &[
     M { name: "add_minutes", on: On::Text, params: &[P::Int], gives: G::Text, says: "the moment so many minutes on (back, below zero), in UTC" },
     M { name: "add_hours", on: On::Text, params: &[P::Int], gives: G::Text, says: "the moment so many hours on (back, below zero), in UTC" },
     M { name: "minutes_until", on: On::Text, params: &[P::Text], gives: G::Int, says: "the whole minutes from it to another moment, below zero when that one comes first" },
+    M { name: "seconds_until", on: On::Text, params: &[P::Text], gives: G::Int, says: "the whole seconds from it to another moment, below zero when that one comes first" },
+    M { name: "is_before", on: On::Text, params: &[P::Text], gives: G::Bool, says: "whether it comes before another day, or before another moment" },
     M { name: "day_in", on: On::Text, params: &[P::Text], gives: G::Text, says: "the date it is at that moment in a time zone (IANA: \"Europe/Paris\")" },
     M { name: "time_in", on: On::Text, params: &[P::Text], gives: G::Text, says: "the hour it is at that moment in a time zone, as HH:MM" },
     M { name: "next_at", on: On::Text, params: &[P::Text, P::Text], gives: G::Text, says: "the next moment after it at which the clocks of a time zone say that hour: started.next_at(\"02:00\", \"Europe/Paris\")" },
@@ -498,15 +500,18 @@ fn elsewhere(name: &str) -> Option<&'static str> {
         "format" | "strftime" => {
             "a date is written another way with `day.formatted(\"DD/MM/YYYY\")`, a number with `.fixed(2)` or `.grouped(2)`"
         }
-        "isbefore" | "before" | "isafter" | "after" | "diff" => {
-            "of two days, `a.days_until(b) > 0` says that `b` is later, of two moments `a.minutes_until(b) > 0`"
+        "isbefore" | "before" | "isafter" | "after" => {
+            "of two days or two moments, `a.is_before(b)` says that `b` is later"
+        }
+        "diff" => {
+            "how far apart two moments are is `a.seconds_until(b)` or `a.minutes_until(b)`, two days `a.days_until(b)`"
         }
         "parsejson" | "json" | "fromjson" => {
             "what a JSON text holds is read by its path, `json_at(text, \"a.b\")`"
         }
         "sqrt" => "a root is asked of a `Number`: `n.to_number.sqrt`",
         "random" | "shuffle" | "sample" => {
-            "a run played again comes to the same values, so nothing is drawn by chance in it: a name nobody else has is `let id = uuid()`, and what is to be drawn comes from a tool"
+            "one drawn of a list is `let n = random(1, xs.len)`, a step of its own, then `xs.at(n)`: the number is kept on the run's record, so that a run played again comes to the same"
         }
         _ => return None,
     })

@@ -421,10 +421,17 @@ pub fn open_waits(events: &[Value]) -> Vec<Value> {
         })
         .map(place)
         .collect();
+    // A `follow` that came to its end leaves the pause it was in.
+    let followed: HashSet<&str> = events
+        .iter()
+        .filter(|e| e["kind"] == "follow.done")
+        .filter_map(|e| e["addr"].as_str())
+        .collect();
     let behind = crate::race::Behind::of(events);
     events
         .iter()
         .filter(|e| e["kind"] == "signal.waiting" && !over.contains(&place(e)))
+        .filter(|e| !followed.contains(e["addr"].as_str().unwrap_or("")))
         .filter(|e| !behind.holds(e))
         .map(|w| {
             json!({

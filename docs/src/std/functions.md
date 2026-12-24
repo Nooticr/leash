@@ -9,7 +9,8 @@ are exact and pure: the same values give the same answer, on every machine,
 and none of them calls a model or reaches the network. (`read`, `files` and
 `file_exists` read the program's own directory, nothing else.) `uuid()` is not one
 of them, since it is new each time: it is a step, [`let id =
-uuid()`](../ch12-04-locks.md#a-name-nobody-else-has-uuid). Nor is `now()`, the
+uuid()`](../ch12-04-locks.md#a-name-nobody-else-has-uuid). Nor are [`random(1, 6)` and
+`run_id()`](../ch12-04-locks.md#a-number-drawn-randoma-b-and-the-runs-own-name-run_id), nor `now()`, the
 moment a step is reached: [`let at =
 now()`](time.md#the-moment-a-step-is-reached-now).
 

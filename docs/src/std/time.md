@@ -94,7 +94,7 @@ main(a: Text = "2027-03-30", b: Text = "2027-04-05") {
 ```
 
 ```text
-main.leash:2:17: `<` puts numbers and amounts in order, not texts: of two days, `a.days_until(b) > 0` says that `b` is later, of two moments `a.minutes_until(b) > 0`; texts are put in order by `xs.sort`
+main.leash:2:17: `<` puts numbers and amounts in order, not texts: of two days or two moments, `a.is_before(b)` says that `b` is later; texts are put in order by `xs.sort`
 ```
 
 ### Dates that are not dates
@@ -213,7 +213,8 @@ know; the methods below know the calendar and the time zones:
 |---|---|
 | `m.is_moment` | whether `m` is a moment written so |
 | `m.add_minutes(n)`, `m.add_hours(n)` | the moment `n` minutes (hours) later, in UTC |
-| `a.minutes_until(b)` | the whole minutes from `a` to `b`, below zero when `b` comes first |
+| `a.minutes_until(b)`, `a.seconds_until(b)` | the whole minutes, or seconds, from `a` to `b`, below zero when `b` comes first |
+| `a.is_before(b)` | whether `a` comes first, of two moments (whatever zone each is written in) or of two dates |
 | `m.day_in(zone)`, `m.time_in(zone)` | the date, and the hour as `HH:MM`, at that moment in an IANA time zone (`"Europe/Paris"`) |
 | `m.next_at("02:00", zone)` | the next moment, after `m`, at which a clock there says so |
 | `day.moment_at("09:00", zone)` | from a date: the moment that day at which a clock there says so |
@@ -265,7 +266,8 @@ A duration is a whole number and a unit, written together:
 | `48h` | forty-eight hours |
 | `3d` | three days |
 
-There is no `w` for weeks or `ms` for milliseconds: a week is `7d`. A
+There is no `w` for weeks, a week is `7d`, and no `ms`: a second is the
+shortest time a run waits. A
 duration is not a value. It cannot be named with `let`, added, or passed to a
 function:
 

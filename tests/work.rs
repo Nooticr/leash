@@ -545,7 +545,7 @@ test "it answers, and the agent goes on" {{
   task answer calls lookup(what: "rain") then returns "wet"
   tool lookup takes 20s returns "it is wet"
   later 5s
-  expect result == none
+  expect waiting
 }}
 test "in time" {{
   run main(asks: "the weather")

@@ -71,6 +71,10 @@ const ONE_AT_A_TIME: &str = "to do something one run at a time, declare `lock ac
 /// How a name nobody else has is made.
 const AN_ID: &str = "an id nobody else has is made by a step of its own, `let id = uuid()`";
 
+/// How a number is drawn.
+const A_NUMBER: &str =
+    "a number is drawn by a step of its own, `let n = random(1, 6)`, both ends included";
+
 /// How the time is read.
 const THE_TIME: &str = "the moment a run has come to is read by a step of its own, `let at = now()`; `started` is the moment the run began, and `today` its day";
 
@@ -101,6 +105,18 @@ pub(crate) fn called(name: &str) -> Option<String> {
         ("uuid" | "Uuid" | "UUID" | "ulid", _)
         | (_, "uuid4" | "uuidv4" | "uuid7" | "uuidv7" | "randomUUID" | "nanoid" | "guid") => {
             return Some(format!(": {AN_ID}"))
+        }
+        (
+            "random" | "Random" | "rand" | "Math",
+            "random" | "randint" | "randrange" | "rand" | "nextInt",
+        )
+        | (_, "random" | "randint" | "randrange" | "nextInt") => {
+            return Some(format!(": {A_NUMBER}"))
+        }
+        (_, "run_id" | "runId" | "workflow_id") => {
+            return Some(
+                ": the run's own id is read by a step of its own, `let me = run_id()`".into(),
+            )
         }
         (_, "now" | "utcnow" | "timestamp" | "getTime" | "currentTimeMillis") => {
             return Some(format!(": {THE_TIME}"))

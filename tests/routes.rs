@@ -77,6 +77,18 @@ workflow bought(id: Text, order: Bought) -> Bought {
   return order
 }
 
+workflow made(ok: Bool = true) -> HttpReply {
+  route get "/made" as visitor { open: yes  reply: json  limit: 1000 per minute }
+  access { run: [visitor, owner]  decide: [owner] }
+  return HttpReply { status: 201  body: { ok: ok }.to_json }
+}
+
+workflow named(word: Text) -> HttpReply {
+  route get "/named/{word}" as visitor { open: yes  reply: json  limit: 1000 per minute }
+  access { run: [visitor, owner]  decide: [owner] }
+  return HttpReply { status: 200  body: word }
+}
+
 workflow slow(what: Text) -> Text {
   route post "/slow" as visitor { open: yes  body: what  wait: 0s  limit: 1000 per minute }
   access { run: [visitor, owner]  decide: [owner] }
@@ -537,4 +549,30 @@ fn what_the_compiler_refuses_of_a_route() {
         "Text",
         r#"route post "/orders/{id}" as visitor { open: yes }"#,
     ));
+}
+
+/// A workflow that writes its JSON itself has it sent as it is, not as a text
+/// that holds it. A text that is no JSON is made one.
+#[test]
+fn json_a_workflow_wrote_is_sent_as_it_is() {
+    let s = ask("GET", "/made", &[], None);
+    assert_eq!((s.code, s.json()), (201, json!({"ok": true})), "{}", s.text);
+    assert_eq!(s.head("content-type"), "application/json");
+    let s = ask("GET", "/named/tea", &[], None);
+    assert_eq!((s.code, s.json()), (200, json!("tea")), "{}", s.text);
+}
+
+/// `curl -d '{...}'` calls what it sends a form.
+#[test]
+fn json_sent_under_the_name_of_a_form_is_read_as_json() {
+    let order = r#"{"what": "tea", "count": 2, "gift": true}"#;
+    let s = ask("POST", "/orders/o-9", &[FORM], Some(order));
+    assert_eq!(
+        (s.code, s.json()),
+        (200, json!({"what": "tea", "count": 2, "gift": true})),
+        "{}",
+        s.text
+    );
+    let s = ask("POST", "/orders/o-9", &[FORM], Some("what=tea&count=2"));
+    assert_eq!(s.json()["count"], 2, "{}", s.text);
 }

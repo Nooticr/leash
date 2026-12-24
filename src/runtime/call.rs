@@ -45,7 +45,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // back, or played from here.
                 Some(ev) => ev["data"].clone(),
                 None => {
-                    let mut d = match self.call_once(c, &a, &p, n) {
+                    let once = self.call_once(c, &a, &p, n);
+                    // Let go of because another way of its race came in: it
+                    // did not fail, it was stopped.
+                    if !matches!(once, Ok(Ok(_))) && self.halted().is_some() && self.halt.lost() {
+                        return Err(Stop::Cancelled);
+                    }
+                    let mut d = match once {
                         Ok(Ok(v)) => {
                             self.bind(&c.out_name, v);
                             return Ok(());
@@ -399,6 +405,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             json!({"tool": full, "args": args, "key": key}),
         );
         let began = Instant::now();
+        let whole = crate::amount::Whole::when(true);
         let own = if self.host.answers_for(&full) {
             None
         } else {
@@ -419,6 +426,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 self.tool_from(a, None, &full, &args, &key)
             }
         };
+        drop(whole);
         // What the tool's own declaration says of its failures,
         // and the kind the failure is of.
         let rules: Vec<failure::FailRule> = self

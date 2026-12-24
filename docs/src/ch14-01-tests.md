@@ -543,10 +543,15 @@ ok    one that is in time writes the letter  (16 events)
 ```
 
 `takes 20m` says that the answer comes after twenty minutes of the test's
-clock, which stands still until a `later` line moves it. No test waits for real. `tool fetch takes 5s
+clock, which a `later` line moves. No test waits for real. `tool fetch takes 5s
 returns ...` says it of a tool, called by the program or by an agent. `task draft takes 20m so_far "Welcome ab"
 returns ...` says what the model has written while it is waited for, for a program that [reads
 it](ch11-05-side-by-side.md#what-the-one-that-was-stopped-had-written).
+
+A `wait` of an hour or less needs no `later`: the run would sleep through it, so the test's clock
+goes on by as much and the run with it, also where two ways of a `race` only wait. A longer
+`wait`, an answer that `takes` its time, a question and a signal are waited for: say `later 3d`,
+`answer` or `signal`.
 
 ## How a run can end
 
@@ -753,7 +758,8 @@ test "a note that is too long goes up to the owner" {
   one of the team's figures, or a note, as it stands when the run begins.
 - `given id = "t-1"` says what `let id = uuid()` gives, so that the test can name it
   (`expect called charge(key: "t-1")`). A list, `["a", "b"]`, is for the ones made one after the other,
-  as in a loop. With no such line the id is the engine's, the same each time.
+  as in a loop. With no such line the id is the engine's, the same each time. It is the same for
+  `random(1, 6)` (`given n = 4`, a number it could draw) and for `run_id()`.
 - `given account("A") held` says that another run holds a [lock](ch12-04-locks.md#testing)
   as the run begins (`held shared`, `held for 5m`);
 - `given refund("A-17") = "refunded"` says that a tool done `once by` an
@@ -836,6 +842,7 @@ FAIL  the second message is read after the first
 - There is one clock. `later 2d` between two runs lets two days go by; a `clock` line sets it
   for the run it stands under, and may not go back.
 - `given` between two runs says what changed in the meantime, and the second run finds it.
+  One followed by an `expect` before the next `run` belongs to the run above it.
 - A run left waiting on somebody goes on beside the next one, as below.
 
 It is also how to test work that is put off ([Notes and carried

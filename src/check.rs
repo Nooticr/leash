@@ -99,7 +99,7 @@ pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 136] = [
+pub const EVENT_KINDS: [&str; 138] = [
     "run.shown",
     "run.looked",
     "run.stopped",
@@ -143,6 +143,8 @@ pub const EVENT_KINDS: [&str; 136] = [
     "uuid.made",
     "now.read",
     "events.counted",
+    "random.drawn",
+    "run.named",
     "payment.signed",
     "mandate.signed",
     "lock.waiting",
@@ -1649,6 +1651,23 @@ impl<'a> Checker<'a> {
                     q.line,
                     "`quota`: `runs` is 1 or more in a window".to_string(),
                 );
+            }
+            if let Some(name) = &q.weight_of {
+                let field = self.f.tenant.as_ref().and_then(|t| {
+                    let mut all = t.fields.iter();
+                    all.find(|p| &p.name == name).map(|p| p.ty.clone())
+                });
+                if field != Some(Type::Int) {
+                    self.err(
+                        q.line,
+                        format!("`quota`: `weight tenant.{name}` reads a whole number of the tenant's profile: `tenant Shop {{ {name}: Int = 1 }}`"),
+                    );
+                } else if self.f.tenant.as_ref().is_some_and(|t| t.tool.is_some()) {
+                    self.err(
+                        q.line,
+                        format!("`quota`: `weight tenant.{name}` is read before a run begins, from `tenants/<id>.json`, and this profile is served by a tool: write the weight as a number"),
+                    );
+                }
             }
         }
         if let Some((z, line)) = &self.f.zone {
@@ -3434,7 +3453,17 @@ impl<'a> Checker<'a> {
 
     fn agents(&mut self) {
         let mut seen = HashSet::new();
+        let asked: Vec<&str> = crate::memory::asks(self.f)
+            .iter()
+            .map(|a| a.out_name.as_str())
+            .collect();
         for a in &self.f.agents {
+            if let Some(key) = a.key.as_deref().filter(|k| asked.contains(k)) {
+                self.err(
+                    a.line,
+                    format!("agent `{}`: `key: {key}` names a variable of the environment, not the `{key}` a person is asked for: an answer is written in the run's record, where a key must never be. Set the key before the run (`MY_API_KEY=... leash run ...`, or a `.env` file beside the program)", a.name),
+                );
+            }
             if !seen.insert(&a.name) {
                 self.err(a.line, format!("agent `{}` is declared twice", a.name));
             }
@@ -4099,7 +4128,7 @@ impl<'a> Checker<'a> {
                     TestStep::Given(n, _)
                         if !self.f.context.contains(n)
                             && self.f.metric(n).is_none()
-                            && !crate::memory::makes_id(self.f, n)
+                            && crate::memory::made(self.f, n).is_none()
                             && !n.split_once('.').is_some_and(|(set, name)| {
                                 self.f.note_decl("", Some(set), name).is_some()
                             })
@@ -4111,7 +4140,7 @@ impl<'a> Checker<'a> {
                         self.err(
                             t.line,
                             format!(
-                                "test \"{}\": `{n}` is neither in `use context`, nor one of the team's metrics, nor an id the program makes (`let {n} = uuid()`){}",
+                                "test \"{}\": `{n}` is neither in `use context`, nor one of the team's metrics, nor something the program makes (`let {n} = uuid()`, `random(1, 6)`, `run_id()`){}",
                                 t.name,
                                 if self.f.workflow(&t.workflow).is_some_and(|w| !w.body.notes.is_empty()) {
                                     format!(" (nor a note of `{}`)", t.workflow)
@@ -5539,7 +5568,12 @@ impl<'a> Checker<'a> {
                 }
                 Step::Hold(h) => self.hold(h, scopes, inh),
                 Step::Undo(u) => self.undo(u, scopes, inh),
-                Step::Made(u) => self.bind(scopes, &u.name, u.line),
+                Step::Made(u) => {
+                    for e in &u.args {
+                        self.names(e, scopes, &mut vec![], u.line);
+                    }
+                    self.bind(scopes, &u.name, u.line)
+                }
                 Step::Let(name, e, line, ty) => {
                     if let Some(t) = ty {
                         self.ty(t, *line);

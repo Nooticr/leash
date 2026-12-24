@@ -232,7 +232,7 @@ main(m: Text = "Refund please") {
 ```
 
 ```text
-main.leash:7:3: "refnud" is not a Kind: it is one of "refund", "delivery", "other"
+main.leash:7:13: "refnud" is not a Kind: it is one of "refund", "delivery", "other"
 ```
 
 ## Task settings
@@ -312,7 +312,7 @@ a tool that is a plain HTTP request; tools are the subject of
 | `requires: [t]` | Tools the agent must have called, and been answered by, before it may hand in. The agent is not offered the hand-in until then. |
 | `reads: [x]` | More values for the agent to read. By default it reads only what its goal, its system text and its checks name. |
 | `autonomy: ask` | A person is asked before this task runs; see [Autonomy rules](ch09-03-autonomy.md). |
-| `empty: ok` | An empty text is a result. Otherwise a text with nothing in it is refused. |
+| `empty: ok` | An empty text is a result. Otherwise a text with nothing in it is refused, or is `none` where the result is a `Text?`. |
 
 A few more settings connect a task to what outlives a run, and have their
 own sections: `knows:` (passages of a [knowledge](ch12-02-knowledge.md)

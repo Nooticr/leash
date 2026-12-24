@@ -7931,7 +7931,7 @@ fn what_the_program_says_of_a_tool_must_be_whole() {
     accepted(CONTRACTED);
     refused(
         &CONTRACTED.replace(r#"describe: "Read a page of the company's site." "#, ""),
-        "has no `describe",
+        "does not say what it does",
     );
     refused(
         &CONTRACTED.replace("input { url: Text } ", ""),

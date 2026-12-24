@@ -67,9 +67,9 @@ main {
 ```
 
 ```text
-main.leash:4:3: this Ticket is missing: urgent
+main.leash:4:11: this Ticket is missing: urgent
        4 |   let t = Ticket { id: "T-1", subject: "Charged twice" }
-         |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+         |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 1 error(s): nothing was run
 ```
 

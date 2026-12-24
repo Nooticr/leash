@@ -227,6 +227,8 @@ What to notice:
 | `untrusted` | text written by someone outside the program | [untrusted, acts and reads](#untrusted-acts-and-reads) |
 | `use` | declare roles, context values, the engine's tools | [use roles and use context](#use-roles-and-use-context), [use tools](#use-tools) |
 | `uuid()` | an id nobody else has, the same when the run is played again | [uuid()](#uuid) |
+| `random(a, b)` | a whole number drawn between two, the same when the run is played again | [random()](#random) |
+| `run_id()` | the name of the run itself | [run_id()](#run_id) |
 | `events()` | how much the run has on its record so far | [events()](#events) |
 | `now()` | the moment a step is reached, the same when the run is played again | [now()](#now) |
 | `wait` | do nothing for a while; wait for a signal | [wait](#wait), [wait for signal](#wait-for-signal) |
@@ -896,7 +898,7 @@ A method with nothing to give may be written with or without `()`:
 | `.to_iban`, `.iban_country`, `.iban_printed` | IBANs |
 | `.add_days(n)`, `.days_until(other)`, `.weekday` | on a date `YYYY-MM-DD` |
 | `.add_months(n)`, `.add_years(n)`, `.add_workdays(n)`, `.workdays_until(other)`, `.is_weekend`, `.month_start`, `.month_end`, `.week_start`, `.year_of`, `.month_of`, `.day_of`, `.iso_week`, `.moment_at("09:00", zone)`, `.formatted(pattern)` | on a date `YYYY-MM-DD` ([Time](std/time.md)) |
-| `.is_moment`, `.add_minutes(n)`, `.add_hours(n)`, `.minutes_until(other)`, `.day_in(zone)`, `.time_in(zone)`, `.next_at("02:00", zone)` | on a moment `2027-01-01T23:30:00Z`, as `started` is |
+| `.is_moment`, `.add_minutes(n)`, `.add_hours(n)`, `.minutes_until(other)`, `.seconds_until(other)`, `.is_before(other)`, `.day_in(zone)`, `.time_in(zone)`, `.next_at("02:00", zone)` | on a moment `2027-01-01T23:30:00Z`, as `started` is |
 | `.to_upper`, `.to_lower` | `Text` |
 | `.paragraphs`, `.headings`, `.section(title)`, `.pieces(n)` | see [Large texts](#large-texts) |
 | `.matches(p)` | `Bool`: a pattern (a regular expression) is found in it |
@@ -3460,7 +3462,7 @@ main(name: Text = "Ana") {
 | `makes: 4` | how many tasks and workflows its agent may make, over all its attempts (10 when not said) |
 | `fix: <expression>` | applied by the engine to the result before it is checked (`fix: line.trim`); several in turn |
 | `example: <value>` | one result of the right form, shown as form, not as the answer |
-| `empty: ok` | an empty text is a result |
+| `empty: ok` | an empty text is a result; without it one is refused, or `none` for a `Text?` |
 | `unchecked: ok` | for a task that writes no `ensure`: its result is free, taken as handed in, and not reported as unchecked. Beside an `ensure` it changes nothing |
 | `within: 2m` | how long one attempt may take, its turns and its tools together (1s to 1 day; `within: n * 1s` is worked out); past it, a `transient` failure |
 | `quiet: 20s` | how long its model, or a tool it calls, may say nothing at all (1s to 1 day; `quiet: n * 1s` is worked out), in the place of what they say themselves; past it, a `transient` failure |
@@ -4815,6 +4817,51 @@ made one after the other.
 workflow order(store: Text) -> Text {
   let id = uuid()
   return "{store}/{id}"
+}
+```
+
+[SPEC §8, A name nobody else has](https://github.com/nooticr/leash/blob/main/SPEC.md#a-name-nobody-else-has-uuid)
+
+### random()
+
+```leash,fragment
+let <name> = random(<Int>, <Int>)
+```
+
+**Meaning.** A whole number between the two, both included, each as likely as
+another. A step of its own, as `uuid()` is, on the journal (`random.drawn`): a
+run played again does not draw again. The first may not be above the second:
+the workflow fails, and says so. In a test it is the same each time, or what
+the test says: `given n = 4`.
+
+**Example.**
+
+```leash
+workflow roll() -> Int {
+  let n = random(1, 6)
+  return n
+}
+```
+
+[SPEC §8, A name nobody else has](https://github.com/nooticr/leash/blob/main/SPEC.md#a-name-nobody-else-has-uuid)
+
+### run_id()
+
+```leash,fragment
+let <name> = run_id()
+```
+
+**Meaning.** The name of the run, as a `Text`: the id the server gave it, or
+its journal's. A step of its own (`run.named`). `status`, `cancel` and `tell`
+take it, and so do the server's addresses. In a test, `given me = "run-1"`
+says it.
+
+**Example.**
+
+```leash
+workflow begin_export(what: Text) -> Text {
+  let me = run_id()
+  return "exporting {what}, ask about {me}"
 }
 ```
 
@@ -6918,7 +6965,8 @@ profile (read once as the run begins, from `tenants/<id>.json` beside the
 program or from the tool, held to the declaration, then read back from the
 journal on replay). A tenant's state is a folder, `<runs>/tenants/<id>/`;
 `default` is the runs folder itself. `quota` says what one tenant may use of
-a server and its weight in the fair queue (`leash serve --max-runs N`). In a
+a server and its weight in the fair queue (`leash serve --max-runs N`), one for all or
+each tenant's own (`weight tenant.share`, an `Int` of the profile). In a
 test, `tenant acme` (profile from `tenants/acme.json`) or `tenant acme = Shop {
 ... }` says which tenant the run is for. A windowed `limit` may say `per
 tenant` (it is always counted on the tenant's board). A field `zone: Text`
@@ -7158,7 +7206,7 @@ never asked for.
 |---|---|
 | `run wf(a: v) [as role]` | the run to play (required) |
 | `given name = value` | a context value, a team metric or a note, as the run begins |
-| `given id = "t-1"` | what `let id = uuid()` gives; a list for the ones made one after the other |
+| `given id = "t-1"` | what `let id = uuid()` gives, or a `random` or a `run_id()`; a list for the ones made one after the other |
 | `given tool("value") = answer` | a tool done `once by` an input was done for that value before the run, with that answer |
 | `given <workflow>(<which>) running \| waiting [shows v]` | another run there is: by what it is `one per` of, or by its id, which a `spawn` is then given |
 | `given <workflow>(<which>) done [after <duration>] returns v`, `failed "<why>"`, `cancelled "<why>"` | one that is over, or will be after so long |
@@ -7764,7 +7812,7 @@ main(kind: Kind = "bug") {
 ```
 
 ```text
-main.leash:4:3: "bugg" is not a Kind: it is one of "billing", "bug"
+main.leash:4:6: "bugg" is not a Kind: it is one of "billing", "bug"
        4 |   if kind == "bugg" { say "bug" }
 ```
 

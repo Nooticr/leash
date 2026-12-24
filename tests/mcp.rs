@@ -1110,7 +1110,7 @@ fn a_resource_is_held_to_its_address_when_the_program_is_checked() {
         ),
         (
             r#"tool a(name: Text) -> Text resource "docs://{name}""#,
-            "has no `describe",
+            "does not say what it does",
         ),
         (
             r#"tool a() -> Text resource "docs://a" resource "docs://b" "Read.""#,

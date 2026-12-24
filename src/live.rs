@@ -80,6 +80,16 @@ pub struct LiveHost {
 /// The longest the engine itself waits between two tries of a busy service.
 const OWN_WAIT_SECS: u64 = 20;
 
+/// The one address an answer holds, as a text or as a JSON text.
+fn address_in(bytes: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(bytes.get(..bytes.len().min(8192))?)
+        .ok()?
+        .trim();
+    let text = serde_json::from_str::<String>(text).unwrap_or_else(|_| text.to_string());
+    let web = text.starts_with("https://") || text.starts_with("http://");
+    (web && !text.contains(char::is_whitespace)).then_some(text)
+}
+
 /// The most an `api` tool may answer as one file.
 const MOST_FILE_ANSWER: u64 = 512 * 1024 * 1024;
 
@@ -548,7 +558,11 @@ impl LiveHost {
                     // A file (a picture, a PDF, a recording...) is kept under
                     // `out/files/`, and its path is the answer.
                     let ctype = r.content_type().to_string();
-                    if crate::seen::is_file_type(&ctype) {
+                    let a_file = match &tool.output {
+                        Some(Type::Optional(t)) => **t == Type::File,
+                        t => *t == Some(Type::File),
+                    };
+                    if crate::seen::is_file_type(&ctype) || a_file {
                         use std::io::Read;
                         let mut bytes = vec![];
                         r.into_reader()
@@ -558,12 +572,16 @@ impl LiveHost {
                         if bytes.len() as u64 > MOST_FILE_ANSWER {
                             return Err(format!("{shown}: answered a file of more than 512 MB"));
                         }
+                        // The address of a file, given in place of it.
+                        if let Some(at) = a_file.then(|| address_in(&bytes)).flatten() {
+                            return Ok(Value::String(at));
+                        }
                         let root = self.file.root.clone();
                         let path = crate::seen::keep(root.as_deref(), &tool.name, &bytes, &ctype)?;
                         return Ok(Value::String(path));
                     }
                     let text = match &watch {
-                        None => r.into_string(),
+                        None => crate::quiet::body_of(r),
                         Some(w) => attended(w, |pulse| crate::quiet::body(r, pulse))
                             .map_err(|m| of_whom(&shown, m))?,
                     };
@@ -799,7 +817,7 @@ impl LiveHost {
         let ctype = resp.header("content-type").unwrap_or("").to_string();
         let session = resp.header("mcp-session-id").map(String::from);
         let body = match watched() {
-            None => resp.into_string(),
+            None => crate::quiet::body_of(resp),
             Some(w) => attended(&w, |pulse| crate::quiet::body(resp, pulse))
                 .map_err(|m| of_whom(&crate::net::hide(url), m))?,
         };
@@ -897,7 +915,8 @@ impl LiveHost {
     }
 
     /// A request answered as server-sent events: each `data:` line is
-    /// handed to `each` as JSON, in order, until the stream ends.
+    /// handed to `each` as JSON, in order, until the stream ends. A server
+    /// that does not stream answers whole, as JSON: `each` is handed that.
     fn post_events(
         &self,
         url: &str,
@@ -907,6 +926,12 @@ impl LiveHost {
     ) -> Result<(), String> {
         use std::io::BufRead;
         let resp = self.send(url, headers, body, None, 4)?;
+        if resp.content_type().contains("json") {
+            let whole = self.whole(url, resp)?;
+            let v = serde_json::from_str(&whole.body)
+                .map_err(|e| format!("{url}: the answer is not JSON ({e})"))?;
+            return each("", v);
+        }
         let reader = std::io::BufReader::new(resp.into_reader());
         let mut event = String::new();
         let lines: Box<dyn Iterator<Item = std::io::Result<String>>> = match watched() {
@@ -1013,6 +1038,32 @@ impl LiveHost {
         let (mut words, mut said, mut spoke) = (handing(req), handing(req), false);
         self.post_events(url, headers, &body, |_, v| {
             match v["type"].as_str().unwrap_or("") {
+                // The whole of it at once.
+                "message" => {
+                    begun();
+                    self.begun(req, |p| *p = Default::default());
+                    blocks = v["content"].as_array().cloned().unwrap_or_default();
+                    for b in &blocks {
+                        if let Some(t) = b["text"].as_str() {
+                            self.begun(req, |p| p.text.push_str(t));
+                            spoke |= self.piece_said(req, &mut said, Some(t));
+                            spoke |= self.piece_said(req, &mut said, None);
+                            said = handing(req);
+                        } else if b["type"] == "tool_use" {
+                            self.piece_tool(req, b["name"].as_str().unwrap_or(""), &words);
+                            if b["name"] == "submit" {
+                                let t = b["input"].to_string();
+                                self.begun(req, |p| p.submitted.push_str(&t));
+                                self.piece_words(req, &mut words, &t, spoke);
+                            }
+                        }
+                    }
+                    for k in ["usage", "stop_reason", "stop_details"] {
+                        if !v[k].is_null() {
+                            whole[k] = v[k].clone();
+                        }
+                    }
+                }
                 "message_start" => {
                     begun();
                     self.begun(req, |p| *p = Default::default());
@@ -1130,8 +1181,14 @@ impl LiveHost {
             if v["timings"].is_object() {
                 timings = v["timings"].clone();
             }
+            if v["error"].is_object() {
+                return Err(format!(
+                    "the model's answer ended in an error: {}",
+                    v["error"]["message"].as_str().unwrap_or("unknown")
+                ));
+            }
             let Some(c) = v["choices"].get(0) else { return Ok(()) };
-            let d = &c["delta"];
+            let d = if c["delta"].is_object() { &c["delta"] } else { &c["message"] };
             if let Some(t) = d["content"].as_str() {
                 text.push_str(t);
                 self.begun(req, |p| match shown {
@@ -3289,7 +3346,7 @@ impl LiveHost {
                 return Err(why);
             }
             let status = r.status();
-            let body = r.into_string().map_err(|e| format!("{shown}: {e}"))?;
+            let body = crate::quiet::body_of(r).map_err(|e| format!("{shown}: {e}"))?;
             return Ok((status, body));
         }
     }

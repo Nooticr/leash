@@ -723,14 +723,16 @@ pub(crate) fn same(a: &Val, b: &Val, f: &File) -> bool {
                 true
             }
             (Val::Object(x), Val::Object(y)) if Arc::ptr_eq(x, y) => true,
-            (Val::Object(x), Val::Object(y)) if x.len() == y.len() => {
+            // A field left out is none, as one written `none` is.
+            (Val::Object(x), Val::Object(y)) => {
+                let alone = |v: &Val, in_the_other: bool| in_the_other || v.is_null();
                 x.fields.iter().all(|(k, v)| match y.get(k) {
                     Some(w) => {
                         left.push((v, w));
                         true
                     }
-                    None => false,
-                })
+                    None => alone(v, false),
+                }) && y.fields.iter().all(|(k, w)| alone(w, x.get(k).is_some()))
             }
             _ => false,
         };

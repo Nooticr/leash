@@ -421,13 +421,49 @@ is new each time cannot. Make it in the workflow, and hand it to the function.
 Where two runs should come to the *same* name (the report of Tuesday, whoever
 makes it), do not use an id: name the thing by what it is, `"{store}-{day}"`.
 
+### A number drawn: `random(a, b)`, and the run's own name: `run_id()`
+
+Two more steps are made this way, once, and read back when the run is played
+again. `let n = random(1, 6)` draws a whole number between two, both included:
+one item of a list, a sample, a few seconds that keep a hundred runs from
+asking at once. `let me = run_id()` is the name of the run itself, the one
+`leash status` and the server know it by. It is what you give an outside
+system that is to speak of this run later:
+
+*Listing 12-26: a question drawn from a list (main.leash)*
+
+```leash
+use roles { owner }
+
+workflow quiz(questions: List<Text>) -> Text {
+  let n = random(1, questions.len)
+  let me = run_id()
+  ask owner -> said: Text {
+    label: "Your answer?"
+    show: questions.at(n)
+  }
+  return "{me}: question {n}, {said}"
+}
+
+test "the second question" {
+  run quiz(questions: ["Why is the sky blue?", "Why is the sea salt?"]) as owner
+  given n = 2
+  given me = "quiz-7"
+  answer said with provide "The rivers bring it"
+  expect result == "quiz-7: question 2, The rivers bring it"
+}
+```
+
+The question is asked on one day and answered on another, and the run is
+played again in between: it is still the question that was drawn.
+
 ## Testing
 
 `given account("A") held` says that another run holds the lock as the test
 begins; `held shared`, that it only reads; `held for 5m`, that it lets go after
 that long, which a `later` lets go by:
 
-*Listing 12-26: a run that has to wait (main.leash)*
+*Listing 12-27: a run that has to wait (main.leash)*
 
 ```leash
 use roles { owner }
@@ -457,9 +493,9 @@ test "it gives up after ten minutes" {
 }
 ```
 
-In a test, `uuid()` gives the same id every time the test is played, so a
+In a test, `uuid()`, `random` and `run_id()` give the same every time the test is played, so a
 [snapshot](ch14-01-tests.md#snapshots-expect-snapshot) of a result that holds
-one does not change.
+one does not change. `given n = 2` says what one of them gives.
 
 ## Which one to use
 
@@ -476,6 +512,7 @@ If you know these from another language, this is what each is called here:
 | atomic counter | a note or a figure: `note sent += 1` ([Notes](ch12-03-notes.md)), `post sent += 1` ([Figures](ch11-04-figures.md)) |
 | channel | a `signal` to tell others something ([Signals](ch11-01-signals.md)), a `queue` to leave them work ([Carried work](ch12-03-notes.md)) |
 | UUID | `let id = uuid()` |
+| random number | `let n = random(1, 6)` |
 
 Often the lock is not what you need. Additions made with `+=` all count,
 without one. A `queue` gives each item to one run. And a tool call that must not

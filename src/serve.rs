@@ -4813,6 +4813,14 @@ fn post_signal(
         id,
     ) {
         Err(m) => (400, json!({"error": m})),
+        // The one workflow it was for cannot take it.
+        Ok(received) if received.nobody() && !received.refused.is_empty() => {
+            let (w, why) = &received.refused[0];
+            (
+                400,
+                json!({"error": format!("`{w}` does not begin: {why}")}),
+            )
+        }
         Ok(received) => {
             let mut woke = vec![];
             for path in &received.waiting {
@@ -4846,6 +4854,10 @@ fn post_signal(
             if !received.lives.is_empty() {
                 let of = |(w, run): &(String, String)| json!({"workflow": w, "id": run});
                 said["lives"] = received.lives.iter().map(of).collect();
+            }
+            if !received.refused.is_empty() {
+                let of = |(w, why): &(String, String)| json!({"workflow": w, "why": why});
+                said["refused"] = received.refused.iter().map(of).collect();
             }
             (if received.duplicate { 200 } else { 201 }, said)
         }
@@ -6084,6 +6096,8 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
             ))
         });
         if let Some((wf, inputs, context, role, origin)) = launch {
+            // The signals it was last played for.
+            let mut heard = vec![];
             loop {
                 // A `spawn` step begins another run on this same server.
                 let again = server.clone();
@@ -6119,7 +6133,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                 let quota = server.program.file.quota.as_ref();
                 let _place = server.tenants.gate.take_for(
                     &server.tenant,
-                    quota.map(|q| q.weight.max(1) as u64).unwrap_or(1),
+                    crate::tenant::share(&server.program.file, &server.tenant),
                     quota.and_then(|q| q.concurrent).map(|c| c.max(1) as usize),
                     &id,
                     || lock(&server.ahead).contains(&id),
@@ -6267,6 +6281,18 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                         parked_on_locks(&server, &id, &s);
                     }
                     wake_at(&server, &id, &s);
+                    // A signal that came while it was being played, for a
+                    // wait it had already passed by: it is played once more.
+                    if s["waits_for"].as_array().is_some_and(|w| !w.is_empty()) {
+                        let came = crate::signals_to_hear(&path);
+                        if !came.is_empty()
+                            && came != heard
+                            && lock(&server.active).insert(id.clone())
+                        {
+                            heard = came;
+                            continue;
+                        }
+                    }
                 }
                 return;
             }
@@ -7457,7 +7483,12 @@ fn routed(
                 }
                 headers.push(("location", to.to_string()));
             }
-            reply(stream, status as u16, how, &said(&result["body"]), &headers)
+            // JSON the workflow wrote itself is sent as it is.
+            let body = match result["body"].as_str() {
+                Some(t) if serde_json::from_str::<Value>(t).is_ok() => t.into(),
+                _ => said(&result["body"]),
+            };
+            reply(stream, status as u16, how, &body, &headers)
         }
         "failed" => {
             // In the program's own words, where it has some; the rest is for

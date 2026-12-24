@@ -3911,6 +3911,11 @@ impl<'s> Parser<'s> {
         if self.is_kw("body") && matches!(self.peek_n(1), Tok::Ident(_)) {
             self.bump();
             t.whole = Some(self.ident()?);
+        } else if self.is_kw("body") && matches!(self.peek_n(1), Tok::Sym("{")) {
+            return self.err(&format!(
+                "the inputs of `{}` that its address does not name are the fields of the JSON it sends, each under its own name: leave `body {{ ... }}` out. `body NAME` sends one input as the whole body",
+                t.name
+            ));
         }
         Ok(())
     }
@@ -4891,13 +4896,15 @@ impl<'s> Parser<'s> {
                 if !t.workflow.is_empty() {
                     // What is `given` since the last `run` is what this one
                     // finds, and so is a rule set once nothing more
-                    // happens in the last.
+                    // happens in the last. Something `given` before an
+                    // `expect` of the last is what that one found.
                     let said = t.steps.split_off(ran_at);
                     let last = said.iter().rposition(TestStep::is_moment);
+                    let held = said.iter().rposition(|s| matches!(s, TestStep::Expect(..)));
                     let mut given = vec![];
                     for (i, s) in said.into_iter().enumerate() {
                         let set = matches!(s, TestStep::RuleSet { .. }) && Some(i) > last;
-                        match s.is_given() || set {
+                        match s.is_given() && Some(i) > held || set {
                             true => given.push(s),
                             false => t.steps.push(s),
                         }
@@ -7475,11 +7482,17 @@ impl<'s> Parser<'s> {
         let line = self.line();
         self.bump();
         let name = self.ident()?;
+        if self.eat_sym(":") {
+            let ty = crate::expr::type_name(&self.ty()?);
+            return Err(format!(
+                "line {line}: a value every workflow reads is an `fn` that takes nothing: `fn {name}() -> {ty} = ...`, read as `{name}()`; `let` names a value inside a workflow"
+            ));
+        }
         self.expect_sym("=")?;
         self.eat_kw("await");
         if !self.at_hub() {
             return Err(format!(
-                "line {line}: at the top of a file, `let` names a model: `let {name} = await hub::text::qwen_0_5b`, or `hub::text(\"owner/name\", \"q4_k_m\")` for any model of the hub; other values are named inside a workflow"
+                "line {line}: at the top of a file, `let` names a model: `let {name} = await hub::text::qwen_0_5b`, or `hub::text(\"owner/name\", \"q4_k_m\")` for any model of the hub; another value is named inside a workflow, or given to all of them by an `fn` that takes nothing: `fn {name}() -> Int = 3`, read as `{name}()`"
             ));
         }
         let m = self.hub_model()?;
@@ -10060,7 +10073,33 @@ impl<'s> Parser<'s> {
         }
         // `let id = uuid()`, `let at = now()`: made once, and read back like
         // any other step; unless the program has a function of that name.
-        let what = [Making::Id, Making::Moment, Making::Length]
+        if self.is_kw("random") && matches!(self.peek_n(1), Tok::Sym("(")) && !self.has_fn("random")
+        {
+            self.bump();
+            self.bump();
+            let mut args = vec![];
+            while !self.is_sym(")") {
+                args.push(self.expr()?);
+                if !self.eat_sym(",") {
+                    break;
+                }
+            }
+            self.expect_sym(")")?;
+            if args.len() != 2 || self.goes_on(0) || ty.as_ref().is_some_and(|t| *t != Type::Int) {
+                return Err(format!(
+                    "line {line}: `random` draws one whole number between two, both included, and is a step of its own: `let {name} = random(1, 6)`; what is made of the number is on the next line"
+                ));
+            }
+            return some(Step::Made(Made {
+                name,
+                what: Making::Chance,
+                args,
+                line,
+                num: next_num(n),
+                def: self.fingerprint(start),
+            }));
+        }
+        let what = [Making::Id, Making::Moment, Making::Length, Making::Run]
             .into_iter()
             .find(|w| self.is_kw(w.word()) && !self.has_fn(w.word()));
         if let Some(what) = what.filter(|w| {
@@ -10075,6 +10114,7 @@ impl<'s> Parser<'s> {
             return some(Step::Made(Made {
                 name,
                 what,
+                args: vec![],
                 line,
                 num: next_num(n),
                 def: self.fingerprint(start),

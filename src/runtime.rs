@@ -1163,6 +1163,12 @@ pub struct Runtime<'a, 'h> {
     pub frozen: Option<u64>,
     /// In a test, time is said, not spent: a `wait` returns at once.
     pub no_sleep: bool,
+    /// The test says itself how time goes by (a `later` line): nothing is
+    /// slept through, however short.
+    pub timed: bool,
+    /// How far the clocks of those side by side got: the furthest is where
+    /// this run's stands once they are done.
+    reached: u64,
     /// In a test: the wrong results each task's checks would let through,
     /// written here as the tasks are played.
     pub holes: Option<Arc<Mutex<Vec<Hole>>>>,
@@ -1318,6 +1324,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             skew_ms: 0,
             frozen: None,
             no_sleep: false,
+            timed: false,
+            reached: 0,
             holes: None,
             yields: vec![],
             in_hook: false,
@@ -1615,6 +1623,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             skew_ms: self.skew_ms,
             frozen: self.frozen,
             no_sleep: self.no_sleep,
+            timed: self.timed,
+            reached: self.skew_ms,
             holes: self.holes.clone(),
             yields: vec![],
             in_hook: false,
@@ -4455,8 +4465,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         // what says whether its moment came first.
                         // And past a few seconds where whoever plays this run
                         // comes back to it: a place is for a run at work.
-                        let parked =
-                            long > 3_600_000 || (self.racing && self.no_sleep) || self.leaves(long);
+                        let parked = long > 3_600_000
+                            || ((self.racing || self.timed) && self.no_sleep)
+                            || self.leaves(long);
                         // The moment it ends is written down when it begins:
                         // a run killed while it waits waits only what is left.
                         self.emit(
@@ -4484,7 +4495,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             let mut since_beat = 0;
                             while left > 0 {
                                 let nap = left.min(500);
-                                std::thread::sleep(std::time::Duration::from_millis(nap));
+                                self.halt.rest(nap);
                                 left -= nap;
                                 since_beat += nap;
                                 if since_beat >= 30_000 || left == 0 {
@@ -4494,8 +4505,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 self.stop_here()?;
                             }
                         } else {
-                            let mut beside = self.others.lock().unwrap_or_else(|e| e.into_inner());
-                            beside.slept += left;
+                            // Slept through in a test: its clock moves on.
+                            self.skew_ms += left;
                         }
                         self.emit(&a, &p, "wait.done", 0, json!({"def": w.def}));
                     }
@@ -4737,6 +4748,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 });
                             }
                         });
+                        let clocks = workers.iter().map(|w| w.skew_ms);
+                        self.skew_ms = clocks.fold(self.skew_ms, u64::max);
                         let words: Vec<Word> = workers.into_iter().flat_map(|w| w.words).collect();
                         self.words.extend(words);
                         drop(forks);
@@ -5145,6 +5158,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             forks.iter_mut().map(|h| self.worker(&mut **h)).collect();
                         let beside = self.beside || workers.len() > 1;
                         workers.iter_mut().for_each(|w| w.beside = beside);
+                        let starts = self.skew_ms;
                         std::thread::scope(|sc| {
                             for w in workers.iter_mut() {
                                 let (next, stop, slots, cancelled, run_wide, breaker) =
@@ -5198,6 +5212,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                             }
                                         }
                                         begun[i].store(true, Ordering::SeqCst);
+                                        // Each item's clock starts where the
+                                        // loop's stood, whoever plays it.
+                                        w.reached = w.reached.max(w.skew_ms);
+                                        w.skew_ms = starts;
                                         w.notes_again(kept);
                                         w.begin_item(held, i);
                                         w.scopes.push(HashMap::from([(
@@ -5282,6 +5300,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 });
                             }
                         });
+                        let clocks = workers.iter().map(|w| w.reached.max(w.skew_ms));
+                        self.skew_ms = clocks.fold(self.skew_ms, u64::max);
                         let words: Vec<Word> = workers.into_iter().flat_map(|w| w.words).collect();
                         self.words.extend(words);
                         drop(forks);
@@ -6221,6 +6241,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// address of a file, or a file itself (which is kept): not the path of
     /// one of this machine's.
     pub(crate) fn answer_as(&self, full: &str, v: &Value, ty: &Type) -> Result<Value, String> {
+        // A tool that answers a text answers one: `null`, printed, is not none.
+        let gives = self.file.contract(full).and_then(|c| c.output.as_ref());
+        let ty = match (ty, gives) {
+            (Type::Optional(t), Some(Type::Text)) if v.is_string() => t,
+            _ => ty,
+        };
         let v = expr::conform_answer(v, ty, self.file)?;
         if self.is_elsewhere(full) && self.host.live() {
             if let Some(path) = crate::sent::misplaced(&v, ty, self.file, &|_| false) {
@@ -6473,8 +6499,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // won; what a call does is done, and its answer belongs on record.
         let reads = self.file.contract(full).map(|c| !crate::taint::acts(c));
         let race = (reads == Some(true)).then(|| crate::quiet::Racing::with(&self.halt));
+        let whole = crate::amount::Whole::when(agent.is_none());
         let answer = self.host.tool_keyed(full, args, key);
-        drop(race);
+        drop((race, whole));
         let signed = [
             ("payment.signed", self.host.paid()),
             ("mandate.signed", self.host.signed_for()),
@@ -7187,10 +7214,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let mut left = left;
             while left > 0 {
                 let nap = left.min(500);
-                std::thread::sleep(std::time::Duration::from_millis(nap));
+                self.halt.rest(nap);
                 left -= nap;
                 self.stop_here()?;
             }
+        } else if !self.timed && !self.racing {
+            self.skew_ms += left;
         }
         self.emit(&at, p, "wait.done", 0, json!({"why": "retry"}));
         Ok(())
@@ -9307,11 +9336,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // name around it. It is still judged by its type and by
                     // every `ensure`: reading it is not accepting it.
                     handed_in.push((call.id.clone(), call.name.clone()));
-                    submitted = Some(expr::handed_in(
-                        &call.args,
-                        &t.out_name,
-                        &t.out_type,
-                        self.file,
+                    submitted = Some(nothing_said(
+                        t,
+                        expr::handed_in(&call.args, &t.out_name, &t.out_type, self.file),
                     ));
                     sent_as = call.args.get(&t.out_name).cloned();
                     continue;
@@ -12300,6 +12327,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .filter(|c| c["name"] == "submit")
                 .filter_map(|c| {
                     let v = expr::handed_in(&c["args"], &t.out_name, &t.out_type, self.file);
+                    let v = nothing_said(t, v);
                     let v = expr::read_as(&v, &t.out_type, self.file).unwrap_or(v);
                     (conform(&v, &t.out_type, self.file).is_ok() && empty_text(t, &v).is_none())
                         .then_some(v)
@@ -12739,7 +12767,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     "`{shown}` is its own name (\"{}\"), not a result: write the result itself",
                     text.trim()
                 ));
-                wording.push(echo(&shown, "its own name", &text));
+                // One of many of a list may well be the name of its kind
+                // (the criterion "name"): not asked about again.
+                if at.iter().all(|x| x.parse::<usize>().is_err()) {
+                    wording.push(echo(&shown, "its own name", &text));
+                }
                 continue;
             }
             only = false;
@@ -13292,14 +13324,24 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
         }
         let (mut begun, mut skipped, mut gathered) = (vec![], vec![], vec![]);
-        let (mut lives, mut ready) = (vec![], vec![]);
+        let (mut lives, mut ready, mut refused) = (vec![], vec![], vec![]);
+        // A workflow that cannot take this signal keeps no other from it.
+        let mut refuse = |w: &Workflow, why: String| {
+            eprintln!("leash: signal `{name}`: `{}` does not begin: {why}", w.name);
+            refused.push(json!({"workflow": w.name, "why": why}));
+        };
         for (w, listen) in self.file.listeners(name) {
             if let Some((bound, cond, src)) = &listen.skip {
-                if crate::events::skips(self.file, bound, cond, src, &v)
-                    .map_err(|m| Stop::Failed(format!("`emit {name}`: {m}")))?
-                {
-                    skipped.push(w.name.clone());
-                    continue;
+                match crate::events::skips(self.file, bound, cond, src, &v) {
+                    Ok(false) => {}
+                    Ok(true) => {
+                        skipped.push(w.name.clone());
+                        continue;
+                    }
+                    Err(m) => {
+                        refuse(w, m);
+                        continue;
+                    }
                 }
             }
             if listen.gather.is_some() {
@@ -13321,14 +13363,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     "signals": [{"id": format!("{}-{place}", self.run_id), "at": now_ms() + self.skew_ms, "by": self.run_id}]}),
             };
             // One that lives for it hears the signal itself.
-            let of = self
-                .one_of(w, &req.inputs, &req.id)
-                .map_err(|m| Stop::Failed(format!("`emit {name}`: {m}")))?;
-            if let others::Of::Lives(run) = of {
-                lives.push(json!({"workflow": req.workflow, "run": run}));
-                continue;
+            match self.one_of(w, &req.inputs, &req.id) {
+                Ok(others::Of::Lives(run)) => {
+                    lives.push(json!({"workflow": req.workflow, "run": run}));
+                }
+                Ok(_) => ready.push(req),
+                Err(m) => refuse(w, m),
             }
-            ready.push(req);
         }
         // Whoever begins one may play it here and now: nothing is held then.
         drop(turns);
@@ -13365,6 +13406,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         if !lives.is_empty() {
             data["lives"] = Value::Array(lives);
+        }
+        if !refused.is_empty() {
+            data["refused"] = Value::Array(refused);
         }
         self.emit(a, p, "signal.emitted", 0, data);
         Ok(())
@@ -13953,12 +13997,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
     }
 }
 
-/// Why a text with nothing in it is not a result, where the task's is one:
-/// the task is tried again there, where the agent can be told, and not found
-/// empty three steps on by a check that can only fail the run.
-fn empty_text(t: &Task, v: &Value) -> Option<String> {
-    let text = matches!(
-        t.out_type,
+/// The types whose value is a text.
+fn is_text(t: &Type) -> bool {
+    matches!(
+        t,
         Type::Text
             | Type::Url
             | Type::Audio
@@ -13967,13 +14009,32 @@ fn empty_text(t: &Task, v: &Value) -> Option<String> {
             | Type::Document
             | Type::Model3D
             | Type::File
-    );
-    (!t.allow_empty && text && v.as_str().is_some_and(|s| s.trim().is_empty())).then(|| {
+    )
+}
+
+fn blank(v: &Value) -> bool {
+    v.as_str().is_some_and(|s| s.trim().is_empty())
+}
+
+/// Why a text with nothing in it is not a result, where the task's is one:
+/// the task is tried again there, where the agent can be told, and not found
+/// empty three steps on by a check that can only fail the run.
+fn empty_text(t: &Task, v: &Value) -> Option<String> {
+    (!t.allow_empty && is_text(&t.out_type) && blank(v)).then(|| {
         format!(
             "`{}` is empty: hand in the text itself, not an empty one",
             t.out_name
         )
     })
+}
+
+/// An empty text handed in where there may be none is none: the program has
+/// one way of there being nothing to look for.
+fn nothing_said(t: &Task, v: Value) -> Value {
+    match &t.out_type {
+        Type::Optional(inner) if !t.allow_empty && is_text(inner) && blank(&v) => Value::Null,
+        _ => v,
+    }
 }
 
 /// The fewest words an answer has to be taken as the result it was meant to

@@ -255,6 +255,18 @@ pub fn from_file(file: &File, id: &str) -> Result<Value, String> {
     resolve(file, id, &v)
 }
 
+/// A tenant's share of the server among them all: the quota's `weight`, or
+/// the number its profile holds under the name the quota reads. It is read
+/// as each run is taken up, so a profile changed counts from the next one.
+pub fn share(file: &File, id: &str) -> u64 {
+    let Some(q) = &file.quota else { return 1 };
+    let own = q.weight_of.as_ref().and_then(|name| {
+        let profile = from_file(file, id).ok()?;
+        profile[name.as_str()].as_u64()
+    });
+    own.unwrap_or(q.weight.max(1) as u64).max(1)
+}
+
 /// Whether the program can serve a tenant: it declares no profile, one is
 /// served by a tool, or the file has one that holds.
 pub fn from_file_ok(file: &File, id: &str) -> bool {

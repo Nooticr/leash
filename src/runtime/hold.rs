@@ -410,10 +410,45 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 self.stop_here()?;
                 let value = match u.what {
                     Making::Moment => Value::from(crate::keep::stamp(self.clock())),
-                    Making::Id => Value::from(match self.host.id_given(&u.name) {
-                        Some(said) => said,
-                        None => self.new_id(&a)?,
-                    }),
+                    Making::Id => self.said_or(u, |me| me.new_id(&a).map(Value::from))?,
+                    Making::Run => self.said_or(u, |me| {
+                        // One of a test has no name of its own to keep.
+                        Ok(Value::from(match me.no_sleep {
+                            true => me.new_id(&a)?,
+                            false => me.own_id(),
+                        }))
+                    })?,
+                    Making::Chance => {
+                        let mut ends = [0i64; 2];
+                        for (end, e) in ends.iter_mut().zip(&u.args) {
+                            let v = self.eval(e).map_err(Stop::Failed)?;
+                            *end = v.as_i64().ok_or_else(|| {
+                                Stop::Failed(format!(
+                                    "`random` draws between two whole numbers, not {v}"
+                                ))
+                            })?;
+                        }
+                        let [low, high] = ends;
+                        if low > high {
+                            return Err(Stop::Failed(format!(
+                                "`random({low}, {high})`: there is no number between them"
+                            )));
+                        }
+                        let v = self.said_or(u, |me| {
+                            let seed = me.no_sleep.then(|| me.seed(&a));
+                            let n = crate::uuid::between(low, high, seed.as_deref());
+                            n.map(Value::from)
+                                .map_err(|m| Stop::Failed(format!("`random`: {m}")))
+                        })?;
+                        let drawn = v.as_i64().is_some_and(|n| (low..=high).contains(&n));
+                        if !drawn {
+                            return Err(Stop::Failed(format!(
+                                "the test gives `{}` {v}, which `random({low}, {high})` never draws",
+                                u.name
+                            )));
+                        }
+                        v
+                    }
                     Making::Length => Value::from(self.journal.with(|j| j.events.len())),
                 };
                 self.emit(
@@ -430,28 +465,38 @@ impl<'a, 'h> Runtime<'a, 'h> {
         Ok(())
     }
 
-    fn new_id(&self, a: &str) -> R<String> {
-        // In a test, the same each time: what it is compared with
-        // (`leash test --snapshots`) is written down once.
-        // Not of the run's own id, which is new at each play: of what began
-        // it, which is written in the test.
-        let seed = self.no_sleep.then(|| {
-            let began = self.journal.with(|j| {
-                j.of_kind("run.started")
-                    .next()
-                    .map(|e| e["data"].clone())
-                    .unwrap_or_default()
-            });
-            let from = &began["origin"];
-            json!([
-                a,
-                began["workflow"],
-                began["inputs"],
-                from["step"],
-                from["signal"]
-            ])
-            .to_string()
+    /// What the test says is made here, else what is made.
+    fn said_or(&mut self, u: &Made, make: impl Fn(&Self) -> R<Value>) -> R<Value> {
+        match self.host.id_given(&u.name) {
+            Some(said) => Ok(said),
+            None => make(self),
+        }
+    }
+
+    /// What chance is made from in a test, the same each time: what it is
+    /// compared with (`leash test --snapshots`) is written down once. Not
+    /// the run's own id, which is new at each play: what began it, which is
+    /// written in the test.
+    fn seed(&self, a: &str) -> String {
+        let began = self.journal.with(|j| {
+            j.of_kind("run.started")
+                .next()
+                .map(|e| e["data"].clone())
+                .unwrap_or_default()
         });
+        let from = &began["origin"];
+        json!([
+            a,
+            began["workflow"],
+            began["inputs"],
+            from["step"],
+            from["signal"]
+        ])
+        .to_string()
+    }
+
+    fn new_id(&self, a: &str) -> R<String> {
+        let seed = self.no_sleep.then(|| self.seed(a));
         let at = match (self.no_sleep, self.frozen) {
             (true, None) => 0,
             _ => self.clock(),

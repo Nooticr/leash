@@ -57,9 +57,9 @@ main(kind: Kind = "bug") {
 ```
 
 ```text
-main.leash:4:3: "bugg" is not a Kind: it is one of "billing", "bug", "question"
+main.leash:4:6: "bugg" is not a Kind: it is one of "billing", "bug", "question"
        4 |   if kind == "bugg" { say "x" }
-         |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+         |      ^^^^^^^^^^^^^^
 1 error(s): nothing was run
 ```
 

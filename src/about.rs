@@ -1,0 +1,240 @@
+//! Which expression an error of the types is about, so that it is shown
+//! there. An expression keeps no place of its own: it is known by its words
+//! in the order they are written, and found again by them in the source.
+
+use crate::ast::{Arg, Block, Expr, Pattern, StructItem};
+use crate::lexer::Tok;
+use serde_json::Value;
+use std::cell::RefCell;
+
+#[derive(Clone, Debug, PartialEq)]
+enum Word {
+    Name(String),
+    Number(String),
+    /// A text, whatever it holds.
+    Text,
+}
+
+struct Said {
+    line: usize,
+    message: String,
+    words: Vec<Word>,
+}
+
+thread_local! {
+    static SAID: RefCell<Vec<Said>> = const { RefCell::new(vec![]) };
+}
+
+/// Every place known so far is of a program read before.
+pub(crate) fn begin() {
+    SAID.with(|s| s.borrow_mut().clear());
+}
+
+/// The error `line N: message` came up in `e`: the innermost says so first.
+pub(crate) fn note(error: &str, e: &Expr) {
+    let Some((line, message)) = parts(error) else {
+        return;
+    };
+    SAID.with(|s| {
+        let mut s = s.borrow_mut();
+        if s.iter().any(|x| x.line == line && x.message == message) {
+            return;
+        }
+        let mut words = vec![];
+        if put(e, &mut words).is_none() {
+            words.clear();
+        }
+        s.push(Said {
+            line,
+            message: message.to_string(),
+            words,
+        });
+    });
+}
+
+fn parts(error: &str) -> Option<(usize, &str)> {
+    let (line, message) = error.strip_prefix("line ")?.split_once(": ")?;
+    Some((line.parse::<usize>().ok()? % crate::FILE_SPAN, message))
+}
+
+/// The bytes of `all` the error is about, said of `line` of it.
+pub(crate) fn stretch(all: &str, line: usize, message: &str) -> Option<(usize, usize)> {
+    let words = SAID.with(|s| {
+        let s = s.borrow();
+        let one = s.iter().find(|x| x.line == line && x.message == message)?;
+        (!one.words.is_empty()).then(|| one.words.clone())
+    })?;
+    let from = match line {
+        0 | 1 => 0,
+        n => all.match_indices('\n').nth(n - 2)?.0 + 1,
+    };
+    // A text left open further down does not hide what stands before it.
+    let toks = crate::lexer::lex(&all[from..]).ok()?;
+    let mut read: Vec<(Word, usize, usize)> = vec![];
+    let mut depth = 0i64;
+    for (i, t) in toks.iter().enumerate() {
+        let word = match &t.tok {
+            // `shapes::Order`: its last name says which it is.
+            Tok::Ident(_) if matches!(toks.get(i + 1).map(|t| &t.tok), Some(Tok::Sym("::"))) => {
+                continue
+            }
+            Tok::Ident(n) => Word::Name(n.clone()),
+            Tok::Int(n) => Word::Number(n.to_string()),
+            Tok::Dec(n) | Tok::Dur(n) => Word::Number(n.clone()),
+            Tok::Str(_) => Word::Text,
+            Tok::Sym("{") => {
+                depth += 1;
+                continue;
+            }
+            Tok::Sym("}") => {
+                depth -= 1;
+                // Past the end of what the line opens, or stands in.
+                let next = toks.get(i + 1).map_or(0, |n| n.line);
+                if depth < 0 || depth == 0 && next != t.line {
+                    break;
+                }
+                continue;
+            }
+            _ => continue,
+        };
+        read.push((word, from + t.start, from + t.end));
+    }
+    let at = read
+        .windows(words.len())
+        .position(|w| w.iter().zip(&words).all(|((a, ..), b)| a == b))?;
+    Some((read[at].1, read[at + words.len() - 1].2))
+}
+
+fn last(name: &str) -> Word {
+    Word::Name(name.rsplit("::").next().unwrap_or(name).to_string())
+}
+
+/// The words of an expression as they are written. None where the parser
+/// made it of something else.
+fn put(e: &Expr, out: &mut Vec<Word>) -> Option<()> {
+    let block = |b: &Block, out: &mut Vec<Word>| {
+        for (name, e) in &b.lets {
+            out.push(Word::Name("let".into()));
+            out.push(last(name));
+            put(e, out)?;
+        }
+        put(&b.value, out)
+    };
+    match e {
+        Expr::Lit(Value::String(_)) | Expr::Str(_) => out.push(Word::Text),
+        Expr::Lit(Value::Number(n)) => {
+            out.push(Word::Number(n.to_string().trim_start_matches('-').into()))
+        }
+        Expr::Lit(Value::Bool(b)) => out.push(Word::Name(b.to_string())),
+        Expr::Lit(Value::Null) => out.push(Word::Name("none".into())),
+        Expr::Lit(_) => return None,
+        Expr::Var(n) if n == crate::parser::MAYBE => {}
+        Expr::Var(n) => out.push(last(n)),
+        Expr::Field(of, name) => {
+            put(of, out)?;
+            match name.bytes().all(|b| b.is_ascii_digit()) {
+                true => out.push(Word::Number(name.clone())),
+                false => out.push(last(name)),
+            }
+        }
+        Expr::Call(of, name, args) => {
+            put(of, out)?;
+            out.push(last(name));
+            for a in args {
+                match a {
+                    Arg::Expr(e) => put(e, out)?,
+                    Arg::Lambda(name, e) => lambda(name, e, out)?,
+                }
+            }
+        }
+        Expr::Not(x) | Expr::Neg(x) => put(x, out)?,
+        Expr::Binary(l, _, r) => {
+            put(l, out)?;
+            put(r, out)?;
+        }
+        Expr::Struct(name, items) => {
+            if !name.is_empty() {
+                out.push(last(name));
+            }
+            for it in items {
+                match it {
+                    StructItem::Spread(e) => put(e, out)?,
+                    StructItem::Field(name, e) => {
+                        out.push(last(name));
+                        put(e, out)?;
+                    }
+                }
+            }
+        }
+        Expr::List(all) | Expr::Tuple(all) => all.iter().try_for_each(|x| put(x, out))?,
+        Expr::Rule(name, all) => {
+            out.push(last(name));
+            all.iter().try_for_each(|x| put(x, out))?;
+        }
+        Expr::If(cond, yes, no) => {
+            out.push(Word::Name("if".into()));
+            put(cond, out)?;
+            block(yes, out)?;
+            out.push(Word::Name("else".into()));
+            block(no, out)?;
+        }
+        // `lead?.company`.
+        Expr::Match(of, arms, _) => match &arms[..] {
+            [_, there] if there.pats == [Pattern::Bind(crate::parser::MAYBE.into())] => {
+                put(of, out)?;
+                put(&there.body.value, out)?;
+            }
+            _ => return None,
+        },
+        Expr::Check(..) | Expr::Agent(_) => return None,
+    }
+    Some(())
+}
+
+/// `x => ...`, and `(lead, score) => ...`, which is read as a `match`.
+fn lambda(name: &str, e: &Expr, out: &mut Vec<Word>) -> Option<()> {
+    if let Expr::Match(of, arms, None) = e {
+        if let (Expr::Var(n), [arm]) = (of.as_ref(), &arms[..]) {
+            if let ([Pattern::Tuple(parts)], true) = (&arm.pats[..], n == name) {
+                for p in parts {
+                    match p {
+                        Pattern::Bind(n) => out.push(last(n)),
+                        Pattern::Wild => out.push(Word::Name("_".into())),
+                        _ => return None,
+                    }
+                }
+                return put(&arm.body.value, out);
+            }
+        }
+    }
+    out.push(last(name));
+    put(e, out)
+}
+
+#[cfg(test)]
+mod tests {
+    /// The program's one error, shown: its line, and what is marked there.
+    fn marked(src: &str) -> (usize, String) {
+        let dir = std::env::temp_dir().join(format!("leash-about-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("main.leash");
+        std::fs::write(&path, src).unwrap();
+        let report = crate::analyze::analyze(&path.to_string_lossy());
+        let d = &report.diagnostics[0];
+        let row = src.lines().nth(d.line - 1).unwrap();
+        let chars: Vec<char> = row.chars().collect();
+        let part = chars[d.column - 1..d.end_column - 1].iter().collect();
+        std::fs::remove_dir_all(&dir).unwrap();
+        (d.line, part)
+    }
+
+    #[test]
+    fn the_mark_is_on_what_is_wrong_and_not_on_the_same_word_before_it() {
+        let two = "type C { t: Text, cells: List<Text> }\nfn f(cs: List<C>) -> Int {\n  let a = cs.map(c => c.t.len).max ?? 0\n  let b = cs.first?.cells.len ?? 0\n  a + b\n}\nmain() -> Int { return f([]) }\n";
+        assert_eq!(marked(two), (4, ".len".to_string()));
+        let one = "main(a: Text = \"x\", b: Text? = none) -> Bool {\n  return a == \"x\" && (b == \"y\")\n}\n";
+        assert_eq!(marked(one).0, 2);
+        let split = "main(a: Text = \"x\", b: Text? = none) -> Bool {\n  return a == \"x\"\n    && b == \"y\"\n}\n";
+        assert_eq!(marked(split), (3, "==".to_string()));
+    }
+}

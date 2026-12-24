@@ -795,7 +795,7 @@ impl Host for TestHost<'_> {
         text_in(self.file, &e, scope).ok()
     }
 
-    fn id_given(&mut self, name: &str) -> Option<String> {
+    fn id_given(&mut self, name: &str) -> Option<Value> {
         let e = self.test.steps.iter().find_map(|s| match s {
             TestStep::Given(n, e) if n == name => Some(e),
             _ => None,
@@ -805,8 +805,8 @@ impl Host for TestHost<'_> {
         let n = asked.entry(format!("given\u{0}{name}")).or_default();
         *n += 1;
         match eval_in(self.file, e, &Value::Null).ok()? {
-            Value::Array(all) => all.get(*n - 1)?.as_str().map(String::from),
-            v if *n == 1 => v.as_str().map(String::from),
+            Value::Array(all) => all.get(*n - 1).cloned(),
+            v if *n == 1 => Some(v),
             _ => None,
         }
     }
@@ -1612,6 +1612,8 @@ struct World {
     snapshots: Vec<(String, usize)>,
     /// The runs before this one that still wait.
     asleep: Vec<Asleep>,
+    /// The test says how time goes by (`later`): every `wait` takes its time.
+    timed: bool,
     /// What the run before this one put on record.
     above: Vec<Value>,
 }
@@ -1633,6 +1635,8 @@ struct Asleep {
     inbox: Arc<crate::inbox::MemoryInbox>,
     /// The moment it began: what went by since is its own `later`.
     began: u64,
+    /// How far its own clock got: past what it slept through.
+    skew: u64,
     watched: Arc<crate::events::MemorySeen>,
     trials: crate::trial::Take,
     /// The signals it could hear, and where the clock stood, when it was
@@ -1655,6 +1659,7 @@ struct With<'a, 'f> {
     /// The inbox of the run being played, and the moment it began.
     inbox: Arc<crate::inbox::MemoryInbox>,
     began: u64,
+    timed: bool,
 }
 
 /// Plays on the runs that still wait, for as long as one of them has a signal
@@ -1724,9 +1729,11 @@ fn wake(asleep: &mut [Asleep], with: &With, skew: u64) -> Vec<String> {
         rt.frozen = Some(one.began);
         rt.trials = one.trials.clone();
         rt.origin = one.origin.clone();
-        rt.skew_ms = now.saturating_sub(one.began);
+        rt.skew_ms = now.saturating_sub(one.began).max(one.skew);
         rt.no_sleep = true;
+        rt.timed = with.timed;
         one.outcome = rt.launch(wf, &one.inputs, &one.context, &test.role);
+        one.skew = rt.skew_ms;
         rt.stands_now();
         one.journal = rt.into_journal();
         unscripted.extend(host.unscripted.lock().unwrap().drain(..));
@@ -1739,23 +1746,53 @@ fn wake(asleep: &mut [Asleep], with: &With, skew: u64) -> Vec<String> {
 /// goes by at once. A watcher that looks each minute is not played for a month.
 const MOST_STOPS: usize = 200;
 
+/// How many short waits of a race go by with no `later`, at most: one that
+/// looks each second for ever is left waiting.
+const MOST_BY_THEMSELVES: usize = 2_000;
+
 /// How long until the next moment a run waits for: a `wait`, an answer that
 /// takes its time, the end of a question or of a wait for a signal.
+///
+/// None at all is `0`: a moment a hair after the one before it came while the
+/// run was played, and the run has yet to go on from it.
 fn next_moment(journal: &Journal, now: u64) -> Option<u64> {
     let stands = crate::standing(journal, "").ok()?;
     let at = stands["wakes_at"].as_u64()?;
-    at.checked_sub(now).filter(|ms| *ms > 0)
+    Some(at.saturating_sub(now))
+}
+
+/// Whether the test had an answer take its time (`takes 20m`): it is a
+/// `later` that lets that go by, and the waits beside it.
+fn is_awaited(journal: &Journal) -> bool {
+    let mut all = journal.events.iter();
+    all.any(|e| e["kind"] == "wait.started" && e["data"]["why"] == "answer")
+}
+
+/// What tells a question or a pause from another: its place, and the round.
+fn place_of(e: &Value) -> Value {
+    json!([e["addr"], e["data"]["id"], e["round"]])
+}
+
+/// What a run waits for now.
+fn open_now(journal: &Journal) -> Vec<Value> {
+    let asked = journal.pending();
+    let waits = crate::inbox::open_waits(&journal.events);
+    asked.iter().chain(&waits).map(place_of).collect()
 }
 
 /// Whether the lines before the next `later` are for what the run waits for
-/// now: a question they answer, a signal they send.
-fn is_for_these(lines: &[TestStep], journal: &Journal) -> bool {
-    let asked = journal.pending();
+/// now, and did not when the time began to go by (`before`): a question they
+/// answer, a signal they send.
+fn is_for_these(lines: &[TestStep], journal: &Journal, before: &[Value]) -> bool {
+    let came = |e: &Value| !before.contains(&place_of(e));
+    let mut asked = journal.pending();
+    asked.retain(came);
     let asks = |name: &str| {
         let mut all = asked.iter();
         all.any(|a| step_name(a["path"].as_str().unwrap_or("")) == name)
     };
-    let waits = crate::inbox::open_waits(&journal.events);
+    let mut waits = crate::inbox::open_waits(&journal.events);
+    waits.retain(came);
     let hears = |name: &str| waits.iter().any(|w| w["signal"] == name);
     let mut lines = lines.iter();
     lines
@@ -1862,7 +1899,7 @@ impl crate::inbox::Inbox for Beside {
 
 /// What an attempt, or a candidate, took of the script is a run's own.
 fn a_runs_own(key: &str) -> bool {
-    key.ends_with("\u{0}again") || key.ends_with("\u{0}candidate")
+    key.ends_with("\u{0}again") || key.ends_with("\u{0}candidate") || key.starts_with("given\u{0}")
 }
 
 /// A test, played: each of its runs in turn, on what the ones before it left.
@@ -1878,6 +1915,13 @@ fn play<'f>(
         snapshots: crate::snapshot::of_test(test),
         ..Default::default()
     };
+    world.timed = test
+        .then
+        .iter()
+        .flat_map(|t| &t.steps)
+        .chain(&test.steps)
+        .any(|s| matches!(s, TestStep::Later(_)))
+        || tape.as_ref().is_some_and(|t| t.lock().unwrap().timed());
     if world.last {
         return play_run(file, plan, test, debug, tape, &mut world);
     }
@@ -2052,8 +2096,17 @@ fn play_run<'f>(
                     } else if !file.context.contains(name) {
                         // An id the run makes, handed out as it is made.
                         let texts = v.as_array().map_or(vec![&v], |a| a.iter().collect());
-                        if texts.is_empty() || !texts.iter().all(|t| t.is_string()) {
-                            let why = "an id is a Text, or a list of them for the ones it makes one after the other";
+                        let drawn =
+                            crate::memory::made(file, name) == Some(crate::ast::Making::Chance);
+                        let fits = |v: &&Value| match drawn {
+                            true => v.is_i64(),
+                            false => v.is_string(),
+                        };
+                        if texts.is_empty() || !texts.iter().all(fits) {
+                            let why = match drawn {
+                                true => "`random` draws an Int: one, or a list of them for the ones it draws one after the other",
+                                false => "an id is a Text, or a list of them for the ones it makes one after the other",
+                            };
                             fail(&mut report, format!("given `{name}`: {why}"));
                         }
                     } else {
@@ -2327,10 +2380,14 @@ fn play_run<'f>(
         said: said.clone(),
         inbox: own_inbox.clone(),
         began: start,
+        timed: world.timed,
     };
     // The `later` under way: its line, what is left of it, and how often time
-    // has stopped on the way.
-    let mut going: Option<(usize, u64, usize)> = None;
+    // has stopped on the way, and what the run waited for as it began.
+    let mut going: Option<(usize, u64, usize, Vec<Value>)> = None;
+    let mut by_themselves = 0usize;
+    // What was on record when a moment was last looked for.
+    let mut due_at: Option<usize> = None;
     // Run, answer what the test answers, resume: as a real run would be.
     loop {
         // The runs before this one whose time has come go on first.
@@ -2371,7 +2428,10 @@ fn play_run<'f>(
         rt.halt_on(stopper.halt());
         rt.skew_ms = skew;
         rt.no_sleep = true;
+        rt.timed = world.timed;
         outcome = rt.launch(wf, &inputs, &context, &test.role);
+        // What it slept through has gone by for everything that follows.
+        let mut slept = rt.skew_ms;
         rt.stands_now();
         journal = rt.into_journal();
         called.append(&mut host.called.lock().unwrap());
@@ -2422,11 +2482,14 @@ fn play_run<'f>(
             rt.origin = child.0.origin.clone();
             rt.skew_ms = skew;
             rt.no_sleep = true;
+            rt.timed = world.timed;
             child.2 = rt.launch(wf, &json!({}), &json!({}), &child.0.role);
+            slept = slept.max(rt.skew_ms);
             rt.stands_now();
             child.1 = rt.into_journal();
             called.append(&mut host.called.lock().unwrap());
         }
+        skew = slept;
         // What this run gave, the ones that wait hear at once.
         for t in wake(&mut world.asleep, &with, skew) {
             if !unscripted.contains(&t) {
@@ -2471,20 +2534,46 @@ fn play_run<'f>(
             all.extend(children.iter().map(|c| next_moment(&c.1, now)));
             let asleep = world.asleep.iter();
             all.extend(asleep.map(|a| next_moment(&a.journal, now + start - a.began)));
-            all.into_iter().flatten().min()
+            // One that is past is gone on from, once: a run that stands at it
+            // all the same has nothing more to do for it.
+            let past = due_at.replace(on_record) != Some(on_record);
+            let ahead = all.into_iter().flatten().filter(|ms| *ms > 0 || past);
+            ahead.min()
         };
+        // Ways of a race that stand at moments alone, all within the hour, in
+        // a test that says nothing of the time: the nearest comes, as a short
+        // wait goes by. Not where somebody might be heard before it.
+        let nobody = |j: &Journal| {
+            let mut waits = crate::inbox::open_waits(&j.events).into_iter();
+            j.pending().is_empty() && !waits.any(|w| w["signal"].is_string()) && !is_awaited(j)
+        };
+        let by_itself = !world.timed
+            && tape.is_none()
+            && by_themselves < MOST_BY_THEMSELVES
+            && nobody(&journal)
+            && children.iter().all(|c| nobody(&c.1))
+            && world.asleep.is_empty();
+        if let Some(by) = next.filter(|ms| by_itself && *ms <= 3_600_000) {
+            by_themselves += 1;
+            skew += by;
+            journal.rewind();
+            for child in children.iter_mut() {
+                child.1.rewind();
+            }
+            continue;
+        }
         let stop_after = move |left: u64, stops: usize| {
             next.filter(|ms| *ms <= left && stops < MOST_STOPS)
                 .unwrap_or(left)
         };
-        if let Some((line, left, stops)) = going.take() {
+        if let Some((line, left, stops, before)) = going.take() {
             // One off a recorded run stands after the test's own lines.
             let after = test.steps.get(line + 1..).unwrap_or(&[]);
-            if !is_for_these(after, &journal) {
+            if !is_for_these(after, &journal, &before) {
                 let by = stop_after(left, stops);
                 skew += by;
                 if by < left {
-                    going = Some((line, left - by, stops + 1));
+                    going = Some((line, left - by, stops + 1, before));
                 }
                 journal.rewind();
                 for child in children.iter_mut() {
@@ -2560,7 +2649,7 @@ fn play_run<'f>(
                         let by = stop_after(long, 0);
                         skew += by;
                         if by < long {
-                            going = Some((i, long - by, 1));
+                            going = Some((i, long - by, 1, open_now(&journal)));
                         }
                     }
                     break;
@@ -3198,6 +3287,14 @@ fn play_run<'f>(
                     ))
                 }
             }
+            // `result == none` holds of a run that returned none, and not of
+            // one that never came to its end.
+            Expectation::Expr(x, src) if state != "done" && reads_result(x) => {
+                Some(match reason.is_empty() {
+                    true => format!("expected {src}, the run is {state}"),
+                    false => format!("expected {src}, the run is {state} ({reason})"),
+                })
+            }
             Expectation::Expr(x, src) => match eval_in(file, x, &scope_now()) {
                 Ok(Value::Bool(true)) => None,
                 // What was compared, beside what was written: `result` is
@@ -3234,11 +3331,6 @@ fn play_run<'f>(
                     })
                 }
                 Ok(v) => Some(format!("expected {src}, it is {v}")),
-                // A run that did not come to its end has no `result`: why it
-                // did not is what the reader is after.
-                Err(_) if state != "done" && reads_result(x) => {
-                    Some(format!("expected {src}, the run is {state} ({reason})"))
-                }
                 Err(m) => Some(format!("expected {src}: {m}")),
             },
             Expectation::Told(task, text) => {
@@ -3343,6 +3435,7 @@ fn play_run<'f>(
             looked_at: (vec![], clock_now),
             inbox: own_inbox,
             began: start,
+            skew,
             watched,
             trials: takes,
             outcome,

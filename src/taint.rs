@@ -1942,13 +1942,19 @@ impl<'f> Taint<'f> {
                     }
                 }
                 // Made by the engine: nobody outside wrote it.
-                Step::Made(u) => self.bind(
-                    &u.name,
-                    V {
-                        t: T::default(),
-                        ty: Some(Type::Text),
-                    },
-                ),
+                Step::Made(u) => {
+                    self.line = u.line;
+                    for e in &u.args {
+                        self.ev(e, &mut vec![]);
+                    }
+                    self.bind(
+                        &u.name,
+                        V {
+                            t: T::default(),
+                            ty: Some(u.what.ty()),
+                        },
+                    )
+                }
                 Step::Ensure(..)
                 | Step::Say(_)
                 | Step::Wait(_)

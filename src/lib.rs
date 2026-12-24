@@ -6,7 +6,9 @@
 //! ([`serve::serve`]).
 
 pub mod a2a;
+mod about;
 pub mod access;
+mod amount;
 pub mod analyze;
 pub mod ap2;
 pub mod ast;
@@ -4263,9 +4265,22 @@ pub struct Received {
     /// The workflows whose run for what the signal is of lives already (`one
     /// per`), each with that run: it hears the signal, and none is begun.
     pub lives: Vec<(String, String)>,
+    /// The workflows that cannot take this signal, each with why: what it is
+    /// `one per` is empty in it. The others are begun all the same.
+    pub refused: Vec<(String, String)>,
     /// The journals of runs that wait for this signal and have not taken it:
     /// each is to be played now.
     pub waiting: Vec<PathBuf>,
+}
+
+impl Received {
+    /// Whether no workflow and no run takes it.
+    pub fn nobody(&self) -> bool {
+        self.begun.is_empty()
+            && self.waiting.is_empty()
+            && self.gathered.is_empty()
+            && self.lives.is_empty()
+    }
 }
 
 /// The id of the run a signal from outside begins: made from the signal's, so
@@ -4332,18 +4347,35 @@ pub fn receive_signal_at(
         }
     }
     let (mut begun, mut skipped, mut gathered, mut urgent) = (vec![], vec![], vec![], vec![]);
-    let mut lives = vec![];
+    let (mut lives, mut refused) = (vec![], vec![]);
+    let mut refuse = |w: &ast::Workflow, why: String| {
+        eprintln!(
+            "leash: signal `{signal}`: `{}` does not begin: {why}",
+            w.name
+        );
+        refused.push((w.name.clone(), why));
+    };
     for (w, listen) in program.file.listeners(signal) {
         if let Some((bound, cond, src)) = &listen.skip {
-            if events::skips(&program.file, bound, cond, src, value)? {
-                skipped.push(w.name.clone());
-                continue;
+            match events::skips(&program.file, bound, cond, src, value) {
+                Ok(false) => {}
+                Ok(true) => {
+                    skipped.push(w.name.clone());
+                    continue;
+                }
+                Err(m) => {
+                    refuse(w, m);
+                    continue;
+                }
             }
         }
         if listen.gather.is_some() {
             if let Some((bound, cond, src)) = &listen.urgent {
-                if events::urgent(&program.file, bound, cond, src, value)? {
-                    urgent.push(w.name.clone());
+                match events::urgent(&program.file, bound, cond, src, value) {
+                    Ok(true) => urgent.push(w.name.clone()),
+                    Ok(false) => {}
+                    // It waits with the others of its window.
+                    Err(m) => eprintln!("leash: signal `{signal}`: `{}`: {m}", w.name),
                 }
             }
             gathered.push(w.name.clone());
@@ -4353,10 +4385,16 @@ pub fn receive_signal_at(
         let inputs = serde_json::json!({w.params[0].name.clone(): value});
         // One that lives for it hears the signal itself, or leaves it to the
         // run that comes after it.
-        let one = others::begins(&program.file, &w.name, &inputs, runs, &run, inbox::now_ms())?;
-        if let Some(living) = one {
-            lives.push((w.name.clone(), living));
-            continue;
+        match others::begins(&program.file, &w.name, &inputs, runs, &run, inbox::now_ms()) {
+            Ok(None) => {}
+            Ok(Some(living)) => {
+                lives.push((w.name.clone(), living));
+                continue;
+            }
+            Err(m) => {
+                refuse(w, m);
+                continue;
+            }
         }
         begun.push(runtime::Spawn {
             id: run,
@@ -4372,6 +4410,7 @@ pub fn receive_signal_at(
     Ok(Received {
         waiting: inbox::waiting_for(runs, &sig),
         lives,
+        refused,
         signal: sig,
         duplicate: !kept,
         begun,

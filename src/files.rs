@@ -314,6 +314,37 @@ pub(crate) fn read_text(root: &Path, given: &str) -> Result<String, String> {
     text_of(given, bytes)
 }
 
+/// The lines a step asked for, all of them.
+fn part_of(given: &str, t: &str, from: Option<i64>, count: Option<i64>) -> Result<String, String> {
+    let (start, want) = lines_asked(given, t.lines().count(), from, count)?;
+    let part: Vec<&str> = t.lines().skip(start).take(want).collect();
+    Ok(part.join("\n"))
+}
+
+/// How many lines come before the first one asked for, and how many are.
+fn lines_asked(
+    given: &str,
+    total: usize,
+    from: Option<i64>,
+    count: Option<i64>,
+) -> Result<(usize, usize), String> {
+    let from = from.unwrap_or(1);
+    if from < 1 {
+        return Err("`from_line` counts from 1, the first line".into());
+    }
+    if count.is_some_and(|n| n < 1) {
+        return Err("`lines` is how many lines to read: 1 or more".into());
+    }
+    let start = (from - 1) as usize;
+    if start > 0 && start >= total {
+        return Err(format!(
+            "`{given}` has {total} lines: from_line {from} is past its end"
+        ));
+    }
+    let left = total - start;
+    Ok((start, count.map_or(left, |n| (n as usize).min(left))))
+}
+
 /// The part of a text asked for, by its lines: from `from` (the first is
 /// 1), `count` of them (all to the end when None). Each line as `show`
 /// writes it, and the whole cut at `MOST_TEXT` characters on a line's end.
@@ -330,20 +361,7 @@ pub(crate) fn lines_of(
 ) -> Result<String, String> {
     let all: Vec<&str> = t.lines().collect();
     let total = all.len();
-    let from = from.unwrap_or(1);
-    if from < 1 {
-        return Err("`from_line` counts from 1, the first line".into());
-    }
-    if count.is_some_and(|n| n < 1) {
-        return Err("`lines` is how many lines to read: 1 or more".into());
-    }
-    let start = (from - 1) as usize;
-    if start > 0 && start >= total {
-        return Err(format!(
-            "`{given}` has {total} lines: from_line {from} is past its end"
-        ));
-    }
-    let want = count.map_or(total - start, |n| (n as usize).min(total - start));
+    let (start, want) = lines_asked(given, total, from, count)?;
     let mut out = String::new();
     let mut size = 0;
     let mut shown = 0;
@@ -374,7 +392,8 @@ pub(crate) fn lines_of(
     let last = start + shown;
     if shown < want || (tell_rest && last < total) {
         out.push_str(&format!(
-            "\n… (lines {from}-{last} of {total}: read on with from_line: {})",
+            "\n… (lines {}-{last} of {total}: read on with from_line: {})",
+            start + 1,
             last + 1
         ));
     }
@@ -444,8 +463,12 @@ pub fn call(
             let given = text("path");
             let t = read_text(root, &given)?;
             let (from, count) = (number(args, "from_line"), number(args, "lines"));
-            if from.is_none() && count.is_none() && t.chars().count() <= MOST_TEXT {
+            let whole = crate::amount::whole();
+            if from.is_none() && count.is_none() && (whole || t.chars().count() <= MOST_TEXT) {
                 return Ok(json!(t));
+            }
+            if whole {
+                return part_of(&given, &t, from, count).map(Value::String);
             }
             lines_of(&given, &t, from, count, usize::MAX, false, |_, l| {
                 l.to_string()

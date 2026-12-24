@@ -349,7 +349,8 @@ fn readable(got: &Got) -> Result<String, String> {
 /// The text cut to what an agent is given, saying so.
 fn cut(text: String) -> String {
     let count = text.chars().count();
-    if count <= MOST_TEXT {
+    // The page itself is at most 10 MB.
+    if count <= MOST_TEXT || crate::amount::whole() {
         return text;
     }
     let kept: String = text.chars().take(MOST_TEXT).collect();

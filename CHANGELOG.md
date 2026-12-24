@@ -37,6 +37,41 @@ that takes a file, nor one whose agents are shown a caller's text and can see pi
   `refused skip` is told so, with the reason, and goes on; its attempt failed before.
 - When one turn asks for several calls (`refused skip`), each goes out once it has its yes, not when the last is decided.
 
+**A number drawn, the run's own name, and two moments put in order.**
+- `let n = random(1, 6)` draws a whole number, both ends included, and `let me = run_id()` is the name the server and
+  `leash status` know the run by. Both are on the journal and read back when the run is played again, as `uuid()` is.
+  A test says what they give: `given n = 4`.
+- `a.is_before(b)` for two dates or two moments, and `a.seconds_until(b)`. The compiler's advice was
+  `a.minutes_until(b) > 0`, which is false when `b` is thirty seconds later.
+- `quota { weight tenant.share }`: a tenant's share of the server, read from its own profile. There was one number for all.
+
+**A step of the program is given all of what a tool answers, or fails.** `read_file`, `run_python`, a program of `tools host`
+and a web page were cut for the program as for a model, at 64 KB to 200,000 characters, with the notice inside the value. A
+`call` now takes up to 10 MB and says so past it. A model is given the beginning, as before.
+- A tool declared `-> File` keeps any answer as a file (a CSV, a JSON, an archive), up to 512 MB. A CSV was taken for the file's *path*.
+- A tool that gives a `Text?` and answers `null` gives `none`, not the text "null"; a field left out equals one that is `none`.
+- A model server that answers whole where a stream was asked for is read. The turn was asked again until the task failed.
+- An empty text handed in for a `Text?` is `none`. It was refused, or kept as `""`.
+
+**Fixed in runs that hear each other.**
+- With `one per`, a run that hands over (`begin again`) was for a moment "not there" to who asked its `status`, and a
+  signal that arrived in that moment waited for the next. It is there throughout, and hears it at once.
+- One listener that cannot begin (its `one per` is empty) kept the others from their signal. They begin, and the answer to the
+  signal says which did not and why.
+- A way of a `race` that only waits is looked at when its moment comes: up to 2 s late before. A `call` let go of because
+  another way won is stopped, not failed, so its workflow's `on cancel` plays.
+- `HttpReply` under `reply: json` sends JSON as JSON, where it was a text that held it. A JSON body under the name of a
+  form (`curl -d '{...}'`) is read.
+
+**Tests.**
+- **A `wait` of an hour or less moves the test's clock, in a `race` too.** It went by and `now()` stood still, so a loop
+  that gives up after an hour never did in a test. **This changes what some tests see**: a race of two short waits needs no `later`.
+- `later 90m` lets the whole of it go by, also where a question was open already. When two waits ended within a
+  millisecond, it could jump over what followed: a test failed one time in twelve.
+- `expect result == none` on a run that failed or waits fails, and says so. It passed.
+- `when` reads a `Json` as the program does (`block.at("text")?.text`), and `given` between two runs, before an `expect`, belongs to the run above.
+- Errors point at the value that is wrong, not at the line's first word.
+
 **A workflow at a plain address: `route get "/tickets/{id}" as visitor { open: yes  reply: html }`.** The request begins a run, and
 what the workflow returns is the answer: JSON, a page, or a `HttpReply` that says its status and where it leads. Inputs come from
 the path, the query, a form or a JSON body (`body: order` for a whole one), each read as its type. For your own pages, a service that posts JSON

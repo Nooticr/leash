@@ -47,9 +47,6 @@ impl Given {
 #[derive(Debug, Default)]
 pub struct Beside {
     pub runs: Vec<Given>,
-    /// What the `wait`s of the test would have taken, in ms: nothing sleeps
-    /// in a test, and other runs go on meanwhile.
-    pub slept: u64,
 }
 
 pub type Runs = Arc<Mutex<Beside>>;
@@ -91,7 +88,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             all.runs.iter().rev().find(|g| {
                 g.workflow == workflow && (g.which == *which || g.stands["run"] == *which)
             });
-        one.map(|g| g.at(self.clock() + all.slept))
+        one.map(|g| g.at(self.clock()))
     }
 
     /// A run kept in memory only begins another: which one that is for a
@@ -173,6 +170,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
     fn stands(&self, workflow: &str, which: &Value) -> R<Value> {
         if let Some(s) = self.given(workflow, which) {
             return Ok(s);
+        }
+        let wf = self.file.workflow(workflow);
+        if let (Some(wf), Some(dir)) = (wf.filter(|w| w.body.one_per.is_some()), self.folder()) {
+            let now = crate::inbox::now_ms();
+            let place = others::place_of(wf, which, &dir);
+            return place.stand(workflow, now).map_err(Stop::Failed);
         }
         let (Some(id), Some(dir)) = (self.run_meant(workflow, which)?, self.folder()) else {
             return Ok(others::none());

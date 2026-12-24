@@ -661,6 +661,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     json!({"tool": full, "args": args, "key": key, "queued": true}),
                 );
                 let began = Instant::now();
+                let whole = crate::amount::Whole::when(spec["agent"].is_null());
                 let own = if self.host.answers_for(&full) {
                     None
                 } else {
@@ -680,6 +681,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         self.tool_from(a, agent.as_deref(), &full, &args, &key)
                     }
                 };
+                drop(whole);
                 let ms = began.elapsed().as_millis() as i64;
                 self.charge(0, ms);
                 let text = |v: &Value| match v {
