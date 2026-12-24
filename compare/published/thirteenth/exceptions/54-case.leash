@@ -1,0 +1,104 @@
+// The case (CWC, RCC, RAC) and the recovery (NIL, RBK, COM).
+use roles { clerk, boss }
+
+type Order { id: Text, cents: Int }
+type Recall { why: Text }
+signal recall_all: Recall
+
+agent ann { provider: http  url: "http://agent.invalid" }
+
+api shop {
+  url: "https://shop.example"
+  tool reserve(id: Text) -> Text  once by id post "/reserve"  "Keeps the goods."
+  tool release(id: Text) -> Text  once by id post "/release"  "Lets the goods go."
+  tool charge(id: Text, cents: Int) -> Text  once by id post "/charge"  "Charges the card."
+}
+
+// CWC and NIL: one line cannot be written; the others and the case go on.
+workflow letters(orders: List<Order>) -> Text {
+  agent: ann
+  let said = for o in orders parallel 2 isolated as lost {
+    task write -> line: Text { goal: "A line on {o.id}"  ensure line.contains(o.id)  on fail { retry 1  notify boss "no line for {o.id}"  abort } }
+    yield line
+  }
+  return "{said.len} written, {lost.len} lost"
+}
+
+// RCC: a failure ends the case, and what runs beside it is cut. COM: what was done is taken back.
+workflow sell(o: Order) -> Text {
+  call reserve(id: o.id) -> kept: Text
+  undo { call release(id: o.id) }
+  call charge(id: o.id, cents: o.cents) -> paid: Text
+  return paid
+}
+
+workflow two_ways(o: Order) -> Text {
+  agent: ann
+  parallel {
+    task write -> line: Text { goal: "A line on {o.id}"  ensure line.contains(o.id) }
+  } and {
+    call charge(id: o.id, cents: o.cents) -> paid: Text
+  }
+  return "{line} {paid}"
+}
+
+// RAC: every case listens for the word that ends them all.
+workflow case(o: Order) -> Text {
+  access { run: [clerk] decide: [clerk, boss] }
+  let r = race {
+    ask clerk -> ok: Text { label: "Ship it?"  show: o }
+    yield ok
+  } or {
+    wait for signal recall_all -> w
+    fail "recalled: {w.why}"
+  }
+  return r
+}
+
+// RBK: back to a point of the case, and on from there.
+workflow steps(o: Order) -> Text {
+  task size -> s: Text { by: ann  goal: "The size of {o.id}"  ensure s.words <= 3 }
+  task box -> b: Text { by: ann  goal: "A box for {s}"  ensure b.words <= 9 }
+  return b
+}
+
+test "CWC: one is lost, the case goes on" {
+  run letters(orders: [Order { id: "A1", cents: 1 }, Order { id: "B2", cents: 1 }]) as clerk
+  task write when o.id == "B2" returns "no name" then returns "none"
+  task write returns "A1 leaves today"
+  expect result == "1 written, 1 lost"
+}
+
+test "RCC: the charge fails, and the letter that was being written is cut" {
+  run two_ways(o: Order { id: "A1", cents: 1 }) as clerk
+  task write takes 2h returns "A1 leaves today"
+  tool charge fails "HTTP 422: card refused"
+  later 1m
+  expect failed
+  expect !event task.done
+}
+
+test "COM: the goods are let go" {
+  run sell(o: Order { id: "A1", cents: 1 }) as clerk
+  tool reserve returns "kept"
+  tool charge fails "HTTP 422: card refused"
+  tool release returns "let go"
+  expect failed
+  expect called reserve then release
+}
+
+test "RAC: each case ends at the one word" {
+  run case(o: Order { id: "A1", cents: 1 }) as clerk
+  signal recall_all(Recall { why: "a bad batch" })
+  expect failed
+}
+
+test "RBK: back before the box, with what was known then" {
+  run steps(o: Order { id: "A1", cents: 1 }) as clerk
+  task size returns "small"
+  task box returns "a crate"
+  expect result == "a crate"
+  fork before box
+  task box returns "an envelope"
+  expect result == "an envelope"
+}

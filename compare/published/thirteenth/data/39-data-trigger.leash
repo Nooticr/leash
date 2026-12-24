@@ -1,0 +1,47 @@
+// WDP39: re-balance the portfolio when the loan margin falls below 85%.
+use roles { owner }
+team { goal: "sound loans"  metric margin: Int = 97 }
+type Loan { id: Text, margin: Int }
+signal margin_low: Int
+api exchange { url: "http://127.0.0.1:27100"  tool loan() -> Loan get "/margin" "The loan as it stands." }
+
+// a) Data outside: the engine asks a tool until a condition on its answer holds. The condition is declared,
+//    the case waits, holds no process, and goes on as it is met.
+workflow rebalance_when_low() -> Text {
+  follow loan() -> l: Loan every 10s for 7d until l.margin < 85
+  return if l.margin < 85 { "re-balanced at {l.margin}" } else { "never low" }
+}
+
+// b) Data of the process itself: nothing watches it. Whoever writes the figure must look, and say a signal.
+workflow set_margin(to: Int) -> Int {
+  post margin = to
+  if margin < 85 { emit margin_low(margin) }
+  return to
+}
+workflow rebalance(at: Int) -> Text {
+  on signal margin_low as owner
+  return "re-balanced at {at}"
+}
+// c) The monitoring task the page describes, beside the rest of the case.
+workflow monitor() -> Text {
+  let low = repeat up to 2000 until margin < 85 { if margin >= 85 { wait 10s }  yield margin }
+  return "re-balanced at {margin}"
+}
+test "the follow ends when the condition holds" {
+  run rebalance_when_low() as owner
+  tool loan returns "{\"id\":\"L1\",\"margin\":97}" then returns "{\"id\":\"L1\",\"margin\":90}" then returns "{\"id\":\"L1\",\"margin\":84}"
+  later 1m
+  expect result == "re-balanced at 84"
+}
+test "above it, the case waits" {
+  run rebalance_when_low() as owner
+  tool loan returns "{\"id\":\"L1\",\"margin\":97}"
+  later 1m
+  expect waiting
+}
+test "by hand, where the figure is written" {
+  run set_margin(to: 90) as owner
+  expect !begun rebalance
+  run set_margin(to: 80) as owner
+  expect begun rebalance(at: 80)
+}

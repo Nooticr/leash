@@ -7362,6 +7362,9 @@ status `cancelled`; `on error` is not: a run that was stopped did not fail.
 
 `call name` sends a POST to the `handlers` block that declares the name, with
 the hook, the step, the status, the reason, the output and the visible values.
+From an `on event`, also with the `event`: its `kind`, `path` and `data`, which is
+where what was just made or written stands: the visible values are those from
+before it.
 The call is written to the journal first: it leaves at most once per run. A
 handler's error is an event (`handler.failed`).
 
@@ -8193,7 +8196,8 @@ policy {
   or the `call` step fails with `the policy allows N ... per window: M so far,
   and this call would make M+1 (the window began ...)`, written as a
   `gate.blocked`; a limit that is reached is not tried again, and the task
-  fails on it as on a shut gate. Turns and money are looked at before each
+  fails on it as on a shut gate. (Where the tool has already answered this attempt, the agent is
+  told so in place of an answer, once, and may hand in its result; the next one over the limit fails it.) Turns and money are looked at before each
   model turn: a turn begun is not cut, and money is known only once a turn is
   over, so a window of money can be passed by the turns under way. If the
   board cannot be read or written, the call is refused rather than let through
@@ -8289,6 +8293,49 @@ policy {
   to the engine: a holiday that moves (Easter Monday) is written for each year,
   and a date that is not one (`"2026-02-30"`, `"25 December"`) is refused. It
   is only for the policy's gates.
+
+### Work given to people
+
+A question of the program's own and an item of a queue are both work for somebody. What this section says holds for the
+two alike: a role, a name, in whose hands it is, and what waits for whom.
+
+```
+ask clerk(case.handler) -> filed: Approval { label: "Does the receipt match?" }
+ask clerk(not work(filed).who, not starter) -> second: Approval { label: "Pay it?"  else manager after 1d }
+queue fixes: Fix by store for clerk, manager at most 2 taken
+add fixes f "found" due in 2d else emit late(f) then emit mended(f)
+```
+
+- *Whom a question is for.* The brackets after the role name people of it: texts, or lists of them, worked out by the run as it
+  asks, and written on `ask.waiting` (`people`). The name of the role itself, or `none`, is anyone of the role; an empty text or an empty list
+  fails the step. `not <person>` and `not starter` leave people out, whatever role they come as. Once `else <role> after` has put the
+  question to another role, whoever has that role may answer, but not those left out. A name that untrusted text gives is refused by
+  the compiler: who decides is not a stranger's to say.
+- *A name.* It is what the token, the application or `--who` says; two are the same whatever the case of their letters. A name equal to the role
+  is no name. Where somebody is left out (`not`, and in a policy `not starter` and `quorum`), an answer with no name is refused if it might be
+  theirs, and so is any answer where the one left out gave none (a run begun with no name, `not starter`): neither can be told apart from the other.
+- *Who answered.* `work(filed)` of an answered question is an `AskAnswer`: `who` (the role, where no name was given), `role`, `at` (a moment),
+  `reason` (a `Text?`) and `asked`, how often it was put.
+- *In whose hands.* An open question is taken by one person (`claim`), passed on to another whom it is for (`pass`), given back (`release`, by
+  who has it or by anybody else it is for) and written about (`note`). While somebody has it, nobody else answers it. These are lines of the journal
+  (`ask.claimed`, `ask.passed`, `ask.released`, `ask.noted`), end nothing and stop no clock.
+- *An answer given twice.* The same answer from the same person is answered as the first was (`"again": true`). From another it is a `409`: the
+  one on record is somebody else's.
+- *A queue people work.* `for <roles>` lets people of those roles `take`, `pass`, `release`, `note` and `close` its items, each under a name. The limit
+  `at most N taken` counts theirs too. `evidence` given by hand is held to the queue's type. An item is in one pair of hands, a run's or a person's.
+  What a person took is not a run's to close, mark, hand on or refuse, and neither is what was taken away from it (released while it held it):
+  its step fails, and says who has it. An operator closes what a run holds only once it is released.
+- *Said once.* `due … else emit s(v)`, `hand … else [notify …] [emit s(v)]` and `then emit s(v)` say a signal once: when the item is due and open, when the
+  terms it was handed over with have passed, when it is closed, by whoever. The value is worked out where the item is put, and kept with it. A server
+  (or `leash tick`) says it, as any signal is said: it begins listeners, and wakes runs that wait.
+- *What waits for a person.* `leash worklist <program> --as ROLE --who NAME` and `GET /worklist?as=&who=` list the open questions of every run
+  and the items of the queues people work, but for what is in another's hands and what is not for them.
+
+| | Command line | Server | In a test |
+|---|---|---|---|
+| a question | `leash answer RUN ASK claim\|release\|pass NAME\|note WORDS --as ROLE --who NAME` | `POST /runs/{id}/answers` `{"ask", "answer": "claim\|release\|pass\|note", "to"?, "note"?, "as", "who"}` | `answer filed with claim as clerk who ana` |
+| an item | `leash carried <program> <queue> take\|release\|pass\|note\|close … --as ROLE --who NAME [--evidence JSON]` | `POST /carried/{queue}/{id}/take\|release\|pass\|note\|close` `{"as", "who", "to"?, "note"?, "evidence"?, "reason"?, "outcome"?: "done\|blocked"}` | `take fixes "A-1" as clerk who ana` |
+| what waits | `leash worklist <program>` | `GET /worklist` | |
 
 ### Data in flight: `mask`, `deny`, `allow`
 
@@ -9105,8 +9152,8 @@ close fixes f done "repaired" evidence receipt
 | Clause | What it sets | Read as |
 |---|---|---|
 | `priority urgent\|high\|normal\|low` (or a `Priority` value) | how pressing it is; `normal` if never said | `f.priority` |
-| `due 2026-12-20`, `due "2026-12-20T09:00:00Z"`, `due in 2d` | when it should be done, a date or a moment | `f.due` (a moment as text, `""` for none), `f.overdue` |
-| `assign "ana"`, `assign ops` | who is responsible, when it is not the owner: a text, or a name as a word | `f.assignee`, `f.responsible` (the assignee, else the queue's owner) |
+| `due 2026-12-20`, `due "2026-12-20T09:00:00Z"`, `due in 2d`, then `else emit late(f)` | when it should be done, a date or a moment; the signal is said once if it is still open then | `f.due` (a moment as text, `""` for none), `f.overdue` |
+| `assign "ana"`, `assign ops` | who is responsible, when it is not the owner: a text, or as a word the name of an agent or a role. It is written on the item, and keeps nobody from taking it | `f.assignee`, `f.responsible` (the assignee, else the queue's owner) |
 | `stage "waiting for approval"` | where it stands beyond its state, in words | `f.stage` |
 | `next "ask finance"` | the next action | `f.next` |
 | `evidence e` | added to what shows it was done: a text, or a value of the queue's `evidence` type | `f.evidence` (a list) |
@@ -9271,7 +9318,7 @@ run never waited for is time that goes by after it ends, and a handoff
 whose time passes escalates; an `expect`
 reads each note as the run left it, each set of shared notes as a record of
 its notes, and each queue as a
-list of its items (their fields, with `id`, `state`, `attempts`, `failed`,
+list of its items (their fields, with `id`, `state`, `by`, `attempts`, `failed`,
 `aside`, `reason`,
 what each is as work, `accepted`, `escalated`, `refused`, `handed_by`, and
 `history`, the list of what it went through):

@@ -1,0 +1,334 @@
+use roles { owner, director, assessor }
+
+// Multiple instances and the joins that stop the rest: 12, 13, 14, 26, 27, 29, 32, 35, 42.
+type Word { about: Text }
+signal stop: Word
+
+api world {
+  url: "http://127.0.0.1:27010"
+  tool issue_notice(plate: Text) -> Text post "/notice" "Issues an infringement notice."
+  tool file_list(n: Int) -> Text post "/file" "Files the list."
+  tool check_sensor(message: Text) -> Text post "/sensor" "Checks one sensor."
+  tool identify_fault(from: Int) -> Text post "/fault" "Names the fault."
+  tool issue_report(signed: Int) -> Text post "/report" "Issues the annual report."
+  tool protein_test(sample: Int) -> Text get "/protein" reads "Tests one sample."
+  tool next_task(of: Int) -> Text post "/next" "What follows."
+  tool laboratory(name: Text) -> Text get "/lab" reads "Has a sample looked at."
+  tool review_drilling(from: Text) -> Text post "/drilling" "Reviews the drilling."
+  tool condition_report(dealer: Text) -> Text get "/dealer" reads "One dealer's report."
+  tool plan_restoration(from: Text) -> Text post "/restore" "Plans the restoration."
+  tool peer_review(paper: Text, n: Int) -> Text post "/peer" "One review."
+  tool thank(paper: Text, n: Int) -> Text post "/thank" "Thanks one reviewer."
+}
+
+// 12, inside the run: the notices go on beside the rest of the process, which does not wait for them.
+workflow infringements(plates: List<Text>) -> Text {
+  parallel {
+    for p in plates parallel 100 isolated as _lost { call issue_notice(plate: p) -> sent: Text }
+  } and {
+    call file_list(n: plates.len) -> filed: Text
+    say "the rest of the process has ended"
+  }
+  return filed
+}
+
+test "12 no synchronization: the rest goes on while the notices are being issued" {
+  run infringements(plates: ["A", "B", "C"]) as owner
+  tool issue_notice takes 1h returns "sent"
+  tool file_list returns "filed"
+  later 1m
+  expect waiting
+  expect called issue_notice 3 times
+  expect said "the rest of the process has ended"
+}
+
+test "12 no synchronization: and they run to their end" {
+  run infringements(plates: ["A", "B", "C"]) as owner
+  tool issue_notice takes 1h returns "sent"
+  tool file_list returns "filed"
+  later 1h
+  expect event tool.returned 4 times
+  expect result == "filed"
+}
+
+// 12, with `spawn`: each is a run of its own, and is given what it needs.
+workflow one_notice(plate: Text) -> Text {
+  call issue_notice(plate: plate) -> sent: Text
+  return sent
+}
+
+workflow infringements_apart(plates: List<Text>) -> Int {
+  for p in plates { spawn one_notice(p) }
+  return plates.len
+}
+
+test "12 with spawn: this run ends at once, three others have begun" {
+  run infringements_apart(plates: ["A", "B", "C"]) as owner
+  expect begun one_notice 3 times
+  expect result == 3
+}
+
+// 13: six directors sign, a number known as the program is written.
+workflow annual_report(year: Int) -> Text {
+  signed = for n in range(1, 6) parallel 6 {
+    ask director -> signature: Text { label: "Sign the annual report"  show: "{year}, signature {n} of 6" }
+    yield signature
+  }
+  call issue_report(signed: signed.len) -> out: Text
+  return out
+}
+
+test "13 design time: six are asked at once" {
+  run annual_report(year: 2026) as owner
+  expect waiting
+  expect event ask.waiting 6 times
+}
+
+test "13 design time: five signatures are not enough" {
+  run annual_report(year: 2026) as owner
+  answer signature with provide "a"
+  answer signature with provide "b"
+  answer signature with provide "c"
+  answer signature with provide "d"
+  answer signature with provide "e"
+  expect waiting
+  expect !called issue_report
+}
+
+test "13 design time: issued after the sixth" {
+  run annual_report(year: 2026) as owner
+  tool issue_report returns "issued"
+  answer signature with provide "a"
+  answer signature with provide "b"
+  answer signature with provide "c"
+  answer signature with provide "d"
+  answer signature with provide "e"
+  answer signature with provide "f"
+  expect called issue_report(signed: 6) 1 times
+  expect result == "issued"
+}
+
+// 14: as many as there are messages, known when the run gets there.
+workflow engine_fault(messages: List<Text>) -> Text {
+  checked = for m in messages parallel messages.len.max(1) {
+    call check_sensor(message: m) -> seen: Text
+    yield seen
+  }
+  call identify_fault(from: checked.len) -> fault: Text
+  return fault
+}
+
+test "14 run time: four messages, four checks side by side, then the fault" {
+  run engine_fault(messages: ["m1", "m2", "m3", "m4"]) as owner
+  tool check_sensor takes 10m returns "seen"
+  tool identify_fault returns "a valve"
+  later 10m
+  expect called check_sensor 4 times
+  expect called identify_fault(from: 4) 1 times
+  expect result == "a valve"
+}
+
+test "14 run time: not before the slowest" {
+  run engine_fault(messages: ["m1", "m2"]) as owner
+  tool check_sensor when message == "m1" takes 10m returns "seen"
+  tool check_sensor when message == "m2" takes 20m returns "seen"
+  tool identify_fault returns "a valve"
+  later 19m
+  expect waiting
+  expect !called identify_fault
+}
+
+// 26: after an hour the whole of it is cancelled, and nothing follows.
+workflow proteins_cancelled(samples: Int) -> Text {
+  how = race {
+    done = for s in range(1, samples) parallel 500 {
+      call protein_test(sample: s) -> found: Text
+      say "sample {s} is tested"
+      yield found
+    }
+    call next_task(of: done.len) -> went: Text
+    yield went
+  } or {
+    wait 1h
+    yield "cancelled"
+  }
+  return how
+}
+
+test "26 cancel instances: what has ended stands, the rest is withdrawn, nothing follows" {
+  run proteins_cancelled(samples: 5) as owner
+  tool protein_test when sample <= 3 takes 10m returns "ok"
+  tool protein_test when sample > 3 takes 3h returns "late"
+  later 2h
+  expect called protein_test 5 times
+  expect event said 3 times
+  expect said "sample 3 is tested"
+  expect !said "sample 4 is tested"
+  expect !called next_task
+  expect result == "cancelled"
+}
+
+// 27: after an hour what is left is withdrawn, and the next task has what was found.
+workflow proteins_completed(samples: Int) -> Int {
+  let opened = now()
+  let closes = opened.add_minutes(60)
+  done = for s in range(1, samples) parallel 500 {
+    race {
+      call protein_test(sample: s) -> found: Text
+      say "sample {s} is tested"
+      yield found
+    } or {
+      wait until closes
+    }
+  }
+  call next_task(of: done.len) -> went: Text
+  return done.len
+}
+
+test "27 complete instances: an hour later the next task has the three that ended" {
+  run proteins_completed(samples: 5) as owner
+  clock "2027-01-10T09:00:00Z"
+  tool protein_test when sample <= 3 takes 10m returns "ok"
+  tool protein_test when sample > 3 takes 3h returns "late"
+  tool next_task returns "went on"
+  later 1h
+  expect event said 3 times
+  expect called next_task(of: 3) 1 times
+  expect result == 3
+}
+
+test "27 complete instances: not before the hour" {
+  run proteins_completed(samples: 5) as owner
+  clock "2027-01-10T09:00:00Z"
+  tool protein_test when sample <= 3 takes 10m returns "ok"
+  tool protein_test when sample > 3 takes 3h returns "late"
+  tool next_task returns "went on"
+  later 59m
+  expect waiting
+  expect !called next_task
+}
+
+// 27 on somebody's word instead of a clock: the race stands around the whole loop.
+workflow proteins_closed_by_hand(batch: Text, samples: Int) -> Text {
+  race {
+    for s in range(1, samples) parallel 500 { call protein_test(sample: s) -> found: Text }
+  } or {
+    wait for signal stop where w.about == batch -> w
+  }
+  call next_task(of: samples) -> went: Text
+  return went
+}
+
+test "27 complete instances: when somebody says so" {
+  run proteins_closed_by_hand(batch: "b", samples: 5) as owner
+  tool protein_test when sample <= 3 takes 10m returns "ok"
+  tool protein_test when sample > 3 takes 3h returns "late"
+  tool next_task returns "went on"
+  later 20m
+  signal stop(Word { about: "b" })
+  expect called next_task 1 times
+  expect result == "went on"
+}
+
+// 29: three laboratories, the first to answer, the others are cancelled.
+workflow drilling(sample: Text) -> Text {
+  found = race {
+    call laboratory(name: "north") -> a: Text
+    yield a
+  } or {
+    call laboratory(name: "south") -> b: Text
+    yield b
+  } or {
+    ask assessor -> c: Text { label: "Look at the sample"  show: sample }
+    yield c
+  }
+  call review_drilling(from: found) -> reviewed: Text
+  return reviewed
+}
+
+test "29 cancelling discriminator: the first goes on, the others are stopped" {
+  run drilling(sample: "S") as owner
+  tool laboratory when name == "north" takes 5h returns "from the north"
+  tool laboratory when name == "south" takes 2h returns "from the south"
+  tool review_drilling returns "reviewed"
+  later 2h
+  expect called review_drilling(from: "from the south") 1 times
+  expect event race.settled 1 times
+  expect !event ask.done
+  expect result == "reviewed"
+}
+
+// 32: two reports of three; the third is cancelled.
+workflow restoration(picture: Text) -> Text {
+  two = for dealer in ["Ana", "Bo", "Cy"] parallel 3 first 2 {
+    call condition_report(dealer: dealer) -> report: Text
+    yield report
+  }
+  call plan_restoration(from: two.join("+")) -> plan: Text
+  return plan
+}
+
+test "32 cancelling partial join: two of three, and the third is stopped" {
+  run restoration(picture: "P") as owner
+  tool condition_report when dealer == "Ana" takes 5h returns "by Ana"
+  tool condition_report when dealer == "Bo" takes 1h returns "by Bo"
+  tool condition_report when dealer == "Cy" takes 2h returns "by Cy"
+  tool plan_restoration returns "planned"
+  later 2h
+  expect called plan_restoration(from: "by Bo+by Cy") 1 times
+  expect result == "planned"
+}
+
+test "32 cancelling partial join: one is not enough" {
+  run restoration(picture: "P") as owner
+  tool condition_report when dealer == "Ana" takes 5h returns "by Ana"
+  tool condition_report when dealer == "Bo" takes 1h returns "by Bo"
+  tool condition_report when dealer == "Cy" takes 2h returns "by Cy"
+  tool plan_restoration returns "planned"
+  later 90m
+  expect waiting
+  expect !called plan_restoration
+}
+
+// 35: 50 instances, 40 are enough, the ten others are cancelled.
+workflow protein_batch(samples: Int, enough: Int) -> Int {
+  done = for s in range(1, samples) parallel samples first enough {
+    call protein_test(sample: s) -> found: Text
+    yield s
+  }
+  call next_task(of: done.len) -> went: Text
+  return done.len
+}
+
+test "35 cancelling partial join for instances: forty of fifty" {
+  run protein_batch(samples: 50, enough: 40) as owner
+  tool protein_test when sample <= 40 takes 10m returns "ok"
+  tool protein_test when sample > 40 takes 9h returns "late"
+  tool next_task returns "went on"
+  later 10m
+  expect called protein_test 50 times
+  expect called next_task(of: 40) 1 times
+  expect result == 40
+}
+
+// 42: three threads in one branch, each goes through every step that follows.
+workflow paper(title: Text) -> Text {
+  for n in range(1, 3) parallel 3 {
+    call peer_review(paper: title, n: n) -> review: Text
+    call thank(paper: title, n: n) -> thanked: Text
+  }
+  return "done"
+}
+
+test "42 thread split: three threads, each at its own pace" {
+  run paper(title: "T") as owner
+  tool peer_review when n == 1 takes 3h returns "good"
+  tool peer_review when n == 2 takes 1h returns "bad"
+  tool peer_review when n == 3 takes 2h returns "so so"
+  tool thank returns "thanks"
+  later 150m
+  expect waiting
+  expect called peer_review 3 times
+  expect called thank(n: 2) then thank(n: 3)
+  expect called thank 2 times
+}

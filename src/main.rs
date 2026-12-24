@@ -108,6 +108,9 @@ const USAGE: &str = "leash: a workflow language for agents
                                          `approve --always`: yes, and from now on calls like it go
                                          alone (`reject --always`: never), as far as the rule lets;
                                          `--always run`: for the rest of this run only
+  leash answer <RUN.jsonl> <ask-id> <claim|pass NAME|release|note WORDS> --as ROLE --who NAME
+                                         what a person does with a question besides answering it:
+                                         `claim`: nobody else answers it then; `pass`: to somebody
   leash cancel <program> <RUN.jsonl> --as ROLE [--reason TEXT] [--spawned yes]
                                          stop a run: nothing more is done in it, and each
                                          workflow under way plays its `on cancel`
@@ -346,7 +349,13 @@ const USAGE: &str = "leash: a workflow language for agents
   leash carried <program> [queue [state]] [--runs DIR] [--figures]
                                          work carried to later runs; `queue add JSON [replacing] [until DATE]`,
                                          `queue release|ready|drop ID`, `queue close ID done|blocked [why]`;
+                                         on a queue that is `for` people also `queue take ID`,
+                                         `queue pass ID NAME` and `queue note ID WORDS`, each with
+                                         --as ROLE --who NAME (and `close` with --evidence JSON);
                                          `--figures`: time to take and close, reopened, overdue, approvals
+  leash worklist <program> [--as ROLE] [--who NAME] [--runs DIR] [--json yes]
+                                         what waits for people: the open questions of every run, and
+                                         the items of the queues people work
   leash locks  <program> [release NAME [KEY]] [--runs DIR] [--transport URL]
                                          the locks runs hold (`hold`) and wait for, since when; `release`
                                          lets go of one whose run died and will not be played again
@@ -781,7 +790,11 @@ fn real_main() -> i32 {
             }
         }
         Some("new") if pos.len() == 2 => cmd_new(&pos[1], flags.get("agent").map(String::as_str)),
+        Some("answer") if pos.len() >= 4 && leash::people::HANDS.contains(&pos[3].as_str()) => {
+            cmd_hand(&pos[1], &pos[2], &pos[3], &pos[4..].join(" "), &flags)
+        }
         Some("answer") if pos.len() == 4 => cmd_answer(&pos[1], &pos[2], &pos[3], &flags),
+        Some("worklist") if pos.len() == 2 => cmd_worklist(&pos[1], &flags),
         Some("cancel") if pos.len() == 3 => cmd_cancel(&pos[1], &pos[2], &flags),
         Some(word @ ("pause" | "resume")) if pos.len() == 2 || pos.len() == 3 => {
             cmd_pause(word == "pause", &pos[1], pos.get(2).map(String::as_str), &flags)
@@ -885,7 +898,18 @@ fn real_main() -> i32 {
                     if flags.contains_key("figures") {
                         args = vec!["--figures".to_string()];
                     }
-                    leash::keep_admin::carried_command(&program.file, &board, std::path::Path::new(dir), &args)
+                    let flag = |k: &str| flags.get(k).map_or("", String::as_str);
+                    let evidence = flags.get("evidence").map(|e| {
+                        serde_json::from_str(e).unwrap_or_else(|_| serde_json::json!(e))
+                    });
+                    let by = leash::keep_admin::Hand {
+                        role: flag("as"),
+                        who: flag("who"),
+                        evidence: evidence.as_ref(),
+                        ..Default::default()
+                    };
+                    let dir = std::path::Path::new(dir);
+                    leash::keep_admin::carried_command(&program.file, &board, dir, &args, &by)
                 }
             })
         }
@@ -2755,7 +2779,7 @@ fn emit_into(
         }
     }
     if got.nobody() && !got.duplicate {
-        println!("signal {signal}: nobody listens and no run waits for it now; it is kept for 7 days for a run that begins to wait for it");
+        println!("signal {signal}: nobody listens and no run waits for it now; it is kept for 7 days, for a run already begun that comes to wait for it");
     }
     for req in &got.begun {
         // A signal received before began its runs then: said once, and not
@@ -2801,8 +2825,22 @@ fn cmd_tick(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> 
     // The handoffs whose time has passed: each escalates once.
     if !program.file.queues.is_empty() {
         let board = leash::board::FileBoard(dir.join("board.json"));
-        for e in leash::keep::escalate_now(&board, leash::inbox::now_ms())? {
+        let now = leash::inbox::now_ms();
+        for e in leash::keep::escalate_now(&board, now)? {
             println!("{}", leash::keep::escalation_line(&e));
+        }
+        let mut failed = None;
+        leash::keep::say_late(&board, now, |s| {
+            let of = |k: &str| s[k].as_str().unwrap_or("");
+            let (signal, by, id) = (of("signal"), of("by"), Some(of("id")));
+            let env = flags.get("env-file");
+            let said = emit_into(&program, path, signal, by, &s["value"], runs, id, env);
+            let done = said.is_ok();
+            failed = failed.take().or(said.err());
+            done
+        })?;
+        if let Some(m) = failed {
+            return Err(m);
         }
     }
     for held in leash::events::held(&program, dir, leash::inbox::now_ms()) {
@@ -5885,6 +5923,140 @@ fn unseen() -> Option<String> {
 #[cfg(not(unix))]
 fn unseen() -> Option<String> {
     None
+}
+
+/// `leash answer RUN ASK claim|pass NAME|release|note WORDS`: what a person
+/// does with a question besides answering it.
+fn cmd_hand(
+    path: &str,
+    id: &str,
+    what: &str,
+    words: &str,
+    flags: &HashMap<String, String>,
+) -> Result<i32, String> {
+    tenant_guard(path, flags)?;
+    let role = flags
+        .get("as")
+        .ok_or("--as ROLE is required: whose question is it?")?;
+    let me = leash::people::Person::new(role, flags.get("who").map(String::as_str));
+    let words = Some(words.trim()).filter(|w| !w.is_empty());
+    let (to, note) = match what {
+        "pass" => (words, None),
+        "note" => (None, words),
+        _ if words.is_some() => {
+            return Err(format!(
+                "`{what}` stands alone: what is said with it is noted, `leash answer {path} {id} note \"...\"`"
+            ))
+        }
+        _ => (None, None),
+    };
+    leash::hand(path, id, what, &me, to, note)?;
+    let done = match what {
+        "claim" => format!("{} has {id} in hand", me.who),
+        "pass" => format!("{id} is passed on to {}", to.unwrap_or("")),
+        "release" => format!("{id} is given back"),
+        _ => format!("noted on {id}"),
+    };
+    println!("{done}");
+    Ok(0)
+}
+
+/// `leash worklist`: what waits for people, in every run and queue.
+fn cmd_worklist(program: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+    let program = load(program)?;
+    let dir = flags.get("runs").map_or("runs", String::as_str);
+    let dir = std::path::Path::new(dir);
+    let whose = leash::people::Whose {
+        role: flags.get("as").map(String::as_str),
+        who: flags.get("who").map(String::as_str),
+    };
+    if let Some(r) = whose.role {
+        let roles = &program.file.roles;
+        if !roles.iter().any(|x| x == r) {
+            return Err(format!("no role `{r}`: {}", roles.join(", ")));
+        }
+    }
+    let mut journals: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
+        .collect();
+    journals.sort();
+    let mut questions = vec![];
+    for j in journals {
+        for mut q in leash::people::asked(&j.to_string_lossy(), &whose) {
+            q["run"] = serde_json::json!(j.display().to_string());
+            questions.push(q);
+        }
+    }
+    let board = leash::board::FileBoard(dir.join("board.json"));
+    let items = leash::people::to_work(&program.file, &board, &whose)?;
+    if flag_on(flags, "json") {
+        println!(
+            "{}",
+            serde_json::json!({"questions": questions, "items": items})
+        );
+        return Ok(0);
+    }
+    if questions.is_empty() && items.is_empty() {
+        println!("nothing waits");
+        return Ok(0);
+    }
+    let text = |v: &serde_json::Value| v.as_str().unwrap_or("").to_string();
+    let list = |v: &serde_json::Value| {
+        let all = v.as_array().into_iter().flatten();
+        all.map(text).collect::<Vec<_>>().join(", ")
+    };
+    for q in &questions {
+        let (only, not) = (list(&q["for"]), list(&q["not"]));
+        let mut of = list(&q["roles"]);
+        for (word, names) in [("", only), ("not ", not)] {
+            if !names.is_empty() {
+                of.push_str(&format!(", {word}{names}"));
+            }
+        }
+        let held = &q["claimed"]["who"];
+        println!("{}  ({of})", text(&q["message"]));
+        println!(
+            "    {} {} since {}{}",
+            text(&q["run"]),
+            text(&q["ask"]),
+            text(&q["since"]),
+            match held.as_str() {
+                Some(who) => format!(", in the hands of {who}"),
+                None => String::new(),
+            }
+        );
+        for n in q["notes"].as_array().into_iter().flatten() {
+            println!("    {}: {}", text(&n["who"]), text(&n["note"]));
+        }
+    }
+    for i in &items {
+        println!(
+            "{} of {}: {}",
+            text(&i["id"]),
+            text(&i["queue"]),
+            leash::expr::short(&i["value"], 100)
+        );
+        println!(
+            "    {}{}{}",
+            match i["in_hand"]["who"].as_str() {
+                Some(who) => format!("in the hands of {who}"),
+                None => text(&i["state"]),
+            },
+            match i["due"].as_str() {
+                Some(d) => format!(", due {d}"),
+                None => String::new(),
+            },
+            match i["assignee"].as_str().filter(|a| !a.is_empty()) {
+                Some(a) => format!(", assigned to {a}"),
+                None => String::new(),
+            }
+        );
+    }
+    Ok(0)
 }
 
 fn cmd_answer(

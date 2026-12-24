@@ -108,6 +108,7 @@ pub mod parser;
 pub mod parts;
 mod pass;
 pub mod pause;
+pub mod people;
 pub mod plan;
 pub mod policy_scope;
 pub mod private;
@@ -2955,6 +2956,24 @@ pub fn answer_as(
     out
 }
 
+/// What a person does with an open question besides answering it: `claim`,
+/// `pass` (`to` somebody), `release`, `note`.
+pub fn hand(
+    journal: &str,
+    id: &str,
+    what: &str,
+    me: &people::Person,
+    to: Option<&str>,
+    note: Option<&str>,
+) -> Result<(), String> {
+    let _turn = journal::take_turn(journal)?;
+    let mut j = Journal::existing_for_writing(journal)?;
+    if j.events.is_empty() {
+        return Err(format!("{journal}: no run in this journal"));
+    }
+    j.record_hand(id, what, me, to, note)
+}
+
 /// As `answer_as`, with the program at hand: what is provided is held to the
 /// type the question wants, a record's fields and an enum's variants
 /// included, and whoever gave something else is told so now. `answer_as`
@@ -3640,9 +3659,11 @@ pub(crate) fn standing(j: &Journal, journal: &str) -> Result<Value, String> {
     // Told to stop, and whoever plays it has not got there yet.
     let ended = matches!(run, "done" | "failed" | "cancelled");
     let cancelling = !ended && stop_word(journal).is_some();
-    // Nothing of a run that was stopped is still under way or waiting.
-    let rests = |s: &'static str| match s {
-        "running" | "waiting" | "retrying" if run == "cancelled" => "cancelled",
+    // Nothing of a run that was stopped is still under way or waiting, nor of
+    // a way that lost its race; and one that has ended waits for nothing.
+    let rests = |s: &'static str, addr: &str| match s {
+        "running" | "waiting" | "retrying" if run == "cancelled" || behind.has(addr) => "cancelled",
+        "waiting" if ended => "cancelled",
         s => s,
     };
     // The workflows agents started as tools: each one's line says so, by
@@ -3664,7 +3685,7 @@ pub(crate) fn standing(j: &Journal, journal: &str) -> Result<Value, String> {
                 Some("waiting") if state[a].0 == "running" => "waiting",
                 _ => state[a].0,
             };
-            let mut step = json!({"addr": a, "path": state[a].1, "state": rests(now)});
+            let mut step = json!({"addr": a, "path": state[a].1, "state": rests(now, a)});
             if let Some((began, ended)) = times.get(a) {
                 step["started_at"] = json!(began);
                 if let Some(ended) = ended {
@@ -3674,7 +3695,7 @@ pub(crate) fn standing(j: &Journal, journal: &str) -> Result<Value, String> {
             if let (Some(f), "retrying" | "failed") = (failed_with.get(a), state[a].0) {
                 step["failure"] = f.clone();
             }
-            if let (Some(n), "retrying") = (next_try.get(a), rests(now)) {
+            if let (Some(n), "retrying") = (next_try.get(a), rests(now, a)) {
                 step["next_try"] = n.clone();
             }
             // Its result is one an earlier run had: which.

@@ -1,0 +1,57 @@
+// WDP31 By reference, with a lock: the place of the client's record is passed, and dedicated access is taken to it.
+use roles { owner }
+type Client { number: Text, name: Text, writes: Int }
+memory client: Client by number { keep 90d }
+lock record(number: Text)
+
+// a) The lock is a step around the passing. It is declared, and it is not part of the passing:
+//    nothing ties `record` to `client`.
+workflow prepare_document(number: Text) -> Text {
+  recall client(number) -> c
+  wait 2s
+  remember client(number) { writes: (c?.writes ?? 0) + 1 }
+  return "policy for {c?.name ?? "?"}"
+}
+workflow insure(number: Text) -> Text {
+  hold record(number) { run prepare_document(number) -> doc }
+  return doc
+}
+// b) One that forgets the lock is accepted by the compiler, and is not kept out.
+workflow careless(number: Text) -> Text {
+  remember client(number) { name: "changed under the lock" }
+  return "written"
+}
+workflow look(number: Text) -> Int { hold record(number) shared { recall client(number) -> c }  return c?.writes ?? 0 }
+
+// c) A queue passes the thing itself: whoever takes it has it alone until it is closed.
+queue numbered: Client by number
+workflow allocate(name: Text, number: Text) -> Text {
+  add numbered Client { number: number, name: name, writes: 0 }
+  return number
+}
+workflow prepare_all() -> List<Text> {
+  docs = for c in numbered.ready limit 5 {
+    wait 2s
+    close numbered c done
+    yield "policy for {c.name}"
+  }
+  return docs
+}
+
+test "a case waits for the record another holds" {
+  given client("c1") = Client { number: "c1", name: "Ana", writes: 0 }
+  run insure(number: "c1") as owner
+  given record("c1") held for 5m
+  later 6m
+  later 1m    // bugs/01: one `later 6m` should be enough
+  expect event lock.waiting
+  expect result == "policy for Ana"
+  expect client.first.writes == 1
+}
+test "an item goes to one taker" {
+  run allocate(name: "Bo", number: "c2") as owner
+  run prepare_all() as owner
+  expect result == ["policy for Bo"]
+  run prepare_all() as owner
+  expect result == []
+}

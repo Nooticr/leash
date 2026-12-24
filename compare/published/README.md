@@ -1,7 +1,7 @@
 # Published workflows, written by readers of the book
 
 The other pages of this folder were written by whoever knows Leash best. This one asks what
-somebody else can do with it. In twelve rounds, AI agents that had never seen Leash were given the book, the
+somebody else can do with it. In thirteen rounds, AI agents that had never seen Leash were given the book, the
 compiler and the pages where other projects show their workflows, and told to read nothing
 of this repository. What they found missing or broken was then repaired, and the next round began with others.
 Here are the 170 programs they wrote, of 125 workflows, with their verdicts.
@@ -26,7 +26,7 @@ These are their words, and not ours. No verdict was changed after something was 
 | First readers, three of them | 24 | 7 | 17 | 0 | 41 times |
 | Another reader, after the repairs, on ten of those seventeen | 10 | 5 | 5 | 0 | 21 times |
 
-The 1183 tests of all these rounds are played by this project's own (`tests/published.rs`).
+The tests of all these rounds are played by this project's own (`tests/published.rs`).
 
 ### What each found
 
@@ -333,6 +333,44 @@ A star marks a program that was read a second time; its figures are the second r
 | [Parallel execution](https://docs.temporal.io/design-patterns/parallel-execution) (Temporal): [program](twelfth/temporal-parallel/main.leash) | 15 | · | 1 | · | · | More than 2,000 activities at once are refused by the original, and here they are done |
 | [Leave, and come back to an answer](https://docs.langchain.com/oss/python/langchain/frontend/join-rejoin) (LangChain): [program](twelfth/langchain-join-rejoin/main.leash)\* | 15 | · | 6 | · | · | As above, a message of more than 30,000 characters (**since:** 512 KB). The page this reader wrote loses its place when one leaves before having written, and does not ask again when the feed is refused; an answer of more than 4,000 words is refused by a check the original does not have |
 | **12 workflows, 279 things** | **238** | **11** | **27** | **2** | **1** | |
+
+### The thirteenth: by somebody else's list
+
+What a language must be able to say is best not asked of its authors. The [Workflow Patterns
+Initiative](http://www.workflowpatterns.com) lists what workflow systems were found to need, with a criterion for each pattern, and has rated
+products by it. Four readers who had seen nothing of this were given its pages, the book and the compiler. Each took a part, wrote every pattern in
+Leash, tried it, and rated it by the criterion as it is written: `+` direct support, `+/-` partial support, `-` none.
+Their words are in [`control`](thirteenth/control/RATINGS.md), [`data`](thirteenth/data/RATINGS.md),
+[`resources`](thirteenth/resources/RATINGS.md) and [`exceptions`](thirteenth/exceptions/RATINGS.md), with the 64 programs.
+
+| | Patterns | `+` | `+/-` | `-` |
+|---|---|---|---|---|
+| Control: how steps follow, split, meet and stop | 43 | 23 | 19 | 1 |
+| Data: who sees what, and how it passes | 40 | 31 | 9 | 0 |
+| Resources: who does the work | 43 | 17 | 26 | 0 |
+| Exceptions: what to do when it goes wrong | 26 | 17 | 9 | 0 |
+| **All** | **152** | **88** | **63** | **1** |
+
+Beside the best that the initiative itself gave, by the same criteria, among the sixteen, twelve and eleven products it rated:
+
+| | Leash, by these readers | The most `+` | | |
+|---|---|---|---|---|
+| Control | 23 `+`, 19 `+/-`, 1 `-` | UML activity diagrams 25, 5, 13 | BPMN 24, 9, 10 | XPDL 24, 9, 10 |
+| Data | 31 `+`, 9 `+/-`, 0 `-` | COSA 21, 5, 14 | FLOWer 20, 12, 8 | BPMN 18, 4, 18 |
+| Resources | 17 `+`, 26 `+/-`, 0 `-` | COSA 24, 6, 13 | Oracle BPEL 23, 5, 15 | FLOWer 22, 2, 19 |
+
+Read these with care. The products are those of 2003 to 2007, and none of them is what people compare Leash with today; nobody has rated Temporal or LangGraph by this
+list that we know of. The hands are not the same either: the initiative's authors rated the products, and AI agents rated Leash, one for each part, with no second reader.
+In the eighth, ninth, tenth and twelfth rounds a second reader took off between five and ten points in a hundred.
+
+Leash does the most about data, and the least about people: a system made for an office knows who is in it, what each can do and who is free, and Leash
+knows roles. One pattern has no support: a merge that finds out whether another branch may still come (38). Leash's own page had been kinder than the reader
+for control: 30 of the 43 *as they are described*, where the reader gives 23.
+
+**Since:** a question for one person, or for anyone but these; taking it in hand and passing it on; queues that people work, and a list of what waits for each; a word to
+the program when an item is late or closed ([Work given to people](../../docs/src/ch11-08-people.md)). That is meant for the patterns 1, 5, 7, 14, 21, 22, 23, 27 and 30 of
+the resources. The 19 faults the four found are mended too, and most of what they said of messages and pages; six tests that showed a fault say the contrary now, each marked in its file. Nobody has rated
+any of it again: the figures above are those of the day.
 
 ## What it was worth
 

@@ -424,6 +424,16 @@ pub enum Op {
     },
     /// The times of handoffs that have passed: each escalates, once.
     Escalate,
+    /// When the next of those times comes, or none.
+    Terms,
+    /// The signals that times which passed are to say, and have not said.
+    Unsaid,
+    /// This one of them has been said.
+    Said {
+        queue: String,
+        id: String,
+        signal: String,
+    },
     /// The work figures of a queue, from its items' history.
     Figures {
         queue: String,
@@ -463,20 +473,26 @@ pub enum Op {
         workflow: String,
         name: Option<String>,
     },
+    /// `who`: the name whoever does it gave, `a person` without one.
     ItemRelease {
         queue: String,
         id: String,
+        who: String,
     },
     ItemReady {
         queue: String,
         id: String,
+        who: String,
     },
     ItemClose {
         queue: String,
         id: String,
         done: bool,
         reason: String,
+        who: String,
     },
+    /// What one of the people a queue is `for` does with an item of it.
+    Person(crate::people::OnItem),
     ItemDrop {
         queue: String,
         id: String,
@@ -508,6 +524,8 @@ impl Op {
             Op::Notes { .. }
             | Op::Holders { .. }
             | Op::Items { .. }
+            | Op::Terms
+            | Op::Unsaid
             | Op::Status { .. }
             | Op::Figures { .. } => false,
             _ => true,
@@ -565,8 +583,8 @@ impl Op {
             | Op::Close { queue, id, .. }
             | Op::Mark { queue, id, .. }
             | Op::Status { queue, id }
-            | Op::ItemRelease { queue, id }
-            | Op::ItemReady { queue, id }
+            | Op::ItemRelease { queue, id, .. }
+            | Op::ItemReady { queue, id, .. }
             | Op::ItemClose { queue, id, .. }
             | Op::ItemDrop { queue, id } => item(queue, id),
             Op::Load { queue, item: it } => item(queue, it["id"].as_str().unwrap_or("")),
@@ -599,7 +617,18 @@ impl Op {
                 }
                 all
             }
-            Op::Escalate => such(&|_, it| it["handoff"].is_object()),
+            Op::Person(p) => {
+                let mut all = item(&p.queue, &p.id);
+                if p.wip.is_some() {
+                    all.extend(such(&|q, it| *q == p.queue && it["state"] == "taken"));
+                }
+                all
+            }
+            Op::Escalate | Op::Terms => {
+                such(&|_, it| it["handoff"].is_object() || it["late"].is_object())
+            }
+            Op::Unsaid => such(&|_, it| it["unsaid"].is_array()),
+            Op::Said { queue, id, .. } => item(queue, id),
             Op::Failed { run, .. } => held(run),
             Op::Release { run, .. } => {
                 let mut all = held(run);
@@ -679,7 +708,7 @@ pub fn apply(doc: &mut Value, key: &str, op: &Op, now: u64) -> Result<Value, Str
     Ok(out)
 }
 
-fn items<'a>(m: &'a mut Map<String, Value>, queue: &str) -> &'a mut Map<String, Value> {
+pub(crate) fn items<'a>(m: &'a mut Map<String, Value>, queue: &str) -> &'a mut Map<String, Value> {
     let q = m["queues"]
         .as_object_mut()
         .unwrap()
@@ -698,7 +727,7 @@ fn next_seq(m: &mut Map<String, Value>, queue: &str) -> u64 {
     n
 }
 
-fn log(item: &mut Value, now: u64, run: &str, event: &str, reason: &str) {
+pub(crate) fn log(item: &mut Value, now: u64, run: &str, event: &str, reason: &str) {
     if !reason.is_empty() {
         item["reason"] = json!(reason);
     }
@@ -806,14 +835,88 @@ pub fn view(item: &Value) -> Value {
     view_as(item, 0, "", &[])
 }
 
+/// Whether an item is held by nobody but this run, which is to do something
+/// with it: neither is it another's, nor was it taken from this one.
+fn its_own(it: &Value, queue: &str, run: &str, what: &str) -> Result<(), String> {
+    if it["state"] == "taken" && it["taken_by"] != run {
+        return Err(format!(
+            "item `{}` of `{queue}` is held by {}: it is not this run's to {what}",
+            it["id"].as_str().unwrap_or(""),
+            match it["person"].is_object() {
+                true => it["taken_by"].as_str().unwrap_or("").to_string(),
+                false => format!("another run ({})", it["taken_by"].as_str().unwrap_or("")),
+            }
+        ));
+    }
+    its_still(it, queue, run, what)
+}
+
+fn its_still(it: &Value, queue: &str, run: &str, what: &str) -> Result<(), String> {
+    let mut gone = it["let_go_of"].as_array().into_iter().flatten();
+    match gone.find(|x| x["run"] == run) {
+        Some(x) => Err(format!(
+            "item `{}` of `{queue}` was taken from this run ({}, {}): it is no longer its to {what}",
+            it["id"].as_str().unwrap_or(""),
+            x["who"].as_str().unwrap_or(""),
+            x["at"].as_u64().map(stamp).unwrap_or_default(),
+        )),
+        None => Ok(()),
+    }
+}
+
+/// Somebody takes an item from whoever holds it, who is not to go on with it.
+pub(crate) fn taken_away(it: &mut Value, who: &str, now: u64) {
+    let held = it["taken_by"].as_str().map(String::from);
+    let person = it.as_object_mut().unwrap().remove("person");
+    if let (Some(run), None) = (held, person) {
+        if !it["let_go_of"].is_array() {
+            it["let_go_of"] = json!([]);
+        }
+        let l = it["let_go_of"].as_array_mut().unwrap();
+        l.push(json!({"run": run, "who": who, "at": now}));
+    }
+}
+
+/// An item has been closed: the signal it was to say then is said.
+pub(crate) fn now_closed(it: &mut Value, queue: &str, now: u64) {
+    let o = it.as_object_mut().unwrap();
+    o.remove("person");
+    if let Some(s) = o.remove("then").filter(Value::is_object) {
+        say_later(it, queue, "closed", now, &s);
+    }
+}
+
+/// A signal to say for an item, kept with it until a server has said it.
+fn say_later(it: &mut Value, queue: &str, why: &str, at: u64, signal: &Value) {
+    if !it["unsaid"].is_array() {
+        it["unsaid"] = json!([]);
+    }
+    let key = json!([queue, it["id"], why, at]).to_string();
+    let key = &crate::seen::sha256(key.as_bytes())[..16];
+    let kind = if why == "closed" { why } else { "late" };
+    let unsaid = json!({"signal": signal["name"], "value": signal["value"],
+        "id": format!("{kind}-{key}"), kind: why});
+    it["unsaid"].as_array_mut().unwrap().push(unsaid);
+}
+
 /// Sets what a step says of an item as work; a comment and evidence are
 /// added, the rest replaced.
-fn set_work(item: &mut Value, work: &Value, now: u64, run: &str) {
+pub(crate) fn set_work(item: &mut Value, work: &Value, now: u64, run: &str) {
     let Some(w) = work.as_object() else { return };
     for k in ["priority", "due", "assignee", "stage", "next"] {
         if let Some(v) = w.get(k) {
             item[k] = v.clone();
         }
+    }
+    // Another time to be done by: what is to happen when it passes stands
+    // for that one, until something else is said.
+    if let Some(late) = w.get("late") {
+        item["late"] = late.clone();
+    } else if w.contains_key("due") && item["late"].is_object() {
+        item["late"]["said"] = json!(false);
+    }
+    if let Some(then) = w.get("then") {
+        item["then"] = then.clone();
     }
     if let Some(e) = w.get("evidence") {
         if !item["evidence"].is_array() {
@@ -828,7 +931,7 @@ fn set_work(item: &mut Value, work: &Value, now: u64, run: &str) {
 }
 
 /// A line of an item's history that does not change why it last moved.
-fn history(item: &mut Value, now: u64, run: &str, event: &str, reason: &str) {
+pub(crate) fn history(item: &mut Value, now: u64, run: &str, event: &str, reason: &str) {
     if !item["history"].is_array() {
         item["history"] = json!([]);
     }
@@ -840,6 +943,12 @@ fn history(item: &mut Value, now: u64, run: &str, event: &str, reason: &str) {
     }
 }
 
+/// Whether a time that stands on it has passed, and has said so.
+pub fn has_escalated(item: &Value) -> bool {
+    let handed = item["handoff"]["escalated"].as_array();
+    handed.is_some_and(|e| !e.is_empty()) || item["late"]["said"] == true
+}
+
 /// Where a handoff stands, for the one who handed it: in `q.status`.
 fn handoff_status(item: &Value) -> Value {
     let h = &item["handoff"];
@@ -849,7 +958,7 @@ fn handoff_status(item: &Value) -> Value {
         "accepted": h["accepted_at"].is_u64(),
         "accept_by": at("accept_by"),
         "done_by": at("done_by"),
-        "escalated": h["escalated"].as_array().is_some_and(|e| !e.is_empty()),
+        "escalated": has_escalated(item),
         "refused": h["refused"].is_object(),
     })
 }
@@ -876,6 +985,7 @@ pub fn figures(items: &[Value], now: u64) -> Value {
     let (mut reopened, mut escalated, mut handed) = (0u64, 0u64, 0u64);
     for it in items {
         reopened += it["reopened"].as_u64().unwrap_or(0);
+        escalated += u64::from(it["late"]["said"] == true);
         if let Some(h) = it["handoff"].as_object() {
             handed += 1;
             escalated += h
@@ -1073,14 +1183,11 @@ fn act(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
             work,
         } => {
             // The source first: an item held by another run is not handed.
+            let mut had = Value::Null;
             if let Some(src) = from {
                 if let Some(it) = items(m, src).get(id) {
-                    if it["state"] == "taken" && it["taken_by"] != run.as_str() {
-                        return Err(format!(
-                            "item `{id}` of `{src}` is held by another run ({}): it is not this run's to hand",
-                            it["taken_by"].as_str().unwrap_or("")
-                        ));
-                    }
+                    its_own(it, src, run, "hand")?;
+                    had = it.clone();
                 }
             }
             let why = if reason.is_empty() {
@@ -1107,11 +1214,31 @@ fn act(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
                 it["handoff"] = json!({
                     "from": from, "by": by, "run": run, "at": now,
                     "accept_by": terms["accept_by"], "done_by": terms["done_by"],
-                    "notify": terms["notify"], "message": terms["message"],
+                    "notify": terms["notify"], "message": terms["message"], "signal": terms["signal"],
                     "accepted_at": null, "refused": null, "escalated": [],
                 });
                 if let Some(last) = it["history"].as_array_mut().and_then(|h| h.last_mut()) {
                     last["event"] = json!("handed in");
+                }
+                // What it is as work goes with it, where nothing else is said.
+                for k in [
+                    "priority", "due", "late", "stage", "next", "evidence", "then",
+                ] {
+                    let said = match k {
+                        "late" => work.get("late").is_some() || work.get("due").is_some(),
+                        "evidence" => false,
+                        k => work.get(k).is_some(),
+                    };
+                    if said || had[k].is_null() {
+                        continue;
+                    }
+                    match (had[k].as_array().cloned(), it[k].as_array().cloned()) {
+                        (Some(mut all), Some(own)) => {
+                            all.extend(own);
+                            it[k] = Value::Array(all);
+                        }
+                        _ => it[k] = had[k].clone(),
+                    }
                 }
             }
             if let Some(src) = from {
@@ -1122,6 +1249,7 @@ fn act(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
                         it["taken_by"] = Value::Null;
                         it["until"] = Value::Null;
                         it["by"] = json!(by);
+                        it.as_object_mut().unwrap().remove("then");
                         it["stage"] = json!(format!("handed to {queue}"));
                         log(it, now, run, "handed", &format!("handed to {queue}"));
                     }
@@ -1140,12 +1268,7 @@ fn act(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
             let Some(it) = items(m, queue).get_mut(id) else {
                 return Err(format!("`{queue}` has no item `{id}` to refuse"));
             };
-            if it["state"] == "taken" && it["taken_by"] != run.as_str() {
-                return Err(format!(
-                    "item `{id}` of `{queue}` is held by another run ({}): it is not this run's to refuse",
-                    it["taken_by"].as_str().unwrap_or("")
-                ));
-            }
+            its_own(it, queue, run, "refuse")?;
             forgiven(it);
             it["state"] = json!("blocked");
             it["taken_by"] = Value::Null;
@@ -1189,6 +1312,7 @@ fn act(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
             let Some(it) = items(m, queue).get_mut(id) else {
                 return Err(format!("`{queue}` has no item `{id}` to mark"));
             };
+            its_still(it, queue, run, "mark")?;
             set_work(it, work, now, run);
             it["by"] = json!(by);
             it["updated"] = json!(now);
@@ -1200,6 +1324,19 @@ fn act(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
             Ok(json!({"id": id, "state": it["state"]}))
         }
         Op::Escalate => Ok(Value::Array(escalate(m, now))),
+        Op::Terms => Ok(json!(next_term(m))),
+        Op::Unsaid => Ok(json!(unsaid(m))),
+        Op::Said { queue, id, signal } => {
+            if let Some(it) = items(m, queue).get_mut(id) {
+                if let Some(l) = it["unsaid"].as_array_mut() {
+                    l.retain(|s| s["id"] != signal.as_str());
+                    if l.is_empty() {
+                        it.as_object_mut().unwrap().remove("unsaid");
+                    }
+                }
+            }
+            Ok(Value::Null)
+        }
         Op::Figures { queue } => {
             let all: Vec<Value> = items(m, queue).values().cloned().collect();
             Ok(figures(&all, now))
@@ -1234,6 +1371,9 @@ fn act(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
                 }
                 it["state"] = json!("taken");
                 it["taken_by"] = json!(run);
+                if let Some(l) = it["let_go_of"].as_array_mut() {
+                    l.retain(|x| x["run"] != run.as_str());
+                }
                 it["by"] = json!(by);
                 it["attempts"] = json!(it["attempts"].as_u64().unwrap_or(0) + 1);
                 log(it, now, run, "taken", "");
@@ -1280,14 +1420,8 @@ fn act(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
             let Some(it) = items(m, queue).get_mut(id) else {
                 return Err(format!("`{queue}` has no item `{id}` to close"));
             };
+            its_own(it, queue, run, "close")?;
             set_work(it, work, now, run);
-            let st = it["state"].as_str().unwrap_or("").to_string();
-            if st == "taken" && it["taken_by"] != run.as_str() {
-                return Err(format!(
-                    "item `{id}` of `{queue}` is held by another run ({}): it is not this run's to close",
-                    it["taken_by"].as_str().unwrap_or("")
-                ));
-            }
             let to = if *done { "done" } else { "blocked" };
             forgiven(it);
             it["state"] = json!(to);
@@ -1295,6 +1429,7 @@ fn act(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
             it["by"] = json!(by);
             it["until"] = Value::Null;
             log(it, now, run, to, reason);
+            now_closed(it, queue, now);
             Ok(json!({"id": id, "state": to}))
         }
         Op::Lock(l) => Ok(crate::lock::run(m, l, now)),
@@ -1400,15 +1535,17 @@ fn act(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
             };
             Ok(json!({"cleared": n}))
         }
-        Op::ItemRelease { queue, id } | Op::ItemReady { queue, id } => {
+        Op::Person(p) => crate::people::on_item(m, p, now),
+        Op::ItemRelease { queue, id, who } | Op::ItemReady { queue, id, who } => {
             let ready = matches!(op, Op::ItemReady { .. });
             let Some(it) = items(m, queue).get_mut(id) else {
                 return Err(format!("`{queue}` has no item `{id}`"));
             };
             let was = it["state"].as_str().unwrap_or("").to_string();
             if !ready && was != "taken" {
-                return Err(format!("item `{id}` is {was}, not held by a run"));
+                return Err(format!("item `{id}` is {was}, held by nobody"));
             }
+            taken_away(it, who, now);
             forgiven(it);
             it["state"] = json!("ready");
             it["taken_by"] = Value::Null;
@@ -1416,7 +1553,7 @@ fn act(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
             log(
                 it,
                 now,
-                "a person",
+                who,
                 if ready { "made ready" } else { "released" },
                 "",
             );
@@ -1427,17 +1564,25 @@ fn act(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
             id,
             done,
             reason,
+            who,
         } => {
             let Some(it) = items(m, queue).get_mut(id) else {
                 return Err(format!("`{queue}` has no item `{id}`"));
             };
+            if it["state"] == "taken" {
+                return Err(format!(
+                    "item `{id}` of `{queue}` is held by {}: `release` it first, and it is not closed under whoever works on it",
+                    it["taken_by"].as_str().unwrap_or("")
+                ));
+            }
             let to = if *done { "done" } else { "blocked" };
             forgiven(it);
             it["state"] = json!(to);
             it["taken_by"] = Value::Null;
-            it["by"] = json!("a person");
+            it["by"] = json!(who);
             it["until"] = Value::Null;
-            log(it, now, "a person", to, reason);
+            log(it, now, who, to, reason);
+            now_closed(it, queue, now);
             Ok(json!({"id": id, "state": to}))
         }
         Op::Load { queue, item } => {
@@ -1626,6 +1771,63 @@ fn put(
     }
 }
 
+/// The times that stand on an item and have not been said to have passed: to
+/// be taken by, and to be done by.
+fn terms(it: &Value) -> Vec<(&'static str, u64)> {
+    if closed(it) {
+        return vec![];
+    }
+    // Its own time, where something is to happen once it has passed.
+    let stands = it["late"].is_object() && it["late"]["said"] != true;
+    let due = it["due"].as_u64().filter(|_| stands);
+    let due = due.map(|at| ("due", at));
+    let h = &it["handoff"];
+    if !h.is_object() || h["refused"].is_object() {
+        return due.into_iter().collect();
+    }
+    let said = |what: &str| {
+        let all = h["escalated"].as_array().into_iter().flatten();
+        all.into_iter().any(|x| x == what)
+    };
+    let accept = h["accept_by"]
+        .as_u64()
+        .filter(|_| h["accepted_at"].is_null() && !said("accept"));
+    let done = h["done_by"].as_u64().filter(|_| !said("done"));
+    let both = [("accept", accept), ("done", done)];
+    both.into_iter()
+        .filter_map(|(what, at)| Some((what, at?)))
+        .chain(due)
+        .collect()
+}
+
+/// The signals to say: of which queue, of which item, and the signal.
+fn unsaid(m: &Map<String, Value>) -> Vec<Value> {
+    let mut out = vec![];
+    let queues = m["queues"].as_object().into_iter().flatten();
+    for (q, held) in queues {
+        for it in held["items"]
+            .as_object()
+            .into_iter()
+            .flat_map(|i| i.values())
+        {
+            for s in it["unsaid"].as_array().into_iter().flatten() {
+                let mut s = s.clone();
+                s["queue"] = json!(q);
+                s["item"] = it["id"].clone();
+                s["by"] = it["by"].clone();
+                out.push(s);
+            }
+        }
+    }
+    out
+}
+
+fn next_term(m: &Map<String, Value>) -> Option<u64> {
+    let queues = m["queues"].as_object().into_iter().flat_map(|q| q.values());
+    let items = queues.flat_map(|q| q["items"].as_object().into_iter().flat_map(|i| i.values()));
+    items.flat_map(terms).map(|(_, at)| at).min()
+}
+
 /// The handoffs whose time has passed and that have not yet said so: each
 /// escalates once, on the item's history, and the item becomes urgent.
 fn escalate(m: &mut Map<String, Value>, now: u64) -> Vec<Value> {
@@ -1633,34 +1835,29 @@ fn escalate(m: &mut Map<String, Value>, now: u64) -> Vec<Value> {
     let queues: Vec<String> = m["queues"].as_object().unwrap().keys().cloned().collect();
     for q in queues {
         for it in items(m, &q).values_mut() {
-            if !it["handoff"].is_object() || it["handoff"]["refused"].is_object() || closed(it) {
-                continue;
-            }
-            let h = it["handoff"].clone();
-            let said: Vec<String> = h["escalated"]
-                .as_array()
-                .map(|l| {
-                    l.iter()
-                        .filter_map(|x| x.as_str().map(String::from))
-                        .collect()
-                })
-                .unwrap_or_default();
-            let mut late = vec![];
-            if h["accepted_at"].is_null()
-                && h["accept_by"].as_u64().is_some_and(|t| t <= now)
-                && !said.iter().any(|x| x == "accept")
-            {
-                late.push(("accept", "not taken in time"));
-            }
-            if h["done_by"].as_u64().is_some_and(|t| t <= now) && !said.iter().any(|x| x == "done")
-            {
-                late.push(("done", "not done in time"));
-            }
-            for (what, words) in late {
-                it["handoff"]["escalated"]
-                    .as_array_mut()
-                    .unwrap()
-                    .push(json!(what));
+            let mut late = terms(it);
+            late.retain(|(_, at)| *at <= now);
+            for (what, at) in late {
+                let words = match what {
+                    "accept" => "not taken in time",
+                    _ => "not done in time",
+                };
+                let h = match what {
+                    "due" => {
+                        it["late"]["said"] = json!(true);
+                        it["late"].clone()
+                    }
+                    _ => {
+                        let said = it["handoff"]["escalated"].as_array_mut();
+                        said.unwrap().push(json!(what));
+                        it["handoff"].clone()
+                    }
+                };
+                // The signal is said by a server, which tells the board once
+                // it has.
+                if h["signal"].is_object() {
+                    say_later(it, &q, what, at, &h["signal"]);
+                }
                 it["priority"] = json!("urgent");
                 let to = h["notify"].as_str().unwrap_or("");
                 let msg = h["message"].as_str().unwrap_or("");
@@ -1671,10 +1868,16 @@ fn escalate(m: &mut Map<String, Value>, now: u64) -> Vec<Value> {
                 };
                 history(it, now, "the engine", "escalated", &line);
                 it["updated"] = json!(now);
-                out.push(
-                    json!({"queue": q, "id": it["id"], "late": what, "notify": to,
-                    "message": msg, "by": h["by"], "at": now}),
-                );
+                let by = match what {
+                    "due" => &it["by"],
+                    _ => &h["by"],
+                };
+                let mut e = json!({"queue": q, "id": it["id"], "late": what, "notify": to,
+                    "message": msg, "by": by, "at": now});
+                if h["signal"].is_object() {
+                    e["signal"] = h["signal"]["name"].clone();
+                }
+                out.push(e);
             }
         }
     }
@@ -1722,7 +1925,7 @@ pub fn failing<'a>(
 
 /// What failed before no longer counts: the item was put back, closed or
 /// made ready on purpose.
-fn forgiven(it: &mut Value) {
+pub(crate) fn forgiven(it: &mut Value) {
     it["failed"] = json!(0);
     it["let_go"] = json!(0);
     if let Some(o) = it.as_object_mut() {
@@ -1730,7 +1933,7 @@ fn forgiven(it: &mut Value) {
     }
 }
 
-fn closed(item: &Value) -> bool {
+pub(crate) fn closed(item: &Value) -> bool {
     matches!(item["state"].as_str(), Some("done" | "blocked"))
 }
 
@@ -2092,6 +2295,18 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                 ));
             }
         }
+        for r in &q.people {
+            if !f.roles.contains(r) {
+                let hint = crate::check::near(r, f.roles.iter().map(String::as_str));
+                out.push((
+                    q.line,
+                    format!(
+                        "queue `{}` is `for {r}`, and there is no role of that name{hint}: the people who work its items are of the roles of `use roles`",
+                        q.name
+                    ),
+                ));
+            }
+        }
         if !q.helpers.is_empty() && q.owner.is_none() {
             out.push((
                 q.line,
@@ -2262,6 +2477,37 @@ pub fn escalate_now(board: &dyn crate::board::Board, now: u64) -> Result<Vec<Val
     Ok(got.as_array().cloned().unwrap_or_default())
 }
 
+/// Says the signals of the times that have passed, each once: `say` gives
+/// back whether it is done with. One that cannot be said now is said at the
+/// next look, under the same id.
+pub fn say_late(
+    board: &dyn crate::board::Board,
+    now: u64,
+    mut say: impl FnMut(&Value) -> bool,
+) -> Result<(), String> {
+    let all = crate::board::kept(board, "", &Op::Unsaid, now)?;
+    for s in all.as_array().into_iter().flatten() {
+        if !say(s) {
+            continue;
+        }
+        let of = |k: &str| s[k].as_str().unwrap_or("").to_string();
+        let op = Op::Said {
+            queue: of("queue"),
+            id: of("item"),
+            signal: of("id"),
+        };
+        crate::board::kept(board, "", &op, now)?;
+    }
+    Ok(())
+}
+
+/// When the next time of a handoff passes: a day by which it is to be taken,
+/// or to be done.
+pub fn next_term_of(board: &dyn crate::board::Board, now: u64) -> Option<u64> {
+    let got = crate::board::kept(board, "", &Op::Terms, now).ok()?;
+    got.as_u64()
+}
+
 /// Where an item stands in the order `.ready` takes: its priority, its due
 /// moment (none last), the order it was first carried in.
 ///
@@ -2318,9 +2564,13 @@ pub const FIGURE_FIELDS: [(&str, &str); 17] = [
 /// An escalation, in words.
 pub fn escalation_line(e: &Value) -> String {
     format!(
-        "escalated: `{}` of `{}`, handed by {}, {}{}",
+        "escalated: `{}` of `{}`, {} by {}, {}{}{}",
         e["id"].as_str().unwrap_or(""),
         e["queue"].as_str().unwrap_or(""),
+        match e["late"] == "due" {
+            true => "added",
+            false => "handed",
+        },
         e["by"].as_str().unwrap_or("?"),
         if e["late"] == "accept" {
             "not taken in time"
@@ -2329,6 +2579,10 @@ pub fn escalation_line(e: &Value) -> String {
         },
         match e["notify"].as_str().filter(|n| !n.is_empty()) {
             Some(n) => format!("; {n} told: {}", e["message"].as_str().unwrap_or("")),
+            None => String::new(),
+        },
+        match e["signal"].as_str() {
+            Some(s) => format!("; signal `{s}` said"),
             None => String::new(),
         }
     )

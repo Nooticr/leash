@@ -1,0 +1,51 @@
+// WDP36, 37: a task is not over until what it must give exists, and has the value it must have.
+use roles { owner, engineer }
+agent robot { provider: local  model: hub::text::qwen_0_5b }
+type Launch { pad: Text, ignition: Text? }
+api tank { url: "http://127.0.0.1:27100"  tool level() -> Int get "/margin" "How full the tank is." }
+notes site { needed: Int = 100 }
+
+workflow rocket_initiation() -> Text {
+  task initiate -> l: Launch { by: robot  goal: "Start the rocket"  ensure l.ignition != none else "there is ignition data" }
+  return l.ignition ?? "?"
+}
+workflow fill_rocket() -> Int {
+  task fill -> volume: Int { by: robot  goal: "Fill the rocket"  ensure volume == site.needed else "it is full"  on fail { retry 5  notify owner "still not full"  abort } }
+  return volume
+}
+workflow fill_measured() -> Int {
+  task fill -> volume: Int { by: robot  goal: "Fill the rocket"  ensure check level() == 100  on fail { retry 5  notify owner "still not full"  abort } }
+  return volume
+}
+test "repeated until the ignition data exists" {
+  run rocket_initiation() as owner
+  task initiate returns Launch { pad: "A", ignition: none } then returns Launch { pad: "A", ignition: "spark" }
+  expect result == "spark"
+  expect event ensure.failed 1 times
+}
+test "repeated until it is full" {
+  run fill_rocket() as owner
+  task fill returns 40 then returns 80 then returns 100
+  expect result == 100
+  expect event ensure.failed 2 times
+}
+test "never full, never done" { run fill_rocket() as owner  task fill returns 90  expect failed }
+test "by a measure from outside" {
+  run fill_measured() as owner
+  task fill returns 100
+  tool level returns 60 then returns 100
+  expect result == 100
+  expect event ensure.failed 1 times
+}
+
+// The same on a person's task: the answer is refused, and asked for again.
+workflow fill_by_hand() -> Int {
+  ask engineer -> v: Int { label: "How full is it?"  ensure v == 100 else "it is full" }
+  return v
+}
+test "a person is asked again until it is full" {
+  run fill_by_hand() as owner
+  answer v with provide 90 as engineer
+  answer v with provide 100 as engineer
+  expect result == 100
+}

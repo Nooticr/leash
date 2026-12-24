@@ -369,6 +369,8 @@ pub struct Call {
     pub status: String,
     pub reason: Option<String>,
     pub output: Option<Value>,
+    /// Of an `on event`: the event's kind, its step and what it says.
+    pub event: Option<Value>,
     /// Every value visible where the hook fired.
     pub scope: Value,
 }

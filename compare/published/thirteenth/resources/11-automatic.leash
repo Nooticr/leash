@@ -1,0 +1,21 @@
+// 11 Automatic Execution: End of Day needs no agent and no person.
+use roles { owner }
+
+notes till { sales: List<Int> = []  closed: Text = "" }
+
+workflow end_of_day() -> Text {
+  schedule cron "0 18 * * *" zone "Europe/London" as owner
+  let total = till.sales.sum
+  note till.closed = today
+  note till.sales = []
+  say "{today}: {total}"
+  return "{total}"
+}
+
+test "it runs with nobody" {
+  run end_of_day() as owner
+  given till.sales = [100, 250]
+  expect result == "350"
+  expect !event ask.waiting
+  expect !event task.started
+}

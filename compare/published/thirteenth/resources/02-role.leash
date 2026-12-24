@@ -1,0 +1,22 @@
+// 2 Role-Based Distribution, 13 Offer to several, 19 On enablement: a travel requisition for any Manager.
+use roles { employee, manager }
+
+workflow travel(who: Text, to: Text) -> Text {
+  access { run: [employee]  decide: [manager] }
+  say "{who} asks for {to}"
+  ask manager -> approved: Approval { label: "Approve this travel requisition?"  show: { who: who, to: to } }
+  return "{who} may go to {to}"
+}
+
+test "nobody but a manager is asked, and any of them may answer" {
+  run travel(who: "Ana", to: "Oslo") as employee
+  answer approved with approve as manager who omar
+  expect result == "Ana may go to Oslo"
+}
+
+test "it stands open until one of them takes it" {
+  run travel(who: "Ana", to: "Oslo") as employee
+  later 30d
+  expect waiting
+  expect event ask.waiting in approved
+}

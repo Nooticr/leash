@@ -555,8 +555,8 @@ it](ch11-05-side-by-side.md#what-the-one-that-was-stopped-had-written).
 A `wait` of an hour or less needs no `later`: the run would sleep through it, so the test's clock
 goes on by as much and the run with it, also where two ways of a `race` only wait. So does the pause between two tries
 (`retry 5 backoff 30s`): what a run reads of the time (`now()`), and the other way of its `race`, see it go by. A longer
-`wait`, an answer that `takes` its time, a question and a signal are waited for: say `later 3d`,
-`answer` or `signal`.
+`wait`, an answer that `takes` its time, a question, a signal and a [lock](ch12-04-locks.md) held by another are waited for: say
+`later 3d`, `answer` or `signal`. What comes after them, a `wait 2s` once the lock was had, passes within that `later`.
 
 A wait until an hour of the day (`wait until begun.next_at("18:00", "Europe/Paris")`) lasts as long as it is from now to then. Without a `clock` line, a
 test begins at the moment you play it, so the same test sleeps through that wait at half past five and stands still in the

@@ -1,0 +1,191 @@
+use roles { owner, packer, clerk, mechanic }
+
+// Patterns 17, 39, 40: interleaved parallel routing, critical section, interleaved routing.
+// The key of the lock is the case, so that two orders do not hold each other up.
+// `within` is written because a `hold` gives up after an hour when it says nothing.
+lock hands(order: Text)
+lock card_machine
+
+api shop {
+  url: "http://127.0.0.1:27010"
+  tool pick(order: Text) -> Text post "/pick" "Picks the goods."
+  tool pack(goods: Text) -> Text post "/pack" "Packs them."
+  tool invoice(order: Text) -> Text post "/invoice" "Prepares the invoice."
+  tool despatch(box: Text, bill: Text) -> Text post "/despatch" "Sends it."
+  tool quote(trip: Text) -> Int get "/quote" "What the insurance costs."
+  tool take_deposit(trip: Text) -> Text post "/deposit" "Takes the deposit on the card machine."
+  tool print_slip(trip: Text) -> Text post "/slip" "Prints the slip on the card machine."
+  tool pay_insurance(cents: Int) -> Text post "/insurance" "Pays the insurance on the card machine."
+  tool service(what: Text, machine: Text) -> Text post "/service" "One step of the service."
+  tool close_service(machine: Text) -> Text post "/closed" "The machine is back in use."
+}
+
+// 17: pick before pack, the invoice at any time, never two at once.
+workflow order_out(order: Text) -> Text {
+  parallel {
+    hold hands(order) within 30d { call pick(order: order) -> goods: Text }
+    hold hands(order) within 30d { call pack(goods: goods) -> box: Text }
+  } and {
+    hold hands(order) within 30d { call invoice(order: order) -> bill: Text }
+  }
+  call despatch(box: box, bill: bill) -> sent: Text
+  return sent
+}
+
+test "17 interleaved parallel: while one is done, no other is" {
+  run order_out(order: "A") as owner
+  tool pick takes 10m returns "goods"
+  tool pack takes 10m returns "box"
+  tool invoice takes 10m returns "bill"
+  tool despatch returns "sent"
+  later 9m
+  expect waiting
+  expect event tool.called 1 times
+}
+
+test "17 interleaved parallel: three tasks of ten minutes take thirty, pick before pack" {
+  run order_out(order: "A") as owner
+  tool pick takes 10m returns "goods"
+  tool pack takes 10m returns "box"
+  tool invoice takes 10m returns "bill"
+  tool despatch returns "sent"
+  later 10m
+  later 10m
+  later 9m
+  expect waiting
+  expect !called despatch
+  expect called pick then pack
+  expect event tool.called 3 times
+}
+
+test "17 interleaved parallel: each once, then the next task" {
+  run order_out(order: "A") as owner
+  tool pick takes 10m returns "goods"
+  tool pack takes 10m returns "box"
+  tool invoice takes 10m returns "bill"
+  tool despatch returns "sent"
+  later 10m
+  later 10m
+  later 10m
+  later 10m
+  expect called pick 1 times
+  expect called pack 1 times
+  expect called invoice 1 times
+  expect result == "sent"
+}
+
+// 39: two critical sections of several tasks each, in two branches of one run.
+workflow holiday(trip: Text) -> Text {
+  parallel {
+    hold card_machine within 30d {
+      call take_deposit(trip: trip) -> paid: Text
+      call print_slip(trip: trip) -> slip: Text
+    }
+  } and {
+    call quote(trip: trip) -> cents: Int        // not a part of the section
+    hold card_machine within 30d {
+      call pay_insurance(cents: cents) -> insured: Text
+    }
+  }
+  return "{paid} {slip} {insured}"
+}
+
+test "39 critical section: the second begins once the whole first has ended" {
+  run holiday(trip: "T") as owner
+  tool quote takes 1m returns 900        // so that the deposit is first at the machine
+  tool take_deposit takes 10m returns "deposit"
+  tool print_slip takes 10m returns "slip"
+  tool pay_insurance takes 10m returns "insured"
+  later 1m
+  later 10m
+  later 8m
+  expect waiting
+  expect called quote
+  expect called take_deposit then print_slip
+  expect !called pay_insurance
+  expect event lock.waiting
+}
+
+test "39 critical section: and is let in then" {
+  run holiday(trip: "T") as owner
+  tool quote takes 1m returns 900        // so that the deposit is first at the machine
+  tool take_deposit takes 10m returns "deposit"
+  tool print_slip takes 10m returns "slip"
+  tool pay_insurance takes 10m returns "insured"
+  later 10m
+  later 10m
+  later 10m
+  later 10m
+  expect called print_slip then pay_insurance
+  expect result == "deposit slip insured"
+}
+
+// 40: four tasks, in any order, one at a time, each once.
+workflow machine_service(machine: Text) -> Text {
+  parallel {
+    hold hands(machine) within 30d { call service(what: "check oil", machine: machine) -> a: Text }
+    hold hands(machine) within 30d { call service(what: "test feeder", machine: machine) -> b: Text }
+    hold hands(machine) within 30d { call service(what: "examine main unit", machine: machine) -> c: Text }
+    hold hands(machine) within 30d { call service(what: "review warranty", machine: machine) -> d: Text }
+  }
+  call close_service(machine: machine) -> closed: Text
+  return closed
+}
+
+test "40 interleaved routing: one at a time" {
+  run machine_service(machine: "M") as owner
+  tool service takes 1h returns "ok"
+  tool close_service returns "back in use"
+  later 1h
+  later 59m
+  expect waiting
+  expect called service 2 times
+}
+
+test "40 interleaved routing: all four, each once, and then the next task" {
+  run machine_service(machine: "M") as owner
+  tool service takes 1h returns "ok"
+  tool close_service returns "back in use"
+  later 1h
+  later 1h
+  later 1h
+  later 1h
+  later 1h
+  later 1h
+  expect called service 4 times
+  expect called service(what: "check oil") 1 times
+  expect called service(what: "test feeder") 1 times
+  expect called service(what: "examine main unit") 1 times
+  expect called service(what: "review warranty") 1 times
+  expect called close_service 1 times
+  expect result == "back in use"
+}
+
+// 40 with people: whoever holds the machine is asked, the others are not asked yet.
+workflow service_by_hand(machine: Text) -> Text {
+  parallel {
+    hold hands(machine) within 30d { ask mechanic -> oil: Text { label: "Check the oil"  show: machine } }
+    hold hands(machine) within 30d { ask mechanic -> feeder: Text { label: "Test the feeder"  show: machine } }
+  }
+  return "{oil}, {feeder}"
+}
+
+test "40 with people: one question at a time" {
+  run service_by_hand(machine: "M") as owner
+  expect waiting
+  expect event ask.waiting 1 times
+}
+
+test "40 with people: both in the end" {
+  run service_by_hand(machine: "M") as owner
+  answer oil with provide "full"
+  answer feeder with provide "works"
+  expect result == "full, works"
+}
+
+test "40 with people: the second is not asked before the first has answered, days later" {
+  run service_by_hand(machine: "M") as owner
+  later 3d
+  expect waiting
+  expect event ask.waiting 1 times
+}

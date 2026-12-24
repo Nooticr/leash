@@ -1,0 +1,22 @@
+// WDP7, 30: what does a case that is under way see, when another changes the matrix meanwhile?
+use roles { owner }
+notes tariff { low: Int = 10 }
+team { goal: "sound"  metric rate: Int = 10 }
+lock tariffs
+type Cash { folder: Text, cents: Int }
+memory cash: Cash by folder { keep 90d }
+
+workflow slow() -> Text {
+  let before = tariff.low
+  wait 3s
+  recall cash("A") -> now
+  let plain = "note {before} then {tariff.low}, figure {rate}, memory {now?.cents ?? 0}"
+  hold tariffs shared { let locked = tariff.low }
+  return "{plain}; under a lock: note {locked}"
+}
+workflow change(to: Int) -> Text {
+  note tariff.low = to
+  post rate = to
+  remember cash("A") { cents: to }
+  return "changed"
+}

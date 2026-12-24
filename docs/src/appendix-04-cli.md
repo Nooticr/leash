@@ -90,6 +90,9 @@ leash: a workflow language for agents
                                          `approve --always`: yes, and from now on calls like it go
                                          alone (`reject --always`: never), as far as the rule lets;
                                          `--always run`: for the rest of this run only
+  leash answer <RUN.jsonl> <ask-id> <claim|pass NAME|release|note WORDS> --as ROLE --who NAME
+                                         what a person does with a question besides answering it:
+                                         `claim`: nobody else answers it then; `pass`: to somebody
   leash cancel <program> <RUN.jsonl> --as ROLE [--reason TEXT] [--spawned yes]
                                          stop a run: nothing more is done in it, and each
                                          workflow under way plays its `on cancel`
@@ -328,7 +331,13 @@ leash: a workflow language for agents
   leash carried <program> [queue [state]] [--runs DIR] [--figures]
                                          work carried to later runs; `queue add JSON [replacing] [until DATE]`,
                                          `queue release|ready|drop ID`, `queue close ID done|blocked [why]`;
+                                         on a queue that is `for` people also `queue take ID`,
+                                         `queue pass ID NAME` and `queue note ID WORDS`, each with
+                                         --as ROLE --who NAME (and `close` with --evidence JSON);
                                          `--figures`: time to take and close, reopened, overdue, approvals
+  leash worklist <program> [--as ROLE] [--who NAME] [--runs DIR] [--json yes]
+                                         what waits for people: the open questions of every run, and
+                                         the items of the queues people work
   leash locks  <program> [release NAME [KEY]] [--runs DIR] [--transport URL]
                                          the locks runs hold (`hold`) and wait for, since when; `release`
                                          lets go of one whose run died and will not be played again

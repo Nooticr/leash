@@ -112,6 +112,31 @@ impl Behind {
     }
 }
 
+/// Whether a call that does something is on its way in a test (`tool pay
+/// takes 5m`), sent from one of these places.
+pub fn still_out(events: &[Value], of: impl Fn(&str) -> bool) -> bool {
+    out_until(events, of).is_some()
+}
+
+/// When the last of them is answered.
+pub fn out_until(events: &[Value], of: impl Fn(&str) -> bool) -> Option<u64> {
+    let answers = |kind: &'static str| {
+        let all = events.iter().filter(move |e| e["kind"] == kind);
+        all.filter(|e| e["data"]["why"] == "answer")
+    };
+    let over: HashSet<&str> = answers("wait.done")
+        .filter_map(|e| e["addr"].as_str())
+        .collect();
+    answers("wait.started")
+        .filter(|e| e["data"]["call"]["acts"] == true)
+        .filter(|e| {
+            let at = e["addr"].as_str().unwrap_or("");
+            !over.contains(at) && of(at)
+        })
+        .filter_map(|e| e["data"]["until"].as_u64())
+        .max()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

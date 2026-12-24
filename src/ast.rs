@@ -732,6 +732,7 @@ impl Step {
             Step::Workflow(w) => out.extend(w.params.iter_mut().filter_map(|p| p.default.as_mut())),
             Step::Run(r) => out.extend(r.args.iter_mut()),
             Step::Ask(a) => {
+                out.extend(a.people.iter_mut().filter_map(|p| p.who.as_mut()));
                 out.extend(a.show.iter_mut());
                 for (e, _) in &mut a.ensures {
                     e.exprs_mut(&mut out);
@@ -813,15 +814,13 @@ impl Step {
                 }
                 KeepOp::Hand {
                     item,
-                    notify,
+                    late,
                     reason,
                     work,
                     ..
                 } => {
                     out.push(item);
-                    if let Some((_, m)) = notify {
-                        out.push(m);
-                    }
+                    out.extend(late.iter_mut().flat_map(|l| l.exprs_mut()));
                     out.extend(reason.iter_mut());
                     out.extend(work.exprs_mut());
                 }
@@ -1787,6 +1786,9 @@ pub struct QueueDecl {
     pub tries: Option<i64>,
     /// `evidence Receipt`: what an item is closed with, when it is not text.
     pub evidence: Option<Type>,
+    /// `for clerk, manager`: the people who may take, pass on, note on and
+    /// close its items themselves.
+    pub people: Vec<String>,
     pub line: usize,
 }
 
@@ -1816,6 +1818,27 @@ pub struct Work {
     pub next: Option<Expr>,
     pub evidence: Option<Expr>,
     pub comment: Option<Expr>,
+    /// What happens once `due` has passed.
+    pub late: Option<Late>,
+    /// `assign ops`: written as a word, the name of an agent or a role.
+    pub assign_word: bool,
+    /// `then emit fixed(f)`: the signal said once it is closed, by whoever.
+    pub then: Option<(String, Expr)>,
+}
+
+/// `else notify owner "..." emit late(f)`: what happens, once, when a time
+/// that stands on an item passes. At least one of the two.
+#[derive(Debug, Clone, Default)]
+pub struct Late {
+    pub notify: Option<(String, Expr)>,
+    pub emit: Option<(String, Expr)>,
+}
+
+impl Late {
+    pub fn exprs_mut(&mut self) -> impl Iterator<Item = &mut Expr> {
+        let both = [&mut self.notify, &mut self.emit];
+        both.into_iter().flatten().map(|(_, e)| e)
+    }
 }
 
 impl Work {
@@ -1827,6 +1850,8 @@ impl Work {
             && self.next.is_none()
             && self.evidence.is_none()
             && self.comment.is_none()
+            && self.late.is_none()
+            && self.then.is_none()
     }
     /// Whether it says only what a helper may add: evidence and comments.
     pub fn helps_only(&self) -> bool {
@@ -1835,6 +1860,8 @@ impl Work {
             && self.assign.is_none()
             && self.stage.is_none()
             && self.next.is_none()
+            && self.late.is_none()
+            && self.then.is_none()
     }
     pub fn exprs_mut(&mut self) -> Vec<&mut Expr> {
         let mut out: Vec<&mut Expr> = vec![];
@@ -1847,6 +1874,8 @@ impl Work {
         out.extend(self.next.iter_mut());
         out.extend(self.evidence.iter_mut());
         out.extend(self.comment.iter_mut());
+        out.extend(self.late.iter_mut().flat_map(|l| l.exprs_mut()));
+        out.extend(self.then.iter_mut().map(|(_, e)| e));
         out
     }
     pub fn exprs(&self) -> Vec<&Expr> {
@@ -1926,7 +1955,7 @@ pub enum KeepOp {
         item: Expr,
         until: Option<Until>,
         reason: Option<Expr>,
-        work: Work,
+        work: Box<Work>,
         /// `add fixes fix replacing`: found again while it is open, the item
         /// is this one, not what it was.
         replacing: bool,
@@ -1938,14 +1967,14 @@ pub enum KeepOp {
         item: Expr,
         done: bool,
         reason: Option<Expr>,
-        work: Work,
+        work: Box<Work>,
     },
     /// `mark fixes f stage "waiting for approval" next "ask finance"`: what
     /// an open item is as work changes, and it is not taken.
     Mark {
         queue: String,
         item: Expr,
-        work: Work,
+        work: Box<Work>,
     },
     /// `hand fixes f to pricing within 1d done within 3d else notify owner
     /// "..."`: the item is carried in another employee's queue, with a time
@@ -1957,10 +1986,10 @@ pub enum KeepOp {
         item: Expr,
         accept: Option<String>,
         finish: Option<String>,
-        /// `else notify owner "..."`: who is told when a time passes.
-        notify: Option<(String, Expr)>,
+        /// `else notify owner "..." emit late(f)`: when a time passes.
+        late: Option<Late>,
         reason: Option<Expr>,
-        work: Work,
+        work: Box<Work>,
     },
     /// `refuse pricing p "not a price question"`: an item handed in is
     /// not taken on; it goes back to the queue it came from, if any.
@@ -2056,6 +2085,22 @@ impl Keep {
     /// The expressions of what it says of the item as work.
     pub fn op_work_exprs(&self) -> Vec<&Expr> {
         self.work().map(|w| w.exprs()).unwrap_or_default()
+    }
+    /// What happens when a time it puts on an item passes.
+    pub fn lates(&self) -> impl Iterator<Item = &Late> {
+        let handed = match &self.op {
+            KeepOp::Hand { late, .. } => late.as_ref(),
+            _ => None,
+        };
+        handed
+            .into_iter()
+            .chain(self.work().and_then(|w| w.late.as_ref()))
+    }
+    /// The signals said for it later: when a time passes, and when its item
+    /// is closed.
+    pub fn later_signals(&self) -> impl Iterator<Item = &(String, Expr)> {
+        let late = self.lates().filter_map(|l| l.emit.as_ref());
+        late.chain(self.work().and_then(|w| w.then.as_ref()))
     }
     /// Whether it speaks of runs, and needs no board to do so.
     pub fn of_runs(&self) -> bool {
@@ -3292,6 +3337,8 @@ pub struct Run {
 #[derive(Debug, Clone)]
 pub struct AskStep {
     pub role: String,
+    /// `ask clerk(case.handler, not starter)`: which people of the role.
+    pub people: Vec<AskedOf>,
     pub out_name: String,
     pub out_type: Type,
     pub label: Option<String>,
@@ -3309,6 +3356,43 @@ pub struct AskStep {
     pub line: usize,
     pub num: usize,
     pub def: u32,
+}
+
+/// What a person does with an item of a queue, in a test.
+#[derive(Debug, Clone)]
+pub struct ItemHand {
+    pub queue: String,
+    /// One of `people::ON_ITEM`.
+    pub what: String,
+    pub id: Expr,
+    /// Who it is passed on to, why it is closed, or what is noted.
+    pub said: Option<Expr>,
+    pub blocked: bool,
+    pub evidence: Option<Expr>,
+    pub by: By,
+    pub line: usize,
+}
+
+impl ItemHand {
+    pub fn exprs(&self) -> impl Iterator<Item = &Expr> {
+        let more = self.said.iter().chain(&self.evidence);
+        std::iter::once(&self.id).chain(more)
+    }
+    pub fn exprs_mut(&mut self) -> impl Iterator<Item = &mut Expr> {
+        let more = self.said.iter_mut().chain(&mut self.evidence);
+        std::iter::once(&mut self.id).chain(more)
+    }
+}
+
+/// One of the people a question names: `case.handler`, `starter`, `not
+/// work(first).who`.
+#[derive(Debug, Clone)]
+pub struct AskedOf {
+    pub not: bool,
+    /// None: whoever began the run.
+    pub who: Option<Expr>,
+    /// As it was written.
+    pub src: String,
 }
 
 /// How many items of a loop are played side by side, or how many rounds it
@@ -5026,10 +5110,13 @@ pub struct GivenRun {
 
 /// Who gives an answer in a test: a role, and the name of a person of it (the
 /// role's own, unsaid).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct By {
     pub role: Option<String>,
     pub who: String,
+    /// `refused "began this run"`: the answer is not taken, for a reason with
+    /// these words (any, when they are empty).
+    pub refused: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -5101,6 +5188,9 @@ pub enum TestStep {
     /// `signal customer_replied(Reply { ... })`: while the run waits, this
     /// signal arrives from outside.
     Signal(String, Expr, usize),
+    /// `close fixes "A-17" done "mended" as clerk who ana`: while the run
+    /// waits, or once it has ended, a person works an item of a queue.
+    ItemHand(Box<ItemHand>),
     /// `webhook "/stripe" "invoice.paid" { ... }`: while the run waits, this
     /// call of another service arrives.
     Webhook(HookCall),
@@ -5243,6 +5333,7 @@ impl TestStep {
                 | TestStep::Always(..)
                 | TestStep::Later(..)
                 | TestStep::Signal(..)
+                | TestStep::ItemHand(..)
                 | TestStep::Webhook(..)
                 | TestStep::Cancel(..)
         )

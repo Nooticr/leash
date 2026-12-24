@@ -241,6 +241,15 @@ fn fix(store: &str) -> Value {
     json!({"store": store, "problem": "feed empty"})
 }
 
+/// What an operator says of an item: done, or why not.
+fn hand(done: bool, why: &str) -> leash::keep_admin::Hand<'_> {
+    leash::keep_admin::Hand {
+        said: why,
+        blocked: !done,
+        ..Default::default()
+    }
+}
+
 #[test]
 fn what_one_run_writes_the_next_reads() {
     let d = Desk::new("notes");
@@ -744,9 +753,9 @@ fn a_person_reads_edits_and_clears_notes_and_items() {
     )
     .unwrap();
     assert_eq!(d.item("moon")["state"], "deferred");
-    leash::keep_admin::act(f, &b, "fixes", "moon", "ready", true, "").unwrap();
+    leash::keep_admin::act(f, &b, "fixes", "moon", "ready", &hand(true, "")).unwrap();
     assert_eq!(d.item("moon")["state"], "ready");
-    leash::keep_admin::act(f, &b, "fixes", "moon", "close", false, "nobody home").unwrap();
+    leash::keep_admin::act(f, &b, "fixes", "moon", "close", &hand(false, "nobody home")).unwrap();
     assert_eq!(d.item("moon")["state"], "blocked");
     assert!(leash::keep_admin::add(f, &b, "fixes", &json!({"store": 1}), None, "", false).is_err());
     // The same through the server's routes.
@@ -775,7 +784,7 @@ fn a_person_reads_edits_and_clears_notes_and_items() {
     // A key a path cannot hold, and a closed item: both go with the queue.
     leash::keep_admin::add(f, &b, "fixes", &fix("a b/c"), Some("2099-01-01"), "", false).unwrap();
     leash::keep_admin::add(f, &b, "fixes", &fix("sun"), None, "", false).unwrap();
-    leash::keep_admin::act(f, &b, "fixes", "sun", "close", true, "").unwrap();
+    leash::keep_admin::act(f, &b, "fixes", "sun", "close", &hand(true, "")).unwrap();
     let there = d.items().len();
     assert!(there >= 2);
     for (queue, code, dropped) in [("fixes", 200, there), ("fixes", 200, 0), ("nope", 400, 0)] {
@@ -827,8 +836,7 @@ fn what_is_kept_is_kept_as_long_as_the_policy_says() {
         "fixes",
         "north",
         "close",
-        true,
-        "told ana@example.org",
+        &hand(true, "told ana@example.org"),
     )
     .unwrap();
     let rules = leash::retention::Rules::of(&d.program.file);

@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 /// Said of a model or a tool whose answer nobody waits for any more.
 pub(crate) const LOST: &str =
-    "another way of its `race` came in first: its answer was not waited for";
+    "it was over without it (another way of a `race` came in first, or a step beside it failed): its answer was not waited for";
 
 /// The same of a model that was writing when its run was told to stop.
 const STOPPED: &str = "the run was told to stop: its answer was not waited for";

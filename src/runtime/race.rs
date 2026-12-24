@@ -364,10 +364,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 begun.sort_unstable();
                 begun.retain(|l| !kept.contains(l));
                 let over = told_to_stop();
-                for lane in begun {
-                    let _ = self.lane_alone(c, &at, lane, Some(&over));
+                for lane in &begun {
+                    let _ = self.lane_alone(c, &at, *lane, Some(&over));
                 }
-                self.settled(c, &at);
+                self.wound_up(c, &at, &begun)?;
             }
             if let (None, Some(f)) = (&won, &failed) {
                 return Err(Stop::Failed(
@@ -386,9 +386,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         let board = self.played_out(c, &at);
         self.words.extend(board.words);
+        let mut others: Vec<usize> = board.begun.iter().copied().collect();
+        others.retain(|l| !board.won.contains(l));
         match board.end {
             Some(End::Enough) => {
-                self.settled(c, &at);
+                self.wound_up(c, &at, &others)?;
                 let mut won = board.won;
                 won.sort_unstable();
                 let mut yields = board.yields;
@@ -402,7 +404,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 })
             }
             Some(End::Failed(why)) => {
-                self.settled(c, &at);
+                self.wound_up(c, &at, &others)?;
                 Err(Stop::Failed(why))
             }
             Some(End::Waiting) => Err(Stop::Waiting),
@@ -419,13 +421,19 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
     }
 
-    fn settled(&mut self, c: &Contest, at: &Place) {
+    fn wound_up(&mut self, c: &Contest, at: &Place, others: &[usize]) -> R<()> {
+        // In a test, one of them has a call out that does something: it is
+        // let finish, and what follows the race begins then, as it would.
+        if self.still_out(|a| others.iter().any(|l| at.of(*l, a))) {
+            return Err(Stop::Waiting);
+        }
         let mut d = json!({"seq": c.seq, "def": c.def});
         let back = self.unused_signals(c, at);
         if !back.is_empty() {
             d["back"] = json!(back);
         }
         self.emit(&at.own(), at.path, "race.settled", c.seq as u32, d);
+        Ok(())
     }
 
     /// The signals the others had heard and done nothing with, by id: the
@@ -963,7 +971,7 @@ fn told_to_stop() -> crate::host::Finish {
 
 /// A host that is nobody, to stand where a worker's own will be put.
 /// (It has no size: nothing is kept.)
-fn nobody<'h>() -> &'h mut (dyn Host + 'h) {
+pub(super) fn nobody<'h>() -> &'h mut (dyn Host + 'h) {
     Box::leak(Box::new(crate::host::NoHost))
 }
 

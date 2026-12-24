@@ -1,0 +1,36 @@
+// WDP21: measurements reach a case of Evaluate Fitness while it does something else.
+use roles { owner, biometry }
+type Measure { who: Text, pulse: Int }
+type Reading { who: Text, pulses: List<Int> }
+signal measured: Measure
+memory reading: Reading by who { keep 30d }
+
+// Listens beside its work. What came is seen by the working branch only through a record that outlives the case.
+workflow evaluate_fitness(who: Text) -> Text {
+  remember reading(who) { pulses: [] }
+  parallel {
+    let heard = repeat up to 50 until m == none {
+      wait for signal measured where m.who == who timeout 5s -> m
+      if m != none { remember reading(who) { pulses: reading.pulses + [m.pulse] } }
+      yield m?.pulse
+    }
+  } and {
+    wait 3s
+    recall reading(who) -> soon
+    wait 3s
+    recall reading(who) -> late
+  }
+  return "{soon?.pulses ?? []} then {late?.pulses ?? []}"
+}
+// The same data, sent to a case with no `wait for signal`: nothing takes it.
+workflow deaf(who: Text) -> Text { wait 3s  return "never heard for {who}" }
+
+test "the case hears while it works" {
+  run evaluate_fitness(who: "Ana") as owner
+  signal measured(Measure { who: "Ana", pulse: 61 })
+  signal measured(Measure { who: "Bo", pulse: 99 })
+  signal measured(Measure { who: "Ana", pulse: 75 })
+  later 1m
+  expect done
+  expect reading.first.pulses == [61, 75]
+}

@@ -901,8 +901,11 @@ run waits for a person or a time: the run has not ended.
 
 `call note_written` sends a POST to the `handlers` block that declares the
 name, with the hook, the step, the status, the reason, the output and the
-visible values. The call is written on the journal first, so it leaves at
-most once per run, however often the run is played. A handler that answers
+visible values. From an `on event`, the body has the `event` too: its `kind`,
+the `path` of its step, and in `data` what it says, such as the `value` just
+written to a note. The visible values are those from before it, so what
+an event brings is read there. The call is written on the journal first, so it
+leaves at most once per run, however often the run is played. A handler that answers
 with an error is an event of its own (`handler.failed`), not a failure of
 the run. [Tools](ch08-01-declaring.md) shows how handlers are declared.
 

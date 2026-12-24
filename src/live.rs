@@ -4619,10 +4619,13 @@ impl Host for LiveHost {
         if let Some(k) = key_of(&ep.key, "") {
             headers.push(("authorization", format!("Bearer {k}")));
         }
-        let body = json!({
+        let mut body = json!({
             "handler": call.handler, "hook": call.hook, "addr": call.addr, "path": call.path,
             "status": call.status, "reason": call.reason, "output": call.output, "scope": call.scope,
         });
+        if let Some(event) = &call.event {
+            body["event"] = event.clone();
+        }
         self.post_within(url, &headers, &body, Some(call_limit(ep)))
             .map(|_| ())
     }

@@ -1,0 +1,157 @@
+use roles { owner, clerk }
+
+// Patterns 23, 24, 33: transient trigger, persistent trigger, generalized AND-join.
+type Staff { id: Text, name: Text }
+type Alarm { dam: Text, at: Text }
+type Part { line: Text, id: Text }
+
+signal new_staff: Staff
+signal service_overdue: Part
+signal dam_full: Alarm
+signal engine: Part
+signal chassis: Part
+signal body: Part
+
+api works {
+  url: "http://127.0.0.1:27010"
+  tool induct(name: Text) -> Text post "/induct" "Staff induction."
+  tool inspect(id: Text) -> Text post "/inspect" "Inspects a vehicle."
+  tool overflow(dam: Text) -> Text post "/overflow" "Handles the overflow."
+  tool prepare(what: Text) -> Text post "/prepare" "Something that comes before."
+  tool assemble(engine: Text, chassis: Text, body: Text) -> Text post "/assemble" "Assembles a car."
+}
+
+// 24, first form: each trigger begins a task that depends on nothing before it.
+workflow induction(s: Staff) -> Text {
+  on signal new_staff as clerk
+  call induct(name: s.name) -> done: Text
+  return done
+}
+
+workflow hiring(names: List<Text>) -> Int {
+  for n in names { emit new_staff(Staff { id: n, name: n }) }
+  return names.len
+}
+
+test "24 persistent trigger: one induction for each new member" {
+  run hiring(names: ["Ana", "Bo"]) as owner
+  expect begun induction 2 times
+  expect begun induction(s: Staff { id: "Ana", name: "Ana" })
+  expect begun induction(s: Staff { id: "Bo", name: "Bo" })
+}
+
+// 24, second form: the trigger waits for the control flow to come to the task.
+workflow garage(line: Text) -> Text {
+  call prepare(what: "open the garage") -> open: Text
+  wait for signal service_overdue where p.line == line timeout 30d -> p
+  call inspect(id: p?.id ?? "nobody") -> first: Text
+  wait for signal service_overdue where q.line == line timeout 30d -> q
+  call inspect(id: q?.id ?? "nobody") -> second: Text
+  return "{p?.id ?? "none"} {q?.id ?? "none"}"
+}
+
+test "24 persistent trigger: two that came before the task are both kept, each itself" {
+  run garage(line: "L") as owner
+  tool prepare takes 2d returns "open"
+  tool inspect returns "ok"
+  signal service_overdue(Part { line: "L", id: "car-1" })
+  signal service_overdue(Part { line: "L", id: "car-2" })
+  later 1d
+  expect waiting
+  expect !called inspect
+}
+
+test "24 persistent trigger: and taken in turn when it comes to it" {
+  run garage(line: "L") as owner
+  tool prepare takes 2d returns "open"
+  tool inspect returns "ok"
+  signal service_overdue(Part { line: "L", id: "car-1" })
+  signal service_overdue(Part { line: "L", id: "car-2" })
+  later 2d
+  expect called inspect(id: "car-1") then inspect(id: "car-2")
+  expect result == "car-1 car-2"
+}
+
+test "24 the limit: one that waits longer than seven days is let go of" {
+  run garage(line: "L") as owner
+  tool prepare takes 8d returns "open"
+  tool inspect returns "ok"
+  signal service_overdue(Part { line: "L", id: "car-1" })
+  later 8d
+  expect waiting
+  expect !called inspect
+}
+
+// 23: transient. The language keeps signals, so a transient one carries its own moment, and the run
+// takes only what was said once it was listening.
+workflow dam_watch(dam: Text) -> Text {
+  call prepare(what: "calibrate") -> ready: Text
+  let from = now()
+  wait for signal dam_full where a.dam == dam && from.minutes_until(a.at) >= 0 timeout 30d -> a
+  if a == none { return "no alarm" }
+  call overflow(dam: dam) -> done: Text
+  return done
+}
+
+test "23 transient trigger: one that comes while nobody waits is lost" {
+  run dam_watch(dam: "D") as owner
+  clock "2027-01-10T09:00:00Z"
+  tool prepare takes 2h returns "ready"
+  tool overflow returns "gates opened"
+  signal dam_full(Alarm { dam: "D", at: "2027-01-10T10:00:00Z" })
+  later 3h
+  expect waiting
+  expect !called overflow
+}
+
+test "23 transient trigger: one that comes while it waits begins the task at once" {
+  run dam_watch(dam: "D") as owner
+  clock "2027-01-10T09:00:00Z"
+  tool prepare takes 2h returns "ready"
+  tool overflow returns "gates opened"
+  signal dam_full(Alarm { dam: "D", at: "2027-01-10T10:00:00Z" })
+  later 3h
+  signal dam_full(Alarm { dam: "D", at: "2027-01-10T12:00:00Z" })
+  expect called overflow 1 times
+  expect result == "gates opened"
+}
+
+// 33: a car is assembled each time one of each has come; what comes early is kept.
+workflow assembly(line: Text, cars: Int) -> List<Text> {
+  built = for n in range(1, cars) {
+    parallel {
+      wait for signal engine where e.line == line timeout 6d -> e
+    } and {
+      wait for signal chassis where c.line == line timeout 6d -> c
+    } and {
+      wait for signal body where b.line == line timeout 6d -> b
+    }
+    call assemble(engine: e?.id ?? "-", chassis: c?.id ?? "-", body: b?.id ?? "-") -> car: Text
+    yield "{e?.id ?? "-"}{c?.id ?? "-"}{b?.id ?? "-"}"
+  }
+  return built
+}
+
+test "33 generalized AND-join: three engines and a chassis make no car" {
+  run assembly(line: "L", cars: 2) as owner
+  tool assemble returns "a car"
+  signal engine(Part { line: "L", id: "e1" })
+  signal engine(Part { line: "L", id: "e2" })
+  signal engine(Part { line: "L", id: "e3" })
+  signal chassis(Part { line: "L", id: "c1" })
+  expect waiting
+  expect !called assemble
+}
+
+test "33 generalized AND-join: the extra engine is kept for the next car" {
+  run assembly(line: "L", cars: 2) as owner
+  tool assemble returns "a car"
+  signal engine(Part { line: "L", id: "e1" })
+  signal engine(Part { line: "L", id: "e2" })
+  signal chassis(Part { line: "L", id: "c1" })
+  signal body(Part { line: "L", id: "b1" })
+  signal body(Part { line: "L", id: "b2" })
+  signal chassis(Part { line: "L", id: "c2" })
+  expect called assemble 2 times
+  expect result == ["e1c1b1", "e2c2b2"]
+}

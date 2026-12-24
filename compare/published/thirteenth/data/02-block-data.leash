@@ -1,0 +1,26 @@
+// WDP2 Block Data: `security` belongs to assess_investment_risk and is read by each
+// of its components, at two levels, without being passed; `limit` is made inside.
+use roles { owner }
+type Security { name: Text, volatility: Int, liquidity: Int }
+
+workflow assess_investment_risk(security: Security) -> Int {
+  let limit = 50
+  workflow market() -> m: Int { let m = security.volatility * 2 }
+  workflow credit() -> c: Int {
+    workflow deeper() -> d: Int { let d = if security.volatility > limit { 1 } else { 0 } }
+    let c = d + security.liquidity
+  }
+  say "{security.name}: {m} {c}"
+  return m + c
+}
+
+workflow main() -> Int {
+  run assess_investment_risk(Security { name: "ACME", volatility: 60, liquidity: 5 }) -> risk
+  return risk
+}
+
+test "all components of the block read its security and its limit" {
+  run main() as owner
+  expect said "ACME: 120 6"
+  expect result == 126
+}

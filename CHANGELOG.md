@@ -122,6 +122,35 @@ names on another server is not followed, and no key goes there. Tried against th
 end: one could still pay after the loop had failed. They stop now as the branches of a `parallel` do: a wait, a question or a model's answer ends there, a call under way is let finish, and
 no later step of theirs begins.
 
+**Work given to people.** A question went to a role, and a queue was worked by agents. Now ([Work given to people](docs/src/ch11-08-people.md)):
+- **A question is for a person, or for anyone but some**: `ask clerk(case.handler) -> filed: …`, `ask clerk(not work(filed).who, not starter) -> second: …`.
+  `work(filed)` says `.who` answered it, `.role`, `.at`, the `.reason` and how often it was `.asked`. A name that untrusted text gives is refused.
+- **It is taken in hand**: `claim`, `pass` to somebody else, `release`, and a `note` on it, with `leash answer`, over HTTP and in a test. Nobody else answers it meanwhile.
+- **A queue that people work**: `queue fixes: Fix by store for clerk, manager`. They `take`, `pass`, `release`, `note` and `close` its items, under their names.
+- **What waits for me**: `leash worklist . --as clerk --who ana` and `GET /worklist?as=&who=` list the open questions of every run and the items of the queues.
+- **A program hears of an item**: `due in 2d else emit late(f)`, `hand … within 1d else emit late(f)`, `then emit mended(f)` once it is closed, by whoever.
+- What was handed over keeps its priority, date, stage, next step and evidence. An item is in one pair of hands: a run whose item a person took away can no longer
+  close it, and an operator no longer closes one that a run holds (`release` it first). In a test an item says `by` whom it was last held.
+- **A test says that somebody is not let**: `answer pay with approve as finance who dana refused "began this run"`.
+
+**What the thirteenth readers met.** They rated Leash by the [Workflow Patterns Initiative](http://www.workflowpatterns.com)'s list, 152 patterns of control, data, resources and
+exceptions: 88 with direct support, 63 with partial support, 1 with none ([what they said](compare/published/README.md#the-thirteenth-by-somebody-elses-list)). Mended since:
+- **`not starter` and `quorum` were passed by giving no name**, or another spelling of it (`Ana`, `ana`). A yes with no name is refused where it could be that of the one left
+  out, and names are the same whatever their case. **2.8.0 very likely has this**: give each person's name (`who`), and check who may reach the server.
+- A second person's yes to a question that had its answer was told "recorded", though only the first is on record. It is a `409` that names whose it is (so is one that gives no name where the first gave one).
+- **`leash serve` never escalated handed work past its time** in a program with no `on ready`. Nothing was told to the role of `else notify` but on the board: it is notified now,
+  also for work taken and not `done within`, and in a test as in a run.
+- **`require` in a workflow nested in place was accepted, and not looked at.** It is held now. `on ready` and `depth`, which mean nothing there, are refused.
+- **A branch of a `parallel` that waited for a person or a signal went on only once the other branches had ended.** It goes on when it is answered.
+- `on event` handlers read what was just made or written (`event.data`), and not the value from before.
+- A question that lost its race is `cancelled` in `leash status`, and not still waiting. Rival answers given in a test go in the order written.
+- In a test: a call that acts and lost its race is waited for, as in a run (**a test may need more `later`**); a call that reads and lost is no longer `call.done`; an attempt that
+  goes on over several `later` counts one `task.started`; what comes after a lock is had goes by within the same `later`.
+- **Names in a list stand apart by a comma or a new line.** `use roles { clerk, manager includes clerk }` declared a role called `includes`. It is refused, and so is
+  `assign fred` where no agent and no role is `fred` (a person is a text: `assign "fred"`).
+- Some twenty messages say what to write: a name given inside an `if`, a gate that reads what a run has worked out, `wait until <condition>`, `parallel if`,
+  `return` in a branch, a missing `:`, a `let` inside a task, `else cfo after 6s`, and others.
+
 **What the twelfth readers met.** They wrote twelve published workflows, drawn at random from the pages not tried yet, from the book alone.
 - **A list of runs says which one each is.** Of a workflow that is `one per user`, `leash runs` writes `account("ana")`, and `GET /runs`, `GET /runs/{id}` and the first line of the journal have it as `of`.
 - **How often a model was asked again is on record**: `resent` and `provider` in the journal; `leash.tries`, `leash.tried_again_for` and `gen_ai.provider.name` in the traces.

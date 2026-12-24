@@ -3,6 +3,7 @@
 //! all read these same lines, so they cannot disagree with each other.
 
 use crate::expr::short;
+use crate::people::{Person, Told};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
@@ -107,11 +108,7 @@ pub fn ending(path: &std::path::Path) -> std::io::Result<Ending> {
     let bytes = std::fs::read(path)?;
     let text = String::from_utf8_lossy(&bytes);
     let complete = text.rfind('\n').map(|i| i + 1).unwrap_or(0);
-    let event = |line: &str| {
-        serde_json::from_str::<Value>(line)
-            .ok()
-            .filter(is_event)
-    };
+    let event = |line: &str| serde_json::from_str::<Value>(line).ok().filter(is_event);
     // Only a line that has one of the words is read as JSON.
     let may_end = |line: &str| {
         line.match_indices("\"run.").any(|(i, _)| {
@@ -829,7 +826,7 @@ impl Journal {
     }
 
     /// The last event that says the run is over, if one does.
-    fn over(&self) -> Option<&Value> {
+    pub(crate) fn over(&self) -> Option<&Value> {
         let last = |kind: &str| self.by_kind.get(kind).and_then(|sits| sits.last());
         let at = ENDS.into_iter().filter_map(last).max()?;
         Some(&self.events[*at])
@@ -1289,6 +1286,15 @@ impl Journal {
     /// on: after those it already holds. An attempt that goes on after a
     /// person's answer is played again from its start; what it writes then
     /// is new, and must not be taken for what it wrote before it waited.
+    /// As `emit`, once more than it stands there already: something that is
+    /// done any number of times, by whoever has the journal open.
+    pub fn emit_next(&mut self, addr: &str, path: &str, kind: &str, n: u32, data: Value) {
+        let base = format!("{addr}|{kind}|{n}");
+        let had = (0..).take_while(|i| self.seen.contains(&format!("{base}|{i}")));
+        let had = had.count() as u32;
+        self.ord.insert(base, had);
+        self.emit(addr, path, kind, n, data);
+    }
     pub fn write_past(&mut self, addr: &str, n: u32) {
         let head = format!("{addr}|");
         let tail = format!("|{n}");
@@ -1549,6 +1555,11 @@ impl Journal {
             .retain(|k, _| !at(k.split_once('|').map_or(k.as_str(), |(a, _)| a)));
     }
 
+    /// The number of the last event.
+    pub fn seq(&self) -> u64 {
+        self.seq
+    }
+
     /// What people answered since this process opened the journal: an answer
     /// is written to the file by whoever takes it, and a run that is being
     /// played reads it here instead of when it is next picked up.
@@ -1563,7 +1574,9 @@ impl Journal {
         }
         for mut ev in std::mem::take(&mut self.tail.others) {
             let key = ev["k"].as_str().unwrap_or("").to_string();
-            if ev["kind"] != "ask.answered" || self.seen.contains(&key) {
+            let kind = ev["kind"].as_str().unwrap_or("");
+            let theirs = kind == "ask.answered" || crate::people::KINDS.contains(&kind);
+            if !theirs || self.seen.contains(&key) {
                 continue;
             }
             self.seq += 1;
@@ -1602,9 +1615,44 @@ impl Journal {
             .unwrap_or_default()
     }
 
+    /// The same, as a role and a name: `{"by": role, "who": name}`, and
+    /// whether a person began it (`"own"`): not one that a schedule, a signal
+    /// or another run began, whose role is what the program says it is.
+    pub fn began(&self) -> Value {
+        let first = self.events.first().filter(|e| e["kind"] == "run.started");
+        let Some(d) = first.map(|e| &e["data"]) else {
+            return json!({"by": "", "own": false});
+        };
+        json!({"by": d["by"], "who": d["who"], "own": d["origin"].is_null()})
+    }
+
+    /// Whether this person is known to be another than the one who began
+    /// the run, and why not.
+    pub fn not_the_starter(&self, me: &Person) -> Result<(), String> {
+        let began = self.began();
+        let first = Person::of(&began);
+        match me.beside(&first) {
+            Told::Another => Ok(()),
+            Told::Unknown if began["own"] == false => Ok(()),
+            Told::Same => Err(format!(
+                "`{}` began this run and may not approve its call (the policy says `not starter`): someone else must say yes",
+                me.name()
+            )),
+            Told::Unknown if me.who.is_empty() => Err(format!(
+                "`{}` began this run, and the policy says `not starter`: say who you are (`who`), or nobody can tell that you are somebody else",
+                first.name()
+            )),
+            Told::Unknown => Err(format!(
+                "this run was begun as `{}` by someone who gave no name, who may be `{}`, and the policy says `not starter`: a run is begun with a name (`who`) for another of its role to approve its calls",
+                first.role, me.who
+            )),
+        }
+    }
+
     /// The people who said yes to the questions of one call (the seats of
-    /// one `quorum`, or the questions two lines of the policy put of it).
-    pub fn approvers(&self, group: &str) -> Vec<String> {
+    /// one `quorum`, or the questions two lines of the policy put of it),
+    /// each as `{"by": role, "who": name}`.
+    pub fn approvers(&self, group: &str) -> Vec<Value> {
         let ids: Vec<&str> = self
             .of_kind("ask.waiting")
             .filter(|e| e["data"]["context"]["duty"]["group"] == group)
@@ -1613,12 +1661,7 @@ impl Journal {
         self.of_kind("ask.answered")
             .filter(|e| e["data"]["answer"] == "approve")
             .filter(|e| e["data"]["id"].as_str().is_some_and(|i| ids.contains(&i)))
-            .filter_map(|e| {
-                e["data"]["who"]
-                    .as_str()
-                    .or(e["data"]["by"].as_str())
-                    .map(String::from)
-            })
+            .map(|e| json!({"by": e["data"]["by"], "who": e["data"]["who"]}))
             .collect()
     }
 
@@ -1651,7 +1694,7 @@ impl Journal {
         role: &str,
         who: Option<&str>,
     ) -> Result<(), String> {
-        let person = who.filter(|w| !w.is_empty()).unwrap_or(role).to_string();
+        let me = Person::new(role, who);
         let pending = self.pending();
         let Some(ask) = pending.iter().find(|e| e["data"]["id"] == id) else {
             if let Some(who) = self.cancelled() {
@@ -1667,7 +1710,7 @@ impl Journal {
                 .any(|e| e["kind"] == "ask.waiting" && e["data"]["id"] == id && behind.holds(e))
             {
                 return Err(format!(
-                    "nothing is waiting under `{id}`: another way of its `race` came in first, and the question was withdrawn"
+                    "nothing is waiting under `{id}`: the run went on without it (another way of its `race` came in first, or a step beside it failed), and the question was withdrawn"
                 ));
             }
             let open: Vec<&str> = pending
@@ -1689,6 +1732,7 @@ impl Journal {
                 list(&d["roles"])
             ));
         }
+        crate::people::may_answer(d, &me)?;
         // A question answered in words (`provide`) also takes a person's `reject`: they
         // decline to answer it, and the step ends as a refused approval does. Not offered in
         // its `choices`, so a host that reads them as the words to pick is unchanged; the
@@ -1731,17 +1775,33 @@ impl Journal {
         // from one who already said yes to this call, is not taken.
         let duty = &d["context"]["duty"];
         if answer == "approve" && duty.is_object() {
-            if duty["not_starter"] == true && person == self.starter() {
-                return Err(format!(
-                    "`{person}` began this run and may not approve its call (the policy says `not starter`): someone else must say yes"
-                ));
+            if duty["not_starter"] == true {
+                self.not_the_starter(&me)?;
             }
             let group = duty["group"].as_str().unwrap_or("");
-            if self.approvers(group).contains(&person) {
-                return Err(format!(
-                    "`{person}` already said yes to this call: the policy asks for different people (`quorum {} of ...`)",
-                    duty["of"]
-                ));
+            for before in self.approvers(group) {
+                let first = Person::of(&before);
+                match me.beside(&first) {
+                    Told::Another => {}
+                    Told::Same => {
+                        return Err(format!(
+                            "`{}` already said yes to this call: the policy asks for different people (`quorum {} of ...`)",
+                            me.name(),
+                            duty["of"]
+                        ))
+                    }
+                    Told::Unknown => {
+                        return Err(format!(
+                            "`{}` already said yes to this call, and the policy asks for different people (`quorum {} of ...`): {}",
+                            first.name(),
+                            duty["of"],
+                            match me.who.is_empty() {
+                                true => "say who you are (`who`)".to_string(),
+                                false => format!("they gave no name, and may be `{}`", me.who),
+                            }
+                        ))
+                    }
+                }
             }
         }
         // An approval and a failure question can share a step and an index.
@@ -1754,8 +1814,8 @@ impl Journal {
         self.ord.remove(&format!("{addr}|ask.answered|{n}"));
         self.emit(&addr, &path, "ask.answered", n, {
             let mut data = json!({"id": id, "answer": answer, "value": value, "by": role});
-            if who.is_some_and(|w| !w.is_empty()) {
-                data["who"] = json!(person);
+            if !me.who.is_empty() {
+                data["who"] = json!(me.who);
             }
             if let Some(e) = edits {
                 data["edits"] = e.clone();
@@ -1811,6 +1871,7 @@ impl Journal {
                 if let Some(why) = why {
                     e["data"]["not_taken"] = why;
                 }
+                crate::people::in_hand(self, &mut e);
                 e
             })
             .collect()
@@ -1844,7 +1905,22 @@ pub fn as_it_was(ev: &Value) -> std::borrow::Cow<'_, Value> {
 pub struct Shared(
     std::sync::Arc<std::sync::Mutex<Journal>>,
     crate::redact::Theirs,
+    /// The parts of the run this one stands in, that may be walked again.
+    Vec<Walk>,
 );
+
+/// What one part of a run said since it was begun, place by place, and how
+/// often: walked again, it says the same at the same places, which are then
+/// known for what they are, while the rest of the run goes on from where it
+/// is.
+#[derive(Clone, Default)]
+pub struct Walk(std::sync::Arc<std::sync::Mutex<HashMap<String, u32>>>);
+
+impl Walk {
+    fn said(&self) -> std::sync::MutexGuard<'_, HashMap<String, u32>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
 
 impl Shared {
     pub fn folder(&self) -> Option<std::path::PathBuf> {
@@ -1853,7 +1929,38 @@ impl Shared {
 
     pub fn new(j: Journal) -> Shared {
         let theirs = crate::redact::Theirs::now();
-        Shared(std::sync::Arc::new(std::sync::Mutex::new(j)), theirs)
+        Shared(
+            std::sync::Arc::new(std::sync::Mutex::new(j)),
+            theirs,
+            vec![],
+        )
+    }
+    /// The same journal, for a part of the run that may be walked again.
+    pub fn walking(&self, walk: &Walk) -> Shared {
+        let mut own = self.clone();
+        own.2.push(walk.clone());
+        own
+    }
+    /// That part is walked again, from its beginning.
+    pub fn walk_again(&self, walk: &Walk) {
+        let said = std::mem::take(&mut *walk.said());
+        let less = |all: &mut HashMap<String, u32>| {
+            for (base, times) in &said {
+                if let Some(n) = all.get_mut(base) {
+                    *n = n.saturating_sub(*times);
+                }
+            }
+        };
+        self.with(|j| {
+            less(&mut j.ord);
+            self.2.iter().for_each(|w| less(&mut w.said()));
+        });
+    }
+    /// An event is said in the parts this one stands in.
+    pub fn counted(&self, addr: &str, kind: &str, n: u32) {
+        for w in &self.2 {
+            *w.said().entry(format!("{addr}|{kind}|{n}")).or_default() += 1;
+        }
     }
     pub fn with<T>(&self, f: impl FnOnce(&mut Journal) -> T) -> T {
         self.1.here();
@@ -1867,7 +1974,10 @@ impl Shared {
         }
     }
     pub fn emit(&self, addr: &str, path: &str, kind: &str, n: u32, data: Value) -> bool {
-        self.with(|j| j.emit(addr, path, kind, n, data))
+        self.with(|j| {
+            self.counted(addr, kind, n);
+            j.emit(addr, path, kind, n, data)
+        })
     }
     pub fn done(&self, addr: &str) -> Option<Value> {
         self.with(|j| j.done(addr))
@@ -1970,7 +2080,10 @@ impl Shared {
         n: u32,
         data: Value,
     ) -> Option<Value> {
-        self.with(|j| j.emit_event(addr, path, kind, n, data))
+        self.with(|j| {
+            self.counted(addr, kind, n);
+            j.emit_event(addr, path, kind, n, data)
+        })
     }
 }
 

@@ -1,0 +1,43 @@
+// 4 Authorization: only the finance director, the senior loans manager and the financial accountant may finalise a loan.
+use roles { clerk, finance_director, senior_loans_manager, financial_accountant, senior_manager }
+
+agent junior { provider: http  url: "http://agent.invalid" }
+agent banker { provider: http  url: "http://agent.invalid" }
+
+api bank {
+  url: "http://127.0.0.1:27299"
+  tool finalise(loan: Text) -> Text once post "/loans/{loan}/finalise" "Finalise a loan."
+  tool look(loan: Text) -> Text get "/loans/{loan}" "Read a loan."
+}
+
+policy { approve tool_call bank.finalise by finance_director }
+policy for junior { deny tools bank.finalise }
+
+// Who may start it, follow it, decide in it: whatever led to it.
+workflow finalise_loan(loan: Text) -> Text {
+  access {
+    run:    [finance_director, senior_loans_manager, financial_accountant]
+    watch:  [clerk, finance_director]
+    decide: [finance_director]
+  }
+  call finalise(loan: loan) -> receipt: Text
+  return receipt
+}
+
+workflow conduct_audit(year: Int) -> Text {
+  access { run: [senior_manager]  watch: [clerk, senior_manager]  decide: [senior_manager] }
+  wait 1h
+  return "audited {year}"
+}
+
+test "the accountant finalises, the director says yes" {
+  run finalise_loan(loan: "L1") as financial_accountant
+  answer receipt with approve as finance_director
+  tool finalise returns "L1 is final"
+  expect result == "L1 is final"
+}
+
+test "a clerk cannot start it" {
+  run finalise_loan(loan: "L1") as clerk
+  expect refused
+}

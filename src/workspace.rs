@@ -2006,6 +2006,13 @@ pub fn facts(file: &File) -> Facts {
                     workflow: wf.to_string(),
                     line: e.line,
                 }),
+                Step::Keep(k) => {
+                    f.says.extend(k.later_signals().map(|(signal, _)| Says {
+                        signal: signal.clone(),
+                        workflow: wf.to_string(),
+                        line: k.line,
+                    }));
+                }
                 Step::Watch(w) => f.says.push(Says {
                     signal: w.signal.clone(),
                     workflow: wf.to_string(),

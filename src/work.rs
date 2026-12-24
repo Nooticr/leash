@@ -26,14 +26,47 @@ pub fn ty() -> Type {
     Type::Named(WORK.to_string())
 }
 
-/// The tasks and the calls that have ended once this step has, each with what its place
-/// adds to that of the step: `[1]` in the second way of a `race`. Those of a
-/// loop are many, and those of a workflow inside this one are its own.
-pub fn tasks_of(step: &Step) -> Vec<(&str, usize, String)> {
-    fn walk<'s>(s: &'s Step, at: &str, out: &mut Vec<(&'s str, usize, String)>) {
+/// What `work(answer)` gives, of a question that was answered.
+pub const ANSWER: &str = "AskAnswer";
+
+pub fn answered() -> Type {
+    Type::Named(ANSWER.to_string())
+}
+
+/// A task, a call or a question that has ended.
+pub struct Ended<'s> {
+    pub name: &'s str,
+    pub num: usize,
+    /// What its place adds to that of the step it is in: `[1]` in the second
+    /// way of a `race`.
+    pub way: String,
+    pub asked: bool,
+}
+
+impl Ended<'_> {
+    pub fn ty(&self) -> Type {
+        match self.asked {
+            true => answered(),
+            false => ty(),
+        }
+    }
+}
+
+/// The tasks, the calls and the questions that have ended once this step has.
+/// Those of a loop are many, and those of a workflow inside this one are its
+/// own.
+pub fn tasks_of(step: &Step) -> Vec<Ended<'_>> {
+    fn walk<'s>(s: &'s Step, at: &str, out: &mut Vec<Ended<'s>>) {
+        let one = |name: &'s str, num, asked| Ended {
+            name,
+            num,
+            way: at.to_string(),
+            asked,
+        };
         match s {
-            Step::Task(t) => out.push((&t.name, t.num, at.to_string())),
-            Step::Call(c) => out.push((&c.out_name, c.num, at.to_string())),
+            Step::Task(t) => out.push(one(&t.name, t.num, false)),
+            Step::Call(c) => out.push(one(&c.out_name, c.num, false)),
+            Step::Ask(a) => out.push(one(&a.out_name, a.num, true)),
             Step::Race(r) => {
                 for (k, way) in r.ways.iter().enumerate() {
                     let at = format!("{at}[{k}]");
@@ -78,13 +111,15 @@ pub fn refused(file: &File, workflow: &str, name: &str) -> String {
         steps.iter().find_map(|s| match s {
             Step::Task(t) => (t.name == name).then_some(looped),
             Step::Call(c) => (c.out_name == name).then_some(looped),
+            Step::Ask(a) => (a.out_name == name).then_some(looped),
             _ => {
                 let looped = looped || matches!(s, Step::For(_) | Step::Repeat(_));
                 s.blocks().iter().find_map(|b| find(b, name, looped))
             }
         })
     }
-    let said = format!("`work({name})` is what was done for `{name}`, a task or a call");
+    let said =
+        format!("`work({name})` is what was done for `{name}`, a task, a call or a question");
     let here = called(file, workflow);
     match here.and_then(|w| find(&w.body.steps, name, false)) {
         Some(true) => format!(
@@ -101,6 +136,7 @@ pub fn refused(file: &File, workflow: &str, name: &str) -> String {
                         match s {
                             Step::Task(t) => out.push(&t.name),
                             Step::Call(c) => out.push(&c.out_name),
+                            Step::Ask(a) => out.push(&a.out_name),
                             _ => {}
                         }
                         s.blocks().into_iter().for_each(|b| gather(b, out));
@@ -109,7 +145,7 @@ pub fn refused(file: &File, workflow: &str, name: &str) -> String {
                 gather(&w.body.steps, &mut names);
             }
             format!(
-                "`work({name})`: this workflow has no task `{name}`, nor a call that gives `{name}`{}",
+                "`work({name})`: this workflow has no task `{name}`, nor a call or a question that gives `{name}`{}",
                 crate::check::near(name, names.into_iter())
             )
         }
@@ -120,8 +156,9 @@ pub fn refused(file: &File, workflow: &str, name: &str) -> String {
 pub fn derive_types(file: &mut File) -> Vec<String> {
     // Named by the program (`calls: List<TaskCall>`), and read of no task:
     // they may be types of its own.
-    let own = |t: &TypeDecl| [WORK, CALL].contains(&t.name.as_str()) && t.line > 0;
-    let read = file.asked.iter().any(|t| ![WORK, CALL].contains(&&**t));
+    let ours = [WORK, CALL, ANSWER];
+    let own = |t: &TypeDecl| ours.contains(&t.name.as_str()) && t.line > 0;
+    let read = file.asked.iter().any(|t| !ours.contains(&&**t));
     if file.asked.is_empty() || !read && file.types.iter().any(own) {
         return vec![];
     }
@@ -186,6 +223,23 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
                 ),
             ],
         ),
+        (
+            ANSWER,
+            vec![
+                field("who", Type::Text),
+                field("role", Type::Text),
+                field("at", Type::Text),
+                field("reason", Type::Optional(Box::new(Type::Text))),
+                field("asked", Type::Int),
+            ],
+            vec![
+                doc("who", "who answered it, by name; their role where they gave none"),
+                doc("role", "the role they answered as"),
+                doc("at", "when, as a moment: 2027-01-04T09:00:00Z"),
+                doc("reason", "the words they gave with a no; none without"),
+                doc("asked", "how many times it was asked: again where the answer did not hold"),
+            ],
+        ),
     ];
     for (name, fields, docs) in made {
         match file.types.iter().find(|t| t.name == name) {
@@ -209,6 +263,25 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
         }
     }
     wrong
+}
+
+/// What is on record of the question at `at`: its last answer.
+pub fn answer(j: &crate::journal::Journal, at: &str) -> Value {
+    let given: Vec<&Value> = j.at(at).filter(|e| e["kind"] == "ask.answered").collect();
+    let none = Value::Null;
+    let last = given.last().copied().unwrap_or(&none);
+    let d = &last["data"];
+    let at = last["ts"].as_u64().unwrap_or(0);
+    json!({
+        "who": crate::people::Person::of(d).name(),
+        "role": d["by"].as_str().unwrap_or(""),
+        "at": match at {
+            0 => String::new(),
+            at => crate::keep::stamp(at),
+        },
+        "reason": crate::journal::why_not(d),
+        "asked": given.len(),
+    })
 }
 
 /// What is on record of the task at `at`.
@@ -426,9 +499,10 @@ fn read_whole<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
                     }
                 };
                 let input = calls[at]["input"].as_str().unwrap_or("");
-                log.push(match d["stopped"].as_bool() {
-                    Some(true) => format!("called {tool} with {input}: {STOPPED}"),
-                    _ => format!(
+                let left = d["stopped"] == true || answer == crate::quiet::LOST;
+                log.push(match left {
+                    true => format!("called {tool} with {input}: {STOPPED}"),
+                    false => format!(
                         "called {tool} with {input}: {} {}",
                         if ok { "answered" } else { "failed," },
                         expr::short(&json!(answer), SHOWN)

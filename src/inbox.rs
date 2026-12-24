@@ -556,11 +556,25 @@ pub fn to_hear(events: &[Value], inbox: &dyn Inbox) -> Vec<String> {
 
 /// The same for the waits at some addresses, each with when it came.
 pub fn heard_by(events: &[Value], inbox: &dyn Inbox, of: impl Fn(&str) -> bool) -> Vec<Moment> {
+    let all = heard_at(events, inbox, of).into_iter();
+    let mut ids: Vec<Moment> = all.map(|(_, m)| m).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
+/// The same, each with the address of the wait it is for.
+pub fn heard_at(
+    events: &[Value],
+    inbox: &dyn Inbox,
+    of: impl Fn(&str) -> bool,
+) -> Vec<(String, Moment)> {
     let since = began(events);
     let taken = taken(events);
     let mut ids = vec![];
     for w in open_waits(events) {
-        if !of(w["addr"].as_str().unwrap_or("")) {
+        let addr = w["addr"].as_str().unwrap_or("");
+        if !of(addr) {
             continue;
         }
         let Some(name) = w["signal"].as_str() else {
@@ -571,11 +585,9 @@ pub fn heard_by(events: &[Value], inbox: &dyn Inbox, of: impl Fn(&str) -> bool) 
         ids.extend(
             came.into_iter()
                 .filter(|s| s.fits(&w["match"]))
-                .map(|s| s.moment()),
+                .map(|s| (addr.to_string(), s.moment())),
         );
     }
-    ids.sort_unstable();
-    ids.dedup();
     ids
 }
 

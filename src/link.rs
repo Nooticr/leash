@@ -451,6 +451,7 @@ pub fn link(file: &mut File) -> Vec<String> {
                     | TestStep::Signal(_, e, _)
                     | TestStep::Answer(_, _, Some(e), ..) => each(e),
                     TestStep::Webhook(call) => call.said_mut().into_iter().for_each(each),
+                    TestStep::ItemHand(h) => h.exprs_mut().for_each(each),
                     TestStep::Fork(fork) => fork.set.iter_mut().for_each(|(_, e)| each(e)),
                     TestStep::Expect(other, _) => {
                         for (_, e) in other.seen_mut().iter_mut().flat_map(|c| &mut c.args) {

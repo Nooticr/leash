@@ -1,0 +1,30 @@
+// WDP32, 33: a value is transformed on its way in, and on its way out.
+use roles { owner }
+agent sat { provider: local  model: hub::text::qwen_0_5b }
+type Feet { value: Number }
+type Telemetry { at: List<Int>, heights: List<Int> }
+type Summary { count: Int, highest: Int }
+fn to_metres(f: Feet) -> Number { f.value * 0.3048 }
+fn summarised(t: Telemetry) -> Summary { Summary { count: t.heights.len, highest: t.heights.max ?? 0 } }
+
+workflow project_demand(metres: Number) -> Text { return "demand for {metres} m" }
+task satellite_download(pass: Int) -> t: Telemetry {
+  goal: "The telemetry of pass {pass}"
+  fix: Telemetry { ...t, heights: t.heights.filter(h => h > 0) }
+  ensure t.heights.len >= 1
+}
+workflow download_and_sum_up(pass: Int) -> Summary {
+  agent: sat
+  run satellite_download(pass) -> raw
+  return summarised(raw)
+}
+workflow plan(height: Feet) -> Text {
+  run project_demand(to_metres(height)) -> d
+  run download_and_sum_up(7) -> s
+  return "{d}; {s.count} heights, {s.highest} at most"
+}
+test "in: a unit is changed; out: the task's own fix, then a summary of another type" {
+  run plan(height: Feet { value: 100 }) as owner
+  task satellite_download returns Telemetry { at: [1, 2, 3], heights: [5, -999, 9] }
+  expect result == "demand for 30.48 m; 2 heights, 9 at most"
+}

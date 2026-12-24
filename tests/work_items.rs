@@ -460,7 +460,7 @@ fn the_compiler_holds_work_items_to_their_rules() {
     );
     refused(
         &wf("a", "hand q x to r else notify owner \"x\""),
-        "`else notify` is for a time that passes",
+        "is for a time that passes",
     );
     refused(
         &wf("b", "hand q x to r"),

@@ -756,6 +756,150 @@ pub(crate) fn call_id(turn: u32, i: usize) -> String {
     }
 }
 
+/// What is asked in each way of each race of the program, by name: an answer
+/// to one way is a moment, and one to another way of it is the next.
+fn asked_in_races(file: &File) -> Vec<Vec<HashSet<&str>>> {
+    use crate::ast::Step;
+    fn names<'f>(steps: &'f [Step], out: &mut HashSet<&'f str>) {
+        for s in steps {
+            match s {
+                Step::Ask(a) => drop(out.insert(&a.out_name)),
+                Step::Task(t) => drop(out.insert(&t.name)),
+                Step::Workflow(w) => names(&w.body.steps, out),
+                _ => {}
+            }
+            s.blocks().into_iter().for_each(|b| names(b, out));
+        }
+    }
+    fn races<'f>(steps: &'f [Step], out: &mut Vec<Vec<HashSet<&'f str>>>) {
+        for s in steps {
+            if let Step::Race(r) = s {
+                let ways = r.ways.iter().map(|w| {
+                    let mut all = HashSet::new();
+                    names(w, &mut all);
+                    all
+                });
+                out.push(ways.collect());
+            }
+            if let Step::Workflow(w) = s {
+                races(&w.body.steps, out);
+            }
+            s.blocks().into_iter().for_each(|b| races(b, out));
+        }
+    }
+    let mut out = vec![];
+    for w in &file.workflows {
+        races(&w.body.steps, &mut out);
+    }
+    out
+}
+
+/// Where a signal goes: the inbox, and the runs that signals begin.
+type Told<'t> = (&'t dyn crate::inbox::Inbox, &'t Mutex<Vec<(String, Value)>>);
+
+/// A signal that comes while the run is played: whoever waits for it hears
+/// it, and the workflows that listen begin.
+fn said_now(
+    file: &File,
+    to: &mut Told,
+    (name, value): (&str, &Value),
+    id: &str,
+    role: &str,
+    now: u64,
+) -> Result<(), String> {
+    let s = crate::inbox::signal_for(file, name, value, id, role, now)?;
+    to.0.put(&s)?;
+    for (w, l) in file.listeners(name) {
+        let skipped = l.skip.as_ref().is_some_and(|(b, c, src)| {
+            crate::events::skips(file, b, c, src, &s.value).unwrap_or(false)
+        });
+        if !skipped && l.gather.is_none() {
+            let with = json!({w.params[0].name.clone(): s.value.clone()});
+            to.1.lock().unwrap().push((w.name.clone(), with));
+        }
+    }
+    Ok(())
+}
+
+/// What a person does with an item of a queue, as the test says it.
+fn by_hand(
+    file: &File,
+    board: &dyn crate::board::Board,
+    h: &crate::ast::ItemHand,
+    now: u64,
+) -> Result<Value, String> {
+    let text = |e: &Expr| eval_in(file, e, &Value::Null).map(|v| crate::expr::text(&v));
+    let said = h.said.as_ref().map(text).transpose()?.unwrap_or_default();
+    let evidence = h.evidence.as_ref();
+    let evidence = evidence
+        .map(|e| eval_in(file, e, &Value::Null))
+        .transpose()?;
+    let hand = crate::keep_admin::Hand {
+        role: h.by.role.as_deref().unwrap_or(""),
+        who: &h.by.who,
+        to: if h.what == "pass" { &said } else { "" },
+        said: if h.what == "pass" { "" } else { &said },
+        blocked: h.blocked,
+        evidence: evidence.as_ref(),
+    };
+    crate::keep_admin::act_at(file, board, &h.queue, &text(&h.id)?, &h.what, &hand, now)
+}
+
+/// What a person did, held to what the line says of it: that it is taken, or
+/// `refused "for these words"`.
+fn as_expected<T>(by: Option<&crate::ast::By>, done: Result<T, String>) -> Result<(), String> {
+    let words = by.and_then(|b| b.refused.as_deref());
+    match (words, done) {
+        (None, done) => done.map(|_| ()),
+        (Some(_), Ok(_)) => Err("expected to be refused, and it was taken".into()),
+        (Some(w), Err(m)) if m.contains(w) => Ok(()),
+        (Some(w), Err(m)) => Err(format!("expected to be refused for \"{w}\": {m}")),
+    }
+}
+
+/// The times that have passed on the items of queues: who is told of each,
+/// and the signal said, as `leash serve` would have it. `out`: what a journal
+/// would hold of them, for what the test expects.
+fn lateness(
+    file: &File,
+    board: &dyn crate::board::Board,
+    to: &mut Told,
+    now: u64,
+    out: &mut Vec<Value>,
+) -> Result<(), String> {
+    for e in crate::keep::escalate_now(board, now)? {
+        if e["notify"].as_str().is_some_and(|n| !n.is_empty()) {
+            let d = json!({"to": e["notify"], "message": e["message"]});
+            out.push(json!({"kind": "notify.sent", "addr": "", "path": "", "data": d}));
+        }
+    }
+    let mut failed = None;
+    crate::keep::say_late(board, now, |s| {
+        let of = |k: &str| s[k].as_str().unwrap_or("");
+        let said = said_now(
+            file,
+            to,
+            (of("signal"), &s["value"]),
+            of("id"),
+            of("by"),
+            now,
+        );
+        failed = failed.take().or(said.err());
+        let d = json!({"signal": s["signal"], "value": s["value"]});
+        out.push(json!({"kind": "signal.emitted", "addr": "", "path": "", "data": d}));
+        true
+    })?;
+    failed.map_or(Ok(()), Err)
+}
+
+/// Whether these two are asked in two ways of one race, and never in one.
+fn are_rivals(races: &[Vec<HashSet<&str>>], a: &str, b: &str) -> bool {
+    races.iter().any(|ways| {
+        let holds = |n: &str| ways.iter().any(|w| w.contains(n));
+        holds(a) && holds(b) && !ways.iter().any(|w| w.contains(a) && w.contains(b))
+    })
+}
+
 /// Whether a race of this run was over while task `name` stood in one of its
 /// ways: it may well have been stopped before it was asked anything.
 fn lost_race(file: &File, journal: &Journal, name: &str) -> bool {
@@ -1550,13 +1694,11 @@ fn scope_after(
                     // Where its handoff stands, and what it went through.
                     let h = &i["handoff"];
                     o.insert("accepted".into(), json!(h["accepted_at"].is_u64()));
-                    o.insert(
-                        "escalated".into(),
-                        json!(h["escalated"].as_array().is_some_and(|e| !e.is_empty())),
-                    );
+                    o.insert("escalated".into(), json!(crate::keep::has_escalated(i)));
                     o.insert("refused".into(), json!(h["refused"].is_object()));
                     // (A field of the item's own type keeps its name.)
                     for (k, v) in [
+                        ("by", json!(i["by"].as_str().unwrap_or(""))),
                         ("failed", json!(i["failed"].as_u64().unwrap_or(0))),
                         ("aside", json!(crate::keep::is_aside(i))),
                     ] {
@@ -1930,7 +2072,16 @@ const MOST_BY_THEMSELVES: usize = 2_000;
 /// run was played, and the run has yet to go on from it.
 fn next_moment(journal: &Journal, now: u64) -> Option<u64> {
     let stands = crate::standing(journal, "").ok()?;
-    let at = stands["wakes_at"].as_u64()?;
+    let at = stands["wakes_at"].as_u64();
+    // A call that acts, and whose way lost its race, is let finish.
+    let settles = match journal.over() {
+        None => {
+            let behind = crate::race::Behind::of(&journal.events);
+            crate::race::out_until(&journal.events, |at| behind.has(at))
+        }
+        Some(_) => None,
+    };
+    let at = at.into_iter().chain(settles).min()?;
     Some(at.saturating_sub(now))
 }
 
@@ -1988,6 +2139,7 @@ fn is_for_these(lines: &[TestStep], journal: &Journal, before: &[Value]) -> bool
             TestStep::Answer(name, ..) | TestStep::Always(name, ..) => asks(name),
             TestStep::Signal(name, ..) => hears(name),
             TestStep::Webhook(_) => !waits.is_empty(),
+            TestStep::ItemHand(_) => !waits.is_empty() || !asked.is_empty(),
             TestStep::Cancel(..) => !asked.is_empty(),
             _ => false,
         })
@@ -2347,6 +2499,7 @@ fn play_run<'f>(
             | TestStep::Always(..)
             | TestStep::Later(_)
             | TestStep::Signal(..)
+            | TestStep::ItemHand(..)
             | TestStep::Webhook(..)
             | TestStep::Cancel(..) => break,
             _ => {}
@@ -2459,7 +2612,9 @@ fn play_run<'f>(
             }
         }
     }
-    // The locks another run holds before this one, for ever or for a time.
+    // The locks another run holds before this one, for ever or for a time,
+    // and when each of those is let go of.
+    let mut let_go_at: Vec<u64> = vec![];
     for s in &test.steps {
         if let TestStep::GivenHeld(on, time, line) = s {
             let key: Result<Vec<Value>, String> = on
@@ -2469,6 +2624,7 @@ fn play_run<'f>(
                 .collect();
             let held = key.and_then(|key| {
                 let until = time.as_deref().and_then(crate::expr::duration_ms);
+                let_go_at.extend(until.map(|ms| start + ms as u64));
                 let op = crate::lock::Lop::Given {
                     slot: crate::lock::slot(
                         &file
@@ -2570,6 +2726,11 @@ fn play_run<'f>(
     // How much was on record when a wait last looked for a signal the run
     // had given itself.
     let mut looked_at: Option<(usize, Vec<String>)> = None;
+    let races = asked_in_races(file);
+    // What the times that passed on the items of queues told and said.
+    let mut late: Vec<Value> = vec![];
+    // How many locks had been let go of when a wait last looked for one.
+    let mut let_go_of = 0usize;
     // In a test a spawned run is put on record and not played: it is a
     // run of its own, with tests of its own.
     let seen = begun.clone();
@@ -2614,6 +2775,15 @@ fn play_run<'f>(
         let_go.extend(own_inbox.let_go(too_old));
         for a in &world.asleep {
             a.inbox.let_go((too_old + start).saturating_sub(a.began));
+        }
+        // Work handed over whose time has passed says so.
+        let has_terms = world.timed && !file.queues.is_empty();
+        if has_terms {
+            let now = frozen.unwrap_or_else(crate::inbox::now_ms) + skew;
+            let mut to = (&*inbox as &dyn crate::inbox::Inbox, &*begun);
+            if let Err(m) = lateness(file, &*board, &mut to, now, &mut late) {
+                fail(&mut report, m);
+            }
         }
         // The runs before this one whose time has come go on first.
         for t in wake(&mut world.asleep, &with, skew) {
@@ -2749,6 +2919,21 @@ fn play_run<'f>(
             }
             continue;
         }
+        // A lock let go of while the run was played is had by one that waits
+        // for it, before time goes by: that one may have looked just before.
+        let journals = || {
+            let own = std::iter::once(&journal).chain(children.iter().map(|c| &c.1));
+            own.chain(world.asleep.iter().map(|a| &a.journal))
+        };
+        let freed: usize = journals().map(|j| j.of_kind("lock.released").count()).sum();
+        let for_locks = journals().any(|j| !crate::lock::open_waits(&j.events).is_empty());
+        if std::mem::replace(&mut let_go_of, freed) < freed && for_locks {
+            journal.rewind();
+            for child in children.iter_mut() {
+                child.1.rewind();
+            }
+            continue;
+        }
         // The rest of a `later`: time stops at each moment something waits
         // for, as it would, and goes on from there. Not past a question or a
         // wait that the next lines are for: the time given brought it here.
@@ -2758,6 +2943,14 @@ fn play_run<'f>(
             all.extend(children.iter().map(|c| next_moment(&c.1, now)));
             let asleep = world.asleep.iter();
             all.extend(asleep.map(|a| next_moment(&a.journal, now + start - a.began)));
+            if has_terms {
+                let term = crate::keep::next_term_of(&*board, now);
+                all.push(term.map(|at| at.saturating_sub(now)));
+            }
+            if for_locks {
+                let ends = let_go_at.iter().filter(|at| **at > now);
+                all.extend(ends.map(|at| Some(at - now)));
+            }
             // One that is past is gone on from, once: a run that stands at it
             // all the same has nothing more to do for it.
             let past = due_at.replace(on_record) != Some(on_record);
@@ -2821,6 +3014,7 @@ fn play_run<'f>(
         let mut pending = journal.pending();
         pending.sort_by_key(|ask| plan_order(ask["addr"].as_str().unwrap_or("")));
         let mut given: Vec<String> = vec![];
+        let mut told: Vec<&str> = vec![];
         let mut moved = false;
         // A line with a `when` answers each question it holds for, once.
         let picks = |s: &TestStep| matches!(s, TestStep::Answer(_, _, _, Some(_), _));
@@ -2894,6 +3088,22 @@ fn play_run<'f>(
                     }
                     break;
                 }
+                // A person works an item while the run waits.
+                TestStep::ItemHand(h) => {
+                    if moved {
+                        break;
+                    }
+                    used[i] = true;
+                    moved = true;
+                    let now = frozen.unwrap_or_else(crate::inbox::now_ms) + skew;
+                    let mut to = (&*inbox as &dyn crate::inbox::Inbox, &*begun);
+                    let done = as_expected(Some(&h.by), by_hand(file, &*board, h, now))
+                        .and_then(|_| lateness(file, &*board, &mut to, now, &mut late));
+                    if let Err(m) = done {
+                        fail(&mut report, format!("{} {}: {m}", h.what, h.queue));
+                    }
+                    break;
+                }
                 // A signal arrives from outside while the run waits. The
                 // run hears it before what the script says next, as it
                 // would: two signals are two moments.
@@ -2924,25 +3134,9 @@ fn play_run<'f>(
                         }
                     };
                     let id = crate::inbox::fresh_id(&name);
-                    let sent =
-                        crate::inbox::signal_for(file, &name, &v, &id, &role, now).and_then(|s| {
-                            use crate::inbox::Inbox;
-                            inbox.put(&s)?;
-                            Ok(s)
-                        });
-                    match sent {
-                        Ok(s) => {
-                            for (w, l) in file.listeners(&name) {
-                                let skipped = l.skip.as_ref().is_some_and(|(b, c, src)| {
-                                    crate::events::skips(file, b, c, src, &s.value).unwrap_or(false)
-                                });
-                                if !skipped && l.gather.is_none() {
-                                    let with = json!({w.params[0].name.clone(): s.value.clone()});
-                                    begun.lock().unwrap().push((w.name.clone(), with));
-                                }
-                            }
-                        }
-                        Err(m) => fail(&mut report, format!("signal `{name}`: {m}")),
+                    let mut to = (&*inbox as &dyn crate::inbox::Inbox, &*begun);
+                    if let Err(m) = said_now(file, &mut to, (&name, &v), &id, &role, now) {
+                        fail(&mut report, format!("signal `{name}`: {m}"));
                     }
                     break;
                 }
@@ -3061,8 +3255,17 @@ fn play_run<'f>(
                 // who dana`: that person, and no other.
                 TestStep::Answer(name, choice, value, _, by) => {
                     let Some(ask) = next(name, &given, &gave) else {
+                        // It is for a question to come: what the lines above
+                        // it gave may bring that, and goes first.
+                        if moved && !picks(step) {
+                            break;
+                        }
                         continue;
                     };
+                    if told.iter().any(|t| are_rivals(&races, t, name)) {
+                        break;
+                    }
+                    told.push(name);
                     gave.push((i, asked_as(&ask)));
                     let d = &ask["data"];
                     let id = d["id"].as_str().unwrap_or("").to_string();
@@ -3082,10 +3285,30 @@ fn play_run<'f>(
                         .as_ref()
                         .map(|b| b.who.as_str())
                         .filter(|w| !w.is_empty());
-                    if let Err(m) = journal.record_answer_as(&id, choice, value, role, who) {
+                    let done = match crate::people::HANDS.contains(&choice.as_str()) {
+                        true => {
+                            let words = value.as_ref().and_then(Value::as_str);
+                            let (to, note) = match choice.as_str() {
+                                "pass" => (words, None),
+                                _ => (None, words),
+                            };
+                            let me = crate::people::Person::new(role, who);
+                            journal.record_hand(&id, choice, &me, to, note)
+                        }
+                        false => {
+                            let done = journal.record_answer_as(&id, choice, value, role, who);
+                            // Refused, as the line says: it waits for another.
+                            let waits =
+                                done.is_err() && by.as_ref().is_some_and(|b| b.refused.is_some());
+                            if !waits {
+                                given.push(id.clone());
+                            }
+                            done
+                        }
+                    };
+                    if let Err(m) = as_expected(by.as_ref(), done) {
                         fail(&mut report, format!("answer `{name}`: {m}"));
                     }
-                    given.push(id);
                 }
                 _ => {}
             }
@@ -3107,19 +3330,44 @@ fn play_run<'f>(
     // never waited for): a handoff whose time passes escalates, and the runs
     // before this one that still wait go on when their time has come.
     for (i, s) in test.steps.iter().enumerate() {
+        // A person works what the run left them.
+        if let (TestStep::ItemHand(h), false, false) =
+            (s, used[i], matches!(outcome, Outcome::Waiting))
+        {
+            used[i] = true;
+            let now = frozen.unwrap_or_else(crate::inbox::now_ms) + skew;
+            let mut to = (&*inbox as &dyn crate::inbox::Inbox, &*begun);
+            let done = as_expected(Some(&h.by), by_hand(file, &*board, h, now))
+                .and_then(|_| lateness(file, &*board, &mut to, now, &mut late));
+            if let Err(m) = done {
+                fail(&mut report, format!("{} {}: {m}", h.what, h.queue));
+            }
+        }
         if let (TestStep::Later(d), false) = (s, used[i]) {
             used[i] = true;
             let mut left = crate::expr::duration_ms(d).unwrap_or(0) as u64;
             for stops in 0..=MOST_STOPS {
                 let now = frozen.unwrap_or_else(crate::inbox::now_ms) + skew;
                 let waits = (world.asleep.iter()).filter(|a| matches!(a.outcome, Outcome::Waiting));
+                let term = match file.queues.is_empty() {
+                    true => None,
+                    false => crate::keep::next_term_of(&*board, now),
+                };
                 let next = waits
                     .filter_map(|a| next_moment(&a.journal, now + start - a.began))
+                    .chain(term.map(|at| at.saturating_sub(now)))
                     .filter(|ms| *ms > 0 && *ms <= left && stops < MOST_STOPS)
                     .min()
                     .filter(|_| world.last);
                 let by = next.unwrap_or(left);
                 (skew, left) = (skew + by, left - by);
+                if !file.queues.is_empty() {
+                    let now = frozen.unwrap_or_else(crate::inbox::now_ms) + skew;
+                    let mut to = (&*inbox as &dyn crate::inbox::Inbox, &*begun);
+                    if let Err(m) = lateness(file, &*board, &mut to, now, &mut late) {
+                        fail(&mut report, format!("later {d}: {m}"));
+                    }
+                }
                 // (Between two runs, they go on beside the next one.)
                 if world.last {
                     for t in wake(&mut world.asleep, &with, skew) {
@@ -3130,12 +3378,6 @@ fn play_run<'f>(
                 }
                 if next.is_none() {
                     break;
-                }
-            }
-            if !file.queues.is_empty() {
-                let now = frozen.unwrap_or_else(crate::inbox::now_ms) + skew;
-                if let Err(m) = crate::keep::escalate_now(&*board, now) {
-                    fail(&mut report, format!("later {d}: {m}"));
                 }
             }
         }
@@ -3153,6 +3395,7 @@ fn play_run<'f>(
                 .zip(&asleep_had)
                 .flat_map(|(a, had)| a.journal.events.get(*had..).unwrap_or(&[])),
         )
+        .chain(&late)
         .cloned()
         .collect();
     for m in open
@@ -3236,6 +3479,12 @@ fn play_run<'f>(
         if let (TestStep::Signal(name, _, _), false) = (s, used[i]) {
             report.failures.push(format!(
                 "`signal {name}` was never sent: a test sends it while the run waits, and this one was {state} first"
+            ));
+        }
+        if let (TestStep::ItemHand(h), false) = (s, used[i]) {
+            report.failures.push(format!(
+                "`{} {}` was never reached: a person works an item while the run waits, or once it has ended, and this one is {state}",
+                h.what, h.queue
             ));
         }
         if let (TestStep::Webhook(call), false) = (s, used[i]) {
@@ -3498,6 +3747,7 @@ fn play_run<'f>(
                     | TestStep::Always(..)
                     | TestStep::AnswerQueued(..)
                     | TestStep::Signal(..)
+                    | TestStep::ItemHand(..)
                     | TestStep::Webhook(..)
                     | TestStep::Cancel(..)
             );
@@ -3509,8 +3759,23 @@ fn play_run<'f>(
         };
         // Of what the journals hold: at least one, or so many.
         let counted = |who: &str, did: &str, fits: &dyn Fn(&Value) -> bool| {
-            let all = journal.events.iter().chain(child_events.iter());
-            let count = all.filter(|ev| fits(ev)).count();
+            // An attempt under way when time goes by (`takes 2h`) is picked up
+            // by each playing of the run: it began once.
+            let mut under_way: HashMap<&str, &Value> = HashMap::new();
+            let mut each: Vec<&Value> = vec![];
+            for ev in journal.events.iter().chain(child_events.iter()) {
+                let (addr, kind) = (ev["addr"].as_str().unwrap_or(""), ev["kind"].as_str());
+                let attempt = &ev["data"]["attempt"];
+                match kind.unwrap_or("") {
+                    "task.started" if under_way.insert(addr, attempt) == Some(attempt) => continue,
+                    "task.done" | "task.failed" => {
+                        under_way.remove(addr);
+                    }
+                    _ => {}
+                }
+                each.push(ev);
+            }
+            let count = each.into_iter().filter(|ev| fits(ev)).count();
             match many {
                 Some(n) if n != count => Some(not_so_many(who, did, count, n)),
                 None if count == 0 => Some(not_so_many(who, did, 0, 0)),

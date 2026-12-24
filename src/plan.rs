@@ -391,7 +391,13 @@ fn steps(
                     &a.out_name,
                     "ask",
                     "ask     ",
-                    format!("{} decides", a.role),
+                    match a.people.is_empty() {
+                        true => format!("{} decides", a.role),
+                        false => {
+                            let of: Vec<&str> = a.people.iter().map(|p| p.src.as_str()).collect();
+                            format!("{}({}) decides", a.role, of.join(", "))
+                        }
+                    },
                     depth,
                     a.line,
                 )
@@ -788,6 +794,7 @@ pub fn same_place(plan: &str, played: &str) -> bool {
 /// with a state: a `call`, a `say`, an `emit`, a `wait`...
 fn touched(events: &[Value]) -> Vec<(String, &'static str)> {
     let mut out: Vec<(String, &'static str)> = vec![];
+    let behind = crate::race::Behind::of(events);
     for e in events {
         let state = match e["kind"].as_str().unwrap_or("") {
             "wait.started" | "lock.waiting" => "waiting",
@@ -806,6 +813,12 @@ fn touched(events: &[Value]) -> Vec<(String, &'static str)> {
             Some((_, s)) if *s != "done" => *s = state,
             Some(_) => {}
             None => out.push((addr, state)),
+        }
+    }
+    // What a way that lost its race waited for is waited for no more.
+    for (addr, state) in &mut out {
+        if *state != "done" && behind.has(addr) {
+            *state = "cancelled";
         }
     }
     out

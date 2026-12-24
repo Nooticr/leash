@@ -64,7 +64,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 (Some(e), _) => {
                     return match &h.els {
                         Some(els) => self.apart(els, addr, path, idx),
-                        None => Err(late_said(h, &e["data"]["by"])),
+                        None => Err(self.late_said(h, &e["data"]["by"])),
                     }
                 }
                 (_, Some(e)) if e["data"]["ended"] == true => {
@@ -178,6 +178,27 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 folder.map_or(String::new(), |f| f.display().to_string())
             }
         }
+    }
+
+    /// A lock that was not had in time, and who held it: perhaps this run,
+    /// in a step of its own.
+    fn late_said(&self, h: &Hold, by: &Value) -> Stop {
+        let own = [self.holder(None), self.holder(self.meet.as_ref())];
+        let mut held = by.as_array().into_iter().flatten().peekable();
+        let its = |x: &Value| own.iter().any(|o| x["run"] == o.as_str());
+        if held.peek().is_some() && held.all(its) {
+            return Stop::Failed(format!(
+                "`hold {}`: not had within {}: this run holds it itself, in a step around this one or beside it",
+                h.names(),
+                h.patience()
+            ));
+        }
+        Stop::Failed(format!(
+            "`hold {}`: not had within {}: {}. A run that died without letting go holds it until it is played again, or until a person frees it (`leash locks <program>`)",
+            h.names(),
+            h.patience(),
+            crate::lock::who(by)
+        ))
     }
 
     /// Whose hold it is: the run; for one a test plays, which has no name,
@@ -372,7 +393,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 if h.els.is_some() {
                     return Ok(Had::No);
                 }
-                return Err(late_said(h, &got["by"]));
+                return Err(self.late_said(h, &got["by"]));
             }
             if self.parks(&got["by"], began, &run, &mut idle) {
                 // Its place is kept for as long as whoever plays parked runs
@@ -564,15 +585,6 @@ impl<'a, 'h> Runtime<'a, 'h> {
 }
 
 /// Why a step without an `else` fails when its time is up.
-fn late_said(h: &Hold, by: &Value) -> Stop {
-    Stop::Failed(format!(
-        "`hold {}`: not had within {}: {}. A run that died without letting go holds it until it is played again, or until a person frees it (`leash locks <program>`)",
-        h.names(),
-        h.patience(),
-        crate::lock::who(by)
-    ))
-}
-
 fn slots(on: &[Want]) -> Vec<String> {
     on.iter()
         .map(|w| format!("{}{}", w.slot, if w.shared { " shared" } else { "" }))

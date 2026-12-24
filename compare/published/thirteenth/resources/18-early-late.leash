@@ -1,0 +1,94 @@
+// 18 Early Distribution, 20 Late Distribution.
+use roles { office, pilot, mechanic }
+
+agent hal { provider: http  url: "http://agent.invalid" }
+
+type Flight { code: Text, day: Text }
+type Leg { flight: Text, captain: Text }
+type Car { plate: Text }
+
+// 18, by hand: a first question long before, whose answer is only a name; the work itself is another question, on the day.
+workflow captain(flight: Flight) -> Leg {
+  access { run: [office]  decide: [pilot] }
+  ask pilot -> who: Text { label: "Will you captain this flight? Your name"  show: flight }
+  wait until flight.day
+  ask pilot -> flown: Text { label: "Fly it, and hand in the log"  show: { flight: flight, captain: who } }
+  return Leg { flight: flight.code, captain: who }
+}
+
+// 18, an agent: the item is in its list, with its name on it, days before it may be taken.
+queue flights: Flight by code owned by hal
+workflow plan_flight(flight: Flight) -> Text {
+  defer flights flight until flight.day "booked ahead" assign hal
+  return "booked"
+}
+workflow fly() -> Text {
+  agent: hal
+  flown = for f in flights.ready { close flights f done  yield f.code }
+  return flown.join(",")
+}
+
+// 20, people: the car is there and its run has come to the step; no mechanic hears of it while two are in hand.
+lock workshop at most 2
+workflow service_car(car: Car) -> Text {
+  access { run: [office]  decide: [mechanic] }
+  hold workshop within 5d {
+    ask mechanic -> report: Text { label: "Service this car"  show: car }
+  }
+  return report
+}
+
+// 20, an agent: at most two of its items in its hands; the others stay in the queue.
+queue cars: Car by plate owned by hal at most 2 taken
+workflow bring_in(plates: List<Text>) -> Text {
+  for p in plates { add cars Car { plate: p } }
+  return "in"
+}
+workflow hal_works() -> Int {
+  agent: hal
+  took = for c in cars.ready { close cars c done  yield c.plate }
+  return took.len
+}
+
+test "18: asked two weeks before, flown on the day" {
+  clock "2027-01-01T08:00:00Z"
+  run captain(flight: Flight { code: "BA12", day: "2027-01-15" }) as office
+  answer who with provide "Ana" as pilot who ana
+  later 13d
+  expect waiting
+  expect !event ask.waiting in flown
+}
+test "18: and then flown" {
+  clock "2027-01-01T08:00:00Z"
+  run captain(flight: Flight { code: "BA12", day: "2027-01-15" }) as office
+  answer who with provide "Ana" as pilot who ana
+  later 14d
+  answer flown with provide "on time" as pilot who bo
+  expect result.captain == "Ana"
+}
+test "18: in the list before it can be taken" {
+  clock "2027-01-01T08:00:00Z"
+  run plan_flight(flight: Flight { code: "BA12", day: "2027-01-15" }) as office
+  expect flights.first.state == "deferred"
+  expect flights.first.assignee == "hal"
+  later 7d
+  run fly() as office
+  expect result == ""
+  later 7d
+  run fly() as office
+  expect result == "BA12"
+}
+test "20: hal has two in hand, the third waits" {
+  run bring_in(plates: ["a", "b", "c"]) as office
+  run hal_works() as office
+  expect result == 2
+  expect cars.filter(c => c.state == "ready").len == 1
+}
+test "20: two cars are in hand, and no mechanic is asked about the third" {
+  run service_car(car: Car { plate: "a" }) as office
+  run service_car(car: Car { plate: "b" }) as office
+  run service_car(car: Car { plate: "c" }) as office
+  expect waiting
+  expect event lock.waiting
+  expect !event ask.waiting
+}

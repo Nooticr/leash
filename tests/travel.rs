@@ -593,7 +593,11 @@ workflow main(about: Text) -> Text {
         ("n1", vec!["part=\"x\""], "is a step of a loop"),
         ("n2", vec!["facts[1]=\"x\""], "is played once"),
         ("n3", vec!["facts=3"], "hands in a Text"),
-        ("n4", vec!["ok=true"], "no step ok ended"),
+        (
+            "n4",
+            vec!["ok=true"],
+            "no step of a.jsonl has ended, `ok` neither",
+        ),
     ] {
         let to = format!("{to}.jsonl");
         let mut args = vec!["fork", ".", "a.jsonl", "--to", &to, "--before", "facts"];

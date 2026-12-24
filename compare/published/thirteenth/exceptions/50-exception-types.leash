@@ -1,0 +1,141 @@
+// The five types of exception.
+use roles { clerk, owner, deputy }
+
+type Order { id: Text, cents: Int }
+type Stop { id: Text }
+signal recalled: Stop
+
+agent ann { provider: http  url: "http://agent.invalid" }
+agent bob { provider: http  url: "http://agent.invalid" }
+
+api shop {
+  url: "https://shop.example"
+  tool stock(id: Text) -> Int  get "/stock/{id}"  "What is left of it."
+}
+
+// 1 Work item failure.
+workflow draft(o: Order) -> Text {
+  agent: ann
+  task write -> letter: Text {
+    goal: "A line on order {o.id}"
+    ensure letter.contains(o.id) else "it names the order"
+    on fail { retry 1  notify owner "no letter for {o.id}"  abort }
+  }
+  return letter
+}
+
+// 2 Deadline expiry: not begun or not finished in time.
+workflow approve(o: Order) -> Text {
+  ask clerk -> ok: Text { label: "Ship it?"  show: o  timeout 2d then abort }
+  return ok
+}
+
+workflow in_time(o: Order) -> Text {
+  agent: ann
+  let r = race {
+    task write -> letter: Text { goal: "A line on order {o.id}"  ensure letter.contains(o.id) }
+    yield letter
+  } or {
+    wait 1h
+    yield "standard letter"
+  }
+  return r
+}
+
+// 3 Resource unavailability: a service that is down; an agent that cannot be reached; nobody of a role.
+workflow look(o: Order) -> Text {
+  call stock(id: o.id) -> left: Int? { on fail unavailable, transient { retry 1 backoff 1s }  on fail { notify owner "no stock for {o.id}"  skip } }
+  return "{left ?? -1} left"
+}
+
+workflow other_agent(o: Order) -> Text {
+  agent: ann
+  task write -> letter: Text {
+    goal: "A line on order {o.id}"
+    ensure letter.contains(o.id)
+    on fail { escalate to bob  notify owner "nobody writes"  abort }
+  }
+  return letter
+}
+
+workflow nobody(o: Order) -> Text {
+  access { decide: [clerk, deputy] }
+  ask clerk -> ok: Text { label: "Ship it?"  else deputy after 1h  timeout 1d then abort }
+  return ok
+}
+
+// 4 External trigger, on work under way.
+workflow pack(o: Order) -> Text {
+  agent: ann
+  let r = race {
+    task box -> done: Text { goal: "Pack {o.id}"  ensure done.words <= 9 }
+    yield done
+  } or {
+    wait for signal recalled where s.id == o.id -> s
+    yield "recalled"
+  }
+  return r
+}
+
+// 5 Constraint violation.
+workflow charge(o: Order) -> Text {
+  agent: ann
+  ensure o.cents <= 10000 else "over the ceiling"
+  task box -> done: Text { goal: "Pack {o.id}"  ensure done.words <= 9 }
+  return done
+}
+
+test "failure: refused twice, the owner is told, the run fails" {
+  run draft(o: Order { id: "A1", cents: 5 }) as clerk
+  task write returns "hello" then returns "hello again"
+  expect failed
+  expect notified owner "no letter for A1"
+}
+
+test "deadline: nobody answers in two days" {
+  run approve(o: Order { id: "A1", cents: 5 }) as clerk
+  later 3d
+  expect failed
+}
+
+test "deadline: the letter is not written in an hour" {
+  run in_time(o: Order { id: "A1", cents: 5 }) as clerk
+  task write takes 2h returns "A1 is on its way"
+  later 1h
+  expect result == "standard letter"
+}
+
+test "unavailable: the service is down" {
+  run look(o: Order { id: "A1", cents: 5 }) as clerk
+  tool stock fails "HTTP 503: down"
+  later 1m
+  expect result == "-1 left"
+  expect notified owner "no stock for A1"
+}
+
+test "unavailable: the agent cannot be reached, another does it" {
+  run other_agent(o: Order { id: "A1", cents: 5 }) as clerk
+  task write fails "HTTP 401: no key" then returns "A1 is on its way"
+  expect result == "A1 is on its way"
+}
+
+test "unavailable: no clerk is there" {
+  run nobody(o: Order { id: "A1", cents: 5 }) as owner
+  later 2h
+  answer ok with provide "yes" as deputy
+  expect result == "yes"
+}
+
+test "trigger: the order is recalled while it is being packed" {
+  run pack(o: Order { id: "A1", cents: 5 }) as clerk
+  task box takes 1h returns "packed"
+  signal recalled(Stop { id: "B2" })
+  signal recalled(Stop { id: "A1" })
+  expect result == "recalled"
+}
+
+test "constraint: over the ceiling" {
+  run charge(o: Order { id: "A1", cents: 50000 }) as clerk
+  expect failed
+  expect !event task.started
+}

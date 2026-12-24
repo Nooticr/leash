@@ -88,6 +88,29 @@ fn the_twelfth_readers_programs_still_pass() {
     plays("twelfth", 12, 99);
 }
 
+/// The thirteenth round's readers wrote no workflow of anybody's: they wrote each pattern of a
+/// catalogue, a file for a few of them, and rated the language by its criteria.
+#[test]
+fn the_raters_programs_still_pass() {
+    let (mut programs, mut played) = (0, 0);
+    for part in ["control", "data", "resources", "exceptions"] {
+        for file in folders(&format!("thirteenth/{part}")) {
+            if !file.ends_with(".leash") {
+                continue;
+            }
+            programs += 1;
+            let program =
+                Program::load(&file).unwrap_or_else(|e| panic!("{file}:\n{}", e.join("\n")));
+            for r in program.test() {
+                played += 1;
+                let failures = r.failures.join("\n");
+                assert!(failures.is_empty(), "{file}, \"{}\":\n{failures}", r.name);
+            }
+        }
+    }
+    assert_eq!((programs, played), (64, 271));
+}
+
 /// The page names each program that stands beside it, and no other.
 #[test]
 fn the_page_lists_them_all() {

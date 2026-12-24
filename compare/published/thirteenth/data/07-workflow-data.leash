@@ -1,0 +1,29 @@
+// WDP7 Workflow Data: the risk/premium matrix, read by every case and every component, and changed
+// while the process runs. (Also the data of WDP23 to 26, 30 and 31.)
+use roles { owner }
+type Row { risk: Text, premium: Int }
+notes tariff { matrix: List<Row> = [Row { risk: "low", premium: 10 }] }
+team { goal: "sound policies"  metric written: Int = 0 }
+
+workflow premium_for(risk: Text) -> Int {
+  let row = tariff.matrix.find(r => r.risk == risk)
+  return row?.premium ?? -1
+}
+workflow write_policy(risk: Text) -> Text {
+  run premium_for(risk) -> p
+  post written += 1
+  return "{risk}: {p}, policy no {written}"
+}
+workflow reprice(risk: Text, premium: Int) -> Int {
+  note tariff.matrix = tariff.matrix.filter(r => r.risk != risk) + [Row { risk: risk, premium: premium }]
+  return tariff.matrix.len
+}
+
+test "every case reads the matrix, the next ones as it was changed" {
+  run write_policy(risk: "low") as owner
+  expect result == "low: 10, policy no 1"
+  run reprice(risk: "low", premium: 25) as owner
+  expect result == 1
+  run write_policy(risk: "low") as owner
+  expect result == "low: 25, policy no 2"
+}

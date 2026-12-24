@@ -4256,11 +4256,12 @@ test "one that runs is stopped" {
 ### ask
 
 ```leash,fragment
-ask <role> -> <name>: <type> {
+ask <role>[(<person>, ... | not <person>, not starter, ...)] -> <name>: <type> {
   label: "<the question, fixed text>"
   [show: <value>]
   [ensure <condition> [else "<what it must be>"]] ...
   [teaches: <task>]
+  [else <role> after <duration>]
   [timeout <duration> then <notify ... | abort>]
 }
 ```
@@ -4274,9 +4275,18 @@ its `ensure` does not hold for is asked for again, with the words after `else`. 
 declined, and is then `none`. `label` is fixed text; values go in
 `show`. After `timeout`, what follows `then` happens once and the question
 stays open, or the run stops with `abort`. `leash answer` and the server's
-`POST /runs/{id}/answers` answer it. `teaches: describe` keeps what the person
+`POST /runs/{id}/answers` answer it. Unanswered after so long, `else manager after 4h` puts it to
+that role too. `teaches: describe` keeps what the person
 says of `show` (a no, or a text of their own in its place) as an example for
 the task `describe`, which must `learn` from a [lessons](#lessons) store.
+
+- `ask clerk(case.handler)` is for that person of the role (a text, or a list of names; the role itself, or `none`, is
+  anyone of it); `ask clerk(not work(first).who, not starter)` for anyone but these. A name that untrusted text gives is
+  refused. Once `else` has put it to another role, anyone of that role may answer, but those a `not` leaves out.
+- `work(<name>)` reads the answer: `.who`, `.role`, `.at`, `.reason`, `.asked`.
+- An open question is taken in hand (`claim`), passed on (`pass`), given back (`release`) and written about (`note`), by
+  `leash answer`, `POST /runs/{id}/answers` and, in a test, `answer <name> with claim as <role> who <person>`. While one person
+  has it, no other answers it. `leash worklist` and `GET /worklist` list what waits for a person.
 
 **Example.**
 
@@ -4587,6 +4597,7 @@ work(<task or call>).attempts
 work(<task>).turns
 work(<task>).tokens_in
 work(<task>).tokens_out
+work(<answer of an ask>).who | .role | .at | .reason | .asked
 ```
 
 **Meaning.** What the agent of a task did, read in the steps after the one the task is
@@ -4599,6 +4610,8 @@ failed. `failed` (a `Text?`) is why it gave nothing, none when it gave its resul
 many times its model answered, over all its attempts, `tokens_in` and `tokens_out` how many tokens it was sent and
 wrote over all of them, as its provider counts them (0 in a test).
 
+- Of a question, by the name its answer has: `who` answered (their name, or the role where they gave none), as which
+  `role`, `at` what moment, the `reason` given with it (a `Text?`), and how often it was `asked`.
 - A task that never began did nothing. A task of a loop is read in the loop.
 - It is as untrusted, and as private, as what the agent read.
 - It comes from the journal: a run played again reads the same.
@@ -5118,7 +5131,7 @@ close <queue> <item> blocked "<why>"
 | `defer q item until 2027-01-04` | ready on that date, or a moment |
 | `defer q item for 1d` | ready this long after the step |
 | `defer q item until connected(item.store)` | ready when the rule holds, asked each time a run looks |
-| `for f in q.ready limit 20 { … }` | takes what is ready, oldest first, and loops over it |
+| `for f in q.ready limit 20 { … }` | takes what is ready (the urgent first, then the first due, then the oldest), and loops over it |
 | `close q f done` / `close q f blocked "why"` | ends the item; `blocked` says why |
 
 An item found again while open is the same item, and stays as it was first carried; with
@@ -5182,10 +5195,12 @@ workflow desk(scan: List<Fix> = []) -> Text {
 
 ```leash,fragment
 add <queue> <item> ["<reason>"] [priority <urgent|high|normal|low>] [due <date> | due in <duration>]
-    [assign <agent>] [stage "<text>"] [next "<text>"] [evidence <value>] [comment "<text>"]
+    [else emit <signal>(<value>)] [then emit <signal>(<value>)]
+    [assign <agent | role | "<name>">] [stage "<text>"] [next "<text>"] [evidence <value>] [comment "<text>"]
 close <queue> <item> done ["<reason>"] [evidence <value>] [...]
 mark <queue> <item> [priority ...] [due ...] [assign ...] [stage ...] [next ...] [evidence ...] [comment ...]
-hand [<queue>] <item> to <queue> [within <duration>] [done within <duration>] [else notify <role> "<message>"]
+hand [<queue>] <item> to <queue> [within <duration>] [done within <duration>]
+    [else [notify <role> "<message>"] [emit <signal>(<value>)]]
 refuse <queue> <item> "<why>"
 let <name> = <queue>.figures()
 ```
@@ -5197,11 +5212,13 @@ hands. The clauses go on the same line as the step, in any order.
 |---|---|
 | `priority high` | `q.ready` takes the urgent first, then the earliest due, then the oldest |
 | `due in 2d`, `due "2026-12-20"` | the date it is due; past it, the item is `overdue` |
-| `assign ops`, `stage "…"`, `next "…"` | who has it, where it is, what is to be done next |
+| `due in 2d else emit late(f)` | said once, if it is still open when it is due |
+| `then emit mended(f)` | said once it is closed, by a run or by a person |
+| `assign ops`, `stage "…"`, `next "…"` | who is to do it (written on it, and held to by nobody: an agent, a role, or a name as a text), where it is, what is to be done next |
 | `evidence "…"` | what proves it; added to the item's list |
 | `comment "…"` | a line in the item's history |
 | `mark q f …` | changes them without taking the item; a helper may only add `evidence` and `comment` |
-| `hand q f to r within 1d done within 3d` | closes `f` in `q` (stage `handed to r`), puts it in `r` with the terms; accepted when a workflow of `r` takes it. Not taken in time: once, `escalated`, made `urgent`, and the role of `else notify` named on it |
+| `hand q f to r within 1d done within 3d` | closes `f` in `q` (stage `handed to r`), puts it in `r` with the terms; accepted when a workflow of `r` takes it. Not taken, or not done, in time: once, `escalated`, made `urgent`, and the role of `else notify` told, the signal of `emit` said |
 | `refuse r f "why"` | the receiver says no: blocked in `r`, and open again where it came from, `reopened` |
 | `q.figures()` | a `CarriedFigures`: `open`, `ready` (by priority: `ready_urgent`, `ready_high`, `ready_normal`, `ready_low`), `taken`, `done`, `blocked`, `overdue`, `reopened`, `escalated`, `handed_in`, `take_minutes`, `close_minutes`, `accept_minutes` |
 
@@ -5712,7 +5729,8 @@ access {
 ```
 
 **Meaning.** Who may start the workflow (`run`), follow it (`watch`), and
-answer its questions (`decide`). `leash run` starts as the first role that
+decide in it (`decide`): answer what a policy or a failure asks where neither names a role, be
+told what is notified, speak to its agents. An `ask` step names whom it asks itself. `leash run` starts as the first role that
 may run the workflow, unless `--as` says who. A nested workflow may narrow
 its parent's access, never widen it. A workflow that runs another cannot be
 started by a role the other does not allow.
@@ -6161,7 +6179,8 @@ weighed again, and a run played again, read that line and neither the clock nor
 the board. A call is counted by its key: made again after a refused attempt
 or a crash it counts once. A limit hit is refused like any limit: `the policy
 allows 3 call(s) to mail.send per day for each customer(to): ...`, a
-`gate.blocked`, and the task fails on it without a retry. A test sets the
+`gate.blocked`, and the task fails on it without a retry (where the tool has already answered this attempt, the agent is told
+once and may still hand in its result). A test sets the
 clock with `clock "2026-03-02T10:00:00Z"`.
 
 **Example.**
@@ -6761,7 +6780,8 @@ workflow weekly() -> Text {
 ### queue
 
 ```leash,fragment
-queue <name>: <record type> by <field> [owned by <agent>] [helped by <agent>, ...] [at most <N> taken] [at most <N> attempts] [evidence <type>]
+queue <name>: <record type> by <field> [owned by <agent>] [helped by <agent>, ...] [for <role>, ...]
+    [at most <N> taken] [at most <N> attempts] [evidence <type>]
 ```
 
 **Meaning.** At the top of a file: a durable queue of work carried between
@@ -6771,7 +6791,9 @@ Items are put, taken and closed with the [queue steps](#queue-steps-add-defer-cl
 `owned by reviews`: only the workflows run by that agent take, close or begin
 on its items; any workflow hands work over with `add` and `defer`, and reads
 where an item stands with `q.status(key)`. `helped by care`: workflows of
-`care` may add evidence and a comment with `mark`. `at most 2 taken`: no more
+`care` may add evidence and a comment with `mark`. `for clerk, manager`: people of these roles take, pass on,
+release, note and close its items by hand, each under their name, and find them on their
+[worklist](ch11-08-people.md#a-queue-that-people-work). `at most 2 taken`: no more
 than two items held at once. An item whose run failed waits before it is
 ready again (five minutes, then four times longer each time, six hours at
 most) and comes after those that have not failed; after three failed runs, or
@@ -7527,6 +7549,11 @@ never asked for.
 | `answer q with reject "<why>"` | a no, and its reason |
 | `answer q with provide <value>` | a person provides the value |
 | `answer q with ... as <role> [who <name>]` | the same, given by a person of that role (`"Bo Lind"`, or a plain word) |
+| `answer q with ... as <role> who <name> refused ["<words>"]` | their answer is not taken, for a reason with these words, and `q` waits for the next line. `refused` ends the lines about an item of a queue too |
+| `answer q with claim \| release \| pass "<name>" \| note "<words>" as <role> who <name>` | the question is taken in hand, given back, passed on, written about ([Work given to people](ch11-08-people.md#in-whose-hands-it-is)); it stays open |
+| `take \| release <queue> "<key>" as <role> who <name>` | a person takes that item of a queue `for` them, or gives it back |
+| `pass <queue> "<key>" to "<name>" as …`, `note <queue> "<key>" "<words>" as …` | they pass it on, or write a line on it |
+| `close <queue> "<key>" done \| blocked ["<why>"] [evidence <value>] as …` | they close it, and what `then emit` says is said |
 | `answer q when <condition> with …` | answers each question `q` the condition holds for (the loop's item, `round` …, and the inputs of the call it is about: `when order == 2`); a line without a `when` leaves those to it |
 | `run ...` (a second one) | a second run, on what the first left (notes, memories, sessions, queues, locks); the lines under it are about it ([Several runs in one test](ch14-01-tests.md#several-runs-in-one-test)) |
 | `later <duration>` | time goes by, stopping at each moment something waits for on the way (200 at most): a timeout or a wait comes; after the run, the board looks at its handoffs again |

@@ -53,6 +53,7 @@ fn every_pattern_does_what_it_says() {
 #[test]
 fn the_book_names_every_pattern() {
     let page = std::fs::read_to_string("docs/src/appendix-07-patterns.md").unwrap();
+    let flat = page.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut fits = std::collections::BTreeMap::new();
     for n in 1..=43 {
         let row = page
@@ -65,10 +66,10 @@ fn the_book_names_every_pattern() {
     }
     assert_eq!(fits.len(), 2, "each is written: {fits:?}");
     for (how, said) in [
-        ("yes", "**{}** are written as they are described"),
-        ("another way", "**{}** are written *another way*"),
+        ("yes", "{} of the forty-three are called *yes*"),
+        ("another way", "and {} *another way*"),
     ] {
         let said = said.replace("{}", &fits[how].to_string());
-        assert!(page.contains(&said), "the page does not say: {said}");
+        assert!(flat.contains(&said), "the page does not say: {said}");
     }
 }

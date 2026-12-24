@@ -1000,7 +1000,7 @@ fn more_that_the_compiler_refuses() {
   task t -> out: Text { goal: "g" tools: [] ensure out.len > 0 }
   ensure out.exists
   return out"#,
-            "`nosuch` is read before",
+            "`nosuch` is not known to `gate tool_call web.*`",
         ),
         (
             r#"  task t -> out: Text { goal: "g" tools: [] ensure out.len > 0 }

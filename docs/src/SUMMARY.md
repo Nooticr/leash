@@ -60,6 +60,7 @@
   - [Side by side, and whichever comes first](ch11-05-side-by-side.md)
   - [A run that lives for years](ch11-06-long-lives.md)
   - [One run for each, and asking how it stands](ch11-07-one-for-each.md)
+  - [Work given to people](ch11-08-people.md)
 - [What outlives a run](ch12-00-outlive.md)
   - [Memory and sessions](ch12-01-memory.md)
   - [Knowledge](ch12-02-knowledge.md)

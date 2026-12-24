@@ -207,6 +207,8 @@ anywhere else: a value may be called `note` or `limit`.
 | `limit`, `to`, `per`, `total` | a ceiling on calls, money, tokens or rounds, by window or key | [Approvals and gates](ch09-02-approvals.md) |
 | `starter` | `not starter`: the person who started the run may not approve | [Approvals and gates](ch09-02-approvals.md) |
 | `queued`, `as asked` | the call is put to its approver by a run of its own; `queued as asked`: they may not change its inputs | [Approvals and gates](ch09-02-approvals.md) |
+| `not` | in the brackets of an `ask`: these people may not answer it | [Work given to people](ch11-08-people.md) |
+| `claim`, `pass`, `release`, `note` | what a person does with an open question, or with an item of a queue, besides ending it | [Work given to people](ch11-08-people.md#in-whose-hands-it-is) |
 | `edits` | in a test, `answer queued … with approve edits (…)`: the inputs an approver changed | [Approvals and gates](ch09-02-approvals.md) |
 | `else … after` | `else admin after 4h`: a backup role for a question nobody answered | [Approvals and gates](ch09-02-approvals.md) |
 | `skip`, `fail` | after `timeout`: an unanswered call is let go with a reason, or is a no | [Approvals and gates](ch09-02-approvals.md) |
@@ -245,6 +247,9 @@ anywhere else: a value may be called `note` or `limit`.
 | `reuse` | a task's result, used again by later runs with the same words | [Notes and carried work](ch12-03-notes.md) |
 | `notes`, `note`, `anyway` | values kept between runs, and a write over another run's | [Notes and carried work](ch12-03-notes.md) |
 | `queue`, `add`, `defer`, `close`, `ready`, `status` | work carried between runs, and where an item stands | [Notes and carried work](ch12-03-notes.md) |
+| `for` | after a queue: the roles whose people work its items | [Work given to people](ch11-08-people.md#a-queue-that-people-work) |
+| `else emit`, `then emit` | on an item: a signal said once, when it is late, and when it is closed | [Notes and carried work](ch12-03-notes.md) |
+| `take` | in a test: a person takes an item of a queue | [Work given to people](ch11-08-people.md#a-queue-that-people-work) |
 | `owned by` | after a queue: the agent whose workflows take its items | [Notes and carried work](ch12-03-notes.md) |
 | `helped by`, `at most N taken`, `at most N attempts`, `evidence` | after a queue: who may add evidence and comments; how many items held at once; how many runs may fail on one before it is set aside; the type of the evidence | [Notes and carried work](ch12-03-notes.md) |
 | `priority`, `due`, `assign`, `stage`, `next`, `evidence`, `comment` | on `add`, `defer`, `close`, `mark`: what a work item says | [Notes and carried work](ch12-03-notes.md) |

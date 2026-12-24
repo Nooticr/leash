@@ -1,0 +1,137 @@
+use roles { owner, clerk }
+
+// Patterns 10, 21, 22: arbitrary cycles, structured loop, recursion.
+api world {
+  url: "http://127.0.0.1:27010"
+  tool act(what: Text) -> Text post "/act" "Does one step."
+  tool check(what: Text) -> Text post "/check" "Says what is next."
+  tool reminder(n: Int) -> Text post "/reminder" "Writes a reminder."
+  tool sub_parts(part: Text) -> List<Text> get "/parts" reads "The parts of a part."
+  tool inspect(part: Text) -> Text post "/inspect" "Inspects a part."
+}
+
+// 10, what the language has: one cycle with two exits that are not at its end.
+workflow drafts(topic: Text) -> Text {
+  how = repeat up to 20 until false {
+    call check(what: "draft {round}") -> seen: Text
+    if seen == "hopeless" { yield "given up"  break }
+    call act(what: "improve") -> better: Text
+    call check(what: "improved {round}") -> after: Text
+    if after == "good" { yield "good"  break }
+    yield "again"
+  }
+  return how
+}
+
+test "10 two exits: the first, in the middle of the round" {
+  run drafts(topic: "T") as owner
+  tool check when what == "draft 1" returns "fair"
+  tool check when what == "improved 1" returns "fair"
+  tool check when what == "draft 2" returns "hopeless"
+  tool act returns "better"
+  expect called act 1 times
+  expect result == "given up"
+}
+
+test "10 two exits: the second, after the step that follows" {
+  run drafts(topic: "T") as owner
+  tool check when what == "draft 1" returns "fair"
+  tool check when what == "improved 1" returns "good"
+  tool act returns "better"
+  expect result == "good"
+}
+
+// 10, any cycle: the net is written as states, by the program itself. Entries at `b` and at `d`,
+// exits from `c` and from `d`:   a -> b | d ;  b -> c ;  c -> d | out1 ;  d -> b | out2
+type Place = "a" | "b" | "c" | "d" | "out1" | "out2"
+
+fn go(answer: Text, yes: Place, no: Place) -> Place = if answer == "yes" { yes } else { no }
+
+workflow net() -> Text {
+  ended = repeat until place == "out1" || place == "out2" {
+    let here = previous(place) ?? "a"
+    call act(what: here) -> said: Text
+    let place: Place = match here {
+      "a" => go(said, "b", "d")
+      "b" => "c"
+      "c" => go(said, "d", "out1")
+      "d" => go(said, "b", "out2")
+      _ => "out2"
+    }
+    yield place
+  }
+  return ended
+}
+
+test "10 any cycle: in at b, out at c" {
+  run net() as owner
+  tool act when what == "a" returns "yes"
+  tool act when what == "b" returns "ok"
+  tool act when what == "c" returns "no"
+  expect called act(what: "a") then act(what: "b") then act(what: "c")
+  expect result == "out1"
+}
+
+test "10 any cycle: in at d, once round, out at d" {
+  run net() as owner
+  tool act when what == "a" returns "no"
+  tool act when what == "b" returns "ok"
+  tool act when what == "c" returns "yes"
+  tool act when what == "d" returns "yes" then returns "no"
+  expect called act(what: "a") then act(what: "d") then act(what: "b") then act(what: "c") then act(what: "d")
+  expect result == "out2"
+}
+
+// 21: the next player is chosen until the team is whole; reminders until the invoice is paid.
+workflow team(size: Int) -> List<Text> {
+  picked = repeat until picked.len >= size {
+    ask clerk -> player: Text { label: "Select a player"  show: "number {round}" }
+    let picked = [...(previous(picked) ?? []), player]
+    yield picked
+  }
+  call act(what: "print the team") -> printed: Text
+  return picked
+}
+
+test "21 structured loop: until the team is whole, then the next task" {
+  run team(size: 3) as owner
+  tool act returns "printed"
+  answer player with provide "Ana"
+  answer player with provide "Bo"
+  answer player with provide "Cy"
+  expect event ask.waiting 3 times
+  expect called act 1 times
+  expect result == ["Ana", "Bo", "Cy"]
+}
+
+test "21 structured loop: two of three, and it goes on asking" {
+  run team(size: 3) as owner
+  answer player with provide "Ana"
+  answer player with provide "Bo"
+  expect waiting
+  expect !called act
+}
+
+// 22: a defect found while another is mended is mended first, by the same workflow.
+workflow resolve_defect(part: Text) -> Int {
+  depth: 8
+  call sub_parts(part: part) -> others: List<Text>
+  below = for o in others parallel 4 {
+    run resolve_defect(o) -> n
+    yield n
+  }
+  call inspect(part: part) -> done: Text
+  return below.sum + 1
+}
+
+test "22 recursion: each defect only after those found under it" {
+  run resolve_defect(part: "pump") as owner
+  tool sub_parts when part == "pump" returns ["valve", "motor"]
+  tool sub_parts when part == "valve" returns ["spring"]
+  tool sub_parts when part == "motor" returns []
+  tool sub_parts when part == "spring" returns []
+  tool inspect returns "mended"
+  expect called inspect 4 times
+  expect called inspect(part: "spring") then inspect(part: "valve") then inspect(part: "pump")
+  expect result == 4
+}

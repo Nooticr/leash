@@ -369,7 +369,7 @@ the same disk. What it does:
   -- cancelled by support: the customer withdrew
   ```
 
-- **Its questions are closed.** `leash answer c3.jsonl 1.2 approve --as
+- **Its questions are closed** once it has stopped, which a call under way holds up until it is answered. `leash answer c3.jsonl 1.2 approve --as
   owner` says `nothing is waiting under 1.2: the run was cancelled by
   support: the customer withdrew`.
 

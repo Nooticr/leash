@@ -299,6 +299,4 @@ own word. (A goal may hold it, where it is marked as what somebody else wrote.)
 - `tell w(x) "..."` speaks to its agents and `cancel w(x)` stops it. Both say whether somebody was there.
 - `leash notes main.leash 'account("ana")'` reads the notes of one.
 
-The next chapter, [What outlives a run](ch12-00-outlive.md), turns to what a program
-keeps from one run to the next: what it remembers of each customer, the
-knowledge it answers from, and the work it carries over.
+The last section of this chapter is about [the work that people do](ch11-08-people.md).

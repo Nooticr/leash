@@ -228,7 +228,10 @@ from two people. Two more parts of `approve` say so:
 
 A person is named with `--who`, when a run starts and when a question is
 answered (`leash run --as clerk --who ana`, `leash answer ... --as finance
---who dana`). Without a name, the person is the role.
+--who dana`), or by the token or the application that calls the server. `Ana` and `ana` are one
+person. A yes that gives no name is refused where it could be the starter's, or that of the one who
+already said yes: name both. A question of your own, an `ask`, can leave people out too, or be for one alone:
+[Work given to people](ch11-08-people.md).
 
 A gate may read the clock, through `business_hours`, true on a weekday from
 09:00 to 17:00 in a time zone (or the hours given), except on the days you
@@ -318,6 +321,9 @@ which `dana` starts the run and then approves it fails with:
 ```text
 answer `pay`: `dana` began this run and may not approve its call (the policy says `not starter`): someone else must say yes
 ```
+
+To test that this is so, say it: `answer pay with approve as finance who dana refused "began this run"`. The test then fails if the
+yes is taken, and the question waits for the next `answer`.
 
 ## When nobody answers: a backup, and how it ends
 
@@ -646,7 +652,8 @@ A limit caps what a run, or every run together, may do:
 | `limit money "2.00" USD`, `limit money "20.00" USD per day` | money per run, per day for all runs; every agent needs a `price` |
 
 A limit reached is refused like a shut gate: `gate.blocked`, and the task
-fails without a retry. A call is counted by its key: made again after a
+fails without a retry. Where that tool has already answered this attempt, the agent is told instead, once, that
+the call was not made and why, and may still hand in its result; a second one over the limit fails the task. A call is counted by its key: made again after a
 crash, it counts once. A `require` holds one call; a `limit total` holds the
 run: together they say "at most 200.00 a refund, and 500.00 in all".
 

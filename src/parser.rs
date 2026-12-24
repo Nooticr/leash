@@ -1700,6 +1700,13 @@ impl<'s> Parser<'s> {
         Ok(false)
     }
 
+    /// A setting written with no `:` after it, where these are taken.
+    fn no_colon(&self, takes: &[&str]) -> Option<String> {
+        let w = takes.iter().find(|w| self.is_kw(w))?;
+        (!matches!(self.peek_n(1), Tok::Sym(":")))
+            .then(|| format!("`{w}` is followed by `:`: `{w}: ...`"))
+    }
+
     // ---- file level ----
 
     fn file(&mut self) -> PResult<File> {
@@ -1975,7 +1982,7 @@ impl<'s> Parser<'s> {
         // items; `helped by care, social`: agents that may add to
         // them; `at most 3 taken`; `evidence Receipt`. In any order.
         let (mut owner, mut helpers, mut wip, mut evidence) = (None, vec![], None, None);
-        let mut tries = None;
+        let (mut tries, mut people) = (None, vec![]);
         loop {
             if self.is_kw("owned") && owner.is_none() {
                 self.bump();
@@ -2015,6 +2022,11 @@ impl<'s> Parser<'s> {
             } else if self.is_kw("evidence") && evidence.is_none() {
                 self.bump();
                 evidence = Some(self.ty()?);
+            } else if people.is_empty() && self.eat_kw("for") {
+                people.push(self.ident()?);
+                while self.eat_sym(",") {
+                    people.push(self.ident()?);
+                }
             } else {
                 break;
             }
@@ -2028,6 +2040,7 @@ impl<'s> Parser<'s> {
             wip,
             tries,
             evidence,
+            people,
             line,
         });
         Ok(())
@@ -4565,15 +4578,7 @@ impl<'s> Parser<'s> {
                     self.expect_sym("]")?;
                 }
                 "env" if !handlers => {
-                    let line = self.line();
-                    let named = self.ident_list()?;
-                    if let Some(at) = named.windows(2).position(|w| w[0] == "per" && w[1] == "tenant") {
-                        let var = at.checked_sub(1).map_or("THE_KEY", |i| named[i].as_str());
-                        return Err(format!(
-                            "line {line}: `env` hands a program of this machine its variables, the same for every tenant: a tenant's own key is sent to a service, with `key: {var} per tenant` in an `api` or in the `tools` of an MCP server"
-                        ));
-                    }
-                    for v in named {
+                    for v in self.ident_list()? {
                         if !e.env.contains(&v) {
                             e.env.push(v);
                         }
@@ -5576,30 +5581,23 @@ impl<'s> Parser<'s> {
                     t.steps.push(TestStep::Always(n, choice, this_run, when, l));
                     continue;
                 }
-                // `with reject "too early"`: a no, and why.
-                let value = if choice == "provide"
-                    || (choice == "reject" && matches!(self.peek(), Tok::Str(_)))
-                {
-                    Some(self.expr()?)
-                } else {
-                    None
+                // `with reject "too early"`: a no, and why. `with note
+                // "..."`, `with pass "bo"`: what is said, and to whom.
+                let words = matches!(self.peek(), Tok::Str(_));
+                let value = match choice.as_str() {
+                    "provide" => Some(self.expr()?),
+                    "pass" | "note" if !words => return self.stop(&format!(
+                        "`answer {n} with {choice}` is followed by a text: {}",
+                        match choice == "pass" {
+                            true => "who it is passed on to, `with pass \"bo\" as clerk who ana`",
+                            false =>
+                                "what is noted, `with note \"asked the bank\" as clerk who ana`",
+                        }
+                    )),
+                    "reject" | "pass" | "note" if words => Some(self.expr()?),
+                    _ => None,
                 };
-                // `answer settle with approve as finance who dana`
-                let by = if self.is_kw("as") || self.is_kw("who") {
-                    let role = if self.eat_kw("as") {
-                        Some(self.ident()?)
-                    } else {
-                        None
-                    };
-                    let who = if self.eat_kw("who") {
-                        self.person()?
-                    } else {
-                        role.clone().unwrap_or_default()
-                    };
-                    Some(By { role, who })
-                } else {
-                    None
-                };
+                let by = self.by_whom()?;
                 t.steps.push(TestStep::Answer(n, choice, value, when, by));
             } else if self.is_kw("rule")
                 && matches!(self.peek_n(1), Tok::Ident(_))
@@ -5696,6 +5694,10 @@ impl<'s> Parser<'s> {
                 let value = self.expr()?;
                 self.expect_sym(")")?;
                 t.steps.push(TestStep::Signal(name, value, l));
+            } else if matches!(self.peek(), Tok::Ident(w) if crate::people::ON_ITEM.contains(&w.as_str()))
+                && matches!(self.peek_n(1), Tok::Ident(_))
+            {
+                t.steps.push(self.item_hand(l)?);
             } else if self.is_kw("cancel") && matches!(self.peek_n(1), Tok::Ident(w) if w == "as") {
                 self.bump();
                 self.bump();
@@ -5770,6 +5772,31 @@ impl<'s> Parser<'s> {
                     };
                     Expectation::Snapshot { name, of, src }
                 } else {
+                    // `expect completed`, `expect began triage`.
+                    let next = self.peek_n(1).clone();
+                    if let Tok::Ident(w) = self.peek().clone() {
+                        let ends = !matches!(&next, Tok::Sym(s) if *s != "}");
+                        let well = [
+                            "completed",
+                            "complete",
+                            "success",
+                            "succeeded",
+                            "finished",
+                            "ended",
+                            "passed",
+                        ];
+                        if ends && well.contains(&w.as_str()) {
+                            return self.stop(&format!(
+                                "a run that ended well is `expect done`, not `{w}`; the others are `expect failed \"...\"`, `expect waiting`, `expect cancelled` and `expect refused`"
+                            ));
+                        }
+                        if let (Tok::Ident(n), "began" | "started" | "spawned") =
+                            (&next, w.as_str())
+                        {
+                            return self
+                                .stop(&format!("a workflow that was begun is `expect begun {n}`"));
+                        }
+                    }
                     let (e, src) = self.expr_src()?;
                     // `expect result[1] == "x"`, `expect a and b`.
                     if let Some(meant) = self.after_value() {
@@ -6148,23 +6175,36 @@ impl<'s> Parser<'s> {
 
     fn ident_block(&mut self) -> PResult<Vec<String>> {
         self.expect_sym("{")?;
-        let mut v = vec![];
-        while !self.is_sym("}") {
-            v.push(self.ident()?);
-            self.eat_sym(",");
-        }
-        self.expect_sym("}")?;
-        Ok(v)
+        self.idents_to("}")
     }
 
     fn ident_list(&mut self) -> PResult<Vec<String>> {
         self.expect_sym("[")?;
+        self.idents_to("]")
+    }
+
+    /// Names up to there, each apart from the next: a comma, or a new line.
+    fn idents_to(&mut self, end: &str) -> PResult<Vec<String>> {
         let mut v = vec![];
-        while !self.is_sym("]") {
+        while !self.is_sym(end) {
+            let line = self.toks[self.pos].line;
             v.push(self.ident()?);
-            self.eat_sym(",");
+            if self.eat_sym(",") || self.is_sym(end) {
+                continue;
+            }
+            if self.toks[self.pos].line == line && matches!(self.peek(), Tok::Ident(_)) {
+                let last = v.last().map_or("", String::as_str);
+                if self.is_kw("per") && self.is_kw_at(1, "tenant") {
+                    return Err(format!(
+                        "line {line}: `{last} per tenant` cannot stand in this list: it names what is the same for every tenant. A tenant's own key is sent to a service, with `key: {last} per tenant` in an `api` or in the `tools` of an MCP server"
+                    ));
+                }
+                return self.stop(&format!(
+                    "expected `,` or `{end}` after `{last}`: names stand apart by a comma"
+                ));
+            }
         }
-        self.expect_sym("]")?;
+        self.expect_sym(end)?;
         Ok(v)
     }
 
@@ -7674,7 +7714,7 @@ impl<'s> Parser<'s> {
                 apply(&name, args, &mut self.applied)
             }
             // What `work(...)` gives, for a value that holds it.
-            crate::work::CALL | crate::work::WORK => {
+            crate::work::CALL | crate::work::WORK | crate::work::ANSWER => {
                 self.asked.borrow_mut().insert(name.clone());
                 Type::Named(name)
             }
@@ -11422,7 +11462,11 @@ impl<'s> Parser<'s> {
                     "line {line}: `mark {queue} ...` says what changes: `priority high`, `due in 2d`, `assign \"ana\"`, `stage \"waiting for approval\"`, `next \"...\"`, `evidence ...` or `comment \"...\"`"
                 ));
             }
-            KeepOp::Mark { queue, item, work }
+            KeepOp::Mark {
+                queue,
+                item,
+                work: Box::new(work),
+            }
         } else {
             if !matches!(self.peek(), Tok::Str(_)) {
                 return Err(format!(
@@ -11474,7 +11518,7 @@ impl<'s> Parser<'s> {
                 )),
             }
         };
-        let (mut accept, mut finish, mut notify) = (None, None, None);
+        let (mut accept, mut finish, mut late) = (None, None, None);
         loop {
             if self.is_kw("within") && accept.is_none() {
                 self.bump();
@@ -11486,23 +11530,15 @@ impl<'s> Parser<'s> {
                 self.bump();
                 self.bump();
                 finish = Some(dur(self, "done within")?);
-            } else if self.is_kw("else") && notify.is_none() {
-                self.bump();
-                if !self.eat_kw("notify") {
-                    return Err(format!(
-                        "line {line}: when a time passes, someone is told: `else notify owner \"pricing has not taken it\"`"
-                    ));
-                }
-                let role = self.ident()?;
-                let msg = self.expr()?;
-                notify = Some((role, msg));
+            } else if self.is_kw("else") && late.is_none() {
+                late = Some(self.late(line)?);
             } else {
                 break;
             }
         }
-        if accept.is_none() && finish.is_none() && notify.is_some() {
+        if accept.is_none() && finish.is_none() && late.is_some() {
             return Err(format!(
-                "line {line}: `else notify` is for a time that passes: say it, `within 1d` (to take it) or `done within 3d`"
+                "line {line}: `else ...` is for a time that passes: say it, `within 1d` (to take it) or `done within 3d`"
             ));
         }
         let (reason, work) = self.work(line, true)?;
@@ -11513,9 +11549,9 @@ impl<'s> Parser<'s> {
                 item,
                 accept,
                 finish,
-                notify,
+                late,
                 reason,
-                work,
+                work: Box::new(work),
             },
             line,
             num: next_num(n),
@@ -11543,7 +11579,7 @@ impl<'s> Parser<'s> {
                     item,
                     until: None,
                     reason,
-                    work,
+                    work: Box::new(work),
                     replacing,
                 }
             }
@@ -11556,7 +11592,7 @@ impl<'s> Parser<'s> {
                     item,
                     until: Some(until),
                     reason,
-                    work,
+                    work: Box::new(work),
                     replacing,
                 }
             }
@@ -11581,7 +11617,7 @@ impl<'s> Parser<'s> {
                     item,
                     done,
                     reason,
-                    work,
+                    work: Box::new(work),
                 }
             }
         };
@@ -11598,6 +11634,10 @@ impl<'s> Parser<'s> {
     #[inline(never)]
     fn step_parallel(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
         self.bump();
+        if self.is_sym("{") && matches!(self.peek_n(1), Tok::Sym("{")) {
+            self.bump();
+            return self.stop("steps that follow one another beside others are a block of their own: `parallel { a  b } and { c }`; `parallel { a  c }` begins each step at once");
+        }
         let first = self.block(n)?;
         if self.is_kw("and") && matches!(self.peek_n(1), Tok::Sym("{")) {
             let mut branches = vec![Step::Seq(first)];
@@ -11666,7 +11706,7 @@ impl<'s> Parser<'s> {
         loop {
             if self.is_sym("}") || matches!(self.peek(), Tok::Eof) {
                 return Err(format!(
-                    "line {line}: `start {target}(...) -> {job}` is never awaited: write `await {job} -> name` in the same block, so that nothing started is left behind"
+                    "line {line}: `start {target}(...) -> {job}` is not awaited: write `await {job} -> name` in the same block, so that nothing started is left behind"
                 ));
             }
             if self.is_kw("await") && matches!(self.peek_n(1), Tok::Ident(_)) {
@@ -12371,6 +12411,37 @@ impl<'s> Parser<'s> {
             })
     }
 
+    /// `late(f)`, after `emit`: a signal said later, with its value.
+    fn said_later(&mut self) -> PResult<(String, Expr)> {
+        let signal = self.ident()?;
+        self.expect_sym("(")?;
+        let value = self.expr()?;
+        self.expect_sym(")")?;
+        Ok((signal, value))
+    }
+
+    /// `else notify owner "..." emit late(f)`: what happens when a time that
+    /// stands on an item passes.
+    fn late(&mut self, line: usize) -> PResult<Late> {
+        self.bump();
+        let mut late = Late::default();
+        loop {
+            if late.notify.is_none() && self.eat_kw("notify") {
+                late.notify = Some((self.ident()?, self.expr()?));
+            } else if late.emit.is_none() && self.eat_kw("emit") {
+                late.emit = Some(self.said_later()?);
+            } else {
+                break;
+            }
+        }
+        if late.notify.is_none() && late.emit.is_none() {
+            return Err(format!(
+                "line {line}: when a time passes, someone is told or a signal is said: `else notify owner \"pricing has not taken it\"`, `else emit late(f)`, or both, one after the other"
+            ));
+        }
+        Ok(late)
+    }
+
     /// A reason written after a step that keeps something: a text.
     /// What follows an item where it is carried, marked or closed, on the
     /// same line, in any order: its reason (a text, where `reason`), and
@@ -12433,6 +12504,7 @@ impl<'s> Parser<'s> {
                         w.assign = Some(match self.peek().clone() {
                             Tok::Ident(n) if word => {
                                 self.bump();
+                                w.assign_word = true;
                                 Expr::Lit(serde_json::json!(n))
                             }
                             _ => self.expr()?,
@@ -12453,6 +12525,22 @@ impl<'s> Parser<'s> {
                     "comment" if w.comment.is_none() => {
                         self.bump();
                         w.comment = Some(self.expr()?);
+                    }
+                    "else" if w.late.is_none() => {
+                        if w.due.is_none() {
+                            return Err(format!(
+                                "line {line}: `else ...` is for a time that passes: say it before, `due in 2d else notify owner \"...\"`"
+                            ));
+                        }
+                        w.late = Some(self.late(line)?);
+                    }
+                    "then"
+                        if w.then.is_none()
+                            && matches!(self.peek_n(1), Tok::Ident(e) if e == "emit") =>
+                    {
+                        self.bump();
+                        self.bump();
+                        w.then = Some(self.said_later()?);
                     }
                     _ => break,
                 },
@@ -13172,8 +13260,34 @@ impl<'s> Parser<'s> {
                 {
                     return self.stop("the `system` of a task is a text in quotes: `system: \"{expert()}\"` for one worked out");
                 }
+                if matches!(self.peek(), Tok::Ident(w) if ["let", "call", "say", "if", "for"].contains(&w.as_str()))
+                {
+                    let w = self.written();
+                    return self.stop(&format!(
+                        "`{w}` is a step, and a task holds none: it stands before the task, or after it"
+                    ));
+                }
+                if let Some(why) = self.no_colon(&[
+                    "label",
+                    "by",
+                    "system",
+                    "goal",
+                    "prompt",
+                    "history",
+                    "tools",
+                    "without",
+                    "requires",
+                    "delegates",
+                    "makes",
+                    "reads",
+                    "remembers",
+                    "knows",
+                    "learns",
+                ]) {
+                    return self.stop(&why);
+                }
                 return self.err(&format!(
-                    "a task takes `label`, `by`, `system`, `goal`, `history`, `tools`, `without`, `requires`, `delegates`, `makes`, `reads`, `remembers`, `knows`, `learns`, `autonomy`, `fix`, `example`, `empty: ok`, `unchecked: ok`, `reuse`, `within`, `best of`, `ensure`, `should` and `on fail`{}",
+                    "a task takes `label`, `by`, `system`, `goal` (or `prompt`), `history`, `answer`, `tools`, `without`, `requires`, `delegates`, `makes`, `reads`, `remembers`, `knows`, `learns`, `autonomy`, `explore`, `fix`, `example`, `empty: ok`, `unchecked: ok`, `reuse`, `within`, `quiet`, `trace`, `best of`, `ensure`, `should` and `on fail`{}",
                     hint
                 ));
             }
@@ -13195,11 +13309,116 @@ impl<'s> Parser<'s> {
         Ok(t)
     }
 
+    /// `as finance who dana`, in a test: who does it.
+    fn by_whom(&mut self) -> PResult<Option<By>> {
+        if !self.is_kw("as") && !self.is_kw("who") && !self.is_kw("refused") {
+            return Ok(None);
+        }
+        let role = match self.eat_kw("as") {
+            true => Some(self.ident()?),
+            false => None,
+        };
+        let who = match self.eat_kw("who") {
+            true => self.person()?,
+            false => role.clone().unwrap_or_default(),
+        };
+        let refused = match (self.eat_kw("refused"), self.peek().clone()) {
+            (true, Tok::Str(_)) => Some(self.string()?),
+            (said, _) => said.then(String::new),
+        };
+        Ok(Some(By { role, who, refused }))
+    }
+
+    /// `take fixes "A-17" as clerk who ana`, in a test: a person works an
+    /// item of a queue. `pass fixes "A-17" to "bo"`, `release fixes "A-17"`,
+    /// `note fixes "A-17" "..."`, `close fixes "A-17" done "..."`.
+    fn item_hand(&mut self, line: usize) -> PResult<TestStep> {
+        let what = self.ident()?;
+        let queue = self.ident()?;
+        let id = self.expr()?;
+        let (mut said, mut blocked, mut evidence) = (None, false, None);
+        match what.as_str() {
+            "pass" => {
+                self.expect_kw("to")?;
+                said = Some(self.expr()?);
+            }
+            "note" => said = Some(self.expr()?),
+            "close" => {
+                blocked = self.eat_kw("blocked");
+                if !blocked && !self.eat_kw("done") {
+                    return self.stop(&format!(
+                        "an item is closed `done` or `blocked`: `close {queue} \"A-17\" done as clerk who ana`"
+                    ));
+                }
+                if !self.is_kw("as") && !self.is_kw("evidence") {
+                    said = Some(self.expr()?);
+                }
+                if self.eat_kw("evidence") {
+                    evidence = Some(self.expr()?);
+                }
+            }
+            _ => {}
+        }
+        let Some(by) = self.by_whom()? else {
+            return self.stop(&format!(
+                "say who does it: `{what} {queue} ... as clerk who ana`"
+            ));
+        };
+        Ok(TestStep::ItemHand(Box::new(ItemHand {
+            queue,
+            what,
+            id,
+            said,
+            blocked,
+            evidence,
+            by,
+            line,
+        })))
+    }
+
+    /// `(case.handler, not starter)`, after the role that is asked: which of
+    /// its people.
+    fn asked_of(&mut self, role: &str) -> PResult<Vec<AskedOf>> {
+        let mut people = vec![];
+        if !self.eat_sym("(") {
+            return Ok(people);
+        }
+        while !self.is_sym(")") {
+            let at = self.toks[self.pos].start;
+            let not = self.eat_kw("not");
+            let alone = matches!(self.peek_n(1), Tok::Sym("," | ")"));
+            let who = match self.is_kw("starter") && alone {
+                true => {
+                    self.bump();
+                    None
+                }
+                false => Some(self.expr()?),
+            };
+            let end = self.toks[self.pos - 1].end;
+            people.push(AskedOf {
+                not,
+                who,
+                src: self.src[at..end].to_string(),
+            });
+            if !self.eat_sym(",") {
+                break;
+            }
+        }
+        self.expect_sym(")")?;
+        if people.is_empty() {
+            return self.err(&format!(
+                "`ask {role}(...)` names people of the role: `ask {role}(case.handler)`, `ask {role}(not starter)`; `ask {role}` asks any of them"
+            ));
+        }
+        Ok(people)
+    }
+
     fn ask_step(&mut self) -> PResult<AskStep> {
         let line = self.line();
         let start = self.pos;
         self.expect_kw("ask")?;
         let role = self.ident()?;
+        let people = self.asked_of(&role)?;
         self.expect_sym("->")?;
         let out_name = self.ident()?;
         self.expect_sym(":")?;
@@ -13207,6 +13426,7 @@ impl<'s> Parser<'s> {
         self.expect_sym("{")?;
         let mut a = AskStep {
             role,
+            people,
             out_name,
             out_type,
             label: None,
@@ -13245,15 +13465,19 @@ impl<'s> Parser<'s> {
                 self.bump();
                 let role = self.ident()?;
                 self.expect_kw("after")?;
-                let d = match self.bump() {
+                let d = match self.peek().clone() {
                     Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 60_000) => d,
                     _ => {
                         return self
                             .err("`after` takes a duration of a minute or more: 30m, 4h, 1d")
                     }
                 };
+                self.bump();
                 a.backup = Some((role, d));
             } else {
+                if let Some(why) = self.no_colon(&["label", "show", "teaches"]) {
+                    return self.stop(&why);
+                }
                 return self.err("an ask takes `label`, `show`, `ensure`, `teaches`, `timeout` and `else <role> after <duration>`");
             }
         }

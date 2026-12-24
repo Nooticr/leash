@@ -1,0 +1,217 @@
+use roles { owner, clerk }
+
+// Patterns 15, 36, 41: instances added on the way. No loop takes new items once it has begun, so
+// the program makes the door itself: a workflow that waits for "one more", and runs itself again
+// beside the instance it lets in. `depth` holds it to 31 more.
+type Rig { rig: Text }
+type Step { run: Text, kind: Text }
+signal more: Rig
+signal closed: Rig
+signal step: Step
+
+api world {
+  url: "http://127.0.0.1:27010"
+  tool transport(part: Text) -> Text post "/transport" "Ships one part of the rig."
+  tool assemble(rig: Text) -> Text post "/assemble" "Assembles the rig."
+  tool invoice(rig: Text, after: Int) -> Text post "/invoice" "Invoices the transport."
+  tool register(vehicle: Text) -> Text post "/register" "Registers a vehicle."
+  tool process_batch(size: Int) -> Text post "/batch" "Ends a batch of registrations."
+}
+
+workflow one_more(me: Text, rig: Text, n: Int) -> Int {
+  depth: 32
+  came = repeat until came != "nobody" {
+    word = race {
+      wait for signal closed where c.rig == rig timeout 365d -> c
+      yield "closed"
+    } or {
+      wait for signal more where m.rig == rig timeout 365d -> m
+      yield "more"
+    } or {
+      wait 1h
+      yield "nobody"
+    }
+    let came = word
+    yield word
+  }
+  if came == "closed" { return n }
+  emit step(Step { run: me, kind: "begun" })
+  parallel {
+    call transport(part: "extra {n + 1}") -> went: Text
+    emit step(Step { run: me, kind: "ended" })
+  } and {
+    run one_more(me, rig, n + 1) -> all
+  }
+  return all
+}
+
+// 15: everything has been shipped when nobody may add any more and each has ended.
+workflow dispatch(rig: Text, first: Int) -> Int {
+  let me = run_id()
+  parallel {
+    for i in range(1, first) parallel 100 {
+      call transport(part: "part {i}") -> went: Text
+      emit step(Step { run: me, kind: "ended" })
+    }
+  } and {
+    run one_more(me, rig, 0) -> extra
+  }
+  call assemble(rig: rig) -> built: Text
+  return first + extra
+}
+
+test "15 without a priori knowledge: one is added while the others run, side by side with them" {
+  run dispatch(rig: "R", first: 2) as owner
+  tool transport takes 5h returns "there"
+  later 1h
+  signal more(Rig { rig: "R" })
+  later 1m
+  expect waiting
+  expect called transport 3 times
+  expect !called assemble
+}
+
+test "15 without a priori knowledge: assembled when all of them have ended" {
+  run dispatch(rig: "R", first: 2) as owner
+  tool transport takes 5h returns "there"
+  tool assemble returns "built"
+  later 1h
+  signal more(Rig { rig: "R" })
+  later 1h
+  signal more(Rig { rig: "R" })
+  later 1h
+  signal closed(Rig { rig: "R" })
+  later 5h
+  expect called transport 4 times
+  expect called assemble 1 times
+  expect result == 4
+}
+
+test "15 without a priori knowledge: not while the last one added is on its way" {
+  run dispatch(rig: "R", first: 2) as owner
+  tool transport takes 5h returns "there"
+  later 4h
+  signal more(Rig { rig: "R" })
+  later 1m
+  signal closed(Rig { rig: "R" })
+  later 3h
+  expect waiting
+  expect !called assemble
+}
+
+// 36: invoiced when nine tenths of what has begun has ended; nothing can be added after, and what is
+// left goes on to its end.
+workflow dispatch_and_invoice(rig: Text, first: Int) -> Int {
+  let me = run_id()
+  parallel {
+    for i in range(1, first) parallel 100 {
+      call transport(part: "part {i}") -> went: Text
+      emit step(Step { run: me, kind: "ended" })
+    }
+  } and {
+    run one_more(me, rig, 0) -> extra
+  } and {
+    counted = repeat until ended * 10 >= begun * 9 {
+      kind = race {
+        wait for signal step where s.run == me timeout 365d -> s
+        yield s?.kind ?? "none"
+      } or {
+        wait 1h
+        yield "none"
+      }
+      let begun = (previous(begun) ?? first) + if kind == "begun" { 1 } else { 0 }
+      let ended = (previous(ended) ?? 0) + if kind == "ended" { 1 } else { 0 }
+      yield ended
+    }
+    emit closed(Rig { rig: rig })
+    call invoice(rig: rig, after: counted) -> bill: Text
+  }
+  return first + extra
+}
+
+test "36 dynamic partial join: one added, invoiced after ten of eleven, the last goes on" {
+  run dispatch_and_invoice(rig: "R", first: 10) as owner
+  tool transport when part == "part 10" takes 9h returns "there"
+  tool transport takes 5h returns "there"
+  tool invoice returns "sent"
+  later 1h
+  signal more(Rig { rig: "R" })
+  later 1h
+  later 5h
+  expect waiting
+  expect called transport 11 times
+  expect called invoice(rig: "R", after: 10) 1 times
+}
+
+test "36 dynamic partial join: not after nine of eleven" {
+  run dispatch_and_invoice(rig: "R", first: 10) as owner
+  tool transport when part == "part 10" takes 9h returns "there"
+  tool transport takes 5h returns "there"
+  tool invoice returns "sent"
+  later 1h
+  signal more(Rig { rig: "R" })
+  later 1h
+  later 3h
+  later 30m
+  expect waiting
+  expect !called invoice
+}
+
+test "36 dynamic partial join: nothing is added once it has been invoiced" {
+  run dispatch_and_invoice(rig: "R", first: 10) as owner
+  tool transport when part == "part 10" takes 9h returns "there"
+  tool transport takes 5h returns "there"
+  tool invoice returns "sent"
+  later 5h
+  later 90m
+  signal more(Rig { rig: "R" })
+  later 1h
+  later 4h
+  expect called transport 10 times
+  expect called invoice 1 times
+  expect result == 10
+}
+
+// 41: three (ten in the example) registrations, side by side, become one thread again: once each,
+// where the loop itself makes them.
+workflow registrations(vehicles: List<Text>) -> Text {
+  for v in vehicles parallel 10 { call register(vehicle: v) -> done: Text }
+  call process_batch(size: vehicles.len) -> batch: Text
+  return batch
+}
+
+test "41 thread merge: ten threads of one loop, one batch" {
+  run registrations(vehicles: range(1, 10).map(n => "car {n}")) as owner
+  tool register takes 1h returns "ok"
+  tool process_batch returns "done"
+  later 1h
+  expect called register 10 times
+  expect called process_batch 1 times
+  expect result == "done"
+}
+
+// 41, threads created as needed: a run counts what has ended, and lets a batch go each time there
+// are `size` of them.
+type Registered { vehicle: Text, desk: Text }
+signal registered: Registered
+
+workflow batches(desk: Text, size: Int, n: Int) -> Int {
+  for b in range(1, n) {
+    for i in range(1, size) {
+      wait for signal registered where r.desk == desk timeout 365d -> r
+    }
+    call process_batch(size: size) -> done: Text
+  }
+  return n
+}
+
+test "41 thread merge: every three make one batch, the fourth waits for the next" {
+  run batches(desk: "d", size: 3, n: 2) as owner
+  tool process_batch returns "done"
+  signal registered(Registered { vehicle: "a", desk: "d" })
+  signal registered(Registered { vehicle: "b", desk: "d" })
+  signal registered(Registered { vehicle: "c", desk: "d" })
+  signal registered(Registered { vehicle: "d", desk: "d" })
+  expect waiting
+  expect called process_batch(size: 3) 1 times
+}

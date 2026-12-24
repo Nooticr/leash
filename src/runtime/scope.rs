@@ -11,6 +11,7 @@
 
 use super::turnstile::{look_again, Pass};
 use super::*;
+use crate::people::{Person, Told};
 use crate::policy_scope as ps;
 
 impl<'a, 'h> Runtime<'a, 'h> {
@@ -743,7 +744,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let limit = need.timeout.as_deref().and_then(expr::duration_ms);
         let starter = self.journal.with(|j| j.starter());
         let duty = need.not_starter || need.people > 1;
-        let mut said_yes: Vec<String> = vec![];
+        let mut said_yes: Vec<Value> = vec![];
         for seat in 1..=need.people {
             let id = if need.people > 1 {
                 format!("{base}#{seat}")
@@ -814,24 +815,27 @@ impl<'a, 'h> Runtime<'a, 'h> {
             );
             match asked {
                 Ok(ans) if ans["answer"] == "approve" => {
-                    let who = ans["who"]
-                        .as_str()
-                        .or(ans["by"].as_str())
-                        .unwrap_or("")
-                        .to_string();
+                    let me = Person::of(&ans);
                     // The journal holds what was recorded; a yes that was
                     // not taken when it was given is not taken now.
-                    if need.not_starter && who == starter {
+                    if need.not_starter {
+                        if let Err(why) = self.journal.with(|j| j.not_the_starter(&me)) {
+                            return Err(Held::Shut(format!(
+                                "the yes to its call to {full} came from `{}`: {why}",
+                                me.name()
+                            )));
+                        }
+                    }
+                    if said_yes
+                        .iter()
+                        .any(|y| me.beside(&Person::of(y)) != Told::Another)
+                    {
                         return Err(Held::Shut(format!(
-                            "the yes to its call to {full} came from `{who}`, who began the run: the policy says `not starter`"
+                            "`{}` said yes twice to its call to {full}, as far as anyone can tell: the policy asks for different people",
+                            me.name()
                         )));
                     }
-                    if said_yes.contains(&who) {
-                        return Err(Held::Shut(format!(
-                            "`{who}` said yes twice to its call to {full}: the policy asks for different people"
-                        )));
-                    }
-                    said_yes.push(who);
+                    said_yes.push(ans.clone());
                 }
                 Ok(ans) => {
                     if ans["by"] == "timeout" {

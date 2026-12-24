@@ -8,8 +8,9 @@ which the owner approves before it is sent.
 ## Roles: `use roles`
 
 A **role** is a kind of person the program knows: `owner`, `admin`,
-`clerk`. People are told, asked and allowed things by role, never by name,
-so the program does not change when a person does.
+`clerk`. The file names roles and no person, so the program does not change when a
+person does. Where one person is meant, whoever has the case, a question is for the name the
+run holds: [Work given to people](ch11-08-people.md) is about that.
 
 ```leash,fragment
 use roles { <role>, ... }
@@ -54,8 +55,9 @@ access {
   that may run it, unless `--as ROLE` says who. With no `access`, that is
   the first role of `use roles { ... }`, as written.
 - `watch`: who may follow it (its status, its feed on the server).
-- `decide`: who answers its questions, and who is told when something is
-  notified.
+- `decide`: who answers what a policy or a failure asks where neither names a role
+  (`autonomy: ask`), who is told when something is notified, and who may speak to its agents. An
+  `ask` step names the role it asks itself, which need not be one of these.
 
 A nested workflow may narrow its parent's access, never widen it, and a
 workflow that runs another cannot be started by a role the other does not

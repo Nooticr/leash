@@ -125,11 +125,17 @@ async fn a_rejected_approval_fails_the_run_with_its_reason() {
     assert_eq!(e.status(), Some(409), "{e}");
     assert!(e.is_conflict());
     assert!(!e.server_message().unwrap_or("").is_empty());
-    // The same answer again is taken as already said.
+    // The same answer again, from the same person (a retry), is taken as
+    // already said; from somebody who gives no name it is another's.
     leash
-        .answer(&started.id, &q.id, "reject", None)
+        .answer_with(&started.id, Answer::reject(&q.id).who("Ann Smith"))
         .await
         .unwrap();
+    let e = leash
+        .answer(&started.id, &q.id, "reject", None)
+        .await
+        .unwrap_err();
+    assert_eq!(e.status(), Some(409), "{e}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

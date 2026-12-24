@@ -156,7 +156,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let out = self.no_sleep
             && self.journal.recorded(&at, "wait.started", 0).is_some()
             && self.journal.recorded(&at, "wait.done", 0).is_none();
+        // One that lost its race is let finish in its own time where it does
+        // something, and is given up where it only reads.
+        let lost = out && self.halt.lost();
         match self.stop_here() {
+            Err(Stop::Cancelled) if lost => {}
             Err(Stop::Cancelled) if out => {
                 self.emit(&at, p, "wait.done", 0, json!({"why": "answer"}));
             }
@@ -209,6 +213,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
             None => call_key(self.asks_as(a), a, &full, &args, 0),
         };
         let out = self.on_its_way(None, &full, &args, &its);
+        if lost && out.as_ref().is_none_or(|c| c["acts"] != true) {
+            self.emit(&at, p, "wait.done", 0, json!({"why": "answer"}));
+            if out.is_some() {
+                self.host.tool_was_late(&full, &args);
+                let called = json!({"tool": full, "args": args, "key": its});
+                self.emit(a, p, "tool.called", n, called);
+                let said = json!({"tool": full, "ok": false, "result": crate::quiet::LOST});
+                self.emit(a, p, "tool.returned", n, said);
+            }
+            return Err(Stop::Cancelled);
+        }
         match self.answer_after(&at, p, ms, None, out) {
             Ok(()) => {}
             Err(Fault::Kinded(f, _)) => {

@@ -1,0 +1,26 @@
+// RBK: what going back in a run takes back, and what it does not.
+use roles { clerk }
+
+type Job { id: Text }
+queue jobs: Job by id
+notes desk { count: Int = 0 }
+
+workflow book_in(id: Text) -> Text {
+  ask clerk -> size: Text { label: "How big?" }
+  note desk.count += 1
+  add jobs Job { id: "{id}-{size}" }
+  ask clerk -> ok: Text { label: "Booked?" }
+  return "{size} {ok}, {desk.count} so far"
+}
+
+test "RBK: back before the first question: the run goes back, the count and the queue do not" {
+  run book_in(id: "A") as clerk
+  answer size with provide "big" as clerk
+  answer ok with provide "yes" as clerk
+  fork before size
+  answer size with provide "small" as clerk
+  answer ok with provide "yes" as clerk
+  expect result.starts_with("small yes")
+  expect desk.count == 2
+  expect jobs.len == 2
+}

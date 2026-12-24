@@ -1,0 +1,100 @@
+use roles { owner, clerk }
+
+// Patterns 11 and 43: implicit and explicit termination.
+api world {
+  url: "http://127.0.0.1:27010"
+  tool act(what: Text) -> Text post "/act" "Does one step."
+}
+
+type Word { run: Text }
+signal the_end: Word
+
+// 11: three branches, each with a last step of its own, and no step that joins them.
+main(id: Text, gift: Bool) {
+  parallel {
+    call act(what: "ship") -> shipped: Text
+  } and {
+    if gift { call act(what: "write a card") -> card: Text }
+  } and {
+    call act(what: "invoice") -> bill: Text
+    ask clerk -> paid: Text { label: "How was it paid?"  show: id }
+  }
+}
+
+test "11 implicit termination: not over while one branch has work left" {
+  run main(id: "A", gift: true) as owner
+  tool act when what == "ship" takes 1h returns "ok"
+  tool act returns "ok"
+  answer paid with provide "cash"
+  expect waiting
+  expect event ask.done 1 times
+  expect !event run.done
+}
+
+test "11 implicit termination: over by itself when nothing is left" {
+  run main(id: "A", gift: false) as owner
+  tool act when what == "ship" takes 1h returns "ok"
+  tool act returns "ok"
+  later 1h
+  answer paid with provide "cash"
+  expect done
+  expect !called act(what: "write a card")
+}
+
+// 43: an end node in a branch: whoever comes to it ends the run as done, the rest is stopped.
+workflow tender(id: Text) -> Text {
+  how = race {
+    parallel {
+      call act(what: "collect offers") -> offers: Text
+    } and {
+      call act(what: "visit") -> visit: Text
+    }
+    call act(what: "decide") -> decided: Text
+    yield "decided"
+  } or {
+    ask clerk -> why: Text { label: "Withdraw the tender: why?"  show: id }
+    yield "ended: {why}"
+  }
+  return how
+}
+
+test "43 explicit termination: the end node stops the rest and the run is done" {
+  run tender(id: "T") as owner
+  tool act when what == "collect offers" takes 5h returns "ok"
+  tool act when what == "visit" takes 6h returns "ok"
+  later 1h
+  answer why with provide "no budget"
+  // Added since by the authors of Leash: the visit is under way, and a call that acts is let end.
+  later 5h
+  expect !called act(what: "decide")
+  expect done
+  expect result == "ended: no budget"
+}
+
+// 43, the end node deep in a branch: `return` is refused there, so the branch says a signal of this
+// run, and the whole of the process stands in a `race` with it.
+workflow three_desks(id: Text) -> Text {
+  let me = run_id()
+  how = race {
+    parallel {
+      ask clerk -> first: Text { label: "Desk one" }
+    } and {
+      ask clerk -> second: Text { label: "Desk two" }
+      if second == "stop" { emit the_end(Word { run: me }) }
+      ask clerk -> third: Text { label: "Desk three" }
+    }
+    yield "every desk"
+  } or {
+    wait for signal the_end where w.run == me timeout 365d -> w
+    yield "ended at desk two"
+  }
+  return how
+}
+
+test "43 explicit termination from inside a branch, by a signal of the program's own" {
+  run three_desks(id: "T") as owner
+  answer second with provide "stop"
+  expect done
+  expect result == "ended at desk two"
+  expect event ask.done 1 times
+}

@@ -308,7 +308,7 @@ it is still open is not added twice, and keeps its history.
 | `defer fixes f until 2027-01-04` | carries it, ready on that date, where the program or the client is ([zone](std/time.md)), or at a moment |
 | `defer fixes f until connected(f.store)` | carries it, ready when a `rule` holds, asked each time a run looks |
 | `add fixes f replacing`, `defer fixes f replacing for 10m` | the same, and if the item is there already, what is said now takes the place of what was said |
-| `for f in fixes.ready limit 20 { … }` | takes what is ready, oldest first, at most 20, and loops over it |
+| `for f in fixes.ready limit 20 { … }` | takes what is ready, at most 20, and loops over it: the [urgent](#work-items-priority-due-next-evidence) first, then the first due, then the oldest |
 | `close fixes f done` | ends the item |
 | `close fixes f blocked "why"` | ends it, saying why it could not be done |
 
@@ -661,15 +661,21 @@ main.leash:5:3: `on ready fixes`: a run begun by ready work is given no inputs, 
 
 ### Hands on the queue
 
+A queue is worked by runs, and looked after by its operator with these. One that says `for clerk, manager` is worked by people too:
+[Work given to people](ch11-08-people.md#a-queue-that-people-work).
+
 | | Command line | Server |
 |---|---|---|
 | queues, what is in each state, and the owner | `leash carried <program>` | `GET /carried` |
 | the items of a queue, who handled each last, with history | `leash carried <program> <queue> [state]` (`overdue` and `aside` too) | `GET /carried/{queue}[?state=]` |
 | hand work in from outside | `… <queue> add JSON [replacing] [until DATE]` | `POST /carried/{queue}` |
 | let go, make ready, close, drop | `… <queue> release\|ready\|drop ID`, `close ID done\|blocked [why]` | `POST /carried/{queue}/{id}/release\|ready\|close`, `DELETE /carried/{queue}/{id}` (or `/carried/{queue}`: every item of it, open and closed) |
+| take, pass on, note, by a person of a queue `for` them | `… <queue> take ID`, `pass ID NAME`, `note ID "…"`, with `--as` and `--who` | `POST /carried/{queue}/{id}/take\|pass\|note` |
+
+An item that a run holds is closed by the operator only once it is released, so that two do not write over each other.
 
 In a test, `expect fixes.first.state == "done"` reads the queue as a list of
-its items, each with its fields and `id`, `state`, `attempts`, `failed`, `aside` and `reason`.
+its items, each with its fields and `id`, `state`, `by`, `attempts`, `failed`, `aside` and `reason`.
 
 ## Work shared by several workflows
 
@@ -901,7 +907,7 @@ and nothing else on the right, so that each look is one line on record.
 ### Work items: priority, due, next, evidence
 
 An item is more than a value waiting. `add` and `defer` may say, on the same
-line, how urgent it is, when it is due, who has it, at what stage it is and
+line, how urgent it is, when it is due, who is to do it, at what stage it is and
 what is to be done next; `close` may say what proves it is done:
 
 ```leash,fragment
@@ -912,6 +918,8 @@ mark fixes f stage "waiting for parts" next "call the supplier"
 
 `priority` is one of `urgent`, `high`, `normal` (the default) and `low`.
 `due` is a date (`due "2026-12-20"`), or a time from now (`due in 2d`).
+`assign` writes a name on it, an agent (`ops`), a role (`manager`) or a person (`assign "ana"`): it is there to be
+read (`f.assignee`), and keeps nobody else from taking the item. A queue that is one agent's is [`owned by`](#whose-work-it-is-owned-by) it.
 `mark` changes them later, without taking the item. `evidence` is a text, or,
 with `evidence Photo` on the queue (`queue fixes: Fix by store evidence
 Photo`), a value of that type, checked as any other. Each is on record: the
@@ -923,6 +931,10 @@ A workflow reads them on the item it took: `f.priority`, `f.due`,
 then the ones due first, then the oldest. An item past its date is
 `overdue` (`leash carried` writes `OVERDUE`); an item closed and then put
 again counts `reopened`.
+
+Two more clauses say a [signal](ch11-01-signals.md), once. `due in 2d else emit late(f)` says it when the item is due and still
+open; `then emit mended(f)` when it is closed, by a run or by a person. A workflow that listens begins, and a run that waits for the
+signal goes on.
 
 ### Handing over, with terms: `hand`
 
@@ -936,9 +948,11 @@ hand fixes f to pricing within 1d done within 3d else notify owner "pricing did 
 The item is closed in `fixes` (its stage is `handed to pricing`) and put in
 `pricing`, with the terms. It is accepted when a workflow of the receiver
 takes it, not before. If a day passes and nobody has, the board says so,
-once: the item is `escalated`, made `urgent`, and the role to tell is named
-on it. `leash serve`, `leash tick` and the next `take` look at the terms; a
-run that plays again reads what its take saw. The receiver may also say no:
+once: the item is `escalated`, made `urgent`, and the role is told. With `else emit late(f)`, beside the
+`notify` or in its place, a signal says so to the program: the run that handed it over can wait for that, and do
+otherwise. So it goes when the item was taken and is not closed `done within` its time. `leash serve`, `leash tick` and the next
+`take` look at the terms, and in a test `later` does. What the item had goes with it: its priority, its date, its stage, what is to be
+done next and its evidence. The receiver may also say no:
 
 ```leash,fragment
 refuse pricing p "the outlet sets its own prices"

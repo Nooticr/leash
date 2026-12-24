@@ -518,6 +518,9 @@ impl Parser<'_> {
                 ),
                 _ => "`let` is followed by a name: `let name = ...`".into(),
             },
+            "parallel" if matches!(next, Tok::Ident(k) if k != "for") => {
+                "what goes side by side stands in a block: `parallel { if ... { ... }  call ... }`, `parallel { a  b } and { c }`".into()
+            }
             "parallel" => PARALLEL.into(),
             "lock" | "mutex" | "acquire" | "synchronized" => ONE_AT_A_TIME.into(),
             "unlock" | "release" => format!(
@@ -550,6 +553,14 @@ impl Parser<'_> {
                 Tok::Sym(".") => format!(
                     "a value is not a step: `say` writes it, and `let name = {w}...` names what it gives"
                 ),
+                Tok::Ident(q)
+                    if ["add", "defer", "mark", "close", "hand", "refuse"].contains(&w)
+                        && matches!(self.peek_n(2), Tok::Ident(_)) =>
+                {
+                    format!(
+                        "there is no queue `{q}`: `{w}` does something with an item of a queue, which the file declares, `queue {q}: Item by id`"
+                    )
+                }
                 _ if STEPS.contains(&w) => return self.expected(&a_step()),
                 _ if self.after_a_value() => return self.expected(&a_step()),
                 _ => return self.expected(&format!("{}{}", a_step(), slip(w, &STEPS))),
@@ -700,7 +711,7 @@ impl Parser<'_> {
 
     /// The token being read, as the source writes it: in a module, a name is
     /// read by its full path.
-    fn written(&self) -> &str {
+    pub(super) fn written(&self) -> &str {
         let t = &self.toks[self.pos];
         &self.src[t.start..t.end]
     }
@@ -819,6 +830,9 @@ impl Parser<'_> {
             ),
             _ if STEPS.contains(&w) && !ITEMS.contains(&w) => format!(
                 "`{w}` is a step, and stands in a workflow: `main {{ {w} ... }}`. If it does, a `}}` above closed the workflow too soon"
+            ),
+            _ if matches!(self.peek_n(1), Tok::Sym("(")) && !ITEMS.contains(&w) => format!(
+                "`{w}(...)` is a workflow or a function, and says which: `workflow {w}(name: Text) -> Text {{ ... }}`, `fn {w}(n: Int) -> Int {{ ... }}`. Only `main(...)` stands alone"
             ),
             _ => return self.expected(&format!("{EXPECTED}{}", slip(w, &ITEMS))),
         };

@@ -24,6 +24,7 @@ mod hold;
 mod kept;
 mod learn;
 mod lent;
+mod looks;
 mod nap;
 pub(crate) use nap::spelled;
 mod notes;
@@ -655,7 +656,13 @@ pub fn may_fork(wf: &Workflow, role: &str, changes: bool) -> Result<(), String> 
     if acc.run.is_empty() && acc.decide.is_empty() || who.iter().any(|r| *r == role) {
         return Ok(());
     }
-    let who: Vec<&str> = who.iter().map(|r| r.as_str()).collect();
+    let mut each: Vec<&str> = vec![];
+    for r in &who {
+        if !each.contains(&r.as_str()) {
+            each.push(r);
+        }
+    }
+    let who = each;
     Err(format!(
         "role `{role}` may not go back in a run of `{}`{}: that is for {}",
         wf.name,
@@ -2561,6 +2568,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if !matches!(stop, Stop::Cancelled) {
             return Err(stop);
         }
+        if self.no_sleep && self.halt.lost() {
+            self.let_finish(a, p);
+        }
         let called: Vec<(u32, Value)> = self.journal.with(|j| {
             let over: HashSet<&str> = j
                 .at(a)
@@ -2590,6 +2600,56 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
         }
         Err(stop)
+    }
+
+    /// In a test, the calls that an agent has out when its way lost the race:
+    /// one that does something is answered in its own time, and the agent is
+    /// asked nothing more; one that only reads is given up.
+    fn let_finish(&mut self, a: &str, p: &str) {
+        let its = format!("{a}#answer.");
+        let (outs, tries, agent) = self.journal.with(|j| {
+            let mut outs = j.of_kind("wait.started").map(|e| e.to_owned());
+            let outs: Vec<Value> = outs
+                .by_ref()
+                .filter(|e| e["addr"].as_str().is_some_and(|x| x.starts_with(&its)))
+                .filter(|e| e["data"]["call"].is_object())
+                .collect();
+            let tries = j.at(a).rev().find(|e| e["kind"] == "task.started");
+            let of = |k: &str| tries.map(|e| e["data"][k].clone()).unwrap_or_default();
+            (
+                outs,
+                of("attempt").as_u64().unwrap_or(1) as u32,
+                of("agent"),
+            )
+        });
+        for e in outs {
+            let at = e["addr"].as_str().unwrap_or("");
+            let (call, until) = (&e["data"]["call"], e["data"]["until"].as_u64());
+            let (full, args) = (call["tool"].as_str().unwrap_or(""), &call["args"]);
+            let acts = call["acts"] == true;
+            if self.journal.recorded(at, "wait.done", 0).is_some()
+                || acts && until > Some(self.clock())
+            {
+                continue;
+            }
+            self.emit(at, p, "wait.done", 0, json!({"why": "answer"}));
+            let said = match acts {
+                true => {
+                    let key = call["key"].as_str().unwrap_or("");
+                    self.tool_from(a, agent.as_str(), full, args, key)
+                }
+                false => {
+                    self.host.tool_was_late(full, args);
+                    Err(crate::quiet::LOST.to_string())
+                }
+            };
+            let (ok, said) = match said {
+                Ok(v) => (true, expr::short(&v, 400)),
+                Err(m) => (false, m),
+            };
+            let d = json!({"tool": full, "ok": ok, "key": call["key"], "result": said});
+            self.emit(a, p, "tool.returned", tries, d);
+        }
     }
 
     /// Whether a round of a `repeat` left anything on the journal.
@@ -3161,7 +3221,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 item,
                 accept,
                 finish,
-                notify,
+                late,
                 reason,
                 work,
             } => {
@@ -3175,12 +3235,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         .and_then(expr::duration_ms)
                         .map(|ms| now + ms.max(0) as u64)
                 };
-                let (to, message) = match notify {
-                    Some((role, m)) => (json!(role), json!(expr::text(&self.ev(m)?))),
-                    None => (Value::Null, json!("")),
+                let mut terms = match late {
+                    Some(l) => self.late_value(l)?,
+                    None => json!({"notify": null, "message": ""}),
                 };
-                let terms = json!({"accept_by": after(accept), "done_by": after(finish),
-                    "notify": to, "message": message});
+                terms["accept_by"] = json!(after(accept));
+                terms["done_by"] = json!(after(finish));
                 let op = Op::Hand {
                     from: from.clone(),
                     queue: queue.clone(),
@@ -3479,7 +3539,36 @@ impl<'a, 'h> Runtime<'a, 'h> {
             })?;
             out.insert("evidence".into(), v);
         }
+        if let Some(l) = &w.late {
+            out.insert("late".into(), self.late_value(l)?);
+        }
+        if let Some(said) = &w.then {
+            out.insert("then".into(), self.said_later(said)?);
+        }
         Ok(Value::Object(out))
+    }
+
+    /// What is to happen once a time passes, worked out now: who is told and
+    /// what, and the signal said, with its value.
+    fn late_value(&mut self, l: &crate::ast::Late) -> R<Value> {
+        let (to, message) = match &l.notify {
+            Some((role, m)) => (json!(role), json!(expr::text(&self.ev(m)?))),
+            None => (Value::Null, json!("")),
+        };
+        let mut out = json!({"notify": to, "message": message});
+        if let Some(said) = &l.emit {
+            out["signal"] = self.said_later(said)?;
+        }
+        Ok(out)
+    }
+
+    /// A signal that is said later, for this run, with the value it has now.
+    fn said_later(&mut self, (name, e): &(String, Expr)) -> R<Value> {
+        let v = self.ev(e)?;
+        let signal = self.file.signal(name).expect("checked at compile time");
+        conform(&v, &signal.ty, self.file)
+            .map_err(|m| Stop::Failed(format!("`emit {name}`: {m}")))?;
+        Ok(json!({"name": name, "value": v}))
     }
 
     /// What a note holds now that the run wrote it (or read back what it
@@ -3719,6 +3808,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
         Ok(crate::required::unmet(self.file, wf, full, today))
     }
 
+    /// What the `require` of a workflow nested in this one says where it
+    /// stands, if it does not hold there: it may read all that can be read at
+    /// that point. One that has begun is not asked again.
+    fn nested_unmet(&mut self, wf: &Workflow, addr: &str) -> R<Option<String>> {
+        if self.journal.recorded(addr, "workflow.started", 0).is_some() {
+            return Ok(None);
+        }
+        for r in &wf.body.requires {
+            if self.ev(&r.on)? != Value::Bool(true) {
+                let says = self.ev(&r.says)?;
+                return Ok(Some(says.as_str().unwrap_or(&r.src).to_string()));
+            }
+        }
+        Ok(None)
+    }
+
     /// An agent from the value a workflow was handed: its name, and what
     /// it was given where it was named.
     fn agent_from(&mut self, v: &Value) -> Result<Arc<Bound>, String> {
@@ -3953,6 +4058,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let moment = self.frozen.map(|_| self.clock());
         let event = self.journal.with(|j| {
             j.moment = moment;
+            self.journal.counted(addr, kind, n);
             let ev = j.emit_event(addr, path, kind, n, data);
             if let Some(ev) = &ev {
                 for o in observers
@@ -3975,7 +4081,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
             for h in self.hooks.clone() {
                 if let Hook::OnEvent(k, acts) = h {
                     if k == kind {
-                        self.actions(acts, addr, path, &format!("on event {k}"), &Value::Null);
+                        // What was just made or written is told by the event:
+                        // no name has it yet.
+                        let data = event.as_ref().map_or(Value::Null, |e| e["data"].clone());
+                        let of = json!({
+                            "output": data["output"],
+                            "event": {"kind": kind, "path": path, "data": data},
+                        });
+                        self.actions(acts, addr, path, &format!("on event {k}"), &of);
                     }
                 }
             }
@@ -3986,7 +4099,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
     /// What the message of a hook at the end of a workflow reads of it.
     fn what_ended_it(&self, end: &Value) -> HashMap<String, Value> {
-        if end.is_null() {
+        if end["status"].is_null() {
             return HashMap::new();
         }
         let why = end["reason"].as_str().unwrap_or("");
@@ -4072,6 +4185,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             status: end["status"].as_str().unwrap_or("running").to_string(),
                             reason: end["reason"].as_str().map(String::from),
                             output: end.get("output").cloned(),
+                            event: end.get("event").cloned(),
                             scope: self.snapshot(),
                         };
                         if let Err(m) = self.host.handler(&call) {
@@ -4589,11 +4703,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // follow each step.
         for s in steps {
             let out = self.steps_noted(std::slice::from_ref(s), addr, path, idx)?;
-            for (task, num, way) in crate::work::tasks_of(s) {
-                if self.file.asked.contains(task) {
-                    let at = format!("{addr}.{num}{idx}{way}");
-                    let did = self.journal.with(|j| crate::work::of(j, &at));
-                    self.bind(&expr::work_key(task), did);
+            for one in crate::work::tasks_of(s) {
+                if self.file.asked.contains(one.name) {
+                    let at = format!("{addr}.{}{idx}{}", one.num, one.way);
+                    let did = self.journal.with(|j| match one.asked {
+                        true => crate::work::answer(j, &at),
+                        false => crate::work::of(j, &at),
+                    });
+                    self.bind(&expr::work_key(one.name), did);
                 }
             }
             if !matches!(out, Flow::Next) {
@@ -4840,7 +4957,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         own.insert(input.name.clone(), v);
                     }
                     self.scopes.push(own);
-                    let r = self.workflow(w, &a, &p);
+                    let r = match self.nested_unmet(w, &a) {
+                        Ok(None) => self.workflow(w, &a, &p),
+                        Ok(Some(m)) => Err(Stop::Failed(format!("`{}`: {m}", w.name))),
+                        Err(stop) => Err(stop),
+                    };
                     self.scopes.pop();
                     let v = r?;
                     if let Some(n) = &w.out_name {
@@ -5046,9 +5167,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     if !forks.is_empty() {
                         let slots: Vec<Mutex<Option<Made>>> =
                             list.iter().map(|_| Mutex::new(None)).collect();
-                        let mut workers: Vec<Runtime> =
-                            forks.iter_mut().map(|h| self.worker(&mut **h)).collect();
-                        let beside = self.beside || workers.len() > 1;
+                        let beside = self.beside || list.len() > 1;
                         // The first to fail has failed the block: the others
                         // are told to stop, as the ways a race left are.
                         // What they would hand in is for nobody.
@@ -5058,29 +5177,53 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         // time it is played.
                         let stops = !self.no_sleep;
                         let over = crate::host::Finish::default();
-                        for w in workers.iter_mut() {
-                            w.beside = beside;
-                            w.halt = w.halt.clone().or(over.halt());
-                        }
+                        // One that waits is looked at again while another is
+                        // at work: what it waits for may come before that one
+                        // has ended (`src/runtime/looks.rs`).
+                        let places: Vec<crate::race::Places> = (list.iter())
+                            .map(|s| crate::race::Places::under(std::slice::from_ref(s), addr, idx))
+                            .collect();
+                        let lane = |a: &str| places.iter().position(|p| p.has(a));
+                        let stop = AtomicBool::new(false);
+                        let looks = looks::Looks::new(stops, list.len(), &stop);
+                        let ends: Mutex<Vec<(u64, Vec<Word>)>> = Mutex::new(vec![]);
+                        let seeds: Vec<Runtime> =
+                            forks.iter().map(|_| self.worker(race::nobody())).collect();
                         std::thread::scope(|sc| {
-                            for (i, w) in workers.iter_mut().enumerate() {
-                                let (slots, over) = (&slots, &over);
+                            let hosts = forks.iter_mut();
+                            for (i, (seed, host)) in seeds.into_iter().zip(hosts).enumerate() {
+                                let (slots, over, looks, lane, stop, ends) =
+                                    (&slots, &over, &looks, &lane, &stop, &ends);
                                 sc.spawn(move || {
-                                    w.scopes.push(HashMap::new());
-                                    let r =
-                                        w.steps(std::slice::from_ref(&list[i]), addr, path, idx);
-                                    if stops && matches!(r, Err(Stop::Failed(_))) {
-                                        over.over();
+                                    let _unwinding = LetGoOnPanic(stop);
+                                    let mut next = Some(looks::Waits::new(i));
+                                    while let Some(mut it) = next {
+                                        let mut w = seed.worker(&mut **host);
+                                        w.beside = beside;
+                                        w.halt = w.halt.clone().or(over.halt());
+                                        w.walk(looks, &mut it);
+                                        w.scopes.push(HashMap::new());
+                                        let step = std::slice::from_ref(&list[it.lane]);
+                                        let r = w.steps(step, addr, path, idx);
+                                        if stops && matches!(r, Err(Stop::Failed(_))) {
+                                            stop.store(true, Ordering::SeqCst);
+                                            over.over();
+                                        }
+                                        let produced = w.scopes.pop().unwrap_or_default();
+                                        let words = std::mem::take(&mut w.words);
+                                        ends.lock().unwrap().push((w.skew_ms, words));
+                                        let waits = matches!(r, Err(Stop::Waiting));
+                                        *slots[it.lane].lock().unwrap() = Some((r, produced));
+                                        looks.done(waits.then_some(it));
+                                        next = seed.look(looks, lane);
                                     }
-                                    let produced = w.scopes.pop().unwrap_or_default();
-                                    *slots[i].lock().unwrap() = Some((r, produced));
                                 });
                             }
                         });
-                        let clocks = workers.iter().map(|w| w.skew_ms);
-                        self.skew_ms = clocks.fold(self.skew_ms, u64::max);
-                        let words: Vec<Word> = workers.into_iter().flat_map(|w| w.words).collect();
-                        self.words.extend(words);
+                        for (clock, words) in ends.into_inner().unwrap() {
+                            self.skew_ms = self.skew_ms.max(clock);
+                            self.words.extend(words);
+                        }
                         drop(forks);
                         made.extend(
                             slots
@@ -5520,12 +5663,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             w.halt = w.halt.clone().or(over.halt());
                         }
                         let starts = self.skew_ms;
+                        // An item that waits is looked at again while another
+                        // is at work, as the branches of a `parallel` are.
+                        let looks = looks::Looks::new(stops, 0, &stop);
+                        let places = crate::race::Places::of([f.steps.as_slice()], addr, idx);
+                        let lane = |a: &str| places.lane(a);
                         std::thread::scope(|sc| {
                             for w in workers.iter_mut() {
                                 let (next, stop, slots, cancelled, run_wide, breaker) =
                                     (&next, &stop, &slots, &cancelled, &run_wide, &breaker);
                                 let (front, begun, begun_then) = (&front, &begun, &begun_then);
-                                let over = &over;
+                                let (over, looks, lane) = (&over, &looks, &lane);
                                 sc.spawn(move || {
                                     // A worker that panics leaves its item's
                                     // slot empty and the front where it is:
@@ -5534,12 +5682,34 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                     // panic is heard.
                                     let _unwinding = LetGoOnPanic(stop);
                                     loop {
-                                        let i = next.fetch_add(1, Ordering::SeqCst);
-                                        if i >= items.len() || stop.load(Ordering::SeqCst) {
+                                        // One that waited and may go on goes
+                                        // before one that is not begun.
+                                        let mut again = w.ready(looks, lane);
+                                        if again.is_none() {
+                                            looks.begin();
+                                        }
+                                        let i = match &again {
+                                            Some(it) => it.lane,
+                                            None => next.fetch_add(1, Ordering::SeqCst),
+                                        };
+                                        if stop.load(Ordering::SeqCst) {
+                                            looks.done(None);
                                             break;
                                         }
-                                        if let Some(b) = begun_then {
+                                        let i = if i < items.len() {
+                                            i
+                                        } else {
+                                            looks.done(None);
+                                            again = w.look(looks, lane);
+                                            match &again {
+                                                Some(it) => it.lane,
+                                                None => break,
+                                            }
+                                        };
+                                        if again.is_some() {
+                                        } else if let Some(b) = begun_then {
                                             if !b.contains(&i) {
+                                                looks.done(None);
                                                 continue;
                                             }
                                         } else {
@@ -5570,9 +5740,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                                 );
                                             }
                                             if stop.load(Ordering::SeqCst) {
+                                                looks.done(None);
                                                 break;
                                             }
                                         }
+                                        let mut it = again.unwrap_or_else(|| looks::Waits::new(i));
                                         begun[i].store(true, Ordering::SeqCst);
                                         // Each item's clock starts where the
                                         // loop's stood, whoever plays it.
@@ -5586,6 +5758,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                         )]));
                                         w.item_at = Some(w.scopes.len() - 1);
                                         w.yields.push(vec![]);
+                                        let whole = w.journal.clone();
+                                        w.walk(looks, &mut it);
                                         let r = w.item_steps(f, addr, path, &format!("{idx}[{i}]"));
                                         if f.trip != Trip::Never
                                             && matches!(r, Ok(_) | Err(Stop::Failed(_)))
@@ -5598,6 +5772,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                                 json!({"seq": f.seq, "item": i}),
                                             );
                                         }
+                                        w.journal = whole;
                                         w.scopes.pop();
                                         let out = w.yields.pop().unwrap_or_default();
                                         // A failure ends the loop: no new item is begun.
@@ -5625,7 +5800,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                                 stop.store(true, Ordering::SeqCst);
                                             }
                                         }
+                                        let waits = matches!(r, Err(Stop::Waiting));
                                         *slots[i].lock().unwrap() = Some((r, out));
+                                        looks.done(waits.then_some(it));
                                         // The breaker, fed the items ended from
                                         // the front of the list on.
                                         let mut b = breaker.lock().unwrap();
@@ -7797,7 +7974,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let held = !crate::policy_scope::needs(self.file, agent, full).is_empty()
             || !crate::autonomy::rules_for_agent(self.file, full, agent).is_empty()
             || self.gate_for(full, agent).is_some();
-        (!held).then(|| json!({"tool": full, "args": args, "key": key}))
+        let acts = self.file.contract(full).is_none_or(crate::taint::acts);
+        (!held).then(|| json!({"tool": full, "args": args, "key": key, "acts": acts}))
+    }
+
+    /// Whether a call that does something is out, of the step at one of these
+    /// places: another way won the race, and it is let finish all the same.
+    pub(super) fn still_out(&self, of: impl Fn(&str) -> bool) -> bool {
+        self.no_sleep && self.journal.with(|j| crate::race::still_out(&j.events, of))
     }
 
     /// An attempt of a task with `best of N by expert "..."`: the agent makes
@@ -14971,6 +15155,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Some((to, after)) => json!({"show": show, "backup": {"to": to, "after": after}}),
             None => json!({"show": show}),
         };
+        if !s.people.is_empty() {
+            context["people"] = self
+                .asked_of(s)
+                .map_err(|m| Stop::Failed(format!("{p}: {m}")))?;
+        }
         // What a `provide` answer may be, for a host that draws the question (nooticr-server's
         // Inbox): one of a type's texts, or any text. Other types are said by neither.
         let (plain, optional) = match &s.out_type {
@@ -15126,6 +15315,55 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
             }
         }
+    }
+
+    /// The people a question is for, by name: `{"only": ["ana"], "not":
+    /// [{"by": role, "who": name, "why": ...}]}`.
+    fn asked_of(&mut self, s: &'a AskStep) -> Result<Value, String> {
+        let began = self.journal.with(|j| j.began());
+        // Without a name the person is the role, which is any of its people.
+        let role = |n: &str| self.file.roles.iter().any(|r| r == n);
+        let (mut only, mut not) = (vec![], vec![]);
+        let mut anyone = false;
+        for p in &s.people {
+            let Some(e) = &p.who else {
+                let first = crate::people::Person::of(&began);
+                match p.not {
+                    true => {
+                        let mut one = json!({"by": began["by"], "why": "began this run"});
+                        if !first.who.is_empty() {
+                            one["who"] = json!(first.who);
+                        }
+                        // One that a schedule or a signal began is nobody's.
+                        if began["own"] == true || !first.who.is_empty() {
+                            not.push(one);
+                        }
+                    }
+                    false if first.who.is_empty() => anyone = true,
+                    false => only.push(json!(first.who)),
+                }
+                continue;
+            };
+            let v = self.eval(e).map_err(|m| format!("`{}`: {m}", p.src))?;
+            let named = crate::people::names(&v).map_err(|m| format!("`{}`: {m}", p.src))?;
+            for n in named.iter().flatten() {
+                match (p.not, role(n)) {
+                    (true, true) => {
+                        not.push(json!({"by": n, "why": format!("is named in `{}`", p.src)}))
+                    }
+                    (true, false) => not.push(
+                        json!({"by": "", "who": n, "why": format!("is named in `{}`", p.src)}),
+                    ),
+                    (false, true) => anyone = true,
+                    (false, false) => only.push(json!(n)),
+                }
+            }
+            anyone |= !p.not && named.is_none();
+        }
+        if anyone {
+            only.clear();
+        }
+        Ok(json!({"only": only, "not": not}))
     }
 
     /// Whether what a person answered is what the question says an answer

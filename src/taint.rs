@@ -1932,16 +1932,26 @@ impl<'f> Taint<'f> {
                 Step::Emit(em) => {
                     self.line = em.line;
                     let v = self.ev(&em.value, &mut vec![]);
-                    self.give_signal(&em.signal, &v.t);
-                    for (l, _) in self.f.listeners(&em.signal) {
-                        if let Some(p) = l.params.first() {
-                            self.give(&l.name, &p.name, &v.t);
-                        }
-                    }
+                    self.emitted(&em.signal, &v);
                 }
                 Step::Run(r) => self.run(r),
                 Step::Ask(a) => {
+                    for p in &a.people {
+                        let Some(e) = &p.who else { continue };
+                        let v = self.ev(e, &mut vec![]);
+                        if let Some(o) = self.whole(&v).origin() {
+                            self.err(
+                                a.line,
+                                format!(
+                                    "`ask {}({})`: who is asked is named by untrusted text ({o}), and text someone outside the program wrote must not choose who decides: pick the name among the program's own, or say why it is safe with `.vouch(\"...\")`",
+                                    a.role, p.src
+                                ),
+                            );
+                        }
+                    }
                     self.bind(&a.out_name, V::clean(Some(a.out_type.clone())));
+                    let key = crate::expr::work_key(&a.out_name);
+                    self.bind(&key, V::clean(Some(crate::work::answered())));
                 }
                 Step::Workflow(w) => {
                     for p in &w.params {
@@ -2077,6 +2087,16 @@ impl<'f> Taint<'f> {
                     self.may_fail_with(&t);
                 }
                 Step::Ensure(..) | Step::Say(_) | Step::Wait(_) | Step::Post(_) => {}
+            }
+        }
+    }
+
+    /// A signal said with this value, by a step or for one: whoever hears it.
+    fn emitted(&mut self, signal: &str, v: &V) {
+        self.give_signal(signal, &v.t);
+        for (l, _) in self.f.listeners(signal) {
+            if let Some(p) = l.params.first() {
+                self.give(&l.name, &p.name, &v.t);
             }
         }
     }
@@ -2897,6 +2917,10 @@ impl<'f> Taint<'f> {
     /// What an item is as work (its stage, next action, assignee, evidence,
     /// comments) is read by a later run as the program's own words.
     fn work_texts(&mut self, k: &Keep) {
+        for (signal, e) in k.later_signals() {
+            let v = self.ev(e, &mut vec![]);
+            self.emitted(signal, &v);
+        }
         let Some(w) = k.work() else { return };
         let named = [
             ("assign", &w.assign),

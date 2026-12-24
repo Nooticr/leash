@@ -3,7 +3,7 @@
 //! `/locks` routes. Both go
 //! through the same few functions, so that they cannot disagree.
 
-use crate::ast::File;
+use crate::ast::{File, Type};
 use crate::board::{kept, Board};
 use crate::keep::{show, Op};
 use crate::meet::Meet;
@@ -162,12 +162,17 @@ fn item_json(i: &Value, owner: &str) -> Value {
     let aside = crate::keep::is_aside(i);
     json!({"id": i["id"], "state": if aside { json!("aside") } else { i["state"].clone() }, "value": i["value"], "attempts": i["attempts"],
         "reason": i["reason"], "until": until_text(&i["until"]), "taken_by": i["taken_by"], "by": i["by"],
+        "in_hand": match i["person"].is_object() {
+            true => json!({"by": i["person"]["by"], "who": i["person"]["who"], "from": i["person"]["from"],
+                "at": i["person"]["at"].as_u64().map(show)}),
+            false => Value::Null,
+        },
         "priority": i["priority"].as_str().unwrap_or("normal"),
         "due": i["due"].as_u64().map(show), "overdue": crate::keep::overdue(i, now()),
         "assignee": assignee, "responsible": if assignee.is_empty() { owner } else { assignee },
         "stage": i["stage"].as_str().unwrap_or(""), "next": i["next"].as_str().unwrap_or(""),
         "evidence": i.get("evidence").cloned().unwrap_or(json!([])),
-        "reopened": i["reopened"].as_u64().unwrap_or(0), "handoff": handoff,
+        "reopened": i["reopened"].as_u64().unwrap_or(0), "handoff": handoff, "late": i["late"],
         "failed": i["failed"].as_u64().unwrap_or(0), "failure": i["failure"],
         "aside": i["aside"]["at"].as_u64().map(show),
         "created": i["created"].as_u64().map(show), "updated": i["updated"].as_u64().map(show),
@@ -346,6 +351,9 @@ pub fn counts(file: &File, board: &dyn Board) -> Result<Value, String> {
         if !q.helpers.is_empty() {
             c.insert("helpers".into(), json!(q.helpers));
         }
+        if !q.people.is_empty() {
+            c.insert("for".into(), json!(q.people));
+        }
         if let Some(w) = q.wip {
             c.insert("at_most_taken".into(), json!(w));
         }
@@ -363,11 +371,7 @@ pub fn counts(file: &File, board: &dyn Board) -> Result<Value, String> {
         let escalated = list
             .iter()
             .filter(|i| !matches!(i["state"].as_str(), Some("done" | "blocked")))
-            .filter(|i| {
-                i["handoff"]["escalated"]
-                    .as_array()
-                    .is_some_and(|e| !e.is_empty())
-            })
+            .filter(|i| crate::keep::has_escalated(i))
             .count();
         c.insert("escalated".into(), json!(escalated));
         out.insert(q.name.clone(), Value::Object(c));
@@ -409,33 +413,129 @@ pub fn items(
     ))
 }
 
-/// What a person may do with an item.
+/// Who does something with an item, and with what words: the body of a
+/// request, the flags of a command.
+#[derive(Default, Clone, Copy)]
+pub struct Hand<'a> {
+    pub role: &'a str,
+    pub who: &'a str,
+    pub to: &'a str,
+    /// Why it was closed, or what is noted.
+    pub said: &'a str,
+    pub blocked: bool,
+    pub evidence: Option<&'a Value>,
+}
+
+/// What a person may do with an item: what an operator may (`release`,
+/// `ready`, `close`, `drop`), and, on a queue that is `for` people, what
+/// those may (`take`, `pass`, `release`, `close`, `note`).
 pub fn act(
     file: &File,
     board: &dyn Board,
     queue: &str,
     id: &str,
     what: &str,
-    done: bool,
-    reason: &str,
+    hand: &Hand,
 ) -> Result<Value, String> {
-    if file.queue(queue).is_none() {
-        return Err(format!("no queue `{queue}`"));
+    act_at(file, board, queue, id, what, hand, now())
+}
+
+/// `act`, at that time.
+pub fn act_at(
+    file: &File,
+    board: &dyn Board,
+    queue: &str,
+    id: &str,
+    what: &str,
+    hand: &Hand,
+    now: u64,
+) -> Result<Value, String> {
+    let q = file
+        .queue(queue)
+        .ok_or_else(|| format!("no queue `{queue}`"))?;
+    let (who, said) = (hand.who.trim(), hand.said.trim());
+    let theirs = crate::people::ON_ITEM.contains(&what);
+    if !theirs && !["ready", "drop"].contains(&what) {
+        return Err(format!("`{what}` is not something to do with an item"));
+    }
+    if what == "close" && hand.blocked && said.is_empty() {
+        return Err("an item closed blocked says why: `reason`".into());
+    }
+    if what == "note" && said.is_empty() {
+        return Err("`note` says something: `note`".into());
+    }
+    if what == "pass" && hand.to.trim().is_empty() {
+        return Err("`pass` says to whom: `to`".into());
+    }
+    let evidence = match hand.evidence {
+        None => json!({}),
+        Some(e) => {
+            let ty = q.evidence.clone().unwrap_or(Type::Text);
+            crate::expr::conform(e, &ty, file)
+                .map_err(|m| format!("the evidence is a {}: {m}", crate::expr::type_name(&ty)))?;
+            json!({"evidence": e})
+        }
+    };
+    if !q.people.is_empty() {
+        let roles = q.people.join(", ");
+        if hand.role.is_empty() {
+            return Err(format!(
+                "`{queue}` is worked by people ({roles}): say as whom you `{what}` it (`as`), and who you are (`who`)"
+            ));
+        }
+        if !q.people.iter().any(|r| r == hand.role) {
+            return Err(format!(
+                "role `{}` may not {what} an item of `{queue}`: it is for {roles}",
+                hand.role
+            ));
+        }
+        if crate::people::Person::new(hand.role, Some(who))
+            .who
+            .is_empty()
+        {
+            return Err(format!("say who you are (`who`): `{what}` is a person's"));
+        }
+    } else if ["take", "pass", "note"].contains(&what) {
+        return Err(format!(
+            "`{queue}` is worked by the program alone: a queue whose items people take themselves says so, `queue {queue}: {} by {} for {}`",
+            crate::expr::type_name(&q.ty),
+            q.by,
+            file.roles.first().map_or("clerk", String::as_str)
+        ));
     }
     let (queue, id) = (queue.to_string(), id.to_string());
-    let op = match what {
-        "release" => Op::ItemRelease { queue, id },
-        "ready" => Op::ItemReady { queue, id },
-        "close" => Op::ItemClose {
+    let op = if theirs && !q.people.is_empty() {
+        Op::Person(crate::people::OnItem {
             queue,
             id,
-            done,
-            reason: reason.into(),
-        },
-        "drop" => Op::ItemDrop { queue, id },
-        other => return Err(format!("`{other}` is not something to do with an item")),
+            what: what.into(),
+            role: hand.role.into(),
+            who: who.into(),
+            to: hand.to.trim().into(),
+            note: said.into(),
+            done: !hand.blocked,
+            work: evidence,
+            wip: q.wip.map(|w| w as usize),
+        })
+    } else {
+        let who = match who {
+            "" => "a person".to_string(),
+            who => who.to_string(),
+        };
+        match what {
+            "release" => Op::ItemRelease { queue, id, who },
+            "ready" => Op::ItemReady { queue, id, who },
+            "close" => Op::ItemClose {
+                queue,
+                id,
+                done: !hand.blocked,
+                reason: said.into(),
+                who,
+            },
+            _ => Op::ItemDrop { queue, id },
+        }
     };
-    kept(board, "", &op, now())
+    kept(board, "", &op, now)
 }
 
 /// Every item of a queue dropped, open and closed: the queue starts again
@@ -570,23 +670,37 @@ pub fn route(
                     .into(),
             ),
         },
-        ("POST", ["carried", q, id, what @ ("release" | "ready" | "close")]) => {
-            let done = body["outcome"].as_str() != Some("blocked");
-            if *what == "close" && !done && body["reason"].as_str().is_none_or(str::is_empty) {
-                return failed("an item closed blocked says why: {\"outcome\": \"blocked\", \"reason\": \"...\"}".into());
-            }
-            ok(act(
-                file,
-                board,
-                q,
-                id,
-                what,
-                done,
-                body["reason"].as_str().unwrap_or(""),
-            ))
+        (
+            "POST",
+            ["carried", q, id, what @ ("take" | "pass" | "release" | "close" | "note" | "ready")],
+        ) => {
+            let of = |k: &str| body[k].as_str().unwrap_or("");
+            let blocked = match body["outcome"].as_str() {
+                None | Some("done") => false,
+                Some("blocked") => true,
+                Some(_) => return failed("`outcome` is `done` or `blocked`".into()),
+            };
+            let said = if *what == "note" { "note" } else { "reason" };
+            let hand = Hand {
+                role: of("as"),
+                who: of("who"),
+                to: of("to"),
+                said: of(said),
+                blocked,
+                evidence: body.get("evidence").filter(|e| !e.is_null()),
+            };
+            ok(act(file, board, q, id, what, &hand))
         }
         ("DELETE", ["carried", q]) => ok(empty(file, board, q)),
-        ("DELETE", ["carried", q, id]) => ok(act(file, board, q, id, "drop", true, "")),
+        ("DELETE", ["carried", q, id]) => {
+            let as_whom = |k| crate::serve::query_value(query, k).unwrap_or("");
+            let hand = Hand {
+                role: as_whom("as"),
+                who: as_whom("who"),
+                ..Default::default()
+            };
+            ok(act(file, board, q, id, "drop", &hand))
+        },
         (_, ["locks", ..]) => locks_route(file, board, None, method, segments, body),
         _ => (404, json!({"error": "no such route"})),
     }
@@ -833,12 +947,14 @@ pub fn notes_command(file: &File, board: &dyn Board, args: &[String]) -> Result<
 }
 
 /// `leash carried <program> [queue [state] | queue add JSON [replacing] [until DATE] |
-/// queue release|ready|drop ID | queue close ID done|blocked [reason]]`
+/// queue take|release|ready|drop ID | queue pass ID NAME | queue note ID WORDS |
+/// queue close ID done|blocked [reason]]`, `by` the one who does it.
 pub fn carried_command(
     file: &File,
     board: &dyn Board,
     runs: &std::path::Path,
     args: &[String],
+    by: &Hand,
 ) -> Result<i32, String> {
     match args {
         [f] if f == "--figures" || f == "figures" && file.queue("figures").is_none() => {
@@ -871,13 +987,16 @@ pub fn carried_command(
             }
         }
         // (`ready` is a state as well as a word about one item, which names it.)
-        [q] | [q, _] if args.len() == 1 || !matches!(args[1].as_str(), "add" | "release" | "drop" | "close") => {
+        [q] | [q, _] if args.len() == 1 || !matches!(args[1].as_str(), "add" | "take" | "pass" | "note" | "release" | "drop" | "close") => {
             let state = args.get(1).map(String::as_str);
             if let Some(o) = file.queue(q).and_then(|d| d.owner.as_ref()) {
                 println!("owned by {o}: only the workflows it works in take or close these");
             }
             if let Some(h) = file.queue(q).filter(|d| !d.helpers.is_empty()) {
                 println!("helped by {}: they may add evidence and comments, and hand items in", h.helpers.join(", "));
+            }
+            if let Some(p) = file.queue(q).filter(|d| !d.people.is_empty()) {
+                println!("for {}: these people take, pass on, note on and close its items (`--as ROLE --who NAME`)", p.people.join(", "));
             }
             for i in items(file, board, q, state)?.as_array().into_iter().flatten() {
                 println!(
@@ -993,19 +1112,30 @@ pub fn carried_command(
             )?;
             println!("{}", r);
         }
-        [q, what, id] if matches!(what.as_str(), "release" | "ready" | "drop") => {
-            act(file, board, q, id, what, true, "")?;
+        [q, what, id] if matches!(what.as_str(), "take" | "release" | "ready" | "drop") => {
+            act(file, board, q, id, what, by)?;
+            println!("`{id}` of `{q}`: {what} done");
+        }
+        [q, what, id, words @ ..] if matches!(what.as_str(), "pass" | "note") && !words.is_empty() => {
+            let words = words.join(" ");
+            let hand = match what == "pass" {
+                true => Hand { to: &words, ..*by },
+                false => Hand { said: &words, ..*by },
+            };
+            act(file, board, q, id, what, &hand)?;
             println!("`{id}` of `{q}`: {what} done");
         }
         [q, c, id, how, reason @ ..] if c == "close" && (how == "done" || how == "blocked") => {
             let reason = reason.join(" ");
-            if how == "blocked" && reason.is_empty() {
-                return Err("an item closed blocked says why".into());
-            }
-            act(file, board, q, id, "close", how == "done", &reason)?;
+            let hand = Hand {
+                said: &reason,
+                blocked: how == "blocked",
+                ..*by
+            };
+            act(file, board, q, id, "close", &hand)?;
             println!("`{id}` of `{q}` is {how}");
         }
-        _ => return Err("usage: leash carried <program> [--figures | queue [state|overdue|aside] | queue add JSON [replacing] [until DATE] | queue release|ready|drop ID | queue close ID done|blocked [reason]]".into()),
+        _ => return Err("usage: leash carried <program> [--figures | queue [state|overdue|aside] | queue add JSON [replacing] [until DATE] | queue take|release|ready|drop ID | queue pass ID NAME | queue note ID WORDS | queue close ID done|blocked [reason]] [--as ROLE --who NAME]".into()),
     }
     Ok(0)
 }

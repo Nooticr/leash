@@ -1,0 +1,88 @@
+// Work offered (a question to a role, not answered yet): OCO, ORO, OFF, OFC.
+use roles { clerk, boss, night }
+
+type Order { id: Text, cents: Int }
+signal storm: Order
+
+// OCO: the deadline passes, the boss is told, the question stays as it was.
+workflow stays(o: Order) -> Text {
+  ask clerk -> ok: Text { label: "Ship it?"  show: o  timeout 2h then notify boss "{o.id} still waits" }
+  return ok
+}
+
+// ORO, as `else` has it: one more role may answer, the first is not withdrawn.
+workflow widened(o: Order) -> Text {
+  ask clerk -> ok: Text { label: "Ship it?"  show: o  else night after 2h  timeout 1d then abort }
+  return ok
+}
+
+// ORO, written out: the first offer is withdrawn, another role is asked.
+workflow again(o: Order) -> Text {
+  let first = race {
+    ask clerk -> ok: Text { label: "Ship it?"  show: o }
+    yield ok
+  } or {
+    wait 2h
+    yield ""
+  }
+  if first != "" { return first }
+  ask night -> late: Text { label: "Ship it tonight?"  show: o }
+  return "night: {late}"
+}
+
+// OFF: withdrawn and failed; what follows is not played.
+workflow fails(o: Order) -> Text {
+  ask clerk -> ok: Text { label: "Ship it?"  show: o  timeout 2h then abort }
+  say "shipped"
+  return ok
+}
+
+// OFC: withdrawn and taken as done; what follows is played.
+workflow done_for_them(o: Order) -> Text {
+  let ok = race {
+    ask clerk -> said: Text { label: "Ship it?"  show: o }
+    yield said
+  } or {
+    wait for signal storm where s.id == o.id -> s
+    yield "not shipped: storm"
+  }
+  say "went on: {ok}"
+  return ok
+}
+
+test "OCO: the boss is told, and the clerk may still answer" {
+  run stays(o: Order { id: "A1", cents: 5 }) as clerk
+  later 3h
+  expect notified boss "A1 still waits"
+  answer ok with provide "yes" as clerk
+  expect result == "yes"
+}
+
+test "ORO: with `else`, the first role still has it" {
+  run widened(o: Order { id: "A1", cents: 5 }) as clerk
+  later 3h
+  answer ok with provide "yes, late" as clerk
+  expect event ask.escalated
+  expect result == "yes, late"
+}
+
+test "ORO: written out, the first offer is gone" {
+  run again(o: Order { id: "A1", cents: 5 }) as clerk
+  later 3h
+  answer late with provide "yes" as night
+  expect result == "night: yes"
+}
+
+test "OFF: nobody answers, and nothing after it is played" {
+  run fails(o: Order { id: "A1", cents: 5 }) as clerk
+  later 3h
+  expect failed
+  expect !event said
+}
+
+test "OFC: a storm: the case goes on without the clerk" {
+  run done_for_them(o: Order { id: "A1", cents: 5 }) as clerk
+  signal storm(Order { id: "A1", cents: 0 })
+  expect result == "not shipped: storm"
+  expect event said
+}

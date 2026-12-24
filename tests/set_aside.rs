@@ -151,6 +151,15 @@ fn count(events: &[Value], kind: &str) -> usize {
     events.iter().filter(|e| e["kind"] == kind).count()
 }
 
+/// What an operator says of an item: done, or why not.
+fn hand(done: bool, why: &str) -> leash::keep_admin::Hand<'_> {
+    leash::keep_admin::Hand {
+        said: why,
+        blocked: !done,
+        ..Default::default()
+    }
+}
+
 #[test]
 fn an_item_a_run_failed_on_waits_longer_each_time_and_is_then_set_aside() {
     let mut d = Desk::new("waits", "", ONE, &["a"]);
@@ -210,7 +219,7 @@ fn a_person_sees_what_is_set_aside_and_makes_it_ready_again() {
     assert_eq!(seen[0]["state"], "aside", "{seen}");
     assert_eq!(seen[0]["failed"], 1);
     assert!(seen[0]["failure"].as_str().unwrap().contains("down"));
-    leash::keep_admin::act(file, &board, "jobs", "a", "ready", true, "").unwrap();
+    leash::keep_admin::act(file, &board, "jobs", "a", "ready", &hand(true, "")).unwrap();
     assert!(d.begins(now()));
     assert_eq!(d.item("a")["failed"], 0);
     d.shop.bad.lock().unwrap().clear();

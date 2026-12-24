@@ -1,0 +1,49 @@
+// 3 Deferred Distribution: the field `next_resource` of the case says who assesses the damage.
+use roles { office, assessor, senior_assessor }
+
+agent quick  { provider: http  url: "http://agent.invalid" }
+agent expert { provider: http  url: "http://agent.invalid" }
+
+type Claim { id: Text, damage: Text, next_resource: Agent }
+
+workflow by_agent(claim: Claim) -> Text {
+  on fail { notify office "{claim.id} is not assessed"  abort }
+  task assess_damage -> worth: Text {
+    by: claim.next_resource
+    goal: "Assess: {claim.damage}"
+    ensure worth.words <= 20
+  }
+  return worth
+}
+
+// People: the role after `ask` is a fixed word, so the program writes each way out.
+type Desk = "assessor" | "senior"
+workflow by_person(id: Text, next_resource: Desk) -> Text {
+  access { run: [office]  decide: [assessor, senior_assessor] }
+  worth = if next_resource == "senior" {
+    ask senior_assessor -> a: Text { label: "Assess the damage"  show: id }
+    yield a
+  } else {
+    ask assessor -> b: Text { label: "Assess the damage"  show: id }
+    yield b
+  }
+  return worth
+}
+
+test "the field says the expert" {
+  run by_agent(claim: Claim { id: "c1", damage: "roof", next_resource: expert }) as office
+  task assess_damage returns "4000 EUR"
+  expect asked expert in assess_damage
+  expect !asked quick
+}
+test "the field says the quick one" {
+  run by_agent(claim: Claim { id: "c1", damage: "roof", next_resource: quick }) as office
+  task assess_damage returns "4000 EUR"
+  expect asked quick in assess_damage
+  expect !asked expert
+}
+test "a person, by a branch for each role" {
+  run by_person(id: "c1", next_resource: "senior") as office
+  answer a with provide "4000 EUR" as senior_assessor
+  expect result == "4000 EUR"
+}

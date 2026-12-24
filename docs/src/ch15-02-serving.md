@@ -738,7 +738,7 @@ the collector asks for.
 | `POST /runs` | `{workflow, inputs, context, as}`: begins a run, answers its id |
 | `GET /runs/{id}?as=role` | the state, every step, the open questions, the cost |
 | `GET /runs/{id}/events?as=role` | the live feed (server-sent events) |
-| `POST /runs/{id}/answers` | `{ask, answer, value, reason, edits, as, always, when}` |
+| `POST /runs/{id}/answers` | `{ask, answer, value, reason, edits, as, who, always, when}`; `answer` may be `claim`, `pass` (with `to`), `release` or `note` (with `note`) |
 | `POST /runs/{id}/cancel` | `{as, reason, spawned}`; `DELETE /runs/{id}` does the same |
 | `POST /runs/{id}/pause`, `/resume` | `{as, reason}`: the run does nothing new until it is resumed |
 | `POST /pause`, `POST /resume` | `{as, reason, workflow}`: every run of a workflow, or of the program |
@@ -747,6 +747,9 @@ the collector asks for.
 | `GET /runs/{id}/history?as=role` | the points of the run worth going back to |
 | `POST /runs/{id}/fork` | `{before or at, set, as}`: a new run from that point; `{failed: true, as}`: one that goes on from what failed |
 | `POST /runs/{id}/migrate` | `{as, dry_run}`: carries a parked run to the newest version |
+| `GET /worklist?as=&who=` | [what waits for a person](ch11-08-people.md#what-waits-for-me): the open questions of every run, the items of the queues people work |
+| `GET /carried`, `/carried/{queue}?state=`, `/carried/figures` | the queues, the items of one, the [work figures](ch12-03-notes.md#work-figures-figures) |
+| `POST /carried/{queue}`, `/carried/{queue}/{id}/take`, `/pass`, `/note`, `/release`, `/ready`, `/close` | [hands on a queue](ch12-03-notes.md#hands-on-the-queue): `{as, who}`, and `to`, `note`, `evidence`, `reason`, `outcome` (`done` or `blocked`); `DELETE` drops |
 | `GET /locks` | the locks held and waited for: by which run, since when |
 | `POST /locks/{name}/release` | `{key}`: lets go of one whose run is gone |
 | `GET /versions` | the versions kept, the runs on each, which can be pruned |

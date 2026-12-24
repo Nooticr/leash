@@ -1,0 +1,74 @@
+// 6 Case Handling: every task of one "Prepare defence" case goes to the same legal advisor, chosen as the case begins.
+// 7 Retain Familiar: the match report goes to whoever umpired the match.
+use roles { office, advisor }
+
+agent lena { provider: http  url: "http://agent.invalid" }
+agent marc { provider: http  url: "http://agent.invalid" }
+
+workflow prepare_defence(client: Text, advisor: Agent = lena) -> Text {
+  agent: advisor                       // said once, for the case: no task names anybody
+  on fail { notify office "{client}: no defence"  abort }
+  task read_file -> facts: Text { goal: "Sum up the file of {client}"  ensure facts.words <= 20 }
+  task find_law  -> law: Text   { goal: "Which law speaks of: {facts}"  ensure law.words <= 20 }
+  task plead     -> plea: Text  { goal: "Write the plea from {facts} and {law}"  ensure plea.words <= 20 }
+  return plea
+}
+
+type Umpired { by: Agent, score: Text }
+
+workflow match_day(game: Text) -> Text {
+  on fail { notify office "{game}: no report"  abort }
+  let referees = [lena, marc]
+  let n = random(1, 2)
+  let umpire = referees.at(n)
+  task umpire_match -> score: Text { by: umpire  goal: "Umpire {game}"  ensure score.words <= 20 }
+  let done_by = Umpired { by: umpire, score: score }
+  task write_down -> filed: Text { by: marc  goal: "File {score}"  ensure filed.words <= 20 }
+  task prepare_report -> report: Text { by: done_by.by  goal: "The report of {game}: {score}"  ensure report.words <= 20 }
+  return report
+}
+
+// People: a case has roles, not a person. Two advisors can each answer one step of one case.
+workflow defence_by_people(client: Text) -> Text {
+  access { run: [office]  decide: [advisor] }
+  ask advisor -> facts: Text { label: "Sum up the file"  show: client }
+  ask advisor -> plea: Text { label: "Write the plea"  show: facts }
+  return plea
+}
+
+test "one case, one advisor" {
+  run prepare_defence(client: "Nord", advisor: marc) as office
+  task read_file returns "A late delivery."
+  task find_law returns "Article 12."
+  task plead returns "The delay was a strike."
+  expect asked marc in read_file
+  expect asked marc in find_law
+  expect asked marc in plead
+  expect !asked lena
+}
+
+test "marc umpired, marc reports" {
+  run match_day(game: "Nord-Sud") as office
+  given n = 2
+  task umpire_match returns "2-1"
+  task write_down returns "in the book"
+  task prepare_report returns "Nord won it late."
+  expect asked marc in umpire_match
+  expect asked marc in prepare_report
+}
+test "lena umpired, lena reports, whoever worked in between" {
+  run match_day(game: "Nord-Sud") as office
+  given n = 1
+  task umpire_match returns "2-1"
+  task write_down returns "in the book"
+  task prepare_report returns "Nord won it late."
+  expect asked lena in umpire_match
+  expect asked marc in write_down
+  expect asked lena in prepare_report
+}
+test "HOLE: two people share one case, and nothing stops it" {
+  run defence_by_people(client: "Nord") as office
+  answer facts with provide "A late delivery." as advisor who lena
+  answer plea with provide "It was a strike." as advisor who marc
+  expect done
+}

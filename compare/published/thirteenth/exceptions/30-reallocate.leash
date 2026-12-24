@@ -1,0 +1,71 @@
+// 30 Stateful Reallocation (Senior Partner -> Junior PM), 31 Stateless Reallocation (Mechanic -> another).
+use roles { boss }
+
+type Plan { id: Text, text: Text }
+
+agent senior { provider: http  url: "http://agent.invalid" }
+agent junior { provider: http  url: "http://agent.invalid" }
+
+queue plans: Plan by id
+queue for_junior: Plan by id owned by junior
+
+// The senior writes a part, then passes the item on: what it wrote goes along only in what the program puts there.
+workflow begin_plan(pass: Text) -> Text {
+  agent: senior
+  let did = for p in plans.ready limit 1 {
+    task half -> part: Text { goal: "The first half of {p.text}"  ensure part.words <= 20 }
+    mark plans p stage "half done" next "write the rest" evidence "{part}"
+    if pass == "as it stands" { defer plans p for 1s "passed on by the senior" }
+    if pass == "to the junior" { hand plans p to for_junior within 1d done within 3d else notify boss "late" }
+    if pass == "with the work in it" {
+      hand plans Plan { id: p.id, text: "{p.text}; so far: {part}" } to for_junior within 1d done within 3d else notify boss "late"
+    }
+    yield part
+  }
+  return did.join("")
+}
+
+workflow go_on() -> Text {
+  agent: junior
+  let did = for p in plans.ready limit 1 {
+    close plans p done
+    yield "{p.text} | {p.stage} | {p.next} | {p.evidence.join(",")}"
+  }
+  return did.join("")
+}
+
+workflow go_on_mine() -> Text {
+  agent: junior
+  let did = for p in for_junior.ready limit 1 {
+    close for_junior p done
+    yield "{p.text} | {p.stage} | {p.next} | {p.evidence.join(",")}"
+  }
+  return did.join("")
+}
+
+test "30: put back for anyone, the marks stay on the item" {
+  given queue plans has [{ id: "bs", text: "audit" }]
+  run begin_plan(pass: "as it stands") as boss
+  task half returns "scope and team"
+  later 1m
+  run go_on() as boss
+  expect result == "audit | half done | write the rest | scope and team"
+}
+
+test "31: handed to the junior, the marks go with it" {
+  given queue plans has [{ id: "bs", text: "audit" }]
+  run begin_plan(pass: "to the junior") as boss
+  task half returns "scope and team"
+  run go_on_mine() as boss
+  // Turned round by the authors of Leash once it was mended; the reader's line was: `expect result == "audit |  |  | "`
+  expect result == "audit | half done | write the rest | scope and team"
+}
+
+test "30: handed to the junior with the work in it, by the program's own care" {
+  given queue plans has [{ id: "bs", text: "audit" }]
+  run begin_plan(pass: "with the work in it") as boss
+  task half returns "scope and team"
+  run go_on_mine() as boss
+  // Turned round by the authors of Leash once it was mended; the reader's line was: `expect result == "audit; so far: scope and team |  |  | "`
+  expect result == "audit; so far: scope and team | half done | write the rest | scope and team"
+}

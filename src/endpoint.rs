@@ -43,7 +43,7 @@ const RESERVED: [&str; 7] = [
 
 /// The other first words the server answers under: a route there would hide
 /// what is the operator's (`POST /pause`), or be hidden by it.
-const ANSWERED: [&str; 25] = [
+const ANSWERED: [&str; 26] = [
     "a2a",
     "agents",
     "carried",
@@ -69,6 +69,7 @@ const ANSWERED: [&str; 25] = [
     "transport",
     "versions",
     "view",
+    "worklist",
 ];
 
 /// What follows an endpoint's own path.

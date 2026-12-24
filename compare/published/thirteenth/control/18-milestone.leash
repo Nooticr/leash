@@ -1,0 +1,99 @@
+use roles { owner, clerk, student }
+
+// Pattern 18: milestone. There is no construct for it.
+type Mark { run: Text, name: Text }
+signal reached: Mark
+
+api world {
+  url: "http://127.0.0.1:27010"
+  tool act(what: Text) -> Text post "/act" "Does one step."
+}
+
+// First way: where the state is an interval of one branch, the task stands in a `race` with it.
+workflow enrolment(course: Text) -> Int {
+  call act(what: "open the enrolment") -> opened: Text
+  race {
+    ask clerk -> stop: Text { label: "Close the enrolment"  show: course }
+  } or {
+    repeat until 1 == 2 {
+      ask student -> name: Text { label: "Enrol"  show: course }
+      call act(what: "enrol {name}") -> in: Text
+    }
+  }
+  call act(what: "close off the enrolment") -> closed: Text
+  return 1
+}
+
+// Second way: the branch says, with signals of this run, that it has come to the state and that it
+// has left it. A signal is kept, so the other branch can ask later.
+workflow booking(id: Text) -> Text {
+  let me = run_id()
+  parallel {
+    call act(what: "book") -> booked: Text
+    emit reached(Mark { run: me, name: "booked" })
+    ask clerk -> go: Text { label: "Issue the ticket"  show: id }
+    emit reached(Mark { run: me, name: "issued" })
+    call act(what: "issue") -> issued: Text
+  } and {
+    ask student -> wish: Text { label: "Change the routing to?"  show: id }
+    race { wait for signal reached where m.run == me && m.name == "booked" -> m } or { wait 365d }
+    changed = race {
+      wait for signal reached where n.run == me && n.name == "issued" -> n
+      yield "too late"
+    } or {
+      ask student -> route: Text { label: "The new routing"  show: wish }
+      yield route
+    }
+    if changed != "too late" { call act(what: "reroute") -> rerouted: Text }
+  }
+  return changed
+}
+
+test "18 milestone: not before the state is reached" {
+  run booking(id: "B") as owner
+  tool act when what == "book" takes 2h returns "ok"
+  answer wish with provide "via Rome"
+  later 1h
+  expect waiting
+  expect event ask.waiting 1 times
+}
+
+test "18 milestone: while it holds, the change is offered, and does not move the other branch" {
+  run booking(id: "B") as owner
+  tool act returns "ok"
+  answer wish with provide "via Rome"
+  answer route with provide "Rome"
+  expect waiting
+  expect called act(what: "reroute") 1 times
+  expect !called act(what: "issue")
+}
+
+test "18 milestone: beyond it, the change is withdrawn for good" {
+  run booking(id: "B") as owner
+  tool act returns "ok"
+  answer wish with provide "via Rome"
+  answer go with provide "go"
+  expect !called act(what: "reroute")
+  expect result == "too late"
+}
+
+test "18 milestone: asked for only after the state has gone" {
+  run booking(id: "B") as owner
+  tool act returns "ok"
+  answer go with provide "go"
+  answer wish with provide "via Rome"
+  expect event ask.waiting 2 times
+  expect result == "too late"
+}
+
+test "18 milestone: enrolled as often as wanted while it is open, and never after" {
+  run enrolment(course: "C") as owner
+  tool act returns "ok"
+  answer name with provide "Ana"
+  answer name with provide "Bo"
+  later 1m
+  answer stop with provide "now"
+  expect called act(what: "open the enrolment") then act(what: "enrol Ana") then act(what: "enrol Bo") then act(what: "close off the enrolment")
+  expect event ask.done 3 times
+  expect done
+}

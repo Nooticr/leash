@@ -1077,6 +1077,7 @@ fn answer_line(
             "" => role.to_string(),
             w => w.to_string(),
         },
+        refused: None,
     });
     let named = match (&by, who) {
         (None, _) => String::new(),

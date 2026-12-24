@@ -197,11 +197,15 @@ pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
     }
     // What the agents read of their skills is what the program holds.
     w.audit.problems.extend(crate::skills::audit(file, events));
-    // Nothing may be done that the plan does not hold.
+    // Nothing may be done that the plan does not hold. (What a way that lost
+    // its race did in a round it did not end is on record, and no more.)
+    let behind = crate::race::Behind::of(events);
     for ev in events {
         let kind = ev["kind"].as_str().unwrap_or("");
         let addr = ev["addr"].as_str().unwrap_or("");
-        if matches!(kind, "task.done" | "ask.done" | "workflow.done") && !w.expected.contains(addr)
+        if matches!(kind, "task.done" | "ask.done" | "workflow.done")
+            && !w.expected.contains(addr)
+            && !behind.has(addr)
         {
             w.audit
                 .problems

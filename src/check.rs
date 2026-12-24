@@ -797,7 +797,9 @@ impl<'a> Checker<'a> {
                     .chain(crate::policy_scope::hours_in(cond))
                     .chain(self.f.tenant.iter().map(|_| "tenant".to_string()))
                     .collect()];
+                let before = self.errs.len();
                 self.names(cond, &scopes, &mut vec![], *line);
+                self.a_gate_reads(before, pattern, "the context, the imported texts, the team's figures and `business_hours(...)`: it stands before every run");
                 if program && !known(self, pattern) {
                     self.err(*line, format!("policy: `{pattern}` matches no declared tool (write `set.tool` or `set.*`)"));
                 }
@@ -3551,6 +3553,33 @@ impl<'a> Checker<'a> {
     /// Whoever a failed task is handed up to has what it needs, where the
     /// task stands. One written with its values was looked at where it is
     /// written; one handed to the workflow comes as it was given.
+    /// What a step says is to happen when a time of its item passes: the
+    /// role and the signal are the program's.
+    fn late_names(&mut self, k: &crate::ast::Keep, scopes: &Scopes) {
+        for l in k.lates() {
+            if let Some((role, m)) = &l.notify {
+                if !self.f.roles.contains(role) {
+                    let hint = near(role, self.f.roles.iter().map(|r| r.as_str()));
+                    self.err(
+                        k.line,
+                        format!("`else notify {role}`: role `{role}` is not declared{hint}"),
+                    );
+                }
+                self.names(m, scopes, &mut vec![], k.line);
+            }
+        }
+        for (signal, v) in k.later_signals() {
+            if self.f.signal(signal).is_none() {
+                let hint = near(signal, self.f.signals.iter().map(|s| s.name.as_str()));
+                self.err(
+                    k.line,
+                    format!("`emit {signal}`: no signal of that name{hint}"),
+                );
+            }
+            self.names(v, scopes, &mut vec![], k.line);
+        }
+    }
+
     fn escalations(&mut self, acts: &[Action], inh: &Inherited<'a>, line: usize) {
         for act in acts {
             if let Action::Escalate(r) = act {
@@ -4628,6 +4657,32 @@ impl<'a> Checker<'a> {
                             self.err(*line, format!("test \"{}\": {m}", t.name));
                         }
                     }
+                    TestStep::ItemHand(h) => {
+                        match self.f.queue(&h.queue) {
+                            None => {
+                                let all = self.f.queues.iter().map(|x| x.name.as_str());
+                                let hint = near(&h.queue, all);
+                                self.err(
+                                    h.line,
+                                    format!(
+                                        "test \"{}\": `{} {}`: no queue of that name{hint}",
+                                        t.name, h.what, h.queue
+                                    ),
+                                )
+                            }
+                            Some(q) if q.people.is_empty() => self.err(
+                                h.line,
+                                format!(
+                                    "test \"{}\": `{} {}`: no person works the items of `{}`. A queue says who does: `queue {}: ... by {} for clerk`",
+                                    t.name, h.what, h.queue, h.queue, h.queue, q.by
+                                ),
+                            ),
+                            _ => {}
+                        }
+                        if let Some(role) = &h.by.role {
+                            self.role(role, h.line);
+                        }
+                    }
                     TestStep::Signal(n, _, line) if self.f.signal(n).is_none() => {
                         self.err(*line, format!("test \"{}\": no signal `{n}`", t.name))
                     }
@@ -5001,6 +5056,7 @@ impl<'a> Checker<'a> {
                     TestStep::GivenHeld(on, _, line) => {
                         values.extend(on.args.iter().map(|a| (a, *line)))
                     }
+                    TestStep::ItemHand(h) => values.extend(h.exprs().map(|e| (e, h.line))),
                     TestStep::GivenRun(g) => {
                         values.push((&g.which, g.line));
                         for e in g.shows.iter().chain(&g.returns).chain(&g.why) {
@@ -5149,6 +5205,20 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// What a gate does not know, said with what it does.
+    fn a_gate_reads(&mut self, before: usize, pattern: &str, reads: &str) {
+        let hint = ". What a run has worked out is held by an `if` around the call, or by `require` before it";
+        for e in &mut self.errs[before..] {
+            let said = "` is read before anything produces it";
+            if let Some(i) = e.find(said) {
+                e.truncate(i + 1);
+                e.push_str(&format!(
+                    " is not known to `gate tool_call {pattern}`, which reads {reads}{hint}"
+                ));
+            }
+        }
+    }
+
     /// A `where` over a signal reads it by the name that stands after `->`,
     /// further on in the line: said where another was not found.
     fn the_signal_is(&mut self, before: usize, name: &str) {
@@ -5253,6 +5323,46 @@ impl<'a> Checker<'a> {
             }
         }
         None
+    }
+
+    /// A name that a block before this line gives, and keeps: the way of an
+    /// `if`, a loop.
+    fn stays_inside(&self, name: &str, line: usize) -> Option<String> {
+        fn gives(s: &Step) -> Option<&str> {
+            Some(match s {
+                Step::Task(t) => &t.out_name,
+                Step::Ask(a) => &a.out_name,
+                Step::Call(c) => &c.out_name,
+                Step::Let(n, ..) => n,
+                _ => return None,
+            })
+        }
+        fn within<'s>(list: &'s [Step], name: &str, kind: &'s str) -> Option<&'s str> {
+            list.iter().find_map(|s| {
+                if !kind.is_empty() && gives(s) == Some(name) {
+                    return Some(kind);
+                }
+                match s {
+                    Step::If(i) => {
+                        let both = within(&i.then, name, "if");
+                        both.or_else(|| within(&i.els, name, "if"))
+                    }
+                    Step::For(f) => within(&f.steps, name, "for"),
+                    Step::Seq(l) | Step::Parallel(l, _) => within(l, name, kind),
+                    _ => None,
+                }
+            })
+        }
+        let mut all = self.f.workflows.iter().filter(|w| w.line <= line);
+        let w = all.by_ref().max_by_key(|w| w.line)?;
+        Some(match within(&w.body.steps, name, "")? {
+            "if" => format!(
+                ": `{name}` is given inside an `if`, and stays there. What an `if` hands on is named before it: `let {name} = if ... {{ ... yield {name} }} else {{ yield ... }}`"
+            ),
+            _ => format!(
+                ": `{name}` is given inside a loop, and stays there. What a loop hands on is named before it: `let all = for ... {{ ... yield {name} }}`"
+            ),
+        })
     }
 
     /// The steps of a loop `as it comes`: the answer it goes through is not
@@ -5733,7 +5843,9 @@ impl<'a> Checker<'a> {
                 }
                 Hook::Gate(pattern, cond, _) => {
                     // Read at every tool call below: only what exists here.
+                    let before = self.errs.len();
                     self.names(cond, scopes, &mut vec![], w.line);
+                    self.a_gate_reads(before, pattern, "the inputs of its workflow, the context and `business_hours(...)`: it stands before the first step");
                     let hit = crate::whole::speaks_of(self.f, pattern);
                     if !hit {
                         self.err(w.line, format!("gate `{pattern}` matches no declared tool (write `set.tool` or `set.*`)"));
@@ -6032,6 +6144,12 @@ impl<'a> Checker<'a> {
                         }
                     }
                     scopes.push(own);
+                    // Read where it stands, so it may read all that is
+                    // there, and not its inputs alone.
+                    for r in &w.body.requires {
+                        self.names(&r.on, scopes, &mut vec![], r.line);
+                        self.names(&r.says, scopes, &mut vec![], r.line);
+                    }
                     self.workflow(w, scopes, inh.clone());
                     scopes.pop();
                     if let Some(n) = &w.out_name {
@@ -6168,7 +6286,12 @@ impl<'a> Checker<'a> {
                         }
                     }
                     self.ty(&a.out_type, a.line);
-                    if let Some(e) = &a.show {
+                    for e in a
+                        .people
+                        .iter()
+                        .filter_map(|p| p.who.as_ref())
+                        .chain(&a.show)
+                    {
                         self.names(e, scopes, &mut vec![], a.line);
                     }
                     if !a.ensures.is_empty() {
@@ -6201,6 +6324,15 @@ impl<'a> Checker<'a> {
                             .filter(|x| !matches!(x, Action::Abort))
                             .cloned()
                             .collect();
+                        for x in &told {
+                            if !matches!(x, Action::Log(_) | Action::Notify(..) | Action::Call(_)) {
+                                self.err(a.line, "when nobody answers in time a question tells people or ends the run: `timeout 2h then notify owner \"...\"`, `then abort`, or both. To go on without an answer, `race { ask ... } or { wait 2h }`".into());
+                            }
+                        }
+                        let says = |x: &&Action| {
+                            matches!(x, Action::Log(_) | Action::Notify(..) | Action::Call(_))
+                        };
+                        let told: Vec<Action> = told.iter().filter(says).cloned().collect();
                         self.observers(&told, "timeout");
                         self.words(
                             &told,
@@ -6475,6 +6607,7 @@ impl<'a> Checker<'a> {
                 }
                 Step::Keep(k) => {
                     use crate::ast::{KeepOp, Until};
+                    self.late_names(k, scopes);
                     match &k.op {
                         KeepOp::Note { value, .. } => {
                             self.names(value, scopes, &mut vec![], k.line)
@@ -6520,19 +6653,8 @@ impl<'a> Checker<'a> {
                                 self.names(e, scopes, &mut vec![], k.line);
                             }
                         }
-                        KeepOp::Hand {
-                            item,
-                            notify,
-                            reason,
-                            ..
-                        } => {
+                        KeepOp::Hand { item, reason, .. } => {
                             self.names(item, scopes, &mut vec![], k.line);
-                            if let Some((role, m)) = notify {
-                                if !self.f.roles.contains(role) {
-                                    self.err(k.line, format!("`hand ... else notify {role}`: role `{role}` is not declared"));
-                                }
-                                self.names(m, scopes, &mut vec![], k.line);
-                            }
                             if let Some(r) = reason {
                                 self.names(r, scopes, &mut vec![], k.line);
                             }
@@ -8272,6 +8394,9 @@ impl<'a> Checker<'a> {
                             t.out_name
                         );
                     }
+                    if hint.is_empty() {
+                        hint = self.stays_inside(n, line).unwrap_or_default();
+                    }
                     match self.no_shape(n) {
                         Some(why) => self.err(line, why),
                         None => self.err(
@@ -8798,6 +8923,17 @@ impl<'a> Checker<'a> {
                     self.err(one.line, format!(
                         "`one per {}`: `{}` is played inside a run of `{}`, and has no run of its own: write it where runs are begun",
                         one.src, n.name, w.name));
+                }
+                if let Some(l) = n.body.ready_listens.first() {
+                    self.err(
+                        l.line,
+                        "work that is ready begins a run: `on ready` goes in a workflow of the file, not in one nested in another".into(),
+                    );
+                }
+                if let Some((_, line)) = &n.body.depth {
+                    self.err(*line, format!(
+                        "`depth`: `{}` stands in `{}`, where nothing can run it by its name, itself neither: a workflow that runs itself is one of the file",
+                        n.name, w.name));
                 }
                 if let Some((_, line)) = &n.body.shows {
                     self.err(*line, format!(

@@ -290,6 +290,8 @@ signal **once**, however often it is played:
 - A signal that arrived after the run was asked for, but before it reached its wait,
   is kept for it. One that came before that is not its own.
 - What the run emits itself, it hears too, if a wait of its own comes after.
+- One signal is taken by one wait of the run. Of two branches of a `parallel` that wait for the same, the first to wait has the
+  first that comes, and the other goes on waiting: a `where` says which is whose.
 - At the timeout, `signal.timeout` is written and the result is `none`. A
   signal that arrives after it is not taken.
 
@@ -416,7 +418,7 @@ $ leash emit . review_received --as owner --value '{"id":"r1","stars":1}' --runs
 triage: kept to be gathered; `leash tick` or `leash serve` begins the run when its window ends
 $ leash emit . review_received --as owner --value '{"id":"r2","stars":5}' --runs runs
 triage: skipped, its `skip` holds for this signal
-signal review_received: nobody listens and no run waits for it now; it is kept for 7 days for a run that begins to wait for it
+signal review_received: nobody listens and no run waits for it now; it is kept for 7 days, for a run already begun that comes to wait for it
 $ leash emit . review_received --as owner --value '{"id":"r3","stars":1}' --runs runs
 triage: kept to be gathered; `leash tick` or `leash serve` begins the run when its window ends
 ```

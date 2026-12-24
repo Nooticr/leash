@@ -17,12 +17,15 @@ A workflow is named by the numbers it is for: `p16_deferred_choice`,
 leash test examples/patterns
 ```
 
-Of the forty-three:
+The tables below are ours: 30 of the forty-three are called *yes*, written as they are described, and 13 *another
+way*, where the work comes out the same but the program is not a drawing of the pattern. Leash has blocks and no arrows, so
+patterns that lead from anywhere to anywhere become a loop or a run each.
 
-- **30** are written as they are described (*yes* in the tables below);
-- **13** are written *another way*: the work comes out the same, but the
-  program is not a drawing of the pattern. Leash has blocks and no arrows, so
-  patterns that lead from anywhere to anywhere become a loop or a run each.
+**Somebody else rated it lower.** In December 2026 four readers who had never seen Leash rated it by the initiative's own criteria, with this book
+and the compiler. They gave direct support to 23 of these forty-three, partial support to 19 and none to one, the general synchronizing merge (38): a
+merge that finds out by itself whether another branch may still come. The page
+[*Published workflows*](https://github.com/nooticr/leash/blob/main/compare/published/README.md#the-thirteenth-by-somebody-elses-list)
+has their verdicts and their programs, and where to be careful with them.
 
 ## Splitting, choosing and coming together
 
@@ -153,7 +156,18 @@ each with a test.
 ## What this does not show
 
 These patterns are about the order work is done in. The same authors list
-patterns of data, of who does the work and of exceptions, and Leash has not been
-held to those. That a pattern can be written does not make it the right one,
+patterns of data, of who does the work and of exceptions, and the four readers rated Leash by those as well:
+
+| | Patterns | Direct support | Partial | None |
+|---|---|---|---|---|
+| Control | 43 | 23 | 19 | 1 |
+| Data | 40 | 31 | 9 | 0 |
+| Who does the work | 43 | 17 | 26 | 0 |
+| Exceptions | 26 | 17 | 9 | 0 |
+
+Who does the work is where Leash has the least: it knows roles, and not what each person of them can do, whom they report to, or who is free.
+[Work given to people](ch11-08-people.md) was added after they had looked.
+
+That a pattern can be written does not make it the right one,
 either: most programs need the first seven, and an agent with one good task often
 needs fewer.

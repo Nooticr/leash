@@ -3189,11 +3189,7 @@ fn start_loops(root: &Arc<Server>, tag: &str) {
             }
         });
     }
-    if file
-        .workflows
-        .iter()
-        .any(|w| !w.body.ready_listens.is_empty())
-    {
+    if !file.queues.is_empty() {
         let ready = root.clone();
         let every = ready_every();
         std::thread::spawn(move || {
@@ -3374,8 +3370,29 @@ fn begin_ready(
         for e in crate::keep::escalate_now(&board, now).unwrap_or_default() {
             eprintln!("{}", crate::keep::escalation_line(&e));
         }
+        // The signal such a time says is kept with the item until it has gone
+        // out: it is said once, also where a server stops in between.
+        let _ = crate::keep::say_late(&board, now, |s| {
+            let of = |k: &str| s[k].as_str().unwrap_or("");
+            let (signal, id, by) = (of("signal"), of("id"), of("by"));
+            let through = json!({"queue": s["queue"], "item": s["item"], "late": s["late"], "closed": s["closed"]});
+            if let Err(m) = say_to_others(server, signal, &s["value"], id, &through) {
+                eprintln!("leash: signal `{signal}` of `{}`: {m}", of("queue"));
+                return false;
+            }
+            let (code, said) = post_signal(server, signal, &s["value"], by, Some(id), &through);
+            if code >= 400 {
+                let why = said["error"].as_str().unwrap_or("");
+                eprintln!("leash: signal `{signal}` of `{}`: {why}", of("queue"));
+            }
+            code < 500
+        });
     }
     let (ready, mut next) = crate::keep::ready_and_next(&server.program.file, &board, now);
+    next = next
+        .into_iter()
+        .chain(crate::keep::next_term_of(&board, now))
+        .min();
     for (wf, role, queue) in ready {
         let name: String = wf
             .chars()
@@ -4381,6 +4398,42 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
             list.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
             respond(&stream, 200, &json!({"runs": list}))
         }
+        // What waits for people: the questions that are open, and the items
+        // of the queues people work.
+        ("GET", ["worklist"]) => {
+            let of = |k| query_value(&req.query, k).map(|v| decoded(&v.replace('+', " ")));
+            let (role, who) = (of("as"), of("who"));
+            let whose = crate::people::Whose {
+                role: role.as_deref(),
+                who: who.as_deref(),
+            };
+            let mut questions = vec![];
+            let all = std::fs::read_dir(&server.runs).into_iter().flatten();
+            let mut ids: Vec<String> = all
+                .flatten()
+                .filter_map(|e| Some(e.file_name().to_str()?.strip_suffix(".jsonl")?.to_string()))
+                .collect();
+            ids.sort();
+            for id in ids {
+                let Ok(path) = readable(server, &id, &req) else {
+                    continue;
+                };
+                for mut q in crate::people::asked(&path, &whose) {
+                    q["run"] = json!(id);
+                    questions.push(q);
+                }
+            }
+            let board =
+                crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
+            match crate::people::to_work(file, &board, &whose) {
+                Ok(items) => respond(
+                    &stream,
+                    200,
+                    &json!({"questions": questions, "items": items}),
+                ),
+                Err(m) => respond(&stream, 500, &json!({"error": m})),
+            }
+        }
         (_, ["locks", ..]) => {
             let board =
                 crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
@@ -4845,6 +4898,15 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                 b["answer"].as_str().unwrap_or(""),
                 b["as"].as_str().unwrap_or(""),
             );
+            // What is done with a question besides answering it.
+            if crate::people::HANDS.contains(&answer) {
+                let me = crate::people::Person::new(role, b["who"].as_str());
+                let (to, note) = (b["to"].as_str(), b["note"].as_str());
+                return match crate::hand(&path, ask, answer, &me, to, note) {
+                    Ok(()) => respond(&stream, 200, &json!({"recorded": true})),
+                    Err(m) => respond(&stream, 400, &json!({"error": m})),
+                };
+            }
             let value = given_with(b, answer);
             // Which asking of the question this answers (`n`, as the run's status lists it):
             // a loop asks one question again, and an answer late for its asking must never
@@ -4857,6 +4919,7 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                     answer,
                     &json!(given_with(b, answer)),
                     &b["edits"],
+                    (role, b["who"].as_str()),
                 ) {
                     return respond(&stream, code, &body);
                 }
@@ -4921,21 +4984,30 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                 // it is recorded already, and that is what is said. Another
                 // answer to a question already answered is a conflict.
                 Err(m) => match answered_before(&path, ask) {
-                    Some((a, v, e))
-                        if a == answer
-                            && e == b["edits"]
-                            && match always {
-                                // What it set is kept beside its words.
-                                true => v["always"] == *said && v["reason"] == json!(value),
-                                false => v == json!(value),
-                            } =>
+                    Some(Before {
+                        answer: a,
+                        value: v,
+                        edits: e,
+                        by,
+                    }) if a == answer
+                        && e == b["edits"]
+                        && same_person(&by, role, b["who"].as_str())
+                        && match always {
+                            // What it set is kept beside its words.
+                            true => v["always"] == *said && v["reason"] == json!(value),
+                            false => v == json!(value),
+                        } =>
                     {
                         respond(&stream, 200, &json!({"recorded": true, "again": true}))
                     }
-                    Some((a, ..)) => respond(
+                    Some(b) => respond(
                         &stream,
                         409,
-                        &json!({"error": format!("question `{ask}` was already answered `{a}`")}),
+                        &json!({"error": format!(
+                            "question `{ask}` was already answered `{}` by {}",
+                            b.answer,
+                            crate::people::Person::of(&b.by).said()
+                        )}),
                     ),
                     None => respond(&stream, 400, &json!({"error": m})),
                 },
@@ -5323,6 +5395,7 @@ fn asking_mismatch(
     answer: &str,
     value: &Value,
     edits: &Value,
+    (role, who): (&str, Option<&str>),
 ) -> Option<(u16, Value)> {
     let open = crate::pending(journal)
         .ok()?
@@ -5347,7 +5420,8 @@ fn asking_mismatch(
         Some(e)
             if e["data"]["answer"] == answer
                 && e["data"]["value"] == *value
-                && e["data"]["edits"] == *edits =>
+                && e["data"]["edits"] == *edits
+                && same_person(&e["data"], role, who) =>
         {
             (200, json!({"recorded": true, "again": true}))
         }
@@ -5362,9 +5436,24 @@ fn asking_mismatch(
     })
 }
 
-/// The last answer recorded to a question no longer open: what was answered,
-/// its value, and the inputs it changed.
-fn answered_before(journal: &str, ask: &str) -> Option<(String, Value, Value)> {
+/// The last answer recorded to a question no longer open.
+struct Before {
+    answer: String,
+    value: Value,
+    edits: Value,
+    /// `{"by": role, "who": name}`.
+    by: Value,
+}
+
+/// Whether an answer on record is of this person: the same sent again, and
+/// not that of another who said the same.
+fn same_person(on_record: &Value, role: &str, who: Option<&str>) -> bool {
+    let first = crate::people::Person::of(on_record);
+    let me = crate::people::Person::new(role, who);
+    first.role == me.role && crate::people::one_name(first.who, me.who)
+}
+
+fn answered_before(journal: &str, ask: &str) -> Option<Before> {
     if ask.is_empty() {
         return None;
     }
@@ -5377,12 +5466,11 @@ fn answered_before(journal: &str, ask: &str) -> Option<(String, Value, Value)> {
         .filter(|l| l.contains("\"ask.answered\""))
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
         .rfind(|e| e["kind"] == "ask.answered" && e["data"]["id"] == ask)
-        .map(|e| {
-            (
-                e["data"]["answer"].as_str().unwrap_or("").to_string(),
-                e["data"]["value"].clone(),
-                e["data"]["edits"].clone(),
-            )
+        .map(|e| Before {
+            answer: e["data"]["answer"].as_str().unwrap_or("").to_string(),
+            value: e["data"]["value"].clone(),
+            edits: e["data"]["edits"].clone(),
+            by: json!({"by": e["data"]["by"], "who": e["data"]["who"]}),
         })
 }
 
@@ -8551,6 +8639,7 @@ fn exposed(
                         answer,
                         &json!(given_with(b, answer)),
                         &b["edits"],
+                        (&e.role, by_name(e)),
                     ) {
                         return respond_with(stream, code, &body, &headers);
                     }
@@ -8561,10 +8650,11 @@ fn exposed(
                         let ask = b["ask"].as_str().unwrap_or("");
                         let answer = b["answer"].as_str().unwrap_or("");
                         match answered_before(&path, ask) {
-                            Some((a, v, e))
-                                if a == answer
-                                    && v == json!(given_with(b, answer))
-                                    && e == b["edits"] =>
+                            Some(was)
+                                if was.answer == answer
+                                    && was.value == json!(given_with(b, answer))
+                                    && was.edits == b["edits"]
+                                    && same_person(&was.by, &e.role, by_name(e)) =>
                             {
                                 respond_with(
                                     stream,
@@ -8573,10 +8663,10 @@ fn exposed(
                                     &headers,
                                 )
                             }
-                            Some((a, ..)) => respond_with(
+                            Some(was) => respond_with(
                                 stream,
                                 409,
-                                &json!({"error": format!("question `{ask}` was already answered `{a}`")}),
+                                &json!({"error": format!("question `{ask}` was already answered `{}`", was.answer)}),
                                 &headers,
                             ),
                             None => respond_with(stream, 400, &json!({"error": m}), &headers),
@@ -8669,6 +8759,11 @@ fn taken(server: &Server, path: &str, e: &Expose, b: &Value) -> Result<Value, St
     Ok(b)
 }
 
+/// The name a caller who signed in answers under.
+fn by_name(e: &Expose) -> Option<&str> {
+    e.who.as_ref().map(|w| w.subject.as_str())
+}
+
 /// What a run asked of its caller is answered, as the endpoint's role: a
 /// question for anyone else is not this caller's to answer.
 fn answer_exposed(
@@ -8682,7 +8777,7 @@ fn answer_exposed(
         return Err("an answer is {\"ask\": ..., \"answer\": ..., \"value\": ...}".into());
     };
     let value = given_with(b, answer);
-    let who = e.who.as_ref().map(|w| w.subject.as_str());
+    let who = by_name(e);
     if b["edits"].is_null() {
         crate::answer_to(&server.program, path, ask, answer, value, &e.role, who)?;
     } else {
@@ -9300,7 +9395,8 @@ fn tool_answers(
         said["answer"].as_str().unwrap_or(""),
     );
     if let Some(n) = said["n"].as_u64() {
-        let late = asking_mismatch(path, ask, n, answer, &said["value"], &Value::Null);
+        let me = (e.role.as_str(), by_name(e));
+        let late = asking_mismatch(path, ask, n, answer, &said["value"], &Value::Null, me);
         if let Some((_, why)) = late {
             return match why["again"] == true {
                 true => Ok(()),
@@ -9736,7 +9832,9 @@ fn answer_task(
             said["ask"].as_str().unwrap_or(""),
             said["answer"].as_str().unwrap_or(""),
         );
-        if let Some((_, why)) = asking_mismatch(path, ask, n, answer, &said["value"], &Value::Null)
+        let me = (e.role.as_str(), by_name(e));
+        if let Some((_, why)) =
+            asking_mismatch(path, ask, n, answer, &said["value"], &Value::Null, me)
         {
             return match why["again"] == true {
                 true => Ok(()),
@@ -10256,6 +10354,7 @@ fn socket(
                                 answer,
                                 &json!(given_with(&m, answer)),
                                 &m["edits"],
+                                (&e.role, by_name(e)),
                             )
                         }) {
                             // The same answer again to its asking: already recorded.

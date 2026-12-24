@@ -870,6 +870,17 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
                         read(e, call.line, &mut t);
                     }
                 }
+                TestStep::ItemHand(h) => {
+                    if let (Some(e), Some(ty)) = (
+                        &h.evidence,
+                        f.queue(&h.queue).and_then(|q| q.evidence.as_ref()),
+                    ) {
+                        t.mix_for(e, ty);
+                    }
+                    for e in h.exprs() {
+                        read(e, h.line, &mut t);
+                    }
+                }
                 TestStep::Signal(n, e, _) => {
                     if let Some(sig) = f.signal(n) {
                         t.mix_for(e, &sig.ty);
@@ -1922,6 +1933,21 @@ impl<'a> Typer<'a> {
                 line,
                 "`due`, a date or a moment written as a text,",
             );
+        }
+        // `assign ops`, a word: an agent, or a role of the people.
+        if let (true, Some(Expr::Lit(n))) = (w.assign_word, &w.assign) {
+            let n = n.as_str().unwrap_or("");
+            let known = self.f.agent(n).is_some() || self.f.roles.iter().any(|r| r == n);
+            if !known {
+                let what = match scopes.iter().any(|s| s.contains_key(n)) {
+                    true => format!("what `{n}` holds is `assign \"{{{n}}}\"`"),
+                    false => format!("a person is named by a text, `assign \"{n}\"`"),
+                };
+                self.err(
+                    line,
+                    format!("`assign {n}`: no agent and no role of that name; {what}"),
+                );
+            }
         }
         for (what, e) in [
             ("assign", &w.assign),
@@ -3664,14 +3690,15 @@ impl<'a> Typer<'a> {
                 match args.as_slice() {
                     [Expr::Var(n)] => {
                         let key = crate::expr::work_key(n);
-                        if !scopes.iter().any(|sc| sc.contains_key(&key)) {
-                            let why = crate::work::refused(self.f, &self.wf, n);
-                            self.err(line, why);
+                        if let Some(ty) = scopes.iter().rev().find_map(|sc| sc.get(&key)) {
+                            return ty.clone();
                         }
+                        let why = crate::work::refused(self.f, &self.wf, n);
+                        self.err(line, why);
                     }
                     _ => self.err(
                         line,
-                        "`work` takes the name of one task, or of what a `call` gives: `work(triage)`".into(),
+                        "`work` takes the name of one task, of what a `call` gives, or of an answer: `work(triage)`".into(),
                     ),
                 }
                 Some(crate::work::ty())
@@ -5651,6 +5678,9 @@ impl<'a> Typer<'a> {
             }
             Lasts::Until(e) => {
                 let got = self.expr(e, scopes, &mut vec![], line);
+                if got == Some(Type::Bool) {
+                    return self.err(line, UNTIL_WHAT.into());
+                }
                 let what = "`until`, a date or a moment written as a text,";
                 self.fits(&got, &Type::Text, line, what);
             }
@@ -6260,11 +6290,11 @@ impl<'a> Typer<'a> {
             self.wf = wf.to_string();
             self.step(s, scopes, out, wf);
             // What the agents of its tasks did is there to be read from here.
-            for (task, ..) in crate::work::tasks_of(s) {
-                if self.f.asked.contains(task) {
-                    let key = crate::expr::work_key(task);
+            for did in crate::work::tasks_of(s) {
+                if self.f.asked.contains(did.name) {
+                    let key = crate::expr::work_key(did.name);
                     let here = scopes.last_mut().unwrap();
-                    here.insert(key, Some(crate::work::ty()));
+                    here.insert(key, Some(did.ty()));
                 }
             }
         }
@@ -6449,6 +6479,12 @@ impl<'a> Typer<'a> {
                     own.insert(p.name.clone(), Some(p.ty.clone()));
                 }
                 scopes.push(own);
+                for r in &w.body.requires {
+                    let got = self.expr(&r.on, scopes, &mut vec![], r.line);
+                    self.boolean(&got, r.line, &format!("`require {}`", r.src));
+                    let says = self.expr(&r.says, scopes, &mut vec![], r.line);
+                    self.fits(&says, &Type::Text, r.line, "what a `require` says");
+                }
                 self.workflow(w, scopes);
                 scopes.pop();
                 if let Some(n) = &w.out_name {
@@ -6486,6 +6522,26 @@ impl<'a> Typer<'a> {
             Step::Ask(a) => {
                 if let Some(places) = self.stands.get_mut(&a.out_name) {
                     places.insert(a as *const _ as usize, scopes.clone());
+                }
+                for p in &a.people {
+                    let Some(e) = &p.who else { continue };
+                    let got = self.expr(e, scopes, &mut vec![], a.line);
+                    let bare = |t: &Type| match t {
+                        Type::Optional(t) => (**t).clone(),
+                        t => t.clone(),
+                    };
+                    match got.as_ref().map(bare) {
+                        None | Some(Type::Text) => {}
+                        Some(Type::List(t)) if *t == Type::Text => {}
+                        Some(t) => self.err(
+                            a.line,
+                            format!(
+                                "`{}` is {}: who is asked is a name, or a list of names",
+                                p.src,
+                                article(&t)
+                            ),
+                        ),
+                    }
                 }
                 if let Some(e) = &a.show {
                     self.expr(e, scopes, &mut vec![], a.line);
@@ -6934,6 +6990,21 @@ impl<'a> Typer<'a> {
             }
             Step::Keep(k) => {
                 use crate::ast::{KeepOp, Until};
+                for l in k.lates() {
+                    if let Some((_, m)) = &l.notify {
+                        let got = self.expr(m, scopes, &mut vec![], k.line);
+                        self.fits(&got, &Type::Text, k.line, "what `else notify` says");
+                    }
+                }
+                for (signal, v) in k.later_signals() {
+                    let ty = self.f.signal(signal).map(|s| s.ty.clone());
+                    self.member(v, &ty, k.line);
+                    let got = self.expr(v, scopes, &mut vec![], k.line);
+                    if let Some(ty) = ty {
+                        let what = format!("what `emit {signal}` sends");
+                        self.fits(&got, &ty, k.line, &what);
+                    }
+                }
                 let text = Some(Type::Text);
                 match &k.op {
                     KeepOp::Note {
@@ -7012,23 +7083,15 @@ impl<'a> Typer<'a> {
                             let got = self.expr(r, scopes, &mut vec![], k.line);
                             self.fits(&got, &Type::Text, k.line, "a reason");
                         }
-                        if let KeepOp::Hand {
-                            notify: Some((_, m)),
-                            ..
-                        } = &k.op
-                        {
-                            let got = self.expr(m, scopes, &mut vec![], k.line);
-                            self.fits(&got, &Type::Text, k.line, "what `else notify` says");
-                        }
                         match until_of(&k.op) {
                             Some(Until::At(e)) => {
                                 let got = self.expr(e, scopes, &mut vec![], k.line);
-                                self.fits(
-                                    &got,
-                                    &Type::Text,
-                                    k.line,
-                                    "`until`, a date or a moment written as a text,",
-                                );
+                                if got == Some(Type::Bool) {
+                                    self.err(k.line, "an item is put off `until` a day (`until due`), or until a rule holds, by its name: `rule arrived(id: Text) { ... }`, `defer q x until arrived(x.id)`".into());
+                                } else {
+                                    let what = "`until`, a date or a moment written as a text,";
+                                    self.fits(&got, &Type::Text, k.line, what);
+                                }
                             }
                             Some(Until::Rule(rule, args)) => {
                                 if let Some(r) = self.f.rule(rule) {
@@ -7405,3 +7468,6 @@ fn until_of(op: &crate::ast::KeepOp) -> Option<&crate::ast::Until> {
         _ => None,
     }
 }
+
+/// Of `wait until x < 85`.
+const UNTIL_WHAT: &str = "`wait until` waits for a date or a moment, and no condition is waited for: `follow get_loan(id: id) -> loan: Loan every 10m for 2d until loan.margin < 85` looks again until it holds, and `wait for signal ...` hears what is told";

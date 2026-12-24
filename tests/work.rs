@@ -382,11 +382,11 @@ main(x: Text) -> Text {{
     );
     told(
         &format!("{task}\n say work(lok).log"),
-        "`work(lok)`: this workflow has no task `lok`, nor a call that gives `lok` (did you mean `look`?)",
+        "`work(lok)`: this workflow has no task `lok`, nor a call or a question that gives `lok` (did you mean `look`?)",
     );
     told(
         &format!("{task}\n say work(\"look\").log"),
-        "`work` takes the name of one task, or of what a `call` gives: `work(triage)`",
+        "`work` takes the name of one task, of what a `call` gives, or of an answer: `work(triage)`",
     );
     told(
         &format!("{task}\n say work(look).answers"),

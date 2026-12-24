@@ -505,7 +505,7 @@ pub fn cut(
             }
             let done = steps_of(&evs, ends);
             return Err(match done.is_empty() {
-                true => format!("no step {name} ended in {from}, and none did: `leash history` lists its events, and `--at <event>` goes back to one of them"),
+                true => format!("no step of {from} has ended, `{name}` neither: `leash history` lists its events, and `--at <event>` goes back to one of them"),
                 false => format!("no step {name} ended in {from}, and the run has no such input. The steps that ended: {done}"),
             });
         };

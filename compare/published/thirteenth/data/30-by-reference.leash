@@ -1,0 +1,31 @@
+// WDP30 By reference, unlocked: what is passed is where the shortlist is, not the shortlist.
+use roles { owner }
+type Shortlist { at: Text, names: List<Text> }
+memory shortlist: Shortlist by at { keep 90d }
+notes hire { stage: Text = "open" }
+
+workflow finalise_interviewees(at: Text, names: List<Text>) -> Text {
+  remember shortlist(at) { names: names }
+  note hire.stage = "shortlisted"
+  return at
+}
+workflow drop(place: Text, who: Text) -> Int {
+  remember shortlist(place) { names: shortlist.names.filter(n => n != who) }
+  recall shortlist(place) -> s
+  return s?.names?.len ?? 0
+}
+workflow offer(r: Text) -> Text {
+  recall shortlist(r) -> s
+  return "{s?.names?.first ?? "nobody"}, {hire.stage}"
+}
+workflow hire_case(vacancy: Text) -> Text {
+  run finalise_interviewees("vacancy/{vacancy}", ["ana", "bo", "cy"]) -> place
+  run drop(place, "ana") -> left
+  run offer(place) -> to
+  return "{left} left, offer to {to}"
+}
+test "the place goes round, and each reads and writes what is there" {
+  run hire_case(vacancy: "7") as owner
+  expect result == "2 left, offer to bo, shortlisted"
+  expect shortlist.first.at == "vacancy/7"
+}
