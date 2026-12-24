@@ -96,7 +96,7 @@ main { return "{with_vat(100)}" }
 ```
 
 ```text
-main.leash:2:3: `return` is a step, and an `fn` works a value out without one: steps go in a workflow (`name = if ... { ... yield ... }`, `match ... { ... => { ... } }`)
+main.leash:2:3: `return` is not written here: an `fn` gives the value it ends with, so write that value alone
        2 |   return cents + cents / 5
          |   ^^^^^^
 not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes

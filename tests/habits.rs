@@ -1087,6 +1087,16 @@ fn what_the_ninth_readers_wrote() {
             "main() {\n  §timeout§: 12h\n  return \"x\"\n}\n",
             "a workflow's time is its budget: `budget { time: 12h }`",
         ),
+        (
+            "a-function-that-returns",
+            "fn half(n: Int) -> Int { §return§ n / 2 }\nmain() { return \"{half(4)}\" }\n",
+            "an `fn` gives the value it ends with, so write that value alone",
+        ),
+        (
+            "brackets-in-a-test",
+            "main() -> List<Int> { return [1, 2] }\ntest \"x\" {\n  run main()\n  expect result§[§1] == 1\n}\n",
+            "an item of a list is `xs.at(1)`",
+        ),
     ] {
         points(name, src, why);
     }
@@ -1098,5 +1108,71 @@ fn what_the_ninth_readers_wrote() {
         if let Err(e) = leash::Program::parse(src) {
             panic!("{src}{}", e.join("\n"));
         }
+    }
+}
+
+/// What a feed holds is as much from outside as the feed.
+#[test]
+fn an_element_of_an_untrusted_document_is_untrusted() {
+    let program = |to: &str| {
+        format!(
+            "use roles {{ owner }}\napi web {{ url: \"https://w.example\"  tool feed() -> Text untrusted reads get \"/feed\" \"A feed.\" }}\napi mail {{ url: \"https://m.example\"  tool send(to: Text) -> Text post \"/send\" \"Sends.\" }}\nagent a {{ provider: anthropic  model: \"claude-haiku-5-5\" }}\nmain() {{\n  call feed() -> f: Text\n  let to = {to}\n  task t -> x: Text {{ by: a  goal: \"Write to {{to}}\"  tools: [send]  ensure x != \"\" }}\n  return x\n}}\n"
+        )
+    };
+    let said = |to: &str| {
+        let dir = scratch("untrusted-elements");
+        std::fs::write(dir.join("main.leash"), program(to)).unwrap();
+        let report = analyze(&dir.to_string_lossy());
+        (report.diagnostics.iter().map(|d| d.message.clone())).collect::<Vec<_>>()
+    };
+    let plain = said("\"ana\"");
+    assert!(plain.iter().all(|m| !m.contains("untrusted")), "{plain:?}");
+    for to in [
+        "f",
+        "f.element(\"to\") ?? \"\"",
+        "f.attribute(\"a\", \"to\") ?? \"\"",
+        "f.elements(\"to\").join(\", \")",
+        "f.pieces(9, 2).join(\" \")",
+    ] {
+        let m = said(to);
+        assert!(m.iter().any(|m| m.contains("untrusted")), "{to}: {m:?}");
+    }
+}
+
+/// Why something failed may be the words of the service that failed: an item
+/// set aside, a workflow run in it, and an `undo` are read so.
+#[test]
+fn the_reason_of_a_failure_is_from_outside_where_the_service_is() {
+    let said = |steps: &str| {
+        let dir = scratch("untrusted-reasons");
+        let program = format!(
+            "use roles {{ owner }}\napi web {{\n  url: \"https://w.example\"\n  tool feed(n: Int) -> Text untrusted get \"/feed/{{n}}\" \"A feed.\"\n  tool ours(n: Int) -> Text get \"/ours/{{n}}\" \"Ours.\"\n}}\napi mail {{ url: \"https://m.example\"  tool send(to: Text) -> Text post \"/send\" \"Sends.\" }}\nworkflow one(n: Int) -> Int {{\n  call feed(n: n) -> f: Text\n  if f.len > 9 {{ fail \"too long\" }}\n  return f.len\n}}\nmain() {{\n{steps}\n}}\n"
+        );
+        std::fs::write(dir.join("main.leash"), program).unwrap();
+        let report = analyze(&dir.to_string_lossy());
+        let errors = report.diagnostics.into_iter();
+        let errors = errors.filter(|d| d.severity == Severity::Error);
+        errors.map(|d| d.message).collect::<Vec<_>>()
+    };
+    let lost = "  for (n, why) in lost { call send(to: why) -> x: Text }\n  return \"{got.len}\"";
+    for steps in [
+        format!("  got = for n in [1, 2] isolated as lost {{ call feed(n: n) -> f: Text  yield f }}\n{lost}"),
+        format!("  got = for n in [1, 2] isolated as lost {{ run one(n) -> f  yield f }}\n{lost}"),
+        "  undo { call send(to: failure_reason) -> x: Text }\n  call feed(n: 1) -> f: Text\n  return \"{f.len}\"".into(),
+        "  got = race isolated as lost { call feed(n: 1) -> f: Text  yield f.len } or { wait 5s  yield 2 }\n  for (n, why) in lost { call send(to: why) -> x: Text }\n  return \"{got}\"".into(),
+    ] {
+        let m = said(&steps);
+        assert!(
+            m.iter().any(|m| m.contains("which may be the words of the answer of `web.feed`")),
+            "{steps}\n{m:?}"
+        );
+    }
+    // What the program does not call untrusted fails with words of its own.
+    for steps in [
+        format!("  got = for n in [1, 2] isolated as lost {{ call ours(n: n) -> f: Text  yield f }}\n{lost}"),
+        format!("  call feed(n: 1) -> before: Text\n  got = for n in [1, 2] isolated as lost {{ call ours(n: n) -> f: Text  yield f }}\n{lost}"),
+        "  undo { if stopped { call send(to: \"ana\") -> x: Text } }\n  call feed(n: 1) -> f: Text\n  return \"{f.len}\"".into(),
+    ] {
+        assert_eq!(said(&steps), Vec::<String>::new(), "{steps}");
     }
 }

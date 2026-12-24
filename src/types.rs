@@ -4625,8 +4625,17 @@ impl<'a> Typer<'a> {
                         }
                         return Some(Type::Text);
                     }
-                    ("pieces", [Arg::Expr(x)]) => {
+                    ("pieces", [Arg::Expr(x), again @ ..]) if again.len() < 2 => {
                         let n = self.expr(x, scopes, locals, line);
+                        if let [Arg::Expr(again)] = again {
+                            let again = self.expr(again, scopes, locals, line);
+                            self.fits(
+                                &again,
+                                &Type::Int,
+                                line,
+                                "the number of words `.pieces` says again",
+                            );
+                        }
                         self.fits(
                             &n,
                             &Type::Int,
@@ -6653,7 +6662,18 @@ impl<'a> Typer<'a> {
             Step::Seq(list) => self.steps(list, scopes, out, wf),
             Step::Hold(h) => self.hold(h, scopes, out, wf),
             Step::Undo(u) => {
-                scopes.push(HashMap::new());
+                // Why it is played, for a program with no such names of its own.
+                let why = [
+                    (crate::failure::REASON, Type::Text),
+                    (crate::failure::STOPPED, Type::Bool),
+                ];
+                let own = |n: &str| scopes.iter().any(|s| s.contains_key(n));
+                scopes.push(
+                    why.into_iter()
+                        .filter(|(n, _)| !own(n))
+                        .map(|(n, t)| (n.to_string(), Some(t)))
+                        .collect(),
+                );
                 self.steps(&u.steps, scopes, out, wf);
                 scopes.pop();
             }

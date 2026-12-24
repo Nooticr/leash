@@ -69,6 +69,18 @@ The same happens when somebody stops the run (`leash cancel`), and when the mach
 in the middle of it: the run that is taken up again plays the `undo`s that are left, each
 once, and none of the workflow's own steps.
 
+What puts a thing right can depend on why. In an `undo`, `stopped` is `true` when the run was told to stop, and
+`false` when the workflow failed; `failure_reason` is what it failed for, or the reason given for stopping it:
+
+```leash,fragment
+undo {
+  if stopped { call cancel_hotel(id: hotel.id) -> gone: Text }
+  else       { call refund_and_apologise(id: hotel.id, why: failure_reason) -> sent: Text }
+}
+```
+
+A name of your own by one of these two is still yours.
+
 ## When the answer never came
 
 There is a worse failure than a refusal: the hotel's server says nothing. Was the room

@@ -221,6 +221,7 @@ fn read(src: &str, out: &mut Vec<Token>) -> Result<(), String> {
                         match b.get(i + 1) {
                             Some(b'n') => s.push('\n'),
                             Some(b't') => s.push('\t'),
+                            Some(b'r') => s.push('\r'),
                             Some(b'"') => s.push('"'),
                             Some(b'\\') => s.push('\\'),
                             Some(b'{') => s.push(OPEN),
@@ -235,7 +236,7 @@ fn read(src: &str, out: &mut Vec<Token>) -> Result<(), String> {
                                     src,
                                     (i, i + long),
                                     line,
-                                    "unknown escape in string (use \\n, \\t, \\\", \\\\, \\{ or \\})",
+                                    "unknown escape in string (use \\n, \\t, \\r, \\\", \\\\, \\{ or \\})",
                                 ));
                             }
                         }

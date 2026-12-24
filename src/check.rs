@@ -7971,6 +7971,10 @@ impl<'a> Checker<'a> {
             // `none`, where nothing was given that name.
             Expr::Var(n)
                 if n == "none" && !locals.contains(n) && !scopes.iter().any(|s| s.contains(n)) => {}
+            // Why it is undone, in an `undo`.
+            Expr::Var(n)
+                if self.undoing
+                    && [crate::failure::REASON, crate::failure::STOPPED].contains(&n.as_str()) => {}
             Expr::Var(n)
                 if !locals.contains(n)
                     && !scopes.iter().any(|s| s.contains(n))
@@ -8232,7 +8236,9 @@ impl<'a> Checker<'a> {
                     "count" if lambda => {}
                     "count" => self.err(line, "`.count` takes a condition: `.count(x => ...)`".into()),
                     "or" | "split" | "take" | "skip" | "first_words" | "pieces" | "section" if value => {}
-                    "or" | "split" | "take" | "skip" | "first_words" | "pieces" | "section" => self.err(line, format!("`.{method}` takes one value")),
+                    "pieces" if matches!(args.as_slice(), [Arg::Expr(_), Arg::Expr(_)]) => {}
+                    "pieces" => self.err(line, "`.pieces` takes how many words a piece may hold, and perhaps how many of the piece before it says again: `.pieces(800)`, `.pieces(800, 80)`".into()),
+                    "or" | "split" | "take" | "skip" | "first_words" | "section" => self.err(line, format!("`.{method}` takes one value")),
                     "replace" if matches!(args.as_slice(), [Arg::Expr(_), Arg::Expr(_)]) => {}
                     "replace" => self.err(line, "`.replace` takes what to find and what to put: `.replace(\"a\", \"b\")`".into()),
                     "join" if value => {}

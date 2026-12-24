@@ -353,6 +353,7 @@ fn literal(pieces: &[Piece], margin: &str) -> Result<String, String> {
                         '{' => body.push_str("\\{"),
                         '}' => body.push_str("\\}"),
                         '\t' => body.push_str("\\t"),
+                        '\r' => body.push_str("\\r"),
                         c => body.push(c),
                     }
                     read.push(match c {

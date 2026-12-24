@@ -196,15 +196,16 @@ impl Failure {
     }
 }
 
+/// Why something failed, or was stopped, as an `on fail` and an `undo` read it.
+pub const REASON: &str = "failure_reason";
+
+/// Whether a workflow that is undone was told to stop, as its `undo`s read
+/// it: `false` when it failed.
+pub const STOPPED: &str = "stopped";
+
 /// The names an `on fail` message can read, besides the program's own. They
 /// give way to a program's own name of the same spelling.
-pub const NAMES: [&str; 5] = [
-    "failure",
-    "source",
-    "failed_tool",
-    "failure_status",
-    "failure_reason",
-];
+pub const NAMES: [&str; 5] = ["failure", "source", "failed_tool", "failure_status", REASON];
 
 /// The HTTP status a message carries: the engine writes `HTTP 429 from ...`.
 pub fn status_of(msg: &str) -> Option<u16> {

@@ -143,6 +143,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
             0,
             json!({"why": why, "stopped": stopped, "of": left.len()}),
         );
+        // As it was written down: one that goes on after a restart reads the
+        // same.
+        let begun = self.journal.recorded(&at, "undo.begun", 0);
+        let told = begun.map(|e| e["data"].clone()).unwrap_or_default();
+        let told = [
+            (
+                crate::failure::REASON,
+                json!(told["why"].as_str().unwrap_or(&why)),
+            ),
+            (crate::failure::STOPPED, json!(told["stopped"] == true)),
+        ];
         // Played to the end, whoever says stop meanwhile: this is how it stops.
         let winding = std::mem::replace(&mut self.winding, true);
         let mut waits = false;
@@ -151,7 +162,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 continue;
             };
             let p = format!("{path}/undo{}", l.idx);
-            match self.undo_one(u, addr, path, l.idx, l.with) {
+            let mut with = l.with;
+            for (n, v) in &told {
+                with.entry(n.to_string()).or_insert_with(|| v.clone());
+            }
+            match self.undo_one(u, addr, path, l.idx, with) {
                 Ok(()) => self.emit(&l.addr, &p, "undo.done", 0, json!({"def": u.def})),
                 Err(Stop::Waiting) if !stopped => {
                     waits = true;

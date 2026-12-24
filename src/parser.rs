@@ -5606,6 +5606,10 @@ impl<'s> Parser<'s> {
                     Expectation::Snapshot { name, of, src }
                 } else {
                     let (e, src) = self.expr_src()?;
+                    // `expect result[1] == "x"`, `expect a and b`.
+                    if let Some(meant) = self.after_value() {
+                        return self.err(meant);
+                    }
                     Expectation::Expr(e, src)
                 };
                 t.steps.push(TestStep::Expect(e, l));
@@ -6721,6 +6725,13 @@ impl<'s> Parser<'s> {
             let Tok::Ident(k) = self.peek().clone() else {
                 unreachable!()
             };
+            // What other languages write on the last line of a function.
+            if k == "return" {
+                return Err(format!(
+                    "line {}: `return` is not written here: {of} gives the value it ends with, so write that value alone",
+                    self.line()
+                ));
+            }
             return Err(format!(
                 "line {}: `{k}` is a step, and {of} works a value out without one: steps go in a workflow (`name = if ... {{ ... yield ... }}`, `match ... {{ ... => {{ ... }} }}`)",
                 self.line()

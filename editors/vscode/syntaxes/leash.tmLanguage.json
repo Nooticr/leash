@@ -63,7 +63,7 @@
       "patterns": [
         {
           "name": "constant.character.escape.leash",
-          "match": "\\\\[n\"\\\\{}]"
+          "match": "\\\\[ntr\"\\\\{}]"
         },
         {
           "name": "meta.interpolation.leash",

@@ -1152,14 +1152,22 @@ pub(crate) fn method(recv: Val, name: &str, given: Vec<Val>, file: &File) -> Res
         }
         // A long text in pieces of at most so many words, cut between
         // paragraphs where it can be.
-        ("pieces", [n]) => {
+        ("pieces", [n, again @ ..]) if again.len() < 2 => {
             let n = n.as_i64().unwrap_or(0);
             if n < 1 {
                 return Err("`.pieces` takes how many words a piece may hold: at least 1".into());
             }
+            let again = again.first().map_or(0, |a| a.as_i64().unwrap_or(-1));
+            if again < 0 || again >= n {
+                return Err(format!(
+                    "`.pieces({n}, {again})`: the words said again from the piece before are fewer than the {n} a piece may hold, and not below 0"
+                ));
+            }
+            let (n, again) = (n as usize, again as usize);
             match &recv {
                 Val::Text(s) => {
-                    Val::List(pieces(s, n as usize).into_iter().map(Val::from).collect())
+                    let cut = pieces(s, n - again);
+                    Val::List(said_again(cut, again).into_iter().map(Val::from).collect())
                 }
                 _ => return Err("`.pieces` needs a text".into()),
             }
@@ -3079,6 +3087,34 @@ pub fn pieces(s: &str, most: usize) -> Vec<String> {
     }
     if !held.is_empty() {
         out.push(held);
+    }
+    out
+}
+
+/// The pieces of a text, each begun with the last so many words of the one
+/// before, so that what is said across a cut stands whole in one of them.
+fn said_again(cut: Vec<String>, words: usize) -> Vec<String> {
+    if words == 0 {
+        return cut;
+    }
+    // Where the last so many words of a piece begin.
+    let tail = |s: &str| {
+        let mut starts: Vec<usize> = vec![];
+        let mut within = false;
+        for (i, c) in s.char_indices() {
+            if !c.is_whitespace() && !within {
+                starts.push(i);
+            }
+            within = !c.is_whitespace();
+        }
+        starts
+            .get(starts.len().saturating_sub(words))
+            .copied()
+            .unwrap_or(0)
+    };
+    let mut out: Vec<String> = cut.first().cloned().into_iter().collect();
+    for two in cut.windows(2) {
+        out.push(format!("{} {}", &two[0][tail(&two[0])..], two[1]));
     }
     out
 }

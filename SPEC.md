@@ -2124,7 +2124,10 @@ the shop's own). An input marked `untrusted` is untrusted in the workflow,
 and in every workflow it is given to by `run`, `spawn` or `emit`. A tool
 marked `untrusted` answers text that is: what a `call` gets from it, and
 what an agent that is offered it reads. What a `webhook` hears (§12) is
-untrusted without being marked, unless its type marks the fields that are. A
+untrusted without being marked, unless its type marks the fields that are. The
+reason of a failure may be the words of the service that failed: what `isolated
+as lost` holds, and `failure_reason` in an `undo`, are untrusted where a step they
+speak of read something that is. A
 program that marks nothing, and has no `webhook`, is read as it always was.
 
 **What acts** is said by the tool's contract: `acts`, or `once` (a tool that
@@ -4911,7 +4914,7 @@ cannot begin a value is a brace without the backslash: one at the end
 (`text.contains("{")`), one before a `}` (`"{}"`, `"{ }"`), and one before a
 JSON key (`"{\"for\": \"applicants\", \"n\": {n}}"` holds `n`'s value and
 its own braces). A brace opened elsewhere and never closed is still refused.
-The other escapes are `\"`, `\\`, `\n` (a new line) and `\t` (a tab); any
+The other escapes are `\"`, `\\`, `\n` (a new line), `\t` (a tab) and `\r` (a carriage return); any
 other backslash is refused.
 
 **A raw text**, `r"..."`, is read as it is written: no escape and no value
@@ -6064,6 +6067,9 @@ none. (Elsewhere this is called a saga, or compensation.)
   the journal. A run killed half-way through goes on with those that are left,
   and plays none of the workflow's own steps again: what failed might pass this
   time, over things already put right.
+- **Why it is played.** In it, `stopped` (`Bool`) says whether the run was told to stop (`false`: the workflow, or
+  the item, failed), and `failure_reason` (`Text`) for what. A name of the program's own is the program's. After a
+  restart they are what they were.
 - **One that fails** does not keep the others from being played. What could not be
   put right is said in the reason the workflow failed for, and to those who
   decide in it.
@@ -6328,7 +6334,7 @@ a text of three pages is its plan:
 | `text.sentences` | its sentences, each with the mark it ends with; the end of a line ends one. `Dr. Smith`, `3.5` and `e.g. this` are not cut |
 | `text.headings` | the titles of its headings (`## Risks` is `"Risks"`), in order |
 | `text.section("Risks")` | what stands under that heading, up to the next of its rank or above; `""` when there is none |
-| `text.pieces(n)` | the text in pieces of at most `n` words |
+| `text.pieces(n)`, `text.pieces(n, k)` | the text in pieces of at most `n` words; with `k`, each begins with the last `k` words of the one before, counted in its `n` (`k < n`) |
 | `text.lines`, `text.words`, `text.first_words(n)` | as for any text |
 
 ```
@@ -13224,6 +13230,11 @@ nobody hears its answer. `keep journals last 1000` keeps so many of them.
 
 **Limits.** 1 MB of body, 16 MB where the route takes a file;
 `leash test` plays the workflow, not the address.
+
+**XML.** `text.elements("item")` is each element of a name in an XML text (a feed, a site map), as it is written, one inside another
+of its name being a part of that one; `text.element("title")` is the words of the first, or none, with the entities of XML and `CDATA`
+read; `text.attribute("link", "href")` what an attribute says in the first that has it, or none. Names are compared as written,
+prefixes included. No entity that a document declares is known, nothing is fetched, and what is not well formed is read as far as it goes.
 
 **Text in a page.** `html.from_html` is the words of a page, as `fetch_page` gives them. `text.escape_html` writes `& < > " '` so that they are shown. `text.to_html`
 reads Markdown (headings, paragraphs, lists, quotes, tables, code, rules; bold, italic, struck out,

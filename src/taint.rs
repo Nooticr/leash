@@ -208,6 +208,11 @@ struct Taint<'f> {
     signals: HashMap<String, T>,
     /// What each workflow hands back.
     rets: HashMap<String, T>,
+    /// What each workflow may fail with: a reason holds what a tool or a
+    /// service answered.
+    fails: HashMap<String, T>,
+    /// The same, of the steps gone through so far in what is being read.
+    met: T,
     changed: bool,
     /// The last round says what is wrong; the rounds before only learn.
     report: bool,
@@ -354,6 +359,8 @@ fn run(f: &File, private: bool) -> (Vec<String>, Vec<Fact>) {
         params: HashMap::new(),
         signals: HashMap::new(),
         rets: HashMap::new(),
+        fails: HashMap::new(),
+        met: T::default(),
         changed: false,
         report: false,
         errs: vec![],
@@ -627,6 +634,7 @@ impl<'f> Taint<'f> {
             self.out = Some(w.out_type.clone());
             self.vars.clear();
             self.ambient.clear();
+            self.met = T::default();
             for p in &w.params {
                 let t = self
                     .params
@@ -696,6 +704,12 @@ impl<'f> Taint<'f> {
             let old = self.rets.entry(w.name.clone()).or_default();
             if *old != ret {
                 *old = ret;
+                self.changed = true;
+            }
+            let met = std::mem::take(&mut self.met);
+            let old = self.fails.entry(w.name.clone()).or_default();
+            if old.is_clean() && !met.is_clean() {
+                *old = met;
                 self.changed = true;
             }
         }
@@ -1779,6 +1793,34 @@ impl<'f> Taint<'f> {
 
     // ---- steps ----
 
+    /// A step that can fail with what `t` says.
+    fn may_fail_with(&mut self, t: &T) {
+        if !self.private && !t.is_clean() {
+            self.met.join(&t.melted());
+        }
+    }
+
+    /// Why something failed, as a text the program reads.
+    fn why_failed(what: &str, met: &T) -> T {
+        match met.origin() {
+            Some(o) => {
+                T::of(format!("{what}, which may be the words of {o}")).with(0, met.spotlit())
+            }
+            None => T::default(),
+        }
+    }
+
+    /// The steps of an `isolated` block, and the list of what it set aside.
+    fn set_aside(&mut self, name: &Option<String>, steps: impl FnOnce(&mut Self)) {
+        let before = std::mem::take(&mut self.met);
+        steps(self);
+        if let Some(name) = name {
+            let t = Self::why_failed("why an item failed", &self.met);
+            self.bind(name, V { t, ty: None });
+        }
+        self.met.join(&before);
+    }
+
     fn body(&mut self, b: &Body, ret: &mut T, yields: &mut Option<V>) {
         let mark = self.ambient.len();
         let performer = match b.agents.first() {
@@ -1930,7 +1972,7 @@ impl<'f> Taint<'f> {
                     let one = self.item(&it);
                     self.bind(&f.var, one);
                     let mut acc = f.bind.as_ref().map(|_| V::default());
-                    self.steps(&f.steps, ret, &mut acc);
+                    self.set_aside(&f.isolated, |t| t.steps(&f.steps, ret, &mut acc));
                     if let (Some(name), Some(acc)) = (&f.bind, acc) {
                         self.bind(
                             name,
@@ -1966,7 +2008,20 @@ impl<'f> Taint<'f> {
                     }
                 }
                 Step::Parallel(list, _) | Step::Seq(list) => self.steps(list, ret, yields),
-                Step::Undo(u) => self.steps(&u.steps, ret, yields),
+                Step::Undo(u) => {
+                    // Played once the workflow is over, for whatever it met.
+                    let had = self.vars.contains_key(crate::failure::REASON);
+                    if !had {
+                        let met = self.fails.get(&self.wf).cloned().unwrap_or_default();
+                        let t = Self::why_failed("why the workflow is undone", &met);
+                        let ty = Some(Type::Text);
+                        self.bind(crate::failure::REASON, V { t, ty });
+                    }
+                    self.steps(&u.steps, ret, yields);
+                    if !had {
+                        self.vars.remove(crate::failure::REASON);
+                    }
+                }
                 Step::Hold(h) => {
                     self.line = h.line;
                     for a in h.on.iter().flat_map(|o| &o.args) {
@@ -1993,9 +2048,11 @@ impl<'f> Taint<'f> {
                     } else {
                         &mut *yields
                     };
-                    for way in &r.ways {
-                        self.steps(way, ret, to);
-                    }
+                    self.set_aside(&r.isolated, |t| {
+                        for way in &r.ways {
+                            t.steps(way, ret, to);
+                        }
+                    });
                     if let (Some(name), Some(acc)) = (&r.bind, acc) {
                         self.bind(name, acc);
                     }
@@ -2014,11 +2071,12 @@ impl<'f> Taint<'f> {
                         },
                     )
                 }
-                Step::Ensure(..)
-                | Step::Say(_)
-                | Step::Wait(_)
-                | Step::Fail(..)
-                | Step::Post(_) => {}
+                Step::Fail(parts, _) => {
+                    let mut t = T::default();
+                    self.reads(parts, &mut t);
+                    self.may_fail_with(&t);
+                }
+                Step::Ensure(..) | Step::Say(_) | Step::Wait(_) | Step::Post(_) => {}
             }
         }
     }
@@ -2071,6 +2129,8 @@ impl<'f> Taint<'f> {
         if r.background {
             self.bind(&r.out_name, V::clean(Some(Type::Text)));
         } else {
+            let failed = self.fails.get(&target.name).cloned().unwrap_or_default();
+            self.may_fail_with(&failed);
             let t = self.rets.get(&target.name).cloned().unwrap_or_default();
             self.bind(
                 &r.out_name,
@@ -2545,6 +2605,9 @@ impl<'f> Taint<'f> {
         if origin.is_none() {
             origin = seen;
         }
+        if let Some(o) = &origin {
+            self.may_fail_with(&T::of(o.clone()));
+        }
         if self.f.asked.contains(&t.name) {
             let did = match &origin {
                 Some(o) => T::of(format!(
@@ -2942,6 +3005,7 @@ impl<'f> Taint<'f> {
         } else {
             self.answer(&info)
         };
+        self.may_fail_with(&t);
         if self.f.asked.contains(&c.out_name) {
             // What it answered, and what it said when it failed.
             let did = V {

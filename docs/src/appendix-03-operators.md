@@ -145,7 +145,7 @@ declaration or a step is written.
 | `_` | patterns | anything, named nothing | `_ => "other"` |
 | `//` | anywhere | a comment, to the end of the line | `// in cents` |
 | `///` | before or after a field of a `type`, a shape of an `enum` or what a shape carries | the field's description, told to the model that fills it in | `/// in cents` |
-| `\` | inside a text | an escape: `\n`, `\t`, `\"`, `\\`, `\{`, `\}` | `"line\nnext"` |
+| `\` | inside a text | an escape: `\n`, `\t`, `\r`, `\"`, `\\`, `\{`, `\}` | `"line\nnext"` |
 
 Durations such as `30s`, `10m`, `48h` and `3d` are written as one word, a
 number and a unit; see [Time and durations](std/time.md#durations).

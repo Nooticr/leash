@@ -171,6 +171,7 @@ mod wire;
 pub mod work;
 pub mod workspace;
 pub mod x402;
+pub mod xml;
 pub mod zone;
 
 pub use host::{Call, Host};

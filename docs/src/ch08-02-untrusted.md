@@ -54,6 +54,8 @@ tool fetch_page(url: Url) -> Text untrusted "Read one page."   // a tool's answe
   is untrusted, unless its type marks the fields that are.
 - A **tool** marked `untrusted` answers text someone outside wrote: what a
   `call` gets from it, and what an agent offered it reads.
+- The **reason of a failure** may be the words of the service that failed. What `isolated as lost` holds, and the
+  `failure_reason` of an `undo`, are untrusted where something in them called such a tool.
 
 The other half is what **acts**: a tool that changes something outside. A
 contract marked `acts` or `once`, and an `api` tool sent by `post`, `put`,

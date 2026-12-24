@@ -1368,6 +1368,9 @@ its `label`, and the page does it instead of asking the person:
 ask guest -> done: Bool { label: "set_colour"  show: { colour: "green" } }
 ```
 
+The program names the tools it asks for: a tool of the page that no `ask` names is passed over, and so is what the page
+forwards (`forwardedProps`) under a name that is no input of the workflow.
+
 An ordinary caller of `/chat` is answered as before. What the agent's own tools do is not sent.
 
 ## Pages and calls of your own: `route`

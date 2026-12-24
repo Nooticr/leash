@@ -675,7 +675,7 @@ fn quoted(s: &str) -> String {
             '}' => out.push_str("\\}"),
             '\n' => out.push_str("\\n"),
             '\t' => out.push_str("\\t"),
-            '\r' => {}
+            '\r' => out.push_str("\\r"),
             c => out.push(c),
         }
     }

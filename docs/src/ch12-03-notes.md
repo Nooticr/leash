@@ -327,7 +327,8 @@ whether the store is connected.
 A page is saved twenty times while somebody writes it, and is worth summing up once, when
 they have stopped. `add` and `defer` keep the item they find: the first draft would stay.
 With `replacing`, an open item found again takes the new value, the new reason and the new
-time:
+time at which it is ready. It is still the item it was: among those that are ready, the oldest first, it is as old as
+when it was first put there.
 
 *Listing 12-14a: summed up once it has been quiet for ten minutes (main.leash)*
 

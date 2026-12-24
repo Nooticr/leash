@@ -29,6 +29,11 @@ that takes a file, nor one whose agents are shown a caller's text and can see pi
 - A key that is part of an address held in a variable (a Telegram bot's, a chat's webhook) was written in the journal and in
   what people are told when a call to it was refused. It is written nowhere now.
 
+**Security: the reason of a failure passed as the program's own words.** A tool marked `untrusted` that fails says why in words of the service it
+asked. `isolated as lost` handed them on as clean text, so that an agent with tools that act could be shown them. **2.8.0 has this
+too.** They are untrusted now: **a program that gives a `lost` reason to a tool that acts, or to a task with one, is refused** until it says
+what it does about it (a choice type, `.vouch("…")`, an approval).
+
 **A workflow can know who is calling: `expose "/orders" as customer { signed_in: "https://login.example.com" for "orders-api"  claims: { person: "sub" } }`.**
 - The endpoint, the `route` or the MCP tool takes the token that a person got where they signed in (Auth0, Entra ID, Okta, Keycloak, Cognito, Google: any
   OpenID Connect or OAuth place that publishes its keys), and checks its signature, whom it is from, whom it is for and until when it is good.
@@ -64,6 +69,16 @@ that are sent with a click. The agent is told none of it.
 
 **`call count(… describe: "Payments refused, by reason.")`** is the `# HELP` of a counter on `/metrics`. What a service says when it refuses a call is kept to 1,000
 characters, and not 300.
+
+**A feed is read by its elements: `feed.elements("item")`, `item.element("title")`, `entry.attribute("link", "href")`.** RSS, Atom, a site map, or the answer of a
+service that speaks nothing but XML. Nothing a document names is fetched, and no entity it declares is known.
+
+**Pieces of a long text that overlap: `doc.pieces(300, 40)`.** Each begins with the last 40 words of the one before, for a search by meaning.
+
+**An `undo` can read why it is played:** `stopped`, and `failure_reason`.
+
+**`\r` is written in a text.** A test made from a run whose texts held one (`leash test --from`) wrote it already, and was refused. `return` at the end of an `fn`, and
+`expect result[1] == …` in a test, are answered with what to write.
 
 **What Claude Opus 5.6 and Sonnet 5.6 read back from the cache is counted at its price**, a twentieth of the input's and not a tenth.
 

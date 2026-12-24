@@ -79,9 +79,14 @@ fn a_word_of_the_language_names_nothing() {
 #[test]
 fn a_tab_is_an_escape() {
     assert!(said("tab", "main {\n  say \"a\\tb\"\n}").contains("a\tb"));
+    assert!(said(
+        "return",
+        "main {\n  say \"a\\r\\nb\".lines.len\n  say \"{\"a\\rb\".len}\"\n}"
+    )
+    .contains('3'));
     refused(
         "main {\n  say \"a\\qb\"\n}",
-        "unknown escape in string (use \\n, \\t",
+        "unknown escape in string (use \\n, \\t, \\r",
     );
 }
 

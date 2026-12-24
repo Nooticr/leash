@@ -405,3 +405,56 @@ fn a_run_told_to_stop() {
     let kept = std::fs::read_to_string(d.join("r.jsonl")).unwrap();
     assert!(kept.contains("run.cancelled"), "{kept}");
 }
+
+/// Whether the workflow failed or was stopped, and why, is there to read; a
+/// name of the program's own is the program's.
+#[test]
+fn an_undo_reads_why_it_is_played() {
+    plays(
+        r#"use roles { owner }
+
+main(price: Int) {
+  undo { if stopped { say "Called off: {failure_reason}" } else { say "Went wrong: {failure_reason}" } }
+  if price > 400 { fail "the card was refused" }
+  ask owner -> sure: Approval { label: "Go on?" }
+  return "done"
+}
+
+test "it fails" {
+  run main(price: 500) as owner
+  expect failed "the card was refused"
+  expect said "Went wrong: the card was refused"
+}
+
+test "it is stopped" {
+  run main(price: 1) as owner
+  cancel as owner "no longer wanted"
+  expect cancelled
+  expect said "Called off: no longer wanted"
+}
+"#,
+    );
+    plays(
+        r#"use roles { owner }
+
+main(stopped: Text = "ours") {
+  undo { say "{stopped}" }
+  fail "x"
+}
+
+test "ours" {
+  run main() as owner
+  expect failed "x"
+  expect said "ours"
+}
+"#,
+    );
+    // A step in it may give its answer one of these names.
+    plays(
+        "main() {\n  undo { let stopped = \"mine\"  say \"{stopped}\" }\n  fail \"x\"\n}\n\ntest \"mine\" {\n  run main()\n  expect failed \"x\"\n  expect said \"mine\"\n}\n",
+    );
+    refused(
+        "main() {\n  undo { say \"x\" }\n  say \"{stopped}\"\n}\n",
+        "`stopped`",
+    );
+}

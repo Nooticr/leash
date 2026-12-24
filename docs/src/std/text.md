@@ -39,7 +39,7 @@ test "texts are made by quotes, braces and +" {
 }
 ```
 
-The escapes a text knows are `\n` (a new line), `\t` (a tab), `\"` (a
+The escapes a text knows are `\n` (a new line), `\t` (a tab), `\r` (a carriage return, which the lines of a mail or of some CSV files end with, before `\n`), `\"` (a
 quote), `\\` (a backslash), and `\{` and `\}` (braces that hold no value).
 Any other backslash is refused by the compiler.
 
@@ -1340,6 +1340,55 @@ written without its address. A picture is written as a link to it, so that openi
 
 ---
 
+## XML and feeds
+
+What a feed (RSS, Atom), a site map or an older service answers. An element is asked for by its name, as the document
+writes it (`dc:creator`, `pubDate`), however deep it stands.
+
+| Method | What it gives |
+|---|---|
+| `elements(self, name: Text) -> List<Text>` | each element of that name, written as it was: the same can be asked of it again. One inside another of its name is a part of that one |
+| `element(self, name: Text) -> Text?` | the words of the first, entities read (`&amp;`), `CDATA` opened, no spaces around; `none` when there is none |
+| `attribute(self, name: Text, key: Text) -> Text?` | what an attribute says, in the first element of that name that has it |
+
+```leash
+type Story { title: Text, link: Text, day: Text? }
+
+fn stories(feed: Text) -> List<Story> {
+  feed.elements("item").map(i => Story {
+    title: i.element("title") ?? "",
+    link:  i.element("link") ?? "",
+    day:   (i.element("pubDate") ?? "").to_date,
+  })
+}
+
+main(feed: Text) -> List<Story> {
+  return stories(feed)
+}
+
+test "two stories, the newest first" {
+  run main(feed: """
+    <rss><channel>
+      <title>Harbour news</title>
+      <item><title>Ferries &amp; trams</title><link>https://news.example/2</link>
+        <pubDate>Mon, 21 Dec 2026 10:00:00 GMT</pubDate></item>
+      <item><title><![CDATA[Quay 3 <b>closed</b>]]></title><link>https://news.example/1</link></item>
+    </channel></rss>
+  """)
+  expect result.len == 2
+  expect result.at(1)?.title == "Ferries & trams"
+  expect result.at(1)?.day == "2026-12-21"
+  expect result.at(2)?.title == "Quay 3 <b>closed</b>"
+  expect "<entry><link href='https://b.example/1'/></entry>".attribute("link", "href") == "https://b.example/1"
+}
+```
+
+Nothing a document names is fetched, and an entity it declares for itself stands as it is written. What is not well
+formed is read as far as it goes. Words of HTML in an element are read with
+[`from_html`](#written-as-html). What came from outside stays `untrusted`, element by element.
+
+---
+
 ## Large texts
 
 A long text to read is read in pieces; a long text to write is held by its
@@ -1420,11 +1469,15 @@ test "section reads under a heading" {
 }
 ```
 
-### `pieces(self, n: Int) -> List<Text>`
+### `pieces(self, n: Int, again: Int = 0) -> List<Text>`
 
 The text cut into pieces of at most `n` words. Paragraphs are kept whole and
 put together while they fit; one too long alone is cut between its lines, and
 a line too long alone between its words. `n` below 1 stops the run.
+
+With a second number, each piece begins with the last so many words of the one
+before it, those counted in its `n`: what is said across a cut then stands whole in
+one of them, which is what a search by meaning wants of what it is given.
 
 ```leash
 main(doc: Text = "a b c\n\nd e\n\nf") {
@@ -1435,6 +1488,7 @@ test "pieces keeps paragraphs whole where it can" {
   run main()
   expect "a b c\n\nd e\n\nf".pieces(3) == ["a b c", "d e\n\nf"]
   expect "a b c d e".pieces(2) == ["a b", "c d", "e"]
+  expect "a b c d e f g".pieces(4, 1) == ["a b c", "c d e f", "f g"]
 }
 ```
 

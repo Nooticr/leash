@@ -914,6 +914,8 @@ A method with nothing to give may be written with or without `()`:
 | `.sha256`, `.to_base64`, `.url_encoded` | `Text` |
 | `.from_base64`, `.url_decoded` | `Text?` |
 | `.from_html` | `Text`: the words of an HTML page |
+| `.elements(name)` | `List<Text>`: each element of a name in an XML text, a feed's items for one ([XML and feeds](std/text.md#xml-and-feeds)) |
+| `.element(name)`, `.attribute(name, key)` | `Text?`: the words of the first element of a name, and what one of its attributes says |
 | `.escape_html`, `.to_html` | `Text`: to put in a page, as it is or from the Markdown it is in ([Written as HTML](std/text.md#written-as-html)) |
 
 **Example.**
@@ -1051,7 +1053,7 @@ main(numbers: List<Int> = []) {
 
 | Written | Gives |
 |---|---|
-| `text.pieces(n)` | the text in pieces of at most `n` words, cut between paragraphs where it can |
+| `text.pieces(n)`, `text.pieces(n, k)` | the text in pieces of at most `n` words, cut between paragraphs where it can; each begun with the last `k` words of the one before |
 | `text.paragraphs` | what blank lines set apart |
 | `text.sentences` | its sentences, each with the mark it ends with; the end of a line ends one |
 | `text.headings` | the titles of its Markdown headings, in order |

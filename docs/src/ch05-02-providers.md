@@ -173,6 +173,11 @@ main(name: Text = "Ana") {
   object a turn, `{"tool": name, "args": {...}}`. Nothing else changes: the
   tool allowlist, the gates and every `ensure` apply as for any model.
 
+OpenAI's own service keeps the beginning of what it was sent by itself, and reads it back at a lower price: there is
+nothing to ask for, and nothing to set. The engine sends what does not change first, and says which calls belong
+together (`prompt_cache_key`), so that they go where their beginning is held. How much was read back is in `leash
+status`; `price { … cached: "0.125" }` counts it at its price.
+
 Where the server can hold a reply to a JSON schema, the engine sends one: the
 shape of the result, or of one tool call. A model decoding under that schema
 cannot hand in a text where a number was wanted, or call a tool that does not
