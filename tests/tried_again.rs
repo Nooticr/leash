@@ -397,7 +397,12 @@ impl Shop {
             .find(|b| b.0 == name)
             .copied();
         let (status, said) = match bad {
-            Some((_, status)) => (status, format!("no {name}")),
+            Some((_, status)) => {
+                // Those beside it have ended by then: a run that fails stops
+                // what it is doing elsewhere.
+                std::thread::sleep(Duration::from_millis(400));
+                (status, format!("no {name}"))
+            }
             None => (200, format!("did {name}")),
         };
         let body = json!(said).to_string();

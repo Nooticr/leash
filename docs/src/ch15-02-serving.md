@@ -881,8 +881,9 @@ workflow refund_request(order: Text, cents: Int) -> Text {
 - **`expose "/refunds" as customer`**: the path, and the role every caller
   acts as, whatever it sends. The role must be allowed to run the workflow.
 - **`key: REFUNDS_KEY`** names the variable that holds the token callers
-  present; `open: yes` lets in anyone who can reach the address. One of the
-  two must be said: a door nobody decided on is not opened.
+  present; `open: yes` lets in anyone who can reach the address; `signed_in:` takes people
+  who signed in elsewhere ([Callers who signed in](#callers-who-signed-in-signed_in)). One of the
+  three must be said: a door nobody decided on is not opened.
 - **`limit: 10 per hour`**: runs one caller (one address) may begin; over
   it, `429` with `Retry-After`.
 - **`wait: 20s`**: how long a call may be held waiting for the run to move, if
@@ -933,6 +934,84 @@ asking of it this is (`"n": 0`, counting up each time the question is asked agai
 and an answer that says it back (`{"ask": "1.2", "n": 0, "answer": "approve"}`) can
 only ever answer that asking: sent late, after the run has asked again, it is a 409,
 or `{"recorded":true,"again":true}` when it is the answer already recorded.
+
+### Callers who signed in: `signed_in`
+
+A `key` says that a caller knows a secret. It does not say who they are, and a workflow that reads "the
+orders of this customer" has to know. If your application's people already sign in somewhere (Auth0, Entra ID, Okta,
+Keycloak, Cognito, Google and the like), each has a token which that place signed. Let the endpoint take it:
+
+*Listing 15-4b: a workflow that knows who is asking (orders/main.leash)*
+
+```leash
+use roles { owner, customer }
+
+type Order { id: Text, what: Text, state: Text }
+
+api shop {
+  url: "https://api.shop.example/v1"
+  key: SHOP_KEY
+  tool orders_of(person: Text) -> List<Order> reads get "/people/{person}/orders" "The orders of one person."
+}
+
+agent clerk {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  key:      ANTHROPIC_API_KEY
+  on fail { notify owner "The order desk did not answer"  abort }
+}
+
+workflow orders(question: Text, person: Text) -> Text {
+  expose "/orders" as customer {
+    signed_in: "https://login.shop.example" for "orders-api"
+    claims:    { person: "sub" }
+    limit:     30 per hour
+    wait:      20s
+  }
+  access { run: [customer, owner]  decide: [owner] }
+
+  call orders_of(person: person) -> theirs: List<Order>
+  task answer -> text: Text {
+    by:    clerk
+    reads: [question, theirs]
+    goal:  "Answer the question from their orders alone."
+    ensure text.words <= 120 else "a short answer"
+  }
+  return text
+}
+
+test "the orders read are those of who asks" {
+  run orders(question: "Where is my lamp?", person: "u-7") as customer
+  tool orders_of when person == "u-7" returns [{ id: "A1", what: "lamp", state: "sent" }]
+  task answer returns "Your lamp is on its way."
+  expect result == "Your lamp is on its way."
+}
+```
+
+- **`signed_in: ISSUER for AUDIENCE`** says where people sign in, and the name that place has for this
+  program. Both are in the token (`iss` and `aud`): paste one into a decoder to see them. Either may be the name of a variable
+  instead (`signed_in: LOGIN_URL for LOGIN_AUDIENCE`), so that a test server and the real one differ in their `.env` alone.
+- **`claims: { person: "sub" }`** fills an input from the token. `sub` is who they are; `"email"`, `"scope"` or a claim of
+  your own do as well, and `"realm_access.roles"` finds one inside another. Such an input is not the caller's to give: it is not on the card,
+  and a call that gives it is refused. So the agent above can be talked into anything, and has still read one person's orders.
+- **What a person began is theirs.** Another who learns the run's id is told there is no such run. `limit` counts for each
+  person, and so does an `Idempotency-Key`. The journal has who began the run and who answered it, which is what
+  [`not starter`](ch09-02-approvals.md) goes by.
+- A token is read again at each call. One that has run out, is for another program or was signed by someone else is a `401` that says which. While the
+  sign-in cannot be reached and its keys are not known, callers get a `503`: come back, not "you are wrong".
+
+```bash
+curl -X POST "localhost:7700/orders?wait=20" -H "Authorization: Bearer $THEIR_TOKEN" \
+  -d '{"inputs": {"question": "Where is my lamp?"}}'
+```
+
+It works in a [`route`](#pages-and-calls-of-your-own-route) too, for A2A, and for an assistant: with `mcp: yes`, a client
+that has no token is told where to send its person to sign in. Where you serve [tenants](ch15-04-tenants.md), add the claim that names
+theirs (`… for "orders-api" tenant "org_id"`): a token then opens its own tenant and no other.
+
+The engine draws no page to sign in on. That is your application's, or the assistant's; what it sends here is the token.
+And the *role* is the door's: all who come by `/orders` are a `customer`. Give staff a door of their own.
+[SPEC §12](https://github.com/nooticr/leash/blob/main/SPEC.md#callers-who-signed-in-signed_in) has every rule.
 
 ### The answer as it is written: `streams`
 

@@ -65,6 +65,7 @@ every word below as taken.
 | `public`, `private` | who may reach a declaration of a module | [Files and modules](ch13-01-files.md) |
 | `expose` | puts a workflow at a path of the server | [Serving](ch15-02-serving.md) |
 | `route`, `reply`, `body` | puts a workflow at a plain address: a page, a form, a JSON call | [Serving](ch15-02-serving.md#pages-and-calls-of-your-own-route) |
+| `signed_in`, `claims` | takes callers who signed in elsewhere, and reads inputs from who they are | [Serving](ch15-02-serving.md#callers-who-signed-in-signed_in) |
 | `access` | who may start, watch and answer a workflow | [Roles and `ask`](ch09-01-ask.md) |
 
 ### Steps

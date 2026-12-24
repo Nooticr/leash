@@ -476,8 +476,8 @@ fn is_text(ty: &Type) -> bool {
 /// The input a text goes in, when that is all a caller sends: the one named
 /// `goal`, or the first text the workflow cannot begin without, or its first
 /// text.
-pub fn text_input<'f>(file: &'f File, wf: &'f Workflow) -> Option<&'f Param> {
-    let texts: Vec<&Param> = crate::endpoint::caller_inputs(file, wf)
+pub fn text_input<'f>(file: &'f File, wf: &'f Workflow, e: &Expose) -> Option<&'f Param> {
+    let texts: Vec<&Param> = crate::endpoint::caller_inputs(file, wf, e)
         .into_iter()
         .filter(|p| is_text(&p.ty))
         .collect();
@@ -491,8 +491,8 @@ pub fn text_input<'f>(file: &'f File, wf: &'f Workflow) -> Option<&'f Param> {
 
 /// What a caller sends, in a sentence: the protocol's card has no place for
 /// the shape of what an agent takes.
-fn takes(file: &File, wf: &Workflow) -> String {
-    let inputs = crate::endpoint::caller_inputs(file, wf);
+fn takes(file: &File, wf: &Workflow, e: &Expose) -> String {
+    let inputs = crate::endpoint::caller_inputs(file, wf, e);
     if inputs.is_empty() {
         return "It takes nothing: any message begins it.".into();
     }
@@ -511,7 +511,7 @@ fn takes(file: &File, wf: &Workflow) -> String {
             )
         })
         .collect();
-    let alone = match text_input(file, wf) {
+    let alone = match text_input(file, wf, e) {
         Some(p)
             if inputs
                 .iter()
@@ -542,7 +542,7 @@ pub fn card(file: &File, wf: &Workflow, e: &Expose, plan: &str, base: &str) -> V
         "application/json"
     };
     let mut modes = vec!["application/json", "text/plain"];
-    let takes_files = crate::endpoint::caller_inputs(file, wf)
+    let takes_files = crate::endpoint::caller_inputs(file, wf, e)
         .iter()
         .any(|p| crate::sent::holds_a_file(&p.ty, file));
     if takes_files {
@@ -566,11 +566,18 @@ pub fn card(file: &File, wf: &Workflow, e: &Expose, plan: &str, base: &str) -> V
         "skills": [{
             "id": e.name(),
             "name": in_words(e),
-            "description": format!("{what}. {}", takes(file, wf)).replace(".. ", ". "),
+            "description": format!("{what}. {}", takes(file, wf, e)).replace(".. ", ". "),
             "tags": [e.name()],
         }],
     });
-    if !e.open {
+    if let Some(at) = crate::endpoint::signs_in_at(e) {
+        card["securitySchemes"] = json!({"token": {
+            "openIdConnectSecurityScheme": {"openIdConnectUrl": at},
+            "type": "openIdConnect", "openIdConnectUrl": at,
+        }});
+        card["securityRequirements"] = json!([{"schemes": {"token": {"list": []}}}]);
+        card["security"] = json!([{"token": []}]);
+    } else if !e.open {
         card["securitySchemes"] = json!({"token": {
             "httpAuthSecurityScheme": {"scheme": "Bearer"},
             "type": "http", "scheme": "bearer",
@@ -685,7 +692,7 @@ fn placed(
 }
 
 /// The inputs of the workflow a message begins.
-pub fn inputs(file: &File, wf: &Workflow, message: &Value) -> Result<Value, Fault> {
+pub fn inputs(file: &File, wf: &Workflow, e: &Expose, message: &Value) -> Result<Value, Fault> {
     let (text, data) = read_parts(message)?;
     let sent = files(message);
     let mut given = Map::new();
@@ -693,12 +700,12 @@ pub fn inputs(file: &File, wf: &Workflow, message: &Value) -> Result<Value, Faul
         let Value::Object(fields) = d else {
             return Err(Fault::params(format!(
                 "a data part holds the inputs by name. {}",
-                takes(file, wf)
+                takes(file, wf, e)
             )));
         };
         given.extend(fields);
     }
-    let known = crate::endpoint::caller_inputs(file, wf);
+    let known = crate::endpoint::caller_inputs(file, wf, e);
     let of_files = !sent.is_empty();
     placed(file, &known, &mut given, sent)?;
     let text = text.trim();
@@ -713,7 +720,7 @@ pub fn inputs(file: &File, wf: &Workflow, message: &Value) -> Result<Value, Faul
             }
         }
     }
-    match text_input(file, wf).filter(|p| !given.contains_key(&p.name)) {
+    match text_input(file, wf, e).filter(|p| !given.contains_key(&p.name)) {
         Some(p) => {
             given.insert(p.name.clone(), json!(text));
         }
@@ -722,7 +729,7 @@ pub fn inputs(file: &File, wf: &Workflow, message: &Value) -> Result<Value, Faul
         None => {
             return Err(Fault::params(format!(
                 "a text says none of its inputs. {}",
-                takes(file, wf)
+                takes(file, wf, e)
             )))
         }
     }

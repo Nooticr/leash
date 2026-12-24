@@ -1070,7 +1070,7 @@ fn what_is_given_from_outside_is_held_to_the_types() {
 fn an_endpoint_says_what_shapes_it_takes() {
     let p = accepted(DESK);
     let wf = p.workflow(None).unwrap();
-    let schema = leash::endpoint::inputs_schema(&p.file, wf);
+    let schema = leash::endpoint::inputs_schema(&p.file, wf, &wf.body.exposes[0]);
     let shapes = schema["properties"]["o"]["anyOf"].as_array().unwrap();
     let names: Vec<&str> = shapes
         .iter()

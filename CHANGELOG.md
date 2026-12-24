@@ -19,6 +19,13 @@ that takes a file, nor one whose agents are shown a caller's text and can see pi
   `LEASH_FILES=/srv/plans` lets it read from other folders.
 - A `remote` agent is sent files, and what it makes comes back: neither side needs the other's disk.
 
+**A workflow can know who is calling: `expose "/orders" as customer { signed_in: "https://login.example.com" for "orders-api"  claims: { person: "sub" } }`.**
+- The endpoint, the `route` or the MCP tool takes the token that a person got where they signed in (Auth0, Entra ID, Okta, Keycloak, Cognito, Google: any
+  OpenID Connect or OAuth place that publishes its keys), and checks its signature, whom it is from, whom it is for and until when it is good.
+- `claims` fills inputs from it. The caller cannot give these, and no card shows them: a workflow that reads the orders of `person` reads nobody else's.
+- A run is there for the person who began it. `limit` and `Idempotency-Key` are each person's, and the journal has who began a run and who answered it.
+- `tenant "org_id"` holds a token to its own tenant's address. An assistant with no token is told where its person signs in (RFC 9728).
+
 **A caller reads an answer while it is written: `expose "/desk" as client { … streams: [answer] }`.**
 - The words of the tasks it names are sent as they come: as server-sent events, over the socket, over A2A as an artifact
   that grows, and on the workflow's own page (`page: yes`). A result that is a record is sent as far as it has come (`partial`).

@@ -129,6 +129,7 @@ pub mod serve_tls;
 pub mod server_build;
 mod shared;
 pub mod shift;
+pub mod signed;
 pub mod skills;
 pub mod snapshot;
 pub mod stackless;
@@ -4183,6 +4184,16 @@ impl Program {
                 out.push(Need {
                     what: format!("endpoint {}", e.path),
                     var: var.clone(),
+                    set: has(var),
+                    from: from(var),
+                    required: false,
+                });
+            }
+            let told = e.signed_in.iter().flat_map(|s| [&s.issuer, &s.audience]);
+            for var in told.filter_map(|t| t.var()) {
+                out.push(Need {
+                    what: format!("endpoint {} (`signed_in`)", e.path),
+                    var: var.to_string(),
                     set: has(var),
                     from: from(var),
                     required: false,

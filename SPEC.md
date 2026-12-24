@@ -5639,7 +5639,8 @@ parallel {
   the block ends. A step waiting for a person does not hold the others back.
   One that fails stops the others, as a way of a `race` that is lost is stopped
   (below): the workflow has failed, and what its other branches would still do
-  is not paid for. A `let`, an `ensure` or a `yield` there is refused: it would follow nothing.
+  is not paid for. (In a test the others go on to where they end or wait: the
+  test sees the same each time.) A `let`, an `ensure` or a `yield` there is refused: it would follow nothing.
 - **`parallel { … } and { … }`**: the same, where each branch is a block whose
   steps follow one another. The block ends when the last branch has. What a
   branch names is read after the block by that name, by no other branch before,
@@ -7979,7 +7980,8 @@ policy {
   and `POST /runs/{id}/answers`; `as finance who dana` in a test). Without a
   name the person is the role: two answers `--as finance` are one person, and a
   run started `--as finance` is not approved by `--as finance`. The name
-  is the program's to trust: what holds a person to it (a token, a login) is
+  is the program's to trust (but at a door that is `signed_in`, §12, where it is
+  the token's `sub`): what holds a person to it (a token, a login) is
   the server's, in front of these routes. Someone may still say no to a run they
   started.
 - *`quorum N of [roles]`.* N different people, each of one of the roles, must
@@ -12449,7 +12451,8 @@ it, at a path of the server. It says the two things a door must say: **as
 whom** a caller acts (a role of the program, which must be allowed to run
 the workflow: a caller is never anything else, whatever it sends), and
 **who may call** (`key:` names the variable of the server that holds the
-token callers present; `open: yes` lets anyone in who can reach the
+token callers present; `signed_in:` takes the token that a person was given
+where they signed in, below; `open: yes` lets anyone in who can reach the
 address). There is no default for either: a door nobody decided on is not
 opened. `leash serve` refuses to start while a key's variable is unset.
 
@@ -12799,11 +12802,15 @@ and versions as `POST /mcp`:
   the server, and answers only under the path that began it: no id is
   guessed, and one endpoint does not show another's runs. Who holds the id
   holds the run, so an `open` endpoint's callers keep theirs to themselves.
-- *The token* is compared in constant time. A wrong or missing one is a
+- *Who signed in* holds the run where the door is `signed_in`: another person
+  who knows the id is told that there is no such run.
+- *The token* of a `key` is compared in constant time. A wrong or missing one is a
   `401`; on the socket, an `error` and the line is closed. `LEASH_TOKEN`,
-  the owner's, opens every endpoint too.
+  the owner's, opens every endpoint too, but one that is `signed_in`: it says
+  nothing of who is calling.
 - *The limit* counts the runs one caller begins (asking again under a known
-  key is free), and answers `429` with `Retry-After`. A caller is the
+  key is free), and answers `429` with `Retry-After`. A caller is the person who
+  signed in, where the door asks for it, and elsewhere the
   address it comes from, or the one a proxy on this machine says it comes
   from (`X-Forwarded-For`, its last entry).
 - *Pages.* With `origins`, a browser page of a listed origin may call
@@ -12827,12 +12834,69 @@ The server speaks plain HTTP unless it is given a certificate (§12,
 *HTTPS*). To the internet, it serves one itself or stands behind a proxy
 that holds it.
 
+### Callers who signed in: `signed_in`
+
+A `key` says that a caller knows a secret, not who they are. An application whose
+people sign in somewhere (Auth0, Entra ID, Okta, Keycloak, Cognito, Google...) has a token for
+each, which that place signed. With `signed_in` an endpoint takes these:
+
+```
+workflow orders_of(question: Text, person: Text, groups: List<Text> = []) -> Text {
+  expose "/orders" as customer {
+    signed_in: LOGIN_URL for "orders-api" tenant "org_id"   // where people sign in, and for whom the token is
+    claims:    { person: "sub"  groups: "realm_access.roles" }   // inputs read from it
+    limit:     30 per hour                                  // for each person
+  }
+  …
+}
+```
+
+`signed_in: ISSUER for AUDIENCE` stands in the place of `key` and `open`, in an `expose` and in
+a `route`. Each of the two is a text or the name of a variable of the server.
+
+- *What is checked*, of each call: the token (`Authorization: Bearer`, a JWT) is signed with one of the keys
+  that the place publishes, it comes from `ISSUER` (`iss`), it is for `AUDIENCE` (`aud`, one of them where it
+  names several; where it names none, `client_id`), it has not run out (`exp`, which it must have; `nbf` where it
+  has one; a clock may be a minute off) and it says who its bearer is (`sub`). A token that fails one of these is a
+  `401` that says which. What is signed with RSA (`RS256` to `RS512`, `PS256` to `PS512`), on a curve (`ES256`,
+  `ES384`) or with Ed25519 (`EdDSA`) is taken; `none` and the ways that rest on a shared secret (`HS256`) never are.
+- *Where the keys come from.* The issuer's own description (`/.well-known/openid-configuration`, or that of
+  RFC 8414), read at the start and when needed, over `https` (`http` for an address of this machine alone).
+  They are kept ten minutes. A token that names a key not among them has them read again, at most every twenty
+  seconds. While the place does not answer, those that were read last hold for an hour; then, or where none were ever
+  read, callers are told `503` and `Retry-After`, not that their token is wrong. The policy's `egress` holds the address like
+  any other.
+- *`claims`* fill inputs from the token: `person: "sub"`. The name is a claim's own, however it is
+  written (`"https://example.com/groups"`), or else the way to one inside another (`"realm_access.roles"`). Such an
+  input is a `Text`, `Int`, `Number`, `Bool`, a choice of words, or a list of these (a text of words with spaces between them, as
+  `scope` is, is a list where the input is one). It is **not the caller's to give**: it is on no card and in no
+  tool's schema, and a call that gives it is a `400`; so a workflow that reads the orders of `person` reads
+  nobody else's, whatever it was asked and whatever its agent was talked into. One that the token lacks is the input's default, or `none`; where it has
+  neither, or the claim is not of its type, the call is a `403` that names it.
+- *A person's runs are theirs.* The person is the issuer and the `sub` together. Another person who knows a run's id is told that there is no
+  such run: they do not read it, answer it or stop it. `limit` counts for each person, and an `Idempotency-Key` is
+  each person's own. The journal says who began the run and who answered it (`"who"`), which is what `not starter` and `quorum` (§8) go by.
+- *Tenants.* Under `/tenants/{id}/…` the token must name that tenant, in the claim that `tenant "org_id"` says (a text, or a list
+  that holds it). With no `tenant` in the line, nobody is let in there. At the plain address, one who has a tenant is told to use its own.
+- *Finding the way.* A `401` names where to sign in, as RFC 9728 has it (`WWW-Authenticate: Bearer
+  resource_metadata="…"`, and the document at `/.well-known/oauth-protected-resource/orders`), which is how an
+  assistant that is given `/mcp` learns to send its person there. The card has `sign_in`, and OpenAPI and the agent's card
+  (`a2a`) an `openIdConnect` scheme.
+- *On the socket* the token is looked at with each message. Once it has run out, the next message is answered with an error, and the
+  line goes on when the client sends another, `{"type": "auth", "token"}`, of the same person.
+- *In a test* the inputs that claims fill are given like any other: `run orders_of(question: "Where is it?", person: "u-7") as customer`.
+
+What it does not do: there is no page where a person signs in (`page: yes` beside it in an `expose` is refused), and no
+token is asked of the place whether it was taken back: one is good until it runs out, so let them be short. The
+role is still the door's: every caller of `/orders` is a `customer`. Doors for other roles are other doors; what one person
+may do and another may not is an `ensure` or an `if` on what the claims say.
+
 ### A workflow at a plain address: `route`
 
 ```
 workflow show_ticket(id: Text, browser: Text?) -> HttpReply {
   route get "/tickets/{id}" as visitor {
-    open:     yes                            // or  key: VARIABLE
+    open:     yes                            // or  key: VARIABLE,  or  signed_in: … (above)
     limit:    60 per minute
     origins:  ["https://app.example.com"]    // pages that may call; or  any
     wait:     20s                            // 0s to 10m: how long a request is held
@@ -13637,7 +13701,8 @@ prints the command if it is not; `leash deploy` never stores credentials.
   score is a number, and a run that is not in the share is never scored (§9).
 - **Policy for agents, windows and people** (§8). A person is a name the
   caller gives (`--who`): the engine tells people apart by it and does not
-  prove who they are; that is what stands in front of `leash serve`. A
+  prove who they are; that is what stands in front of `leash serve`, or a door
+  that is `signed_in` (§12). A
   window is a fixed slice of time unless it says `sliding`, and a fixed one
   lets a burst across a boundary be twice the limit; a judge's turn is paid
   for in a run's money and is not counted in a window; `business_hours`

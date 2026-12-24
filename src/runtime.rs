@@ -4880,6 +4880,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         // The first to fail has failed the block: the others
                         // are told to stop, as the ways a race left are.
                         // What they would hand in is for nobody.
+                        // In a test they go on to where they end or wait:
+                        // how far each had got is no matter of which thread
+                        // was the quicker, and the test sees the same each
+                        // time it is played.
+                        let stops = !self.no_sleep;
                         let over = crate::host::Finish::default();
                         for w in workers.iter_mut() {
                             w.beside = beside;
@@ -4892,7 +4897,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                     w.scopes.push(HashMap::new());
                                     let r =
                                         w.steps(std::slice::from_ref(&list[i]), addr, path, idx);
-                                    if matches!(r, Err(Stop::Failed(_))) {
+                                    if stops && matches!(r, Err(Stop::Failed(_))) {
                                         over.over();
                                     }
                                     let produced = w.scopes.pop().unwrap_or_default();

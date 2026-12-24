@@ -230,7 +230,7 @@ workflow quote(item: Text) -> Text {{
         ),
         (
             r#"expose "/quote" as visitor { open: yes colour: "red" }"#,
-            "an endpoint takes `describe`, `key`, `open`, `limit`, `origins`, `wait`, `streams`, `a2a`, `mcp`, `page` and `files`, not `colour`",
+            "an endpoint takes `describe`, `key`, `signed_in`, `claims`, `open`, `limit`, `origins`, `wait`, `streams`, `a2a`, `mcp`, `page` and `files`, not `colour`",
         ),
         (
             r#"expose "/quote" as visitor { open: yes }
@@ -939,13 +939,6 @@ main() {{
             "",
         ),
         "`timeout` is between 1s and 24h",
-    );
-    refused(
-        &with(
-            r#"provider: http url: "https://desk.example.com/turn" timeout: 5m"#,
-            "",
-        ),
-        "`timeout` is how long a task waits for a `remote` agent's run",
     );
     refused(
         &with(

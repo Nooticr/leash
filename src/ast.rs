@@ -1106,6 +1106,9 @@ pub struct Expose {
     pub key: Option<String>,
     /// `open: yes`: anyone who can reach the server may call it.
     pub open: bool,
+    /// `signed_in: "https://login.example.com" for "desk"`: those who signed
+    /// in there may call it, each known by what they signed in with.
+    pub signed_in: Option<SignedIn>,
     /// A page of the program that has scripts of its own (`scripts: [...]`)
     /// may call it: they ask the server they came from.
     pub from_pages: bool,
@@ -1135,10 +1138,71 @@ pub struct Expose {
     /// What stands before its path at the server that is asked: that of a
     /// member (`/members/desk`) or of a tenant. The program does not say it.
     pub under: String,
+    /// Who asks, once what they signed in with is checked. The program does
+    /// not say it.
+    pub who: Option<std::sync::Arc<crate::signed::Person>>,
     pub line: usize,
 }
 
+/// `signed_in: "https://login.example.com" for "desk" tenant "org_id"
+/// claims: { person: "sub" }`: where the callers of an endpoint sign in, and
+/// what is read from the token they come with (`src/signed.rs`).
+#[derive(Debug, Clone, Default)]
+pub struct SignedIn {
+    /// The place that signs their tokens: its address, or the variable that
+    /// holds it.
+    pub issuer: Told,
+    /// The program, as that place knows it (`aud`).
+    pub audience: Told,
+    /// The claim that says of which tenant of the server a person is.
+    pub tenant: Option<String>,
+    /// The inputs that are read from the token, each from which claim: they
+    /// are known, and no caller's to give.
+    pub claims: Vec<(String, String)>,
+    pub line: usize,
+}
+
+/// A text written in the program, or the NAME of the variable that holds it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Told {
+    Text(String),
+    Var(String),
+}
+
+impl Default for Told {
+    fn default() -> Told {
+        Told::Text(String::new())
+    }
+}
+
+impl Told {
+    pub fn var(&self) -> Option<&str> {
+        match self {
+            Told::Var(v) => Some(v),
+            Told::Text(_) => None,
+        }
+    }
+
+    /// The text, or what the variable holds now: none where it is not set.
+    pub fn now(&self) -> Option<String> {
+        match self {
+            Told::Text(t) => Some(t.clone()),
+            Told::Var(v) => std::env::var(v)
+                .ok()
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty()),
+        }
+    }
+}
+
 impl Expose {
+    /// Whether an input is read from what the caller signed in with.
+    pub fn knows(&self, input: &str) -> bool {
+        self.signed_in
+            .iter()
+            .any(|s| s.claims.iter().any(|(name, _)| name == input))
+    }
+
     /// Where its callers find it on their server.
     pub fn at(&self) -> String {
         format!("{}{}", self.under, self.path)

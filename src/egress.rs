@@ -397,6 +397,25 @@ pub fn destinations(f: &File) -> Vec<Dest> {
             line: o.line,
         });
     }
+    // Where the callers of an endpoint sign in: its keys are read there.
+    let doors = f.workflows.iter().flat_map(|w| {
+        w.body
+            .exposes
+            .iter()
+            .chain(w.body.routes.iter().map(|r| &r.door))
+    });
+    for (e, s) in doors.filter_map(|e| Some((e, e.signed_in.as_ref()?))) {
+        if let Some(url) = s.issuer.now() {
+            out.push(Dest {
+                what: format!("endpoint {} (where its callers sign in)", e.path),
+                url,
+                literal: s.issuer.var().is_none(),
+                var: s.issuer.var().map(String::from),
+                agent: None,
+                line: s.line,
+            });
+        }
+    }
     // The search service of `leash.web_search`.
     for s in f.screens.iter().filter(|s| s.which == "web_search") {
         let (url, literal) = match (&s.url, &s.url_var) {

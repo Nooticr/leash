@@ -1265,7 +1265,7 @@ fn what_is_given_from_outside_is_held_to_the_new_types() {
 fn an_endpoint_and_an_agent_are_told_the_shape_of_the_new_types() {
     let p = accepted(DESK);
     let wf = p.workflow(None).unwrap();
-    let schema = leash::endpoint::inputs_schema(&p.file, wf);
+    let schema = leash::endpoint::inputs_schema(&p.file, wf, &wf.body.exposes[0]);
     let page = &schema["properties"]["page"];
     assert_eq!(
         page["properties"]["items"]["items"]["required"],

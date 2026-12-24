@@ -8073,6 +8073,51 @@ impl<'s> Parser<'s> {
                     "no" => e.open = false,
                     _ => return Err(format!("line {l}: `open` is `yes` or `no`")),
                 },
+                "signed_in" => {
+                    const FORM: &str = "`signed_in: \"https://login.example.com\" for \"desk\"`";
+                    let told = |p: &mut Self| match p.peek() {
+                        Tok::Str(_) => Ok(Told::Text(p.string()?)),
+                        Tok::Ident(_) => Ok(Told::Var(p.key_name()?)),
+                        _ => Err(format!("line {l}: `signed_in` says where its callers sign in, and for whom their token is, each a text or the NAME of a variable: {FORM}")),
+                    };
+                    let issuer = told(self)?;
+                    if !self.eat_kw("for") {
+                        return Err(format!(
+                            "line {l}: `signed_in` says for whom the token is, as the sign-in knows this program (its audience): {FORM}"
+                        ));
+                    }
+                    let audience = told(self)?;
+                    let tenant = match self.eat_kw("tenant") {
+                        true => Some(self.string()?),
+                        false => None,
+                    };
+                    let had = e.signed_in.take().unwrap_or_default();
+                    e.signed_in = Some(SignedIn {
+                        issuer,
+                        audience,
+                        tenant,
+                        line: l,
+                        ..had
+                    });
+                }
+                "claims" => {
+                    self.expect_sym("{")?;
+                    let mut claims = vec![];
+                    while !self.is_sym("}") {
+                        let l = self.line();
+                        let name = self.ident()?;
+                        self.expect_sym(":")?;
+                        let Tok::Str(_) = self.peek() else {
+                            return Err(format!(
+                                "line {l}: `claims` says which claim of the token an input is read from, its name in quotes: `claims: {{ {name}: \"sub\" }}`"
+                            ));
+                        };
+                        claims.push((name, self.string()?));
+                        self.eat_sym(",");
+                    }
+                    self.expect_sym("}")?;
+                    e.signed_in.get_or_insert_with(Default::default).claims = claims;
+                }
                 "limit" => {
                     let Tok::Int(n) = self.bump() else {
                         return Err(format!(
@@ -8171,7 +8216,7 @@ impl<'s> Parser<'s> {
                 }
                 other if route.is_some() => {
                     return Err(format!(
-                        "line {l}: a route takes `describe`, `key`, `open`, `limit`, `origins`, `wait`, `reply`, `streams`, `body`, `headers` and `scripts`, not `{other}`"
+                        "line {l}: a route takes `describe`, `key`, `signed_in`, `claims`, `open`, `limit`, `origins`, `wait`, `reply`, `streams`, `body`, `headers` and `scripts`, not `{other}`"
                     ))
                 }
                 "a2a" => e.a2a = self.yes_or_no("a2a", l)?,
@@ -8192,7 +8237,7 @@ impl<'s> Parser<'s> {
                 }
                 other => {
                     return Err(format!(
-                        "line {l}: an endpoint takes `describe`, `key`, `open`, `limit`, `origins`, `wait`, `streams`, `a2a`, `mcp`, `page` and `files`, not `{other}`"
+                        "line {l}: an endpoint takes `describe`, `key`, `signed_in`, `claims`, `open`, `limit`, `origins`, `wait`, `streams`, `a2a`, `mcp`, `page` and `files`, not `{other}`"
                     ))
                 }
             }

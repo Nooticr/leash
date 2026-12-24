@@ -15,6 +15,9 @@ The engine runs where keys are, and its journals hold customers' words
 - **Journals are private, and as short-lived as the policy says.** Created
   `0600`; `policy { keep journals 90d  redact emails, cards after 7d }` and
   `leash prune` delete finished runs and take personal data out of them.
+- **A person who signed in reaches what is theirs.** At a door that is `signed_in`, who is calling comes from a token
+  that their sign-in signed, not from what they say; the inputs that `claims` names cannot be given, by the caller or by an agent; and a run
+  is there for the person who began it and for no other caller ([Callers who signed in](ch15-02-serving.md#callers-who-signed-in-signed_in)).
 - **No stranger names a file of yours.** A caller of an exposed workflow sends the
   file itself; a path is refused, whether or not it is there. What an agent hands in is a
   file of the program or one it was given. A server shows a model no file from elsewhere,

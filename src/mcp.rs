@@ -329,7 +329,7 @@ pub fn listed(file: &File, open: &[(&Workflow, &Expose)]) -> Value {
             json!({
                 "name": e.name(),
                 "description": what(w, e),
-                "inputSchema": crate::endpoint::inputs_schema(file, w),
+                "inputSchema": crate::endpoint::inputs_schema(file, w, e),
                 "outputSchema": crate::endpoint::run_schema(crate::expr::schema(&w.out_type, file)),
             })
         })
@@ -394,7 +394,7 @@ pub fn prompts(file: &File, open: &[(&Workflow, &Expose)]) -> Value {
     let all: Vec<Value> = open
         .iter()
         .map(|(w, e)| {
-            let takes: Vec<Value> = crate::endpoint::caller_inputs(file, w)
+            let takes: Vec<Value> = crate::endpoint::caller_inputs(file, w, e)
                 .iter()
                 .map(|p| {
                     json!({"name": p.name, "description": takes_a(&p.ty, file),
@@ -429,7 +429,7 @@ pub fn prompt(file: &File, w: &Workflow, e: &Expose, given: &Value) -> Result<Va
         Value::Object(m) => m,
         _ => return Err(Fault::params("`arguments` is an object")),
     };
-    let takes = crate::endpoint::caller_inputs(file, w);
+    let takes = crate::endpoint::caller_inputs(file, w, e);
     if let Some(k) = given.keys().find(|k| !takes.iter().any(|p| &p.name == *k)) {
         return Err(Fault::params(format!("`{}` takes no `{k}`", e.name())));
     }

@@ -348,7 +348,7 @@ pub fn serve_assistant(
     // The doors are for those who come from elsewhere.
     for w in &mut Arc::make_mut(&mut program.file).workflows {
         for e in &mut w.body.exposes {
-            (e.key, e.open) = (None, false);
+            (e.key, e.open, e.signed_in) = (None, false, None);
         }
     }
     let server = build(
@@ -1240,6 +1240,26 @@ fn build_for(
     let routes = endpoint::routes(&program.file);
     let routes = routes.into_iter().map(|(w, r)| (w, &r.door));
     for (w, e) in endpoint::all(&program.file).into_iter().chain(routes) {
+        if let Some(s) = &e.signed_in {
+            let told = [("sign in at", &s.issuer), ("sign in for", &s.audience)];
+            for (what, t) in told {
+                if let (Some(var), None) = (t.var(), t.now()) {
+                    return Err(format!(
+                        "endpoint \"{}\" (`{}`): its callers {what} what `{var}` says, and `{var}` is not set",
+                        e.path, w.name
+                    ));
+                }
+            }
+            let at = s.issuer.now().unwrap_or_default();
+            if !(at.starts_with("https://")
+                || at.starts_with("http://") && crate::net::is_local(&at))
+            {
+                return Err(format!(
+                    "endpoint \"{}\" (`{}`): its callers sign in at \"{}\", which is no address on https://",
+                    e.path, w.name, crate::net::hide(&at)
+                ));
+            }
+        }
         if let Some(name) = &e.key {
             let Some(name) = &endpoint_key_var(name, tenant, runs) else {
                 // Two tenants, one variable: neither has a door by it.
@@ -1385,6 +1405,7 @@ fn start_member(server: &Arc<Server>, addr: &str) {
             e.path,
             e.role,
             match (e.open, e.page) {
+                _ if e.signed_in.is_some() => "  (to those who signed in)",
                 (true, true) => "  (a page in a browser, open to anyone who can reach it)",
                 (true, false) => "  (open to anyone who can reach it)",
                 (false, true) => "  (a page in a browser, which asks for the key)",
@@ -1410,10 +1431,15 @@ fn start_member(server: &Arc<Server>, addr: &str) {
             r.door.role,
             if r.door.open {
                 "  (open to anyone who can reach it)"
+            } else if r.door.signed_in.is_some() {
+                "  (to those who signed in)"
             } else {
                 ""
             }
         );
+    }
+    if heard {
+        try_the_sign_ins(server, &tag);
     }
     if heard && server.token.is_none() && endpoint::has_door(&server.program.file) {
         println!(
@@ -4033,6 +4059,14 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
             200,
             &json!({"contract": endpoint::CONTRACT, "plan": server.program.plan, "endpoints": list}),
         );
+    }
+    if req.method == "GET" {
+        if let Some(card) = resource_card(server, &req) {
+            // For anyone, a page of any site among them: it says where to
+            // sign in, and nothing else.
+            let any = [("access-control-allow-origin", "*".to_string())];
+            return respond_with(&stream, 200, &card, &any);
+        }
     }
     if req.method == "GET" && req.path.trim_matches('/') == a2a::CARD {
         let agents: Vec<_> = endpoint::all(file)
@@ -6880,18 +6914,198 @@ fn events(
 
 /// Whether a token opens an endpoint: its own key, or the server's.
 fn allowed(server: &Server, e: &Expose, token: Option<&str>) -> bool {
+    let_in(server, e, token).is_ok()
+}
+
+/// Why a caller is not let in: what it came with is not good, or whether it
+/// is cannot be known now.
+enum Shut {
+    Token(String),
+    Away(String),
+}
+
+/// The endpoint as the bearer of a token finds it: where its callers sign in,
+/// it knows who they are.
+fn let_in(server: &Server, e: &Expose, token: Option<&str>) -> Result<Expose, Shut> {
     if e.open {
-        return true;
+        return Ok(e.clone());
     }
-    let Some(token) = token else { return false };
-    server
-        .keys
-        .get(&e.path)
-        .is_some_and(|k| endpoint::same_token(token, k))
-        || server
-            .token
-            .as_deref()
-            .is_some_and(|t| server_token(token, t))
+    let no = |m: &str| Shut::Token(m.to_string());
+    let Some(s) = &e.signed_in else {
+        let token = token.ok_or_else(|| no(""))?;
+        let good = server
+            .keys
+            .get(&e.path)
+            .is_some_and(|k| endpoint::same_token(token, k))
+            || server
+                .token
+                .as_deref()
+                .is_some_and(|t| server_token(token, t));
+        return good.then(|| e.clone()).ok_or_else(|| no(""));
+    };
+    // The server's own token is nobody's: here somebody signs in.
+    let token = token.ok_or_else(|| no(""))?;
+    let (Some(issuer), Some(audience)) = (s.issuer.now(), s.audience.now()) else {
+        return Err(Shut::Away(
+            "this server does not know where its callers sign in".into(),
+        ));
+    };
+    let who =
+        crate::signed::person(&issuer, &audience, token, &crate::signed::get).map_err(|why| {
+            match why {
+                crate::signed::No::Token(m) => Shut::Token(m),
+                crate::signed::No::Away(m) => Shut::Away(m),
+            }
+        })?;
+    of_this_tenant(server, s, &who)?;
+    Ok(Expose {
+        who: Some(Arc::new(who)),
+        ..e.clone()
+    })
+}
+
+/// People of every tenant may sign in at one place: whom a tenant's door is
+/// for, their token says, by the claim the program names.
+fn of_this_tenant(
+    server: &Server,
+    s: &crate::ast::SignedIn,
+    who: &crate::signed::Person,
+) -> Result<(), Shut> {
+    let here = server.tenant.as_str();
+    let Some(claim) = &s.tenant else {
+        return match here {
+            crate::tenant::DEFAULT => Ok(()),
+            _ => Err(Shut::Token(
+                "this program does not say which claim names a person's tenant (`signed_in: … for … tenant \"org_id\"`), so a tenant's own address takes nobody".into(),
+            )),
+        };
+    };
+    let v = crate::signed::claim(&who.claims, claim);
+    let its = |v: &Value| v.as_str() == Some(here);
+    let of_it = match v {
+        Value::Null => here == crate::tenant::DEFAULT,
+        Value::Array(all) => all.iter().any(its),
+        one => its(one),
+    };
+    of_it.then_some(()).ok_or_else(|| {
+        Shut::Token(format!(
+            "its `{claim}` is not the tenant of this address (/tenants/<tenant>/...)"
+        ))
+    })
+}
+
+/// What a caller that is not let in is told: the status, the words, and the
+/// header that says how to be (RFC 6750; RFC 9728, which an MCP client reads
+/// to find where its person signs in).
+fn shut_out(
+    req: &Request,
+    e: &Expose,
+    at: &str,
+    shut: &Shut,
+    headers: &mut Vec<(&'static str, String)>,
+) -> (u16, String) {
+    let Some(s) = &e.signed_in else {
+        headers.push(("www-authenticate", "Bearer".into()));
+        return (
+            401,
+            "takes a bearer token: `Authorization: Bearer ...`".into(),
+        );
+    };
+    let issuer = crate::net::hide(&s.issuer.now().unwrap_or_default());
+    match shut {
+        Shut::Away(why) => {
+            eprintln!("leash: {}: a caller could not be let in: {why}", e.path);
+            headers.push(("retry-after", "20".into()));
+            (
+                503,
+                format!(
+                    "cannot know its callers now: {issuer}, where they sign in, does not answer"
+                ),
+            )
+        }
+        Shut::Token(why) => {
+            let mut said = format!(
+                "Bearer resource_metadata=\"{}{}/{RESOURCE}{at}\"",
+                public_base(req),
+                req.under
+            );
+            if !why.is_empty() {
+                let plain: String = why.chars().filter(|c| c.is_ascii() && *c != '"').collect();
+                said = format!("{said}, error=\"invalid_token\", error_description=\"{plain}\"");
+            }
+            headers.push(("www-authenticate", said));
+            let mut told = format!(
+                "takes the token of who signed in at {issuer}: `Authorization: Bearer ...`"
+            );
+            if !why.is_empty() {
+                told = format!("{told}. This one does not do: {why}");
+            }
+            (401, told)
+        }
+    }
+}
+
+/// Where a server says which sign-in an address of it takes (RFC 9728).
+const RESOURCE: &str = ".well-known/oauth-protected-resource";
+
+/// `/.well-known/oauth-protected-resource/desk`: who may sign in for `/desk`.
+fn resource_card(server: &Server, req: &Request) -> Option<Value> {
+    let at = req.path.trim_start_matches('/').strip_prefix(RESOURCE)?;
+    let file = &server.program.file;
+    let tools = tools_of(server);
+    let its = |e: &Expose| e.signed_in.as_ref()?.issuer.now();
+    // Asked for with no path, it is that of the tools.
+    let at = match at.trim_end_matches('/') {
+        "" => mcp::PATH,
+        at => at,
+    };
+    let mut from: Vec<String> = if at == mcp::PATH {
+        tools.iter().filter_map(|(_, e)| its(e)).collect()
+    } else {
+        let doors = endpoint::all(file).into_iter().map(|(_, e)| e);
+        let routes = endpoint::routes(file).into_iter().map(|(_, r)| &r.door);
+        doors
+            .filter(|e| e.path == at)
+            .chain(routes.filter(|e| e.path.split_once(' ').is_some_and(|(_, p)| p == at)))
+            .filter_map(its)
+            .collect()
+    };
+    from.sort();
+    from.dedup();
+    (!from.is_empty()).then(|| {
+        json!({
+            "resource": format!("{}{}{at}", public_base(req), req.under),
+            "authorization_servers": from,
+            "bearer_methods_supported": ["header"],
+        })
+    })
+}
+
+/// Reads the keys of the places callers sign in at, beside everything else,
+/// and says of one that does not answer: better now than to the first caller.
+fn try_the_sign_ins(server: &Arc<Server>, tag: &str) {
+    let file = &server.program.file;
+    let doors = endpoint::all(file).into_iter().map(|(_, e)| e);
+    let routes = endpoint::routes(file).into_iter().map(|(_, r)| &r.door);
+    let mut all: Vec<String> = doors
+        .chain(routes)
+        .filter_map(|e| e.signed_in.as_ref()?.issuer.now())
+        .collect();
+    all.sort();
+    all.dedup();
+    let tag = tag.to_string();
+    if !all.is_empty() {
+        std::thread::spawn(move || {
+            for at in all {
+                if let Err(why) = crate::signed::ready(&at, &crate::signed::get) {
+                    eprintln!(
+                        "leash: {tag}{}, where callers sign in, cannot be read, and until it can nobody is let in there: {why}",
+                        crate::net::hide(&at)
+                    );
+                }
+            }
+        });
+    }
 }
 
 /// Whether a request is one an application makes, and not a page in a
@@ -7139,11 +7353,26 @@ fn exposed_id(server: &Server, e: &Expose, key: Option<(&str, &str)>) -> String 
     format!("{}{}", exposed_prefix(e), hex(&h.finalize(), 16))
 }
 
-/// What the id of every run of an endpoint begins with.
+/// What the id of every run of an endpoint begins with. Where its callers
+/// sign in, those of one person: another's is no run at all to them.
 fn exposed_prefix(e: &Expose) -> String {
     use sha2::{Digest, Sha256};
     let d = Sha256::digest(e.path.as_bytes());
-    format!("e{:02x}{:02x}{:02x}{:02x}-", d[0], d[1], d[2], d[3])
+    let its = format!("e{:02x}{:02x}{:02x}{:02x}-", d[0], d[1], d[2], d[3]);
+    match (&e.signed_in, &e.who) {
+        (None, _) => its,
+        (_, Some(who)) => {
+            let mut h = Sha256::new();
+            h.update((who.issuer.len() as u64).to_le_bytes());
+            h.update(who.issuer.as_bytes());
+            h.update(who.subject.as_bytes());
+            let d = h.finalize();
+            let hex: String = d.iter().take(12).map(|b| format!("{b:02x}")).collect();
+            format!("{its}{hex}")
+        }
+        // Nobody is known: no id has such a letter.
+        (Some(_), None) => format!("{its}?"),
+    }
 }
 
 /// The journal of a run of this endpoint. A run of another endpoint, or one
@@ -7222,6 +7451,31 @@ fn start_exposed(
             None,
         ));
     }
+    // Who asks is known, and not a caller's to say.
+    if let Some(name) = given.iter().find(|n| e.knows(n)) {
+        return Err((
+            400,
+            format!("`{name}` is not a caller's to give: it is read from what they signed in with"),
+            None,
+        ));
+    }
+    let mut inputs = inputs;
+    match endpoint::known_inputs(file, wf, e) {
+        Ok(known) => {
+            if let Some(m) = inputs.as_object_mut() {
+                m.extend(known);
+            }
+        }
+        Err(m) => return Err((403, m, None)),
+    }
+    // One person is one caller, from wherever they ask and whatever token
+    // they come with.
+    let person = e
+        .who
+        .as_ref()
+        .map(|w| format!("{} {}", w.issuer, w.subject));
+    let who = person.as_deref().unwrap_or(who);
+    let token = token.filter(|_| person.is_none());
     // A file is sent, never named: what this machine has is not a caller's to
     // read, nor to find out.
     let (inputs, parcel) = crate::sent::inputs(file, wf, &inputs).map_err(|m| (400, m, None))?;
@@ -7265,7 +7519,9 @@ fn start_exposed(
     // where every caller has the endpoint's key, and it began here.
     match one_lives(server, &wf.name, &inputs, &id) {
         Ok(None) => {}
-        Ok(Some(run)) if e.key.is_some() && run.starts_with(&exposed_prefix(e)) => {
+        Ok(Some(run))
+            if (e.key.is_some() || e.who.is_some()) && run.starts_with(&exposed_prefix(e)) =>
+        {
             return Ok((run, false))
         }
         Ok(Some(_)) => {
@@ -7293,6 +7549,9 @@ fn start_exposed(
     let mut origin = json!({"endpoint": e.path});
     for (k, v) in by.as_object().into_iter().flatten() {
         origin[k.as_str()] = v.clone();
+    }
+    if let Some(who) = &e.who {
+        lock(&server.starters).insert(id.clone(), who.subject.clone());
     }
     begin(server, &id, &wf.name, inputs, json!({}), &e.role, origin)
         .map_err(|m| (begin_code(&m), m, None))?;
@@ -7487,16 +7746,14 @@ fn routed(
         };
         return reply_no(stream, 403, how, &why, &[]);
     }
-    if !allowed(server, e, req.token.as_deref()) {
-        headers.push(("www-authenticate", "Bearer".into()));
-        return reply_no(
-            stream,
-            401,
-            how,
-            "this takes a bearer token: `Authorization: Bearer ...`",
-            &headers,
-        );
-    }
+    let e = &match let_in(server, e, req.token.as_deref()) {
+        Ok(e) => e,
+        Err(shut) => {
+            let at = r.path.clone();
+            let (code, why) = shut_out(req, e, &at, &shut, &mut headers);
+            return reply_no(stream, code, how, &format!("this {why}"), &headers);
+        }
+    };
     if req.method == "HEAD" {
         return respond_with(stream, 204, &Value::Null, &headers);
     }
@@ -7686,15 +7943,14 @@ fn exposed(
         let card = a2a::card(file, wf, e, &server.program.plan, &base);
         return respond_with(stream, 200, &card, &headers);
     }
-    if !allowed(server, e, req.token.as_deref()) {
-        headers.push(("www-authenticate", "Bearer".into()));
-        return respond_with(
-            stream,
-            401,
-            &json!({"error": "this endpoint takes a bearer token: `Authorization: Bearer ...`"}),
-            &headers,
-        );
-    }
+    let e = &match let_in(server, e, req.token.as_deref()) {
+        Ok(e) => e,
+        Err(shut) => {
+            let (code, why) = shut_out(req, e, &e.path, &shut, &mut headers);
+            let said = json!({"error": format!("this endpoint {why}")});
+            return respond_with(stream, code, &said, &headers);
+        }
+    };
     let no_run = json!({"error": "no such run"});
     match (req.method.as_str(), rest) {
         ("POST", ["a2a"]) if e.a2a => agent(server, stream, req, wf, e, headers),
@@ -7945,8 +8201,9 @@ fn answer_exposed(
         return Err("an answer is {\"ask\": ..., \"answer\": ..., \"value\": ...}".into());
     };
     let value = given_with(b, answer);
+    let who = e.who.as_ref().map(|w| w.subject.as_str());
     if b["edits"].is_null() {
-        crate::answer_to(&server.program, path, ask, answer, value, &e.role, None)?;
+        crate::answer_to(&server.program, path, ask, answer, value, &e.role, who)?;
     } else {
         crate::answer_edited(
             &server.program,
@@ -7955,7 +8212,7 @@ fn answer_exposed(
             answer,
             &b["edits"],
             &e.role,
-            None,
+            who,
         )?;
     }
     go_ahead(server, id);
@@ -8157,15 +8414,24 @@ fn toolbox(
             &headers,
         );
     }
-    tools.retain(|(_, e)| allowed(server, e, req.token.as_deref()));
+    let (mut inside, mut shut) = (vec![], vec![]);
+    for (w, e) in tools {
+        match let_in(server, e, req.token.as_deref()) {
+            Ok(e) => inside.push((w, e)),
+            Err(why) => shut.push((e, why)),
+        }
+    }
+    let tools: Vec<(&Workflow, &Expose)> = inside.iter().map(|(w, e)| (*w, e)).collect();
     if tools.is_empty() {
-        headers.push(("www-authenticate", "Bearer".into()));
-        return respond_with(
-            stream,
-            401,
-            &json!({"error": "these tools take a bearer token: `Authorization: Bearer ...`"}),
-            &headers,
-        );
+        // Of several, one that says where to sign in helps the most.
+        let one = shut.iter().find(|(e, _)| e.signed_in.is_some());
+        let (code, why) = match one.or(shut.first()) {
+            Some((e, why)) => shut_out(req, e, mcp::PATH, why, &mut headers),
+            None => (401, "take a bearer token".to_string()),
+        };
+        let why = why.replacen("takes", "take", 1);
+        let said = json!({"error": format!("these tools {why}")});
+        return respond_with(stream, code, &said, &headers);
     }
     if req.garbled {
         let f = mcp::Fault::new(400, -32700, "the body is not JSON");
@@ -8641,7 +8907,7 @@ fn begin_task(
         origin["context"] = json!(word(&m["contextId"])
             .ok_or_else(|| Fault::params("`message.contextId` is 1 to 190 characters"))?);
     }
-    let inputs = a2a::inputs(&server.program.file, wf, m)?;
+    let inputs = a2a::inputs(&server.program.file, wf, e, m)?;
     let begun = start_exposed(
         server,
         wf,
@@ -9046,7 +9312,6 @@ fn socket(
     let send = |mut stream: &Conn, v: &Value| -> std::io::Result<()> {
         stream.write_all(&endpoint::frame(0x1, v.to_string().as_bytes()))
     };
-    let mut authed = allowed(server, e, req.token.as_deref());
     let mut token = req.token.clone();
     let who = caller(req);
     let mut reader = endpoint::Reader::default();
@@ -9106,22 +9371,30 @@ fn socket(
             }
             if kind == "auth" {
                 token = m["token"].as_str().map(String::from);
-                authed = allowed(server, e, token.as_deref());
-                if !authed {
-                    send(stream, &json!({"type": "error", "message": "wrong token"}))?;
+                if let Err(shut) = let_in(server, e, token.as_deref()) {
+                    let why = match (&shut, e.signed_in.is_some()) {
+                        (Shut::Token(why), true) => format!("this token does not do: {why}"),
+                        (Shut::Away(_), _) => shut_out(req, e, &e.path, &shut, &mut vec![]).1,
+                        _ => "wrong token".to_string(),
+                    };
+                    send(stream, &json!({"type": "error", "message": why}))?;
                     let _ = stream.write_all(&endpoint::frame(0x8, &1008u16.to_be_bytes()));
                     return Ok(());
                 }
                 send(stream, &json!({"type": "ready"}))?;
                 continue;
             }
-            if !authed {
-                send(
-                    stream,
-                    &json!({"type": "error", "message": "this endpoint takes a token: first send {\"type\": \"auth\", \"token\": \"...\"}"}),
-                )?;
+            // Held to at each message: a sign-in runs out while a socket is
+            // open, and a new token goes on with it.
+            let Ok(mine) = let_in(server, e, token.as_deref()) else {
+                let why = match (&token, e.signed_in.is_some()) {
+                    (Some(_), true) => "this token is no longer good: sign in again, and send {\"type\": \"auth\", \"token\": \"...\"}",
+                    _ => "this endpoint takes a token: first send {\"type\": \"auth\", \"token\": \"...\"}",
+                };
+                send(stream, &json!({"type": "error", "message": why}))?;
                 continue;
-            }
+            };
+            let e = &mine;
             match kind {
                 "start" => {
                     match start_exposed(

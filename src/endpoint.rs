@@ -386,7 +386,7 @@ pub fn route_inputs(
 ) -> Result<Value, String> {
     let mut given = said_of(file, wf, r, path, query, headers, raw)?;
     // What a request says nothing of is none, where the input may be.
-    for p in caller_inputs(file, wf) {
+    for p in caller_inputs(file, wf, &r.door) {
         if matches!(p.ty, Type::Optional(_)) && p.default.is_none() && given.get(&p.name).is_none()
         {
             given[p.name.as_str()] = Value::Null;
@@ -404,7 +404,7 @@ fn said_of(
     headers: &HashMap<String, String>,
     raw: &[u8],
 ) -> Result<Value, String> {
-    let mine = caller_inputs(file, wf);
+    let mine = caller_inputs(file, wf, &r.door);
     let mut out = Map::new();
     // Read from a header, an input is read from nowhere else.
     for (name, header) in &r.headers {
@@ -623,12 +623,13 @@ pub fn find<'f, 'p>(
     })
 }
 
-/// The inputs a caller gives: those of the workflow that hold no agent.
-/// Who works is the program's to say, not a stranger's.
-pub fn caller_inputs<'f>(file: &'f File, wf: &'f Workflow) -> Vec<&'f Param> {
+/// The inputs a caller gives: those of the workflow that hold no agent, and
+/// that are not read from what the caller signed in with. Who works is the
+/// program's to say, not a stranger's; who asks, the sign-in's.
+pub fn caller_inputs<'f>(file: &'f File, wf: &'f Workflow, e: &Expose) -> Vec<&'f Param> {
     wf.params
         .iter()
-        .filter(|p| !crate::expr::holds_agent(&p.ty, file))
+        .filter(|p| !crate::expr::holds_agent(&p.ty, file) && !e.knows(&p.name))
         .collect()
 }
 
@@ -658,8 +659,8 @@ fn written(e: &Expr) -> Option<Value> {
     }
 }
 
-pub fn inputs_schema(file: &File, wf: &Workflow) -> Value {
-    let mine = caller_inputs(file, wf);
+pub fn inputs_schema(file: &File, wf: &Workflow, e: &Expose) -> Value {
+    let mine = caller_inputs(file, wf, e);
     let props: Map<String, Value> = mine
         .iter()
         .map(|p| {
@@ -702,7 +703,7 @@ pub fn card(file: &File, wf: &Workflow, e: &Expose, plan: &str) -> Value {
         "describe": e.describe.clone().or(wf.body.label.clone()),
         "plan": plan,
         "auth": if e.open { "none" } else { "bearer" },
-        "input": inputs_schema(file, wf),
+        "input": inputs_schema(file, wf, e),
         "output": crate::expr::schema_given(&wf.out_type, file),
         "limit": e.limit.as_ref().map(|(n, per)| json!({"requests": n, "per": per})),
         "wait_ms": wait_ms(e),
@@ -719,6 +720,9 @@ pub fn card(file: &File, wf: &Workflow, e: &Expose, plan: &str) -> Value {
     });
     if !e.streams.is_empty() {
         card["streams"] = json!(e.streams);
+    }
+    if let Some(s) = &e.signed_in {
+        card["sign_in"] = json!({"issuer": s.issuer.now(), "audience": s.audience.now()});
     }
     if e.a2a {
         card["calls"]["a2a"] = json!({"method": "POST", "path": format!("{p}/a2a"),
@@ -772,6 +776,54 @@ pub fn run_schema(output: Value) -> Value {
             }},
         },
     })
+}
+
+/// Where the place its callers sign in at says what it is, if they do.
+pub fn signs_in_at(e: &Expose) -> Option<String> {
+    let issuer = e.signed_in.as_ref()?.issuer.now()?;
+    Some(crate::signed::described_at(&issuer)[0].clone())
+}
+
+/// The inputs of a run that are read from what its caller signed in with.
+/// `Err`: that says nothing of one the workflow needs, or no such thing.
+pub fn known_inputs(file: &File, wf: &Workflow, e: &Expose) -> Result<Map<String, Value>, String> {
+    let mut out = Map::new();
+    let (Some(s), Some(who)) = (&e.signed_in, &e.who) else {
+        return Ok(out);
+    };
+    for (name, claim) in &s.claims {
+        let Some(p) = wf.params.iter().find(|p| p.name == *name) else {
+            continue;
+        };
+        let list = matches!(p.ty.solid(), Type::List(_));
+        let v = crate::signed::given(crate::signed::claim(&who.claims, claim), list);
+        if v.is_null() {
+            match (&p.ty, &p.default) {
+                (_, Some(_)) => {}
+                (Type::Optional(_), None) => {
+                    out.insert(name.clone(), Value::Null);
+                }
+                _ => return Err(format!("your sign-in says no `{claim}`, which this needs")),
+            }
+            continue;
+        }
+        // A list is no text, and what holds fields is no value here.
+        let v = match v {
+            Value::Array(_) if !list => Err(()),
+            Value::Object(_) => Err(()),
+            v => crate::expr::conform_answer(&v, &p.ty, file).map_err(|_| ()),
+        };
+        out.insert(
+            name.clone(),
+            v.map_err(|()| {
+                format!(
+                    "the `{claim}` of your sign-in is not {}, which this needs",
+                    crate::expr::type_name(p.ty.solid())
+                )
+            })?,
+        );
+    }
+    Ok(out)
 }
 
 /// The endpoint as an OpenAPI 3.1 document, for the tools that read one.
@@ -847,14 +899,17 @@ pub fn openapi(file: &File, wf: &Workflow, e: &Expose, plan: &str) -> Value {
         },
         "components": {
             "schemas": {
-                "Inputs": inputs_schema(file, wf),
+                "Inputs": inputs_schema(file, wf, e),
                 "Run": run_schema(crate::expr::schema(&wf.out_type, file)),
                 "Error": {"type": "object", "required": ["error"], "properties": {"error": {"type": "string"}}},
             },
         },
         "security": security,
     });
-    if !e.open {
+    if let Some(at) = signs_in_at(e) {
+        doc["components"]["securitySchemes"] =
+            json!({"token": {"type": "openIdConnect", "openIdConnectUrl": at}});
+    } else if !e.open {
         doc["components"]["securitySchemes"] =
             json!({"token": {"type": "http", "scheme": "bearer"}});
     }

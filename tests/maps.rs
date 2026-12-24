@@ -486,7 +486,7 @@ fn a_model_and_a_caller_are_told_a_map_is_an_object_of_any_keys() {
         "{told}"
     );
     let wf = p.workflow(None).unwrap();
-    let inputs = leash::endpoint::inputs_schema(&p.file, wf);
+    let inputs = leash::endpoint::inputs_schema(&p.file, wf, &Default::default());
     assert_eq!(
         inputs["properties"]["start"]["additionalProperties"],
         json!({"type": "integer"}),

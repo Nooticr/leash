@@ -29,9 +29,11 @@ for a change made by hand.
 - **Schedules fire only while `leash serve` is up.** Of what was due while it was
   down, the last moment of each still begins, within the time that its
   [`late`](ch11-03-watchers.md) allows (a quarter of an hour, if it does not say).
-- **Roles are announced, not proved.** The server checks the token (the
+- **On the server's own routes, roles are announced, not proved.** `/runs` and the rest check the token (the
   operator's, or a tenant's own, which opens that tenant alone); the calling
-  application says who is acting.
+  application says who is acting. A door that is
+  [`signed_in`](ch15-02-serving.md#callers-who-signed-in-signed_in) knows the person from a token that was signed for them;
+  the engine has no page where people sign in.
 - **Money is limited by the policy only.** A workflow's own `budget` is still
   in credits and time.
 - **A run that died holds its lock** until it is played again or a person lets

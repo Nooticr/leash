@@ -7173,7 +7173,8 @@ workflow desk() -> Text {
 ```leash,fragment
 expose "<path>" as <role> {
   [describe: "<what it does>"]
-  key: <VARIABLE> | open: yes
+  key: <VARIABLE> | open: yes | signed_in: <"<issuer>" | VARIABLE> for <"<audience>" | VARIABLE> [tenant "<claim>"]
+  [claims: { <input>: "<claim>", ... }]
   [limit: <N> per <second | minute | hour | day>]
   [origins: ["<scheme://host>", ...] | any]
   [wait: <duration, 1s to 10m>]
@@ -7187,8 +7188,11 @@ expose "<path>" as <role> {
 **Meaning.** In a top-level workflow: puts the workflow at a path of
 `leash serve`, for callers outside. It says as whom a caller acts (a role
 allowed to run the workflow) and who may call: `key:` names the variable that
-holds the token callers present, or `open: yes` lets anyone in. There is no
-default for either. A caller can begin a run, follow it, answer what it asks
+holds the token callers present, `open: yes` lets anyone in, or `signed_in:` takes the token of
+a person who signed in at that issuer, and is for this program; `claims:` then reads inputs from it, which
+are not the caller's to give, and each person's runs are theirs alone
+([Callers who signed in](ch15-02-serving.md#callers-who-signed-in-signed_in)). There is no
+default. A caller can begin a run, follow it, answer what it asks
 the caller's role, and stop it; nothing else leaves. With `a2a: yes` it is also
 an agent others find and call over [Agent2Agent](https://a2a-protocol.org): its
 card is at `<path>/.well-known/agent-card.json`. With `mcp: yes` it is a tool
@@ -7234,7 +7238,8 @@ workflow main(goal: Text, seller: Text = "Atelier Nord") -> Text {
 
 ```leash,fragment
 route <get | post | put | patch | delete> "<path, with {inputs}>" as <role> {
-  key: <VARIABLE> | open: yes
+  key: <VARIABLE> | open: yes | signed_in: <"<issuer>" | VARIABLE> for <"<audience>" | VARIABLE> [tenant "<claim>"]
+  [claims: { <input>: "<claim>", ... }]
   [limit: <N> per <second | minute | hour | day>]
   [origins: ["<scheme://host>", ...] | any]
   [wait: <duration, 0s to 10m>]
@@ -7253,7 +7258,8 @@ or the `Text` of a page. A workflow that returns `HttpReply { status: Int, body:
 type the program has once it has a route, says the status itself, and what the body is. The
 inputs come from the path, then the query, then a form or a JSON body; one not of its type is a 400,
 and begins nothing. `body: order` gives the whole body to one input, and `headers: { browser: "User-Agent" }`
-reads an input from a header of the request, and from nowhere else (not `Authorization` nor `Cookie`). A run
+reads an input from a header of the request, and from nowhere else (not `Authorization` nor `Cookie`); `claims: { person: "sub" }`
+reads one from the token of who `signed_in`. A run
 that failed is a 500 with the words of the check's `else`; one not done after
 `wait` is a 202. `streams: answer` sends the words of that task as they are written: plain text with `reply: text`, broken off
 where a check refuses what was begun; events with `reply: json` ([An answer that comes as it is

@@ -68,6 +68,14 @@ type Stand = (Scopes, Vec<(HashSet<String>, bool)>);
 
 type Scopes = Vec<HashSet<String>>;
 
+/// Whether what a sign-in says of someone may be a value of this type.
+fn claimed(ty: &Type, f: &File) -> bool {
+    match ty.solid() {
+        Type::List(inner) => crate::endpoint::in_an_address(inner.solid(), f),
+        ty => crate::endpoint::in_an_address(ty, f),
+    }
+}
+
 /// " (did you mean `x`?)" when a known name is one or two keystrokes away.
 pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
     fn distance(a: &str, b: &str) -> usize {
@@ -2392,10 +2400,14 @@ impl<'a> Checker<'a> {
         if let Some(why) = w.not_startable() {
             self.err(e.line, format!("{what}: {why}"));
         }
+        if let Some(s) = &e.signed_in {
+            self.signed_in(w, e, s, what);
+        }
         match (&e.key, e.open) {
+            _ if e.signed_in.is_some() => {}
             (None, false) => self.err(
                 e.line,
-                format!("{what}: say who may call it: `key: NAME_OF_A_VARIABLE` (callers present the token that variable holds), or `open: yes` for anyone who can reach the server"),
+                format!("{what}: say who may call it: `key: NAME_OF_A_VARIABLE` (callers present the token that variable holds), `signed_in: \"https://login.example.com\" for \"desk\"` (each presents the token of who signed in there), or `open: yes` for anyone who can reach the server"),
             ),
             (Some(_), true) => self.err(
                 e.line,
@@ -2523,6 +2535,17 @@ impl<'a> Checker<'a> {
                     Some(_) => {}
                 }
             }
+            for (name, _) in r.door.signed_in.iter().flat_map(|s| &s.claims) {
+                if said.contains(&name.as_str())
+                    || r.body.as_ref() == Some(name)
+                    || r.headers.iter().any(|(n, _)| n == name)
+                {
+                    self.err(
+                        line,
+                        format!("{what}: `{name}` is read from the token its caller signed in with (`claims`), and from the request too: a caller could say another"),
+                    );
+                }
+            }
             for name in &r.scripts {
                 let text = self.f.texts.iter().find(|t| t.name == *name);
                 let why = match text {
@@ -2567,7 +2590,8 @@ impl<'a> Checker<'a> {
                     continue;
                 }
                 // In a query, a value is a text.
-                let held = said.contains(&p.name.as_str()) || p.default.is_some();
+                let held =
+                    said.contains(&p.name.as_str()) || p.default.is_some() || r.door.knows(&p.name);
                 let ty = match p.ty.solid() {
                     Type::List(inner) => inner.solid(),
                     t => t,
@@ -2745,6 +2769,73 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
+        }
+    }
+
+    /// `signed_in: … for …  claims: { … }`: where its callers sign in, and
+    /// the inputs that are read from what they signed in with.
+    fn signed_in(&mut self, w: &Workflow, e: &Expose, s: &SignedIn, what: &str) {
+        let line = s.line.max(e.line);
+        if s.issuer == Told::default() {
+            self.err(
+                line,
+                format!("{what}: `claims` are read from the token of who signed in: say where that is, `signed_in: \"https://login.example.com\" for \"desk\"`"),
+            );
+            return;
+        }
+        let other = match (&e.key, e.open) {
+            (Some(k), _) => Some(format!("`key: {k}`")),
+            (_, true) => Some("`open: yes`".to_string()),
+            _ => None,
+        };
+        if let Some(other) = other {
+            self.err(
+                line,
+                format!("{what}: it has `signed_in` and {other}: one or the other (two endpoints may run one workflow)"),
+            );
+        }
+        if let Told::Text(at) = &s.issuer {
+            let far = at.strip_prefix("https://").is_some_and(|r| !r.is_empty());
+            let near = at.starts_with("http://") && crate::net::is_local(at);
+            if !far && !near || at.contains(['?', '#', '{']) || at.contains(char::is_whitespace) {
+                self.err(
+                    line,
+                    format!("{what}: `signed_in` begins with the address of the sign-in as its tokens name it (their `iss`), on `https://`: \"{at}\" is not one"),
+                );
+            }
+        }
+        if s.audience == Told::default() {
+            self.err(
+                line,
+                format!("{what}: `for` names this program as the sign-in knows it (its tokens' `aud`), and is not empty: else a token for another program opens it"),
+            );
+        }
+        if e.page && w.body.exposes.iter().any(|o| o.path == e.path) {
+            self.err(
+                line,
+                format!("{what}: the page that the engine draws (`page: yes`) has nowhere to sign in: a page of your application signs people in, and sends their token"),
+            );
+        }
+        let mut had: Vec<&str> = vec![];
+        for (name, claim) in &s.claims {
+            let p = w.params.iter().find(|p| p.name == *name);
+            let why = match p {
+                None => format!("names no input of `{}`{}", w.name, near(name, w.params.iter().map(|p| p.name.as_str()))),
+                Some(_) if had.contains(&name.as_str()) => "is there twice".to_string(),
+                Some(_) if claim.trim().is_empty() => "names no claim: `\"sub\"` is who they are".to_string(),
+                Some(p) if !claimed(&p.ty, self.f) => format!(
+                    "is {}: what a sign-in says of someone is a text, a number, a yes or no, one of a few words, or a list of these",
+                    crate::expr::type_name(&p.ty)
+                ),
+                Some(_) => {
+                    had.push(name);
+                    continue;
+                }
+            };
+            self.err(
+                line,
+                format!("{what}: `claims: {{ {name}: \"{claim}\" }}` {why}"),
+            );
         }
     }
 
