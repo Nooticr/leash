@@ -576,6 +576,8 @@ impl TestHost<'_> {
         // First the scripted tool calls, turn by turn, then the result.
         if calls {
             let mut calls = vec![];
+            let bare = |t: &crate::host::ToolSpec| script.calls.iter().any(|(n, _)| *n == t.name);
+            let exact = req.tools.iter().any(bare);
             for (i, (tool, args)) in script.calls.iter().enumerate() {
                 let mut obj = Map::new();
                 for (name, e) in args {
@@ -584,7 +586,7 @@ impl TestHost<'_> {
                 // Called by the name the model is shown, as a model would.
                 calls.push(ToolCall {
                     id: call_id(req.turn, i),
-                    name: crate::offered::to_model(self.file, tool),
+                    name: crate::offered::to_model(self.file, tool, exact),
                     args: Value::Object(obj),
                 });
             }

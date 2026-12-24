@@ -7861,7 +7861,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let spec = match self.file.contract(&full) {
                 // A workflow of the program: the model is told it is one,
                 // by its name and in a sentence after what it does.
-                Some(c) if self.file.offered_workflow(&full).is_some() => ToolSpec {
+                // (Not beside a `prompt:`: nothing is added to that.)
+                Some(c) if self.file.offered_workflow(&full).is_some() && !t.exact => ToolSpec {
                     name: crate::offered::shown(short),
                     description: crate::offered::described(&expr::described(c)),
                     schema: expr::contract_schema(c, self.file),
@@ -9184,7 +9185,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 } else {
                     format!(
                         "Call `{}` now: this task is done with it.",
-                        crate::offered::to_model(self.file, &owed[0])
+                        crate::offered::to_model(self.file, &owed[0], t.exact)
                     )
                 }));
                 continue;
@@ -9370,7 +9371,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         content: format!(
                             "Not yet: this task is done by calling {} first. Call it, then hand in the result.",
                             owed.iter()
-                                .map(|o| format!("`{}`", crate::offered::to_model(self.file, o)))
+                                .map(|o| format!("`{}`", crate::offered::to_model(self.file, o, t.exact)))
                                 .collect::<Vec<_>>()
                                 .join(" and ")
                         ),
@@ -9397,7 +9398,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 if self.file.full_tool(&call.name).is_none() {
                     let mut have: Vec<String> = task_tools
                         .iter()
-                        .map(|n| crate::offered::to_model(self.file, n))
+                        .map(|n| crate::offered::to_model(self.file, n, t.exact))
                         .collect();
                     if !skills.is_empty() {
                         have.push(crate::skills::LOAD.to_string());
@@ -10612,8 +10613,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 if in_words {
                     r.content = in_its_words(&r.content);
                 }
-                if !r.name.contains('.') && self.file.offered_workflow(&r.name).is_some() {
-                    let shown = crate::offered::shown(&r.name);
+                let shown = crate::offered::to_model(self.file, &r.name, t.exact);
+                if shown != r.name {
                     r.content = r
                         .content
                         .replace(&format!("`{}`", r.name), &format!("`{shown}`"));

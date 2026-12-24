@@ -66,9 +66,10 @@ pub fn own<'n>(file: &File, name: &'n str) -> &'n str {
 }
 
 /// The name the model is shown for a tool of a task: `workflow_` before a
-/// workflow of the program, any other as it is.
-pub fn to_model(file: &File, name: &str) -> String {
-    if !name.contains('.') && file.offered_workflow(name).is_some() {
+/// workflow of the program, any other as it is. Beside a `prompt:`, which goes
+/// to the model as it is written (`exact`), each has the name it has there.
+pub fn to_model(file: &File, name: &str, exact: bool) -> String {
+    if !exact && !name.contains('.') && file.offered_workflow(name).is_some() {
         shown(name)
     } else {
         name.to_string()

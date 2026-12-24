@@ -363,6 +363,8 @@ test "it is sent these words" {
 The model is sent that sentence, and nothing else. **For a `Text` or a `Text?`,
 what it answers in words is the result**, with no tool to call. With `tools:`
 it works until a turn that calls none, and that turn's words are the result.
+Each tool goes by the name you gave it, a [workflow of
+yours](ch04-03-calling.md) too.
 For any other type it hands the result in, as it does for a `goal`.
 
 The checks hold the answer all the same. The model does not know them before

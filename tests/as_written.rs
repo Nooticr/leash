@@ -403,3 +403,61 @@ test "two rounds" {
         }
     }
 }
+
+#[test]
+fn a_workflow_it_may_start_goes_by_its_own_name_and_words() {
+    let p = play(
+        "",
+        r#"
+/// Doubles a number.
+workflow double(n: Int) -> Text {
+  let twice = n * 2
+  return "{twice}"
+}
+main() -> Text {
+  agent: writer
+  task sum -> said: Text {
+    prompt: "Use double on 21."
+    tools: [double]
+    ensure said.exists
+  }
+  return said
+}"#,
+        vec![calls("double", json!({"n": 21})), words("It is 42.")],
+        json!({}),
+    );
+    assert_eq!(p.text(), "It is 42.");
+    let f = &p.asked[0]["tools"][0]["function"];
+    assert_eq!(f["name"], "double");
+    assert_eq!(f["description"], "Doubles a number.");
+    assert_eq!(p.asked[1]["messages"][2]["content"], "42");
+    // In a test, too.
+    let src = r#"
+use roles { owner }
+agent writer { provider: openai model: "m-1" }
+/// Doubles a number.
+workflow double(n: Int) -> Text {
+  let twice = n * 2
+  return "{twice}"
+}
+main() -> Text {
+  agent: writer
+  task sum -> said: Text {
+    prompt: "Use double on 21."
+    tools: [double]
+    ensure said.contains("42")
+  }
+  return said
+}
+test "it asks for it" {
+  run main() as owner
+  task sum calls double(n: 21) returns "42 it is"
+  expect result == "42 it is"
+  expect event tool.returned
+}
+"#;
+    let p = Program::parse(src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    for t in p.test() {
+        assert!(t.failures.is_empty(), "{:?}", t.failures);
+    }
+}

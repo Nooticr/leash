@@ -1453,7 +1453,7 @@ impl Writer<'_> {
                 .tools
                 .iter()
                 .flat_map(|e| &e.names)
-                .find(|n| crate::offered::to_model(self.file, n) == *tool)
+                .find(|n| crate::offered::to_model(self.file, n, false) == *tool)
                 .cloned()
                 .unwrap_or_else(|| tool.clone());
             if !plain_name(&known.replace("::", "_")) {

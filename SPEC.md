@@ -10791,7 +10791,8 @@ model turn at a time.
    `example`. **Where the result is a `Text` (or a `Text?`), what the model
    answers in words is the result**: there is no `submit`, no shape is asked
    of a server, and with tools the task ends at the first turn that calls
-   none. A result of another type is handed in as ever. Nothing else changes:
+   none. A tool goes by the name and the words the program gives it, a
+   workflow too (no `workflow_` before it). A result of another type is handed in as ever. Nothing else changes:
    each `ensure` and `should` holds the answer, a refusal is told at the next
    attempt, masks, marks on outside text, gates and limits apply.
 
