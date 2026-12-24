@@ -383,6 +383,11 @@ pub type Sink = std::sync::Arc<dyn Fn(&Piece) + Send + Sync>;
 pub static LINE_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub trait Host: Send {
+    /// Whether what a model writes is heard while it writes it
+    /// (`TurnRequest::begun`): a loop `as it comes` begins then.
+    fn hears_as_written(&self) -> bool {
+        false
+    }
     /// Another host of the same kind, to work side by side with this one.
     /// None: this host can only do one thing at a time, and loops marked
     /// `parallel` are then played one item after the other.

@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 
 mod again;
 mod call;
+mod coming;
 mod hold;
 mod kept;
 mod learn;
@@ -1151,6 +1152,9 @@ pub struct Runtime<'a, 'h> {
     others: others::Runs,
     /// The run a signal it had not taken began as this one ended.
     followed_by: Option<String>,
+    /// What the model of a task is writing, for the loop that goes through
+    /// it `as it comes`.
+    writing: Option<coming::Writing>,
     /// Where signals are kept for the runs that wait for them, what is told
     /// when this run leaves one there, and what a `watch` has seen.
     inbox: Option<Arc<dyn crate::inbox::Inbox + 'a>>,
@@ -1344,6 +1348,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             reacher: None,
             others: Arc::default(),
             followed_by: None,
+            writing: None,
             inbox: None,
             on_signal: None,
             beyond: None,
@@ -1645,6 +1650,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             reacher: self.reacher.clone(),
             others: self.others.clone(),
             followed_by: None,
+            writing: None,
             inbox: self.inbox.clone(),
             on_signal: self.on_signal.clone(),
             beyond: self.beyond.clone(),
@@ -4354,6 +4360,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
     fn steps(&mut self, steps: &'a [Step], addr: &str, path: &str, idx: &str) -> R<Flow> {
         // However these steps end, what stands around them is as it was.
         let apart = self.apart;
+        if let Some(i) = self.coming_at(steps) {
+            let r = self.steps_coming(i, steps, addr, path, idx);
+            self.apart = apart;
+            return r;
+        }
         let r = match self.debug.clone() {
             None => self.steps_played(steps, addr, path, idx),
             Some(d) => self.steps_debugged(&*d, steps, addr, path, idx),
@@ -5189,15 +5200,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         }
                     };
                     let wide = self.width_of(f)?;
+                    // Begun while the answer was being written, some of its
+                    // items may be of an answer that was refused.
+                    let numbers = self.pieces_numbered(f, &format!("{addr}{idx}"), &items);
+                    let lanes = numbers.as_ref().map_or(items.len(), |(_, of)| *of);
                     // From here the loop's steps exist in the plan, one set per item.
                     self.emit(
                         &format!("{addr}{idx}"),
                         path,
                         "loop.expanded",
                         f.seq as u32,
-                        json!({"seq": f.seq, "def": f.def, "over": f.var, "count": items.len(), "parallel": wide, "isolated": f.isolated.is_some()}),
+                        json!({"seq": f.seq, "def": f.def, "over": f.var, "count": lanes, "parallel": wide, "isolated": f.isolated.is_some()}),
                     );
                     let count = items.len();
+                    if let Some(numbers) = &numbers {
+                        self.pieces_left(f, numbers, (addr, path, idx));
+                    }
                     let need = self.first_of(f)?;
                     if let (Some(need), Some(width)) = (need, wide) {
                         self.first_items(f, items, need, width, addr, path, idx)?;
@@ -5487,6 +5505,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         for (i, item) in items.into_iter().enumerate() {
                             // Side by side as far as the program can tell.
                             self.notes_again(kept.as_deref().unwrap_or(&[]));
+                            let i = numbers.as_ref().map_or(i, |(n, _)| n[i]);
                             begun_at.push(i);
                             self.begin_item(&held, i);
                             let mut scope = carry(&left);
@@ -5524,7 +5543,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                     path,
                                     "item.skipped",
                                     key_of(&[&f.seq.to_string(), &i.to_string()]),
-                                    json!({"seq": f.seq, "def": f.def, "item": i, "of": count}),
+                                    json!({"seq": f.seq, "def": f.def, "item": i, "of": lanes}),
                                 ),
                                 // `break`: no item after this one is begun.
                                 // The loop's result is what was yielded so far.
@@ -5534,7 +5553,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                         path,
                                         "loop.broke",
                                         f.seq as u32,
-                                        json!({"seq": f.seq, "def": f.def, "item": i, "of": count}),
+                                        json!({"seq": f.seq, "def": f.def, "item": i, "of": lanes}),
                                     );
                                     break;
                                 }
@@ -9184,7 +9203,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let owed: Vec<String> = owed.into_iter().cloned().collect();
             let began = Instant::now();
             // What it writes is kept as it comes, where the program reads it.
-            let begun = self.file.asked.contains(&t.name).then(Default::default);
+            let begun: Option<Arc<Mutex<crate::work::Partial>>> = match &self.writing {
+                // A loop goes through it as it comes. Not where values are
+                // masked from the model: a piece would say `[email#1]`.
+                Some(w) if w.at == a && !sieve.masker.active() => {
+                    *w.partial.lock().unwrap_or_else(|e| e.into_inner()) = Default::default();
+                    let alone = task_tools.is_empty() && skills.is_empty();
+                    w.in_words.store(in_words && alone, Ordering::SeqCst);
+                    Some(w.partial.clone())
+                }
+                _ => self.file.asked.contains(&t.name).then(Default::default),
+            };
             let reply = if let Some(r) = &replayed {
                 Ok(turn_of(r))
             } else {
@@ -9207,7 +9236,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         given: given_s,
                         key: &key,
                         halt: &self.halt.clone(),
-                        begun: begun.as_ref(),
+                        begun: begun.as_deref(),
                         media: &task_media,
                         same: crate::host::Same {
                             opening: &opening,
@@ -9237,7 +9266,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // known to its provider only.
                     let lost = self.halted().is_some() && self.halt.lost();
                     let begun: Option<crate::work::Partial> =
-                        begun.and_then(|b: Mutex<_>| b.into_inner().ok());
+                        begun.and_then(|b| b.lock().ok().map(|b| b.clone()));
                     let so_far = begun.map(|b| b.said()).unwrap_or_default();
                     if lost || !so_far.is_empty() {
                         let ms = began.elapsed().as_millis() as i64;

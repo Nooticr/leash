@@ -392,6 +392,8 @@ workflow greet(it: Issue) -> Text {
 - **`on "issues" e: IssueEvent`** is the event, and what to read of it. GitHub sends
   some two hundred fields; the type names the ones you use, and the rest is
   dropped. A call without them is refused with a `422` that says what is missing.
+  The type is read before `where`, so a field that some of the events leave out is
+  `Text?`: Slack sends no `text` with a message that was deleted.
 - **`where`** leaves out what you do not want: here, an issue that is edited or
   closed. The first line that fits is played. A call that no line hears gets a
   `200`, since a service that hears errors ends by not calling any more.

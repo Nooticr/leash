@@ -393,6 +393,22 @@ pub fn begun_value(cut: &str) -> Option<Value> {
     }
 }
 
+/// Whether the value at `path` of a result being handed in as JSON is whole:
+/// its closing quote, bracket or brace has come.
+pub fn begun_whole(cut: &str, out: &str, path: &[&str]) -> bool {
+    let at = |before: &[&str]| {
+        let mut c = Cut {
+            rest: cut.trim_start(),
+        };
+        c.at(&[before, path].concat())
+    };
+    // `{"answer": ...}`, the same in a call written out, or the bare record.
+    [&[out][..], &["args", out], &["args"], &[]]
+        .into_iter()
+        .find_map(at)
+        .unwrap_or(false)
+}
+
 /// JSON read from its beginning as far as it goes.
 struct Cut<'a> {
     rest: &'a str,
@@ -437,6 +453,29 @@ impl Cut<'_> {
             .filter(|n| body.is_char_boundary(*n))
             .find_map(|n| serde_json::from_str(&format!("\"{}\"", &body[..n])).ok())?;
         Some((so_far, false))
+    }
+
+    /// Whether the value at `path` is whole, if it has begun.
+    fn at(&mut self, path: &[&str]) -> Option<bool> {
+        let Some((first, rest)) = path.split_first() else {
+            return self.value(0).map(|(_, whole)| whole);
+        };
+        if !self.eat('{') {
+            return None;
+        }
+        while let Some((name, true)) = self.text() {
+            if !self.eat(':') {
+                return None;
+            }
+            if name == *first {
+                return self.at(rest);
+            }
+            if !self.value(0)?.1 {
+                return None;
+            }
+            self.eat(',');
+        }
+        None
     }
 
     /// A value, and whether it is whole.

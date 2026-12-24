@@ -3183,7 +3183,9 @@ impl<'a> Typer<'a> {
                 | Type::Model3D
                 | Type::File,
             ) => Some(Type::List(Box::new(Type::Text))),
-            ("paragraphs" | "headings", Type::Text) => Some(Type::List(Box::new(Type::Text))),
+            ("paragraphs" | "sentences" | "headings", Type::Text) => {
+                Some(Type::List(Box::new(Type::Text)))
+            }
             // The number a text spells, or none.
             ("int", Type::Text) => Some(Type::Optional(Box::new(Type::Int))),
             ("int", Type::Int) => Some(Type::Int),
@@ -6325,6 +6327,10 @@ impl<'a> Typer<'a> {
             Step::For(f) => {
                 let item = match self.expr(&f.iter, scopes, &mut vec![], f.line) {
                     Some(Type::List(inner)) => Some(*inner),
+                    Some(Type::Map(_)) if f.coming => {
+                        self.err(f.line, "`as it comes` goes through a list or the pieces of a text: what a map holds is known once it is whole".into());
+                        None
+                    }
                     // A map: each key with its value, `for (k, v) in m`.
                     Some(Type::Map(inner)) => Some(Type::Tuple(vec![Type::Text, *inner])),
                     Some(other) => {

@@ -389,7 +389,9 @@ fn read_of(f: &ast::File, t: &Type, name: &str) -> Option<Type> {
         ("exists", _) => Some(Type::Bool),
         ("len" | "words" | "int", _) => Some(Type::Int),
         ("lower" | "upper" | "trim" | "host" | "is", _) => Some(Type::Text),
-        ("lines" | "paragraphs" | "headings", _) => Some(Type::List(Box::new(Type::Text))),
+        ("lines" | "paragraphs" | "sentences" | "headings", _) => {
+            Some(Type::List(Box::new(Type::Text)))
+        }
         ("reverse" | "unique" | "sort", Type::List(_)) => Some(t.clone()),
         ("first" | "last", Type::List(inner)) => Some((**inner).clone()),
         (n, Type::Tuple(parts)) => n.parse::<usize>().ok().and_then(|i| parts.get(i)).cloned(),
@@ -494,6 +496,7 @@ fn members(f: &ast::File, t: &Type, out: &mut Out) {
                 ("trim", "Text"),
                 ("lines", "List<Text>"),
                 ("paragraphs", "List<Text>"),
+                ("sentences", "List<Text>"),
                 ("headings", "List<Text>"),
                 ("host", "Text"),
                 ("int", "Int"),

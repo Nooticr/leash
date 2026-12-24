@@ -5730,6 +5730,54 @@ There is no `while`: a loop has no variable to change, so the only thing a
 with `previous` is a `while` that can end, and an `fn` that calls itself is a
 loop in pure code.
 
+### An answer gone through while it is written: `as it comes`
+
+A loop that stands right after a task may begin before the task has ended:
+
+```
+task answer -> reply: Text {
+  goal: "Answer {question} in a few sentences."
+  ensure reply.words < 120
+}
+for s in reply.sentences as it comes {
+  call speak(text: s) -> said: Text
+}
+```
+
+Each sentence is played as soon as it is whole, while the model writes the
+next. What it goes through is `.sentences`, `.lines` or `.paragraphs` of a
+text, or a list: the answer itself or a field of it (`plan.steps`), one item
+as soon as the next begins or the list is closed. The items are played one
+after the other, in order; `previous(name)`, `yield`, `break` and `continue`
+mean what they mean in any loop. There is no `parallel`, `first` or
+`isolated`.
+
+**What comes has passed no check.** The `ensure`s of a task are of its whole
+answer. So the compiler refuses in such a loop, and in what it runs, a tool
+that acts `once`, a question to a person and a wait for a signal: they belong
+in a loop after it. The answer itself (`reply`) cannot be read in it either.
+Nor can the loop follow a task with a `best of`, or with a `fix:`, whose
+answer is another once it is whole.
+
+**When the answer is refused**, and another is written, the items that say
+the same at the same place stand. From the first that differs on, the new
+ones are played, and those before them are left behind: the value of the loop
+is what the items of the accepted answer yielded, and `loop.enough` says which
+those are. An item left behind is not undone. The same holds when the process
+dies and the model is asked again: what was done for a sentence that comes
+again is not done twice.
+
+**When an item fails**, the task is stopped with it and the run fails, as in
+any loop. When the task fails, the loop is stopped.
+
+It is the loop after the task, begun early, and nothing else changes: a test
+plays the task and then the loop, a run played again reads both back, and the
+loop begins once the answer is whole where nothing is heard of it before: an
+answer of a tool (`answer:`), a result given again (`reuse:`), an `http` or
+`remote` agent, a text written without `submit`, and an agent whose policy
+masks values, since a piece would hold a placeholder. The journal has
+`item.came` for each item begun before the answer was whole.
+
 ### A workflow that runs itself: `depth`
 
 A run is the walk along a plan made when the program is compiled, with an
@@ -6112,6 +6160,7 @@ a text of three pages is its plan:
 | Written | Gives |
 |---|---|
 | `text.paragraphs` | what blank lines set apart, as a list |
+| `text.sentences` | its sentences, each with the mark it ends with; the end of a line ends one. `Dr. Smith`, `3.5` and `e.g. this` are not cut |
 | `text.headings` | the titles of its headings (`## Risks` is `"Risks"`), in order |
 | `text.section("Risks")` | what stands under that heading, up to the next of its rank or above; `""` when there is none |
 | `text.pieces(n)` | the text in pieces of at most `n` words |
@@ -12244,7 +12293,8 @@ outside. No server of yours stands between.
 - *What it says.* The first line whose event and `where` fit is played, and no
   other. The body is held to the line's type, which names what is read of it:
   what the service sends beside is dropped. A body that does not fit is a `422`
-  with the reason, which the service shows its owner. `on any` hears every event,
+  with the reason, which the service shows its owner. The type is read before
+  the `where`: a field that some events of that name leave out is optional. `on any` hears every event,
   and `on "opened", "reopened" e: …` either. A call no line hears is a `200` with
   `{"heard": false}`: a service that hears an error sends again, and then stops.
 - *Once.* A service that has no answer in time sends the call again. The delivery's

@@ -300,7 +300,10 @@ impl Walker<'_> {
 
     /// Walks steps in plan order. `after` is where the previous step ended.
     fn steps(&mut self, steps: &[Step], addr: &str, idx: &str, mut after: usize) -> usize {
+        // Where the step before the one looked at could begin.
+        let mut before = after;
         for s in steps {
+            let ahead = std::mem::replace(&mut before, after);
             // Left by a `break` or a `continue`, or by a `return`: what
             // follows in the item, or the workflow, was never to be played.
             if self.left.is_some() {
@@ -531,6 +534,8 @@ impl Walker<'_> {
                             // Items may run side by side: each starts where
                             // the loop started, and the loop ends with the last.
                             let mut end = after;
+                            // `as it comes`: it began beside its task.
+                            let start = if f.coming { ahead } else { after };
                             let enough = self.decided.get(&(format!("{addr}{idx}"), f.seq as u64));
                             let enough = enough.cloned();
                             for i in 0..count {
@@ -543,7 +548,7 @@ impl Walker<'_> {
                                 // `first N`, wherever it had got to.
                                 let owed = !aside && enough.as_ref().is_none_or(|e| e.contains(&i));
                                 let item = format!("{idx}[{i}]");
-                                end = end.max(self.lane(&f.steps, addr, &item, after, owed));
+                                end = end.max(self.lane(&f.steps, addr, &item, start, owed));
                                 // After a `break` no item is begun.
                                 if self.left.take() == Some(true) {
                                     break;

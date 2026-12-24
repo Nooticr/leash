@@ -263,7 +263,7 @@ fn find(name: &str, on: On) -> Option<&'static M> {
 /// The language's own methods that take no value and were first written
 /// as fields: each may be written with `()` or without, as the members
 /// are (`s.len` or `s.len()`).
-pub const FIELDS: [&str; 19] = [
+pub const FIELDS: [&str; 20] = [
     "len",
     "words",
     "numbers",
@@ -272,6 +272,7 @@ pub const FIELDS: [&str; 19] = [
     "trim",
     "lines",
     "paragraphs",
+    "sentences",
     "headings",
     "int",
     "reverse",
@@ -537,6 +538,7 @@ fn plain_names(t: &Type) -> &'static [&'static str] {
             "trim",
             "numbers",
             "paragraphs",
+            "sentences",
             "headings",
             "int",
             "host",

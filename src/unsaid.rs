@@ -126,8 +126,9 @@ fn steps<'a>(
             Step::For(f) => {
                 flush(depth, notes, out);
                 out.push(format!(
-                    "{pad}for {} in …{}{}{}",
+                    "{pad}for {} in …{}{}{}{}",
                     f.var,
+                    if f.coming { " as it comes" } else { "" },
                     f.parallel
                         .as_ref()
                         .map(|n| format!(" parallel {n}"))
@@ -152,6 +153,10 @@ fn steps<'a>(
                     (Some(n), None) => {
                         out.push(format!("{pad}    up to {n} items at a time; what they yield is kept in the order of the list,"));
                         out.push(format!("{pad}    whichever ends first; once an item fails, no new one begins and the loop fails"));
+                    }
+                    (None, None) if f.coming => {
+                        out.push(format!("{pad}    one piece after the other, each as soon as it is written, before any check of the answer;"));
+                        out.push(format!("{pad}    when the answer is refused, from the first piece that differs on the new ones are played; once one fails, the loop and the task fail"));
                     }
                     (None, None) => out.push(format!(
                         "{pad}    one item after the other, in the order of the list; once an item fails, the loop fails"

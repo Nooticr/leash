@@ -129,6 +129,7 @@ as deep as its data is worked out by a function.
 | Continue as new | `begin again(input: value)` |
 | A schedule for each person | `wait until`, then `begin again(day: day.add_days(1))` |
 | Person in the loop, who may say no and why | [`approve … refused skip`](ch09-02-approvals.md): the agent hears the reason and goes on |
+| Pipeline over a stream | [`for s in reply.sentences as it comes`](ch03-05-control-flow.md#an-answer-as-it-is-written): each sentence is spoken, sent or translated while the next is written |
 | Sliding window | `for x in xs parallel n { … }`, where `n` may be an input |
 | Early answer | [`return`](ch04-01-declaring.md) in a branch |
 

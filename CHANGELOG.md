@@ -67,6 +67,12 @@ its name alone (`Accept`), also by a model.
 **What is given up is closed.** The losing way of a `race` and a step past its `within` close their connections, so a model stops writing
 what nobody reads. `within` holds `fetch_page` and `web_search` too. An address a caller gave that is refused fails at once: it was tried six times.
 
+**An answer is gone through while it is written: `for s in reply.sentences as it comes { … }`.** Right after a task, the loop begins
+on each sentence, line, paragraph or list item as soon as it is whole, while the model writes the next: a voice says the first
+sentence without waiting for the last. What comes has passed no `ensure` yet, so the compiler refuses in it what acts `once`, and questions
+to a person. If the answer is refused, what the next one says too is not done again. A test plays the task, then the loop. And a text
+has `.sentences`.
+
 **A limit may have what goes over it wait: `limit turns 60 per 1m else wait`.** A model's turn or a call that does not fit the
 window goes out when there is room, counted for all runs together, and nothing fails. The wait is on the journal, a long one parks
 the run, and `leash status` says under which limit it waits. What can never fit is refused at once, as before.

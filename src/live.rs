@@ -3469,6 +3469,9 @@ impl Host for LiveHost {
     fn hold_long_waits(&mut self, on: bool) {
         self.hold_waits = on;
     }
+    fn hears_as_written(&self) -> bool {
+        true
+    }
     fn fork(&self) -> Option<Box<dyn Host + '_>> {
         // Its own connections and its own tool sessions; nothing is shared.
         Some(Box::new(self.clone()))

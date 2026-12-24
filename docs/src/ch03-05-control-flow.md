@@ -537,13 +537,66 @@ stops the rest. [Side by side, and whichever comes
 first](ch11-05-side-by-side.md) covers it with `parallel { … }`, for
 different steps at once, and `race`, which goes on with the first to end.
 
+### An answer as it is written
+
+An agent takes a few seconds to write an answer, and somebody who listens to it
+waits for the last word before hearing the first. `as it comes` begins the
+loop while the model is still writing:
+
+*Listing 3-50: each sentence is spoken while the next is written (voice/main.leash)*
+
+```leash
+agent helper { provider: anthropic  model: "claude-haiku-5-5"  key: ANTHROPIC_API_KEY }
+
+api speaker {
+  url: "https://speaker.example.com"
+  tool speak(text: Text) -> Text  post "/speak"  "Says a text aloud."
+}
+
+main(question: Text) -> Int {
+  agent: helper
+  task answer -> reply: Text {
+    goal: "Answer in three short sentences: {question}"
+    ensure reply.sentences.len == 3
+  }
+  spoken = for s in reply.sentences as it comes {
+    call speak(text: s) -> said: Text
+    yield s
+  }
+  return spoken.len
+}
+
+test "each sentence is spoken" {
+  run main(question: "Why is the sky blue?")
+  task answer returns "Air scatters light. Blue light is scattered most. So we see blue."
+  tool speak returns "ok"
+  expect called speak 3 times
+  expect result == 3
+}
+```
+
+The loop stands right after the task. It goes through `.sentences`, `.lines` or
+`.paragraphs` of a text, or through a list that is the answer or a field of it:
+with `for step in plan.steps as it comes`, work on the first step begins while
+the agent is still writing the third.
+
+> **What comes has not been checked.** The `ensure`s read the answer once it is
+> whole. If they refuse it, the sentences already spoken stay spoken: those the
+> next answer begins with are not said again, and the loop goes on from the first
+> one that differs. So the compiler refuses a tool that acts `once` in such a loop,
+> and a question to a person. A payment waits for the whole answer.
+
+Everything else is as in any loop, and a test plays the task and then the
+loop. A run that dies in the middle and is taken up again says no sentence
+twice, if the model writes the same one again.
+
 ## `repeat`
 
 `for` goes over a list that is known when the loop starts. Sometimes the
 number of rounds is not known: shorten a draft until it is under a hundred
 words, pay a balance until nothing is left. That is `repeat`:
 
-*Listing 3-50: a loop that ends when a condition holds (balance/main.leash)*
+*Listing 3-51: a loop that ends when a condition holds (balance/main.leash)*
 
 ```leash
 main(balance_cents: Int = 10000, monthly_cents: Int = 3000) {
@@ -586,7 +639,7 @@ The forms:
 `repeat up to N until` plays at most N rounds. If the condition still does
 not hold after the Nth, the workflow fails, and says so:
 
-*Listing 3-51: a loop with at most five rounds (double/main.leash)*
+*Listing 3-52: a loop with at most five rounds (double/main.leash)*
 
 ```leash
 main(start_cents: Int = 1000) {
@@ -639,7 +692,7 @@ computes may take up to 1 000 000 rounds; one whose body calls a model, a
 tool or a person, up to 1 000. Past that, the run fails, and says which
 limit it reached. A program sets its own limit in a `policy` block:
 
-*Listing 3-52: a loop that never ends, held by the policy (forever/main.leash)*
+*Listing 3-53: a loop that never ends, held by the policy (forever/main.leash)*
 
 ```leash
 policy {
@@ -674,7 +727,7 @@ of recursion you met in [Functions](ch03-03-functions.md#recursion)); the
 Leash has no `while` loop, and the compiler answers one with the two loops
 there are:
 
-*Listing 3-53: a `while` loop (balance/main.leash)*
+*Listing 3-54: a `while` loop (balance/main.leash)*
 
 ```leash,fails
 main(balance_cents: Int = 10000, monthly_cents: Int = 3000) {

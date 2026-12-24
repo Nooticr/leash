@@ -175,7 +175,7 @@
   (#eq? @keyword "as"))
 (for_expression
   (identifier) @keyword.repeat
-  (#any-of? @keyword.repeat "parallel" "first" "limit" "isolated" "as" "until"))
+  (#any-of? @keyword.repeat "parallel" "first" "limit" "isolated" "as" "it" "comes" "until"))
 ((identifier) @variable.builtin
   (#any-of? @variable.builtin "result" "today" "now" "case" "round" "previous" "failure" "source"))
 

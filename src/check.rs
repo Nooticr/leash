@@ -99,7 +99,7 @@ pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 138] = [
+pub const EVENT_KINDS: [&str; 139] = [
     "run.shown",
     "run.looked",
     "run.stopped",
@@ -218,6 +218,7 @@ pub const EVENT_KINDS: [&str; 138] = [
     "candidate.picked",
     "loop.expanded",
     "item.failed",
+    "item.came",
     "item.skipped",
     "loop.broke",
     "loop.tripped",
@@ -4685,6 +4686,131 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `for s in answer.sentences as it comes`: right after the task that
+    /// gives `answer`, over pieces of it as they are written, and doing with
+    /// them nothing that waits for the whole.
+    fn as_it_comes(&mut self, f: &'a For, before: Option<&'a Step>) {
+        if !f.coming {
+            return;
+        }
+        fn root(e: &Expr) -> Option<&str> {
+            match e {
+                Expr::Var(n) => Some(n),
+                Expr::Field(o, _) => root(o),
+                _ => None,
+            }
+        }
+        let Some(of) = root(&f.iter) else {
+            return self.err(f.line, "`as it comes` goes through the answer as it is written, with nothing worked out of it: `answer.sentences`, `answer.lines`, `answer.paragraphs`, or a list that is the answer or a field of it (`plan.steps`)".into());
+        };
+        let t = match before {
+            Some(Step::Task(t)) if t.out_name == of => t,
+            _ => {
+                return self.err(f.line, format!("`as it comes` begins while an agent is writing `{of}`: the loop stands right after the task that gives it, `write(question) -> {of}`"));
+            }
+        };
+        // A field at a time, and at the end what a text is cut into.
+        let (mut names, mut e) = (vec![], &f.iter);
+        while let Expr::Field(o, name) = e {
+            names.insert(0, name.as_str());
+            e = o;
+        }
+        let mut ty = Some(&t.out_type);
+        for (i, name) in names.iter().enumerate() {
+            let field = match ty {
+                Some(Type::Named(n)) => self
+                    .f
+                    .type_decl(n)
+                    .and_then(|d| d.fields.iter().find(|(k, _)| k == name).map(|(_, ty)| ty)),
+                _ => None,
+            };
+            let cut = matches!(*name, "sentences" | "lines" | "paragraphs");
+            if field.is_none() && !(cut && i + 1 == names.len() && ty == Some(&Type::Text)) {
+                // Of `.sentences.sort`, the second.
+                let name = names.get(i + 1).filter(|_| cut).unwrap_or(name);
+                self.err(f.line, format!("`.{name}` is worked out of the whole of `{of}`, and `as it comes` begins while it is being written: go through `.sentences`, `.lines` or `.paragraphs` of a text, or a list that is the answer or a field of it"));
+                break;
+            }
+            ty = field;
+        }
+        if t.best.is_some() {
+            self.err(f.line, format!("`{}` writes several answers and one of them is picked: there is none to go through `as it comes`", t.name));
+        }
+        if let Some((_, src)) = t.fixes.first() {
+            self.err(f.line, format!("`fix: {src}` changes the answer of `{}` once it is whole: a loop `as it comes` would have begun on another. Do it in the loop, to each piece", t.name));
+        }
+        if let Some((line, what)) = self.too_early(&f.steps, &mut HashSet::new()) {
+            self.err(line, format!("{what}, and what comes has passed no check yet: the `ensure`s of `{}` are of the whole answer. Do it in a loop after this one, without `as it comes`", t.name));
+        }
+    }
+
+    /// What these steps do that cannot be done on a word no check has seen:
+    /// what is done once and not taken back, and what a person is asked.
+    fn too_early(&self, steps: &'a [Step], seen: &mut HashSet<&'a str>) -> Option<(usize, String)> {
+        let once = |n: &str| self.f.is_once(n);
+        for s in steps {
+            let found = match s {
+                Step::Call(c) if once(&c.tool) => {
+                    Some((c.line, format!("`{}` is done `once`", c.tool)))
+                }
+                Step::Task(t) => t.tools.iter().find(|n| once(n)).map(|n| {
+                    (
+                        t.line,
+                        format!("`{}` may call `{n}`, that is done `once`", t.name),
+                    )
+                }),
+                Step::Ask(a) => Some((a.line, "a person is asked here".to_string())),
+                Step::WaitSignal(w) => Some((w.line, format!("`{}` is waited for here", w.signal))),
+                Step::Run(r) if seen.insert(&r.target) => self
+                    .f
+                    .workflow(&r.target)
+                    .and_then(|w| self.too_early(&w.body.steps, seen))
+                    .map(|(_, what)| (r.line, format!("in `{}`, {what}", r.target))),
+                Step::Workflow(w) => self.too_early(&w.body.steps, seen),
+                _ => None,
+            };
+            let within = || s.blocks().into_iter().find_map(|b| self.too_early(b, seen));
+            if let Some(found) = found.or_else(within) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    /// The steps of a loop `as it comes`: the answer it goes through is not
+    /// there yet.
+    fn piece_by_piece(
+        &mut self,
+        f: &'a For,
+        scopes: &mut Scopes,
+        body: impl FnOnce(&mut Self, &mut Scopes),
+    ) {
+        let mut of = &f.iter;
+        while let Expr::Field(o, _) = of {
+            of = o;
+        }
+        let Expr::Var(of) = of else {
+            return body(self, scopes);
+        };
+        if !f.coming || *of == f.var {
+            return body(self, scopes);
+        }
+        let had: Vec<bool> = scopes.iter_mut().map(|s| s.remove(of)).collect();
+        let before = self.errs.len();
+        body(self, scopes);
+        for (s, had) in scopes.iter_mut().zip(had) {
+            if had {
+                s.insert(of.clone());
+            }
+        }
+        let unmade = format!("`{of}` is read before anything produces it");
+        for e in &mut self.errs[before..] {
+            if let Some((at, _)) = e.split_once(&unmade) {
+                *e = format!("{at}`{of}` is still being written here: a loop `as it comes` reads the piece it is given, `{}`, and the steps after it read the whole", f.var);
+            }
+        }
+    }
+
     /// A failure policy must end with a human hearing about it.
     /// The agents a task would go round for ever: each one's own `on fail`
     /// hands it to the next, and the last hands it back to the first.
@@ -5377,7 +5503,10 @@ impl<'a> Checker<'a> {
                 );
             }
         }
-        for s in steps {
+        for (i, s) in steps.iter().enumerate() {
+            if let Step::For(f) = s {
+                self.as_it_comes(f, i.checked_sub(1).map(|i| &steps[i]));
+            }
             match s {
                 Step::Task(t) => self.task(t, scopes, inh),
                 Step::Workflow(w) => {
@@ -6205,7 +6334,9 @@ impl<'a> Checker<'a> {
                     if f.first.is_some() && f.parallel.is_some() {
                         self.given_up = Some("a `for ... parallel ... first`");
                     }
-                    self.steps(&f.steps, scopes, inh, true);
+                    self.piece_by_piece(f, scopes, |own, scopes| {
+                        own.steps(&f.steps, scopes, inh, true)
+                    });
                     self.given_up = given_up;
                     self.leave.pop();
                     self.loops.pop();

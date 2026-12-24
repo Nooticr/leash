@@ -171,6 +171,7 @@ anywhere else: a value may be called `note` or `limit`.
 | `with` | what a judge is shown besides the text | [Judges](ch06-03-judges.md) |
 | `cascade` | judges asked one after another | [Judges](ch06-03-judges.md) |
 | `isolated` | `for … isolated as`: a loop whose items fail alone | [Control flow](ch03-05-control-flow.md) |
+| `as it comes` | `for s in reply.sentences as it comes`: a loop that begins while the answer is still being written | [Control flow](ch03-05-control-flow.md#an-answer-as-it-is-written) |
 | `trip`, `never` | `for … isolated as lost trip 5`: when failures stop the loop and fail the run (never, unless said) | [Control flow](ch03-05-control-flow.md) |
 | `work` | `work(look)`: what the agent of that task did: its calls, its log, and how far its answer had got | [Several agents](ch05-03-variants.md#what-the-one-before-did-worktask) |
 | `previous`, `round` | what a name was the round before; the round's number | [Control flow](ch03-05-control-flow.md) |

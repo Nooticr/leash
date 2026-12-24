@@ -208,6 +208,9 @@ fn field_of(v: &Value, name: &str) -> Result<Value, String> {
         ("paragraphs", Value::String(s)) => {
             Value::Array(paragraphs(s).into_iter().map(Value::String).collect())
         }
+        ("sentences", Value::String(s)) => {
+            Value::Array(sentences(s, true).into_iter().map(Value::String).collect())
+        }
         ("headings", Value::String(s)) => Value::Array(
             s.lines()
                 .filter_map(heading)
@@ -2826,6 +2829,88 @@ pub fn paragraphs(s: &str) -> Vec<String> {
         } else {
             held.push(line);
         }
+    }
+    out
+}
+
+/// A text's sentences, each with the mark it ends with, and a line's end
+/// ends one: `Dr. Smith`, `3.5` and `e.g. this` are not cut. Of a text that
+/// goes on (`whole` false), those that have surely ended.
+pub fn sentences(text: &str, whole: bool) -> Vec<String> {
+    // Before a name, and before a number.
+    const SHORT: [&str; 20] = [
+        "mr", "mrs", "ms", "dr", "prof", "st", "mme", "mlle", "vs", "e.g", "i.e", "z.b", "d.h",
+        "approx", "ca", "cf", "hr", "fr", "mt", "gen",
+    ];
+    const NUMBERED: [&str; 9] = ["no", "nr", "fig", "art", "vol", "p", "pp", "ch", "sec"];
+    let chars: Vec<char> = text.chars().collect();
+    let (mut out, mut from, mut i): (Vec<String>, usize, usize) = (vec![], 0, 0);
+    let mut end = |from: &mut usize, to: usize| {
+        let s: String = chars[*from..to].iter().collect();
+        if !s.trim().is_empty() {
+            out.push(s.trim().to_string());
+        }
+        *from = to;
+    };
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\n' {
+            end(&mut from, i + 1);
+            i += 1;
+            continue;
+        }
+        let wide = matches!(c, '。' | '！' | '？');
+        if !wide && !matches!(c, '.' | '!' | '?' | '…') {
+            i += 1;
+            continue;
+        }
+        let closes = |c: &char| ".!?…。！？\"'”’»)]」".contains(*c);
+        let after = i + chars[i..].iter().take_while(|c| closes(c)).count();
+        // What is not there yet may still say that it goes on.
+        let Some(next) = chars.get(after) else { break };
+        if wide {
+            end(&mut from, after);
+            i = after;
+            continue;
+        }
+        if !next.is_whitespace() {
+            i = after;
+            continue;
+        }
+        let gap = chars[after..].iter().take_while(|c| c.is_whitespace());
+        let line_ends = gap.clone().any(|c| *c == '\n');
+        let Some(next) = chars.get(after + gap.count()) else {
+            match line_ends {
+                true => {
+                    i = after;
+                    continue;
+                }
+                false => break,
+            }
+        };
+        let start = chars[from..i].iter().rposition(|c| c.is_whitespace());
+        let word: String = chars[start.map_or(from, |s| from + s + 1)..i]
+            .iter()
+            .collect();
+        let word = word.trim_start_matches(['(', '"', '“', '[']).to_lowercase();
+        let alone = after == i + 1 && c == '.';
+        let goes_on = alone
+            && (SHORT.contains(&word.as_str())
+                || (NUMBERED.contains(&word.as_str()) && next.is_ascii_digit())
+                // An initial, and the number of an item at its line's start.
+                || (word.chars().count() == 1 && word != "i" && word.chars().all(char::is_alphabetic))
+                || (start.is_none_or(|s| chars[from..from + s].iter().all(|c| c.is_whitespace()))
+                    && !word.is_empty()
+                    && word.chars().all(|c| c.is_ascii_digit())));
+        if !line_ends && (goes_on || next.is_lowercase()) {
+            i = after;
+            continue;
+        }
+        end(&mut from, after);
+        i = after;
+    }
+    if whole {
+        end(&mut from, chars.len());
     }
     out
 }

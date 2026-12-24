@@ -3114,6 +3114,9 @@ pub struct For {
     /// something, and those still under way are stopped.
     pub first: Option<Expr>,
     pub first_src: String,
+    /// `as it comes`: what it goes through is read from an answer that is
+    /// still being written (`crate::runtime`, `coming.rs`).
+    pub coming: bool,
     pub steps: Vec<Step>,
     pub line: usize,
     pub seq: usize,

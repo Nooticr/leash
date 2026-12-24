@@ -901,7 +901,7 @@ A method with nothing to give may be written with or without `()`:
 | `.add_months(n)`, `.add_years(n)`, `.add_workdays(n)`, `.workdays_until(other)`, `.is_weekend`, `.month_start`, `.month_end`, `.week_start`, `.year_of`, `.month_of`, `.day_of`, `.iso_week`, `.moment_at("09:00", zone)`, `.formatted(pattern)` | on a date `YYYY-MM-DD` ([Time](std/time.md)) |
 | `.is_moment`, `.add_minutes(n)`, `.add_hours(n)`, `.minutes_until(other)`, `.seconds_until(other)`, `.is_before(other)`, `.day_in(zone)`, `.time_in(zone)`, `.next_at("02:00", zone)` | on a moment `2027-01-01T23:30:00Z`, as `started` is |
 | `.to_upper`, `.to_lower` | `Text` |
-| `.paragraphs`, `.headings`, `.section(title)`, `.pieces(n)` | see [Large texts](#large-texts) |
+| `.paragraphs`, `.sentences`, `.headings`, `.section(title)`, `.pieces(n)` | see [Large texts](#large-texts) |
 | `.matches(p)` | `Bool`: a pattern (a regular expression) is found in it |
 | `.find_all(p)`, `.captures(p)`, `.split_by(p)` | `List<Text>`: the pieces a pattern finds (its first group when it has one), the groups where it is first found, the pieces between |
 | `.capture(p)` | `Text?`: the first group where the pattern is first found |
@@ -1050,6 +1050,7 @@ main(numbers: List<Int> = []) {
 |---|---|
 | `text.pieces(n)` | the text in pieces of at most `n` words, cut between paragraphs where it can |
 | `text.paragraphs` | what blank lines set apart |
+| `text.sentences` | its sentences, each with the mark it ends with; the end of a line ends one |
 | `text.headings` | the titles of its Markdown headings, in order |
 | `text.section("Risks")` | what stands under that heading; `""` when there is none |
 
@@ -4293,6 +4294,7 @@ main {
   <steps>
   yield <value>
 }
+[<name> =] for <item> in <answer>[.sentences | .lines | .paragraphs] as it comes { ... }
 for (<a>, <b>) in <list of tuples> { ... }
 ```
 
@@ -4319,6 +4321,14 @@ yields, in the order of the list, whatever order they finish in.
   row, `trip P%` of the items that ended (once five have). When it trips,
   no item after is begun, `loop.tripped` is written and the run fails.
   Without it (or with `trip never`) every failure is set aside.
+- `as it comes`: right after a task, the loop begins while its answer is
+  still being written: each sentence, line, paragraph or list item is played
+  as soon as it is whole, one after the other. What comes has passed no check
+  yet, so a tool that acts `once`, a question to a person and a wait for a
+  signal are refused in it. If the answer is then refused, the items that say
+  the same stand, and from the first that differs on the new ones are played.
+  A test plays the task, then the loop. See [Control
+  flow](ch03-05-control-flow.md#an-answer-as-it-is-written).
 
 There is no `while`: see [repeat](#repeat).
 
@@ -4344,7 +4354,7 @@ main(names: List<Text> = ["Ana", "Louis", "Mia"]) {
 }
 ```
 
-[SPEC §6](https://github.com/nooticr/leash/blob/main/SPEC.md#6-order-loops-and-branches), [SPEC §6, isolated as](https://github.com/nooticr/leash/blob/main/SPEC.md#items-that-fail-alone-isolated-as)
+[SPEC §6](https://github.com/nooticr/leash/blob/main/SPEC.md#6-order-loops-and-branches), [SPEC §6, isolated as](https://github.com/nooticr/leash/blob/main/SPEC.md#items-that-fail-alone-isolated-as), [SPEC §6, as it comes](https://github.com/nooticr/leash/blob/main/SPEC.md#an-answer-gone-through-while-it-is-written-as-it-comes)
 
 ### repeat
 

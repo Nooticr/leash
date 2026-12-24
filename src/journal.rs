@@ -2394,6 +2394,10 @@ pub fn fmt_event(ev: &Value) -> String {
         "handler.called" => format!("{}: call {}", s(&d["hook"]), s(&d["handler"])),
         "hook.fired" => format!("{}: log {}", s(&d["hook"]), s(&d["log"])),
         "loop.expanded" => format!("{} x {}", d["count"], s(&d["over"])),
+        "item.came" => format!(
+            "item {}, before the answer was whole",
+            d["item"].as_u64().unwrap_or(0) + 1
+        ),
         "loop.broke" => left_early(d, "broke"),
         "item.skipped" => left_early(d, "skipped"),
         "race.won" | "race.failed" | "loop.enough" | "race.settled" => race_told(ev),
@@ -2489,7 +2493,14 @@ pub fn race_told(ev: &Value) -> String {
                 .flatten()
                 .map(|i| from_1(i).to_string())
                 .collect();
-            format!("item {} of {}: enough", items.join(", "), d["of"])
+            match d["came"] == true {
+                true => format!(
+                    "item {} of {} begun: the answer's",
+                    items.join(", "),
+                    d["of"]
+                ),
+                false => format!("item {} of {}: enough", items.join(", "), d["of"]),
+            }
         }
         _ => match d["back"].as_array().map_or(0, |b| b.len()) {
             0 => "the others have ended".to_string(),

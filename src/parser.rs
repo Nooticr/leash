@@ -9878,6 +9878,7 @@ impl<'s> Parser<'s> {
             trip: Trip::Never,
             first: None,
             first_src: String::new(),
+            coming: false,
             steps: vec![Step::Run(run), Step::Yield(Expr::Var(one), line)],
             line,
             seq: self.next_block(),
@@ -11561,6 +11562,7 @@ impl<'s> Parser<'s> {
                 }
             }
         }
+        let coming = self.as_it_comes()?;
         let parallel =
             if self.eat_kw("parallel") {
                 // A number alone is what it always was; anything else is worked
@@ -11642,6 +11644,7 @@ impl<'s> Parser<'s> {
             trip,
             first,
             first_src,
+            coming,
             steps,
             line,
             seq,
@@ -11651,6 +11654,36 @@ impl<'s> Parser<'s> {
             Some(t) => Step::Seq(vec![t, lp]),
             None => lp,
         })
+    }
+
+    /// `as it comes`, after what a loop goes through: it begins while the
+    /// answer is still being written.
+    fn as_it_comes(&mut self) -> PResult<bool> {
+        let word = |k, w: &str| matches!(self.peek_n(k), Tok::Ident(x) if x == w);
+        if !self.is_kw("as") {
+            return Ok(false);
+        }
+        let known = ["comes", "arrives", "streams", "goes"];
+        if !(word(1, "it") && known.iter().any(|w| word(2, w))) {
+            return self.err("a loop over an answer that is still being written says `as it comes`: `for s in answer.sentences as it comes { ... }`");
+        }
+        if !word(2, "comes") {
+            return self.err(
+                "this is written `as it comes`: `for s in answer.sentences as it comes { ... }`",
+            );
+        }
+        for _ in 0..3 {
+            self.bump();
+        }
+        if let Some(w) = ["parallel", "first", "isolated"]
+            .iter()
+            .find(|w| self.is_kw(w))
+        {
+            return self.err(&format!(
+                "the pieces of `as it comes` are played one after the other, in the order they come: it takes no `{w}`"
+            ));
+        }
+        Ok(true)
     }
 
     /// Whether `name` is declared a queue anywhere in the file being read.
@@ -12101,6 +12134,7 @@ impl<'s> Parser<'s> {
             trip: TRIP_DEFAULT,
             first: None,
             first_src: String::new(),
+            coming: false,
             steps: vec![
                 Step::Task(candidate),
                 Step::Yield(Expr::Var(out.clone()), line),

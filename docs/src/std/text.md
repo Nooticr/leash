@@ -1362,6 +1362,26 @@ test "paragraphs" {
 }
 ```
 
+### `sentences(self) -> List<Text>`
+
+The sentences of the text, in order, each with the mark it ends with. The
+end of a line ends a sentence too. A point that ends none does not cut:
+`Dr. Smith`, `3.5`, `e.g. this`. Right after a task, `for s in
+reply.sentences as it comes` goes through them [while the model
+writes](../ch03-05-control-flow.md#an-answer-as-it-is-written).
+
+```leash
+main(reply: Text = "It is late. Dr. Lee left at 6.30! Call tomorrow") {
+  for s in reply.sentences { say s }
+}
+
+test "sentences" {
+  run main()
+  expect "It is late. Dr. Lee left at 6.30! Call tomorrow".sentences == ["It is late.", "Dr. Lee left at 6.30!", "Call tomorrow"]
+  expect "".sentences == []
+}
+```
+
 ### `headings(self) -> List<Text>`
 
 The titles of the text's Markdown headings, in order: a line of one to six

@@ -707,6 +707,9 @@ fn steps(
                     Some(Width::Of(_, src)) => n = n.with("parallel", json!(src)),
                     None => {}
                 }
+                if l.coming {
+                    n = n.with("coming", json!(true));
+                }
                 if l.first.is_some() {
                     n = n.with("first", json!(l.first_src));
                 }
