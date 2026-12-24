@@ -454,7 +454,9 @@ agent writer {
   tools:      none                   // a model that cannot call tools (below)
   price { input: "4.00" output: "20.00" currency: USD }   // per million tokens
                                      // (and `cached: "0.40"` for a token read
-                                     // back from the provider's cache, §9)
+                                     // back from the provider's cache, §9;
+                                     // `searches: "10.00"` for a thousand
+                                     // searches the provider makes, §3)
   max_turns:  8                      // model turns for one attempt
   max_tokens: 16000
   tries:      2                      // how often one request is sent while the service is busy (four when unsaid; §7)
@@ -2478,6 +2480,8 @@ as `moderation { … }` names its own:
 | `protocol: searxng` | a SearXNG instance's JSON (`/search`): a GET with `q` and `format=json`, a key if given as `Authorization: Bearer`, the results read from `results` |
 | `protocol: tavily` | the Tavily API: a POST of `{"query", "max_results"}`, the key as `Authorization: Bearer`, the results read from `results` |
 | `timeout: 20s` | how long it may take (60 seconds unsaid) |
+| `allow: ["docs.python.org"]` | results from these sites and what is under them, and no other. Asked of the service (`site:` words; `include_domains` for Tavily), and what it sends from elsewhere is left out |
+| `deny: ["forum.example"]` | no result from these. A block has an `allow` or a `deny` |
 | `tool: set.tool` | instead of `url` and `protocol`: a tool the program declares answers, called with `{query}`; it takes `query: Text` (any other input optional) and answers a `Text`, for instance a search server imported with `leash tools add` |
 
 The protocol is always written: the compiler refuses a block without one, or
@@ -2485,6 +2489,40 @@ with another. The request is an `api` call's: no redirect followed, asked
 again while the service is busy, the key only over https or to this machine.
 Marks in a result (`<strong>`) are taken out. A program with no block fails
 at the first search, saying which block to write.
+
+**A search the model's provider makes: `protocol: anthropic`.** Claude models
+search the web by themselves as they answer. The block then names no
+service, and no other account is needed:
+
+```
+web_search { protocol: anthropic  most: 3  allow: ["docs.python.org"] }
+```
+
+- `most` is how many searches one turn may make, 5 when unsaid; `allow` and
+  `deny` as above. A `url`, a `key` or a `timeout` is refused: the agent's own
+  key is used, and its own time. The tool offered is Anthropic's
+  `web_search_20250305`.
+- The searches of a turn are in the journal when the turn is:
+  `tool.called` and `tool.returned` with `by: "model"`, the words searched for,
+  and each result's title and address with what the model quoted of it. The
+  text of the pages is not: Anthropic sends it sealed. A run played again
+  reads the turn back and searches nothing.
+- `requires: [web_search]` is met by one that answered, and what was found is
+  text from outside, as with a service.
+- What they cost is in the money of the turn: $10 per thousand, or
+  `searches: "9.20"` in the agent's `price`, which an agent priced in another
+  currency must say. A search that failed costs nothing.
+- A turn that the provider pauses, to search on, is asked again by the
+  engine and stays one turn, ten pauses at most.
+- **The engine hears of a search once it is made.** What must hold before a
+  call goes out cannot hold here, and the compiler refuses it: an approval,
+  a gate, a rule or a limit on `leash.web_search`, a data policy that names
+  it, `answer:` and a fixed input. `most`, `max_turns` and `limit money` hold.
+  `egress` speaks of where the engine goes, and the provider's searches are
+  not among them: `allow` and `deny` are.
+- A step `call web_search` has no model, and an agent of another provider has
+  no such search: both are refused.
+- In a test the search is a tool like any other: `tool web_search returns "…"`.
 
 **`download_file`** writes what the address holds, up to 50 MB within two
 minutes, into a file of the program's directory, under the rules of
@@ -3703,7 +3741,8 @@ policy for support { egress allow [api.crm.example] }  // narrower, for one agen
   engine starts is on this machine and is not), and every argument a tool's
   contract types `Url`: `tool fetch(url: Url) -> Text`, and so the `url` of
   the engine's `fetch_page` and `download_file` (held harder: *The web*, §3),
-  and the service of `web_search`. A model's default
+  and the service of `web_search` (a search that the model's own provider makes,
+  `protocol: anthropic`, is held by the block's `allow` and `deny`). A model's default
   provider address (`api.anthropic.com`) is not an address the program wrote,
   and is not held to the list; an agent that names a `url` is. A host is a
   name (`api.crm.example`, or `"*.shop.example"` for every name below it, not

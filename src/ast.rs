@@ -4282,6 +4282,9 @@ pub struct AgentDecl {
     /// a Claude model's own share of the input price, and the whole input
     /// price for any other model.
     pub cached_price: Option<i64>,
+    /// What a thousand web searches made by the provider cost, in the same
+    /// currency: `price { … searches: "10.00" }`. Unsaid, $10.
+    pub search_price: Option<i64>,
     /// `choices { model: ["claude-a", "claude-b"]  thinking: [low, high] }`:
     /// what a tenant may choose for this agent in place of its own
     /// (`choice.rs`), and the line it is written on.
@@ -5933,6 +5936,7 @@ impl AgentDecl {
         if !writes(self, "price") {
             self.price = base.price.clone();
             self.cached_price = base.cached_price;
+            self.search_price = base.search_price;
         }
         if !writes(self, "choices") {
             self.choices = base.choices.clone();

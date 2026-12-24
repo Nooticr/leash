@@ -2818,9 +2818,10 @@ impl<'s> Parser<'s> {
                         a.name
                     ));
                 }
-                let (i, o, currency, cached) = self.price()?;
+                let (i, o, currency, [cached, searches]) = self.price()?;
                 a.price = Some((i, o, currency));
                 a.cached_price = cached;
+                a.search_price = searches;
                 continue;
             }
             if key == "choices" && self.is_sym("{") {
@@ -3428,6 +3429,20 @@ impl<'s> Parser<'s> {
                 s.model = Some(self.string()?);
             } else if self.setting("tool")? {
                 s.tool = Some(self.dotted()?);
+            } else if which == "web_search" && self.setting("allow")? {
+                s.allow = self.texts()?;
+            } else if which == "web_search" && self.setting("deny")? {
+                s.deny = self.texts()?;
+            } else if which == "web_search" && self.setting("most")? {
+                let line = self.line();
+                match self.int()? {
+                    n if n >= 1 => s.most = Some(n),
+                    n => {
+                        return Err(format!(
+                        "line {line}: `most: {n}`: how many searches a turn may make, one or more"
+                    ))
+                    }
+                }
             } else if self.setting("timeout")? {
                 match self.bump() {
                     Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 1000) => {
@@ -3442,8 +3457,12 @@ impl<'s> Parser<'s> {
                 }
             } else {
                 return Err(format!(
-                    "line {}: `{which}` holds `url`, `key`, `protocol`, `model`, `tool` and `timeout`",
-                    self.line()
+                    "line {}: `{which}` holds {}",
+                    self.line(),
+                    match which.as_str() {
+                        "web_search" => "`url`, `key`, `protocol`, `tool`, `allow`, `deny`, `most` and `timeout`",
+                        _ => "`url`, `key`, `protocol`, `model`, `tool` and `timeout`",
+                    }
                 ));
             }
             self.eat_sym(",");
@@ -3452,9 +3471,18 @@ impl<'s> Parser<'s> {
         Ok(s)
     }
 
-    /// `price { input: "4.00" output: "20.00" currency: USD }`, per million
-    /// tokens; `cached: "0.40"` for an input token read back from the
-    /// provider's cache.
+    /// `["a.example", "b.example"]`.
+    fn texts(&mut self) -> PResult<Vec<String>> {
+        let mut all = vec![];
+        self.expect_sym("[")?;
+        while !self.is_sym("]") {
+            all.push(self.string()?);
+            self.eat_sym(",");
+        }
+        self.expect_sym("]")?;
+        Ok(all)
+    }
+
     /// `{ model: ["claude-a", "claude-b"]  thinking: [low, high] }`: what a
     /// tenant may choose for an agent.
     fn agent_choices(&mut self) -> PResult<crate::choice::Offered> {
@@ -3486,17 +3514,20 @@ impl<'s> Parser<'s> {
         Ok(o)
     }
 
-    fn price(&mut self) -> PResult<(i64, i64, String, Option<i64>)> {
+    /// `price { input: "4.00" output: "20.00" currency: USD }`, per million
+    /// tokens; `cached: "0.40"` for an input token read back from the
+    /// provider's cache; `searches: "10.00"`, per thousand searches it makes.
+    fn price(&mut self) -> PResult<(i64, i64, String, [Option<i64>; 2])> {
         let line = self.line();
         self.expect_sym("{")?;
-        let (mut input, mut output, mut cached, mut currency) =
-            (None, None, None, "USD".to_string());
+        let (mut input, mut output, mut cached, mut searches) = (None, None, None, None);
+        let mut currency = "USD".to_string();
         while !self.is_sym("}") {
             let key = self.ident()?;
             self.expect_sym(":")?;
             match key.as_str() {
                 "currency" => currency = self.ident()?,
-                "input" | "output" | "cached" => {
+                "input" | "output" | "cached" | "searches" => {
                     let text = self.string()?;
                     let micros = decimal_micros(&text).ok_or_else(|| {
                         format!("line {line}: `{text}` is not an amount: write it like \"4.00\"")
@@ -3504,6 +3535,7 @@ impl<'s> Parser<'s> {
                     let slot = match key.as_str() {
                         "input" => &mut input,
                         "output" => &mut output,
+                        "searches" => &mut searches,
                         _ => &mut cached,
                     };
                     if slot.replace(micros).is_some() {
@@ -3512,7 +3544,7 @@ impl<'s> Parser<'s> {
                 }
                 _ => {
                     return Err(format!(
-                        "line {line}: a price takes `input`, `output`, `cached` and `currency`, not `{key}`"
+                        "line {line}: a price takes `input`, `output`, `cached`, `searches` and `currency`, not `{key}`"
                     ))
                 }
             }
@@ -3520,7 +3552,7 @@ impl<'s> Parser<'s> {
         }
         self.expect_sym("}")?;
         match (input, output) {
-            (Some(i), Some(o)) => Ok((i, o, currency, cached)),
+            (Some(i), Some(o)) => Ok((i, o, currency, [cached, searches])),
             _ => Err(format!(
                 "line {line}: a price needs both `input` and `output`"
             )),

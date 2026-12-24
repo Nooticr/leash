@@ -61,8 +61,9 @@ pub fn chars(system: &str, messages: &[Msg], tools: &[ToolSpec], spot: &Spotligh
         .map(|m| match m {
             Msg::User(s) => spot.size(s),
             Msg::Earlier { text, .. } => spot.size(text),
-            Msg::Assistant { text, calls, .. } => {
+            Msg::Assistant { text, calls, raw } => {
                 text.chars().count()
+                    + crate::by_provider::weight(raw)
                     + calls
                         .iter()
                         .map(|c| c.args.to_string().chars().count())

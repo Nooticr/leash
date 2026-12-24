@@ -133,6 +133,13 @@ pub struct Screen {
     /// `tool: guard.classify`: a declared tool that does the screening.
     pub tool: Option<String>,
     pub timeout: Option<String>,
+    /// `allow: ["docs.python.org"]`: the only sites a search answers from,
+    /// each with what is under it. `deny: [...]`: those it never does.
+    pub allow: Vec<String>,
+    pub deny: Vec<String>,
+    /// `most: 3`: how many searches one turn of a model may make, where its
+    /// provider makes them (`by_provider.rs`).
+    pub most: Option<i64>,
     pub line: usize,
 }
 

@@ -1615,7 +1615,7 @@ main(name: Text = "Ana") {
 | `takes:` | `[image, pdf, audio, video]` | what the model is sent as the file itself; unset, what its provider takes (see [Files a model sees](#files-a-model-sees)) |
 | `hears:` | an agent with `does: speech_to_text` | writes down a recording the model is not sent |
 | `max_file:`, `max_turn_files:` | `"20 MB"`, `"32 MB"` | the most one file shown may weigh; all the files of one turn |
-| `price { … }` | `input`, `output`, optional `cached`, `currency` | per million tokens, for cost and money limits |
+| `price { … }` | `input`, `output`, optional `cached`, `searches`, `currency` | per million tokens, for cost and money limits; `searches` per thousand [web searches](#web_search) the model's provider makes |
 | `on fail { … }` | actions | the agent's own failure policy (see [on fail](#on-fail)) |
 
 **Meaning.** An input of the agent may be the whole value of `model`, `url`,
@@ -2962,8 +2962,9 @@ test "a clean ticket is answered" {
 ```leash,fragment
 use tools { fetch_page, web_search, download_file }
 
-web_search { url: <address | VARIABLE>  [key: <VARIABLE>]  protocol: brave | searxng | tavily  [timeout: <duration>] }
+web_search { url: <address | VARIABLE>  [key: <VARIABLE>]  protocol: brave | searxng | tavily  [timeout: <duration>]  [allow: [<site>]]  [deny: [<site>]] }
 web_search { tool: <set.tool> }
+web_search { protocol: anthropic  [most: <searches a turn>]  [allow: [<site>]]  [deny: [<site>]] }
 ```
 
 **Meaning.** The engine's `web_search` tool takes `query: Text` and answers
@@ -2977,6 +2978,20 @@ directory. The addresses they are given obey `egress`, and never reach this
 machine or its network unless an `egress allow` names that host. What
 `fetch_page` and `web_search` answer is untrusted; `download_file` acts. In
 a test they answer as the test says (`tool fetch_page returns "..."`).
+
+`allow` keeps the results to these sites and what is under them, `deny`
+leaves these out; a block has one of the two. A site is its name alone
+(`docs.python.org`).
+
+With `protocol: anthropic` a Claude model searches by itself while it
+answers, with the agent's own key: there is no other account to open.
+`most` is how many searches one turn may make (5 unsaid). Each search is in
+the journal as a call marked `by: model`, in the cost of its turn ($10 per
+thousand, or what the agent's `price { … searches: "10.00" }` says), and in
+what `requires: [web_search]` looks for. The engine hears of such a search
+once it is made, so the compiler refuses what would have to hold before: an
+approval, a gate or a limit on `leash.web_search`, a step `call web_search`,
+and an agent of another provider.
 
 **Example.**
 

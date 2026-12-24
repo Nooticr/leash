@@ -129,7 +129,9 @@ fn turn_money(agent: &AgentDecl, t: &crate::host::Turn) -> Value {
         + t.cache_write as i128 * p_in * 5 / 4
         + t.output_tokens as i128 * p_out)
         / 1_000_000;
-    json!({"currency": currency, "micros": micros as i64})
+    // And the searches its provider made meanwhile, each at its price.
+    let micros = micros as i64 + crate::by_provider::cost(agent, &t.raw);
+    json!({"currency": currency, "micros": micros})
 }
 
 /// How many cached input tokens cost as much as one sent afresh, for the
@@ -149,9 +151,14 @@ fn cache_read_share(model: &str) -> Option<u64> {
         .any(|m| model.contains(m))
         {
             40
-        } else if ["claude-opus-5-5", "claude-sonnet-5-5"]
-            .iter()
-            .any(|m| model.contains(m))
+        } else if [
+            "claude-opus-5-5",
+            "claude-opus-5-6",
+            "claude-sonnet-5-5",
+            "claude-sonnet-5-6",
+        ]
+        .iter()
+        .any(|m| model.contains(m))
         {
             20
         } else {
@@ -8280,6 +8287,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // A tool held to a contract is described by the program. What
             // its server says of it never reaches the agent: a description
             // is text a model reads, and a server can change it any day.
+            if self.host.live() && !self.host.answers_for(&full) {
+                if let Some(why) = crate::by_provider::refuses(self.file, agent, &full) {
+                    return Err(Fault::Attempt(why, 0));
+                }
+                // Played by the model's own provider, inside its turn.
+                if crate::by_provider::plays(self.file, agent, &full) {
+                    tools.push(crate::by_provider::spec(self.file));
+                    continue;
+                }
+            }
             let spec = match self.file.contract(&full) {
                 // A workflow of the program: the model is told it is one, in
                 // a sentence after what it does.
@@ -9621,6 +9638,36 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
                 self.emit(a, p, "agent.turn", attempt, taken);
                 self.flying.fetch_sub(1, Ordering::SeqCst);
+            }
+            // What the model's provider looked for inside the turn, and what
+            // it found: on record like any call, and known to the checks.
+            for s in crate::by_provider::searches(&reply.raw, &messages) {
+                let full = crate::by_provider::SEARCH;
+                let args = json!({"query": s.query});
+                let same = format!("{full} {}", canonical(&args));
+                let nth = asked.get(&same).copied().unwrap_or(0);
+                *asked.entry(same).or_insert(0) += 1;
+                let key = call_key(self.asks_as(a), a, full, &args, nth);
+                if replayed.is_none() {
+                    let d = json!({"tool": full, "args": args, "key": key, "by": "model"});
+                    self.emit(a, p, "tool.called", attempt, d);
+                    let said = s.said.as_ref().unwrap_or_else(|why| why);
+                    let mut d = json!({"tool": full, "by": "model", "ok": s.said.is_ok(), "key": key,
+                        "ms": 0, "result": expr::short(&Value::from(said.clone()), 400)});
+                    if s.said.is_ok() {
+                        d["answer"] = json!(said);
+                    }
+                    self.emit(a, p, "tool.returned", attempt, d);
+                }
+                if let Ok(said) = s.said {
+                    for short in t.tools.iter().chain(&t.requires) {
+                        let its = self.file.full_tool(short).as_deref() == Some(full);
+                        if its && !answered_by.contains(short) {
+                            answered_by.push(short.clone());
+                        }
+                    }
+                    self.gathered(full, said);
+                }
             }
             // The messages the next turn adds are what its journal line shows.
             sent_upto = messages.len();

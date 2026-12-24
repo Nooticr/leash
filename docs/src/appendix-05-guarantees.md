@@ -170,7 +170,8 @@ policy for support { egress allow [api.crm.example] }  // narrower, for one agen
   engine starts is on this machine and is not), and every argument a tool's
   contract types `Url`: `tool fetch(url: Url) -> Text`, and so the `url` of
   the engine's `fetch_page` and `download_file` (held harder: *The web*, [§3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code)),
-  and the service of `web_search`. A model's default
+  and the service of `web_search` (a search that the model's own provider makes,
+  `protocol: anthropic`, is held by the block's `allow` and `deny`). A model's default
   provider address (`api.anthropic.com`) is not an address the program wrote,
   and is not held to the list; an agent that names a `url` is. A host is a
   name (`api.crm.example`, or `"*.shop.example"` for every name below it, not

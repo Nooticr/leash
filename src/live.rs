@@ -944,7 +944,7 @@ impl LiveHost {
         let url = ep.url.clone().unwrap_or_default();
         let _pin = crate::web::search_place(&self.file, &url, true)?;
         let answer = self.request(&ep, &tool, &body, "", None)?;
-        crate::web::search_results(&protocol, &query, &answer).map(Value::String)
+        crate::web::search_results(&self.file, &protocol, &query, &answer).map(Value::String)
     }
 
     fn post(&self, url: &str, headers: &[(&str, String)], body: &Value) -> Result<Reply, String> {
@@ -1213,9 +1213,16 @@ impl LiveHost {
         headers: &[(&str, String)],
         body: &Value,
         begun: &dyn Fn(),
+        goes_on: bool,
     ) -> Result<Value, String> {
         let mut body = body.clone();
         body["stream"] = json!(true);
+        // What had come is kept where this is the rest of a turn that paused.
+        let afresh = || {
+            if !goes_on {
+                self.begun(req, |p| *p = Default::default());
+            }
+        };
         let mut blocks: Vec<Value> = vec![];
         let mut partial: HashMap<usize, String> = HashMap::new();
         let mut whole = json!({"content": [], "usage": {}});
@@ -1227,7 +1234,7 @@ impl LiveHost {
                 // The whole of it at once.
                 "message" => {
                     begun();
-                    self.begun(req, |p| *p = Default::default());
+                    afresh();
                     blocks = v["content"].as_array().cloned().unwrap_or_default();
                     for b in &blocks {
                         if let Some(t) = b["text"].as_str() {
@@ -1252,12 +1259,8 @@ impl LiveHost {
                 }
                 "message_start" => {
                     begun();
-                    self.begun(req, |p| *p = Default::default());
-                    for k in [
-                        "input_tokens",
-                        "cache_read_input_tokens",
-                        "cache_creation_input_tokens",
-                    ] {
+                    afresh();
+                    for k in READ_TOKENS {
                         whole["usage"][k] = v["message"]["usage"][k].clone();
                     }
                 }
@@ -1267,8 +1270,16 @@ impl LiveHost {
                         blocks.push(Value::Null);
                     }
                     let b = v["content_block"].clone();
-                    if b["type"] == "tool_use" {
-                        self.piece_tool(req, b["name"].as_str().unwrap_or(""), &words);
+                    match b["type"].as_str() {
+                        // One the provider makes is shown as any other.
+                        Some("tool_use" | "server_tool_use") => {
+                            self.piece_tool(req, b["name"].as_str().unwrap_or(""), &words)
+                        }
+                        // What it says from here is said with the results read.
+                        Some("web_search_tool_result") => {
+                            self.begun(req, |p| p.text.clear());
+                        }
+                        _ => {}
                     }
                     blocks[i] = b;
                 }
@@ -1293,6 +1304,10 @@ impl LiveHost {
                             self.piece(req, "thinking", t);
                         }
                         "signature_delta" => b["signature"] = d["signature"].clone(),
+                        "citations_delta" => match b["citations"].as_array_mut() {
+                            Some(all) => all.push(d["citation"].clone()),
+                            None => b["citations"] = json!([d["citation"]]),
+                        },
                         "input_json_delta" => {
                             let t = d["partial_json"].as_str().unwrap_or("");
                             if b["name"] == "submit" {
@@ -1324,6 +1339,13 @@ impl LiveHost {
                         whole["stop_details"] = v["delta"]["stop_details"].clone();
                     }
                     whole["usage"]["output_tokens"] = v["usage"]["output_tokens"].clone();
+                    // Where the provider searched meanwhile, what the model read
+                    // is known only now.
+                    for k in READ_TOKENS {
+                        if v["usage"][k].is_u64() {
+                            whole["usage"][k] = v["usage"][k].clone();
+                        }
+                    }
                 }
                 "error" => {
                     return Err(format!(
@@ -1745,7 +1767,12 @@ impl LiveHost {
             "max_tokens": a.max_tokens.unwrap_or(16000),
             "messages": messages,
         });
-        let tool = |t: &ToolSpec| json!({"name": t.name, "description": t.description, "input_schema": t.schema});
+        let tool = |t: &ToolSpec| match crate::by_provider::is(t) {
+            true => t.schema.clone(),
+            false => {
+                json!({"name": t.name, "description": t.description, "input_schema": t.schema})
+            }
+        };
         // What every call of a task sends first (its tools, the system text
         // and the result's shape) is the same for every item the task is
         // played on: it is marked to be kept, and read back at a tenth of
@@ -1795,6 +1822,7 @@ impl LiveHost {
             if first_turn && opens > 0 && opening.is_empty() && !req.same.own_system {
                 keep_message(&mut messages[opens - 1]);
             }
+            crate::by_provider::answers_alone(messages);
         }
         // Depth is an effort level; the model decides when to think. Unset
         // leaves the model's own default in place; `off` turns thinking off,
@@ -1851,15 +1879,15 @@ impl LiveHost {
             }
         };
         let whole = || self.post_json(&url, &headers, &body);
-        let v = if self.in_pieces(req) {
-            self.anthropic_streamed(req, &url, &headers, &body, &begun)?
+        let mut v = if self.in_pieces(req) {
+            self.anthropic_streamed(req, &url, &headers, &body, &begun, false)?
         } else if ahead.is_some() && req.same.looped && (base == ANTHROPIC || self.stream_ahead) {
             // Others wait for this answer to begin, which only a stream
             // tells. (Another server behind `url` may not stream: there
             // they wait for the whole answer, within the same two seconds.)
             // An answer that began and breaks off is asked for again, whole.
             let began = || ahead.as_ref().is_some_and(|first| first.has_begun());
-            match self.anthropic_streamed(req, &url, &headers, &body, &begun) {
+            match self.anthropic_streamed(req, &url, &headers, &body, &begun, false) {
                 Err(_) if began() => whole()?,
                 Ok(v) if v["stop_reason"].is_null() => whole()?,
                 other => other?,
@@ -1868,6 +1896,35 @@ impl LiveHost {
             whole()?
         };
         begun();
+        // A turn in which the provider searches for long may pause: it is sent
+        // back as it stands, and goes on from there. It is one turn.
+        let mut pauses = 0;
+        while v["stop_reason"] == "pause_turn" {
+            pauses += 1;
+            if pauses > crate::by_provider::PAUSES {
+                return Err(format!(
+                    "the model paused {} times in one turn, and did not end it",
+                    crate::by_provider::PAUSES
+                ));
+            }
+            let so_far = v["content"].as_array().cloned().unwrap_or_default();
+            let mut body = body.clone();
+            if let Some(messages) = body["messages"].as_array_mut() {
+                messages.push(json!({"role": "assistant", "content": so_far}));
+            }
+            let mut next = match self.in_pieces(req) {
+                true => self.anthropic_streamed(req, &url, &headers, &body, &|| {}, true)?,
+                false => self.post_json(&url, &headers, &body)?,
+            };
+            let mut content = so_far;
+            content.extend(next["content"].as_array().cloned().unwrap_or_default());
+            next["content"] = json!(content);
+            for k in READ_TOKENS.iter().chain(&["output_tokens"]) {
+                let of = |v: &Value| v["usage"][*k].as_u64().unwrap_or(0);
+                next["usage"][*k] = json!(of(&v) + of(&next));
+            }
+            v = next;
+        }
         match v["stop_reason"].as_str() {
             Some("refusal") => {
                 return Err(format!(
@@ -1888,6 +1945,7 @@ impl LiveHost {
                 .unwrap_or(0),
             ..Default::default()
         };
+        let mut announced = String::new();
         for block in v["content"]
             .as_array()
             .ok_or("the model returned no content")?
@@ -1899,8 +1957,16 @@ impl LiveHost {
                     name: block["name"].as_str().unwrap_or("").to_string(),
                     args: block["input"].clone(),
                 }),
+                // What it said before it searched ("I will look for ...") is
+                // no more its answer than what it says before it calls a tool.
+                Some("web_search_tool_result") if !turn.text.is_empty() => {
+                    announced = std::mem::take(&mut turn.text)
+                }
                 _ => {}
             }
+        }
+        if turn.text.trim().is_empty() && !announced.is_empty() {
+            turn.text = announced;
         }
         if shape.is_some() && turn.calls.is_empty() {
             // The answer is the result: it is handed in as it is.
@@ -4981,6 +5047,13 @@ fn keep_conversation(messages: &mut [Value], sent: &[Msg], tools: &[ToolSpec]) {
         }
     }
 }
+
+/// What the usage of an answer says the model read.
+const READ_TOKENS: [&str; 3] = [
+    "input_tokens",
+    "cache_read_input_tokens",
+    "cache_creation_input_tokens",
+];
 
 /// Marks a message to be kept, with all that stands before it.
 fn keep_message(m: &mut Value) {

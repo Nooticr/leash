@@ -102,6 +102,9 @@ fn declarations(file: &File) -> u32 {
                 .unwrap_or_default()
                 + &a.cached_price
                     .map(|c| format!(" cached {c}"))
+                    .unwrap_or_default()
+                + &a.search_price
+                    .map(|c| format!(" searches {c}"))
                     .unwrap_or_default(),
         ));
         // What the agent says it can hold and cannot do, when it says.

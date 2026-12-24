@@ -52,6 +52,13 @@ that it calls. Tried with the protocol's own client, `@ag-ui/client` 1.0.7.
 **A value under a name, for a program that follows the run: `say progress: { at: 2, of: 5 }`.** A caller is sent an event of that name. What a workflow shows (`show`) is
 sent as it changes too, as `shown`: before, a caller had to ask for the run again to see it.
 
+**An agent searches the web with no other account: `web_search { protocol: anthropic  most: 3  allow: ["docs.python.org"] }`.** Claude models search by themselves while
+they answer, with the agent's own key. What was searched for and what was found is in the journal (`by: model`), and each search is in the money of the run. Somebody's
+approval, a gate or a limit cannot hold a search that the engine hears of afterwards: the compiler refuses these, and an agent of another provider. `allow` and `deny`
+hold the results of a search service to sites too. Tried against a scripted server, not yet against Anthropic's own.
+
+**What Claude Opus 5.6 and Sonnet 5.6 read back from the cache is counted at its price**, a twentieth of the input's and not a tenth.
+
 **Code an agent writes may speak to the hosts you name: `sandbox { root: "work"  network: ["pypi.org", "files.pythonhosted.org"] }`.** It had no
 network at all, and still has none beside this: `curl`, `git`, `pip` and `npm` go out through the engine, which opens a connection to a named host
 and refuses the others by name, under your policy's `egress`. Never to an address of your machine or its network, unless `egress allow` names it. So an

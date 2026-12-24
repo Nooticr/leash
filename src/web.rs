@@ -690,6 +690,49 @@ pub fn download_file(f: &File, url: &str, path: &str, writes: bool) -> Result<St
 /// The protocols a `web_search { ... }` block may speak.
 pub const PROTOCOLS: [&str; 3] = ["brave", "searxng", "tavily"];
 
+/// What a site of `allow` or `deny` in a `web_search` block must look like: a
+/// name, which stands for what is under it too.
+pub fn site_problem(site: &str) -> Option<String> {
+    let fine = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-');
+    if site.contains('*') {
+        return Some(format!(
+            "`{site}`: a site stands for what is under it too: write `{}`",
+            site.trim_start_matches(['*', '.'])
+        ));
+    }
+    if site.is_empty() || !site.chars().all(fine) || !site.contains('.') {
+        return Some(format!(
+            "`{site}` is not a site: write its name alone (`docs.python.org`), without scheme or path"
+        ));
+    }
+    None
+}
+
+/// Whether an address is on one of these sites, or under it.
+fn on_site(url: &str, sites: &[String]) -> bool {
+    let host = crate::net::host_of(url).to_ascii_lowercase();
+    sites.iter().any(|s| {
+        let s = s.to_ascii_lowercase();
+        host == s || host.ends_with(&format!(".{s}"))
+    })
+}
+
+/// The words to search for, with the sites to look in, as search engines read
+/// them: `site:a.example OR site:b.example`. What comes back is held to them
+/// all the same.
+fn with_sites(query: &str, cfg: &crate::house::Screen) -> String {
+    let all = |sites: &[String], mark: &str, between: &str| {
+        let each: Vec<String> = sites.iter().map(|s| format!("{mark}{s}")).collect();
+        each.join(between)
+    };
+    match (cfg.allow.as_slice(), cfg.deny.as_slice()) {
+        ([], []) => query.to_string(),
+        ([one], _) => format!("{query} site:{one}"),
+        ([], no) => format!("{query} {}", all(no, "-site:", " ")),
+        (yes, _) => format!("{query} ({})", all(yes, "site:", " OR ")),
+    }
+}
+
 /// The request `leash.web_search` makes to the service the program names:
 /// the service as a set of one tool, the tool, what it is sent, and the
 /// protocol to read the answer by.
@@ -719,14 +762,23 @@ pub fn search_request(f: &File, query: &str) -> Result<(Endpoint, ApiTool, Value
         "brave" => (
             "get",
             Some("x-subscription-token"),
-            json!({"q": query, "count": RESULTS}),
+            json!({"q": with_sites(query, cfg), "count": RESULTS}),
         ),
-        "searxng" => ("get", None, json!({"q": query, "format": "json"})),
-        "tavily" => (
-            "post",
+        "searxng" => (
+            "get",
             None,
-            json!({"query": query, "max_results": RESULTS}),
+            json!({"q": with_sites(query, cfg), "format": "json"}),
         ),
+        "tavily" => {
+            let mut body = json!({"query": query, "max_results": RESULTS});
+            if !cfg.allow.is_empty() {
+                body["include_domains"] = json!(cfg.allow);
+            }
+            if !cfg.deny.is_empty() {
+                body["exclude_domains"] = json!(cfg.deny);
+            }
+            ("post", None, body)
+        }
         other => {
             return Err(format!(
                 "`web_search`: `protocol` is one of {} (it is `{other}`)",
@@ -772,8 +824,18 @@ pub fn search_place(f: &File, url: &str, live: bool) -> Result<Option<crate::egr
 }
 
 /// The results a search service answered, one after the other: title,
-/// address, and what it says of the page.
-pub fn search_results(protocol: &str, query: &str, answer: &Value) -> Result<String, String> {
+/// address, and what it says of the page. Those of the sites the program lets
+/// it answer from, whatever the service sent.
+pub fn search_results(
+    f: &File,
+    protocol: &str,
+    query: &str,
+    answer: &Value,
+) -> Result<String, String> {
+    let cfg = f.screens.iter().find(|s| s.which == "web_search");
+    let let_in = |url: &str| {
+        cfg.is_none_or(|c| (c.allow.is_empty() || on_site(url, &c.allow)) && !on_site(url, &c.deny))
+    };
     let list = match protocol {
         "brave" => &answer["web"]["results"],
         _ => &answer["results"],
@@ -789,10 +851,13 @@ pub fn search_results(protocol: &str, query: &str, answer: &Value) -> Result<Str
         ));
     };
     let mut out = vec![];
-    for r in items.iter().take(RESULTS) {
+    for r in items {
         let url = r["url"].as_str().unwrap_or("").trim();
-        if url.is_empty() {
+        if url.is_empty() || !let_in(url) {
             continue;
+        }
+        if out.len() == RESULTS {
+            break;
         }
         let title = untagged(r["title"].as_str().unwrap_or(""));
         let said = untagged(
@@ -951,20 +1016,21 @@ side
 
     #[test]
     fn search_results_are_read_from_each_protocol() {
+        let f = File::default();
         let brave = json!({"type": "search", "web": {"results": [
             {"title": "Leash <strong>language</strong>", "url": "https://l.example", "description": "A &amp; B"}
         ]}});
-        let t = search_results("brave", "leash", &brave).unwrap();
+        let t = search_results(&f, "brave", "leash", &brave).unwrap();
         assert_eq!(t, "1. Leash language\n   https://l.example\n   A & B");
         let searx = json!({"results": [{"title": "A", "url": "https://a.example", "content": "about a"}, {"title": "B", "url": "https://b.example"}]});
-        let t = search_results("searxng", "x", &searx).unwrap();
+        let t = search_results(&f, "searxng", "x", &searx).unwrap();
         assert!(t.contains("2. B\n   https://b.example"), "{t}");
         let empty = json!({"results": []});
         assert_eq!(
-            search_results("tavily", "zz", &empty).unwrap(),
+            search_results(&f, "tavily", "zz", &empty).unwrap(),
             "no results for \"zz\""
         );
-        assert!(search_results("tavily", "zz", &json!({"error": "bad key"})).is_err());
+        assert!(search_results(&f, "tavily", "zz", &json!({"error": "bad key"})).is_err());
     }
 
     #[test]

@@ -19,6 +19,7 @@ pub mod audit;
 pub mod autonomy;
 pub mod board;
 pub mod builtin;
+mod by_provider;
 pub mod catalogue;
 pub mod chain;
 pub mod check;

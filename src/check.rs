@@ -419,6 +419,7 @@ pub fn check(f: &File) -> Vec<String> {
         .into_iter()
         .chain(crate::egress::check(f))
         .chain(crate::hardening::check(f))
+        .chain(crate::by_provider::check(f))
     {
         c.err(line, m);
     }
@@ -3699,6 +3700,9 @@ impl<'a> Checker<'a> {
             {
                 self.err(s.line, "`web_search` has a `tool`, or a `url` with its `protocol` and `key`: its results come from one".to_string());
             }
+            if !s.allow.is_empty() || !s.deny.is_empty() || s.most.is_some() {
+                self.err(s.line, format!("`web_search`: `allow`, `deny` and `most` are for a search service or a provider's own search: tool `{t}` answers what it finds"));
+            }
             match self.f.contract(&self.f.full_tool(t).unwrap_or_else(|| t.clone())) {
                 None => self.err(s.line, format!("`web_search`: tool `{t}` is not declared with a contract (`tool name(query: Text) -> Text …`)")),
                 Some(c) => {
@@ -3711,13 +3715,41 @@ impl<'a> Checker<'a> {
             }
             return;
         }
+        if !s.allow.is_empty() && !s.deny.is_empty() {
+            self.err(
+                s.line,
+                "`web_search` has an `allow` or a `deny`: only these sites, or all but these"
+                    .to_string(),
+            );
+        }
+        for site in s.allow.iter().chain(&s.deny) {
+            if let Some(why) = crate::web::site_problem(site) {
+                self.err(s.line, format!("`web_search`: {why}"));
+            }
+        }
+        // The search a model's provider makes: no service is asked.
+        if s.protocol.as_deref() == Some(crate::by_provider::PROVIDER) {
+            let given = [
+                ("url", s.url.is_some() || s.url_var.is_some()),
+                ("key", s.key.is_some()),
+                ("model", s.model.is_some()),
+                ("timeout", s.timeout.is_some()),
+            ];
+            for (name, _) in given.iter().filter(|(_, given)| *given) {
+                self.err(s.line, format!("`web_search`: with `protocol: anthropic` the model searches as it answers, with the agent's own key: there is no service to give a `{name}` for. The block takes `allow`, `deny` and `most`"));
+            }
+            return;
+        }
+        if s.most.is_some() {
+            self.err(s.line, "`web_search`: `most` is for the search a model's provider makes (`protocol: anthropic`); calls to a search service are limited by the policy (`limit tool_call leash.web_search to 5`)".to_string());
+        }
         if s.url.is_none() && s.url_var.is_none() {
-            self.err(s.line, "`web_search` needs a search service: `url: \"https://…\"` (or the NAME of a variable that holds it) with its `protocol`, or `tool: set.tool`".to_string());
+            self.err(s.line, "`web_search` needs a search service: `url: \"https://…\"` (or the NAME of a variable that holds it) with its `protocol`, or `tool: set.tool`; or `protocol: anthropic` alone, for the search Anthropic's models make themselves".to_string());
         }
         if s.model.is_some() {
             self.err(
                 s.line,
-                "`web_search` holds `url`, `key`, `protocol` and `timeout`, or a `tool`"
+                "`web_search` holds `url`, `key`, `protocol`, `allow`, `deny` and `timeout`, or a `tool`"
                     .to_string(),
             );
         }
@@ -3731,7 +3763,7 @@ impl<'a> Checker<'a> {
             Some(p) => self.err(
                 s.line,
                 format!(
-                    "`web_search`: `protocol` is {} (it is `{p}`)",
+                    "`web_search`: `protocol` is {}, or `anthropic` with no `url` (it is `{p}`)",
                     crate::web::PROTOCOLS.map(|p| format!("`{p}`")).join(", ")
                 ),
             ),

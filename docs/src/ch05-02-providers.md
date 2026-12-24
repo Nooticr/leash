@@ -45,6 +45,47 @@ call. Anthropic takes `temperature`, `top_p` and `stop`, but no `seed` (the
 compiler refuses one). `price` is per million tokens; add `cached: "0.10"`
 for a token read back from the provider's cache.
 
+Claude models can also search the web by themselves, with this same key and
+no other account. One line says so, and a task then has `web_search` like any
+tool:
+
+*Listing 5-14b: an agent that looks things up (desk/main.leash)*
+
+```leash
+use roles { owner }
+use tools { web_search }
+
+web_search { protocol: anthropic  most: 3  allow: ["docs.python.org"] }
+
+agent claude { provider: anthropic  model: "claude-haiku-5-5" }
+
+main(question: Text = "When did Python get match statements?") -> Text {
+  agent: claude
+  task look -> answer: Text {
+    prompt: "Answer from the Python documentation, naming the page: {question}"
+    tools: [web_search]
+    requires: [web_search]
+    ensure answer.contains("https://") else "name the page it comes from"
+  }
+  return answer
+}
+
+test "the answer names its page" {
+  run main() as owner
+  tool web_search returns "1. What's New In Python 3.10\n   https://docs.python.org/3/whatsnew/3.10.html"
+  task look calls web_search(query: "python match statement")
+    then returns "In 3.10 (https://docs.python.org/3/whatsnew/3.10.html)."
+  expect called web_search 1 time
+  expect done
+}
+```
+
+`most` is how many searches one answer may make; `allow` keeps them to these
+sites. What was searched for and what was found is in the journal, and each
+search is in the money the run cost. For another provider's agent, or where
+somebody must approve a search, name a search service instead:
+[web_search](appendix-01-reference.md#web_search).
+
 What every call of a task starts with (its tools and the system text) is
 marked for Anthropic to keep, and so is the conversation of a task from one
 turn to the next: a skill the model loaded, or a long tool answer, is paid

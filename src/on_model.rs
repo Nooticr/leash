@@ -42,7 +42,7 @@ pub fn put_on(program: &mut Program, spec: &str) -> Result<Vec<String>, String> 
             .agents
             .iter()
             .find(|a| &a.model == m && a.price.is_some())
-            .map(|a| (a.price.clone(), a.cached_price)),
+            .map(|a| (a.price.clone(), a.cached_price, a.search_price)),
         _ => None,
     };
     let mut moved = 0;
@@ -59,9 +59,10 @@ pub fn put_on(program: &mut Program, spec: &str) -> Result<Vec<String>, String> 
         a.choices = None;
         moved += 1;
         match &priced {
-            Some((p, c)) => {
+            Some((p, c, s)) => {
                 a.price = p.clone();
                 a.cached_price = *c;
+                a.search_price = *s;
             }
             None => {
                 // A model of this machine costs nothing; any other is said.
@@ -69,6 +70,7 @@ pub fn put_on(program: &mut Program, spec: &str) -> Result<Vec<String>, String> 
                     unpriced.push(format!("`{}`", a.name));
                 }
                 a.cached_price = None;
+                a.search_price = None;
             }
         }
     }

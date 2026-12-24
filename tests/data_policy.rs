@@ -608,7 +608,7 @@ fn a_literal_address_the_policy_does_not_allow_is_refused() {
     }
     refused(
         &format!("{narrowed}\npolicy {{ egress allow [\"https://api.crm.example\"] }}"),
-        "is not a host",
+        "write `api.crm.example` alone",
     );
     refused(
         &format!("{narrowed}\npolicy for ghost {{ egress deny private }}"),

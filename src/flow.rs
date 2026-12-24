@@ -221,7 +221,10 @@ impl<'f> Walk<'f> {
     fn site(&mut self, t: &'f Task, top: &str, performer: Option<Who>, ups: &[Who]) {
         let Some(who) = performer else { return };
         let quarantine = self.f.agents.iter().any(|a| a.quarantined || a.unrecorded);
-        if self.f.agent_policies.is_empty() && !crate::egress::said(self.f) && !quarantine {
+        // One agent's model may search by itself where another's cannot.
+        let searches = crate::by_provider::block(self.f).is_some();
+        let policy = !self.f.agent_policies.is_empty() || crate::egress::said(self.f);
+        if !policy && !quarantine && !searches {
             return;
         }
         let mut tools: Vec<String> = vec![];
@@ -650,6 +653,16 @@ pub fn analyze(f: &File) -> Flow {
             }
             for short in &site.tools {
                 let full = f.full_tool(short).unwrap_or_else(|| short.clone());
+                let own = f.agent(agent);
+                if let Some(why) = own.and_then(|a| crate::by_provider::refuses(f, a, &full)) {
+                    let e = format!(
+                        "line {}: task `{}` of `{}` is offered `{full}`: {why}",
+                        site.line, site.task, site.top
+                    );
+                    if !flow.errs.contains(&e) {
+                        flow.errs.push(e);
+                    }
+                }
                 if let Some(why) = crate::egress::offered_refusal(f, agent, &full) {
                     let e = format!(
                         "line {}: task `{}` of `{}` is offered `{full}`, and agent `{agent}` may perform it: {why}. Take `{full}` out of the task's tools, give the task another agent (`by:`), or change the `egress` policy",

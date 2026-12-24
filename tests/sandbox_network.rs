@@ -241,7 +241,7 @@ fn what_the_program_says_of_the_network_is_checked() {
     assert_eq!(with("network: [\"github.com\"] untrusted"), "");
     assert_eq!(with("network: none"), "");
     assert!(with("network: [\"*\"]").contains("name the ones the code needs"));
-    assert!(with("network: [\"https://pypi.org\"]").contains("without scheme"));
+    assert!(with("network: [\"https://pypi.org\"]").contains("write `pypi.org` alone"));
     assert!(with("network: yes").contains("takes the hosts the code may speak to"));
 
     let tool = |s: &str| {

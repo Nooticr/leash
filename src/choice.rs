@@ -27,7 +27,7 @@ pub struct Offered {
     pub thinking: Vec<String>,
 }
 
-type Price = (Option<(i64, i64, String)>, Option<i64>);
+type Price = (Option<(i64, i64, String)>, Option<i64>, Option<i64>);
 
 /// What a model costs, as the program's own agent on it says: another model
 /// is another price, and one no agent gives would count its tokens at the
@@ -36,7 +36,7 @@ fn price_of(file: &File, provider: &str, model: &str) -> Option<Price> {
     file.agents
         .iter()
         .find(|a| a.provider == provider && a.model == model && a.price.is_some())
-        .map(|a| (a.price.clone(), a.cached_price))
+        .map(|a| (a.price.clone(), a.cached_price, a.search_price))
 }
 
 /// What is wrong with the `choices` of the program's agents.
@@ -192,7 +192,7 @@ pub fn put(file: &File, agent: &mut AgentDecl, own: &Value) {
         agent.model = m.to_string();
         agent.model_ref = None;
         // Its old price is another model's.
-        (agent.price, agent.cached_price) = priced.unwrap_or_default();
+        (agent.price, agent.cached_price, agent.search_price) = priced.unwrap_or_default();
     }
     if let Some(l) = own["thinking"].as_str() {
         agent.thinking = Some(l.to_string());
