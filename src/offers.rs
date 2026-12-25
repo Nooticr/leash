@@ -1345,12 +1345,14 @@ pub fn offers(file: &Path, line: usize, character: usize) -> Vec<Offer> {
                     "tool",
                     "timeout",
                     "quiet",
+                    "rest",
                 ]);
                 return out.0;
             }
             (_, "api" | "handlers") => {
                 out.words(&[
-                    "url", "key", "tool", "header", "query", "headers", "timeout", "quiet", "tries",
+                    "url", "key", "tool", "header", "query", "headers", "timeout", "quiet",
+                    "tries", "rest",
                 ]);
                 return out.0;
             }

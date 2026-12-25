@@ -460,6 +460,10 @@ pub fn classify(msg: &str, rules: &[FailRule]) -> (FailKind, Option<u16>) {
     if msg.contains("asks to be paid") {
         return (FailKind::Validation, status);
     }
+    // Not asked at all, whatever its service said when it last was.
+    if crate::rest::said(msg) {
+        return (FailKind::Unavailable, None);
+    }
     // The providers' own words for it, as a test may write them.
     let by_agent = msg
         .strip_prefix("agent `")

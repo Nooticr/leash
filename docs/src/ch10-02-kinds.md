@@ -807,9 +807,62 @@ test "the second run does not ask it, and a later one does" {
 
 `agent.rests` is on the journal of the run whose failure began it, with the reason and until when.
 
+### The service of a tool
+
+An `api` says `rest` in the same words, and so does a set of `tools`. It is said of the service, and holds for every tool of it:
+
+*Listing 10-28a: a shop that is down is not asked again by the next run (main.leash)*
+
+```leash
+use roles { owner }
+
+api shop {
+  url:  "https://shop.example"
+  key:  SHOP_TOKEN
+  rest: 10m after 2 failures
+  tool price(sku: Text) -> Int reads get "/price/{sku}" "What it costs, in cents."
+  tool stock(sku: Text) -> Int reads get "/stock/{sku}" "How many are left."
+}
+
+workflow quote(sku: Text) -> Text {
+  access { run: [owner] }
+  call price(sku: sku) -> cents: Int? { on fail { retry 2  skip } }
+  return if cents == none { "ask us for a price" } else { "{cents} cents" }
+}
+
+workflow left(sku: Text) -> Int {
+  access { run: [owner] }
+  call stock(sku: sku) -> n: Int
+  return n
+}
+
+test "neither tool is called until ten minutes have gone by" {
+  tool price fails "503 busy" then fails "503 busy" then returns 1250
+  tool stock returns 3
+  run quote(sku: "teapot") as owner
+  expect result == "ask us for a price"
+  expect event service.rests
+  run left(sku: "teapot") as owner
+  expect failed "`shop` is left alone until"
+  expect !called stock
+  later 11m
+  run quote(sku: "teapot") as owner
+  expect result == "1250 cents"
+}
+```
+
+- The two tries of the first run are two failures in a row, and the third is not made. The run after it sends nothing.
+- What the service says of the thing asked for is an answer: a `404`, a `422`, a `403`, a price to pay. No answer in time, a `503`,
+  a `429` or a key it does not know (`401`) are failures of the service. What the engine sends again by itself is one call.
+- A `call` that is not made fails as `unavailable`. `on fail unavailable { retry 3 wait 5m }` outlasts the rest.
+- An agent that calls a tool of it reads why there is no answer, and goes on without.
+- When the ten minutes are over, one call tries the service and the ones beside it are not made. If it fails, another ten minutes begin.
+
+`service.rests` is on the journal of the run whose failure began it.
+
 ## Summary
 
-- `rest: 10m after 5 failures` leaves an agent alone while its service is down, over all the runs.
+- `rest: 10m after 5 failures` leaves an agent, or the service of an `api`, alone while it is down, over all the runs.
 - Every failure of a model or a tool has one of nine kinds, read from its
   status and its words; `output` is a refused answer.
 - `on fail <kind> { … }` handles a kind: its own retries, a `backoff` that

@@ -561,20 +561,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .map(|_| vec![]);
         }
         if let Some(said) = self.tool_out(&full) {
-            self.emit(
-                a,
-                p,
-                "tool.denied",
-                n,
-                json!({"tool": full, "broken": true}),
-            );
-            return self
-                .task_failed(
-                    a,
-                    p,
-                    &format!("{shown}: `{full}` is not connected ({said})"),
-                )
-                .map(|_| vec![]);
+            self.emit(a, p, "tool.denied", n, not_asked(&full, &said));
+            let why = match crate::rest::said(&said) {
+                true => format!("{shown}: {said}"),
+                false => format!("{shown}: `{full}` is not connected ({said})"),
+            };
+            return self.task_failed(a, p, &why).map(|_| vec![]);
         }
         let key = call_key(self.asks_as(a), a, &full, &args, j);
         if let Some(why) = self.over_calls(&full, &key, &args) {

@@ -2666,9 +2666,9 @@ pub fn fmt_event(ev: &Value) -> String {
         "task.attempt_resumed" => {
             format!("attempt {} goes on after a person's answer", d["attempt"])
         }
-        "agent.rests" => format!(
+        "agent.rests" | "service.rests" => format!(
             "{} is left alone for a while, after {} failures in a row: {}",
-            s(&d["agent"]),
+            s(d.get("agent").unwrap_or(&d["service"])),
             d["failures"],
             s(&d["reason"])
         ),
@@ -2804,6 +2804,7 @@ pub fn fmt_event(ev: &Value) -> String {
             }
         ),
         "run.migrated" => format!("carried over to plan {}", short(&d["to"], 12)),
+        "tool.denied" if d["broken"] == true && d["why"].is_string() => s(&d["why"]),
         "tool.denied" if d["broken"] == true => {
             format!("{} is not connected", s(&d["tool"]))
         }

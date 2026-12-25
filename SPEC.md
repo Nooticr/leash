@@ -819,6 +819,12 @@ a failure of the service (`transient`, `auth`, `quota`, `unavailable`), and not 
 (`on fail unavailable { retry 3 wait 5m }`) waits as it says, and tries again. When the rest is over, one task tries the agent: its answer ends the rest, its failure begins another. The count is kept on the board, by agent and tenant, and the moment a rest begins
 is on the journal (`agent.rests`, with `failures`, `until` and `reason`). The length is 1s to 24h, the number 1 to 100.
 
+An `api` or a set of `tools` says `rest: 10m after 5 failures` the same way, and it is said of its service: every tool of the set is left alone together, by every run, whoever would
+call it. A failed call counts as it does for an agent, once however many times the engine sent it, and a `402` or a `403` does not count: they are of what was asked for. Any other answer, a
+refusal too, begins the count anew. While it rests no request is made. A `call` fails at once as `unavailable`, with no plain `retry` (an `on fail unavailable { … }` waits as it says); an agent is told so in
+place of the tool's answer, and goes on without; an `ensure` that asks the tool does not hold. When the rest is over one call tries the service, and those beside it are not made. On the journal the
+beginning is `service.rests` (`service`, `failures`, `until`, `reason`), and a call not made is `tool.denied` with the reason under `why`.
+
 ### An agent's own `on fail`
 
 An agent may say itself what happens when its work fails, with the same
@@ -1493,7 +1499,7 @@ application answers may have them too.
 service is busy or briefly down (§7, *The engine's own retries*): six when nothing is
 said, and `tries: 1` sends it once and hands its failure to the program. What a program
 adds with `retry` comes on top: `tries: 1` under `on fail { retry 2 }` is three requests
-at most. A call that was sent more than once has a `tool.resent` on the journal (`times`, and `why`:
+at most. `rest: 10m after 5 failures` leaves the service alone once that many calls failed in a row, over all the runs (*Left alone while its service is down*). A call that was sent more than once has a `tool.resent` on the journal (`times`, and `why`:
 `HTTP 503`): it is one call, under one key. In a test a tool answers at once: `tool send fails
 "HTTP 503"` is what the program is handed after the last of these.
 
@@ -4839,7 +4845,7 @@ call is written to the journal. It belongs only in an `ensure`.
 **What the tool of a check said.** `ensure check run_shell(script: patch).contains("0 failed") else "the tests pass. They
 said: {answered}"`: in the `else` words of an `ensure` that asks one tool, `answered` is what the tool answered, of the type its
 contract gives (`Text` where it gives none), or the reason where it failed. Unsaid, the agent is not told it: a tool may answer what is not the
-agent's to read. Before there is a result it reads `…`. A text of several lines is quoted line by line, each behind `| `; of one longer than 12,000 characters
+agent's to read. Where the tool did not answer (`transient`, `auth`, `quota`, `unavailable`), the refusal says that the check is not known to fail, with the HTTP status and none of the service's words. Before there is a result it reads `…`. A text of several lines is quoted line by line, each behind `| `; of one longer than 12,000 characters
 the first 3,000 and the last 9,000 are kept. For the rules on text from outside, the task then reads the answer as if its agent had been offered the tool: that of an `untrusted` tool is
 refused where the agent can act. In a step's `ensure` it goes into the reason (`ensure.failed`, `said`), and the tool is not asked again when the run goes on; that reason
 is untrusted where the words read what is. An `ensure` that asks no tool, or several, cannot say it; a value of the program named `answered` keeps its name.

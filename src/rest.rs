@@ -6,6 +6,8 @@
 //!
 //! What failed is the service: a model that does not answer, that refuses
 //! the key or has no room. An answer that a check refuses is an answer.
+//!
+//! An `api` or a set of `tools` may say it too: its calls fail at once then.
 
 use crate::failure::{FailKind, Failure};
 use serde_json::{json, Map, Value};
@@ -41,6 +43,26 @@ pub fn counts(f: &Failure) -> bool {
             f.kind,
             FailKind::Transient | FailKind::Auth | FailKind::Quota | FailKind::Unavailable
         )
+}
+
+/// Whether a failed call says of the service that it does not work. A `403`
+/// may be of the one thing asked for, and a `402` is its price.
+pub fn down(f: &Failure) -> bool {
+    f.unanswered() && !said(&f.reason) && !matches!(f.status, Some(402 | 403))
+}
+
+/// The name an `api` or a set of `tools` is kept under, beside the agents.
+pub fn of_set(name: &str) -> String {
+    format!("tools {name}")
+}
+
+/// The words for what is left alone, and why.
+pub fn words(name: &str, until: u64, why: &Value) -> String {
+    let until = chrono::DateTime::from_timestamp_millis(until as i64)
+        .map(|t| t.format("%Y-%m-%d %H:%M:%S UTC").to_string())
+        .unwrap_or_default();
+    let why = why.as_str().unwrap_or("its service does not work");
+    format!("`{name}` {UNTIL}{until}, and was not asked: {why}")
 }
 
 /// What a run does with what is kept of an agent.

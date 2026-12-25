@@ -73,6 +73,8 @@ api <name> {
   is the program's to deal with ([When the engine tries
   again](ch10-02-kinds.md#a-passing-outage-transient)). The journal says how often a call was
   sent, where it was more than once (`tool.resent`).
+- `rest: 10m after 5 failures` leaves the service alone for ten minutes once five calls in a row
+  failed, counted over all the runs ([The service of a tool](ch10-02-kinds.md#the-service-of-a-tool)).
 - Each `tool` line is one request: its name, its inputs and their types,
   `->` and the type of its answer, then the method, the path and the
   description an agent is told.

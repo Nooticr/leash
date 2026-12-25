@@ -127,7 +127,7 @@ agents that talk.
 | Autonomous agent | a `task` with `tools`, under a [`policy`](ch09-02-approvals.md): what it may do, what waits for a person, how long it may go on |
 | Handoff, or swarm | [`handoffs: [billing, tech] up to 4`](ch08-05-together.md#handing-a-task-over-handoffs): whoever has the task gives it to another, who has tools and knowledge of its own |
 | Group chat, or debate | [`speakers: [writer, critic] up to 6`](ch08-05-together.md#agents-that-talk-speakers): one leads, gives the floor, and decides |
-| Circuit breaker | [`rest: 10m after 5 failures`](ch10-02-kinds.md#a-service-that-is-down-rest) in the agent, over all the runs; [`isolated as lost trip 5`](appendix-01-reference.md#for) in a loop |
+| Circuit breaker | [`rest: 10m after 5 failures`](ch10-02-kinds.md#a-service-that-is-down-rest) in the agent, the `api` or the set of `tools`, over all the runs; [`isolated as lost trip 5`](appendix-01-reference.md#for) in a loop |
 | Hedged call | `race isolated as lost { … } or { … } or { wait 60s … }` |
 | Saga, or compensation | [`undo { … }`](ch10-03-undo.md) next to each step that did something: played, the last first, when the workflow fails or is stopped |
 | Entity, or actor | [`one per user`](ch11-07-one-for-each.md) with `on signal`: one run at a time for each, with notes of its own. One that stays waits for the signals that concern it and ends with [`begin again(...)`](ch11-06-long-lives.md) |

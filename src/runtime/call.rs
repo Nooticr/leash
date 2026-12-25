@@ -96,6 +96,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Some(c) => (c.acts, c.key()),
                 None => (failure::plain(policy), "plain".to_string()),
             };
+            let plain = of == "plain";
             let nth = fell.entry(of).or_default();
             *nth += 1;
             let nth = *nth;
@@ -103,6 +104,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // What does its thing once has done it: asked again, it would
             // give the same answer.
             if kind == FailKind::Output && f["once"] == true {
+                r.count = 0;
+            }
+            // Its service is left alone for longer than a plain retry waits.
+            let rests = f["reason"].as_str().is_some_and(crate::rest::said);
+            if rests && plain {
                 r.count = 0;
             }
             // No other try of it would be let through.
@@ -261,6 +267,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     n,
                     json!({"tool": full, "ok": false, "result": f.reason, "ms": ms, "kind": f.kind.name()}),
                 );
+                self.service_answered(a, &full, &its, Some(&f.reason));
                 return Ok(Err(f));
             }
             Err(_) => return Err(Stop::Waiting),
@@ -347,15 +354,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
             return Err(Stop::Failed(format!("`{full}` blocked by gate: {src}")));
         }
         // Not connected a moment ago: not asked again yet.
-        if let Some(said) = self.tool_out(&full).filter(|_| n == 0) {
-            self.emit(
-                a,
-                p,
-                "tool.denied",
-                n,
-                json!({"tool": full, "broken": true}),
-            );
-            let why = format!("not connected ({said}); it is not called again for now");
+        // (One whose service is left alone, no try of it calls.)
+        let out = self.tool_out(&full);
+        let rests = out.as_deref().is_some_and(crate::rest::said);
+        if let Some(said) = out.filter(|_| n == 0 || rests) {
+            self.emit(a, p, "tool.denied", n, not_asked(&full, &said));
+            let why = match rests {
+                true => said.clone(),
+                false => format!("not connected ({said}); it is not called again for now"),
+            };
             let mut f = Failure::of_tool(&full, &said, &[]);
             f.kind = FailKind::Unavailable;
             f.reason = why;

@@ -169,6 +169,12 @@ bound, length and pattern are read from the file, in JSON or YAML, with the file
 workflow, run and moment, and what each came after. The engine keeps it through signals, waits, queues, `spawn`, runs by name, workflows used as tools, `begin again`, and from member to member of a
 workspace: no program passes it on, and none can forget to. `received(job)` works for the item of a loop over `jobs.ready` too: who put it there, when, and by which way it came.
 
+**A service that is down is left alone by every run: `api shop { rest: 10m after 5 failures … }`.** ([The service of a tool](docs/src/ch10-02-kinds.md#the-service-of-a-tool)) After that many failed calls in a row, over
+all the runs, no tool of the `api` (or of the set of `tools`) is called for so long: a `call` fails at once, an agent is told and goes on without, and one call tries the service when the time is over. It was there for an agent's
+model only.
+
+**A check that could not be made says so.** Where the tool of an `ensure check …` was not there, the agent was told that its result was wrong. It is told now that this is not known, and why.
+
 **Text only you can read, or only you wrote: `let sealed = seal(text, key: BOX_KEY)`, `unseal`, `sign`, `signed`.** ([Text that only you can read](docs/src/ch12-04-locks.md#text-that-only-you-can-read-or-only-you-wrote)) Sealed
 text is a JWE (`A256GCM`) and a mark is HMAC-SHA256, or the signature of a private key, so programs in other languages read both. A step names the variable; no key is on a record, in an error or in a test. `key: [NEW_KEY, OLD_KEY]` reads
 with either while one is changed for the other. `seal(…)`, `unseal(…)`, `sign(…)` and `signed(…)` after `let x =` are the language's now, unless the program has an `fn` of that name.

@@ -316,6 +316,9 @@ adder/write  (agent coder, attempt 2)
   compiler, as it is with that tool in its `tools`.
 - In a workflow's own `ensure`, which no agent reads, it goes into the reason the run failed.
 
+A tool that was not there has answered nothing, and the result may be right. The agent and the reason of the failure are told so, with no word of
+the service's own: `ensure failed: check price(sku: sku) == cents (not known: the tool it asks did not answer, HTTP 503): it is the price of the shop`.
+
 ## `should`: better so, and not refused for it
 
 Some conditions are about tidiness: a note for the next step had better stay

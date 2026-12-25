@@ -2488,7 +2488,8 @@ service that asks for money by the call, no more than the tool's `pay: Money`
 JSON answer is read as the value it is. A `post`, `put`, `patch` or
 `delete` acts, unless marked `reads`. A tool whose type is optional
 (`-> Company?`) reads a 404 as none. `tries` is how many times one call is sent at
-most while the service is busy or briefly down (6 if unset). An input with a default may be left out of a call. An answer that is no
+most while the service is busy or briefly down (6 if unset), and `rest: 10m after 5 failures` leaves the service alone for so long once that many
+calls in a row failed, over all the runs ([The service of a tool](ch10-02-kinds.md#the-service-of-a-tool)). An input with a default may be left out of a call. An answer that is no
 text (a picture, a zip) fails a tool that gives `Text`: say `-> File` or `-> Image`.
 
 An input that is a file (`Image`, `File`…) is sent itself: alone with `body photo`, else as a part of a form

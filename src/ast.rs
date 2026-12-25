@@ -5808,6 +5808,9 @@ pub struct Endpoint {
     /// For an `api`: how many times the engine sends one call at most, while
     /// the service is busy or briefly down. Six if unset.
     pub tries: Option<u64>,
+    /// `rest: 10m after 5 failures`: left alone for so long once its service
+    /// failed that often in a row, over all the runs.
+    pub rest: Option<crate::rest::Rest>,
     /// For an `api`: the header the key goes in, when it is not
     /// `Authorization: Bearer`.
     pub header: Option<String>,

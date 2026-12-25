@@ -3920,7 +3920,7 @@ impl<'s> Parser<'s> {
 
     /// `rest: 10m after 5 failures`, of an agent.
     fn rest_after(&mut self) -> PResult<crate::rest::Rest> {
-        let how = "`rest` says how long an agent is left alone, from 1s to 24h, and after how many failures of its service in a row, from 1 to 100: `rest: 10m after 5 failures`";
+        let how = "`rest` says how long it is left alone, from 1s to 24h, and after how many failures of its service in a row, from 1 to 100: `rest: 10m after 5 failures`";
         let line = self.line();
         let wrong = || Err(format!("line {line}: {how}"));
         let long = match self.bump() {
@@ -4212,6 +4212,8 @@ impl<'s> Parser<'s> {
                 }
             } else if self.setting("quiet")? {
                 e.quiet = Some(self.silence()?);
+            } else if self.setting("rest")? {
+                e.rest = Some(self.rest_after()?);
             } else if self.setting("tries")? {
                 match self.bump() {
                     Tok::Int(n @ 1..=20) => e.tries = Some(n as u64),
@@ -4232,7 +4234,7 @@ impl<'s> Parser<'s> {
                     false => "",
                 };
                 return self.stop(&format!(
-                    "{of_tool}an api holds `url`, `key` or `oauth {{ ... }}`, `x402 {{ ... }}`, `header`, `headers {{ ... }}`, `timeout`, `quiet`, `tries` and its `tool`s"
+                    "{of_tool}an api holds `url`, `key` or `oauth {{ ... }}`, `x402 {{ ... }}`, `header`, `headers {{ ... }}`, `timeout`, `quiet`, `tries`, `rest` and its `tool`s"
                 ));
             }
             self.eat_sym(",");
@@ -5465,6 +5467,7 @@ impl<'s> Parser<'s> {
                     }
                 },
                 "quiet" if !handlers => e.quiet = Some(self.silence()?),
+                "rest" if !handlers => e.rest = Some(self.rest_after()?),
                 "paths" if !handlers => match self.ident()?.as_str() {
                     "any" => e.any_path = true,
                     "inside" => e.any_path = false,
@@ -5477,7 +5480,7 @@ impl<'s> Parser<'s> {
                 },
                 _ => {
                     return Err(format!(
-                        "line {}: expected `url`, `ucp`, `command`, `args`, `env`, `key`, `headers {{ ... }}`, `use`, `reads`, `untrusted`, `once`, `timeout`, `quiet`, `allow`, `root`, `paths` or a `tool`, not `{key}`",
+                        "line {}: expected `url`, `ucp`, `command`, `args`, `env`, `key`, `headers {{ ... }}`, `use`, `reads`, `untrusted`, `once`, `timeout`, `quiet`, `rest`, `allow`, `root`, `paths` or a `tool`, not `{key}`",
                         self.line()
                     ))
                 }

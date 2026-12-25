@@ -390,6 +390,15 @@ enum Held {
 /// if it does, and what else it says of it.
 type Spoken = (Value, Option<String>, crate::inbox::About);
 
+/// A call that is not made, since its service is not there, or is left alone.
+fn not_asked(full: &str, said: &str) -> Value {
+    let mut d = json!({"tool": full, "broken": true});
+    if crate::rest::said(said) {
+        d["why"] = json!(said);
+    }
+    d
+}
+
 /// `received`: what a run's first line says of the signals that began it.
 fn received_of(file: &File, origin: &Value) -> Value {
     let name = origin["signal"].as_str().unwrap_or("");
@@ -432,6 +441,10 @@ impl Host for Guard<'_> {
         if let Some(src) = self.blocked.get(full) {
             self.log
                 .push((full.to_string(), args.clone(), Err(src.clone()), true));
+            if crate::rest::said(src) {
+                *self.said = Some(Err(src.clone()));
+                return Err(src.clone());
+            }
             return Err(format!("`{full}` blocked by gate: {src}"));
         }
         // The engine's own `check` goes where the policy lets it, with what
@@ -3210,9 +3223,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
     fn eval_noting(&mut self, e: &Expr, keep: bool) -> Result<Value, String> {
         let mut blocked = HashMap::new();
         for set in &self.file.tools {
+            let rests = self.service_out(&format!("{}.", set.name));
             for name in &set.names {
                 let full = format!("{}.{name}", set.name);
-                if let Some(src) = self.gate(&full, None) {
+                if let Some(src) = self.gate(&full, None).or_else(|| rests.clone()) {
                     blocked.insert(full, src);
                 }
             }
@@ -6692,12 +6706,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let kind = if ok { "ensure.passed" } else { "ensure.failed" };
                     let paid = std::mem::take(&mut self.judged);
                     let mut line = json!({"ensure": en.src(), "why": why, "seq": seq, "def": def, "credits": paid});
+                    let absent = self.not_there(en, &why);
                     let m = match ok {
                         true => String::new(),
-                        false => format!("ensure failed: {}{}", en.src(), self.said(en)),
+                        false => format!("ensure failed: {}{absent}{}", en.src(), self.said(en)),
                     };
                     // What the tool answered is not asked for again.
-                    if !ok && self.check_said_in(en).is_some() {
+                    if !ok && (!absent.is_empty() || self.check_said_in(en).is_some()) {
                         line["said"] = json!(m);
                     }
                     self.emit(&a, path, kind, *seq as u32, line);
@@ -6854,6 +6869,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// Writes down the tool calls an `ensure` made through `check`.
     fn flush_checks(&mut self, addr: &str, path: &str, n: u32) {
         for (tool, args, result, blocked) in std::mem::take(&mut self.checks) {
+            if let (true, Err(why)) = (blocked, &result) {
+                if crate::rest::said(why) {
+                    let mut d = not_asked(&tool, why);
+                    d["by"] = json!("ensure");
+                    self.emit(addr, path, "tool.denied", n, d);
+                    continue;
+                }
+            }
             if blocked {
                 self.emit(
                     addr,
@@ -6871,6 +6894,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 n,
                 json!({"tool": tool, "args": args, "by": "ensure"}),
             );
+            let failed = result.as_ref().err().map(String::as_str);
+            self.service_answered(addr, &tool, &args.to_string(), failed);
             let (ok, text) = match result {
                 Ok(t) => (true, t),
                 Err(t) => (false, t),
@@ -7804,8 +7829,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let whole = crate::amount::Whole::when(agent.is_none());
         // What was sent again before is of another call.
         self.host.resent();
+        self.service_tried(a, full, key)?;
         let answer = self.host.tool_keyed(full, args, key);
         drop((race, whole));
+        let failed = answer.as_ref().err().map(String::as_str);
+        self.service_answered(a, full, key, failed);
         let beside = [
             ("tool.resent", self.host.resent()),
             ("payment.signed", self.host.paid()),
@@ -8638,18 +8666,115 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if said["mine"] == true {
             return Ok(None);
         }
-        let until = said["until"].as_u64().unwrap_or(0) as i64;
-        let until = chrono::DateTime::from_timestamp_millis(until)
-            .map(|t| t.format("%Y-%m-%d %H:%M:%S UTC").to_string())
-            .unwrap_or_default();
         let mut f = Failure::of_model(name, "");
         f.kind = FailKind::Unavailable;
-        let why = kept["why"].as_str().unwrap_or("its service does not work");
-        f.reason = format!(
-            "`{name}` {}{until}, and was not asked: {why}",
-            crate::rest::UNTIL
-        );
+        f.reason = crate::rest::words(name, said["until"].as_u64().unwrap_or(0), &kept["why"]);
         Ok(Some(f))
+    }
+
+    /// The `api`, or the set of tools, that a tool is of, where it says `rest:`.
+    fn rests_of(&self, full: &str) -> Option<(&'a str, &'a crate::rest::Rest)> {
+        let (set, _) = full.split_once('.')?;
+        let e = self.file.tools.iter().find(|e| e.name == set)?;
+        Some((e.name.as_str(), e.rest.as_ref()?))
+    }
+
+    /// Why a tool is not called now: its service is left alone.
+    fn service_out(&self, full: &str) -> Option<String> {
+        let (set, _) = self.rests_of(full)?;
+        let agent = crate::rest::of_set(set);
+        let kept = self.keeps_rest("", crate::rest::Rop::Look { agent }).ok()?;
+        let until = |v: &Value| v["until"].as_u64().unwrap_or(0);
+        // One that this run tries is settled where it is called.
+        let its = |who: &str| who.starts_with(&format!("{}:", self.run_id));
+        let tried = &kept["tried"];
+        let others = !tried["who"].as_str().is_none_or(its) && until(tried) > self.clock();
+        let till = match others {
+            true => until(&kept).max(until(tried)),
+            false => until(&kept),
+        };
+        (till > self.clock()).then(|| crate::rest::words(set, till, &kept["why"]))
+    }
+
+    /// The first call after a rest is the one that tries the service: another
+    /// one meanwhile is told why it is not made.
+    fn service_tried(&self, a: &str, full: &str, key: &str) -> Result<(), String> {
+        use crate::rest::Rop;
+        let Some((set, rest)) = self.rests_of(full) else {
+            return Ok(());
+        };
+        let agent = crate::rest::of_set(set);
+        let look = Rop::Look {
+            agent: agent.clone(),
+        };
+        let Ok(kept) = self.keeps_rest("", look) else {
+            return Ok(());
+        };
+        if kept["until"].as_u64().is_none() {
+            return Ok(());
+        }
+        let who = format!("{}:{a}:{key}", self.run_id);
+        let rest = rest.ms();
+        match self.keeps_rest("", Rop::Try { agent, who, rest }) {
+            Ok(said) if said["mine"] == false => {
+                let until = said["until"].as_u64().unwrap_or(0);
+                Err(crate::rest::words(set, until, &said["why"]))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// What came of calling it: a service that did not work is one failure
+    /// more, and any answer, a refusal too, says that it does.
+    pub(super) fn service_answered(
+        &mut self,
+        a: &str,
+        full: &str,
+        key: &str,
+        failed: Option<&str>,
+    ) {
+        use crate::rest::Rop;
+        let Some((set, rest)) = self.rests_of(full) else {
+            return;
+        };
+        // Given up because another way won: it says nothing of the service.
+        if failed.is_some_and(|m| m == crate::quiet::LOST || crate::rest::said(m)) {
+            return;
+        }
+        let agent = crate::rest::of_set(set);
+        // Each try of a step is one more; played again after a crash, the same.
+        let (nth, path) = self.journal.with(|j| {
+            let last = j.at(a).next_back();
+            let path = last.and_then(|e| e["path"].as_str()).unwrap_or("");
+            (j.at(a).count(), path.to_string())
+        });
+        let step = format!("{a}:{key}:{nth}:rest");
+        let rules = self.file.contract(full).map(|c| c.fails.clone());
+        let f = failed.map(|m| Failure::of_tool(full, m, &rules.unwrap_or_default()));
+        let Some(f) = f.filter(crate::rest::down) else {
+            let look = Rop::Look {
+                agent: agent.clone(),
+            };
+            if self.keeps_rest("", look).is_ok_and(|kept| !kept.is_null()) {
+                let _ = self.keeps_rest(&step, Rop::Well { agent });
+            }
+            return;
+        };
+        let op = Rop::Fell {
+            agent,
+            who: format!("{}:{a}:{key}", self.run_id),
+            after: rest.after,
+            rest: rest.ms(),
+            why: f.reason.clone(),
+        };
+        let Ok(said) = self.keeps_rest(&step, op) else {
+            return;
+        };
+        if said["began"] == true {
+            let data = json!({"service": set, "failures": said["n"], "until": said["until"], "reason": f.reason});
+            let nth = crate::journal::key_of(&[set, &said["until"].to_string()]);
+            self.emit(a, &path, "service.rests", nth, data);
+        }
     }
 
     /// What came of asking it, for the agents that are left alone when their
@@ -11640,26 +11765,27 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // what it was: the time may have gone by since.)
                 let denied = || self.was_denied(a, (&key, &print), &full);
                 if let Some(said) = self.tool_out(&full).or_else(denied) {
-                    self.emit(
-                        a,
-                        p,
-                        "tool.denied",
-                        attempt,
-                        json!({"tool": full, "broken": true}),
-                    );
+                    let rests = crate::rest::said(&said);
+                    self.emit(a, p, "tool.denied", attempt, not_asked(&full, &said));
                     let mut f = Failure::of_tool(&full, &said, &[]);
                     f.kind = FailKind::Unavailable;
-                    f.reason = format!("`{full}` is not connected: {said}");
+                    f.reason = match rests {
+                        true => said.clone(),
+                        false => format!("`{full}` is not connected: {said}"),
+                    };
                     if self.sectioned(&f, turns)? {
                         return Err(Fault::Kinded(f, turns));
                     }
                     results.push(ToolResult {
                         id: call.id.clone(),
                         name: call.name.clone(),
-                        content: format!(
-                            "`{}` is not connected (it said: {said}) and is not called again for now. Do the task without it, or hand in the result with `submit`.",
-                            call.name
-                        ),
+                        content: match rests {
+                            true => format!("{said}. Do the task without it, or hand in the result with `submit`."),
+                            false => format!(
+                                "`{}` is not connected (it said: {said}) and is not called again for now. Do the task without it, or hand in the result with `submit`.",
+                                call.name
+                            ),
+                        },
                         is_error: true,
                         media: vec![],
                     });
@@ -12192,8 +12318,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             let at = format!("{a}#answer.{key}");
                             let out = self.on_its_way(Some(&agent.name), &full, &call.args, &key);
                             let there = self.answer_after(&at, p, ms, None, out);
-                            if matches!(there, Err(Fault::Kinded(..))) {
+                            if let Err(Fault::Kinded(f, _)) = &there {
                                 self.host.tool_was_late(&full, &call.args);
+                                self.service_answered(a, &full, &key, Some(&f.reason));
                             }
                             there?;
                         }
@@ -13317,7 +13444,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
     /// What a tool said when it was not connected, if it is still left alone.
     pub(crate) fn tool_out(&self, full: &str) -> Option<String> {
-        self.journal.tool_broken(full, self.clock())
+        let broken = self.journal.tool_broken(full, self.clock());
+        broken.or_else(|| self.service_out(full))
     }
 
     /// Those of a task's tools that are left alone at this moment.
@@ -13335,10 +13463,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
     fn tool_gone(&mut self, a: &str, p: &str, full: &str, f: &Failure) {
         // Of a tool whose address comes with the call, one address is not
         // there: the others are.
-        if self.tool_out(full).is_some() || crate::web::by_address(self.file, full) {
+        let now = self.clock();
+        if self.journal.tool_broken(full, now).is_some()
+            || crate::rest::said(&f.reason)
+            || crate::web::by_address(self.file, full)
+        {
             return;
         }
-        let now = self.clock();
         let ms = (self.journal).with(|j| j.broken_for(full, f.status.is_some()));
         let mut d = json!({"tool": full, "source": f.source, "for": ms, "until": now + ms});
         d["reason"] = expr::short(&Value::from(f.reason.clone()), 300).into();
@@ -13352,18 +13483,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
         self.journal.with(|j| {
             let mut its = false;
             let mut denied = false;
+            let mut why = None;
             for e in j.at(a) {
                 let d = &e["data"];
                 match e["kind"].as_str() {
                     Some("agent.turn") => its = d["key"] == turn && d["print"] == print,
                     Some("tool.denied") if its && d["broken"] == true && d["tool"] == full => {
-                        denied = true
+                        denied = true;
+                        why = d["why"].as_str().map(String::from);
                     }
                     _ => {}
                 }
             }
-            if !denied {
-                return None;
+            if !denied || why.is_some() {
+                return why;
             }
             let said = |e: &&Value| e["data"]["tool"] == full;
             let last = j.of_kind("tool.broken").rev().find(said);
@@ -14017,6 +14150,26 @@ impl<'a, 'h> Runtime<'a, 'h> {
         Some(text)
     }
 
+    /// That a check does not hold since the tool it asks was not there: the
+    /// result may be right. The service's own words are in the journal.
+    fn not_there(&self, en: &Ensure, why: &str) -> String {
+        let (Ensure::Expr(e, ..) | Ensure::Should(e, ..)) = en else {
+            return String::new();
+        };
+        let its = matches!(&self.check_said, Some(Err(m)) if m == why);
+        if !its || !expr::has_check(e) {
+            return String::new();
+        }
+        let f = Failure::of_tool("", why, &[]);
+        let said = match f.status {
+            _ if !f.unanswered() => return String::new(),
+            _ if crate::rest::said(why) => "is left alone for now, as its service is down".into(),
+            Some(s) => format!("did not answer, HTTP {s}"),
+            None => "did not answer".to_string(),
+        };
+        format!(" (not known: the tool it asks {said})")
+    }
+
     /// What `answered` stands for in the words of this check: None where they
     /// do not say it, or the program has a value of that name; Some(None)
     /// where the tool has not been asked, or did not answer as it should.
@@ -14534,6 +14687,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     Ensure::Expr(e, _, _) if !expr::has_check(e) => self.measured(e),
                     // A check is not measured again, but its texts can be said.
                     Ensure::Expr(e, _, _) => match self.spelled_out(e) {
+                        _ if !self.not_there(en, &why).is_empty() => self.not_there(en, &why),
                         said if said.is_empty() => String::new(),
                         said => format!(" ({})", said.join(", ")),
                     },

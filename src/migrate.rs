@@ -201,6 +201,10 @@ fn declarations(file: &File) -> u32 {
                         .map(|q| format!(" quiet {q}"))
                         .unwrap_or_default()
                     + &e.tries.map(|n| format!(" tries {n}")).unwrap_or_default()
+                    + &e.rest
+                        .as_ref()
+                        .map(|r| format!(" rest {} {}", r.long, r.after))
+                        .unwrap_or_default()
                     + &match e.headers.is_empty() {
                         true => String::new(),
                         false => format!(" headers {:?}", e.headers),
