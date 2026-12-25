@@ -11240,7 +11240,8 @@ a `run` are about that run:
   one between two runs, for the second. `tenant`, `trial`, `trusted` and a `given`
   of the application's `context` hold for every run after them.
 
-There is one clock. `later` moves it, inside a run and between two; a `clock` line
+There is one clock, and it stands still but for what the test says and what a `wait` (and a wait for room, or before
+another try) takes: how fast a machine is changes nothing that a test finds. `later` moves it, inside a run and between two; a `clock` line
 sets it for the run it stands under, and may not go back to before the end of the
 run above.
 

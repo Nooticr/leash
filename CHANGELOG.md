@@ -34,6 +34,7 @@ What stopped the others, and what else a program may meet:
 - *In a test.* Say what a tool answers when a scripted task calls it (`tool search returns …`): it was passed over. A call is written with the inputs the tool has. A second answer
   (`then returns …`) or a `judge` line that is never asked for fails the test: take it out. So does a run that fails with no line saying so: `expect failed "…"`. A
   shape the program does not have is asked for again in the same attempt: `expect event output.rejected`, where it was `task.attempt_failed`.
+  A test's clock stands still but for its waits and what it says (`later`, `clock`), where a test of one run went by the machine's: what it finds of a limit over time, or of `now()`, was a matter of milliseconds.
 - *In a client.* A caller sends a file and never names one. A wrong answer to a question is a `400`, where it was recorded and the question asked again. A tenant nobody
   made is a `404`: make it with `PUT /tenants/{id}`. A program with several workflows and no `main` asks which to begin.
 - *In what a model is sent.* A file inside a record that a task reads is shown, where its name alone was; a judge reads its agent's own `system`; a retried task is told what it already did; an answer that is only words, or too long, is

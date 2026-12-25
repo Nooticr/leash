@@ -526,3 +526,37 @@ main() -> Text {{
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The clock of a test stands still but for its waits: two turns of one
+/// moment leave a sliding window together, on a fast machine and on a slow
+/// one (it was so, or not, by the millisecond).
+#[test]
+fn how_fast_the_machine_is_changes_nothing_in_a_test() {
+    let p = accepted(
+        r#"use roles { owner }
+agent a { provider: http url: "http://a.invalid" }
+policy { limit turns 2 per sliding 3s else wait }
+main() -> Int {
+  let from = now()
+  let xs = for n in [1, 2, 3, 4] {
+    task t -> x: Int { by: a goal: "{n}" ensure x > 0 on fail { notify owner "x" abort } }
+    yield x
+  }
+  let to = now()
+  ensure from.add_ms(3000) == to else "the clock went on by itself"
+  return xs.sum
+}
+test "four turns, one wait" {
+  task t returns 1
+  run main() as owner
+  expect event wait.started 1 times
+  expect result == 4
+}
+"#,
+    );
+    for _ in 0..40 {
+        for r in p.test() {
+            assert_eq!(r.failures.join("\n"), "", "test \"{}\"", r.name);
+        }
+    }
+}

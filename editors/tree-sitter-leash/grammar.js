@@ -665,7 +665,8 @@ module.exports = grammar({
 
     escape_sequence: _ => token.immediate(/\\(u\{[0-9a-fA-F]+\}|.)/),
 
-    interpolation: $ => seq('{', $._expression, '}'),
+    // `{+path}` in an address keeps the slashes of what it gives.
+    interpolation: $ => seq('{', optional('+'), $._expression, '}'),
 
     // `///` comments document what follows; `//` comments say anything.
     comment: _ => token(seq('//', /[^\n]*/)),

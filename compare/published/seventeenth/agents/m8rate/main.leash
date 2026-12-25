@@ -11,6 +11,8 @@ main() -> Int {
 test "two at once, and the others wait for room instead of failing" {
   run main() as owner
   task t returns 1
-  expect event wait.started 2 times
+  // (Written `2 times`, which it was where two turns were a millisecond apart. A test's clock stands still
+  // since: the third waits until the first two have both left the window, and the fourth goes with it.)
+  expect event wait.started 1 times
   expect result == 4
 }

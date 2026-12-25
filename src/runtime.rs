@@ -1324,6 +1324,9 @@ pub struct Runtime<'a, 'h> {
     /// In a test: the moment the clock stands at when the run begins, in
     /// place of the machine's (`clock "2026-03-02T10:00:00Z"`).
     pub frozen: Option<u64>,
+    /// That moment is only when the test was played: the test does not say
+    /// it, and what must be the same each time is not made from it.
+    pub unsaid: bool,
     /// The `together` whose steps are played.
     whole: Option<whole::Whole>,
     /// In a test, time is said, not spent: a `wait` returns at once.
@@ -1510,6 +1513,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             skew_ms: 0,
             nth: None,
             frozen: None,
+            unsaid: false,
             whole: None,
             no_sleep: false,
             naps: 0,
@@ -1953,6 +1957,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             skew_ms: self.skew_ms,
             nth: self.nth,
             frozen: self.frozen,
+            unsaid: self.unsaid,
             whole: None,
             no_sleep: self.no_sleep,
             naps: 0,

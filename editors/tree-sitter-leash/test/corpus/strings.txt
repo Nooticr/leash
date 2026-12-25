@@ -93,3 +93,19 @@ type T { a: Int } // after
           (identifier))
         (type_identifier))))
   (comment))
+
+============================================================
+A name that keeps its slashes in an address
+============================================================
+
+let u = "/contents/{+path}"
+
+------------------------------------------------------------
+
+(source_file
+  (let_statement
+    (identifier)
+    (string
+      (string_content)
+      (interpolation
+        (identifier)))))

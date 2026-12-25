@@ -964,9 +964,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
     }
 
     fn made_id(&self, seed: Option<String>) -> R<String> {
-        let at = match (self.no_sleep, self.frozen) {
-            (true, None) => 0,
-            _ => self.clock(),
+        let at = match self.no_sleep && (self.unsaid || self.frozen.is_none()) {
+            true => 0,
+            false => self.clock(),
         };
         crate::uuid::new(at, seed.as_deref()).map_err(|m| Stop::Failed(format!("`uuid()`: {m}")))
     }

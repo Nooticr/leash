@@ -2823,6 +2823,10 @@ fn play_run<'f>(
         }
     }
     let frozen = frozen.or(world.clock);
+    // The clock of a test stands still between what the test says and what
+    // its waits take: what it finds is never how fast a machine is.
+    let unsaid = frozen.is_none();
+    let frozen = frozen.or_else(|| Some(crate::inbox::now_ms()));
     // What each queue holds before the run, as earlier runs left it.
     let start = frozen.unwrap_or_else(crate::inbox::now_ms);
     // And what people had done with them.
@@ -3133,6 +3137,7 @@ fn play_run<'f>(
         rt.tenant = tenant_id.clone();
         rt.profile = profile.clone();
         rt.frozen = frozen;
+        rt.unsaid = unsaid;
         rt.trials = takes.clone();
         rt.origin = test_origin.clone();
         rt.halt_on(stopper.halt());
@@ -3188,6 +3193,7 @@ fn play_run<'f>(
             rt.tenant = tenant_id.clone();
             rt.profile = profile.clone();
             rt.frozen = frozen;
+            rt.unsaid = unsaid;
             rt.origin = child.0.origin.clone();
             rt.skew_ms = skew;
             rt.no_sleep = true;
