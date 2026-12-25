@@ -368,3 +368,95 @@ fn the_servers_own_addresses_are_kept_free() {
     }
     accepted(&format!("workflow {}", door("/accounting")));
 }
+
+/// Two services of one company are signed in to with one `oauth google`: a
+/// person signs in once, and both are theirs.
+#[test]
+fn one_sign_in_is_one_account() {
+    let google = r#"use roles { desk }
+oauth google {
+  issuer: "https://login.example.com"
+  client: GOOGLE_ID
+  secret: GOOGLE_SECRET
+  account: per person
+}
+api calendar {
+  url: "https://calendar.example.com"
+  oauth: google
+  tool add(title: Text) -> Text post "/events" once "Puts a meeting in the calendar."
+}
+api mail {
+  url: "https://mail.example.com"
+  oauth: google
+  tool send(to: Text) -> Text post "/send" once "Sends the invitation."
+}
+"#;
+    let play = |body: &str| {
+        let src = format!("{google}{body}");
+        let p = Program::parse(&src).unwrap_or_else(|e| panic!("{}\n{src}", e.join("\n")));
+        let mut last = vec![];
+        for r in p.test() {
+            assert_eq!(r.failures.join("\n"), "", "test \"{}\"", r.name);
+            last = made(&r.journal);
+        }
+        last
+    };
+    for name in ["google", "calendar", "mail"] {
+        let all = play(&format!(
+            r#"
+workflow main(who: Text) -> Text {{
+  connect {name} for who "To invite them." timeout 2d -> there
+  if !there {{ return "never" }}
+  call add(title: "m")
+  call send(to: "ana")
+  return "done"
+}}
+test "both" {{
+  given {name} for "u-7" not connected
+  tool add returns "1"
+  tool send returns "2"
+  run main(who: "u-7") as desk
+  expect result == "done"
+  connect google for "u-7"
+}}
+test "neither" {{
+  given calendar not connected
+  tool add returns "1"
+  tool send returns "2"
+  run main(who: "u-7") as desk
+  expect !called add
+  expect !called send
+}}
+test "all are, where a test says nothing" {{
+  tool add returns "1"
+  tool send returns "2"
+  run main(who: "u-7") as desk
+  expect result == "done"
+}}
+"#
+        ));
+        let both = [("calendar.add", "u-7"), ("mail.send", "u-7")];
+        let both: Vec<_> = both.map(|(t, w)| (t.to_string(), w.to_string())).into();
+        assert_eq!(all, both, "{name}");
+    }
+
+    // The token of an MCP server is good at that server alone.
+    let two = |step: &str, more: &str| {
+        let src = format!(
+            "use roles {{ desk }}\noauth desk_sign {{ issuer: \"https://login.example.com\" client: ID secret: SECRET account: per person {more} }}\ntools notes {{\n  url: \"https://notes.example.com/mcp\"\n  oauth: desk_sign\n  tool note(t: Text) -> Text \"Notes it.\"\n}}\ntools files {{\n  url: \"https://files.example.com/mcp\"\n  oauth: desk_sign\n  tool file(t: Text) -> Text \"Files it.\"\n}}\nworkflow main(who: Text) -> Text {{\n  connect {step} for who timeout 2d\n  call note(t: \"a\")\n  call file(t: \"a\")\n  return \"x\"\n}}\n"
+        );
+        Program::parse(&src).err().unwrap_or_default().join("\n")
+    };
+    assert!(
+        two("notes", "").contains("`files` acts on a person's own account, and nothing before it")
+    );
+    let said = two("desk_sign", "");
+    assert!(
+        said.contains("say which tools, of `notes`, `files`"),
+        "{said}"
+    );
+    // Unless the sign-in says what its token is for.
+    let whole = "resource: \"https://example.com/\"";
+    assert_eq!(two("notes", whole), "");
+    assert_eq!(two("desk_sign", whole), "");
+}

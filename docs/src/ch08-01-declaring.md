@@ -687,11 +687,24 @@ test "what is left is collected" {
 | a token, for a name and a password | the same with `user: NAME  password: PASSWORD` |
 | its own token in place of another you hold | the same with `subject: THEIR_TOKEN as jwt` |
 | a client that signs who it is | `signs: PRIVATE_KEY  kid: "…"` in place of `secret:` |
+| a client whom somebody else vouches for (a machine of a cloud) | `assertion: STATEMENT` in place of `secret:`. In a variable named `…_FILE`, where the file with it is |
 | an account of the service (Google, Salesforce) | `signs: PRIVATE_KEY  grant: assertion`, and `user: WHOM` if it acts for one |
 
-`issuer:` in place of `token:` is the place that says itself where its sign-in is, as most companies' do. `audience: "…"` or
+`issuer:` in place of `token:` is the place that says itself where its sign-in is, as most companies' do. Either may be in a variable (`issuer: SIGN_IN_URL`),
+as `url:` may, where the test system signs in elsewhere. `audience: "…"` or
 `resource: "https://…"` says which service the token is for, where the sign-in wants to be told. `secret_in: form` sends the secret in the form and not
-in a header; unsaid, the engine tries the header, then the form.
+in a header; unsaid, the engine tries the header, then the form. `body: json` asks in JSON, and `issued_by: ["https://…"]` takes no token that another issued.
+
+Several services of one company are often signed in to in one way. Say it once, at the top of a file and with a name, and use the name:
+
+```leash,fragment
+oauth erp { issuer: "https://login.erp.example.com"  client: ERP_ID  secret: ERP_SECRET }
+
+api stock  { url: "https://stock.erp.example.com"   oauth: erp  … }
+api prices { url: "https://prices.erp.example.com"  oauth: erp  … }
+```
+
+`basic legacy { … }` and `digest old { … }` have names in the same way (`basic: legacy`). In a module, `public oauth erp` is there for the others.
 
 Every name in capitals is a variable of the machine, and may be `per tenant`. A password or a private key written in the program is
 refused. The token is asked for once, kept in memory while it is good, and is on no journal. A tool server

@@ -10,7 +10,7 @@
 //! written down, in a file for this user alone: the one before it is good for
 //! nothing any more, and the next run would have no other.
 
-use crate::ast::SecretIn;
+use crate::ast::{KeyVar, SecretIn, Told};
 use crate::login::Key;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -32,11 +32,17 @@ pub struct Asks {
     /// name the key has at the service.
     pub signs: Option<(String, String)>,
     pub kid: Option<String>,
+    /// A statement that somebody else signed, sent in place of its own.
+    pub given: Option<String>,
+    /// Asked as JSON, not as a form.
+    pub json: bool,
+    /// Whose tokens are taken, by their `iss`: any, where it is empty.
+    pub issued_by: Vec<String>,
     pub behalf: Behalf,
     pub scopes: Vec<String>,
     /// The service the token is for (RFC 8707), and as others call it.
     pub resource: Option<String>,
-    pub audience: Option<String>,
+    pub audience: Vec<String>,
 }
 
 /// In whose name it asks.
@@ -105,7 +111,10 @@ impl Asks {
             Behalf::Signed(user) => {
                 say("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer");
                 let scopes = self.scopes.join(" ");
-                let stated = self.stated(user.as_deref(), Some(&scopes))?;
+                let stated = match &self.given {
+                    Some(given) => given.clone(),
+                    None => self.stated(user.as_deref(), Some(&scopes))?,
+                };
                 say("assertion", &stated);
             }
             Behalf::Code { code, back, proof } => {
@@ -115,18 +124,20 @@ impl Asks {
                 say("code_verifier", proof);
             }
         }
-        // A signed statement says itself what it is asked for, and a code was
-        // given for it.
-        let said = matches!(self.behalf, Behalf::Signed(_) | Behalf::Code { .. });
+        // A statement it signs says itself what it is asked for, and a code
+        // was given for it.
+        let said = match self.behalf {
+            Behalf::Signed(_) => self.given.is_none(),
+            Behalf::Code { .. } => true,
+            _ => false,
+        };
         if !said && !self.scopes.is_empty() {
             say("scope", &self.scopes.join(" "));
         }
         if let Some(r) = &self.resource {
             say("resource", r);
         }
-        if let Some(a) = &self.audience {
-            say("audience", a);
-        }
+        self.audience.iter().for_each(|a| say("audience", a));
         Ok(form)
     }
 
@@ -186,7 +197,8 @@ impl Asks {
     fn more(&self) -> Vec<&str> {
         let mut out: Vec<&str> = vec![];
         out.extend(self.signs.iter().map(|(k, _)| k.as_str()));
-        out.extend(self.audience.as_deref());
+        out.extend(self.given.as_deref());
+        out.extend(self.audience.iter().map(String::as_str));
         match &self.behalf {
             Behalf::Own | Behalf::Refresh(_) | Behalf::Code { .. } => {}
             Behalf::Person { user, password } => out.extend(["person", user, password]),
@@ -352,18 +364,24 @@ pub fn ask(
     }
     match (&a.secret, a.secret_in) {
         (Some(secret), SecretIn::Form) => form.push(("client_secret", secret.clone())),
-        // Who asks is signed too: with a key of its own, or with the secret.
+        // Who asks is signed too: with a key of its own, or with the secret,
+        // or by whoever gave it the statement.
         (Some(_), SecretIn::Signature) | (None, _)
-            if !signed_for && (a.signs.is_some() || a.secret.is_some()) =>
+            if !signed_for && (a.signs.is_some() || a.secret.is_some() || a.given.is_some()) =>
         {
             form.push((
                 "client_assertion_type",
                 "urn:ietf:params:oauth:client-assertion-type:jwt-bearer".into(),
             ));
-            form.push(("client_assertion", a.stated(None, None)?));
+            let stated = a.given.clone().map_or_else(|| a.stated(None, None), Ok)?;
+            form.push(("client_assertion", stated));
         }
         _ => {}
     }
+    let written = |form: &[(&'static str, String)]| match a.json {
+        true => as_json(form),
+        false => written(form),
+    };
     let mut said = post(&written(&form), basic.as_deref())?;
     let either = a.secret.as_ref().filter(|_| a.secret_in == SecretIn::Any);
     if let Some(secret) = either.filter(|_| matches!(said.0, 400 | 401)) {
@@ -374,7 +392,84 @@ pub fn ask(
             said = again;
         }
     }
-    read(said, &a.at)
+    let given = read(said, &a.at)?;
+    whose(&given.token, a)?;
+    Ok(given)
+}
+
+/// That a token is of one of those whose tokens are taken (`issued_by`), as
+/// it says itself: it came from the sign-in, and is not verified again.
+fn whose(token: &str, a: &Asks) -> Result<(), String> {
+    if a.issued_by.is_empty() {
+        return Ok(());
+    }
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use base64::Engine as _;
+    let claims = token.split('.').nth(1);
+    let claims = claims.and_then(|c| URL_SAFE_NO_PAD.decode(c.trim_end_matches('=')).ok());
+    let claims = claims.and_then(|c| serde_json::from_slice::<Value>(&c).ok());
+    let iss = claims.as_ref().and_then(|c| c["iss"].as_str());
+    let bare = |s: &str| s.trim_end_matches('/').to_string();
+    let at = crate::net::hide(&a.at);
+    match iss {
+        Some(i) if a.issued_by.iter().any(|by| bare(by) == bare(i)) => Ok(()),
+        Some(i) => Err(format!(
+            "the sign-in at {at} gave a token issued by {}, and `issued_by` takes those of {}",
+            crate::net::hide(i),
+            a.issued_by.join(", ")
+        )),
+        None => Err(format!(
+            "the sign-in at {at} gave a token that does not say who issued it, and `issued_by` takes those of {}",
+            a.issued_by.join(", ")
+        )),
+    }
+}
+
+/// An address of a sign-in as it is now: written in the program, which was
+/// read as one, or held by a variable of the machine. A secret goes there.
+pub fn address(told: &Told, of: &str) -> Result<String, String> {
+    let at = told.now();
+    let Some(v) = told.var() else {
+        return Ok(at.unwrap_or_default());
+    };
+    let at = at.ok_or_else(|| {
+        format!("`{of}` signs in at the address that {v} holds, which is not set")
+    })?;
+    let good = at.starts_with("https://") || at.starts_with("http://") && crate::net::is_local(&at);
+    match good && !at.contains(['{', '}']) && !at.contains(char::is_whitespace) {
+        true => Ok(at),
+        false => Err(format!(
+            "`{of}` signs in at the address that {v} holds, and what it holds is not one address on https://: a secret goes there"
+        )),
+    }
+}
+
+/// The statement that a variable holds, or the file it says it is in
+/// (`AZURE_FEDERATED_TOKEN_FILE`): a machine writes a new one there before
+/// the old one is over, so it is read each time.
+pub fn given(held: String, k: &KeyVar) -> Result<String, String> {
+    let text = match k.var.ends_with("_FILE") {
+        false => held,
+        true => std::fs::read_to_string(held.trim())
+            .map_err(|e| format!("the file that {} says holds the statement: {e}", k.var))?,
+    };
+    let text = text.trim().to_string();
+    if text.is_empty() || !text.bytes().all(|b| (0x21..0x7f).contains(&b)) {
+        return Err(format!(
+            "{} holds no signed statement: it is one line, without a blank",
+            k.var
+        ));
+    }
+    crate::redact::register_tenant_key(&k.var, &text);
+    Ok(text)
+}
+
+/// What the body of a request to a sign-in is: a form never begins so.
+pub fn kind(body: &str) -> &'static str {
+    match body.starts_with('{') {
+        true => "application/json",
+        false => "application/x-www-form-urlencoded",
+    }
 }
 
 /// The service did not take this token: the next call asks for another.
@@ -422,6 +517,21 @@ fn read((status, body): (u16, String), at: &str) -> Result<Given, No> {
 
 fn encoded(s: &str) -> String {
     url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
+}
+
+/// The same as an object: what is there twice is a list.
+fn as_json(form: &[(&str, String)]) -> String {
+    let mut all = serde_json::Map::new();
+    for (k, v) in form {
+        match all.get_mut(*k) {
+            Some(Value::Array(had)) => had.push(v.as_str().into()),
+            Some(had) => *had = Value::from(vec![had.take(), v.as_str().into()]),
+            None => {
+                all.insert(k.to_string(), v.as_str().into());
+            }
+        }
+    }
+    Value::Object(all).to_string()
 }
 
 fn written(form: &[(&str, String)]) -> String {

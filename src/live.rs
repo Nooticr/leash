@@ -4116,7 +4116,7 @@ impl LiveHost {
             let (runs, whose) = self.account_of(ep)?;
             let asks = self.sign_in(ep, o)?;
             let at = asks.at.clone();
-            let token = crate::accounts::token(asks, runs, &ep.name, whose, |form, basic| {
+            let token = crate::accounts::token(asks, runs, ep.account(), whose, |form, basic| {
                 self.post_form(&at, form, basic)
             })?;
             crate::redact::register_tenant_key(&format!("{} token", ep.name), &token);
@@ -4285,8 +4285,9 @@ impl LiveHost {
                 "tools `{set}`: its server lists them to who is signed in: say as whom it is asked, `--for u-7`, once `leash connect . {set} --for u-7` has signed them in"
             ));
         };
+        let its = crate::accounts::of(&self.file, set).unwrap_or(set);
         self.on_account(Some(&crate::host::Acting {
-            set: set.to_string(),
+            set: its.to_string(),
             whose,
             runs: Some(runs),
         }));
@@ -4323,7 +4324,7 @@ impl LiveHost {
 
     /// Whose account this call to the set is made on, and where it is kept.
     fn account_of(&self, ep: &Endpoint) -> Result<(&std::path::Path, &str), String> {
-        let its = self.acting.as_ref().filter(|a| a.set == ep.name);
+        let its = self.acting.as_ref().filter(|a| a.set == ep.account());
         let its = its.and_then(|a| Some((a.runs.as_deref()?, a.whose.as_str())));
         its.ok_or_else(|| {
             format!(
@@ -4354,8 +4355,8 @@ impl LiveHost {
         };
         Ok(crate::oauth::Asks {
             at: match &o.issuer {
-                Some(issuer) => self.sign_in_of(issuer)?,
-                None => o.token.clone(),
+                Some(_) => self.sign_in_of(&crate::oauth::address(o.at(), &ep.name)?)?,
+                None => crate::oauth::address(&o.token, &ep.name)?,
             },
             // The name it was given there is kept with each account.
             client: match o.registers {
@@ -4369,6 +4370,12 @@ impl LiveHost {
                 None => None,
             },
             kid: o.kid.clone(),
+            given: match &o.given {
+                Some(k) => Some(crate::oauth::given(held(k)?, k)?),
+                None => None,
+            },
+            json: o.json,
+            issued_by: o.issued_by.clone(),
             behalf,
             scopes: o.scopes.clone(),
             audience: o.audience.clone(),
@@ -4438,8 +4445,9 @@ impl LiveHost {
     fn signed_out(&self, ep: &Endpoint, token: &str) -> bool {
         if ep.oauth.as_ref().is_some_and(|o| o.each) {
             let its = self.account_of(ep);
-            return its
-                .is_ok_and(|(runs, whose)| crate::accounts::refused(runs, &ep.name, whose, token));
+            return its.is_ok_and(|(runs, whose)| {
+                crate::accounts::refused(runs, ep.account(), whose, token)
+            });
         }
         let Some(asks) = ep.oauth.as_ref().and_then(|o| self.sign_in(ep, o).ok()) else {
             return false;
@@ -4460,7 +4468,7 @@ impl LiveHost {
                 .post(url)
                 .timeout(Duration::from_secs(30))
                 .set("accept", "application/json")
-                .set("content-type", "application/x-www-form-urlencoded");
+                .set("content-type", crate::oauth::kind(form));
             if let Some(b) = basic {
                 req = req.set("authorization", b);
             }
@@ -4655,8 +4663,10 @@ impl Host for LiveHost {
             // A session is of whoever it was begun for.
             let was = self.session_of.insert(a.set.clone(), a.whose.clone());
             if was.is_some_and(|w| w != a.whose) {
-                self.sessions.remove(&a.set);
-                self.talks.remove(&a.set);
+                for e in self.file.tools.iter().filter(|e| e.account() == a.set) {
+                    self.sessions.remove(&e.name);
+                    self.talks.remove(&e.name);
+                }
             }
         }
         self.acting = of.cloned();

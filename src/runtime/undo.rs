@@ -55,7 +55,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // What puts a call right is done on the account it was made on.
         for (set, _) in crate::accounts::sets(self.file) {
             if let Some(whose) = self.account_here(&format!("{}.", set.name)) {
-                with.insert(crate::accounts::key(&set.name), whose.into());
+                with.insert(crate::accounts::key(set.account()), whose.into());
             }
         }
         self.emit(

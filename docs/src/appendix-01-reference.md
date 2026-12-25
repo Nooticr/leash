@@ -2317,7 +2317,7 @@ main(plan: Document = "plan.pdf", site: List<Image> = [], memo: Audio = "memo.wa
 ```leash,fragment
 tools <name> {
   url: "<address of an MCP server>" | <VARIABLE>
-  [key: <VARIABLE> [per tenant] | oauth { ... } | basic { ... }]
+  [key: <VARIABLE> [per tenant] | oauth { ... } | basic { ... } | oauth: <name> | basic: <name>]
   [headers { "<header name>": "<text>" | <VARIABLE> ... }]
   [x402 { ... }]
   [ucp: "<address of the buyer's profile>" [mandate { ... }]]
@@ -2459,12 +2459,14 @@ api <name> {
   url: "<base address>" | <VARIABLE>
   [key: <VARIABLE> [per tenant]
    | basic { user: <VARIABLE> | "<name>"  password: <VARIABLE> } | digest { user: ...  password: ... }
-   | oauth { token: "<sign-in address>" | issuer: "<address>"
-             client: <VARIABLE>  [secret: <VARIABLE> [secret_in: header | form | signature] | signs: <VARIABLE> [kid: "<name>"]]
+   | oauth: <name> | basic: <name> | digest: <name>
+   | oauth { token: "<sign-in address>" | <VARIABLE>, or issuer: "<address>" | <VARIABLE>
+             client: <VARIABLE>  [secret: <VARIABLE> [secret_in: header | form | signature] | signs: <VARIABLE> [kid: "<name>"] | assertion: <VARIABLE>]
              [refresh: <VARIABLE> | user: <VARIABLE> password: <VARIABLE> | subject: <VARIABLE> [as <kind>] [actor: <VARIABLE> [as <kind>]]
               | grant: assertion [user: <VARIABLE>]]
-             [scopes: ["<scope>", ...]] [audience: "<service>"] [resource: "<address>"] }
-   | oauth { account: per person  issuer: "<address>" | token: "<sign-in address>" authorize: "<address>"
+             [scopes: ["<scope>", ...]] [audience: "<service>" | ["<service>", ...]] [resource: "<address>"]
+             [body: json] [issued_by: ["<address>", ...]] }
+   | oauth { account: per person  issuer: "<address>" | token: "<sign-in address>" authorize: "<address>" [revoke: "<address>"]
              client: <VARIABLE> | register  [secret: <VARIABLE>] [scopes: ["<scope>", ...]] }]
   [x402 { wallet: <VARIABLE> network: "<network>" asset: "<token>" currency: <CODE> }]
   [header: "<header name>" | query: "<name>"]
@@ -2495,7 +2497,8 @@ is its name once for each value. The key
 is sent as `Authorization: Bearer …`, in the header `header:` names, or in the address under the name `query:` gives (`...?api_key=…`,
 shown nowhere). A `///` beside an input says what it is for, to the agent. A path that is empty or begins with `?` is the `url` itself. `headers` are said in every
 request beside it. With `basic` a name and a password are sent with every request, with `digest` they are proved and not sent. With `oauth`,
-the engine signs in for a token and sends that ([the ways of signing in](ch08-01-declaring.md#a-service-that-wants-more-than-a-key)). With `x402`, it pays a
+the engine signs in for a token and sends that ([the ways of signing in](ch08-01-declaring.md#a-service-that-wants-more-than-a-key)). A sign-in that several
+sets share has a name: `oauth erp { ... }`, `basic legacy { ... }` or `digest old { ... }` at the top of a file, and `oauth: erp` in each. With `x402`, it pays a
 service that asks for money by the call, no more than the tool's `pay: Money`
 (see [Agents that buy](ch08-04-buying.md)). A
 JSON answer is read as the value it is. A `post`, `put`, `patch`,
@@ -6260,6 +6263,45 @@ main(item: Text = "lamp") -> Int {
 ```
 
 [SPEC §7, Failure kinds](https://github.com/nooticr/leash/blob/main/SPEC.md#failure-kinds-on-fail-by-kind)
+
+### oauth, basic, digest
+
+```leash,fragment
+[public] oauth <name> { ... }
+[public] basic <name> { user: <VARIABLE> | "<name>"  password: <VARIABLE> }
+[public] digest <name> { user: <VARIABLE> | "<name>"  password: <VARIABLE> }
+```
+
+**Meaning.** How one signs in to a service, said once at the top of a file for every [`api`](#api) and [`tools`](#tools) that names it: `oauth: <name>`, `basic: <name>`,
+`digest: <name>`. The braces hold what they hold in an `api`. With `account: per person`, the `api`s that share a sign-in share each person's account, and `connect <name> for …`
+asks for it. `leash check` warns of one that nothing uses.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+basic shop { user: "shop-17"  password: SHOP_PASSWORD }
+
+api stock {
+  url: "https://stock.example.com"
+  basic: shop
+  tool left(item: Text) -> Int get "/left/{item}" "How many are left."
+}
+api prices {
+  url: "https://prices.example.com"
+  basic: shop
+  tool price(item: Text) -> Number get "/{item}" "What it costs."
+}
+
+main(item: Text = "lamp") -> Text {
+  call left(item: item) -> left: Int
+  call price(item: item) -> price: Number
+  return "{left} at {price}"
+}
+```
+
+[SPEC §3, A sign-in with a name](https://github.com/nooticr/leash/blob/main/SPEC.md#a-sign-in-with-a-name)
 
 ### Hook actions
 

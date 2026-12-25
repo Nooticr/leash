@@ -2942,7 +2942,8 @@ fn play_run<'f>(
             // Who has not signed in where, as the run finds them.
             TestStep::Signs(s) if !s.is => {
                 used[i] = true;
-                board.signs(&s.set, s.who.as_deref().unwrap_or(""), false);
+                let set = crate::accounts::of(file, &s.set).unwrap_or(&s.set);
+                board.signs(set, s.who.as_deref().unwrap_or(""), false);
             }
             TestStep::Away(a) if a.early => {
                 used[i] = true;
@@ -3551,7 +3552,8 @@ fn play_run<'f>(
                     }
                     used[i] = true;
                     moved = true;
-                    board.signs(&s.set, s.who.as_deref().unwrap_or(""), true);
+                    let set = crate::accounts::of(file, &s.set).unwrap_or(&s.set);
+                    board.signs(set, s.who.as_deref().unwrap_or(""), true);
                     break;
                 }
                 // A person works an item while the run waits.

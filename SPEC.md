@@ -1733,7 +1733,13 @@ How it says who it is:
 - `signs: PRIVATE_KEY`, in place of `secret`, signs a statement with a private key (`private_key_jwt`): one of RSA (RS256) or of
   the curve P-256 (ES256), in PEM, on one line with `\n` where a variable holds no more. `kid: "…"` is the key's name at the service.
   Each statement is good for five minutes, for that address alone, and is never sent twice.
-- `audience: "…"` and `resource: "https://…"` say what service the token is for, as the sign-in wants it said.
+- `assertion: VARIABLE`, in place of both, sends a statement that somebody else has signed (`client_assertion`), as it is: a machine of a cloud is given
+  one that says who it is. With `grant: assertion` it is what is asked with, and a `secret` may stand beside it. A variable whose name ends in `_FILE` holds where the file is
+  (`AZURE_FEDERATED_TOKEN_FILE`), which is read at each sign-in: such a statement is replaced there before it is over.
+- `audience: "…"` (or several, `["…", "…"]`) and `resource: "https://…"` say what service the token is for, as the sign-in wants it said.
+- `body: json` sends what is asked as a JSON object, for a sign-in that takes no form.
+- `issued_by: ["https://…"]` takes a token of these alone, by the `iss` it says (a slash at the end counts for nothing). One of another, or that does not say, fails the
+  call. It is a check against a wrong address, not of a signature: the token came from the sign-in itself.
 
 `issuer: "https://login.example.com"` in place of `token:` is the place that says where its sign-in is, at
 `/.well-known/openid-configuration` or `/.well-known/oauth-authorization-server`: the engine reads it and keeps it for ten minutes. The
@@ -1744,7 +1750,8 @@ address it names must be on `https://`, and the policy's `egress` holds it as on
 - **A token is a key.** It is held in memory, never written to a journal nor
   shown to a model, and taken out of an error that repeats it. Every variable
   of the block is listed by `leash doctor`; each may be `per tenant`.
-- **Where the secret goes is written in the program**, on `https://`: the address, or the `issuer` that names it. The service
+- **Where the secret goes is the program's to say**, on `https://`: the address, or the `issuer` that names it, written out or in a variable of the machine (`token: SIGN_IN_URL`,
+  `issuer: SIGN_IN_PLACE`, and `authorize` and `revoke` below), which is held to the same as it is used. The service
   that is called is never asked where to sign in: one that lies would be sent the secret. The
   policy's `egress` holds the sign-in address as it does the service's.
 - **For an MCP server**, the token is asked for that server (`resource`, its
@@ -1755,6 +1762,30 @@ address it names must be on `https://`, and the policy's `egress` holds it as on
   kept in `.signins.json`, for this user alone, in the program's `.leash` and in
   the folder of the runs (a tenant's in its own folder, and nowhere else).
   Runs side by side take turns at it. A new value in the variable begins anew.
+- **Not done**: the engine asks no service about a token it holds (introspection, RFC 7662): it learns that one is over by its time, or by a 401.
+
+### A sign-in with a name
+
+```
+oauth erp {
+  issuer: "https://login.erp.example.com"
+  client: ERP_ID  secret: ERP_SECRET
+}
+basic legacy { user: LEGACY_USER  password: LEGACY_PASSWORD }
+
+api stock  { url: "https://stock.erp.example.com"   oauth: erp     tool left(sku: Text) -> Int get "/left/{sku}" "How many are left." }
+api prices { url: "https://prices.erp.example.com"  oauth: erp     tool price(sku: Text) -> Number get "/{sku}" "What it costs." }
+api old    { url: "https://old.example.com"         basic: legacy  tool note(sku: Text) -> Text post "/notes" "Notes it." }
+```
+
+`oauth`, `basic` and `digest` at the top of a file, with a name, say once how one signs in. A set (`api` or `tools`) that says `oauth: erp`, `basic: legacy` or `digest: old` signs in that way, as if the block
+stood there.
+
+- It is a name of its module like any other: `public oauth erp { … }` in `shared/signs.leash` is `oauth: shared::signs::erp` elsewhere.
+- One token is asked for, and renewed once, for all the sets that ask the same: so it is without a name too.
+- With `account: per person`, a person signs in once for all the `api`s that share it: `connect erp for …`, or the name of any of them, and their account is kept under `erp`. An MCP server's token is
+  good at that server alone, so each has accounts of its own, unless the sign-in says a `resource` for them all.
+- Refused by `leash check`: a name that no sign-in has, or one of another kind; a sign-in with the name of a set; two in one set, or one beside a `key`. One that nothing uses is a warning.
 
 ### On a person's own account: `account: per person`
 
@@ -1801,11 +1832,12 @@ their own browser.
 - **What is kept**: a file for each person and set in `accounts/`, in the folder of the runs (a tenant's in its own), for the server's user alone; under a key in `LEASH_ACCOUNTS_KEY` (32 bytes, in base64 or hexadecimal) it is sealed (AES-256-GCM).
   A wrong key is said as the server begins. Several servers that share the folder share them. The token is renewed a minute before it runs out, once for every run that wants it. A service that takes it no longer (`invalid_grant`, or a 401 to a fresh one)
   ends it: that call fails with kind `auth`, and the next `connect` asks again.
-- **Taken away**: `leash accounts <program> drop calendar u-7`, or `DELETE /accounts/calendar/u-7`, forgets it and tells the service, where it says how (`revocation_endpoint`).
+- **Taken away**: `leash accounts <program> drop calendar u-7`, or `DELETE /accounts/calendar/u-7`, forgets it and tells the service, where its `issuer` says how (`revocation_endpoint`), or the
+  program does: `revoke: "https://…/revoke"`.
 - **On record**: `until.waiting` with `account.asked` (the person, the set, why), then `until.held` or `until.timeout`. No token, code or secret is.
 - **The addresses** `/connect/…`, `/connected` and `/accounts` are the server's own in a program that has such a set: no `expose` or `webhook` is there.
 - **Tests**: everybody is signed in. `given calendar not connected`, or `given calendar for "u-7" not connected`, says who is not, and a later line `connect calendar for "u-7"` signs them in.
-- **What is not done**: a person's no is told to them, and not to the run, which waits until its time is over. One account for each person and set. The `account` of a set is the person's alone: nothing acts for two at once.
+- **What is not done**: a person's no is told to them, and not to the run, which waits until its time is over. One account for each person and set, or [sign-in with a name](#a-sign-in-with-a-name). The `account` of a set is the person's alone: nothing acts for two at once.
 
 ### A service held to its OpenAPI document: `openapi`
 

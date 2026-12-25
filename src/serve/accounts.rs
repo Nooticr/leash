@@ -49,9 +49,7 @@ pub(super) fn known(server: &Server, addr: &str) {
             "" => String::new(),
             me => format!("[{me}] "),
         };
-        let to: Vec<&str> = accounts::sets(&server.program.file)
-            .map(|(e, _)| e.name.as_str())
-            .collect();
+        let to = accounts::names(&server.program.file);
         println!(
             "leash: {tag}people sign in to {} at {base}: the address they come back to, which each service is to be told, is {base}{}",
             to.join(", "),
@@ -270,7 +268,8 @@ pub(super) fn links(server: &Server, status: &mut Value) {
 
 /// The host a person is sent to, as they know it.
 fn place(o: &OAuth) -> String {
-    crate::net::host_of(o.authorize.as_deref().unwrap_or(o.at()))
+    let at = o.authorize.as_ref().unwrap_or(o.at());
+    crate::net::host_of(&at.now().unwrap_or_default())
 }
 
 /// How a server is called where nothing names the program.
@@ -377,7 +376,8 @@ fn back(member: &Members, req: &Request) -> Result<Go, No> {
     // does not come along with somebody whom another site sends here.
     let a = asked_back(member, req, &ticket)?;
     let again = || Some(ticket.clone());
-    let issuer = a.o.issuer.as_deref();
+    let issuer = a.o.issuer.as_ref().and_then(|i| i.now());
+    let issuer = issuer.as_deref();
     let same = |i: &str| Some(i.trim_end_matches('/')) == issuer.map(|i| i.trim_end_matches('/'));
     if issuer.is_some() && query("iss").is_some_and(|i| !same(&i)) {
         return Err((late().0, again()));
@@ -426,7 +426,7 @@ fn asked_back(member: &Members, req: &Request, ticket: &str) -> Result<Asked, No
 pub(super) fn route(server: &Arc<Server>, req: &Request, segments: &[&str]) -> (u16, Value) {
     let runs = std::path::Path::new(&server.runs);
     let file = &server.program.file;
-    let sets: Vec<&str> = accounts::sets(file).map(|(e, _)| e.name.as_str()).collect();
+    let sets = accounts::names(file);
     let none = |set: &str| {
         let has = match sets.is_empty() {
             true => "this program has none whose calls act on a person's account".to_string(),
@@ -443,9 +443,9 @@ pub(super) fn route(server: &Arc<Server>, req: &Request, segments: &[&str]) -> (
     match (req.method.as_str(), segments) {
         ("GET", ["accounts"]) => (200, json!({"accounts": listed(file, runs), "tools": sets})),
         ("POST", ["accounts", set]) => {
-            if !sets.contains(set) {
+            let Some(set) = accounts::of(file, set) else {
                 return none(set);
-            }
+            };
             let whose = req.body["for"].as_str().unwrap_or("").trim();
             if whose.is_empty() {
                 let why = "say whose account it is, as the program names them: {\"for\": \"u-7\"}";
@@ -479,6 +479,7 @@ pub(super) fn route(server: &Arc<Server>, req: &Request, segments: &[&str]) -> (
             }
         }
         ("DELETE", ["accounts", set, whose]) => {
+            let set = accounts::of(file, set).unwrap_or(set);
             match host_of(server).leaves(set, &decoded(whose), runs) {
                 Ok(None) => (
                     404,

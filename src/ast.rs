@@ -5781,12 +5781,13 @@ pub struct KeyVar {
 /// (`src/oauth.rs`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct OAuth {
-    /// The sign-in address, written out: where the secret is sent is the
-    /// program's to say, never the service's. Empty with an `issuer`.
-    pub token: String,
+    /// The sign-in address, written out or in a variable of the machine:
+    /// where the secret is sent is the program's to say, never the service's.
+    /// Empty with an `issuer`.
+    pub token: Told,
     /// The place where one signs in, which says itself where its sign-in
     /// address is (OpenID Connect Discovery, RFC 8414).
-    pub issuer: Option<String>,
+    pub issuer: Option<Told>,
     pub client: KeyVar,
     /// None: a client that keeps none, given a refresh token.
     pub secret: Option<KeyVar>,
@@ -5795,6 +5796,9 @@ pub struct OAuth {
     /// secret (`private_key_jwt`), and the name it has there.
     pub signs: Option<KeyVar>,
     pub kid: Option<String>,
+    /// `assertion: PARTNER_JWT`: a statement that somebody else has signed,
+    /// sent as it is, in place of one that it `signs`.
+    pub given: Option<KeyVar>,
     pub refresh: Option<KeyVar>,
     /// In somebody's name, with their password.
     pub user: Option<KeyVar>,
@@ -5807,13 +5811,19 @@ pub struct OAuth {
     /// (RFC 7523, as the accounts of a service do).
     pub assertion: bool,
     pub scopes: Vec<String>,
-    pub audience: Option<String>,
+    pub audience: Vec<String>,
     pub resource: Option<String>,
+    /// `body: json`: what is asked goes as JSON, not as a form.
+    pub json: bool,
+    /// `issued_by: ["https://..."]`: whose tokens are taken (`iss`).
+    pub issued_by: Vec<String>,
     /// `account: per person`: each call acts on the account of the person it
     /// is made for, who signs in once (`accounts.rs`).
     pub each: bool,
-    /// Where people sign in, where no `issuer` says it.
-    pub authorize: Option<String>,
+    /// Where people sign in, where no `issuer` says it; and where a token is
+    /// taken back once somebody leaves (RFC 7009).
+    pub authorize: Option<Told>,
+    pub revoke: Option<Told>,
     /// `client: register`: the program asks the sign-in for a name (RFC 7591).
     pub registers: bool,
     pub line: usize,
@@ -5838,6 +5848,7 @@ impl OAuth {
             Some(&self.client).filter(|c| !c.var.is_empty()),
             self.secret.as_ref(),
             self.signs.as_ref(),
+            self.given.as_ref(),
             self.refresh.as_ref(),
             self.user.as_ref(),
             self.password.as_ref(),
@@ -5849,10 +5860,59 @@ impl OAuth {
         .collect()
     }
 
-    /// The address that is written, of the sign-in or of who says where it is.
-    pub fn at(&self) -> &str {
-        self.issuer.as_deref().unwrap_or(&self.token)
+    /// The address that is said, of the sign-in or of who says where it is.
+    pub fn at(&self) -> &Told {
+        self.issuer.as_ref().unwrap_or(&self.token)
     }
+
+    /// The same as it is now: empty where its variable is not set.
+    pub fn place(&self) -> String {
+        self.at().now().unwrap_or_default()
+    }
+
+    /// The variables that hold its addresses.
+    pub fn address_vars(&self) -> Vec<&str> {
+        let all = [self.at()].into_iter();
+        let all = all
+            .chain(self.authorize.as_ref())
+            .chain(self.revoke.as_ref());
+        all.filter_map(Told::var).collect()
+    }
+}
+
+/// `oauth erp { ... }`, `basic legacy { ... }`, `digest old { ... }` at the
+/// top of a file: a sign-in said once, for the sets that say `oauth: erp`
+/// (`src/signs.rs`).
+#[derive(Debug, Clone)]
+pub struct SignIn {
+    pub name: String,
+    pub how: How,
+    pub line: usize,
+}
+
+#[derive(Debug, Clone)]
+pub enum How {
+    OAuth(Box<OAuth>),
+    Login(Login),
+}
+
+impl How {
+    /// The word it is written with.
+    pub fn word(&self) -> &'static str {
+        match self {
+            How::OAuth(_) => "oauth",
+            How::Login(l) if l.digest => "digest",
+            How::Login(_) => "basic",
+        }
+    }
+}
+
+/// `oauth: erp` in a set: which one, and the word it was asked for with.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SignedBy {
+    pub word: String,
+    pub name: String,
+    pub line: usize,
 }
 
 /// `basic { user: SHOP_USER  password: SHOP_PASSWORD }`, `digest { ... }`: a
@@ -5985,6 +6045,8 @@ pub struct Endpoint {
     /// `basic { ... }`, `digest { ... }`: a name and a password, instead of a
     /// `key`.
     pub login: Option<Login>,
+    /// `oauth: erp`: one of the two above, said once for several sets.
+    pub signed_by: Option<SignedBy>,
     /// `x402 { ... }`: paid by the call.
     pub x402: Option<X402>,
     /// `mandate { ... }`: in a shop (`ucp`), what is bought is signed for.
@@ -6099,6 +6161,17 @@ pub struct Endpoint {
 }
 
 impl Endpoint {
+    /// The name that the accounts people have there are kept under
+    /// (`account: per person`): sets that share a sign-in share them, but for
+    /// an MCP server, whose token is good at that server alone.
+    pub fn account(&self) -> &str {
+        let one = |o: &OAuth| !self.apis.is_empty() || o.resource.is_some();
+        match (&self.signed_by, &self.oauth) {
+            (Some(by), Some(o)) if one(o) => &by.name,
+            _ => &self.name,
+        }
+    }
+
     /// The names of the variables that hold the set's keys.
     pub fn keys(&self) -> Vec<&str> {
         let o = self.oauth.iter().flat_map(OAuth::vars);
@@ -7074,6 +7147,8 @@ pub struct File {
     pub failures: Vec<NamedFailures>,
     /// Those that something uses.
     pub used_failures: std::collections::BTreeSet<String>,
+    /// `oauth erp { ... }`: a sign-in with a name.
+    pub sign_ins: Vec<SignIn>,
     /// `moderation { … }`, `injection_scan { … }`: where those tools answer.
     pub screens: Vec<crate::house::Screen>,
     pub fns: Vec<FnDecl>,

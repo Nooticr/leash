@@ -87,7 +87,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 (Some(key), None) => Some(crate::memory::key_of(&self.eval(key)?)?),
                 (None, _) => None,
             };
-            out.push((l.queue.clone(), id));
+            // Whoever has signed in is written down by the name of the account.
+            let its = w.connect.as_ref();
+            let its = its.and_then(|c| crate::accounts::of(self.file, &c.set));
+            out.push((its.unwrap_or(&l.queue).to_string(), id));
         }
         Ok(out)
     }
@@ -161,7 +164,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         let mut d = json!({"def": w.def});
         if let (Some(c), Some((_, Some(whose)))) = (&w.connect, looks.first()) {
-            d["connect"] = json!({"set": c.set, "for": whose});
+            let set = crate::accounts::of(self.file, &c.set).unwrap_or(&c.set);
+            d["connect"] = json!({"set": set, "for": whose});
         }
         if !anew.is_empty() {
             d["notes"] = Value::Object(anew);
@@ -182,7 +186,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // whoever shows it to them, with the link (`account.asked`).
                 if let (Some(c), Some((_, Some(whose)))) = (&w.connect, looks.first()) {
                     let why = c.why.as_ref().map(|why| self.render(why));
-                    d["connect"] = json!({"set": c.set, "for": whose, "why": why});
+                    let set = crate::accounts::of(self.file, &c.set).unwrap_or(&c.set);
+                    d["connect"] = json!({"set": set, "for": whose, "why": why});
                 }
                 let wait = json!({"addr": a, "connect": d["connect"], "until": d["until"]});
                 self.emit(a, p, "until.waiting", 0, d);

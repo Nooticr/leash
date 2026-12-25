@@ -258,6 +258,55 @@ test "one of the two never signs in" {
 `-> came` takes whether they did, in place of failing the run. Somebody who did not is not replaced: a call after it is refused, and is
 never made on the account of the person connected before.
 
+## One sign-in for several services
+
+A company's calendar and mail are often behind one sign-in. Give it a name at the top of the file, and each person signs in once for all that use it:
+
+```leash
+use roles { member }
+
+oauth office {
+  account: per person
+  issuer: "https://login.office.example.com"
+  client: OFFICE_ID  secret: OFFICE_SECRET
+  scopes: ["events", "mail.send"]
+}
+api calendar {
+  url: "https://calendar.office.example.com"
+  oauth: office
+  tool book(title: Text) -> Text post "/events" once "Puts a meeting in the calendar."
+}
+api mail {
+  url: "https://mail.office.example.com"
+  oauth: office
+  tool send(to: Text, about: Text) -> Text post "/messages" once "Sends an invitation."
+}
+
+main(user: Text, guest: Text) -> Text {
+  access { run: [member] }
+  connect office for user "To book the meeting and invite {guest}" timeout 2d
+  call book(title: "Yearly talk") -> meeting: Text
+  call send(to: guest, about: meeting) -> sent: Text
+  return sent
+}
+
+test "signed in once, for both" {
+  given office for "u-7" not connected
+  tool book returns "e-1"
+  tool send returns "m-1"
+  run main(user: "u-7", guest: "ben@example.com") as member
+  connect office for "u-7"
+  expect result == "m-1"
+  expect called send(to: "ben@example.com", about: "e-1") 1 times
+}
+```
+
+<span class="caption">Listing 8-33: one sign-in, a calendar and a mailbox (main.leash)</span>
+
+`connect calendar for user` would do the same. An MCP server's token is good at that server alone: two of them share the sign-in, and each person signs in to each.
+
+## Whose account later calls are on
+
 An agent's tools act for the same person as the steps around its task. So does what comes later: a call that waits
 [in a queue for a yes](ch09-02-approvals.md), whose question says on whose account it is; an `undo`; a call
 that was cut off and is sent again. `once` counts for each person: the event `e-1` of one is not that of another. The journal says of every call
@@ -279,12 +328,14 @@ $ leash accounts . drop calendar u-7
 u-7 is not signed in to `calendar` any more, and the service was told
 ```
 
+The service is told at the address its `issuer` names for that, or at the one the program says: `revoke: "https://…/revoke"`.
+
 A server does the same with `GET /accounts` and `DELETE /accounts/calendar/u-7`. Do it when somebody leaves.
 
 ## What is not done
 
 - *A person's no is not told to the run.* They see on the page that they are not signed in, and can try again; the run waits until its time is over.
-- *One account for each person and set of tools.* Somebody with two calendars at one service has the one they signed in with last. Two sets of tools, or two names for
+- *One account for each person and set of tools.* Somebody with two calendars at one service has the one they signed in with last. Two sets of tools that do not share a sign-in, or two names for
   the person, keep them apart.
 - *Nothing lists a server's tools for nobody.* An MCP server that people sign in to names its tools in the program: `use: all` is refused. `leash tools
   lock . --for u-7` asks it for them as that person.

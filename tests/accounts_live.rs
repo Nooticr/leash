@@ -255,11 +255,44 @@ impl Drop for Served {
     }
 }
 
+/// Two services that one sign-in opens. Its addresses are in variables, and
+/// no place says them.
+const SHARED: &str = r#"use roles { owner, client }
+oauth office {
+  account: per person
+  token: OFFICE_AT
+  authorize: OFFICE_PAGE
+  revoke: OFFICE_REVOKE
+  client: OFFICE_ID
+  scopes: ["events"]
+}
+api calendar {
+  url: CALENDAR_URL
+  oauth: office
+  tool list() -> List<Text> reads get "/events" "What is in the calendar."
+}
+api mail {
+  url: CALENDAR_URL
+  oauth: office
+  tool add(title: Text) -> Text post "/events" once "Puts something in the calendar."
+}
+workflow book(person: Text, title: Text) -> List<Text> {
+  access { run: [owner, client] }
+  connect mail for person "To put {title} in it" timeout 1d
+  call add(title: title)
+  call list() -> all: List<Text>
+  return all
+}
+"#;
+
 fn written(name: &str, service: &Service) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("leash-accounts-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let text = PROGRAM.replace("PLACE", &service.url);
+    let text = match name {
+        "shared" => SHARED.to_string(),
+        _ => PROGRAM.replace("PLACE", &service.url),
+    };
     std::fs::write(dir.join("main.leash"), text).unwrap();
     dir
 }
@@ -269,6 +302,10 @@ fn command(dir: &std::path::Path, service: &Service, args: &[&str]) -> Command {
     c.args(args)
         .current_dir(dir)
         .env("CALENDAR_URL", &service.url)
+        .env("OFFICE_AT", format!("{}/token", service.url))
+        .env("OFFICE_PAGE", format!("{}/authorize", service.url))
+        .env("OFFICE_REVOKE", format!("{}/revoke", service.url))
+        .env("OFFICE_ID", "the-office")
         .env("BOOK_KEY", "the-key")
         .env("LEASH_TOKEN", "the-owner")
         .env_remove("LEASH_PUBLIC_URL")
@@ -806,4 +843,37 @@ fn who_is_signed_in_for_one_tenant_is_not_for_another() {
     assert_eq!(of("acme")[0]["for"], "u-7");
     assert_eq!(of("bolt"), json!([]));
     assert_eq!(s.owner("GET", "/accounts", None).1["accounts"], json!([]));
+}
+
+/// One `oauth office` for two services: who signs in for the one is signed in
+/// to both, their token is renewed once, and taken back where the program says.
+#[test]
+fn services_with_one_sign_in_share_the_account() {
+    let service = Service::new();
+    let s = serve("shared", &service, &[]);
+    let run = s.begins("book", json!({"person": "u-1", "title": "Lunch"}));
+    let link = s.links(&run, 1).remove(0).1;
+    assert_eq!(
+        Browser::default().signs_in(&service, &link, "ana").status,
+        200
+    );
+    assert_eq!(s.over(&run)["output"], json!(["Lunch"]));
+    assert_eq!(service.sent("authorization_code"), 1);
+    service.all_run_out();
+    let run = s.begins("book", json!({"person": "u-1", "title": "Tea"}));
+    assert_eq!(s.over(&run)["output"], json!(["Lunch", "Tea"]));
+    assert_eq!(service.sent("refresh_token"), 1);
+    let (_, v) = s.owner("GET", "/accounts", None);
+    assert_eq!(v["tools"], json!(["office"]), "{v}");
+    assert_eq!(v["accounts"][0]["set"], "office", "{v}");
+    assert!(s.dir.join("runs/accounts/office").is_dir());
+    // By the name of either, or by its own.
+    let gone = s.owner("DELETE", "/accounts/calendar/u-1", None);
+    assert_eq!(
+        gone,
+        (200, json!({"set": "office", "for": "u-1", "told": true}))
+    );
+    assert!(service.held().renews.is_empty());
+    let (status, _) = s.owner("POST", "/accounts/mail", Some(json!({"for": "u-9"})));
+    assert_eq!(status, 201);
 }

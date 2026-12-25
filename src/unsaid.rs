@@ -495,6 +495,13 @@ pub fn deaf(file: &File) -> Vec<(usize, String)> {
         );
         (n.line, m)
     });
+    let alone = crate::signs::idle(file).map(|s| {
+        let (word, name) = (s.how.word(), &s.name);
+        let m = format!(
+            "`{word} {name}` is used by nothing: `{word}: {name}`, in an `api` or in `tools`, signs in with it"
+        );
+        (s.line, m)
+    });
     file.workflows
         .iter()
         .filter(|w| {
@@ -517,6 +524,7 @@ pub fn deaf(file: &File) -> Vec<(usize, String)> {
             )
         })
         .chain(idle)
+        .chain(alone)
         .collect()
 }
 

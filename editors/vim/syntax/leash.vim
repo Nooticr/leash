@@ -24,6 +24,8 @@ syn case match
 syn keyword leashDeclare     workflow task fn rule tool test rubric lessons tenant eval nextgroup=leashFuncName skipwhite
 " `failures patient { ... }`: a name elsewhere.
 syn match   leashDeclare     "\<failures\>\ze\s\+\k\+\s*{" nextgroup=leashFuncName skipwhite
+" `oauth erp { ... }`: a sign-in with a name.
+syn match   leashStructure   "\<\%(oauth\|basic\|digest\)\>\ze\s\+\k\+\s*{" nextgroup=leashTypeName skipwhite
 syn keyword leashStructure   agent tools api handlers skill workspace package lock nextgroup=leashTypeName skipwhite
 syn keyword leashTypedef     type enum trait signal nextgroup=leashTypeName skipwhite
 syn keyword leashTypedef     impl

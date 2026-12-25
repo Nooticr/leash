@@ -9,17 +9,18 @@ use crate::host::Acting;
 impl<'a, 'h> Runtime<'a, 'h> {
     /// From here on, this block acts on the account of `whose`.
     pub(super) fn acts_for(&mut self, set: &str, whose: &str) {
-        let name = accounts::key(set);
+        let name = accounts::key(accounts::of(self.file, set).unwrap_or(set));
         let here = self.scopes.last_mut().unwrap();
         here.insert(name, Value::from(whose));
     }
 
     /// Whether they are signed in there, with all the program asks for.
     pub(super) fn is_connected(&self, set: &str, whose: &str) -> bool {
-        let Some((_, o)) = accounts::set(self.file, set) else {
+        let Some((e, o)) = accounts::set(self.file, set) else {
             return false;
         };
-        let said = self.board.as_ref().and_then(|b| b.account(set, whose));
+        let its = e.account();
+        let said = self.board.as_ref().and_then(|b| b.account(its, whose));
         said.is_some_and(|v| v["played"] == true || accounts::good(o, &v))
     }
 
@@ -27,8 +28,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// nobody's own, or no `connect` stands before.
     pub(super) fn account_here(&self, full: &str) -> Option<String> {
         let (set, _) = full.split_once('.')?;
-        accounts::set(self.file, set)?;
-        let name = accounts::key(set);
+        let name = accounts::key(accounts::of(self.file, set)?);
         let mut scopes = self.scopes.iter().rev();
         let held = scopes.find_map(|s| s.get(&name))?;
         held.as_str().map(str::to_string)
@@ -38,9 +38,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// connected, so that it is never made on another's.
     pub(super) fn acting(&self, full: &str) -> Result<Option<Acting>, String> {
         let set = full.split_once('.').map_or("", |(set, _)| set);
-        if accounts::set(self.file, set).is_none() {
+        let Some(account) = accounts::of(self.file, set) else {
             return Ok(None);
-        }
+        };
         let Some(whose) = self.account_here(full) else {
             return Err(format!(
                 "`{full}` acts on a person's own account, and no `connect {set} for ...` says whose here"
@@ -50,7 +50,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             return Err(accounts::none_of(set, &whose, None));
         }
         Ok(Some(Acting {
-            set: set.to_string(),
+            set: account.to_string(),
             whose,
             runs: self.board.as_ref().and_then(|b| b.folder()),
         }))

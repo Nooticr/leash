@@ -44,7 +44,7 @@ const STRUCT: u8 = 22;
 const EVENT: u8 = 23;
 
 /// The words that begin a declaration at the top of a file.
-const TOP: [&str; 43] = [
+const TOP: [&str; 46] = [
     "workflow",
     "task",
     "agent",
@@ -81,6 +81,9 @@ const TOP: [&str; 43] = [
     "trial",
     "webhook",
     "failures",
+    "oauth",
+    "basic",
+    "digest",
     "program",
     "queue",
     "notes",

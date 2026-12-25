@@ -451,6 +451,13 @@ server fill in its prompt, and `tool offered() -> List<Has> list "tools" "…"` 
 and `delete "/rows" body ids`, for services that want a body there; `more: Map<Text, Text> as query` and `extra: Map<Text, Text> as headers` put each entry of a map in the query or in a header.
 - `leash tools add` and `operation` drop no body that an OpenAPI document gives a `DELETE`: it was left out, with nothing said. They read the `query` and `additionalOperations` of version 3.2.
 
+**A sign-in has a name: `oauth erp { … }` at the top of a file, and `oauth: erp` in each service.** ([A service that wants more than a key](docs/src/ch08-01-declaring.md#a-service-that-wants-more-than-a-key))
+It was written out again in every `api`. `basic legacy { … }` and `digest old { … }` have names too, and a module lends its own (`public`). With `account: per person`, a person signs in once for all the services
+that share it ([One sign-in for several services](docs/src/ch08-06-accounts.md#one-sign-in-for-several-services)). And of `oauth` itself:
+- The address may be in a variable (`token: SIGN_IN_URL`, `issuer: SIGN_IN_PLACE`), held to `https://` as a written one is.
+- `audience: ["a", "b"]`; `body: json` for a sign-in that takes no form; `issued_by: ["https://…"]`, which takes no token that another issued; `revoke: "https://…"`, where a person's account is given back.
+- `assertion: STATEMENT` sends a statement that somebody else signed, as the machines of a cloud are given. In a variable named `…_FILE` it is read from that file each time.
+
 **A service that speaks gRPC is called by its `.proto`.** ([A service that speaks gRPC](docs/src/ch08-01-declaring.md#a-service-that-speaks-grpc)) `proto: "orders.proto"` in an `api`, and its tools are its calls: `tool order(id: Text) -> Order? reads
 rpc "shop.v1.Orders/GetOrder" "One order."`. Another program or a gateway had to stand between.
 - `leash check` reads the file, and refuses a call that the service does not have, a field it does not know and a type that is not the field's. The file and those it imports are part of the plan.

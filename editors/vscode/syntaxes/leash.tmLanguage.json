@@ -145,7 +145,7 @@
           }
         },
         {
-          "match": "\\b(agent|tools|api|handlers|skill|package|lock)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
+          "match": "\\b(agent|tools|api|handlers|skill|package|lock|(?:oauth|basic|digest)(?=\\s+[\\p{L}_][\\p{L}\\p{N}_]*\\s*\\{))\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
           "captures": {
             "1": {
               "name": "keyword.declaration.struct.leash storage.type.leash"

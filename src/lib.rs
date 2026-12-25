@@ -160,6 +160,7 @@ mod shared;
 pub mod sheets;
 pub mod shift;
 pub mod signed;
+pub mod signs;
 pub mod skills;
 pub mod snapshot;
 pub mod stackless;
@@ -294,6 +295,8 @@ pub(crate) fn prepared(file: &mut ast::File, aside: &mut Vec<String>) -> Vec<Str
     // What carried work and shared notes read as, and which workflow reads
     // which shared notes.
     keep::item_types(file);
+    // A sign-in with a name stands in each set that uses it.
+    aside.extend(signs::settle(file));
     // The code a model writes acts where it works on the program's files;
     // a process a program starts is held as its program is.
     aside.extend(code::settle(file));
@@ -1534,6 +1537,7 @@ fn merge_read(
         merged.rule_sets.extend(f.rule_sets);
         merged.rubrics.extend(f.rubrics);
         merged.failures.extend(f.failures);
+        merged.sign_ins.extend(f.sign_ins);
         merged.screens.extend(f.screens);
         merged.fns.extend(f.fns);
         merged.policy.extend(f.policy);
@@ -4586,7 +4590,10 @@ impl Program {
                     Some((what, h.var.as_ref()?))
                 });
                 let address = e.url_var.iter().map(|v| ("its address".to_string(), v));
-                for (what, var) in address.chain(headers) {
+                let signs = e.oauth.iter().flat_map(|o| o.address_vars());
+                let signs: Vec<_> = signs.map(String::from).collect();
+                let signs = signs.iter().map(|v| ("its sign-in".to_string(), v));
+                for (what, var) in address.chain(headers).chain(signs) {
                     out.push(Need {
                         what: format!("{kind} {} ({what})", e.name),
                         var: var.clone(),

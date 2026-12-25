@@ -191,6 +191,7 @@ fn besides(f: &File) -> Vec<&'static str> {
     say(!f.rules.is_empty() || !f.rule_sets.is_empty(), "a `rule`");
     say(!f.rubrics.is_empty(), "a `rubric`");
     say(!f.failures.is_empty(), "`failures`");
+    say(!f.sign_ins.is_empty(), "a sign-in");
     say(!f.screens.is_empty(), "a `screen`");
     say(!f.fns.is_empty(), "an `fn`");
     say(

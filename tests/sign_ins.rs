@@ -148,6 +148,13 @@ fn place() -> (String, Seen) {
             vec![],
             json!({"access_token": "the-token", "token_type": "Bearer", "expires_in": 3600}),
         ),
+        // Tokens that say who issued them.
+        p if p.starts_with("/of/") => {
+            let claims = json!({"iss": format!("https://{}", &p[4..])}).to_string();
+            let token = format!("e30.{}.x", B64.encode(claims));
+            (200, vec![], json!({"access_token": token}))
+        }
+        _ if a.auth().starts_with("Bearer e30.") => (200, vec![], json!("let in")),
         _ if a.auth() == "Bearer the-token" => (200, vec![], json!("let in")),
         _ => (401, vec![], json!("no")),
     })
@@ -473,6 +480,11 @@ fn a_sign_in_that_makes_no_sense_is_refused_by_the_compiler() {
         o("user: U password: P"),
         o("signs: K kid: \"1\" grant: assertion"),
         o("secret: S subject: T actor: A as saml2"),
+        o("assertion: J"),
+        o("assertion: J grant: assertion"),
+        o("secret: S assertion: J grant: assertion"),
+        o("secret: S body: form audience: \"a\""),
+        o("secret: S issued_by: \"https://a.example\""),
     ] {
         assert_eq!(good, "");
     }
@@ -507,6 +519,27 @@ fn a_sign_in_that_makes_no_sense_is_refused_by_the_compiler() {
         (o("password: \"x\""), "never written in a program"),
         (o("client_id: C"), "`oauth` holds `token`"),
         (
+            o("signs: K assertion: J"),
+            "has both `signs` and an `assertion`",
+        ),
+        (
+            o("secret: S assertion: J"),
+            "has both a `secret` and an `assertion`",
+        ),
+        (
+            o("assertion: J grant: assertion user: U"),
+            "which says itself whom it is for",
+        ),
+        (o("secret: S body: xml"), "`body: xml`"),
+        (
+            o("secret: S issued_by: []"),
+            "`issued_by` says whose tokens are taken",
+        ),
+        (
+            o("secret: S revoke: \"https://a.example/r\""),
+            "has a `revoke` address and no `account: per person`",
+        ),
+        (
             said("basic { user: U password: \"x\" }"),
             "a password is not written in a program",
         ),
@@ -532,4 +565,257 @@ fn a_sign_in_that_makes_no_sense_is_refused_by_the_compiler() {
     assert!(tools("digest { user: U password: P }", url).contains("`digest` is for an `api`"));
     let started = tools("basic { user: U password: P }", "command: \"shop-server\"");
     assert!(started.contains("is started on this machine"), "{started}");
+}
+
+/// `oauth erp { ... }`, once for two services: one token is asked for, and
+/// `basic` and `digest` have names too.
+#[test]
+fn a_sign_in_with_a_name_is_said_once() {
+    set(&[
+        ("SI_CLIENT", "cl"),
+        ("SI_SECRET", "a secret/1"),
+        ("SI_ANA", "ana"),
+        ("SI_ANAS", "pa"),
+    ]);
+    let (at, seen) = place();
+    let two = |how: &str, one: &str| {
+        format!(
+            "{how}\napi stock {{\n  url: \"{at}\"\n  {one}\n  tool look() -> Text get \"/stock\" \"Look.\"\n}}\napi price {{\n  url: \"{at}\"\n  {one}\n  tool cost() -> Text get \"/cost\" \"What it costs.\"\n}}\nworkflow main() -> Text {{\n  call look() -> a: Text\n  call cost() -> b: Text\n  return \"{{a}}; {{b}}\"\n}}\n"
+        )
+    };
+    let erp = format!(
+        "oauth erp {{ token: \"{at}/token\" client: SI_CLIENT secret: SI_SECRET scopes: [\"named\"] }}"
+    );
+    let src = two(&erp, "oauth: erp");
+    assert_eq!(run(&src), Ok(json!("let in; let in")));
+    let paths: Vec<String> = seen.lock().unwrap().drain(..).map(|a| a.path).collect();
+    assert_eq!(paths, ["/token", "/stock", "/cost"]);
+    // Named or in its place, it is the same program.
+    let inline = two("", &erp.replace("oauth erp", "oauth"));
+    let p = |src: &str| Program::parse(src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let of = |src: &str| {
+        let mut o = p(src).file.tools[1].oauth.clone().unwrap();
+        o.line = 0;
+        o
+    };
+    assert_eq!(of(&src), of(&inline));
+
+    let (door, _) = serve(|a, _| match a.auth() {
+        "Basic YW5hOnBh" => (200, vec![], json!("let in")),
+        _ => (401, vec![], json!("no")),
+    });
+    let src = two(
+        "basic legacy { user: SI_ANA password: SI_ANAS }",
+        "basic: legacy",
+    );
+    assert_eq!(run(&src.replace(&at, &door)), Ok(json!("let in; let in")));
+}
+
+#[test]
+fn a_sign_in_with_a_name_is_checked() {
+    let said = |head: &str, how: &str| {
+        let src = format!("{head}\n{}", api("https://a.example", how));
+        let e = Program::parse(&src).err().unwrap_or_default();
+        e.join("\n")
+    };
+    let erp = "oauth erp { token: \"https://a.example/t\" client: C secret: S }";
+    let old = "digest old { user: U password: P }";
+    assert_eq!(said(erp, "oauth: erp"), "");
+    assert_eq!(said(old, "digest: old"), "");
+    for (said, says) in [
+        (
+            said(erp, "oauth: epr"),
+            "no sign-in of that name (did you mean `erp`?)",
+        ),
+        (
+            said("", "oauth: erp"),
+            "declare it at the top of a file, `oauth erp { token:",
+        ),
+        (
+            said(erp, "basic: erp"),
+            "`erp` is declared with `oauth`: write `oauth: erp`",
+        ),
+        (said(old, "basic: old"), "write `digest: old`"),
+        (
+            said(&format!("{erp}\n{erp}"), "oauth: erp"),
+            "declared twice",
+        ),
+        (
+            said(&erp.replace("erp", "stock"), "oauth: stock"),
+            "have one name",
+        ),
+        (said(erp, "oauth: erp oauth: erp"), "has two `oauth`"),
+        (
+            said(
+                erp,
+                "oauth: erp oauth { token: \"https://a.example/t\" client: C secret: S }",
+            ),
+            "has two `oauth`",
+        ),
+        (
+            said(&format!("{erp}\n{old}"), "oauth: erp digest: old"),
+            "with two that have a name",
+        ),
+        (
+            said(erp, "oauth: \"https://a.example\""),
+            "takes the name of a sign-in",
+        ),
+        (said(erp, "key: K oauth: erp"), "has both `key` and `oauth`"),
+        (
+            said("oauth erp { client: C secret: S }", "oauth: erp"),
+            "`oauth erp` has no `token",
+        ),
+        (
+            said("basic old { user: U }", "basic: old"),
+            "`basic old` holds a `user`",
+        ),
+    ] {
+        assert!(said.contains(says), "{says}\n{said}");
+    }
+    // One that nothing uses is said, and is no error.
+    let p = Program::parse(&format!("{erp}\n{}", api("https://a.example", "key: K"))).unwrap();
+    let advice = leash::unsaid::deaf(&p.file);
+    let advice: Vec<_> = advice.iter().map(|a| format!("{a:?}")).collect();
+    assert!(
+        advice.join("\n").contains("`oauth erp` is used by nothing"),
+        "{advice:?}"
+    );
+}
+
+/// Where it signs in may be in a variable, held to what a written one is.
+#[test]
+fn the_address_of_a_sign_in_may_be_in_a_variable() {
+    let (at, seen) = place();
+    set(&[
+        ("SI_CLIENT", "cl"),
+        ("SI_SECRET", "a secret/1"),
+        ("SI_AT", &format!("{at}/token")),
+        ("SI_ISSUER", &format!("{at}/id")),
+        ("SI_PLAIN", "http://auth.example.com/token"),
+        ("SI_PART", "https://{tenant}.example.com/token"),
+    ]);
+    for how in ["token: SI_AT", "issuer: SI_ISSUER"] {
+        let how =
+            format!("oauth {{ {how} client: SI_CLIENT secret: SI_SECRET scopes: [\"{how}\"] }}");
+        assert_eq!(run(&api(&at, &how)), Ok(json!("let in; let in")));
+        let asked = seen
+            .lock()
+            .unwrap()
+            .drain(..)
+            .filter(|a| a.path == "/token")
+            .count();
+        assert_eq!(asked, 1, "{how}");
+    }
+    for (var, why) in [
+        ("SI_PLAIN", "not one address on https://"),
+        ("SI_PART", "not one address on https://"),
+        ("SI_UNSET", "SI_UNSET holds, which is not set"),
+    ] {
+        let how = format!("oauth {{ token: {var} client: SI_CLIENT secret: SI_SECRET }}");
+        let said = run(&api(&at, &how)).unwrap_err();
+        assert!(said.contains(why), "{said}");
+        assert_eq!(seen.lock().unwrap().len(), 0);
+    }
+    let p = Program::parse(&api(
+        &at,
+        "oauth { token: SI_UNSET client: SI_CLIENT secret: SI_SECRET }",
+    ))
+    .unwrap();
+    let needs = p.needs();
+    let one = needs.iter().find(|n| n.var == "SI_UNSET").unwrap();
+    assert!(one.what.contains("its sign-in") && !one.set, "{}", one.what);
+    let said = Program::parse(&api(&at, "oauth { token: SHOP_TOKEN client: C secret: S }"));
+    assert!(said
+        .err()
+        .unwrap()
+        .join("\n")
+        .contains("A token you already hold is a key"));
+}
+
+/// Several audiences, JSON in place of a form, a statement signed elsewhere,
+/// and whose tokens are taken.
+#[test]
+fn a_sign_in_is_asked_as_it_wants_to_be() {
+    let file = std::env::temp_dir().join(format!("leash-stated-{}", std::process::id()));
+    std::fs::write(&file, "head.body.sig\n").unwrap();
+    set(&[
+        ("SI_CLIENT", "cl"),
+        ("SI_SECRET", "a secret/1"),
+        ("SI_JWT", "given.by.them"),
+        ("SI_JWT_FILE", file.to_str().unwrap()),
+        ("SI_JWT_BAD", "two words"),
+    ]);
+    let pairs = |a: &Asked| -> Vec<(String, String)> {
+        url::form_urlencoded::parse(a.body.as_bytes())
+            .into_owned()
+            .collect()
+    };
+    let (_, a) = asked("oauth { token: \"AT/token\" client: SI_CLIENT secret: SI_SECRET audience: [\"a\", \"b\"] }");
+    let two: Vec<_> = pairs(&a)
+        .into_iter()
+        .filter(|(k, _)| k == "audience")
+        .map(|(_, v)| v)
+        .collect();
+    assert_eq!(two, ["a", "b"]);
+
+    let (_, a) = asked("oauth { token: \"AT/token\" client: SI_CLIENT secret: SI_SECRET secret_in: form audience: [\"a\", \"b\"] scopes: [\"x\", \"y\"] body: json }");
+    assert_eq!(a.headers["content-type"], "application/json");
+    assert_eq!(
+        serde_json::from_str::<Value>(&a.body).unwrap(),
+        json!({"grant_type": "client_credentials", "scope": "x y", "audience": ["a", "b"], "client_id": "cl", "client_secret": "a secret/1"})
+    );
+
+    for (var, stated) in [
+        ("SI_JWT", "given.by.them"),
+        ("SI_JWT_FILE", "head.body.sig"),
+    ] {
+        let (_, a) = asked(&format!(
+            "oauth {{ token: \"AT/token\" client: SI_CLIENT assertion: {var} }}"
+        ));
+        let f = a.form();
+        assert_eq!(
+            (
+                f["client_assertion"].as_str(),
+                f["client_assertion_type"].as_str()
+            ),
+            (stated, BEARER)
+        );
+        assert_eq!(
+            (f["client_id"].as_str(), f["grant_type"].as_str()),
+            ("cl", "client_credentials")
+        );
+        assert_eq!(a.auth(), "");
+    }
+    // It is what is asked with, and the client has a secret beside.
+    let (_, a) = asked("oauth { token: \"AT/token\" client: SI_CLIENT secret: SI_SECRET assertion: SI_JWT grant: assertion scopes: [\"x\"] }");
+    let f = a.form();
+    assert_eq!(
+        (f["assertion"].as_str(), f["scope"].as_str()),
+        ("given.by.them", "x")
+    );
+    assert!(a.auth().starts_with("Basic "));
+    let (at, _) = place();
+    let bad = run(&api(
+        &at,
+        &format!("oauth {{ token: \"{at}/token\" client: SI_CLIENT assertion: SI_JWT_BAD }}"),
+    ));
+    let bad = bad.unwrap_err();
+    assert!(
+        bad.contains("SI_JWT_BAD holds no signed statement") && !bad.contains("two words"),
+        "{bad}"
+    );
+    let _ = std::fs::remove_file(&file);
+
+    let by = |of: &str, by: &str| {
+        run(&api(&at, &format!("oauth {{ token: \"{at}{of}\" client: SI_CLIENT secret: SI_SECRET issued_by: [{by}] }}")))
+    };
+    let both = "\"https://other.example\", \"https://auth.example/\"";
+    assert_eq!(by("/of/auth.example", both), Ok(json!("let in; let in")));
+    let other = by("/of/evil.example", both).unwrap_err();
+    assert!(
+        other.contains("a token issued by https://evil.example"),
+        "{other}"
+    );
+    let none = by("/token", both).unwrap_err();
+    assert!(none.contains("does not say who issued it"), "{none}");
 }

@@ -12,7 +12,7 @@
 //! (RFC 7636): a `state` that only the browser it was given to brings back,
 //! and one address to come back to, `/connected`.
 
-use crate::ast::{Endpoint, File, OAuth};
+use crate::ast::{Endpoint, File, OAuth, Told};
 use crate::oauth::{Answer, Asks, Behalf, Given};
 use base64::Engine as _;
 use serde_json::{json, Value};
@@ -68,8 +68,29 @@ pub fn sets(file: &File) -> impl Iterator<Item = (&Endpoint, &OAuth)> {
     all.filter_map(|e| Some((e, e.oauth.as_ref()?)))
 }
 
+/// The set whose accounts have this name (`Endpoint::account`), or that has
+/// it itself: `connect calendar for ...`, and `connect google for ...` where
+/// several sign in with `oauth: google`.
 pub fn set<'f>(file: &'f File, name: &str) -> Option<(&'f Endpoint, &'f OAuth)> {
-    sets(file).find(|(e, _)| e.name == name)
+    let of = |(e, _): &(&Endpoint, &OAuth)| e.account() == name;
+    let own = |(e, _): &(&Endpoint, &OAuth)| e.name == name;
+    sets(file).find(of).or_else(|| sets(file).find(own))
+}
+
+/// The name of the accounts that `set` acts on, if they are people's.
+pub fn of<'f>(file: &'f File, set_: &str) -> Option<&'f str> {
+    set(file, set_).map(|(e, _)| e.account())
+}
+
+/// Each name of accounts once.
+pub fn names(file: &File) -> Vec<&str> {
+    let mut all: Vec<&str> = vec![];
+    for (e, _) in sets(file) {
+        if !all.contains(&e.account()) {
+            all.push(e.account());
+        }
+    }
+    all
 }
 
 // ---- what is kept ---------------------------------------------------------------
@@ -149,7 +170,7 @@ pub fn good(o: &OAuth, v: &Value) -> bool {
         let all = v["scopes"].as_array();
         all.is_some_and(|all| all.iter().any(|h| h == s))
     };
-    v["gone"].is_null() && v["by"] == o.at() && o.scopes.iter().all(has)
+    v["gone"].is_null() && v["by"] == o.place() && o.scopes.iter().all(has)
 }
 
 fn held(runs: &Path, set: &str, whose: &str) -> Result<Option<(Value, Held)>, String> {
@@ -399,12 +420,12 @@ fn described(issuer: &str, get: &Get) -> Result<Value, String> {
 
 /// One address of a sign-in: written in the program, or what the `issuer`
 /// says of it. On https, or on this machine.
-fn at(o: &OAuth, written: Option<&str>, name: &str, get: &Get) -> Result<String, String> {
-    if let Some(w) = written.filter(|w| !w.is_empty()) {
-        return Ok(w.to_string());
+fn at(o: &OAuth, written: Option<&Told>, name: &str, get: &Get) -> Result<String, String> {
+    if let Some(w) = written {
+        return crate::oauth::address(w, "a sign-in");
     }
     let hide = crate::net::hide;
-    let issuer = o.at();
+    let issuer = &crate::oauth::address(o.at(), "a sign-in")?;
     let said = described(issuer, get)?;
     let at = said[name]
         .as_str()
@@ -434,8 +455,11 @@ pub fn registered(
     get: &Get,
     post: &dyn Fn(&str, &Value) -> Answer,
 ) -> Result<Client, String> {
-    let folder = runs.join(FOLDER).join(&ep.name);
-    let path = folder.join(format!("{}.client", hashed(&format!("{} {back}", o.at()))));
+    let folder = runs.join(FOLDER).join(ep.account());
+    let path = folder.join(format!(
+        "{}.client",
+        hashed(&format!("{} {back}", o.place()))
+    ));
     let _turn = crate::durable::hold(
         &path.with_extension("lock"),
         Duration::from_secs(60),
@@ -632,7 +656,7 @@ pub fn begin(
     now: u64,
     get: &Get,
 ) -> Result<(String, String), String> {
-    let to = at(o, o.authorize.as_deref(), "authorization_endpoint", get)?;
+    let to = at(o, o.authorize.as_ref(), "authorization_endpoint", get)?;
     let mut url = url::Url::parse(&to).map_err(|e| format!("{}: {e}", crate::net::hide(&to)))?;
     let state = crate::login::own_number();
     let until = (now / 1000 + MEANWHILE).to_string();
@@ -654,7 +678,7 @@ pub fn begin(
         if let Some(r) = resource(ep, o) {
             q.append_pair("resource", &r);
         }
-        if let Some(a) = &o.audience {
+        for a in &o.audience {
             q.append_pair("audience", a);
         }
     }
@@ -716,7 +740,7 @@ pub fn finish(
         ..Held::default()
     };
     h.take(new, now);
-    let about = json!({"since": now, "scopes": o.scopes, "by": o.at()});
+    let about = json!({"since": now, "scopes": o.scopes, "by": o.place()});
     let _turn = turn(runs, &t.set, &t.whose)?;
     keep(runs, &t.set, &t.whose, &about, &h)?;
     // Runs of this process that wait for it look again.
@@ -733,8 +757,8 @@ pub fn revoked(
     get: &Get,
     post: impl Fn(&str, &str, Option<&str>) -> Answer,
 ) -> bool {
-    let Some(to) = (o.issuer.is_some())
-        .then(|| at(o, None, "revocation_endpoint", get).ok())
+    let Some(to) = (o.issuer.is_some() || o.revoke.is_some())
+        .then(|| at(o, o.revoke.as_ref(), "revocation_endpoint", get).ok())
         .flatten()
     else {
         return false;

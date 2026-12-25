@@ -298,6 +298,12 @@
   . (identifier) @keyword
   . (identifier) @function
   (#eq? @keyword "failures"))
+; `oauth erp { ... }`: a sign-in with a name
+(clause
+  . (identifier) @keyword
+  . (identifier) @namespace
+  . (block)
+  (#any-of? @keyword "oauth" "basic" "digest"))
 ; `tools web { ... }`, `api crm { ... }`, `signal signup_spike: Spike`
 (clause
   (identifier) @keyword

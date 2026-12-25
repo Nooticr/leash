@@ -7186,6 +7186,17 @@ impl<'a> Checker<'a> {
         let m = match self.f.tools.iter().find(|e| &e.name == set) {
             Some(e) if e.oauth.is_some() => format!("`connect {set} for ...`: the calls of `{set}` act on one account, the program's own: say `account: per person` in its `oauth` for each person to sign in on theirs"),
             Some(_) => format!("`connect {set} for ...`: nobody signs in to `{set}`: people do where a set says `oauth {{ issuer: \"https://...\" client: MY_CLIENT_ID account: per person }}`"),
+            None if self.f.sign_ins.iter().any(|s| &s.name == set) => {
+                let its = |e: &&crate::ast::Endpoint| {
+                    e.signed_by.as_ref().is_some_and(|b| &b.name == set)
+                };
+                let its = self.f.tools.iter().filter(its);
+                let its: Vec<String> = its.map(|e| format!("`{}`", e.name)).collect();
+                match its.is_empty() {
+                    true => format!("`connect {set} for ...`: no `api` or `tools` signs in with `{set}`"),
+                    false => format!("`connect {set} for ...`: the token of an MCP server is good at that server alone, and with none that acts on a person's account nobody signs in: say which tools, of {} (each with `account: per person` in the `oauth` they share)", its.join(", ")),
+                }
+            }
             None => {
                 let sets = self.f.tools.iter().map(|e| e.name.as_str());
                 let hint = near(set, sets);
@@ -7205,10 +7216,10 @@ impl<'a> Checker<'a> {
         let Some((set, _)) = full.as_deref().and_then(|f| f.split_once('.')) else {
             return;
         };
-        if crate::accounts::set(self.f, set).is_none() {
+        let Some(account) = crate::accounts::of(self.f, set) else {
             return;
-        }
-        let key = crate::accounts::key(set);
+        };
+        let key = crate::accounts::key(account);
         if scopes.iter().any(|s| s.contains(&key)) {
             return;
         }
@@ -7887,7 +7898,8 @@ impl<'a> Checker<'a> {
                         // From here on in this block, and connecting again,
                         // for somebody else, is what a loop does.
                         let here = scopes.last_mut().unwrap();
-                        here.insert(crate::accounts::key(&c.set));
+                        let its = crate::accounts::of(self.f, &c.set).unwrap_or(&c.set);
+                        here.insert(crate::accounts::key(its));
                         if let Some(b) = &w.out_name {
                             self.bind(scopes, b, w.line);
                         }

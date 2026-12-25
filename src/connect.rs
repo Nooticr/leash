@@ -18,16 +18,14 @@ const WITHIN: Duration = Duration::from_secs(accounts::MEANWHILE);
 /// of this machine, whose address the service may know already.
 pub const PORT: u16 = 7700;
 
-fn names(program: &Program) -> Vec<&str> {
-    let all = accounts::sets(&program.file);
-    all.map(|(e, _)| e.name.as_str()).collect()
-}
-
-fn known(program: &Program, set: &str) -> Result<(), String> {
-    let all = names(program);
-    match all.as_slice() {
+/// The name of the accounts of `set`, which may be that of a sign-in it
+/// shares with others.
+fn known<'p>(program: &'p Program, set: &str) -> Result<&'p str, String> {
+    if let Some(its) = accounts::of(&program.file, set) {
+        return Ok(its);
+    }
+    match accounts::names(&program.file).as_slice() {
         [] => Err("no tools of this program act on a person's own account (`account: per person` in their `oauth`)".into()),
-        all if all.contains(&set) => Ok(()),
         all => Err(format!(
             "no tools `{set}` whose calls act on a person's account: those that do are {}",
             all.join(", ")
@@ -45,7 +43,7 @@ pub fn sign_in(
     port: u16,
     show: &dyn Fn(&str),
 ) -> Result<(), String> {
-    known(program, set)?;
+    let set = known(program, set)?;
     accounts::can_keep()?;
     if whose.trim().is_empty() {
         return Err("`--for` says whose account it is, as the program names them".into());
@@ -177,6 +175,7 @@ pub fn command(program: &Program, runs: &Path, args: &[String]) -> Result<i32, S
         ["drop", set, whose] => {
             let mut host = LiveHost::new(&program.file);
             host.act_for(&crate::tenant::of_dir(runs), Some(runs));
+            let set = accounts::of(&program.file, set).unwrap_or(set);
             match host.leaves(set, whose, runs)? {
                 None => Err(format!("{whose} is not signed in to `{set}`")),
                 Some(true) => {

@@ -393,14 +393,17 @@ pub fn destinations(f: &File) -> Vec<Dest> {
         });
     }
     for (e, o) in f.tools.iter().filter_map(|e| Some((e, e.oauth.as_ref()?))) {
-        out.push(Dest {
-            what: format!("tools {} (its sign-in)", e.name),
-            url: o.at().to_string(),
-            literal: true,
-            var: None,
-            agent: None,
-            line: o.line,
-        });
+        for at in [o.at()].into_iter().chain(&o.revoke) {
+            let Some(url) = at.now() else { continue };
+            out.push(Dest {
+                what: format!("tools {} (its sign-in)", e.name),
+                url,
+                literal: at.var().is_none(),
+                var: at.var().map(String::from),
+                agent: None,
+                line: o.line,
+            });
+        }
     }
     // Where the callers of an endpoint sign in: its keys are read there.
     let doors = f.workflows.iter().flat_map(|w| {
@@ -519,7 +522,10 @@ pub fn side_urls(f: &File, full: &str) -> Vec<(&'static str, String)> {
     let Some(e) = f.tools.iter().find(|e| e.name == set) else {
         return vec![];
     };
-    let signs_in = e.oauth.iter().map(|o| ("signs in", o.at().to_string()));
+    let signs_in = e
+        .oauth
+        .iter()
+        .filter_map(|o| Some(("signs in", o.at().now()?)));
     let keys = e
         .mandate
         .iter()
