@@ -15,6 +15,12 @@
 //! from then on: a run that comes back, or that finds it held no more, waits
 //! for that one and for no other.
 //!
+//! A workflow played by a run that holds a lock may take it itself: whoever
+//! begins it, it has what it needs. Held around it already, it is not asked of
+//! the board, and is held until the step around is over (`around`, on the
+//! journal). One of another key is not waited for: two runs that did so would
+//! wait for each other.
+//!
 //! A lock of the workspace is held where its members meet (`meet.rs`), which
 //! may be a server that does not answer: the step then waits for it as it
 //! waits for another run.
@@ -73,7 +79,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
                 (_, Some(e)) if e["data"]["ended"] == true => {
                     self.read_under(&a, n);
-                    return self.held_steps(h, &a, addr, path, idx);
+                    let on = self.wants(h, &a).map_or(vec![], |w| w.0);
+                    return self.held_steps(h, &on, &a, addr, path, idx);
                 }
                 (_, Some(e)) if e["data"]["failed"].is_string() => {
                     self.read_under(&a, n);
@@ -110,6 +117,30 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 None => Err(self.late_said(h, &json!({"none": true}))),
             };
         }
+        if let Some((other, slot)) = self.of_another_key(&on) {
+            return Err(Stop::Failed(format!(
+                "`hold {}`: it asks for `{slot}` while this run holds `{other}`, around the workflow it plays: two runs that did so the other way round would wait for each other for ever. Take both where the first is taken",
+                h.names()
+            )));
+        }
+        let all = on.clone();
+        on.retain(|w| !self.held.iter().any(|slot| w.slots().eq([slot])));
+        if on.is_empty() {
+            if !took {
+                let d = json!({"locks": slots(&all), "around": true, "round": n, "def": h.def});
+                self.emit(&a, &p, "lock.taken", n, d);
+            }
+            let out = self.held_steps(h, &all, &a, addr, path, idx);
+            if !matches!(out, Err(Stop::Waiting)) {
+                let mut d = json!({"locks": slots(&all), "around": true, "ended": out.is_ok(),
+                                   "round": n, "def": h.def});
+                if let Err(Stop::Failed(why)) = &out {
+                    d["failed"] = json!(why);
+                }
+                self.emit(&a, &p, "lock.released", n, d);
+            }
+            return out;
+        }
         let at = self.meet.clone().filter(|_| crate::meet::asked(&on));
         let id = format!("{}:{a}", self.holder(at.as_ref()));
         if halted && !took {
@@ -125,7 +156,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 if h.who.is_some() {
                     on = self.wants(h, &a)?.0;
                 }
-                let out = self.held_steps(h, &a, addr, path, idx);
+                let has = if h.who.is_some() { &on } else { &all };
+                let out = self.held_steps(h, has, &a, addr, path, idx);
                 // Parked inside: the run goes on later, and holds them still.
                 if !matches!(out, Err(Stop::Waiting)) {
                     let mut next = None;
@@ -272,8 +304,37 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
     }
 
+    /// What is asked for of a lock that is held around, by another key: the
+    /// slot held, and the one asked for.
+    fn of_another_key(&self, on: &[Want]) -> Option<(String, String)> {
+        let lock = |slot: &str| slot.split('(').next().unwrap_or("").to_string();
+        on.iter().find_map(|w| {
+            let mut its = self.held.iter().filter(|s| lock(s) == lock(&w.slot));
+            let other = its.clone().next()?;
+            let had = its.any(|slot| w.slots().eq([slot]));
+            (!had).then(|| (other.clone(), w.slot.clone()))
+        })
+    }
+
+    /// Its steps are played, with these held.
+    fn held_steps(
+        &mut self,
+        h: &'a Hold,
+        on: &[Want],
+        a: &str,
+        addr: &str,
+        path: &str,
+        idx: &str,
+    ) -> R<Flow> {
+        let before = self.held.len();
+        self.held.extend(on.iter().map(|w| w.slot.clone()));
+        let out = self.steps_under(h, a, addr, path, idx);
+        self.held.truncate(before);
+        out
+    }
+
     /// Without an `else`, what the steps make is read after the block.
-    fn held_steps(&mut self, h: &'a Hold, a: &str, addr: &str, path: &str, idx: &str) -> R<Flow> {
+    fn steps_under(&mut self, h: &'a Hold, a: &str, addr: &str, path: &str, idx: &str) -> R<Flow> {
         let who = h.who.as_ref().and_then(|who| {
             let one = self.one_had(a)?;
             Some((who.clone(), one))

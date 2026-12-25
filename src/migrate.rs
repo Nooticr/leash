@@ -762,7 +762,7 @@ enum Point {
     /// A question to a person: who is asked, what the answer is called, what
     /// kind of answer (`Approval`, or a value) and, spelled out, its type.
     Ask {
-        role: String,
+        roles: Vec<String>,
         name: String,
         approval: bool,
         ty: String,
@@ -778,7 +778,7 @@ fn points(file: &File, steps: &[Step], addr: &str, idx: &str, out: &mut HashMap<
                 out.insert(
                     format!("{addr}.{}{idx}", a.num),
                     Point::Ask {
-                        role: a.role.clone(),
+                        roles: a.asked().map(|(r, _)| r.to_string()).collect(),
                         name: a.out_name.clone(),
                         approval: a.out_type == Type::Approval,
                         ty: spelled(&a.out_type, file),
@@ -958,17 +958,18 @@ fn check_waiting(
         }
         let here = now.get(&addr);
         match (ev["kind"].as_str().unwrap_or(""), here) {
-            ("ask.waiting", Some(Point::Ask { role, name, approval, ty, out_type })) => {
+            ("ask.waiting", Some(Point::Ask { roles: asks, name, approval, ty, out_type })) => {
                 let roles: Vec<&str> = d["roles"]
                     .as_array()
                     .into_iter()
                     .flatten()
                     .filter_map(|r| r.as_str())
                     .collect();
-                if !roles.contains(&role.as_str()) {
+                if !asks.iter().any(|r| roles.contains(&r.as_str())) {
                     problems.push(format!(
-                        "the question `{path}` ({addr}) is open to `{}`, and the program now asks `{role}` there",
-                        roles.join(", ")
+                        "the question `{path}` ({addr}) is open to `{}`, and the program now asks `{}` there",
+                        roles.join(", "),
+                        asks.join(", ")
                     ));
                 }
                 let choices: Vec<&str> = d["choices"]

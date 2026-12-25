@@ -1328,8 +1328,13 @@ fn given_kept(
         crate::once::record(board, &full, &k, &answer, "a test")?;
         return Ok(());
     }
-    let key = crate::memory::key_of(&eval_in(file, key, &Value::Null)?)?;
-    let v = eval_in(file, value, &Value::Null)?;
+    let named = eval_in(file, key, &Value::Null)?;
+    let key = crate::memory::key_of(&named)?;
+    let mut v = eval_in(file, value, &Value::Null)?;
+    // Whose it is need not be said twice.
+    if let (Some(m), Some(rec)) = (file.memory(name), v.as_object_mut()) {
+        rec.entry(m.by.clone()).or_insert(named);
+    }
     let ty = crate::memory::read_type(file, name)
         .ok_or_else(|| format!("no memory or session `{name}`"))?;
     crate::expr::conform(&v, &ty, file)
@@ -1640,10 +1645,11 @@ fn scope_after(
     wf: &str,
     holder: &str,
     result: &Value,
-    board: &dyn crate::board::Board,
+    (board, journal): (&dyn crate::board::Board, &Journal),
     now: u64,
 ) -> Value {
     use crate::keep::Op;
+    let case = crate::until::case(&journal.events, None);
     let mut scope = Map::new();
     scope.insert("result".into(), result.clone());
     // What the workflow kept, as the run left it; and each queue's items,
@@ -1667,15 +1673,13 @@ fn scope_after(
     // Each shared set, as a record of its notes as the run left them (what
     // was never written reads as its start).
     for set in &file.shared_notes {
-        let kept = crate::board::kept(
-            board,
-            "",
-            &Op::Notes {
-                workflow: set.name.clone(),
-            },
-            0,
-        )
-        .unwrap_or_default();
+        let of = Op::Notes {
+            workflow: set.name.clone(),
+        };
+        let kept = match set.per_run {
+            true => case[&set.name].clone(),
+            false => crate::board::kept(board, "", &of, 0).unwrap_or_default(),
+        };
         let mut rec = Map::new();
         for n in &set.notes {
             let v = match kept.get(&n.name) {
@@ -3852,7 +3856,14 @@ fn play_run<'f>(
     // What an expression of an `expect` reads: the run's result, what the
     // run left, the day and the moment it began.
     let scope_now = || {
-        let mut scope = scope_after(file, &test.workflow, &holder, &result, &*board, clock_now);
+        let mut scope = scope_after(
+            file,
+            &test.workflow,
+            &holder,
+            &result,
+            (&*board, &journal),
+            clock_now,
+        );
         // The day and the moment the run began, as its steps read
         // them (a test's `clock` sets them).
         let began = match frozen {

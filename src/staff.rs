@@ -6,7 +6,7 @@
 //! is checked, in what a run works out, and in what a person says of
 //! themselves when they answer.
 
-use crate::ast::{AskedOf, Expr, File, Part, TestDecl, TestStep, Type};
+use crate::ast::{AskedOf, Expr, File, Part, Step, TestDecl, TestStep, Type};
 use crate::people::one_name;
 use serde_json::{json, Value};
 
@@ -67,9 +67,8 @@ fn roles_written(file: &File) -> Vec<String> {
         }
     };
     for a in crate::memory::asks(file) {
-        named(&a.role, &a.people, a.line);
-        for m in &a.moves {
-            named(&m.role, &m.people, a.line);
+        for (role, people) in a.groups() {
+            named(role, people, a.line);
         }
     }
     errs
@@ -212,6 +211,94 @@ pub fn says(file: &File, role: &str, who: &str) -> Result<(), String> {
     known(file, role, me.who).map(|_| ())
 }
 
+/// Whether one of the program's people can answer a question put to these
+/// roles, and to these of their people (`context.people`). One that nobody
+/// can would be open for ever.
+pub fn somebody(file: &File, roles: &[&str], people: &Value) -> Result<(), String> {
+    let Some(p) = &file.people else { return Ok(()) };
+    let of = |role: &str| {
+        let theirs = p
+            .all
+            .iter()
+            .filter(move |(_, r)| r.iter().any(|x| x == role));
+        theirs.map(|(n, _)| n.as_str()).collect::<Vec<_>>()
+    };
+    let mut why = vec![];
+    for role in roles {
+        let these = of(role);
+        if these.is_empty() {
+            why.push(format!("no one of the program's people is a `{role}`"));
+        }
+        for who in these {
+            let me = crate::people::Person::new(role, Some(who));
+            match crate::people::is_for(people, &me, None) {
+                Ok(()) => return Ok(()),
+                Err(m) => why.push(m),
+            }
+        }
+    }
+    why.dedup();
+    let more = why.len().saturating_sub(3);
+    why.truncate(3);
+    if more > 0 {
+        why.push(format!("and so on for {more} more"));
+    }
+    Err(format!("nobody can answer it: {}", why.join("; ")))
+}
+
+/// `person: clerk(handler)` goes with a `run` as far as what it plays asks a
+/// clerk and names nobody: a `run` of anything else has none of it.
+pub fn of_the_case(file: &mut File) {
+    use std::collections::{HashMap, HashSet};
+    type Asks = HashMap<String, HashSet<String>>;
+    fn look(steps: &[Step], known: &Asks, out: &mut HashSet<String>) {
+        for s in steps {
+            match s {
+                Step::Ask(a) => {
+                    let open = a.asked().filter(|(_, people)| people.is_empty());
+                    out.extend(open.map(|(role, _)| role.to_string()));
+                }
+                Step::Run(r) if !r.background => {
+                    let of = known.get(&r.target).into_iter().flatten();
+                    let said = |role: &str| r.whom.iter().any(|(r, _)| r == role);
+                    out.extend(of.filter(|role| !said(role)).cloned());
+                }
+                Step::Workflow(w) => look(&w.body.steps, known, out),
+                s => s.blocks().into_iter().for_each(|b| look(b, known, out)),
+            }
+        }
+    }
+    fn keep(steps: &mut [Step], known: &Asks) {
+        for s in steps {
+            match s {
+                Step::Run(r) => {
+                    let of = known.get(&r.target).filter(|_| !r.background);
+                    r.whom
+                        .retain(|(role, _)| of.is_some_and(|o| o.contains(role)));
+                }
+                Step::Workflow(w) => keep(&mut w.body.steps, known),
+                s => s.blocks_mut().into_iter().for_each(|b| keep(b, known)),
+            }
+        }
+    }
+    let mut known = Asks::new();
+    loop {
+        let mut more = false;
+        for w in &file.workflows {
+            let mut out = HashSet::new();
+            look(&w.body.steps, &known, &mut out);
+            more |= known.get(&w.name).is_none_or(|k| k.len() < out.len());
+            known.insert(w.name.clone(), out);
+        }
+        if !more {
+            break;
+        }
+    }
+    for w in &mut file.workflows {
+        keep(&mut w.body.steps, &known);
+    }
+}
+
 /// As a client asks for it: the names, and the roles of each.
 pub fn listed(file: &File) -> Value {
     let all = file.people.iter().flat_map(|p| &p.all);
@@ -250,9 +337,16 @@ fn written(file: &File) -> Vec<String> {
         }
     };
     for a in crate::memory::asks(file) {
-        named(&a.role, &a.people, a.line);
-        for m in &a.moves {
-            named(&m.role, &m.people, a.line);
+        for (role, people) in a.groups() {
+            named(role, people, a.line);
+        }
+    }
+    for a in crate::memory::asks(file) {
+        let roles: Vec<&str> = a.asked().map(|(r, _)| r).collect();
+        if a.backup.is_none() && a.moves.is_empty() {
+            if let Err(m) = somebody(file, &roles, &Value::Null) {
+                errs.push(format!("line {}: `ask {}`: {m}", a.line, a.roles()));
+            }
         }
     }
     for t in &file.tests {
@@ -501,7 +595,11 @@ pub fn whose(ask: &Value) -> Option<String> {
     if let Some(who) = d["claimed"]["who"].as_str() {
         return Some(who.to_string());
     }
-    let only = d["context"]["people"]["only"].as_array()?;
+    let people = &d["context"]["people"];
+    if people["any"].is_array() {
+        return None;
+    }
+    let only = people["only"].as_array()?;
     match only.as_slice() {
         [one] => one.as_str().map(String::from),
         _ => None,

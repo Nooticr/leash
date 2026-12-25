@@ -10,6 +10,7 @@ of them wants one list: what waits for me? This section is about all of that.
 ```leash,fragment
 ask <role>(<person>, ...) -> <name>: <Type> { ... }                  // one of these people of the role
 ask <role>(not <person>, not starter, ...) -> <name>: <Type> { ... } // anyone of the role but these
+ask <role>(<person>), <role> -> <name>: <Type> { ... }               // people of several roles, whoever comes first
 ```
 
 A person is a text, their name, or a list of names; it may be worked out by the run: `case.handler`, `team.on_duty`.
@@ -93,6 +94,10 @@ may then answer; whoever a `not` rules out stays ruled out.
 A name is what the application, the token or `--who` says. Two things follow. Names are the same however
 their letters are cased (`Ana`, `ana`). And where a question leaves somebody out, an answer that gives no name is
 refused: it might be them. The same holds for `not starter` and `quorum` in a [policy](ch09-02-approvals.md).
+
+`ask clerk(handler), manager -> paid: Approval { … }` is put to several roles from the start: here to the one clerk who handles
+it, and to any manager. The first answer is the answer, `work(paid).role` says as what it was given, and a no reads
+`rejected by manager`. Whoever a `not` leaves out in one of the brackets is left out whatever role they come in.
 
 What a stranger wrote does not choose who decides. An input marked `untrusted` in those brackets is refused:
 
@@ -260,6 +265,11 @@ list and on no other; without `--who`, it is all that waits for the role.
 | `pass` | may hand a question on to another person | who has it |
 | `offered` | sees the questions nobody has taken, though they are not theirs to answer | whom each is for |
 | `taken` | sees those in somebody's hands, and whose | who has it |
+| `release` | may take a question out of somebody's hands, for all it is for | who has it, and whoever else it is for |
+| `suspend` | may stop the time of any question, for as long as they like, and let it go on (`resume`) | who has it, where the question says `suspend up to` |
+
+`holder` in the list of `pass` is whoever has the question in hand: `pass: [holder, manager]` leaves it to them and to any manager, `pass: [manager]` to
+managers alone. Whoever has it may give it back themselves, whatever `release` says. A clock that a manager stopped so stands still until a manager lets it go on.
 
 ```leash,fragment
 queue fixes: Fix by store for clerk seen by manager
@@ -314,10 +324,15 @@ test "who can read it, and whom they work for" {
 The type is yours: a `name` and a `role` (or `roles`, a list), and whatever else you know of them. The file is held to it
 when the program is checked. From then on a name that is on no list is noticed wherever it is given: in the program and its
 tests by the compiler, in an answer, a `pass` or a `--who` when it is made. `people: staff()` takes the list from a function.
+
+A question that none of them can answer would be open for ever. It is not put. The compiler refuses `ask manager` where nobody on the list is a manager,
+and a run whose brackets leave nobody (`not starter`, begun by the only clerk there is) fails the step: *nobody can answer it: `ana` began this run, and this
+question is for somebody else*. `on fail` is told, as of any step. A question that goes on to another role in time (`else`, `pass to`) is put, and waits for that.
 Where the staff changes by the hour, leave `people:` out and read the list with a `call`.
 
 One case, one person, is a line too: `person: clerk(handler)`, in a workflow, makes every question it puts to a clerk the
-handler's, unless the question names somebody.
+handler's, unless the question names somebody. The workflows it plays with `run` ask the same person, unless they have a `person: clerk(...)`
+of their own; `ask clerk("clerk")` is for any clerk all the same.
 
 ## A queue that people work
 

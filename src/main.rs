@@ -6896,6 +6896,11 @@ fn print_waits(s: &Value) {
     if !s["shown"].is_null() {
         println!("shows: {}", leash::expr::short(&s["shown"], 400));
     }
+    for (set, notes) in s["notes"].as_object().into_iter().flatten() {
+        for (name, v) in notes.as_object().into_iter().flatten() {
+            println!("{set}.{name} = {}", leash::expr::short(v, 200));
+        }
+    }
     if let Some(next) = s["goes_on"].as_str() {
         println!("goes on as: run {next}");
     }

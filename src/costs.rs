@@ -213,7 +213,7 @@ fn plan_steps(program: &Program) -> HashMap<(String, String), (String, &'static 
                 Step::Ask(a) => {
                     out.insert(
                         (root.into(), at(a.num)),
-                        (format!("ask {}", a.role), "ask", a.line),
+                        (format!("ask {}", a.roles()), "ask", a.line),
                     );
                 }
                 Step::Call(c) => {

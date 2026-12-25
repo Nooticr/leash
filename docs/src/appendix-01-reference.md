@@ -3231,7 +3231,7 @@ usually come first.
 | `autonomy:` | see [autonomy](#autonomy) |
 | `budget { credits: N  time: D }` | model turns (credits) and time spent in turns and calls, for this workflow |
 | `access { … }` | see [access](#access) |
-| `person: clerk(handler)` | every question to a `clerk` in it is for this person, unless the question names somebody ([Who the people are](ch11-08-people.md#who-the-people-are)) |
+| `person: clerk(handler)` | every question to a `clerk` in it, and in the workflows it plays with `run`, is for this person, unless the question names somebody ([Who the people are](ch11-08-people.md#who-the-people-are)) |
 | `schedule`, `expose`, `route`, `notes`, `on signal`, `on ready`, `on change`, `when` | see their own entries |
 
 A task's system prompt is its agent's, then each workflow's around it
@@ -4310,12 +4310,12 @@ test "one that runs is stopped" {
 ### ask
 
 ```leash,fragment
-ask <role>[(<person>, ... | not <person>, not starter, ...)] -> <name>: <type> {
+ask <role>[(<person>, ... | not <person>, not starter, ...)][, <role>[(...)]] ... -> <name>: <type> {
   label: "<the question, fixed text>"
   [show: <value>]
   [ensure <condition> [else "<what it must be>"]] ...
   [teaches: <task>]
-  [priority <urgent | high | normal | low>]  [due <date> | due in <duration>]
+  [priority <urgent | high | normal | low>]  [due [by] <date> | due in <duration>]
   [else <role> after <duration, a minute or more>]
   [pass to <role>[(<person>, ...)] after <duration>] ...
   [release after <duration>]  [suspend up to <duration>]
@@ -4341,6 +4341,8 @@ the task `describe`, which must `learn` from a [lessons](#lessons) store.
 - `ask clerk(case.handler)` is for that person of the role (a text, or a list of names; the role itself is
   anyone of it, and a name that may be none says who is asked then, `?? "clerk"`); `ask clerk(not work(first).who, not starter)` for anyone but these. A name that untrusted text gives is
   refused. Once `else` has put it to another role, anyone of that role may answer, but those a `not` leaves out.
+- `ask clerk(case.handler), manager` puts it to several roles from the start, and the first answer is the answer. With [`people`](ch11-08-people.md#who-the-people-are), one that nobody of
+  them can answer, and that goes to no other role in time, is refused by the compiler or fails the step.
 - `work(<name>)` reads the answer: `.who`, `.role`, `.at`, `.reason`, `.asked`.
 - An open question is taken in hand (`claim`, `begin`), passed on (`pass`), given back (`release`), written about (`note`), half answered (`draft`)
   and shared with somebody who helps (`share`), by `leash answer`, `POST /runs/{id}/answers` and, in a test, `answer <name> with claim as <role>
@@ -5935,7 +5937,7 @@ access {
   watch:  [<role>, ...]
   decide: [<role>, ...]
   [cancel: [...]] [pause: [...]] [tell: [...]] [fork: [...]]
-  [pass: [...]] [offered: [...]] [taken: [...]]
+  [pass: [...]] [release: [...]] [suspend: [...]] [offered: [...]] [taken: [...]]
 }
 ```
 
@@ -5947,7 +5949,8 @@ its parent's access, never widen it. A workflow that runs another cannot be
 started by a role the other does not allow.
 
 The rest is said where it differs. `cancel`, `pause`, `tell` and `fork`: who may stop a run, hold it up, speak to its agents and
-begin again from a point of it, instead of those who may run it. `pass`: who hands a question on, instead of whoever has it.
+begin again from a point of it, instead of those who may run it. `pass`: who hands a question on, instead of whoever has it (`holder`, in that list, is them).
+`release`: who takes it out of somebody's hands, instead of the others it is for. `suspend`: who may stop and restart the time of any question, whether it says `suspend up to` or not.
 `offered` and `taken`: who sees, on their [worklist](ch11-08-people.md#who-sees-it-and-who-may-meddle), the questions nobody has taken, and those in
 somebody's hands, beside those they are for.
 
@@ -6947,7 +6950,7 @@ notes {
 ```
 
 ```leash,fragment
-notes <set> {
+notes <set> [per run] {
   <name>: <type> [untrusted] = <start value>
   ...
 }
@@ -6964,6 +6967,10 @@ that begins runs reads them as `<set>.<name>` (as they stood when its run
 began, on its first line under `shared`) and writes them with `note
 <set>.<name> = …`. Versions, conflicts, journal lines, untrusted text,
 retention and `leash notes <program> <set>` are as for a workflow's own.
+
+`notes <set> per run` is the data of one case: each run has its own, which begins as declared, and all the
+workflows it plays read and write it. It is on the run's journal (`leash status` shows it, a fork has it), and
+no other run sees it ([The data of one case](ch12-03-notes.md#the-data-of-one-case-per-run)).
 
 **Example.**
 
@@ -7809,7 +7816,7 @@ never asked for.
 | `answer q with provide <value>` | a person provides the value |
 | `answer q with ... as <role> [who <name>]` | the same, given by a person of that role (`"Bo Lind"`, or a plain word) |
 | `answer q with ... as <role> who <name> refused ["<words>"]` | their answer is not taken, for a reason with these words, and `q` waits for the next line. `refused` ends the lines about an item of a queue too |
-| `answer q with claim \| release \| pass "<name>" \| note "<words>" as <role> who <name>` | the question is taken in hand, given back, passed on, written about ([Work given to people](ch11-08-people.md#in-whose-hands-it-is)); it stays open |
+| `answer q with claim \| begin \| release \| pass "<name>" \| share "<name>" \| note "<words>" \| draft <value> \| suspend \| resume as <role> who <name>` | the question is taken in hand, begun, given back, passed on, shared, written about, half answered, and its time stopped and let go on ([Work given to people](ch11-08-people.md#in-whose-hands-it-is)); it stays open |
 | `take \| release <queue> "<key>" as <role> who <name>` | a person takes that item of a queue `for` them, or gives it back |
 | `pass <queue> "<key>" to "<name>" as …`, `note <queue> "<key>" "<words>" as …` | they pass it on, or write a line on it |
 | `close <queue> "<key>" done \| blocked ["<why>"] [evidence <value>] as …` | they close it, and what `then emit` says is said |

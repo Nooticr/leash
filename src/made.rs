@@ -582,16 +582,14 @@ fn build(base: &Arc<File>, src: &str, allowed: &Allowed) -> Result<(File, String
         }
         Some(cand)
     };
-    let mut queues: HashSet<String> = base.queues.iter().map(|q| q.name.clone()).collect();
-    queues.extend(base.queues.iter().map(|q| bare(&q.name).to_string()));
-    let rules: HashSet<String> = base
-        .rules
-        .iter()
-        .flat_map(|r| [r.name.clone(), bare(&r.name).to_string()])
-        .collect();
-    crate::parser::declared_elsewhere(queues, rules);
+    let both = |n: &String| [n.clone(), bare(n).to_string()];
+    crate::parser::declared_elsewhere(crate::parser::Declares {
+        queues: base.queues.iter().flat_map(|q| both(&q.name)).collect(),
+        rules: base.rules.iter().flat_map(|r| both(&r.name)).collect(),
+        memories: base.memories.iter().flat_map(|m| both(&m.name)).collect(),
+    });
     let read = crate::parser::parse_module(src, SPAN, Some(&resolve));
-    crate::parser::declared_elsewhere(Default::default(), Default::default());
+    crate::parser::declared_elsewhere(Default::default());
     let mut f = read.map_err(|e| vec![e])?;
     if let Some((line, name)) = hidden.into_inner().first() {
         let (home, _) = name.rsplit_once("::").unwrap_or(("", name));

@@ -2249,7 +2249,8 @@ impl<'a> Checker<'a> {
             allowed.push("tenant".into());
         }
         allowed.extend(w.body.notes.iter().map(|n| n.name.clone()));
-        allowed.extend(self.f.shared_notes.iter().map(|n| n.name.clone()));
+        let kept = self.f.shared_notes.iter().filter(|n| !n.per_run);
+        allowed.extend(kept.map(|n| n.name.clone()));
         let mut read = vec![];
         crate::expr::reads(cond, &mut vec![], &mut read);
         for n in read.iter().filter(|n| !allowed.contains(n)) {
@@ -4604,11 +4605,13 @@ impl<'a> Checker<'a> {
             if !seen.insert(&t.name) {
                 self.err(t.line, format!("test \"{}\" is declared twice", t.name));
             }
-            if !t
-                .plays()
-                .flat_map(|t| &t.steps)
-                .any(|s| matches!(s, TestStep::Expect(..)))
-            {
+            if !t.plays().flat_map(|t| &t.steps).any(|s| match s {
+                TestStep::Expect(..) => true,
+                // That somebody is not let is something expected.
+                TestStep::Answer(.., Some(by)) => by.refused.is_some(),
+                TestStep::ItemHand(h) => h.by.refused.is_some(),
+                _ => false,
+            }) {
                 self.err(t.line, format!("test \"{}\" expects nothing", t.name));
             }
         }
@@ -4739,6 +4742,15 @@ impl<'a> Checker<'a> {
                                 )
                             ),
                         );
+                    }
+                    TestStep::Given(n, _)
+                        if n.split_once('.').is_some_and(|(s, _)| self.f.per_run(s)) =>
+                    {
+                        let set = n.split('.').next().unwrap_or(n);
+                        self.err(
+                            t.line,
+                            format!("test \"{}\": `given {n}`: no run leaves `{set}` to another, each begins with its own as it is declared (`notes {set} per run`). What a run is to begin with is an input of its workflow", t.name),
+                        )
                     }
                     TestStep::Given(n, _)
                         if !self.f.context.contains(n)
@@ -5646,6 +5658,12 @@ impl<'a> Checker<'a> {
         }
         let mut reads = vec![];
         crate::expr::reads(&l.on, &mut vec![], &mut reads);
+        let mut kept = l.looks.iter().map(|q| &q.queue).chain(&reads);
+        if let Some(m) = kept.find_map(|n| self.f.memory(n)) {
+            let (n, ty) = (&m.name, crate::expr::type_name(&m.ty));
+            self.err(l.line, format!("{said}: `{n}` tells of each record as it is written, whichever it is: `on change {n} as {}`, and the workflow takes it (`one: {ty}`) and looks at it", l.role));
+            return;
+        }
         for q in l.looks.iter().filter_map(|q| q.key.as_ref()) {
             crate::expr::reads(q, &mut vec![], &mut reads);
         }
@@ -5657,6 +5675,10 @@ impl<'a> Checker<'a> {
         let input = |n: &&String| w.params.iter().any(|p| p.name == **n);
         if let Some(n) = reads.iter().find(input) {
             self.err(l.line, format!("{said}: `{n}` is an input of a run, and there is no run yet: it reads what the program keeps, a shared note (`desk.free`), one of the team's figures, or a queue (`fixes.figures().ready`)"));
+            return;
+        }
+        if let Some(n) = reads.iter().find(|n| self.f.per_run(n)) {
+            self.err(l.line, format!("{said}: each run has `{n}` of its own (`notes {n} per run`), and there is no run yet. What one run says to others is a signal (`emit`), or a note they share (`notes desk {{ … }}`)"));
             return;
         }
         let changes = |n: &String| {
@@ -6635,6 +6657,9 @@ impl<'a> Checker<'a> {
                             );
                         }
                     }
+                    for e in crate::ast::named_in(&r.whom).filter_map(|(_, p)| p.who.as_ref()) {
+                        self.names(e, scopes, &mut vec![], r.line);
+                    }
                     for (i, a) in r.args.iter().enumerate() {
                         // What goes to an `Agent` input names an agent.
                         match r.agents.get(i).and_then(|x| x.as_ref()) {
@@ -6645,11 +6670,13 @@ impl<'a> Checker<'a> {
                     self.bind(scopes, &r.out_name, r.line);
                 }
                 Step::Ask(a) => {
-                    self.role(&a.role, a.line);
+                    for (role, _) in a.asked() {
+                        self.role(role, a.line);
+                    }
                     if let Some((b, _)) = &a.backup {
                         self.role(b, a.line);
-                        if b == &a.role {
-                            self.err(a.line, format!("`ask {} ... else {b}`: the backup is another role than the one asked first", a.role));
+                        if a.asked().any(|(r, _)| r == b) {
+                            self.err(a.line, format!("`ask {} ... else {b}`: the backup is another role than the one asked first", a.roles()));
                         }
                     }
                     for m in &a.moves {
@@ -6778,7 +6805,7 @@ impl<'a> Checker<'a> {
                                 "`wait until {}`: a day or a moment is waited for by naming it, with no `timeout`: `wait until f.day`, `wait until f.day.add_days(-2)`",
                                 w.cond_src
                             ) } else { format!(
-                                "`wait until {}`: nothing it reads changes while the run waits. What does: the team's figures (`margin`), a note (`desk.free`), a queue (`fixes.status(id).state`). `follow get_loan(id: id) -> loan: Loan every 10m for 2d until loan.margin < 85` looks again at what a service says, and `wait for signal ...` hears what is told",
+                                "`wait until {}`: nothing it reads changes while the run waits. What does: the team's figures (`margin`), a note (`desk.free`), a queue (`fixes.status(id).state`), a record of a memory (`plans(id)?.state == \"ready\"`). What a branch beside it makes is told with a note (`note desk.sum += x`). `follow get_loan(id: id) -> loan: Loan every 10m for 2d until loan.margin < 85` looks again at what a service says, and `wait for signal ...` hears what is told",
                                 w.cond_src
                             ) },
                         );

@@ -190,7 +190,11 @@ The rules are few, and each exists so that a run is reproducible:
   journal, on the line that says the lock was taken. So the place to decide on a note
   that others write is inside a lock.
 - **After a branch, what it wrote.** The steps after a `parallel`, a `for … parallel` or
-  a `race` read what their branches wrote to a note.
+  a `race` read what their branches wrote to a note. Side by side, each branch reads its own, and
+  two that write the same note with `=` are two writers, as two runs are below.
+- **For as long as the run lives.** A run that waits a week goes on with the notes it began with. What it is to
+  decide on by then is read under a `hold`, or waited for with [`wait until`](ch11-02-waiting.md#waiting-until-something-holds-wait-until);
+  a [memory](ch12-01-memory.md) and the team's [figures](ch11-04-figures.md) are read as they are when the step comes.
 - **Written once.** A `note` step played again after a crash finds its
   answer on the board or its line on the journal, and changes nothing.
 - **Two runs at once.** `note x = v` writes only if the note is still at the
@@ -238,7 +242,7 @@ desk
   seen             = []   (not written yet: what the program says it starts as)
 ```
 
-On a server: `GET /notes/{workflow}`, `PUT /notes/{workflow}/{name}` and
+On a server: `GET /notes/{workflow}`, `PUT /notes/{workflow}/{name}` with `{"value": …}` and
 `DELETE /notes/{workflow}[/{name}]`. In a test, `given runs = 4` sets a note
 as an earlier run left it, and `expect seen == […]` reads it as this run left
 it.
@@ -323,6 +327,8 @@ A `rule` named by `defer … until` may `check` a tool: it is how the
 application's own data decides when work is ready. [`examples/carried`](https://github.com/nooticr/leash/tree/main/examples/carried/)
 defers each fix `until connected(f.store)`, a rule that asks the shop's API
 whether the store is connected.
+
+What is deferred is out of the runs' way, and not under lock and key: a [person](ch11-08-people.md#a-queue-that-people-work) for whom the queue is may still take it by its name before its time.
 
 ### The last word: `replacing`
 
@@ -852,6 +858,72 @@ Shared notes are notes in all else, held to the same rules:
   begins, on a line `notes.read`. (It may not keep notes of its own.)
 - The set's name is a name of the program: no workflow, queue, figure, signal, input or note may
   have it.
+
+### The data of one case: `per run`
+
+What is known of a claim grows as it is handled, and every part of the handling asks after it. Handed from
+workflow to workflow, as inputs and results, it is written out again at each step. `per run` after the name
+of the set gives each run its own, and all the workflows it plays have the same before them:
+
+*Listing 12-17b: one claim, whoever handles it (main.leash)*
+
+```leash
+use roles { owner, adjuster }
+
+// What is known of this claim, for every part of its handling.
+notes claim per run {
+  stage: Text = "received"
+  found: List<Text> = []
+}
+
+workflow inspect(part: Text) -> Text {
+  ask adjuster -> seen: Text { label: "What is broken?"  show: part }
+  note claim.found += "{part}: {seen}"
+  return seen
+}
+
+workflow decide() -> Bool {
+  ask adjuster -> pay: Bool { label: "Pay for this?"  show: claim }
+  note claim.stage = if pay { "paid" } else { "refused" }
+  return pay
+}
+
+main(parts: List<Text>) -> Text {
+  parallel {
+    for p in parts { run inspect(p) -> seen }
+    workflow warn() -> told: Bool {
+      wait until claim.found.len >= 2 timeout 30d
+      say "a large one: {claim.found.join(", ")}"
+      return true
+    }
+  }
+  run decide() -> paid
+  return "{claim.stage}, after {claim.found.len} part(s)"
+}
+
+test "every part of the handling has the same claim before it" {
+  run main(parts: ["roof", "wall", "door"]) as owner
+  answer seen when part == "roof" with provide "two tiles" as adjuster
+  answer seen when part == "wall" with provide "a crack" as adjuster
+  answer seen when part == "door" with provide "nothing" as adjuster
+  answer pay with provide true as adjuster
+  expect said "a large one: roof: two tiles, wall: a crack"
+  expect claim.stage == "paid"
+  expect result == "paid, after 3 part(s)"
+}
+```
+
+- A run begins with the notes as they are declared, and nobody else reads or writes them: not the next run,
+  and not one it begins with `spawn` or `begin again`, which are cases of their own and are given what they need.
+- Every workflow it plays, by `run` or as a tool of an agent, reads them as they stand when it begins, and
+  what it wrote is read after it. Branches read their own while they are side by side, `+=` adds up what
+  all of them write, and `wait until` waits for what another writes, as `warn` does here.
+- They are on the run's journal and on no board. A run that is played on in another process goes on with
+  them, `leash status RUN.jsonl` shows them (`notes`, in JSON), and a [fork](ch15-01-runs.md) has them
+  as they stood at its step.
+- They need no lock and no `given`, and begin no run by `when` or `on change`: the compiler says so.
+
+What the program is to know of a customer from one case to the next is a [memory](ch12-01-memory.md).
 
 ### Whose work it is: `owned by`
 

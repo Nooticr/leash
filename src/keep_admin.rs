@@ -32,6 +32,7 @@ pub fn notes(file: &File, board: &dyn Board, only: Option<&str>) -> Result<Value
                 holders.extend(every(w)?.into_iter().map(|h| (h, &w.body.notes[..])))
             }
             (Some(w), _) => holders.push((w.name.clone(), &w.body.notes)),
+            (None, Some(s)) if s.per_run => return Err(of_each_run(o)),
             (None, Some(s)) => holders.push((s.name.clone(), &s.notes)),
             (None, None) => match crate::others::holder_named(file, o)? {
                 Some((w, holder)) => holders.push((holder, &w.body.notes)),
@@ -47,7 +48,7 @@ pub fn notes(file: &File, board: &dyn Board, only: Option<&str>) -> Result<Value
                     None => holders.push((w.name.clone(), &w.body.notes)),
                 }
             }
-            let shared = file.shared_notes.iter();
+            let shared = file.shared_notes.iter().filter(|s| !s.per_run);
             holders.extend(shared.map(|s| (s.name.clone(), &s.notes[..])));
         }
     }
@@ -104,6 +105,10 @@ pub fn notes(file: &File, board: &dyn Board, only: Option<&str>) -> Result<Value
     Ok(Value::Object(out))
 }
 
+fn of_each_run(set: &str) -> String {
+    format!("each run has `{set}` of its own (`notes {set} per run`), on its journal: `leash status RUN.jsonl` shows it")
+}
+
 pub fn note_set(
     file: &File,
     board: &dyn Board,
@@ -116,6 +121,7 @@ pub fn note_set(
         file.shared(workflow),
     ) {
         (Some((w, holder)), _) => (&w.body.notes, holder),
+        (None, Some(s)) if s.per_run => return Err(of_each_run(workflow)),
         (None, Some(s)) => (&s.notes, s.name.clone()),
         (None, None) => return Err(format!("no workflow and no shared notes `{workflow}`")),
     };

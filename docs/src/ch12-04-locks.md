@@ -296,6 +296,65 @@ That is a *deadlock*. The compiler rules it out for every lock: a `hold` inside
 another may only take locks **declared after** those it is inside of, and this is
 checked through the workflows it runs, starts, or gives an agent as a tool.
 
+### A workflow that takes its own lock
+
+`credit` holds the account it changes, because anyone may begin it. A transfer
+that holds both accounts may run it all the same:
+
+*Listing 12-34: a lock taken by a workflow that is played under it (main.leash)*
+
+```leash
+use roles { owner }
+
+lock account(id: Text) guards balances
+
+type Balance { id: Text, cents: Int }
+
+memory balances: Balance by id
+
+workflow credit(id: Text, cents: Int) -> Int {
+  sum_ = hold account(id) {
+    recall balances(id) -> b
+    let sum = (b?.cents ?? 0) + cents
+    remember balances(id) { cents: sum }
+    yield sum
+  }
+  return sum_
+}
+
+workflow transfer(from: Text, to: Text, cents: Int) -> Int {
+  left = hold account(from), account(to) {
+    run credit(to, cents) -> _there
+    run credit(from, 0 - cents) -> here
+    yield here
+  }
+  return left
+}
+
+test "a transfer credits under the locks it holds" {
+  given balances("A") = { cents: 500 }
+  run transfer(from: "A", to: "B", cents: 200) as owner
+  expect result == 300
+}
+
+test "begun by itself, it waits its turn" {
+  given account("A") held for 5m
+  run credit(id: "A", cents: 1) as owner
+  later 5m
+  expect result == 1
+}
+```
+
+The run holds `account("A")` already, so `credit` goes straight on, and the lock
+is let go of where the `hold` around it ends. Between the two credits nobody else
+reads either balance.
+
+Three things are refused, because nothing could keep the promise: a workflow that
+takes alone what is held `shared` around it, one that takes it in branches played
+beside each other (`parallel`, `race`, `for … parallel`), and a `one of` on either
+side. A workflow that asks for *another* key than those held fails when it does so,
+and says which: take both where the first is taken.
+
 What the compiler cannot see is a wait for something else. A `hold` around an
 `ask` keeps every other run out until a person answers, which may be tomorrow.
 Ask first, and hold for what follows the answer.

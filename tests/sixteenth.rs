@@ -580,3 +580,369 @@ workflow main() -> Text {
     assert_eq!(does("resume", "owner", "olga").0, 200);
     assert_eq!(srv.output(&run), "ab");
 }
+
+/// A workflow takes the locks it needs, whoever begins it: played by a run
+/// that holds them, it goes straight on.
+#[test]
+fn a_lock_held_around_a_workflow_is_had_in_it() {
+    let program = |body: &str| {
+        format!(
+            r#"
+use roles {{ owner }}
+type Client {{ number: Text, details: Text }}
+memory clients: Client by number
+lock first_
+lock client(number: Text) guards clients
+workflow prepare(number: Text) -> Text {{
+  r = hold client(number) shared {{ recall clients(number) -> c  yield c?.details ?? "none" }}
+  return r
+}}
+workflow change(number: Text) -> Text {{
+  hold client(number) {{ recall clients(number) -> c  remember clients(number) {{ details: "{{c?.details ?? ""}}y" }}  wait 1h }}
+  return "changed"
+}}
+workflow both(number: Text) -> Text {{ parallel a {{ run change(number) -> _a }} and b {{ wait 1h }}  return "" }}
+workflow early(number: Text) -> Text {{ hold first_ {{ run change(number) -> _a }}  return "" }}
+{body}
+"#
+        )
+    };
+    all_pass(&program(
+        r#"
+workflow allocate(number: Text) -> Text {
+  doc = hold client(number) {
+    remember clients(number) { details: "x" }
+    run change(number) -> _c
+    parallel a { run prepare(number) -> d } and b { run prepare(number) -> e }
+    yield "{d} {e}"
+  }
+  run prepare(number) -> after
+  return "{doc} {after}"
+}
+workflow of_another(a: Text, b: Text) -> Text {
+  hold client(a) { run change(b) -> _d }
+  return "x"
+}
+test "it goes straight on" { run allocate(number: "7") as owner  later 1h  expect result == "xy xy xy" }
+test "by itself it waits for its turn" {
+  given client("7") held for 5m
+  run change(number: "7") as owner
+  later 2h
+  expect result == "changed"
+}
+test "nobody else has it before it ends" {
+  run allocate(number: "7") as owner
+  run prepare(number: "7") as owner
+  later 1h
+  expect result == "xy"
+}
+test "the same key" { run of_another(a: "7", b: "7") as owner  later 1h  expect result == "x" }
+test "another key" { run of_another(a: "7", b: "8") as owner  expect failed "while this run holds `client(\"7\")`" }
+"#,
+    ));
+    for (hold, why) in [
+        (
+            "hold client(n) shared { run change(n) -> _a }",
+            "leave `shared` out",
+        ),
+        (
+            "hold client(n) { parallel a { run change(n) -> _a } and b { run change(n) -> _b } }",
+            "nothing would keep them apart",
+        ),
+        (
+            "hold client(n) { run both(n) -> _a }",
+            "nothing would keep them apart",
+        ),
+        (
+            "hold client(one of [n]) -> w { run change(w) -> _a }",
+            "one of a list",
+        ),
+        (
+            "hold client(n) { run early(n) -> _a }",
+            "`first_` is declared before",
+        ),
+        (
+            "hold client(n) { hold client(n) { say \"x\" } }",
+            "wait for itself",
+        ),
+    ] {
+        refused(
+            &program(&format!(
+                "workflow w(n: Text) -> Text {{ {hold}  return \"\" }}"
+            )),
+            why,
+        );
+    }
+}
+
+const LOANS: &str = r#"
+use roles { owner }
+type Loan { id: Text, margin: Int }
+memory loans: Loan by id
+workflow w(id: Text) -> Text {
+  wait until (loans(id)?.margin ?? 100) < 85 timeout 3d
+  recall loans(id) -> l
+  notify owner "it is {l?.margin ?? 0}"
+  return "margin {l?.margin ?? 0}"
+}
+workflow set_(id: Text, m: Int) -> Int { remember loans(id) { margin: m }  return m }
+"#;
+
+/// `wait until loans(id)…`: a run goes on when what is remembered of a
+/// subject is as it says, whoever wrote it.
+#[test]
+fn a_run_waits_for_what_is_remembered() {
+    all_pass(&format!(
+        r#"{LOANS}
+workflow written(id: Text) -> Text {{
+  wait until loans(id) != none && loans(id).margin < 85 timeout 3d -> held
+  return "{{held}}"
+}}
+workflow many(ids: List<Text>) -> Int {{
+  ns = for i in ids parallel 5 {{ wait until (loans(i)?.margin ?? 100) < 85 timeout 3d  yield i }}
+  return ns.len
+}}
+test "it falls" {{
+  run w(id: "A") as owner
+  run set_(id: "B", m: 3) as owner
+  run set_(id: "A", m: 90) as owner
+  run set_(id: "A", m: 80) as owner
+  expect notified owner "it is 80"
+}}
+test "it does not" {{ run w(id: "A") as owner  expect waiting }}
+test "it was so already" {{ given loans("A") = {{ margin: 80 }}  run w(id: "A") as owner  expect result == "margin 80" }}
+test "not in time" {{ given loans("A") = {{ margin: 90 }}  run written(id: "A") as owner  later 3d  expect result == "false" }}
+test "each of several" {{ given loans("A") = {{ margin: 80 }}  given loans("B") = {{ margin: 80 }}  run many(ids: ["A", "B"]) as owner  expect result == 2 }}
+"#
+    ));
+    let one = |step: &str| {
+        format!("use roles {{ owner }}\ntype Loan {{ id: Text, margin: Int }}\nmemory loans: Loan by id\nworkflow w() -> Text {{\n  {step}\n  return \"x\"\n}}\n")
+    };
+    for (step, why) in [
+        (
+            "when loans(\"A\").margin < 85 as owner",
+            "`on change loans as owner`",
+        ),
+        (
+            "when loans.margin < 85 as owner",
+            "`on change loans as owner`",
+        ),
+        (
+            "wait until loans(\"A\").margin < 85 timeout 3d",
+            "which may be none",
+        ),
+        (
+            "wait until loans(3 == 3) != none timeout 3d",
+            "a text or a number",
+        ),
+        (
+            "wait until [\"A\"].all(x => loans(x) != none) timeout 3d",
+            "one of a list",
+        ),
+        ("wait until 3 > 4 timeout 3d", "a record of a memory"),
+    ] {
+        refused(&one(step), why);
+    }
+}
+
+#[test]
+fn a_server_goes_on_with_it_once_it_is_written() {
+    let d = folder("remembered", LOANS);
+    let srv = serve(&d);
+    let run = srv.begin("w", json!({"id": "A"}), "owner", "olga");
+    srv.begin("set_", json!({"id": "A", "m": 90}), "owner", "olga");
+    std::thread::sleep(Duration::from_millis(500));
+    let (_, s) = srv.ask("GET", &format!("/runs/{run}?as=owner"), None);
+    assert_eq!(s["state"], "waiting", "{s}");
+    assert_eq!(
+        s["waits_until"][0]["reads"]["subjects"],
+        json!([["loans", "A"]]),
+        "{s}"
+    );
+    srv.begin("set_", json!({"id": "A", "m": 80}), "owner", "olga");
+    assert_eq!(srv.output(&run), "margin 80");
+}
+
+/// `ask clerk, manager -> x`: put to several roles from the start, and one
+/// answer, whoever of them gives it, is the answer.
+#[test]
+fn a_question_for_several_roles() {
+    all_pass(
+        r#"
+use roles { owner, clerk, manager, director }
+workflow w(who: Text, amount: Int) -> Text {
+  ask clerk(who), manager -> fine: Approval { label: "Pay?"  show: amount  else director after 4h }
+  return "by {work(fine).role} {work(fine).who}"
+}
+workflow parted() -> Text {
+  ask clerk(not starter), manager(not starter) -> fine: Approval { label: "Pay?" }
+  return "by {work(fine).who}"
+}
+workflow both(a: Text, b: Text) -> Text {
+  ask clerk(a), manager(b) -> fine: Approval { label: "Pay?" }
+  return "by {work(fine).who}"
+}
+test "the clerk named" { run w(who: "ana", amount: 3) as owner  answer fine with approve as clerk who ana  expect result == "by clerk ana" }
+test "any manager" { run w(who: "ana", amount: 3) as owner  answer fine with approve as manager who mia  expect result == "by manager mia" }
+test "no other clerk" { run w(who: "ana", amount: 3) as owner  answer fine with approve as clerk who bo refused "this question is for ana" }
+test "no other role" { run w(who: "ana", amount: 3) as owner  answer fine with approve as director who dee refused "clerk" }
+test "that one later" { run w(who: "ana", amount: 3) as owner  later 5h  answer fine with approve as director who dee  expect result == "by director dee" }
+test "who said no" { run w(who: "ana", amount: 3) as owner  answer fine with reject as manager who mia  expect failed "rejected by manager" }
+test "never whoever began it" { run parted() as clerk who ana  answer fine with approve as manager who ana refused "began this run" }
+test "but another" { run parted() as clerk who ana  answer fine with approve as manager who mia  expect result == "by mia" }
+test "each has its own" { run both(a: "ana", b: "mia") as owner  answer fine with approve as clerk who bo refused "for ana, mia" }
+"#,
+    );
+    let one = |ask: &str| {
+        format!("use roles {{ owner, clerk, manager }}\nworkflow w() -> Text {{\n  ask {ask} -> x: Text {{ label: \"x\" }}\n  return x\n}}\n")
+    };
+    refused(&one("clerk, clerk(\"ana\")"), "`clerk` is asked twice here");
+    refused(&one("clerk, manger"), "manger");
+    refused(
+        &one("clerk, manager").replace("\"x\" }", "\"x\"  else manager after 4h }"),
+        "the backup is another role than the one asked first",
+    );
+}
+
+/// With `people: staff`, a question none of them can answer is not left open
+/// for ever: the check says so where it can be known, and the step fails.
+#[test]
+fn a_question_nobody_can_answer_is_not_put() {
+    staff_pass(
+        "nobody",
+        r#"
+workflow w(who: List<Text>) -> Text {
+  on fail { notify owner "nobody: {failure_reason}" }
+  ask manager(not who, not starter) -> fine: Approval { label: "Pay?" }
+  return "ok"
+}
+workflow later_on() -> Text {
+  ask manager(not starter) -> fine: Approval { label: "Pay?"  else clerk after 1h }
+  return "ok"
+}
+test "one is left" { run w(who: []) as owner  expect waiting }
+test "none is" { run w(who: ["max"]) as owner  expect failed "nobody can answer it"  expect notified owner "nobody can answer it" }
+test "it goes to another in time" { run later_on() as manager who max  expect waiting }
+"#,
+    );
+    let d = staffed(
+        "nobody-of-it",
+        "workflow w() -> Text {\n  ask manager -> x: Text { label: \"x\" }\n  return x\n}\n",
+    );
+    let few = PEOPLE.replace("\"manager\"", "\"clerk\"");
+    std::fs::write(d.join("staff.json"), few).unwrap();
+    let out = leash(&d, &["check", "."]);
+    let text = said(&out);
+    assert!(
+        text.contains(
+            "`ask manager`: nobody can answer it: no one of the program's people is a `manager`"
+        ),
+        "{text}"
+    );
+}
+
+/// One mistake is said once.
+#[test]
+fn a_mistake_is_not_said_again_of_what_follows_it() {
+    let count = |src: &str| {
+        let d = folder("once", src);
+        let text = said(&leash(&d, &["check", "."]));
+        let n = text.lines().last().unwrap_or("").to_string();
+        assert!(n.starts_with("1 error(s)"), "{text}");
+        text
+    };
+    let text = count("use roles { owner }\nworkflow w() -> Text {\n  parallel a after b { say \"a\" }\n  and b after a { say \"b\" }\n  and c after b { say \"c\" }\n  return \"end\"\n}\n");
+    assert!(
+        text.contains("no branch above this one is named `b`"),
+        "{text}"
+    );
+    let text = count("use roles { owner }\nworkflow w() -> Text {\n  parallel a { ask owner -> x: Text { label: \"x\" } }\n  and b { wait 48h  if work(x).at != none { say \"b\" } }\n  return \"end\"\n}\n");
+    assert!(
+        text.contains("`work(x)` is what was done for `x`"),
+        "{text}"
+    );
+}
+
+/// `person: clerk(handler)` is of the whole case: of what the workflow plays
+/// by `run` too, however deep, where that says nothing itself.
+#[test]
+fn one_person_for_a_whole_case() {
+    all_pass(
+        r#"
+use roles { owner, clerk, manager }
+workflow case(handler: Text) -> Text {
+  person: clerk(handler)
+  run papers() -> a
+  workflow here() -> b: Text {
+    ask clerk -> said: Text { label: "b" }
+    return said
+  }
+  run another() -> c
+  run anyone() -> d
+  run other_role() -> e
+  return "{a} {b} {c} {d} {e}"
+}
+workflow papers() -> Text { run deeper() -> x  return x }
+workflow deeper() -> Text { ask clerk -> x: Text { label: "x" }  return "{x} by {work(x).who}" }
+workflow another() -> Text { person: clerk("bo")  run deeper() -> x  return x }
+workflow anyone() -> Text { ask clerk("clerk") -> y: Text { label: "y" }  return "{y} by {work(y).who}" }
+workflow other_role() -> Text { ask manager -> z: Text { label: "z" }  return z }
+test "the whole of it" {
+  run case(handler: "ana") as owner
+  answer x with provide "0" as clerk who bo refused "this question is for ana"
+  answer x with provide "1" as clerk who ana
+  answer said with provide "2" as clerk who bo refused "this question is for ana"
+  answer said with provide "2" as clerk who ana
+  answer x with provide "3" as clerk who ana refused "this question is for bo"
+  answer x with provide "3" as clerk who bo
+  answer y with provide "4" as clerk who cy
+  answer z with provide "5" as manager
+  expect result == "1 by ana 2 3 by bo 4 by cy 5"
+}
+"#,
+    );
+    let one = |settings: &str, steps: &str| {
+        format!("use roles {{ owner, clerk }}\nworkflow w(h: Text untrusted, n: Int) -> Text {{\n  {settings}\n  {steps}\n  return \"x\"\n}}\nworkflow asks() -> Text {{ ask clerk -> x: Text {{ label: \"x\" }}  return x }}\nworkflow none_() -> Text {{ return \"x\" }}\n")
+    };
+    refused(
+        &one("person: clerk(h)", "run asks() -> a"),
+        "named by untrusted text",
+    );
+    refused(
+        &one("person: clerk(n)", "run asks() -> a"),
+        "who is asked is a name",
+    );
+    refused(&one("person: clerk(nobody)", "run asks() -> a"), "nobody");
+    refused(
+        &one(
+            "person: clerk(\"ana\")  person: clerk(\"bo\")",
+            "run asks() -> a",
+        ),
+        "is said twice",
+    );
+    refused(
+        &one("person: clerk(\"ana\")", "let who = \"ana\"\n  workflow t(z: Text = who) -> Text {\n    person: clerk(z)\n    workflow u(z: Text = who) -> Text { ask clerk -> a: Text { label: \"a\" }  return a }\n    return \"x\"\n  }"),
+        "this one has an input of that name",
+    );
+    // Nothing is asked of a clerk there.
+    accepted(&one("person: clerk(h)", "run none_() -> a"));
+}
+
+/// `ensure` with its reason, as other languages write it.
+#[test]
+fn an_ensure_says_how_its_reason_is_written() {
+    let of = |ensure: &str| {
+        format!("use roles {{ owner }}\nmain(paid: Bool = true) -> Int {{\n  {ensure}\n  return 1\n}}\n")
+    };
+    accepted(&of("ensure paid else \"not paid\""));
+    for wrong in [
+        "ensure paid \"not paid\"",
+        "ensure paid, \"not paid\"",
+        "ensure paid else fail \"not paid\"",
+    ] {
+        refused(
+            &of(wrong),
+            "`ensure` says why with `else`, and a text: `ensure <condition> else \"why it does not do\"`",
+        );
+    }
+}

@@ -156,7 +156,7 @@ fn steps(f: &File, list: &[Step], addr: &str, idx: &str, depth: usize) -> Vec<No
             Step::Ask(a) => {
                 let mut n = Node::new(
                     format!("{addr}.{}{idx}", a.num),
-                    &format!("ask {}", a.role),
+                    &format!("ask {}", a.roles()),
                     Kind::Ask,
                 );
                 n.label = a.label.clone();

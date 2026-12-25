@@ -175,6 +175,9 @@ pub(crate) fn called(name: &str) -> Option<String> {
     if matches!(name, "str" | "String" | "string") {
         return Some(": any value is written in a text as `\"{x}\"`".into());
     }
+    if matches!(name, "events" | "history") {
+        return Some(": what happens in a run is heard as it does, `on event task.done { note done += 1 }`, and the note is read".into());
+    }
     // `Uuid::new_v4()`, `threading.Lock()`: by the last word too.
     let last = name.rsplit("::").next().unwrap_or(name);
     let first = name.split("::").next().unwrap_or(name);
@@ -489,6 +492,7 @@ impl Parser<'_> {
             "while" | "until" | "loop" | "do" => format!(
                 "there is no `{w}`: `repeat until <condition> {{ ... }}` goes round until it holds, `for x in xs {{ ... }}` goes over a list"
             ),
+            "timeout" if self.a_wait_of_require() => "a workflow's `require` is about what it is given, and is looked at before it begins: a run waits with a step, `wait until <condition> timeout 3d` (`else wait timeout 3d` is of a task's `require`)".into(),
             "timeout" => "a workflow's time is its budget: `budget { time: 12h }`; `timeout:` is a setting of a task, a call or a wait".into(),
             "foreach" => "a list is gone over with `for x in xs { ... }`".into(),
             "switch" | "case" | "when" => format!(
@@ -777,6 +781,13 @@ impl Parser<'_> {
         }
     }
 
+    /// `require paid else wait timeout 3d`, read up to the `timeout`.
+    fn a_wait_of_require(&self) -> bool {
+        let before = |n: usize| self.pos.checked_sub(n).map(|i| &self.toks[i].tok);
+        matches!(before(1), Some(Tok::Ident(w)) if w == "wait")
+            && matches!(before(2), Some(Tok::Ident(w)) if w == "else")
+    }
+
     /// Refuses a word that stands for no value where one is read: how what
     /// it was written for is said, or that the line above is not finished.
     /// Only words no program can name something with: `function` and `lambda`
@@ -858,6 +869,7 @@ impl Parser<'_> {
             "schedule" | "every" | "on" => format!(
                 "`{w}` stands inside the workflow it begins, among its first lines: `main {{ {w} ... }}`"
             ),
+            "team" if matches!(self.peek_n(1), Tok::Ident(_)) => "a program has one `team`, and it has no name: `team { goal: \"...\"  metric begun: Int = 0 }`".into(),
             "mutex" | "rwlock" | "semaphore" => format!(
                 "`{w}` is written `lock`: `lock account(id: Text)`, or `lock gpu at most 2`, held in a workflow by `hold account(id) {{ ... }}`"
             ),

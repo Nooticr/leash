@@ -237,9 +237,11 @@ ends and which signals the run waits for, `waits_until` what has to hold before 
 signal, a schedule, a `spawn`). `newest`
 says whether the run is on the program the server now holds
 ([Versions and migration](ch15-03-versions.md)). With `&values=yes` the answer has the values themselves too: `inputs`, what the run was
-given, and on each step that ended a `value`, what it gave, whole. They are for whoever may watch the run, and may be long, so they are
+given, and on each step that ended a `value`, what it gave, whole. What a `let`, a `yield` or a `run` gives has none: it is worked out
+from the values of the steps in it. They are for whoever may watch the run, and may be long, so they are
 sent only where they are asked for. `GET /runs?as=owner&state=waiting`
-lists the runs a role may watch, with the same summary for each; `&last=50`
+lists the runs a role may watch, each with its `id`, `workflow`, `state`, `cost`, `started_at` and `ended_at`, and `waiting_on`, how many questions are open. The rest
+is in the answer about one run; `&last=50`
 gives only the fifty written to last, without reading the others.
 
 `GET /runs/{id}/events?as=role` is the live feed, as server-sent events:
@@ -363,7 +365,7 @@ emit . refund_asked --as shop --value '{...}'` does the same from the command
 line.
 
 With `begun`, `woke` and `lives` all empty, nobody has heard it yet: the run it was meant for has ended, or
-never was, or comes later (a signal is kept for seven days, or as long as it says: `kept 30d`). Where a caller should be told, give them a
+never was, has not come to its wait yet (the signal is kept for it for seven days, or as long as it says: `kept 30d`), or is begun later: a run does not hear what was said before it was asked for. Where a caller should be told, give them a
 [`route`](#pages-and-calls-of-your-own-route) that asks first, and says the signal itself:
 `let asked = approval.status(got.request)`, `if !asked.alive { return HttpReply { status: 404  body: "no such request" } }`, then `emit decided(got)`. A `503` means that a run of
 the same thing was busy ending or beginning: nothing was kept, and the same signal is to be sent again.
@@ -765,7 +767,7 @@ the collector asks for.
 | `POST /worklist/next` | `{as, who}`, and the same words: the first of them that nobody has, theirs from now on |
 | `GET /carried`, `/carried/{queue}?state=`, `/carried/figures` | the queues, the items of one, the [work figures](ch12-03-notes.md#work-figures-figures) |
 | `POST /carried/{queue}`, `/carried/{queue}/{id}/take`, `/begin`, `/pass`, `/share`, `/note`, `/draft`, `/release`, `/ready`, `/close` | [hands on a queue](ch12-03-notes.md#hands-on-the-queue): `{as, who}`, and `to`, `note`, `value`, `evidence`, `reason`, `outcome` (`done` or `blocked`); `DELETE` drops |
-| `GET /notes/{workflow}`, `PUT /notes/{workflow}/{name}`, `DELETE /notes/{workflow}[/{name}]` | the [notes](ch12-03-notes.md) of a workflow |
+| `GET /notes/{workflow}`, `PUT /notes/{workflow}/{name}` `{"value": …}`, `DELETE /notes/{workflow}[/{name}]` | the [notes](ch12-03-notes.md) of a workflow |
 | `GET /memory`, `GET`, `DELETE /memory/{name}/{subject}` | what a [memory](ch12-01-memory.md) holds of somebody |
 | `GET /once`, `DELETE /once/{tool}[/{value}]` | what is done [once by](ch08-01-declaring.md#done-once-across-attempts-and-across-runs) an input |
 | `GET /follows` | the [watches](ch11-03-watchers.md) under way |

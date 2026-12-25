@@ -776,10 +776,15 @@ impl Step {
                 }
             }
             Step::Workflow(w) => out.extend(w.params.iter_mut().filter_map(|p| p.default.as_mut())),
-            Step::Run(r) => out.extend(r.args.iter_mut()),
+            Step::Run(r) => {
+                out.extend(r.args.iter_mut());
+                let whom = r.whom.iter_mut().flat_map(|(_, p)| p);
+                out.extend(whom.filter_map(|p| p.who.as_mut()));
+            }
             Step::Ask(a) => {
                 let later = a.moves.iter_mut().flat_map(|m| &mut m.people);
-                let named = a.people.iter_mut().chain(later);
+                let also = a.also.iter_mut().flat_map(|(_, p)| p);
+                let named = a.people.iter_mut().chain(also).chain(later);
                 out.extend(named.filter_map(|p| p.who.as_mut()));
                 out.extend(a.show.iter_mut());
                 out.extend(a.press.exprs_mut());
@@ -1757,11 +1762,12 @@ pub struct WaitSignal {
     pub def: u32,
 }
 
-/// `fixes.status(id)`, or `fixes.figures()` (no key), inside the condition of
-/// a `wait until`: how it stands each time the condition is asked, under the
-/// name put in its place.
+/// `fixes.status(id)`, or `fixes.figures()` (no key), or `loans(id)`, inside
+/// the condition of a `wait until`: how it stands each time the condition is
+/// asked, under the name put in its place.
 #[derive(Debug, Clone)]
 pub struct QueueRead {
+    /// The queue, or the memory.
     pub queue: String,
     pub key: Option<Expr>,
     pub bind: String,
@@ -1773,7 +1779,8 @@ pub struct QueueRead {
 pub struct WaitHeld {
     pub cond: Expr,
     pub cond_src: String,
-    /// What the condition reads of a queue: each stands in `cond` as a name.
+    /// What the condition reads of a queue or of a memory: each stands in
+    /// `cond` as a name.
     pub looks: Vec<QueueRead>,
     /// As for a signal: how long at the most, and whether it may leave that
     /// to the other ways of a `race`.
@@ -1882,6 +1889,10 @@ pub struct NoteDecl {
 pub struct SharedNotes {
     pub name: String,
     pub notes: Vec<NoteDecl>,
+    /// `notes claim per run { … }`: the data of one case. Each run begins
+    /// with its own, the workflows it plays read and write the same, and
+    /// they are on its journal, not on the board.
+    pub per_run: bool,
     pub line: usize,
 }
 
@@ -3513,13 +3524,22 @@ pub struct Run {
     /// It goes back to a workflow it may stand in (`depth`): what is drawn
     /// of the program stops there. Filled once the program is whole.
     pub deeper: bool,
+    /// `person: clerk(handler)` of the workflow it stands in: whom a question
+    /// to that role is for in what it plays, where that says nothing itself.
+    pub whom: Whom,
 }
+
+/// Roles, and who of each: `clerk(handler)`.
+pub type Whom = Vec<(String, Vec<AskedOf>)>;
 
 #[derive(Debug, Clone)]
 pub struct AskStep {
     pub role: String,
     /// `ask clerk(case.handler, not starter)`: which people of the role.
     pub people: Vec<AskedOf>,
+    /// `ask clerk(case.handler), manager`: the other roles it is put to from
+    /// the start, each with the people of it that are named.
+    pub also: Whom,
     pub out_name: String,
     pub out_type: Type,
     pub label: Option<String>,
@@ -3554,6 +3574,12 @@ pub struct AskStep {
     pub def: u32,
 }
 
+/// Everyone that is named, and as which role.
+pub fn named_in(whom: &Whom) -> impl Iterator<Item = (&str, &AskedOf)> {
+    whom.iter()
+        .flat_map(|(role, people)| people.iter().map(move |p| (role.as_str(), p)))
+}
+
 /// `pass to manager(case.lead) after 1d`, in a question.
 #[derive(Debug, Clone)]
 pub struct AskMove {
@@ -3565,9 +3591,27 @@ pub struct AskMove {
 impl AskStep {
     /// Everyone it names, whenever it is theirs.
     pub fn named(&self) -> impl Iterator<Item = (&str, &AskedOf)> {
-        let first = self.people.iter().map(|p| (self.role.as_str(), p));
+        self.groups()
+            .flat_map(|(role, people)| people.iter().map(move |p| (role, p)))
+    }
+
+    /// The roles it is put to from the start, and who of each.
+    pub fn asked(&self) -> impl Iterator<Item = (&str, &[AskedOf])> {
+        let also = self.also.iter().map(|(r, p)| (r.as_str(), p.as_slice()));
+        std::iter::once((self.role.as_str(), self.people.as_slice())).chain(also)
+    }
+
+    /// Those, and the roles it goes to in time.
+    pub fn groups(&self) -> impl Iterator<Item = (&str, &[AskedOf])> {
         let later = self.moves.iter();
-        first.chain(later.flat_map(|m| m.people.iter().map(|p| (m.role.as_str(), p))))
+        self.asked()
+            .chain(later.map(|m| (m.role.as_str(), m.people.as_slice())))
+    }
+
+    /// `clerk, manager`.
+    pub fn roles(&self) -> String {
+        let all: Vec<&str> = self.asked().map(|(r, _)| r).collect();
+        all.join(", ")
     }
 }
 
@@ -4365,7 +4409,7 @@ impl Step {
             Step::Run(r) if r.again => "begin again".into(),
             Step::Run(r) if r.background => format!("spawn {}", r.target),
             Step::Run(r) => format!("run {}", r.target),
-            Step::Ask(a) => format!("ask {} -> {}", a.role, a.out_name),
+            Step::Ask(a) => format!("ask {} -> {}", a.roles(), a.out_name),
             Step::For(f) => match f.run_or_none() {
                 Some((r, _)) => format!("run {}", r.target),
                 None => format!("for {}", f.var),
@@ -6188,6 +6232,10 @@ impl File {
     }
     pub fn shared(&self, name: &str) -> Option<&SharedNotes> {
         self.shared_notes.iter().find(|s| s.name == name)
+    }
+    /// Whether each run has its own of this set.
+    pub fn per_run(&self, set: &str) -> bool {
+        self.shared(set).is_some_and(|s| s.per_run)
     }
     /// The declaration of a note a step of workflow `wf` writes: one of its
     /// own, or, with `set`, one of the shared notes of that name.

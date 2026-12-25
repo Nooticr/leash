@@ -308,6 +308,7 @@ fn verify_as_written(file: &mut ast::File) -> Vec<String> {
         errs = house::apply(file);
     }
     webhook::give_roles(file);
+    staff::of_the_case(file);
     if errs.is_empty() {
         errs = check::check(file);
     }
@@ -639,20 +640,15 @@ pub(crate) fn untraced<T>(f: impl FnOnce() -> T) -> T {
 /// files declare. Without it, a member's reads land in the editor data of
 /// the program that takes from it, by that member's file numbers.
 pub(crate) fn aside<T>(f: impl FnOnce() -> T) -> T {
-    type Sets = (
-        std::collections::HashSet<String>,
-        std::collections::HashSet<String>,
-    );
     // Put back on the way out, a panic included, as `untraced` does.
-    struct Back(bool, Option<Sets>);
+    struct Back(bool, parser::Declares);
     impl Drop for Back {
         fn drop(&mut self) {
-            let (queues, rules) = self.1.take().unwrap_or_default();
-            parser::declared_elsewhere(queues, rules);
+            parser::declared_elsewhere(std::mem::take(&mut self.1));
             SYNTAX.with(|s| s.set(self.0));
         }
     }
-    let _back = Back(SYNTAX.with(|s| s.get()), Some(parser::elsewhere_take()));
+    let _back = Back(SYNTAX.with(|s| s.get()), parser::elsewhere_take());
     untraced(|| types::unrecorded(f))
 }
 
@@ -794,7 +790,7 @@ fn merge_read(
     struct Forget;
     impl Drop for Forget {
         fn drop(&mut self) {
-            parser::declared_elsewhere(Default::default(), Default::default());
+            parser::declared_elsewhere(Default::default());
         }
     }
     let _forget = Forget;
@@ -804,23 +800,14 @@ fn merge_read(
             leash_files(&root, &mut files);
         }
         files.extend(package_files());
-        let mut qs: std::collections::HashSet<String> = Default::default();
-        let mut rs: std::collections::HashSet<String> = Default::default();
+        let mut all = parser::Declares::default();
         for f in files {
             let Ok(src) = read_source(&f) else { continue };
             let canon = f.canonicalize().unwrap_or(f.clone());
             let (module, _) = module_at(&canon);
-            let (q, r) = parser::queues_and_rules(&src);
-            for (names, set) in [(q, &mut qs), (r, &mut rs)] {
-                for n in names {
-                    if !module.is_empty() {
-                        set.insert(format!("{module}::{n}"));
-                    }
-                    set.insert(n);
-                }
-            }
+            all.add(parser::Declares::of(&src), &module);
         }
-        parser::declared_elsewhere(qs, rs);
+        parser::declared_elsewhere(all);
     }
     // A file found under the program's folder is named from where the entry
     // was named, as the entry is: `shop/care/scratch.leash` beside
@@ -3915,6 +3902,13 @@ pub(crate) fn standing(j: &Journal, journal: &str) -> Result<Value, String> {
     }
     if let Some(v) = others::shown(&j.events) {
         shown["shown"] = v;
+    }
+    // The data of its case (`notes claim per run`), as it stands.
+    let case = until::case(&j.events, None);
+    for (set, notes) in case.as_object().into_iter().flatten() {
+        for (name, n) in notes.as_object().into_iter().flatten() {
+            shown["notes"][set][name] = n["value"].clone();
+        }
     }
     // Of a workflow that is `one per` something: which.
     let of = &j.events[0]["data"]["of"];

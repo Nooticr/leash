@@ -5,7 +5,8 @@
 //! run: what the program says is checked before it is played.
 //!
 //! A workflow may be begun by anyone, so it takes the locks it needs itself:
-//! that whoever runs it holds them is not enough. What only looks (a `when`,
+//! that whoever runs it holds them is not enough, and it goes straight on
+//! where they do (`runtime/hold.rs`). What only looks (a `when`,
 //! an `on change`, a `wait until`, a search over a memory) needs no lock, and
 //! neither does what a person writes with `leash notes` or `leash memory`.
 
@@ -49,6 +50,10 @@ fn declared(f: &File, out: &mut Vec<(usize, String)>) {
         let name = &l.name;
         for g in &l.guards {
             let said = format!("`lock {name} guards {g}`");
+            if f.per_run(g) {
+                out.push((l.line, format!("{said}: no other run comes at `{g}`, each has its own (`notes {g} per run`), so there is nothing to guard. Branches of one run that both write it use `+=`, or write it one after the other")));
+                continue;
+            }
             let Some(kind) = what(f, g) else {
                 let known = f.shared_notes.iter().map(|s| s.name.as_str());
                 let known = known.chain(f.memories.iter().map(|m| m.name.as_str()));
@@ -197,6 +202,10 @@ fn under<'n>(held: &[Held], names: impl Iterator<Item = &'n str>) -> Vec<Held> {
 
 /// Why this may not be done here, if it may not.
 fn outside(f: &File, u: &Use, held: &[Held]) -> Option<String> {
+    // Each run has its own: no lock guards it, which was said where one does.
+    if f.per_run(u.name) {
+        return None;
+    }
     let lock = f
         .locks
         .iter()
@@ -233,7 +242,7 @@ fn outside(f: &File, u: &Use, held: &[Held]) -> Option<String> {
         ));
     }
     Some(match u.writes {
-        true => format!("{guarded}: change it inside `hold {of} {{ ... }}`, in this workflow"),
+        true => format!("{guarded}: change it inside `hold {of} {{ ... }}`, in this workflow (played by a run that holds it already, it goes straight on)"),
         false => format!("{guarded}: read it inside `hold {of} shared {{ ... }}`, or where it is held to be changed. What the steps after it need is handed out: `seen = hold {of} shared {{ yield ... }}`"),
     })
 }

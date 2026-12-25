@@ -458,17 +458,21 @@ fn steps(
                     &a.out_name,
                     "ask",
                     "ask     ",
-                    match a.people.is_empty() {
-                        true => format!("{} decides", a.role),
-                        false => {
-                            let of: Vec<&str> = a.people.iter().map(|p| p.src.as_str()).collect();
-                            format!("{}({}) decides", a.role, of.join(", "))
-                        }
+                    {
+                        let one = |(role, people): (&str, &[crate::ast::AskedOf])| {
+                            let of: Vec<&str> = people.iter().map(|p| p.src.as_str()).collect();
+                            match of.is_empty() {
+                                true => role.to_string(),
+                                false => format!("{role}({})", of.join(", ")),
+                            }
+                        };
+                        let all: Vec<String> = a.asked().map(one).collect();
+                        format!("{} decides", all.join(" or "))
                     },
                     depth,
                     a.line,
                 )
-                .with("role", json!(a.role))
+                .with("role", json!(a.roles()))
                 .with("type", json!(crate::expr::type_name(&a.out_type)));
                 if let Some(l) = &a.label {
                     n = n.with("label", json!(l));

@@ -242,7 +242,7 @@ run it came from, which went on: an order had two. The new run takes the old one
 - `cancel every claim "The office is closed" -> stopped` is a step: every run of a workflow, as `leash cancel . --workflow claim` stops them.
 - `leash status RUN --format json --values yes`, and `GET /runs/{id}?values=yes`: what the run was given, and what each step gave, whole.
 - `use context { quota: Int, note: Text? }`: what the application gives a run is held to its type before the run begins, and the compiler knows it.
-- `signal pallet: Pallet kept 30d`: how long a signal waits for a run that is not there to hear it yet. It was seven days for all, and is where nothing is said.
+- `signal pallet: Pallet kept 30d`: how long a signal waits for a run that has not come to its wait yet. It was seven days for all, and is where nothing is said.
 
 **What the fifteenth readers met.** Five more rated the same 152 patterns, from the book and the compiler alone. Mended since:
 - **Two branches of one run that write the same note no longer lose what one of them wrote.** `note desk.free = desk.free - 1` in both kept the second only. The second is refused, as when another
@@ -259,6 +259,17 @@ run it came from, which went on: an order had two. The new run takes the old one
 - What a workflow `shows` is of one type, that of every workflow played inside it.
 - In a test, `cancel every` stops the runs begun before it, and plays their `on cancel`; each run of a test has a `run_id()` and `uuid()`s of its own.
 - **A `race` in each item of a wide loop stays fast.** Each read the whole record of the run: 500 side by side took 14 seconds, and take one.
+- **A question may be put to several roles from the start**: `ask clerk(handler), manager -> paid: Approval { … }`. The first answer is the answer.
+- **A question that nobody can answer is not left open for ever.** With `people:`, `leash check` refuses one put to a role that nobody has, and a run whose names leave nobody
+  (`not starter`, begun by the only clerk) fails the step and says why.
+- **A lock held around a workflow is had in it.** A workflow that takes its own lock can be played by one that holds it already: it goes straight on. It was refused, and the workflow had to be written twice.
+- **The data of a case, for every workflow that handles it: `notes claim per run { stage: Text = "new" }`.** Each run has its own, the workflows it plays read and write the same one, and it is on
+  the run's journal: `leash status` shows it, and a fork has it as it stood. It was handed from workflow to workflow as inputs and results. ([The book](docs/src/ch12-03-notes.md#the-data-of-one-case-per-run))
+- **`wait until (loans(id)?.margin ?? 100) < 85 timeout 3d`**: a run waits for what is remembered of a subject, as it does for a note or a queue.
+- `person: clerk(handler)` goes with the case into the workflows it plays by `run`. Their questions went to any clerk.
+- `ensure paid "why"`, `ensure paid, "why"` and `ensure paid else fail "why"` are told how it is written: `ensure paid else "why"`.
+- One mistake is said once: a `parallel` whose first branch is refused no longer has its `and` refused too, nor `work(x).at`, read too soon, its field.
+- A test's `given loans("A") = { … }` needs no key field: it is the one in the brackets. A test that expects only that somebody is not let (`refused "…"`) is a test. `due by case.day` is `due case.day`.
 
 **What the thirteenth readers met.** They rated Leash by the [Workflow Patterns Initiative](http://www.workflowpatterns.com)'s list, 152 patterns of control, data, resources and
 exceptions: 88 with direct support, 63 with partial support, 1 with none ([what they said](compare/published/README.md#the-thirteenth-by-somebody-elses-list)). Mended since:

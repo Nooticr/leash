@@ -1,6 +1,6 @@
 //! `wait until desk.free > 0 timeout 3d -> held`: a run that waits until what
-//! the program keeps between runs, its notes, its queues and the team's
-//! figures, is as a condition says.
+//! the program keeps between runs, its notes, its queues, what it remembers of
+//! a subject and the team's figures, is as a condition says.
 //!
 //! The condition reads what the run has too, so it is the run that asks it,
 //! each time it is played. Here is what tells whoever plays runs that there
@@ -35,8 +35,9 @@ pub fn waited_for(file: &File) -> bool {
 }
 
 /// What a condition reads of the board: the figures, under whom the notes
-/// are kept (`holder`: the workflow that plays it, for its own), and of the
-/// queues (`looks`) an item, by its id, or how the whole stands.
+/// are kept (`holder`: the workflow that plays it, for its own), of the queues
+/// (`looks`) an item, by its id, or how the whole stands, and of a memory the
+/// record of a subject.
 pub fn reads(
     file: &File,
     cond: &Expr,
@@ -50,6 +51,8 @@ pub fn reads(
     let figures: Vec<&String> = names.iter().filter(of).collect();
     let shared = |n: &&String| file.shared_notes.iter().any(|s| s.name == **n);
     let mut notes: Vec<&str> = names.iter().filter(shared).map(String::as_str).collect();
+    let case: Vec<&str> = notes.iter().copied().filter(|n| file.per_run(n)).collect();
+    notes.retain(|n| !file.per_run(n));
     let own = file.workflow(workflow).map(|w| &w.body.notes);
     if names
         .iter()
@@ -58,9 +61,18 @@ pub fn reads(
         notes.push(holder);
     }
     let mut out = json!({"figures": figures, "notes": notes});
-    let queues = looks.iter().filter(|(_, id)| id.is_none());
+    if !case.is_empty() {
+        out["case"] = json!(case);
+    }
+    let of_queue = |q: &&(String, Option<String>)| file.queue(&q.0).is_some();
+    let subjects: Vec<_> = looks.iter().filter(|q| !of_queue(q)).collect();
+    if !subjects.is_empty() {
+        out["subjects"] = json!(subjects);
+    }
+    let looks = looks.iter().filter(of_queue);
+    let queues = looks.clone().filter(|(_, id)| id.is_none());
     let queues: Vec<&String> = queues.map(|(q, _)| q).collect();
-    let items = looks.iter().filter(|(_, id)| id.is_some());
+    let items = looks.filter(|(_, id)| id.is_some());
     let items: Vec<&(String, Option<String>)> = items.collect();
     if !queues.is_empty() {
         out["queues"] = json!(queues);
@@ -94,13 +106,57 @@ pub fn open_waits(events: &[Value]) -> Vec<Value> {
         .map(|w| {
             let d = &w["data"];
             let mut said = json!({"addr": w["addr"], "step": w["path"], "cond": d["cond"],
-                                  "reads": d["reads"], "stood": d["stood"], "until": d["until"]});
+                                  "reads": now_of(events, &d["reads"]), "stood": d["stood"], "until": d["until"]});
             if d["for"] == crate::inbox::NO_END {
                 said["open"] = true.into();
             }
             said
         })
         .collect()
+}
+
+/// What the run has in the notes that are its alone (`notes claim per run`),
+/// by set and name, as the board would keep them. `only`: of these sets.
+pub fn case(events: &[Value], only: Option<&Value>) -> Value {
+    let mut out = json!({});
+    let its = |e: &&Value| e["kind"] == "note.written" && e["data"]["per_run"] == true;
+    for e in events.iter().filter(its) {
+        let (d, set) = (&e["data"], e["data"]["shared"].as_str().unwrap_or(""));
+        let wanted = |o: &Value| o.as_array().is_some_and(|o| o.iter().any(|s| *s == set));
+        let name = d["note"].as_str().and_then(|n| n.split_once('.'));
+        let Some((_, name)) = name.filter(|_| only.is_none_or(wanted)) else {
+            continue;
+        };
+        let version = d["version"].as_u64().unwrap_or(0);
+        if out[set][name]["version"].as_u64().unwrap_or(0) < version {
+            let by = &events[0]["data"]["id"];
+            out[set][name] =
+                json!({"value": d["now"], "version": version, "at": e["ts"], "by": by});
+        }
+    }
+    out
+}
+
+/// What a wait reads, with how the notes of its own run stand now, which only
+/// the run's journal says (`stands` reads the rest on the board).
+pub fn now_of(events: &[Value], reads: &Value) -> Value {
+    let mut reads = reads.clone();
+    if reads["case"].is_array() {
+        let mut stand = serde_json::Map::new();
+        let run = events.first().and_then(|e| e["data"]["id"].as_str());
+        for (set, notes) in case(events, Some(&reads["case"]))
+            .as_object()
+            .into_iter()
+            .flatten()
+        {
+            for (name, n) in notes.as_object().into_iter().flatten() {
+                let whose = format!("{set}.{name} of {}", run.unwrap_or(""));
+                stand.insert(whose, n["version"].clone());
+            }
+        }
+        reads["case"] = Value::Object(stand);
+    }
+    reads
 }
 
 /// How an item stands, `fixes.status(id)`, as a program reads it: with whose
@@ -123,6 +179,16 @@ pub fn status(
         false => json!(assignee),
     };
     Ok(status)
+}
+
+/// What is remembered of a subject, `loans(id)`: none where nobody has written
+/// of it.
+pub fn record(memory: &str, key: &str, board: &dyn Board, now: u64) -> Result<Value, String> {
+    let op = Op::Memory(crate::memory::Mop::Get {
+        memory: memory.to_string(),
+        key: key.to_string(),
+    });
+    crate::board::kept(board, "", &op, now)
 }
 
 /// A queue's work figures, `fixes.figures()`, as a program reads them.
@@ -188,6 +254,13 @@ pub fn stands<'v>(
             );
         }
     }
+    let cases = all
+        .clone()
+        .into_iter()
+        .filter_map(|r| r["case"].as_object());
+    for (note, version) in cases.flatten() {
+        out.insert(note.clone(), version.clone());
+    }
     for n in named("notes") {
         let op = Op::Notes {
             workflow: n.to_string(),
@@ -207,12 +280,17 @@ pub fn stands<'v>(
     for q in named("queues") {
         out.insert(format!("queue {q}"), short(self::figures(q, board, now)));
     }
-    let items = all
-        .clone()
-        .into_iter()
-        .filter_map(|r| r["items"].as_array());
-    for one in items.flatten() {
-        let (queue, id) = (one[0].as_str().unwrap_or(""), one[1].as_str().unwrap_or(""));
+    let pairs = |of: &str| {
+        let all = all.clone().into_iter().filter_map(|r| r[of].as_array());
+        let text = |v: &Value| v.as_str().unwrap_or("").to_string();
+        let all = all.flatten().map(|one| (text(&one[0]), text(&one[1])));
+        all.collect::<std::collections::BTreeSet<(String, String)>>()
+    };
+    for (memory, key) in pairs("subjects") {
+        let held = record(&memory, &key, board, now).unwrap_or_default();
+        out.insert(format!("{memory} {key}"), held["version"].clone());
+    }
+    for (queue, id) in pairs("items") {
         let op = Op::Status {
             queue: queue.to_string(),
             id: id.to_string(),

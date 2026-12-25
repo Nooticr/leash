@@ -97,7 +97,7 @@ pub fn names(v: &Value) -> Result<Option<Vec<String>>, String> {
 /// Whether this person may answer a question for these people: `{"only":
 /// ["ana"], "not": [{"by": "clerk", "who": "ana"}]}`. `backup`: the role it
 /// has gone to since, where the names were of the role asked first.
-fn is_for(people: &Value, me: &Person, backup: Option<&str>) -> Result<(), String> {
+pub(crate) fn is_for(people: &Value, me: &Person, backup: Option<&str>) -> Result<(), String> {
     let all = |k: &str| people[k].as_array().into_iter().flatten();
     for other in all("not") {
         // One named alone (`not work(first).who`) is that person, whatever
@@ -127,7 +127,9 @@ fn is_for(people: &Value, me: &Person, backup: Option<&str>) -> Result<(), Strin
         }
     }
     let mut only = all("only").filter_map(Value::as_str).peekable();
-    if only.peek().is_none() || backup == Some(me.role) {
+    // Of another role that is asked too, whoever it is.
+    let any = all("any").any(|r| r.as_str() == Some(me.role));
+    if only.peek().is_none() || any || backup == Some(me.role) {
         return Ok(());
     }
     let list: Vec<&str> = only.collect();

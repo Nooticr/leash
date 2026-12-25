@@ -9,6 +9,24 @@
 
 use super::*;
 
+/// The data of this case: the sets that each run has of its own (`notes
+/// claim per run`). What is written goes on the run's journal, and is taken up
+/// from there by whoever plays the run on.
+#[derive(Default)]
+pub(super) struct Case {
+    board: crate::board::MemoryBoard,
+    /// How many times something was written, for a branch that waits for it;
+    /// and whether any step of the program does.
+    wrote: std::sync::atomic::AtomicU64,
+    watched: AtomicBool,
+}
+
+impl Case {
+    pub fn wrote(&self) -> u64 {
+        self.wrote.load(Ordering::SeqCst)
+    }
+}
+
 /// The notes some steps hold, and the version of each.
 pub(super) struct Kept {
     values: Vec<(String, Value)>,
@@ -16,6 +34,47 @@ pub(super) struct Kept {
 }
 
 impl<'a, 'h> Runtime<'a, 'h> {
+    /// Asks this of where the notes of a set are: the run, or the board.
+    pub(super) fn kept_where(
+        &self,
+        set: Option<&str>,
+        key: &str,
+        op: &crate::keep::Op,
+    ) -> Result<Value, String> {
+        use crate::keep::Op;
+        if !set.is_some_and(|s| self.file.per_run(s)) {
+            let board = self
+                .board
+                .as_ref()
+                .ok_or("this run has nowhere to keep it")?;
+            return crate::board::kept(&**board, key, op, self.clock());
+        }
+        let done = crate::board::kept(&self.case.board, key, op, self.clock())?;
+        if matches!(op, Op::Write { .. }) && self.case.watched.load(Ordering::SeqCst) {
+            self.case.wrote.fetch_add(1, Ordering::SeqCst);
+        }
+        Ok(done)
+    }
+
+    /// The case as the journal has it, for one that is played on.
+    pub(super) fn case_taken_up(&mut self) {
+        use crate::board::Board;
+        if !self.file.shared_notes.iter().any(|s| s.per_run) {
+            return;
+        }
+        let watched = crate::until::waited_for(self.file);
+        self.case.watched.store(watched, Ordering::SeqCst);
+        let left = self.journal.with(|j| crate::until::case(&j.events, None));
+        let taken = self.case.board.keep(&mut |m| {
+            if !m.is_object() {
+                *m = json!({});
+            }
+            m["notes"] = left.clone();
+            Ok(Value::Null)
+        });
+        taken.expect("it is in memory");
+    }
+
     /// What the board holds now of the notes this workflow reads, where it is
     /// not what the run holds: `{"known.users": {"value", "version"}}`.
     pub(super) fn notes_anew(&mut self) -> Result<serde_json::Map<String, Value>, String> {

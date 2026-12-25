@@ -40,7 +40,7 @@
 
 use crate::ast::{File, Hold, HoldOn, LockDecl, Step, Type, Workflow};
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// How long a `hold` waits when it does not say (`within 10m`).
 pub const PATIENCE: &str = "1h";
@@ -934,10 +934,31 @@ fn shared_wrong(name: &str, most: i64) -> String {
     format!("`{name}` is held by up to {most} at once, all of them alike: leave `shared` out")
 }
 
+/// How a workflow takes a lock, somewhere in what it plays.
+#[derive(Clone, Copy, Default)]
+struct Takes {
+    /// Alone, or one of the few places there are: not `shared`.
+    alone: bool,
+    /// One of a list, whichever is free.
+    one: bool,
+    /// In steps that are played beside others of the workflow.
+    beside: bool,
+}
+
+/// A lock held around a step.
+#[derive(Clone, Copy)]
+struct Around {
+    lock: usize,
+    shared: bool,
+    one: bool,
+    /// The step is played beside others that are under it too.
+    beside: bool,
+}
+
 struct Walk<'a> {
     f: &'a File,
     /// The locks each workflow takes, its own steps and what they run.
-    takes: HashMap<&'a str, BTreeSet<usize>>,
+    takes: HashMap<&'a str, BTreeMap<usize, Takes>>,
     /// How many of the locks held around are held by whoever runs the
     /// workflow walked.
     base: usize,
@@ -954,28 +975,41 @@ impl<'a> Walk<'a> {
     }
 
     /// The locks a workflow takes while whoever runs it waits for it.
-    fn taken_by(&mut self, w: &'a Workflow) -> BTreeSet<usize> {
+    fn taken_by(&mut self, w: &'a Workflow) -> BTreeMap<usize, Takes> {
         if let Some(t) = self.takes.get(w.name.as_str()) {
             return t.clone();
         }
         // A ring of workflows is refused elsewhere: here it ends.
-        self.takes.insert(&w.name, BTreeSet::new());
-        let mut all = BTreeSet::new();
-        self.collect(&w.body.steps, &mut all);
+        self.takes.insert(&w.name, BTreeMap::new());
+        let mut all = BTreeMap::new();
+        self.collect(&w.body.steps, false, &mut all);
         self.takes.insert(&w.name, all.clone());
         all
     }
 
-    fn collect(&mut self, steps: &'a [Step], all: &mut BTreeSet<usize>) {
+    fn collect(&mut self, steps: &'a [Step], beside: bool, all: &mut BTreeMap<usize, Takes>) {
+        let mut add = |lock: usize, t: Takes| {
+            let had = all.entry(lock).or_default();
+            had.alone |= t.alone;
+            had.one |= t.one;
+            had.beside |= t.beside || beside;
+        };
         for s in steps {
             if let Step::Hold(h) = s {
-                all.extend(h.on.iter().filter_map(|o| self.place(&o.lock)));
+                for o in &h.on {
+                    if let Some(at) = self.place(&o.lock) {
+                        let (alone, one) = (!o.shared, o.one.is_some());
+                        add(at, Takes { alone, one, beside });
+                    }
+                }
             }
             for w in self.runs(s) {
-                all.extend(self.taken_by(w));
+                self.taken_by(w).into_iter().for_each(|(l, t)| add(l, t));
             }
+        }
+        for s in steps {
             for b in s.blocks() {
-                self.collect(b, all);
+                self.collect(b, beside || apart(s), all);
             }
         }
     }
@@ -996,7 +1030,7 @@ impl<'a> Walk<'a> {
         }
     }
 
-    fn steps(&mut self, steps: &'a [Step], around: &mut Vec<usize>) {
+    fn steps(&mut self, steps: &'a [Step], around: &mut Vec<Around>) {
         for s in steps {
             match s {
                 Step::Hold(h) => {
@@ -1024,24 +1058,55 @@ impl<'a> Walk<'a> {
                 }
                 _ if !around.is_empty() => {
                     for w in self.runs(s) {
-                        for l in self.taken_by(w) {
-                            self.ordered(l, around, s.line(), Some(&w.name));
+                        for (l, t) in self.taken_by(w) {
+                            match around.iter().copied().find(|a| a.lock == l) {
+                                // Held already: it is not waited for.
+                                Some(a) if matches!(s, Step::Run(_)) => {
+                                    self.again(a, t, s.line(), &w.name);
+                                }
+                                _ => self.ordered(l, around, s.line(), Some(&w.name)),
+                            }
                         }
                     }
                 }
                 _ => {}
             }
+            let mut inner = around.clone();
+            if apart(s) {
+                inner.iter_mut().for_each(|a| a.beside = true);
+            }
             for b in s.blocks() {
-                self.steps(b, around);
+                self.steps(b, &mut inner);
             }
         }
+    }
+
+    /// A workflow played here takes a lock that is held around it: it goes
+    /// straight on, where what is held is as much as it asks for.
+    fn again(&mut self, a: Around, t: Takes, line: usize, by: &str) {
+        let name = &self.decl(a.lock).name;
+        let why = if a.one || t.one {
+            "one of a list: which one the other would be given is not known. Take it in one of the two"
+        } else if !t.alone {
+            return;
+        } else if a.shared {
+            "alone, and it is held `shared` here, by others at the same time too: it would wait for them, and they for it. Hold it alone here: leave `shared` out"
+        } else if a.beside || t.beside {
+            "in steps played beside others of this run, which have it too: nothing would keep them apart. Leave out the `hold` around them: each then waits for its turn"
+        } else {
+            return;
+        };
+        self.out.push((
+            line,
+            format!("`{name}` is taken by `{by}`, played here while this run holds it, {why}"),
+        ));
     }
 
     /// `lock` is taken while those `around` are held: only one declared
     /// after all of them. `by`: the workflow that takes it, when it is not
     /// the step written here.
-    fn ordered(&mut self, lock: usize, around: &[usize], line: usize, by: Option<&str>) {
-        let Some(over) = around.iter().copied().find(|a| *a >= lock) else {
+    fn ordered(&mut self, lock: usize, around: &[Around], line: usize, by: Option<&str>) {
+        let Some(over) = around.iter().map(|a| a.lock).find(|a| *a >= lock) else {
             return;
         };
         let (name, held) = (&self.decl(lock).name, &self.decl(over).name);
@@ -1069,7 +1134,7 @@ impl<'a> Walk<'a> {
         ));
     }
 
-    fn hold(&mut self, h: &'a Hold, around: &mut Vec<usize>) {
+    fn hold(&mut self, h: &'a Hold, around: &mut Vec<Around>) {
         let mut here: Vec<usize> = vec![];
         for o in &h.on {
             let name = &o.lock;
@@ -1107,7 +1172,23 @@ impl<'a> Walk<'a> {
         for l in each {
             self.ordered(l, around, h.line, None);
         }
-        around.extend(here);
+        around.extend(h.on.iter().filter_map(|o| {
+            Some(Around {
+                lock: self.place(&o.lock)?,
+                shared: o.shared,
+                one: o.one.is_some(),
+                beside: false,
+            })
+        }));
+    }
+}
+
+/// Whether the steps of its blocks are played beside one another.
+fn apart(s: &Step) -> bool {
+    match s {
+        Step::Parallel(..) | Step::Branches(_) | Step::Race(_) => true,
+        Step::For(l) => l.parallel.is_some(),
+        _ => false,
     }
 }
 

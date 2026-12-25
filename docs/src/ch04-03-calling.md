@@ -316,7 +316,9 @@ main {
 ```
 
 ```text
-main.leash:1:10: workflow `again` runs itself: it would never end (again -> again)
+main.leash:1:10: workflow `again` runs itself: it would never end (again -> again). Say among its settings how many of it may stand inside one another, or begin one another, `depth: 4`, and with an `if` that a part small enough is done without. A run that goes on for ever ends with `begin again(input: value)`
+       1 | workflow again(n: Int) -> Text {
+         |          ^^^^^
 ```
 
 `depth: 4` among its settings is the bound, and is [below](#a-tree-of-runs) with what it is for.

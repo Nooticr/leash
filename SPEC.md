@@ -7067,13 +7067,15 @@ wait until margin < 85 timeout 7d -> held              // a figure of the team; 
 wait until shop.mugs > 0 timeout 7d                    // a note; if it never does, the step fails
 wait until fixes.status(f.id).state == "done" timeout 3d -> mended
 wait until fixes.figures().open == 0 timeout 1d
+wait until (loans(id)?.margin ?? 100) < 85 timeout 3d  // what is remembered of a subject; none until it is written
 ```
 
 The run is parked, as for a signal, until the condition holds.
 
 - **What it reads.** At least one thing that other runs may change: a figure of the team, a note (of the
-  workflow's own or shared), an item of a queue (`q.status(key)`) or the queue's figures (`q.figures()`); one that
-  reads none is refused. Everything else in it is what the run has. The key of a `status` is worked out
+  workflow's own or shared), an item of a queue (`q.status(key)`), the queue's figures (`q.figures()`), or the record of a
+  subject in a memory (`m(key)`, a `T?`); one that
+  reads none is refused. Everything else in it is what the run has. The key of a `status` or of a record is worked out
   as the wait is asked, and cannot be the item of a lambda: one waits in a `for … parallel` for each of several.
 - **What it reads is as it stands now**, not as the run read it before: a run otherwise holds its notes as they
   stood when it began. It goes on with the notes it held on (they are on the line that ends it).
@@ -7538,7 +7540,8 @@ access {
 ```
 
 `access` may say apart who may `cancel`, `pause`, `tell` and `fork` a run (else, whoever may run the workflow), who may `pass` a question on to
-another person (else, whoever has it in hand), and who sees, on their worklist, the questions that are `offered` to others and those `taken` by others (else, nobody).
+another person (else, whoever has it in hand: `holder` in the list is them), who may `release` it from somebody's hands (else, the others it is for; whoever has it
+always may), who may `suspend` its time and let it go on for as long as they like (else, whoever has it, where the question says `suspend up to`), and who sees, on their worklist, the questions that are `offered` to others and those `taken` by others (else, nobody).
 
 `autonomy: notify` and `autonomy: ask` need someone to tell or ask: a
 workflow (or a task) that says either, with no `access { decide: [...] }` in
@@ -8460,6 +8463,7 @@ two alike: a role, a name, in whose hands it is, and what waits for whom.
 ```
 ask clerk(case.handler) -> filed: Approval { label: "Does the receipt match?" }
 ask clerk(not work(filed).who, not starter) -> second: Approval { label: "Pay it?"  else manager after 1d }
+ask clerk(case.handler), manager -> paid: Approval { label: "Paid?" }
 ask clerk -> word: Text { label: "What do they say?"  priority high  due in 2d  release after 2h  pass to manager("mia") after 1d  suspend up to 5d }
 ask clerk -> visa: Text { label: "What does a visa need?"  show: trip.to  early: yes }
 queue fixes: Fix by store for clerk seen by manager at most 2 taken
@@ -8473,6 +8477,11 @@ add fixes f "found" due in 2d else emit late(f) then emit mended(f)
   fails the step, and a name that may be none is refused by the compiler (`case.handler ?? "clerk"`); a `not` that is none leaves nobody out. `not <person>` and `not starter` leave people out, whatever role they come as. Once `else <role> after` has put the
   question to another role, whoever has that role may answer, but not those left out. A name that untrusted text gives is refused by
   the compiler: who decides is not a stranger's to say.
+- *Several roles.* `ask clerk(case.handler), manager` puts one question to people of both, and the first answer is the answer. Brackets are of the role before them: a role without
+  any is all of it. Whoever a `not` leaves out, in whichever brackets, is left out as any role. No role is written twice, and the one of an `else` is another. `ask.waiting` has them all (`roles`; the names in
+  `people.only`, and in `people.any` the roles all of which may answer where another names its people). The reason of a no names the role that gave it.
+- *Nobody.* With `people:`, a question is put only if one of the people can answer it as it stands. The compiler refuses one put to roles that nobody has; a run whose names leave nobody fails the step: `nobody can answer it: …`.
+  One with an `else` or a `pass to` is put all the same. A question that is open already is not looked at again.
 - *A name.* It is what the token, the application or `--who` says; two are the same whatever the case of their letters. A name equal to the role
   is no name. Where somebody is left out (`not`, and in a policy `not starter` and `quorum`), an answer with no name is refused if it might be
   theirs, and so is any answer where the one left out gave none (a run begun with no name, `not starter`): neither can be told apart from the other.
@@ -8492,7 +8501,9 @@ add fixes f "found" due in 2d else emit late(f) then emit mended(f)
 - *Who the people are.* `import "f.json" as n: T` is a value of the type `T`, held to it by the compiler, and part of the program. `people: n`, or `people: f()` with a function that takes
   nothing, once in a program, names a list of records with a `name` and a `role` or `roles`. A name of a person that is on no such list, or not for the role it is given for, is then refused: by the
   compiler where it is written out, by a run where it is worked out (the step fails), and by `leash` and the server (`403`) in an answer, a `pass`, a `take`, or as who begins a run.
-- *One case, one person.* `person: R(<person>, ...)`, a setting of a workflow, is whom every question to the role `R` in it is for, unless the question names somebody.
+- *One case, one person.* `person: R(<person>, ...)`, a setting of a workflow, is whom every question to the role `R` in it is for, unless the question names somebody: in the workflows written in it,
+  and in those it plays by `run`, however deep, but where one of them has a `person: R(...)` of its own. It is worked out where the `run` stands. `ask R("R")` is for anyone of the role all the same. It does not go with a `spawn`, nor
+  with a workflow that an agent plays as a tool.
 - *An answer given twice.* The same answer from the same person is answered as the first was (`"again": true`). From another it is a `409`: the
   one on record is somebody else's.
 - *A queue people work.* `for <roles>` lets people of those roles `take`, `begin`, `pass`, `share`, `release`, `note`, `draft` and `close` its items, each under a name. `seen by <roles>`: these see them too, and no other role does. The limit
@@ -9198,6 +9209,15 @@ kept is held to it again when it is read.
   `notes.read`. The set's name is one name of the program: no workflow, queue,
   figure, signal, memory, input or note may have it. In a test, `given
   care.last_run = "2026-12-13"` and `expect care.week == 0`.
+- *The data of one case.* `notes claim per run { stage: Text = "new" }` gives each run a set of its own. It
+  begins as it is declared, every workflow the run plays (`run`, or as a tool of an agent) reads and writes the
+  same one, by the rules of shared notes, and no other run does: one begun with `spawn` or in this one's
+  place (`begin again`) begins with its own. It is on the run's journal alone (`note.written` with
+  `"per_run": true`) and on no board: whoever plays the run on takes it up from there, a fork has it as it stood
+  at its step, and `leash status` shows it, `notes` in its JSON. `wait until claim.found.len >= 2` in one branch
+  goes on once another has written that. Refused by the compiler, since no other run is concerned: `lock … guards
+  claim`, `when` and `on change`, the `when` of a `schedule`, `given claim.stage = …`. `leash notes` does not list
+  it. `per` anything but `run` is refused with what is meant, a `memory … by`.
 - *Untrusted text.* What was written by someone outside does not become the
   program's own by waiting a day. A note written a value that untrusted text
   reached is refused by the compiler unless the note is declared `Text
@@ -9614,6 +9634,13 @@ waits for; in one order, they cannot. What the compiler does not see is a
 wait for something other than a lock: a `hold` around an `ask` or a `wait for
 signal` keeps every other run out until the answer comes, so ask first and
 hold after.
+
+**Held around it, a workflow has it.** A workflow takes the locks it needs itself, whoever begins it. Played with `run`
+by one that holds the same lock, with the same key, it goes straight on: nothing is waited for, `lock.taken` says `around:
+true`, and the lock is let go of where the `hold` around it ends. Refused by the compiler: to take alone what is held
+`shared` around it; to take it, not `shared`, in steps played beside others that are under it too (`parallel`, `race`,
+`for … parallel`), which nothing would keep apart; and a `one of` on either side. A run that asks so for another key of a
+lock it holds fails there, and names both.
 
 **A run that dies holds what it held.** There is no lease, on purpose: a lock
 that lets go by itself after a time lets go under a run that is merely slow,

@@ -52,13 +52,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
     fn looked_at(&mut self, w: &WaitHeld) -> Result<Vec<(String, Option<String>)>, String> {
         let mut out = vec![];
         for l in &w.looks {
-            let id = match &l.key {
-                Some(key) => {
-                    let q = self.file.queue(&l.queue).expect("checked at compile time");
+            let id = match (&l.key, self.file.queue(&l.queue)) {
+                (Some(key), Some(q)) => {
                     let of = json!({ q.by.clone(): self.eval(key)? });
                     Some(crate::keep::identity(&of, &q.by)?)
                 }
-                None => None,
+                (Some(key), None) => Some(crate::memory::key_of(&self.eval(key)?)?),
+                (None, _) => None,
             };
             out.push((l.queue.clone(), id));
         }
@@ -77,12 +77,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .clone()
                 .ok_or("nothing is kept between runs here")?;
             let now = self.clock();
-            let stands = match id {
-                Some(id) => {
-                    let q = self.file.queue(queue).expect("checked at compile time");
-                    crate::until::status(q, id, &*board, now)?
+            let stands = match (id, self.file.queue(queue)) {
+                (Some(id), Some(q)) => crate::until::status(q, id, &*board, now)?,
+                (Some(key), None) => {
+                    crate::until::record(queue, key, &*board, now)?["value"].clone()
                 }
-                None => crate::until::figures(queue, &*board, now)?,
+                (None, _) => crate::until::figures(queue, &*board, now)?,
             };
             self.bind(&l.bind, stands);
         }
@@ -99,8 +99,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             None => {
                 let holder = self.holder.clone();
                 let reads = crate::until::reads(self.file, &w.cond, &looks, &self.kept_wf, &holder);
+                let now = self
+                    .journal
+                    .with(|j| crate::until::now_of(&j.events, &reads));
                 let board = self.board.as_ref();
-                let stood = board.map(|b| crate::until::stands(&**b, [&reads], self.clock()));
+                let stood = board.map(|b| crate::until::stands(&**b, [&now], self.clock()));
                 Some((reads, stood))
             }
         };

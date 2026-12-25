@@ -2324,6 +2324,7 @@ pub fn fmt_event(ev: &Value) -> String {
             short(&d["query"], 40)
         ),
         "lock.waiting" => format!("{}: {}", locks(d), crate::lock::who(&d["by"])),
+        "lock.taken" if d["around"] == true => format!("{}: held around it already", locks(d)),
         "lock.taken" => match d["notes"].as_object().filter(|n| !n.is_empty()) {
             Some(n) => {
                 let names: Vec<&str> = n.keys().map(String::as_str).collect();
@@ -2358,6 +2359,7 @@ pub fn fmt_event(ev: &Value) -> String {
         "lock.released" if d["failed"].is_string() => {
             format!("{}: its steps failed", locks(d))
         }
+        "lock.released" if d["around"] == true => format!("{}: held on, around it", locks(d)),
         "lock.released" => locks(d),
         "uuid.made" | "now.read" | "run.named" | "env.read" => s(&d["value"]),
         "version.read" => s(&d["value"]).chars().take(12).collect(),

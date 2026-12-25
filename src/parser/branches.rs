@@ -85,6 +85,10 @@ impl Parser<'_> {
 
     /// `a, b`, or `2 of a, b, c`.
     fn branch_after(&mut self, above: &[Branch], own: &Option<String>) -> PResult<After> {
+        if self.is_kw("each") || self.is_kw("any") && !matches!(self.peek_n(1), Tok::Sym("{" | ","))
+        {
+            return self.stop("a branch begins once: after all of those it names, `after news, prices`, or after so many of them, `after 1 of news, prices`. What is done as each one ends stands at the end of each");
+        }
         // A count is a number, a name or a value in brackets, and `of`.
         let counted = match (self.peek(), self.peek_n(1)) {
             (Tok::Int(_) | Tok::Sym("("), _) => true,

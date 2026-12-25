@@ -33,6 +33,8 @@ pub(super) struct Waits {
     since: u64,
     due: usize,
     heard: Vec<Moment>,
+    /// How much was written of the case's own data by then.
+    wrote: u64,
     /// When it parked, when it is looked at next, and after how long again.
     parked: Instant,
     look: Instant,
@@ -49,6 +51,7 @@ impl Waits {
             since: 0,
             due: 0,
             heard: vec![],
+            wrote: 0,
             parked: now,
             look: now,
             pause: LOOK_MS.0,
@@ -69,6 +72,8 @@ struct Found {
     told: bool,
     /// It waits for a lock too, or for what the program keeps to change.
     lock: bool,
+    /// It waits for what the run itself writes.
+    case: bool,
 }
 
 #[derive(Default)]
@@ -139,6 +144,7 @@ impl<'a> Runtime<'a, '_> {
             self.journal.walk_again(&it.walk);
         }
         it.since = self.journal.with(|j| j.seq());
+        it.wrote = self.case.wrote();
         self.journal = self.journal.walking(&it.walk);
     }
 
@@ -150,11 +156,13 @@ impl<'a> Runtime<'a, '_> {
     ) -> Option<Waits> {
         let mut t = looks.table();
         let now = Instant::now();
-        if !t.waiting.iter().any(|w| w.look <= now) {
+        let wrote = self.case.wrote();
+        let written = t.waiting.iter().any(|w| w.wrote != wrote);
+        if !written && !t.waiting.iter().any(|w| w.look <= now) {
             return None;
         }
         // One look is for all of them, and takes a tenth of the time at most.
-        if t.asked.is_none_or(|(_, good)| good <= now) {
+        if written || t.asked.is_none_or(|(_, good)| good <= now) {
             t.found = self.found(lane);
             let took = now.elapsed();
             let good = Instant::now() + (took * 10).max(Duration::from_millis(100));
@@ -165,11 +173,16 @@ impl<'a> Runtime<'a, '_> {
         let t = &mut *t;
         for i in 0..t.waiting.len() {
             let w = &mut t.waiting[i];
-            if w.look > now || w.parked > asked {
+            if w.parked > asked {
                 continue;
             }
             let f = t.found.get(&w.lane).cloned().unwrap_or_default();
-            let news = f.answer > w.since
+            let written = std::mem::replace(&mut w.wrote, wrote) != wrote && f.case;
+            if w.look > now && !written {
+                continue;
+            }
+            let news = written
+                || f.answer > w.since
                 || (f.due > 0 && f.due != w.due)
                 || (!f.heard.is_empty() && f.heard != w.heard);
             if !news && f.told && !f.lock {
@@ -203,7 +216,9 @@ impl<'a> Runtime<'a, '_> {
             let t = looks.table();
             if t.busy == 0 {
                 looks.bell.notify_all();
-                return None;
+                drop(t);
+                // What the last of them wrote as it ended.
+                return self.ready(looks, lane);
             }
             let now = Instant::now();
             let next = t.waiting.iter().map(|w| w.look.max(now) - now).min();
@@ -255,6 +270,7 @@ impl<'a> Runtime<'a, '_> {
                         continue;
                     }
                     let f = all.entry(l).or_default();
+                    f.case |= e["data"]["reads"]["case"].is_array();
                     match *kind {
                         "lock.waiting" | "until.waiting" => f.lock = true,
                         _ => f.told = true,

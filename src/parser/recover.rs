@@ -121,12 +121,14 @@ fn all(
             // taken out.
             || (!holes.is_empty() && (e.contains(AWAITS_NONE) || e.contains(CALLS_NONE)));
         // Nothing begins with a text or a sign: it is what is left of a line
-        // that was taken out. So is what follows a block closed too soon.
+        // that was taken out. So is what follows a block closed too soon, and
+        // the next branch of a `parallel` or a `race` whose first one was.
+        let goes_on = matches!(&toks[at].tok, Tok::Ident(w) if w == "and" || w == "or");
         let rest = at == from
             && holes.iter().any(|h| {
                 h.span.1 <= toks[at].start
                     && (at == 0 || toks[at - 1].start < h.span.0)
-                    && (h.shut || !matches!(toks[at].tok, Tok::Ident(_)))
+                    && (h.shut || goes_on || !matches!(toks[at].tok, Tok::Ident(_)))
             });
         // A word changed over with the `}` before it leaves the rest of its
         // line behind that bracket: `test } "a name" {`.

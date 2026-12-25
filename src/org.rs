@@ -120,6 +120,7 @@ fn member_json(m: &Member) -> Value {
         // Notes several workflows keep, and which read them.
         "shared_notes": f.shared_notes.iter().map(|n| json!({
             "name": n.name,
+            "per_run": n.per_run,
             "notes": n.notes.iter().map(|x| x.name.clone()).collect::<Vec<_>>(),
             "read_by": f.workflows.iter().filter(|w| w.body.shared.contains(&n.name)).map(|w| w.name.clone()).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
@@ -274,9 +275,13 @@ pub fn text(ws: &Workspace) -> String {
         }
         for n in m["shared_notes"].as_array().into_iter().flatten() {
             out.push_str(&format!(
-                "  notes:     {} ({}), shared by {}\n",
+                "  notes:     {} ({}), {} {}\n",
                 n["name"].as_str().unwrap_or(""),
                 names(&n["notes"]).join(", "),
+                match n["per_run"] == true {
+                    true => "each run's own, in",
+                    false => "shared by",
+                },
                 match names(&n["read_by"]) {
                     r if r.is_empty() => "no workflow".to_string(),
                     r => r.join(", "),

@@ -416,7 +416,7 @@ The settings, one by one:
 | `autonomy: auto \| notify \| ask` | Whether a person is told, or asked, before each task runs. See [Autonomy rules](ch09-03-autonomy.md). |
 | `budget { credits: N  time: D }` | A ceiling for this workflow: `credits` counts model turns, `time` the time spent in turns and tool calls. |
 | `access { run: ...  watch: ...  decide: ... }` | Which roles may start the workflow, follow it, and answer its questions; and, where it differs, who may stop it or pass its work on. See [Roles and `ask`](ch09-01-ask.md) and [Who sees it](ch11-08-people.md#who-sees-it-and-who-may-meddle). |
-| `person: clerk(handler)` | Every question to a clerk is for this person, unless it names somebody. See [Work given to people](ch11-08-people.md#who-the-people-are). |
+| `person: clerk(handler)` | Every question to a clerk is for this person, unless it names somebody. So are those of the workflows it plays. See [Work given to people](ch11-08-people.md#who-the-people-are). |
 | `on fail { ... }` | What happens when a task inside runs out of attempts: here, one more try, then the owner is told and the run stops. See [`on fail`](ch10-01-on-fail.md). |
 
 A few more settings make a workflow start on its own or keep things between

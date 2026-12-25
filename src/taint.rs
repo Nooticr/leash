@@ -1958,17 +1958,7 @@ impl<'f> Taint<'f> {
                 Step::Run(r) => self.run(r),
                 Step::Ask(a) => {
                     for (role, p) in a.named() {
-                        let Some(e) = &p.who else { continue };
-                        let v = self.ev(e, &mut vec![]);
-                        if let Some(o) = self.whole(&v).origin() {
-                            self.err(
-                                a.line,
-                                format!(
-                                    "`ask {}({})`: who is asked is named by untrusted text ({o}), and text someone outside the program wrote must not choose who decides: pick the name among the program's own, or say why it is safe with `.vouch(\"...\")`",
-                                    role, p.src
-                                ),
-                            );
-                        }
+                        self.asked_of(role, p, a.line);
                     }
                     self.bind(&a.out_name, V::clean(Some(a.out_type.clone())));
                     let key = crate::expr::work_key(&a.out_name);
@@ -2191,8 +2181,26 @@ impl<'f> Taint<'f> {
         }
     }
 
+    /// Who is asked is named by the program, and by no stranger.
+    fn asked_of(&mut self, role: &str, p: &crate::ast::AskedOf, line: usize) {
+        let Some(e) = &p.who else { return };
+        let v = self.ev(e, &mut vec![]);
+        if let Some(o) = self.whole(&v).origin() {
+            self.err(
+                line,
+                format!(
+                    "`ask {}({})`: who is asked is named by untrusted text ({o}), and text someone outside the program wrote must not choose who decides: pick the name among the program's own, or say why it is safe with `.vouch(\"...\")`",
+                    role, p.src
+                ),
+            );
+        }
+    }
+
     fn run(&mut self, r: &Run) {
         self.line = r.line;
+        for (role, p) in crate::ast::named_in(&r.whom) {
+            self.asked_of(role, p, r.line);
+        }
         let vals: Vec<V> = r.args.iter().map(|a| self.ev(a, &mut vec![])).collect();
         let Some(target) = self.f.workflow(&r.target) else {
             let mut t = T::default();

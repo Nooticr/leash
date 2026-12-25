@@ -310,7 +310,7 @@ stopped is wound up as a run that is [cancelled](ch15-01-runs.md#stopping-a-run-
 - A workflow under way in it plays its `undo` and its `on cancel`: the expert is called off.
 - A call that does something and has been sent is waited for: what it did, it did.
 - What the branch would have made is `none`, all of it, and the compiler knows: `cents` is an `Int?`. A
-  branch that comes `after` it is played all the same; `after 2 of` does not count it.
+  branch that comes `after` it is played all the same, at once where the one it waited for had not begun yet; `after 2 of` does not count it.
 
 A loop is stopped with all its items in the same way: `parallel asked { for … parallel 10 { … } }` and `stop asked`.
 The step may stand anywhere inside another branch, in an `if`, a loop or a `parallel` of its own. A branch that had ended

@@ -1145,6 +1145,11 @@ pub struct Runtime<'a, 'h> {
     flows: Vec<String>,
     /// What `access` says of the workflows being played, the outermost first.
     accesses: Vec<&'a crate::ast::Access>,
+    /// `person: clerk(handler)` of the workflows around: whom a question to
+    /// that role is for, where it does not say.
+    whom: Vec<(String, Value)>,
+    /// The locks held around these steps, by their slots.
+    held: Vec<String>,
     /// (limit, spent) for every enclosing workflow that set a budget.
     budgets: Vec<Arc<Mutex<Spend>>>,
     till: Arc<Mutex<()>>,
@@ -1175,6 +1180,8 @@ pub struct Runtime<'a, 'h> {
     note_versions: Arc<Mutex<HashMap<String, u64>>>,
     /// Held while a note is written and its line put on the journal.
     noting: Arc<Mutex<()>>,
+    /// The notes that are this run's alone (`notes claim per run`).
+    case: Arc<notes::Case>,
     /// The steps that hold a lock, or wait for one, now.
     active: hold::Active,
     /// How long a step waits for a lock here before the run is parked on its
@@ -1399,6 +1406,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             decide: vec![vec![]],
             flows: vec![],
             accesses: vec![],
+            whom: vec![],
+            held: vec![],
             budgets: vec![],
             round_reads: vec![],
             judge_turns: vec![],
@@ -1424,6 +1433,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             holder: String::new(),
             note_versions: Default::default(),
             noting: Default::default(),
+            case: Default::default(),
             active: Default::default(),
             stay_ms: 3_600_000,
             wanted: None,
@@ -1749,6 +1759,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             decide: self.decide.clone(),
             flows: self.flows.clone(),
             accesses: self.accesses.clone(),
+            whom: self.whom.clone(),
+            held: self.held.clone(),
             budgets: self.budgets.clone(),
             till: self.till.clone(),
             asking: self.asking.clone(),
@@ -1763,6 +1775,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // Its own: what another branch writes meanwhile it has not read.
             note_versions: self.versions_alone(),
             noting: self.noting.clone(),
+            case: self.case.clone(),
             active: self.active.clone(),
             stay_ms: self.stay_ms,
             wanted: self.wanted,
@@ -2114,6 +2127,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
         }
         self.fresh = self.journal.with(|j| j.events.is_empty());
+        self.case_taken_up();
         // What the workflow kept for this run, as it stands when the run
         // begins. It goes on the run's first line with the version of each
         // note: a run played again reads it from there, and a run that
@@ -2998,16 +3012,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
         decls: &[crate::ast::NoteDecl],
         prefix: &str,
     ) -> Result<serde_json::Map<String, Value>, String> {
-        let board = self.board.clone().expect("set when the run began");
-        let held = crate::board::kept(
-            &*board,
-            "",
-            &crate::keep::Op::Notes {
-                workflow: holder.to_string(),
-            },
-            self.clock(),
-        )
-        .map_err(|m| format!("the notes of `{holder}`: {m}"))?;
+        let of = crate::keep::Op::Notes {
+            workflow: holder.to_string(),
+        };
+        let set = (!prefix.is_empty()).then_some(holder);
+        let held = self
+            .kept_where(set, "", &of)
+            .map_err(|m| format!("the notes of `{holder}`: {m}"))?;
         let mut out = serde_json::Map::new();
         for n in decls {
             let n_held = held
@@ -3058,6 +3069,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             return Ok(());
         }
         let what = match &k.op {
+            // Nor is the data of its own case.
+            KeepOp::Note { set: Some(set), .. } if self.file.per_run(set) => return Ok(()),
             KeepOp::Note { set: Some(set), .. } => Wrote::Notes(set),
             // What a run keeps for itself is no other's to begin on, and a
             // memory tells of each record it is written.
@@ -3170,7 +3183,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     start,
                     run: self.run_id.clone(),
                 };
-                let res = crate::board::kept(&*board, &key, &op, self.clock()).map_err(&fail)?;
+                let res = self.kept_where(set.as_deref(), &key, &op).map_err(&fail)?;
                 // What the note holds is held to its type once added to.
                 conform(&res["value"], &decl.ty, self.file).map_err(&fail)?;
                 self.emit(
@@ -3182,6 +3195,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         let mut d = json!({"note": full, "add": add, "value": v, "now": res["value"], "version": res["version"], "def": k.def});
                         if let Some(s) = set {
                             d["shared"] = json!(s);
+                            if self.file.per_run(s) {
+                                d["per_run"] = json!(true);
+                            }
                         }
                         d
                     },
@@ -5276,6 +5292,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }
                     let a = format!("{addr}.{}{idx}", r.num);
                     let p = format!("{path}/{}{idx}", target.name);
+                    let around_it = self.whom.len();
+                    for (role, people) in &r.whom {
+                        let who = self.asked_of(role, people);
+                        let who =
+                            who.map_err(|m| Stop::Failed(format!("`run {}`: {m}", r.target)))?;
+                        self.whom.push((role.clone(), who));
+                    }
                     // A workflow run by name sees its arguments, not its caller's scope.
                     let saved = std::mem::replace(&mut self.scopes, vec![scope]);
                     // Called for an item, all it is given is that item's.
@@ -5306,6 +5329,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         )
                     });
                     let res = self.workflow(target, &a, &p);
+                    self.whom.truncate(around_it);
                     if let Some(of) = loops {
                         (self.rounds, self.round_reads, self.round_measures) = of;
                     }
@@ -15401,8 +15425,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             false => &["provide"],
         };
         let after = s.timeout.as_ref().map(|(after, _)| after.as_str());
-        let of = std::slice::from_ref(&s.role);
-        self.ask(a, a, p, n, of, label, choices, context, after)
+        let of: Vec<String> = s.asked().map(|(r, _)| r.to_string()).collect();
+        self.ask(a, a, p, n, &of, label, choices, context, after)
     }
 
     /// What goes with a question: what it shows, whom it is for, what time
@@ -15432,8 +15456,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             context["backup"] = json!({"to": to, "after": after});
         }
         let whom = |m: String| Stop::Failed(format!("{p}: {m}"));
-        if !s.people.is_empty() {
-            context["people"] = self.asked_of(&s.role, &s.people).map_err(whom)?;
+        let around = |role: &str| self.whom.iter().any(|(r, _)| r == role);
+        if s.asked()
+            .any(|(role, people)| !people.is_empty() || around(role))
+        {
+            context["people"] = self.asked_all(s).map_err(whom)?;
         }
         for m in &s.moves {
             let whose = self.asked_of(&m.role, &m.people).map_err(whom)?;
@@ -15442,6 +15469,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Some(all) => all.push(one),
                 None => context["moves"] = json!([one]),
             }
+        }
+        // One that none of the program's people can answer, and that goes to
+        // nobody else in time, is not put.
+        let goes_on = s.backup.is_some() || !s.moves.is_empty();
+        let put = self.journal.recorded(a, "ask.waiting", key_of(&[a]));
+        if !goes_on && put.is_none() && self.halted().is_none() {
+            let roles: Vec<&str> = s.asked().map(|(r, _)| r).collect();
+            crate::staff::somebody(self.file, &roles, &context["people"]).map_err(whom)?;
         }
         for (k, long) in [("release", &s.release), ("suspend", &s.suspend)] {
             if let Some(long) = long {
@@ -15574,16 +15609,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         );
                     }
                     let why = scope::said(crate::journal::why_not(&ans));
+                    let by = said_no(s, &ans);
                     self.emit(
                         &a,
                         &p,
                         "ask.rejected",
                         0,
-                        json!({"reason": format!("rejected by {}{why}", s.role)}),
+                        json!({"reason": format!("rejected by {by}{why}")}),
                     );
                     // The person who said no knows.
                     self.heard();
-                    return Err(Stop::Failed(format!("{p}: rejected by {}{why}", s.role)));
+                    return Err(Stop::Failed(format!("{p}: rejected by {by}{why}")));
                 }
                 Value::Bool(true)
             } else if ans["answer"] == "reject" && optional {
@@ -15595,15 +15631,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // Declined by a person: the step ends, as a refused approval does. A run that
                 // would go on without the answer says so with an `on timeout` or a backup.
                 let why = scope::said(crate::journal::why_not(&ans));
+                let by = said_no(s, &ans);
                 self.emit(
                     &a,
                     &p,
                     "ask.rejected",
                     0,
-                    json!({"reason": format!("declined by {}{why}", s.role)}),
+                    json!({"reason": format!("declined by {by}{why}")}),
                 );
                 self.heard();
-                return Err(Stop::Failed(format!("{p}: declined by {}{why}", s.role)));
+                return Err(Stop::Failed(format!("{p}: declined by {by}{why}")));
             } else {
                 ans["value"].clone()
             };
@@ -15708,6 +15745,45 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             (_, v) => Ok(v),
         }
+    }
+
+    /// The people it names of that role, or whom `person:` of a workflow
+    /// around says.
+    fn asked_as(&mut self, role: &str, people: &'a [crate::ast::AskedOf]) -> Result<Value, String> {
+        let around = self.whom.iter().rev().find(|(r, _)| r == role);
+        match around.filter(|_| people.is_empty()) {
+            Some((_, who)) => Ok(who.clone()),
+            None => self.asked_of(role, people),
+        }
+    }
+
+    /// The people of every role it is put to. Where one names its people and
+    /// another does not, all of that other may answer: `any`.
+    fn asked_all(&mut self, s: &'a AskStep) -> Result<Value, String> {
+        let mut all = self.asked_as(&s.role, &s.people)?;
+        if s.also.is_empty() {
+            return Ok(all);
+        }
+        let none = |v: &Value| v.as_array().is_none_or(Vec::is_empty);
+        let mut any: Vec<&str> = none(&all["only"]).then_some(&*s.role).into_iter().collect();
+        for (role, people) in &s.also {
+            let one = self.asked_as(role, people)?;
+            if none(&one["only"]) {
+                any.push(role);
+            }
+            for k in ["only", "not"] {
+                let more = one[k].as_array().into_iter().flatten();
+                let more: Vec<Value> = more.cloned().collect();
+                all[k]
+                    .as_array_mut()
+                    .into_iter()
+                    .for_each(|a| a.extend(more.clone()));
+            }
+        }
+        if !none(&all["only"]) && !any.is_empty() {
+            all["any"] = json!(any);
+        }
+        Ok(all)
     }
 
     /// The people a question is for, by name: `{"only": ["ana"], "not":
@@ -16560,5 +16636,13 @@ fn rule_need(d: &Value, role: String) -> crate::policy_scope::Need {
         as_asked: false,
         rule: Some(rule),
         line: 0,
+    }
+}
+
+/// The role of whoever said no: of several that were asked, the one that did.
+fn said_no<'s>(s: &'s AskStep, answer: &'s Value) -> &'s str {
+    match (answer["by"].as_str(), s.also.is_empty()) {
+        (Some(by), false) if !by.is_empty() => by,
+        _ => &s.role,
     }
 }

@@ -2045,12 +2045,12 @@ pub fn facts(file: &File) -> Facts {
                         });
                     }
                 }
-                Step::Ask(a) => f.asks.push(Asks {
+                Step::Ask(a) => f.asks.extend(a.asked().map(|(role, _)| Asks {
                     workflow: wf.to_string(),
-                    role: a.role.clone(),
+                    role: role.to_string(),
                     label: a.label.clone().unwrap_or_default(),
                     line: a.line,
-                }),
+                })),
                 Step::Run(r) => f
                     .runs
                     .entry(wf.to_string())

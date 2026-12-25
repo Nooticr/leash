@@ -289,7 +289,7 @@ signal **once**, however often it is played:
 
 - Signals are kept in an inbox, the folder `signals/` beside the journals,
   for seven days, one file per signal id. `signal pallet: Pallet kept 30d` keeps those of one signal for longer, or less long
-  (from 1h to 3650d): a pallet may come weeks before the truck.
+  (from 1h to 3650d): a pallet may come weeks before the run is ready to wait for it.
 - A run takes a signal by writing `signal.received`, with the signal whole,
   on its own journal. That line is the commit. A run killed before it takes
   the signal when played again; one killed after reads the signal from its
@@ -434,10 +434,12 @@ wait until <condition> timeout <duration> [-> <name>]
 
 - **What it can wait for** is what the program keeps between its runs and any of them may change:
   a [note](ch12-03-notes.md) (`shop.mugs`), one of the team's
-  [figures](ch11-04-figures.md) (`margin`), how an item of a queue stands
+  [figures](ch11-04-figures.md) (`margin`), what is [remembered](ch12-01-memory.md) of a subject
+  (`(loans(id)?.margin ?? 100) < 85`; `loans(id)` is `none` until somebody writes of it), how an item of a queue stands
   (`fixes.status(id).state == "done"`), or how the whole queue does (`fixes.figures().open == 0`).
   The rest of the condition may read anything the run has. One that reads none of
   these is refused, since nothing could make it come true.
+- What a branch beside it works out is told with a note: `note desk.sum += x` there, `wait until desk.sum > 10` here.
 - If the condition holds already, there is no wait at all.
 - `timeout` is required, as for a signal: it may be worked out, and in a way of a `race`, or a branch that another one stops, it may be left out.
 - `-> held` names how it ended: `true`, or `false` when the time ran out. With no name, a wait

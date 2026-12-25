@@ -690,49 +690,65 @@ pub fn parse_condition(src: &str) -> PResult<Expr> {
     }
 }
 
-thread_local! {
-    /// The queues and rules the other files of the program declare, by every
-    /// name they may be written with: a step in one file may take from a
-    /// queue declared in another (`for r in public_reviews.ready`).
-    static ELSEWHERE: std::cell::RefCell<(std::collections::HashSet<String>, std::collections::HashSet<String>)> =
-        std::cell::RefCell::new(Default::default());
+/// The queues (`queue name:`), rules (`rule name(`) and memories (`memory
+/// name:`) of some files, by every name they may be written with.
+#[derive(Debug, Clone, Default)]
+pub struct Declares {
+    pub queues: std::collections::HashSet<String>,
+    pub rules: std::collections::HashSet<String>,
+    pub memories: std::collections::HashSet<String>,
 }
 
-/// Says which queues and rules the program declares in all its files, for
-/// the files read next; cleared by giving empty sets.
-pub fn declared_elsewhere(
-    queues: std::collections::HashSet<String>,
-    rules: std::collections::HashSet<String>,
-) {
-    ELSEWHERE.with(|e| *e.borrow_mut() = (queues, rules));
-}
-
-/// What `declared_elsewhere` last said, taken: put back with it.
-pub(crate) fn elsewhere_take() -> (
-    std::collections::HashSet<String>,
-    std::collections::HashSet<String>,
-) {
-    ELSEWHERE.with(|e| std::mem::take(&mut *e.borrow_mut()))
-}
-
-/// The queues (`queue name:`) and rules (`rule name(`) a file declares.
-pub fn queues_and_rules(src: &str) -> (Vec<String>, Vec<String>) {
-    let Ok(toks) = lex(src) else {
-        return (vec![], vec![]);
-    };
-    let mut q = vec![];
-    let mut r = vec![];
-    for w in toks.windows(3) {
-        if let (Tok::Ident(k), Tok::Ident(n)) = (&w[0].tok, &w[1].tok) {
-            if k == "queue" && w[2].tok == Tok::Sym(":") {
-                q.push(n.clone());
+impl Declares {
+    /// Those a file declares, as it writes them.
+    pub fn of(src: &str) -> Declares {
+        let mut out = Declares::default();
+        for w in lex(src).unwrap_or_default().windows(3) {
+            if let (Tok::Ident(k), Tok::Ident(n), Tok::Sym(s)) = (&w[0].tok, &w[1].tok, &w[2].tok) {
+                let of = match (k.as_str(), *s) {
+                    ("queue", ":") => &mut out.queues,
+                    ("rule", "(") => &mut out.rules,
+                    ("memory", ":") => &mut out.memories,
+                    _ => continue,
+                };
+                of.insert(n.clone());
             }
-            if k == "rule" && w[2].tok == Tok::Sym("(") {
-                r.push(n.clone());
+        }
+        out
+    }
+
+    /// And those of a file of `module`, by the names it gives them too.
+    pub fn add(&mut self, more: Declares, module: &str) {
+        for (from, to) in [
+            (more.queues, &mut self.queues),
+            (more.rules, &mut self.rules),
+            (more.memories, &mut self.memories),
+        ] {
+            for n in from {
+                if !module.is_empty() {
+                    to.insert(format!("{module}::{n}"));
+                }
+                to.insert(n);
             }
         }
     }
-    (q, r)
+}
+
+thread_local! {
+    /// What the other files of the program declare: a step in one file may
+    /// take from a queue declared in another (`for r in public_reviews.ready`).
+    static ELSEWHERE: std::cell::RefCell<Declares> = std::cell::RefCell::new(Declares::default());
+}
+
+/// Says what the program declares in all its files, for the files read next;
+/// cleared by giving nothing.
+pub fn declared_elsewhere(all: Declares) {
+    ELSEWHERE.with(|e| *e.borrow_mut() = all);
+}
+
+/// What `declared_elsewhere` last said, taken: put back with it.
+pub(crate) fn elsewhere_take() -> Declares {
+    ELSEWHERE.with(|e| std::mem::take(&mut *e.borrow_mut()))
 }
 
 pub fn parse_file(src: &str) -> PResult<File> {
@@ -1907,15 +1923,30 @@ impl<'s> Parser<'s> {
                 self.lock_decl(&mut f)?;
             } else if self.is_kw("notes")
                 && matches!(self.peek_n(1), Tok::Ident(_))
-                && matches!(self.peek_n(2), Tok::Sym("{"))
+                && (matches!(self.peek_n(2), Tok::Sym("{"))
+                    || matches!(self.peek_n(2), Tok::Ident(w) if w == "per"))
             {
                 // `notes care { last_run: Text = "" }`: notes every workflow
                 // may read and write, under a name.
                 let line = self.line();
                 self.bump();
                 let name = self.ident()?;
+                // `notes claim per run { … }`: each run has its own.
+                let per_run = self.eat_kw("per");
+                if per_run && !self.eat_kw("run") {
+                    let of = match self.peek() {
+                        Tok::Ident(w) => w.clone(),
+                        _ => "customer".into(),
+                    };
+                    return self.stop(&format!("notes are one set for the whole program (`notes {name} {{ … }}`) or one for each run (`notes {name} per run {{ … }}`). What the program keeps of each {of}, whichever run it is, is a memory: `memory {name}: <a type> by {of}`"));
+                }
                 let notes = self.note_fields()?;
-                f.shared_notes.push(SharedNotes { name, notes, line });
+                f.shared_notes.push(SharedNotes {
+                    name,
+                    notes,
+                    per_run,
+                    line,
+                });
             } else if self.is_kw("signal") && matches!(self.peek_n(1), Tok::Ident(_)) {
                 self.file_signal(&mut f)?;
             } else if self.is_kw("team") && matches!(self.peek_n(1), Tok::Sym("{")) {
@@ -7935,6 +7966,9 @@ impl<'s> Parser<'s> {
             params.iter().map(|p| p.name.clone()).collect(),
             top,
         ));
+        if let Some(why) = self.another_of_that_name(&params) {
+            return self.stop(&why);
+        }
         let body = self.body();
         self.inside.pop();
         self.out_types.pop();
@@ -8929,7 +8963,7 @@ impl<'s> Parser<'s> {
     }
 
     fn body(&mut self) -> PResult<Body> {
-        let around = std::mem::take(&mut self.persons);
+        let around = self.persons.clone();
         // What one workflow skips is no matter of the next one.
         let gone = self.gone.clone();
         let read = self.body_of();
@@ -8942,6 +8976,7 @@ impl<'s> Parser<'s> {
         let mut b = Body::default();
         let mut n = 0usize;
         let mut frame = String::new();
+        let began = self.line();
         while !self.is_sym("}") {
             let (at, steps_before) = (self.pos, b.steps.len());
             if self.setting("label")? {
@@ -8959,10 +8994,15 @@ impl<'s> Parser<'s> {
                         "line {line}: `person` says who, in brackets: `person: {role}(handler)`"
                     ));
                 }
-                if self.persons.iter().any(|(r, ..)| *r == role) {
-                    return Err(format!("line {line}: `person: {role}(...)` is said twice"));
+                // One written in place has those of the one around it, but
+                // where it says so itself.
+                match self.persons.iter().position(|(r, ..)| *r == role) {
+                    Some(i) if self.persons[i].2 >= began => {
+                        return Err(format!("line {line}: `person: {role}(...)` is said twice"));
+                    }
+                    Some(i) => self.persons[i] = (role, people, line),
+                    None => self.persons.push((role, people, line)),
                 }
-                self.persons.push((role, people, line));
             } else if self.is_kw("agent") && matches!(self.peek_n(1), Tok::Sym(":")) {
                 let line = self.line();
                 self.bump();
@@ -10078,6 +10118,14 @@ impl<'s> Parser<'s> {
             match crate::failure::FailKind::parse(&name) {
                 Some(k) if !kinds.contains(&k) => kinds.push(k),
                 Some(_) => return Err(format!("line {line}: `on fail` names `{name}` twice")),
+                None if ["skip", "retry", "abort", "notify", "escalate"]
+                    .contains(&name.as_str()) =>
+                {
+                    return Err(format!(
+                        "line {line}: what is done when it fails stands in brackets: `on fail {{ {name} ... }}`; before them, the kinds of failure it is for ({})",
+                        crate::failure::FailKind::names()
+                    ));
+                }
                 None => {
                     let hint = crate::check::near(
                         &name,
@@ -10627,6 +10675,7 @@ impl<'s> Parser<'s> {
             background,
             again: false,
             deeper: false,
+            whom: self.whom(),
         };
         match self.is_sym("{") && !background {
             true => self.run_or_none(run),
@@ -11471,8 +11520,9 @@ impl<'s> Parser<'s> {
         Ok(Some((long, said, false)))
     }
 
-    /// Takes `fixes.status(id)` and `fixes.figures()` out of a condition, and
-    /// puts a name in the place of each. `each`: the names a lambda gives.
+    /// Takes `fixes.status(id)`, `fixes.figures()` and `loans(id)` out of a
+    /// condition, and puts a name in the place of each. `each`: the names a
+    /// lambda gives.
     fn queue_reads(
         &self,
         e: &mut Expr,
@@ -11487,6 +11537,10 @@ impl<'s> Parser<'s> {
                 (Expr::Var(q), "figures", []) if self.is_queue(q) => Some((q.clone(), None)),
                 _ => None,
             },
+            Expr::Rule(m, args) => match args.as_slice() {
+                [key] if self.is_memory(m) => Some((m.clone(), Some(key.clone()))),
+                _ => None,
+            },
             _ => None,
         };
         if let Some((queue, key)) = of {
@@ -11494,7 +11548,13 @@ impl<'s> Parser<'s> {
             if let Some(k) = &key {
                 crate::expr::reads(k, &mut vec![], &mut read);
             }
-            if let Some(x) = read.iter().find(|n| each.contains(n)) {
+            let one = read.iter().find(|n| each.contains(n));
+            if let Some(x) = one.filter(|_| self.is_memory(&queue)) {
+                return Err(format!(
+                    "`{queue}(...)` is read once each time this is asked, so its key cannot be `{x}`, one of a list: wait for each, `for {x} in ... parallel 10 {{ wait until {queue}({x}) != none timeout 3d }}`"
+                ));
+            }
+            if let Some(x) = one {
                 return Err(format!(
                     "`{queue}.status(...)` is read once each time this is asked, so its key cannot be `{x}`, one of a list: wait for each, `for {x} in ... parallel 10 {{ wait until {queue}.status({x}).state == \"done\" timeout 3d }}`, or for all of the queue, `{queue}.figures().open == 0`"
                 ));
@@ -12294,6 +12354,7 @@ impl<'s> Parser<'s> {
             background: false,
             again: false,
             deeper: false,
+            whom: self.whom(),
         });
         Ok(self.side_by_side(vec![run, Step::Seq(between)], line, start))
     }
@@ -12375,6 +12436,7 @@ impl<'s> Parser<'s> {
             background: true,
             again: true,
             deeper: false,
+            whom: vec![],
         }))
     }
 
@@ -12907,12 +12969,20 @@ impl<'s> Parser<'s> {
 
     /// Whether `name` is declared a queue anywhere in the file being read.
     fn is_queue(&self, name: &str) -> bool {
-        ELSEWHERE.with(|e| e.borrow().0.contains(name))
-            || self.all_tokens().windows(3).any(|w| {
-                matches!(&w[0].tok, Tok::Ident(k) if k == "queue")
-                    && matches!(&w[1].tok, Tok::Ident(q) if q == name)
-                    && w[2].tok == Tok::Sym(":")
-            })
+        ELSEWHERE.with(|e| e.borrow().queues.contains(name)) || self.declares("queue", name)
+    }
+
+    /// Whether `name` is what the program remembers.
+    fn is_memory(&self, name: &str) -> bool {
+        ELSEWHERE.with(|e| e.borrow().memories.contains(name)) || self.declares("memory", name)
+    }
+
+    fn declares(&self, word: &str, name: &str) -> bool {
+        self.all_tokens().windows(3).any(|w| {
+            matches!(&w[0].tok, Tok::Ident(k) if k == word)
+                && matches!(&w[1].tok, Tok::Ident(q) if q == name)
+                && w[2].tok == Tok::Sym(":")
+        })
     }
 
     /// Whether the token `k` further on, on the line of the one before it,
@@ -12957,7 +13027,7 @@ impl<'s> Parser<'s> {
 
     /// Whether `name` is declared a rule anywhere in the file being read.
     fn is_rule(&self, name: &str) -> bool {
-        ELSEWHERE.with(|e| e.borrow().1.contains(name))
+        ELSEWHERE.with(|e| e.borrow().rules.contains(name))
             || self.all_tokens().windows(3).any(|w| {
                 matches!(&w[0].tok, Tok::Ident(k) if k == "rule")
                     && matches!(&w[1].tok, Tok::Ident(q) if q == name)
@@ -13022,6 +13092,13 @@ impl<'s> Parser<'s> {
                 }
                 _ => return self.stop("`due in` takes a duration: `due in 2d`"),
             }
+        } else if self.is_kw("by") && !matches!(self.peek_n(1), Tok::Sym("." | "(" | "?")) {
+            self.bump();
+            let date = self.date_lit().map(|d| Expr::Lit(serde_json::json!(d)));
+            Due::At(match date {
+                Some(date) => date,
+                None => self.expr()?,
+            })
         } else if let Some(date) = self.date_lit() {
             Due::At(Expr::Lit(serde_json::json!(date)))
         } else {
@@ -14050,16 +14127,55 @@ impl<'s> Parser<'s> {
         Ok(people)
     }
 
+    /// Where a workflow written in place takes an input called as one that
+    /// `person:` around it reads, its questions would go to somebody else.
+    fn another_of_that_name(&self, params: &[Param]) -> Option<String> {
+        self.persons.iter().find_map(|(role, people, _)| {
+            let mut read = vec![];
+            for e in people.iter().filter_map(|p| p.who.as_ref()) {
+                crate::expr::reads(e, &mut vec![], &mut read);
+            }
+            let n = read.iter().find(|n| params.iter().any(|p| p.name == **n))?;
+            Some(format!(
+                "`person: {role}(...)` of the workflow around reads `{n}`, and this one has an input of that name: give the input another name"
+            ))
+        })
+    }
+
+    /// Whom `person:` says a question to a role is for, here.
+    fn whom(&self) -> crate::ast::Whom {
+        let all = self.persons.iter();
+        all.map(|(role, people, _)| (role.clone(), people.clone()))
+            .collect()
+    }
+
+    /// One of the roles a question is put to: `clerk(case.handler)`.
+    fn asked_role(&mut self) -> PResult<(String, Vec<AskedOf>)> {
+        let role = self.ident()?;
+        let people = self.asked_of(&role)?;
+        let whom = self.persons.iter().find(|p| p.0 == role);
+        let people = match whom.filter(|_| people.is_empty()) {
+            Some((_, whom, _)) => whom.clone(),
+            None => people,
+        };
+        Ok((role, people))
+    }
+
     fn ask_step(&mut self) -> PResult<AskStep> {
         let line = self.line();
         let start = self.pos;
         self.expect_kw("ask")?;
-        let role = self.ident()?;
-        let mut people = self.asked_of(&role)?;
-        if let (true, Some((_, whom, _))) =
-            (people.is_empty(), self.persons.iter().find(|p| p.0 == role))
-        {
-            people = whom.clone();
+        let (role, people) = self.asked_role()?;
+        let mut also = vec![];
+        while self.eat_sym(",") {
+            let more = self.asked_role()?;
+            if more.0 == role || also.iter().any(|(r, _)| *r == more.0) {
+                return self.stop(&format!(
+                    "`{0}` is asked twice here: name its people once, `ask {0}(ana, handler)`",
+                    more.0
+                ));
+            }
+            also.push(more);
         }
         self.expect_sym("->")?;
         let out_name = self.ident()?;
@@ -14069,6 +14185,7 @@ impl<'s> Parser<'s> {
         let mut a = AskStep {
             role,
             people,
+            also,
             out_name,
             out_type,
             label: None,
@@ -14387,26 +14504,32 @@ impl<'s> Parser<'s> {
             }
             // What the agent that wrote the result is told besides the
             // judge's own reason.
-            let says = if self.is_kw("else") && matches!(self.peek_n(1), Tok::Str(_)) {
-                self.bump();
-                let raw = self.raw_string()?;
-                Some(self.parts(&raw, line)?)
-            } else {
-                None
-            };
+            let says = self.ensure_says("ensure", line)?;
             return Ok(Ensure::Judge(self.parts(&s, line)?, plain(&s), judge, says));
         }
         let (e, src) = self.expr_src()?;
         // In plain words, for the agent that must meet it and the person
         // who reads why it failed.
-        let says = if self.is_kw("else") && matches!(self.peek_n(1), Tok::Str(_)) {
+        let says = self.ensure_says("ensure", line)?;
+        Ok(Ensure::Expr(e, src, says))
+    }
+
+    /// `else "at most 400 words"`: why it is asked for, for whoever has to
+    /// meet it or reads that it was not.
+    fn ensure_says(&mut self, what: &str, line: usize) -> PResult<Option<Vec<Part>>> {
+        let (els, at) = (self.is_kw("else"), self.line());
+        let why = |t: &Tok| matches!(t, Tok::Str(_));
+        if els && why(self.peek_n(1)) {
             self.bump();
             let raw = self.raw_string()?;
-            Some(self.parts(&raw, line)?)
-        } else {
-            None
-        };
-        Ok(Ensure::Expr(e, src, says))
+            return Ok(Some(self.parts(&raw, line)?));
+        }
+        // `ensure ok "why"`, `ensure ok, "why"`, `ensure ok else fail "why"`.
+        let comma = self.is_sym(",") && why(self.peek_n(1));
+        if els || at == line && (why(self.peek()) || comma) {
+            return self.stop(&format!("`{what}` says why with `else`, and a text: `{what} <condition> else \"why it does not do\"`. Where the condition does not hold, that is what is said, with no `fail`"));
+        }
+        Ok(None)
     }
 
     /// `should note.words <= 400 else "at most 400 words"`: asked for, once
@@ -14422,13 +14545,7 @@ impl<'s> Parser<'s> {
             return self.err("a `should` of a task is a condition the engine works out (`should note.words <= 400`): what a judge would rather see is a `should` of a `rubric`");
         }
         let (e, src) = self.expr_src()?;
-        let says = if self.is_kw("else") && matches!(self.peek_n(1), Tok::Str(_)) {
-            self.bump();
-            let raw = self.raw_string()?;
-            Some(self.parts(&raw, line)?)
-        } else {
-            None
-        };
+        let says = self.ensure_says("should", line)?;
         Ok(Ensure::Should(e, src, says))
     }
 

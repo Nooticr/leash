@@ -360,12 +360,9 @@ fn what_has_no_end_is_refused() {
         &one("depth: 3  depth: 4", "run down(n - 1) -> r"),
         "says once",
     );
-    // The lock is held already by the one around it.
+    // The lock is held already by the one around it: it has it.
     let held = one("depth: 3", "hold desk { run down(n - 1) -> r }");
-    refused(
-        &held.replace("signal more", "lock desk\nsignal more"),
-        "it would wait for itself",
-    );
+    accepted(&held.replace("signal more", "lock desk\nsignal more"));
 }
 
 /// What comes from outside is untrusted however deep it goes.

@@ -3765,6 +3765,8 @@ impl<'a> Typer<'a> {
                         }
                         let why = crate::work::refused(self.f, &self.wf, n);
                         self.err(line, why);
+                        // Said once: nothing is known of what it would be.
+                        return None;
                     }
                     _ => self.err(
                         line,
@@ -6450,6 +6452,39 @@ impl<'a> Typer<'a> {
         }
     }
 
+    /// One of the people a question is for: a name, or a list of them.
+    fn asked_of(&mut self, role: &str, p: &crate::ast::AskedOf, scopes: &mut Scopes, line: usize) {
+        let Some(e) = &p.who else { return };
+        let got = self.expr(e, scopes, &mut vec![], line);
+        // Nobody named would be anybody of the role: that is said.
+        if let (false, Some(Type::Optional(_))) = (p.not, &got) {
+            self.err(
+                line,
+                format!(
+                    "`{0}` may be none, and then nobody is named: say who is asked instead, `{0} ?? \"{1}\"` for anyone who is `{1}`, or a person's name",
+                    p.src, role
+                ),
+            );
+            return;
+        }
+        let bare = |t: &Type| match t {
+            Type::Optional(t) => (**t).clone(),
+            t => t.clone(),
+        };
+        match got.as_ref().map(bare) {
+            None | Some(Type::Text) => {}
+            Some(Type::List(t)) if *t == Type::Text => {}
+            Some(t) => self.err(
+                line,
+                format!(
+                    "`{}` is {}: who is asked is a name, or a list of names",
+                    p.src,
+                    article(&t)
+                ),
+            ),
+        }
+    }
+
     fn steps(&mut self, steps: &[Step], scopes: &mut Scopes, out: &Type, wf: &str) {
         for s in steps {
             self.wf = wf.to_string();
@@ -6669,6 +6704,9 @@ impl<'a> Typer<'a> {
             }
             Step::Run(r) => {
                 let target = self.f.workflow(&r.target);
+                for (role, p) in crate::ast::named_in(&r.whom) {
+                    self.asked_of(role, p, scopes, r.line);
+                }
                 for (i, a) in r.args.iter().enumerate() {
                     // What goes to an `Agent` input names an agent,
                     // given what that agent takes.
@@ -6701,35 +6739,7 @@ impl<'a> Typer<'a> {
                 }
                 self.pressing(&a.press, scopes, a.line);
                 for (role, p) in a.named() {
-                    let Some(e) = &p.who else { continue };
-                    let got = self.expr(e, scopes, &mut vec![], a.line);
-                    // Nobody named would be anybody of the role: that is said.
-                    if let (false, Some(Type::Optional(_))) = (p.not, &got) {
-                        self.err(
-                            a.line,
-                            format!(
-                                "`{0}` may be none, and then nobody is named: say who is asked instead, `{0} ?? \"{1}\"` for anyone who is `{1}`, or a person's name",
-                                p.src, role
-                            ),
-                        );
-                        continue;
-                    }
-                    let bare = |t: &Type| match t {
-                        Type::Optional(t) => (**t).clone(),
-                        t => t.clone(),
-                    };
-                    match got.as_ref().map(bare) {
-                        None | Some(Type::Text) => {}
-                        Some(Type::List(t)) if *t == Type::Text => {}
-                        Some(t) => self.err(
-                            a.line,
-                            format!(
-                                "`{}` is {}: who is asked is a name, or a list of names",
-                                p.src,
-                                article(&t)
-                            ),
-                        ),
-                    }
+                    self.asked_of(role, p, scopes, a.line);
                 }
                 if let Some(e) = &a.show {
                     self.expr(e, scopes, &mut vec![], a.line);
@@ -6925,6 +6935,12 @@ impl<'a> Typer<'a> {
                 let mut inner = scopes.clone();
                 inner.push(HashMap::new());
                 for l in &w.looks {
+                    if let (Some(key), Some(m)) = (&l.key, self.f.memory(&l.queue)) {
+                        self.subject(key, &format!("{}(...)", l.queue), scopes, w.line);
+                        let ty = Type::Optional(Box::new(m.ty.clone()));
+                        bind(&mut inner, &l.bind, Some(ty), None);
+                        continue;
+                    }
                     let of = match &l.key {
                         Some(key) => {
                             self.queue_key(&l.queue, key, scopes, w.line);
