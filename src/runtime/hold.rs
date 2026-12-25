@@ -673,6 +673,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     Making::Version => {
                         self.said_or(u, |me| Ok(Value::from(me.journal.with(|j| j.plan.clone()))))?
                     }
+                    Making::This => match self.host.given_whole(&u.name) {
+                        Some(said) => said,
+                        None => self.this_run(),
+                    },
                     Making::Setting => {
                         let var = self.eval(&u.args[0]).map_err(Stop::Failed)?;
                         let var = expr::text(&var);
@@ -915,6 +919,35 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Some(said) => Ok(said),
             None => make(self),
         }
+    }
+
+    /// What `this_run()` gives: read from the first line of the record, so
+    /// that a run taken up by a program with another version says still what
+    /// it began as.
+    fn this_run(&self) -> Value {
+        let (began, plan) = self.journal.with(|j| {
+            let first = j.of_kind("run.started").next();
+            let first = first.map(|e| (e["ts"].as_u64(), e["data"].clone()));
+            (first, j.plan.clone())
+        });
+        let (at, data) = began.unwrap_or_default();
+        let marks = &data["marks"];
+        let or = |v: &Value, other: Value| if v.is_null() { other } else { v.clone() };
+        let mut me = json!({
+            "id": self.own_id(),
+            "workflow": data["workflow"],
+            "started": crate::keep::stamp(at.unwrap_or_else(|| self.clock())),
+            "tags": or(&marks["tags"], json!([])),
+            "metadata": or(&marks["metadata"], json!({})),
+            "plan": plan,
+            "leash": crate::marks::LEASH,
+        });
+        for field in ["program", "version"] {
+            if marks[field].is_string() {
+                me[field] = marks[field].clone();
+            }
+        }
+        me
     }
 
     /// What chance is made from in a test, the same each time: what it is

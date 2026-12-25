@@ -1332,6 +1332,8 @@ pub struct Runtime<'a, 'h> {
     /// What a task with `best of`, a `sample` or media for its judges is in
     /// the middle of (see `Picking`).
     picking: Picking,
+    /// What the `run` about to be played says of itself.
+    facts: crate::ast::Facts,
     /// The task that says `reuse:` being played: its address, and the key
     /// its result is kept under.
     reuse: Option<(String, String)>,
@@ -1490,6 +1492,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             judge_inputs: Value::Null,
             last_vote: None,
             picking: Picking::default(),
+            facts: None,
             reuse: None,
             climbs: false,
             till: Arc::new(Mutex::new(())),
@@ -1988,6 +1991,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             judge_inputs: Value::Null,
             last_vote: None,
             picking: Picking::default(),
+            facts: None,
             reuse: None,
             climbs: false,
             skew_ms: self.skew_ms,
@@ -5091,6 +5095,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// shared notes are read.
     fn workflow_played(&mut self, wf: &'a Workflow, addr: &str, path: &str) -> R<Value> {
         let b = &wf.body;
+        let facts = self.facts.take();
         // Forked past: what it hands in was given, and it is not played.
         if let Some(v) = self.given_by_fork(addr) {
             return Ok(v);
@@ -5178,13 +5183,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             None => false,
         };
 
-        self.emit(
-            addr,
-            path,
-            "workflow.started",
-            0,
-            json!({"label": b.label, "frame": wf.frame}),
-        );
+        let mut said = json!({"label": b.label, "frame": wf.frame});
+        if let Some(facts) = facts {
+            said["metadata"] = Value::Object(*facts);
+        }
+        self.emit(addr, path, "workflow.started", 0, said);
         self.around(true, Target::Workflow, addr, path);
         let depth = self.frames.len();
         if self.debug.is_some() {
@@ -5861,6 +5864,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             std::mem::replace(&mut self.round_measures, measures),
                         )
                     });
+                    self.facts = r.metadata.clone();
                     let res = self.workflow(target, &a, &p);
                     self.whom.truncate(around_it);
                     if let Some(of) = loops {

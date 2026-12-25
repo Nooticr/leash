@@ -248,7 +248,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             self.emit(&at, p, "wait.done", 0, json!({"why": "answer"}));
             if out.is_some() {
                 self.host.tool_was_late(&full, &args);
-                let called = json!({"tool": full, "args": args, "key": its});
+                let called = c.on_record(json!({"tool": full, "args": args, "key": its}));
                 self.emit(a, p, "tool.called", n, called);
                 let said = json!({"tool": full, "ok": false, "result": crate::quiet::LOST});
                 self.emit(a, p, "tool.returned", n, said);
@@ -266,7 +266,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     p,
                     "tool.called",
                     n,
-                    json!({"tool": full, "args": args, "key": its}),
+                    c.on_record(json!({"tool": full, "args": args, "key": its})),
                 );
                 self.emit(
                     a,
@@ -503,7 +503,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             p,
             "tool.called",
             n,
-            json!({"tool": full, "args": args, "key": key}),
+            c.on_record(json!({"tool": full, "args": args, "key": key})),
         );
         let began = Instant::now();
         let whole = crate::amount::Whole::when(true);

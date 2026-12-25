@@ -336,11 +336,12 @@ wall against them.)
 
 ```
 program shop.orders {
+  leash:    "2.8"
   version:  "1.4.0"
   title:    "Orders of the shop"
   summary:  "What is ordered, paid and sent."
   tags:     ["orders", "eu"]
-  metadata: { team: "payments", desk: 12, "on call": true }
+  metadata: { team: "payments", "on call": true, contacts: ["ana", "bo"], price: { eur: 1.5 } }
 }
 
 workflow refund(order: Text) -> Text {
@@ -348,6 +349,7 @@ workflow refund(order: Text) -> Text {
   version: "2.0.0"
   tags: ["money"]
   metadata: { team: "refunds" }
+  call find(order: order) -> o: Order { metadata: { desk: 12 } }
   task word -> word: Text { by: clerk  metadata: { cost: "care" }  goal: "Write to {order}"  … }
   …
 }
@@ -357,18 +359,22 @@ workflow refund(order: Text) -> Text {
 goes by, with a part before a dot where its names are kept apart
 (`shop.orders`); without it that is its folder's. Every line in it may be left
 out. `version` is three numbers (`"1.4.0"`, `"2.0.0-beta.1"`); `metadata` is
-whatever else you keep, each a text, a whole number or `true`/`false` written
-out. A workflow says a `version`, `tags` and `metadata` of its own: its tags
-are added to the program's, and the rest stands in the place of the
+whatever else you keep: texts, numbers, `true`, `false`, `none`, and lists and
+maps of them, written out. A tag is a word, or has a key: `tags: { region:
+"eu", desk: 12 }` is `region=eu` and `desk=12`. A workflow says a `version`,
+`tags` and `metadata` of its own: its tags are added to the program's, but for
+one whose key the program's has too, and the rest stands in the place of the
 program's. (Its title is its `label:`, and what it does its `///` lines.) A
-task says `metadata`.
+`task`, a `call` and a `run` say `metadata`.
 
 They are said to whoever looks after the program and whoever calls it:
 
-- a run keeps them as it began (`marks`): `leash runs --tag eu`,
-  `GET /runs?tag=eu`, and `GET /workflows`;
+- a run keeps them as it began (`marks`): `leash runs --tag eu`, `--tag
+  region=us` or `--tag region`, whatever it says, `GET /runs?tag=eu`, and
+  `GET /workflows`;
 - its trace has them as attributes (`leash.program.version`, `leash.tags`,
-  `leash.metadata.team`), a task's on the span of the task;
+  `leash.metadata.team`, `leash.metadata.price.eur`), a step's on the span of
+  that task, call or workflow;
 - `leash doc` begins with them;
 - the card and the OpenAPI document of an exposed workflow, its A2A card and
   the MCP server say the version, the title and the tags. `metadata` is not
@@ -378,6 +384,19 @@ They are said to whoever looks after the program and whoever calls it:
 run that waits goes on when only the version is new, and two programs with one
 version and different steps are still two plans. What an imported package says
 of itself is not said of the program.
+
+A run can read them: `let me = this_run()` gives a `ThisRun`, with the run's
+`id`, its `workflow`, when it `started` (UTC), the `program` and its `version`
+(a `Text?` each), its `tags` (a list of `Text`), its `metadata` (a `Json`), its
+`plan` (what `run_version()` gives) and the version of `leash` that plays it.
+It is a step, on record (`run.described`), and says what the run began as. In
+a test `given me = ThisRun { … }` says it.
+
+`leash: "2.8"` is the version of Leash the program is written for: one number
+to three. It is played by that version and the later ones, up to the next
+first number. An earlier Leash refuses it with that one error, whatever else
+it could not read in it; one with a later first number does too, until
+somebody has tried the program with it and changed the line.
 
 ### Packages: code from another repository
 
@@ -10661,6 +10680,8 @@ told, to speak of this run later. In a test `given me = "run-1"` says it.
 first of, that stands on each line of the journal, and that `GET /runs` gives as `plan` (`version.read`). Two runs with the same one were played by
 the same program, word for word. In a test `given v = "v1"` says it.
 
+`let me = this_run()` gives both at once, with what the program says of itself ([above](#what-a-program-says-it-is-program)).
+
 `let bucket = env("CLAIMS_BUCKET", "claims")` reads a variable of the machine, as a `Text`: what differs
 from one place the program runs in to the next. The second text stands for it where it is not set; with none, `leash run` and
 `leash serve` ask for the variable before they begin, and `leash doctor` lists it. It is read once and stands on the
@@ -11424,7 +11445,7 @@ overloaded"` what it had when it failed: what `work(draft).so_far` gives then.
 
 `signal` lines are sent one at a time, in the order written, each once the run waits
 again, so a `race` or a loop hears them in that order; and a run hears the signals it
-emits itself. `uuid()`, `random(a, b)`, `run_id()` and `run_version()` give the same each time a test is played.
+emits itself. `uuid()`, `random(a, b)`, `run_id()`, `run_version()` and `this_run()` give the same each time a test is played.
 
 A `when` is typed by what stands there: `tool send when block.at("text")?.text == "hi"` reads the
 `Json` the tool is given. An `expect` that reads the `result` of a run that is not done fails, and says how the run

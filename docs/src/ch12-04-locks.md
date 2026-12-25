@@ -549,7 +549,8 @@ again. `let n = random(1, 6)` draws a whole number between two, both included:
 a sample, a few seconds that keep a hundred runs from asking at once.
 `let q = random(questions)` draws one of a list. `let me = run_id()` is the name of the run itself, the one
 `leash status` and the server know it by. It is what you give an outside
-system that is to speak of this run later. (`run_version()`, made the same way, is the version of the program that the run is of.)
+system that is to speak of this run later. (`run_version()`, made the same way, is the version of the program that the run is of, and
+`this_run()` gives both, with [what the program says it is](ch15-03-versions.md#what-a-program-says-it-is).)
 
 *Listing 12-26: a question drawn from a list (main.leash)*
 

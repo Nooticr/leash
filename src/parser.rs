@@ -1851,14 +1851,17 @@ impl<'s> Parser<'s> {
         let mut out = vec![];
         for r in &self.aside {
             let first = &self.toks[r.start];
-            let Tok::Ident(word) = &first.tok else {
-                continue;
+            let word = match &first.tok {
+                Tok::Ident(word) => word.clone(),
+                // The braces of a step that hold nothing else.
+                Tok::Sym("{") => "{".to_string(),
+                _ => continue,
             };
             let before = (self.toks[..r.start].iter().rev())
                 .take_while(|t| t.line == first.line)
-                .filter(|t| matches!(&t.tok, Tok::Ident(w) if w == word))
+                .filter(|t| t.tok == first.tok)
                 .count();
-            out.push((first.line, word.clone(), before));
+            out.push((first.line, word, before));
         }
         out
     }
@@ -1892,6 +1895,32 @@ impl<'s> Parser<'s> {
             m.version = Some(v);
         } else if self.is_kw("tags")
             && matches!(self.peek_n(1), Tok::Sym(":"))
+            && matches!(self.peek_n(2), Tok::Sym("{"))
+        {
+            self.bump();
+            self.bump();
+            if !m.tags.is_empty() {
+                return twice("tags");
+            }
+            for (key, value) in self.facts("tags")? {
+                let value = match value {
+                    Value::String(s) => s,
+                    v @ (Value::Bool(_) | Value::Number(_)) => v.to_string(),
+                    _ => {
+                        return Err(format!(
+                            "line {line}: `tags: {{ {key}: ... }}`: what a run is found by is a word, a number, `true` or `false`; what holds more is `metadata`"
+                        ))
+                    }
+                };
+                if key.contains('=') || value.trim().is_empty() {
+                    return Err(format!(
+                        "line {line}: `tags: {{ {key}: ... }}`: a key without `=` in it, and a value: `tags: {{ region: \"eu\" }}`, found by `--tag region=eu`"
+                    ));
+                }
+                m.tags.push(format!("{key}={value}"));
+            }
+        } else if self.is_kw("tags")
+            && matches!(self.peek_n(1), Tok::Sym(":"))
             && matches!(self.peek_n(2), Tok::Sym("["))
         {
             self.bump();
@@ -1919,10 +1948,35 @@ impl<'s> Parser<'s> {
         {
             self.bump();
             self.bump();
-            self.bump();
             if !m.metadata.is_empty() {
                 return twice("metadata");
             }
+            m.metadata = self.facts("metadata")?;
+        } else {
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    /// `{ team: "payments", contacts: ["ana"], price: { eur: 1.5 } }`: what
+    /// `what` keeps, written out whole.
+    fn facts(&mut self, what: &str) -> PResult<Vec<(String, Value)>> {
+        match self.fact(what, "", 0)? {
+            Value::Object(all) => Ok(all.into_iter().collect()),
+            _ => self.err(&format!("`{what}` is a map of names and values")),
+        }
+    }
+
+    /// One value of them, at `at` (`price.eur`).
+    fn fact(&mut self, what: &str, at: &str, deep: usize) -> PResult<Value> {
+        let line = self.line();
+        if deep > 16 {
+            return Err(format!(
+                "line {line}: `{what}` goes more than 16 levels deep"
+            ));
+        }
+        if self.eat_sym("{") {
+            let mut all = serde_json::Map::new();
             while !self.eat_sym("}") {
                 let line = self.line();
                 let key = match self.peek().clone() {
@@ -1930,32 +1984,70 @@ impl<'s> Parser<'s> {
                     _ => self.ident()?,
                 };
                 self.expect_sym(":")?;
-                let minus = self.eat_sym("-");
-                let value = match self.peek().clone() {
-                    Tok::Str(_) if !minus => Value::String(self.label()?),
-                    Tok::Int(n) => {
-                        self.bump();
-                        Value::from(if minus { -n } else { n })
-                    }
-                    Tok::Ident(w) if !minus && matches!(w.as_str(), "true" | "false") => {
-                        self.bump();
-                        Value::Bool(w == "true")
-                    }
-                    _ => {
-                        return Err(format!(
-                            "line {line}: `metadata: {{ {key}: ... }}`: a text, a whole number, `true` or `false`, written out: it is said of the program and not worked out in a run"
-                        ))
-                    }
+                let at = match at.is_empty() {
+                    true => key.clone(),
+                    false => format!("{at}.{key}"),
                 };
-                if m.metadata.iter().any(|(k, _)| *k == key) {
-                    return Err(format!("line {line}: `metadata` says `{key}` twice"));
+                let value = self.fact(what, &at, deep + 1)?;
+                if all.insert(key, value).is_some() {
+                    return Err(format!("line {line}: `{what}` says `{at}` twice"));
                 }
-                m.metadata.push((key, value));
                 self.eat_sym(",");
             }
-        } else {
+            return Ok(Value::Object(all));
+        }
+        if self.eat_sym("[") {
+            let mut all = vec![];
+            while !self.eat_sym("]") {
+                all.push(self.fact(what, at, deep + 1)?);
+                if !self.eat_sym(",") {
+                    self.expect_sym("]")?;
+                    break;
+                }
+            }
+            return Ok(Value::Array(all));
+        }
+        let minus = self.eat_sym("-");
+        let value = match self.peek().clone() {
+            Tok::Str(_) if !minus => return Ok(Value::String(self.label()?)),
+            Tok::Int(n) => Some(Value::from(if minus { -n } else { n })),
+            Tok::Dec(n) => {
+                let n = if minus { format!("-{n}") } else { n };
+                serde_json::from_str(&n).ok()
+            }
+            Tok::Ident(w) if !minus => match w.as_str() {
+                "true" | "false" => Some(Value::Bool(w == "true")),
+                "none" => Some(Value::Null),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(value) = value else {
+            return Err(format!(
+                "line {line}: `{what}: {{ {at}: ... }}`: a text, a number, `true`, `false`, `none`, or a list (`[...]`) or a map (`{{ ... }}`) of them, written out: it is said of the program and not worked out in a run"
+            ));
+        };
+        self.bump();
+        Ok(value)
+    }
+
+    /// `metadata: { desk: "refunds" }` of a step, where it stands here: no
+    /// part of what the step does, nor of the plan.
+    fn step_facts(&mut self, into: &mut crate::ast::Facts, what: &str) -> PResult<bool> {
+        if !self.is_kw("metadata") {
             return Ok(false);
         }
+        let (line, mut m) = (self.line(), Marks::default());
+        if !self.marks(&mut m)? {
+            return Err(format!(
+                "line {line}: `metadata` of `{what}` is a map: `metadata: {{ desk: \"refunds\" }}`"
+            ));
+        }
+        if into.is_some() {
+            return Err(format!("line {line}: `{what}` says `metadata:` once"));
+        }
+        *into = Some(Box::new(m.facts()));
+        self.eat_sym(",");
         Ok(true)
     }
 
@@ -1979,9 +2071,22 @@ impl<'s> Parser<'s> {
                 p.title = Some(self.label()?);
             } else if self.setting("summary")? {
                 p.summary = Some(self.string()?.trim().to_string());
+            } else if self.is_kw("leash") && matches!(self.peek_n(1), Tok::Sym(":")) {
+                let (at, line) = (self.pos, self.line());
+                self.bump();
+                self.bump();
+                let v = self.label()?;
+                if p.leash.is_some() {
+                    return Err(format!("line {line}: `leash:` is said twice"));
+                }
+                if let Some(why) = crate::marks::unplayed(&v) {
+                    return Err(format!("line {line}: {why}"));
+                }
+                p.leash = Some(v);
+                self.aside.push(at..self.pos);
             } else if !self.marks(&mut p.marks)? {
                 return self.err(
-                    "a `program` says `version:`, `title:`, `summary:`, `tags:` and `metadata:`",
+                    "a `program` says `version:`, `title:`, `summary:`, `tags:`, `metadata:` and `leash:`, the version of Leash it is written for",
                 );
             }
             self.eat_sym(",");
@@ -9612,6 +9717,7 @@ impl<'s> Parser<'s> {
             within: None,
             quiet: None,
             shared: None,
+            metadata: None,
             line,
             num: next_num(&mut n),
             def: self.fingerprint(start),
@@ -10647,7 +10753,7 @@ impl<'s> Parser<'s> {
                 if b.calls.is_some() {
                     return Err(format!("line {line}: a workflow has `calls` once"));
                 }
-                let (on_fail, within, quiet) = self.call_policy("calls", "", line)?;
+                let (on_fail, within, quiet) = self.call_policy("calls", "", line, None)?;
                 if on_fail.as_deref().is_some_and(crate::failure::skips) {
                     return Err(format!(
                         "line {line}: `calls`: `skip` goes on without the answer, and each `call` says for itself whether it can (its type is `Text?` then): write it between that call's own braces"
@@ -11910,10 +12016,15 @@ impl<'s> Parser<'s> {
         what: &str,
         rest: &str,
         line: usize,
+        facts: Option<&mut crate::ast::Facts>,
     ) -> PResult<(Option<Vec<Action>>, Option<Within>, Option<Within>)> {
         let (mut held, mut within, mut quiet) = (None, None, None);
+        let (open, mut own) = (self.pos - 1, None);
         while !self.eat_sym("}") {
             if self.eat_sym(",") {
+                continue;
+            }
+            if facts.is_some() && self.step_facts(&mut own, what)? {
                 continue;
             }
             let silence = self.setting("quiet")?;
@@ -11937,7 +12048,14 @@ impl<'s> Parser<'s> {
             self.bump();
             self.fail_into(&mut held, &format!("`{what}`"), line)?;
         }
-        if held.is_none() && within.is_none() && quiet.is_none() {
+        let bare = held.is_none() && within.is_none() && quiet.is_none();
+        if let (Some(facts), Some(_)) = (facts, &own) {
+            // Braces that hold nothing else are no more than it is.
+            if bare {
+                self.aside.push(open..self.pos);
+            }
+            *facts = own;
+        } else if bare {
             return Err(format!(
                 "line {line}: `{what}`: nothing stands between its braces: leave them out, or say how long a call may take (`within: 20s`) and what it does when the tool fails (`on fail transient {{ retry 3 backoff 2s }}`)"
             ));
@@ -12558,6 +12676,7 @@ impl<'s> Parser<'s> {
             again: false,
             deeper: false,
             whom: self.whom(),
+            metadata: None,
         };
         match self.is_sym("{") && !background {
             true => self.run_held(run, n),
@@ -12574,6 +12693,9 @@ impl<'s> Parser<'s> {
         self.bump();
         let (mut acts, mut limit) = (None, None);
         while !self.eat_sym("}") {
+            if self.step_facts(&mut run.metadata, &what)? {
+                continue;
+            }
             if self.is_kw("within") {
                 if limit.is_some() {
                     return self.err(&format!("`{what}`: `within` is said twice"));
@@ -12596,6 +12718,11 @@ impl<'s> Parser<'s> {
             self.bump();
             self.bump();
             self.fail_into(&mut acts, &format!("`{what}`"), line)?;
+        }
+        // Braces that hold nothing but what it says of itself.
+        if acts.is_none() && limit.is_none() && run.metadata.is_some() {
+            self.aside.push(start..self.pos);
+            return Ok(Step::Run(run));
         }
         let Some(acts) = acts else {
             return Err(format!(
@@ -12783,8 +12910,14 @@ impl<'s> Parser<'s> {
         // What is done when it fails is no part of what it is: a run
         // under way keeps a call it made under another policy.
         let def = self.fingerprint(start);
+        let mut metadata = None;
         let (on_fail, within, quiet) = match self.eat_sym("{") {
-            true => self.call_policy(&format!("call {tool}"), "(...) -> x: Text", line)?,
+            true => self.call_policy(
+                &format!("call {tool}"),
+                "(...) -> x: Text",
+                line,
+                Some(&mut metadata),
+            )?,
             false => (None, None, None),
         };
         Ok(Step::Call(CallStep {
@@ -12796,6 +12929,7 @@ impl<'s> Parser<'s> {
             within,
             quiet,
             shared: None,
+            metadata,
             line,
             num,
             def,
@@ -13112,6 +13246,7 @@ impl<'s> Parser<'s> {
                 within: None,
                 quiet: None,
                 shared: None,
+                metadata: None,
                 line,
                 num: next_num(n),
                 def: self.fingerprint(start),
@@ -13142,6 +13277,7 @@ impl<'s> Parser<'s> {
                 within: None,
                 quiet: None,
                 shared: None,
+                metadata: None,
                 line,
                 num: next_num(n),
                 def: self.fingerprint(start),
@@ -13383,6 +13519,7 @@ impl<'s> Parser<'s> {
             Making::Length,
             Making::Run,
             Making::Version,
+            Making::This,
         ]
         .into_iter()
         .find(|w| self.is_kw(w.word()) && !self.has_fn(w.word()));
@@ -13394,6 +13531,10 @@ impl<'s> Parser<'s> {
         }) {
             for _ in 0..3 {
                 self.bump();
+            }
+            if what == Making::This {
+                let its = crate::marks::THIS.to_string();
+                self.asked.borrow_mut().insert(its);
             }
             return some(Step::Made(Made {
                 name,
@@ -13831,6 +13972,7 @@ impl<'s> Parser<'s> {
             within: None,
             quiet: None,
             shared: None,
+            metadata: None,
             line,
             num: next_num(n),
             def: self.fingerprint(start),
@@ -14664,6 +14806,7 @@ impl<'s> Parser<'s> {
             again: false,
             deeper: false,
             whom: self.whom(),
+            metadata: None,
         });
         Ok(self.side_by_side(vec![run, Step::Seq(between)], line, start))
     }
@@ -14746,6 +14889,7 @@ impl<'s> Parser<'s> {
             again: true,
             deeper: false,
             whom: vec![],
+            metadata: None,
         }))
     }
 

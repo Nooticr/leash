@@ -190,6 +190,10 @@ with either while one is changed for the other. `seal(…)`, `unseal(…)`, `sig
 
 **A program says what it is: `program shop.orders { version: "1.4.0"  title: "Orders"  tags: ["eu"]  metadata: { team: "payments" } }`.** ([What a program says it is](docs/src/ch15-03-versions.md#what-a-program-says-it-is)) A workflow
 has a `version:`, `tags:` and `metadata:` of its own, a task `metadata:`. A run keeps them (`leash runs --tag eu`, `GET /runs?tag=eu`), its trace has them as attributes, and OpenAPI, A2A and MCP say the version. None of it is in the plan.
+- `metadata` holds lists, maps, and numbers that are not whole. A `call` and a `run` say `metadata:` as well.
+- A tag may have a key, `tags: { region: "eu" }`: `leash runs --tag region=eu`, or `--tag region`.
+- `leash: "2.8"` says which Leash it is written for; an earlier one refuses it in one line.
+- `let me = this_run()` reads all of it in a run, with the run's id, workflow and start.
 
 **`schedule after 10m`, and schedules in seconds.** `schedule after 10m as robot` begins a run ten minutes after the last one has ended, however long that one
 took; `schedule every 10s as robot` is allowed now, where a minute was the least ([Starting on the clock](docs/src/ch11-03-watchers.md#starting-on-the-clock-schedule)).

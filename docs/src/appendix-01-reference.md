@@ -239,6 +239,7 @@ What to notice:
 | `random(a, b)`, `random(list)` | a whole number drawn between two, or one of a list; the same when the run is played again | [random()](#random) |
 | `run_id()` | the name of the run itself | [run_id()](#run_id) |
 | `run_version()` | the version of the program that the run is of | [run_version()](#run_version) |
+| `this_run()` | what a run knows of itself: its id, workflow, start, and what its program says it is | [this_run()](#this_run) |
 | `env("NAME")` | a setting of the machine, read once and kept on the run's record | [env()](#env) |
 | `seal(text, key: BOX_KEY)`, `unseal(sealed, key: BOX_KEY)` | a text only who holds the key can read, and the text again, or `none` | [seal(), unseal()](#seal-unseal) |
 | `sign(text, key: BOX_KEY)`, `signed(text, mark, key: BOX_KEY)` | a mark only who holds the key can make, and whether it is that mark | [sign(), signed()](#sign-signed) |
@@ -4192,6 +4193,7 @@ call <tool>(<input>: <value>, ...) [-> <name>: <type>]
 call <tool>(...) [-> <name>: <type>] {
   within: <duration>
   quiet: <duration>
+  metadata: { <name>: <value>, ... }
   on fail [<kind>] [when <condition>] { [retry <N | unlimited>] [backoff <duration> [by <N>] [up to <duration>] [jitter]] [wait <duration>] [notify <role> "<message>"] [abort | skip] }
 }
 calls { within: <duration>  quiet: <duration>  on fail … { … } }    // a setting of a workflow
@@ -4215,7 +4217,9 @@ while the service is busy (`tries:`) and the pauses between them included, and
 works](ch10-02-kinds.md#until-it-works-retry-unlimited)).
 `calls { … }` is the same for every `call` of the workflow that does not say it
 itself, without `skip` ([The same for every
-call](ch10-01-on-fail.md#the-same-for-every-call)).
+call](ch10-01-on-fail.md#the-same-for-every-call)). `metadata:` is said in the
+trace, on the span of the call ([What a program says it
+is](ch15-03-versions.md#what-a-program-says-it-is)).
 
 **Example.**
 
@@ -4237,6 +4241,7 @@ run <workflow>(<value>, <input>: <value>, ...) -> <name>
 run <workflow>(<values>) -> <name> { on fail { skip } }
 run <workflow>(<values>) -> <name> { on fail transient { retry 2 backoff 5s }  on fail { skip } }
 run <workflow>(<values>) -> <name> { within: <duration>  on fail { skip } }
+run <workflow>(<values>) -> <name> { metadata: { <name>: <value>, ... } }
 ```
 
 **Meaning.** Plays another workflow of the program inside this run and waits
@@ -4249,7 +4254,7 @@ When it fails, this run fails with it. With `{ on fail { skip } }` it goes on
 without: `<name>` is a `T?`, none when the workflow failed, and
 `work(<name>).failed` is why. What the workflow had done is taken back as its
 `undo`s say, and its own `on fail` is played: whom it tells and what its tasks try
-again is said there. A `retry` in the block plays the whole workflow again, as a [try](#try) does its steps, and `within: 10m` gives it so long each time, as `try within` does.
+again is said there. A `retry` in the block plays the whole workflow again, as a [try](#try) does its steps, and `within: 10m` gives it so long each time, as `try within` does. `metadata:` is said in the trace, on the span of the workflow.
 
 **Example.**
 
@@ -5664,6 +5669,29 @@ workflow report(what: Text) -> Text {
 ```
 
 [SPEC §8, A name nobody else has](https://github.com/nooticr/leash/blob/main/SPEC.md#a-name-nobody-else-has-uuid)
+
+### this_run()
+
+```leash,fragment
+let <name> = this_run()
+```
+
+**Meaning.** What a run knows of itself, as a `ThisRun`: `id` (what `run_id()` gives), `workflow`, `started` (UTC), `program` and `version` (a `Text?`
+each), `tags` (`List<Text>`), `metadata` (`Json`), `plan` (what `run_version()` gives) and `leash`, the version that plays it. What its [`program`](#program)
+and workflow say is as it was when the run began. A step of its own (`run.described`). In a test, `given me = ThisRun { … }` says it, every field of it.
+
+**Example.**
+
+```leash
+program shop.reports { version: "1.4.0" }
+
+workflow report(what: Text) -> Text {
+  let me = this_run()
+  return "{what}, by {me.program ?? "a program"} {me.version ?? ""}"
+}
+```
+
+[SPEC §1](https://github.com/nooticr/leash/blob/main/SPEC.md#what-a-program-says-it-is-program)
 
 ### env()
 
@@ -7487,14 +7515,18 @@ workflow digest(topic: Text = "the week") -> Text {
 
 ```leash,fragment
 program <name>.<name> {
+  leash: "2.8"
   version: "1.4.0"  title: "<text>"  summary: "<text>"
-  tags: ["<word>", ...]  metadata: { <name>: <text, whole number, true or false>, ... }
+  tags: ["<word>", ...] | { <key>: <text, number, true or false>, ... }
+  metadata: { <name>: <text, number, true, false, none, [...] or { ... }>, ... }
 }
 ```
 
 **Meaning.** What the program says it is, once, at the top of one of its files. Every line may be left out. A workflow may have a `version:`, `tags:` and `metadata:` of its own, a
-task `metadata:`. A run keeps them as it began: `leash runs --tag eu`, `GET /runs?tag=eu`, and attributes of its trace. `leash doc` and `GET /workflows` show them; the card, the OpenAPI
+`task`, a `call` and a `run` `metadata:`. A run keeps them as it began: `leash runs --tag eu`, `GET /runs?tag=eu`, and attributes of its trace. `leash doc` and `GET /workflows` show them; the card, the OpenAPI
 document, the A2A card and the MCP server say the version, title and tags. None of it is in the plan.
+A tag with a key is `region=eu`: `--tag region=eu` finds it, and `--tag region`; a workflow's stands in the place of the program's with the same key.
+`leash:` is the version of Leash it is written for: that one and the later ones play it, up to the next first number. Any other refuses it with one error.
 
 [SPEC §1](https://github.com/nooticr/leash/blob/main/SPEC.md#1-a-program)
 

@@ -366,7 +366,7 @@ program shop.orders {
   title:    "Orders of the shop"
   summary:  "What is ordered, paid and sent."
   tags:     ["orders", "eu"]
-  metadata: { team: "payments", desk: 12 }
+  metadata: { team: "payments", desk: 12, contacts: ["ana", "bo"] }
 }
 
 use roles { owner }
@@ -392,14 +392,64 @@ leash runs --tag money
 
 `GET /runs?tag=money` does the same on a server. The run's trace has them as
 attributes (`leash.program.version`, `leash.tags`, `leash.metadata.team`), so
-that the tool you send traces to can add up what a team's runs cost. A task may
-say `metadata: { ... }` too, for its own span. `leash doc` begins with the name,
+that the tool you send traces to can add up what a team's runs cost. A `task`, a
+`call` and a `run` may say `metadata: { ... }` too, for a span of their own:
+`call charge(order: id) -> r: Receipt { metadata: { cost: "card fees" } }`.
+What `metadata` holds may be a list or a map in its turn. `leash doc` begins with the name,
 the version and the summary, and the description of an exposed workflow
 (OpenAPI, A2A, MCP) says the version, the title and the tags. `metadata` is for
 you: callers are not told it.
 
 None of it is in the plan. A run that waits goes on when only the version is
 new.
+
+A tag may have a key. A workflow's then stands in the place of the program's
+with the same one, and runs are found by the key alone too:
+
+*Listing 15-11: tags with keys, and a run that reads what it is (region/main.leash)*
+
+```leash
+program shop.orders {
+  leash:   "2.8"
+  version: "1.4.0"
+  tags:    { region: "eu", tier: "gold" }
+}
+
+use roles { owner }
+
+workflow ship(order: Text) -> Text {
+  tags: { region: "us" }
+  let me = this_run()
+  return "{order}, sent by {me.program ?? "nobody"} {me.version ?? ""} ({me.tags.join(", ")})"
+}
+
+test "it says who sent it" {
+  run ship(order: "A7") as owner
+  expect result == "A7, sent by shop.orders 1.4.0 (tier=gold, region=us)"
+}
+```
+
+```bash
+leash runs --tag region=us
+```
+
+`--tag region` lists the runs that have a region, whichever it is. `this_run()`
+gives the run's `id`, `workflow`, `started`, `program`, `version`, `tags`,
+`metadata`, `plan` and `leash`, as they were when it began: what to print at the
+foot of a report, or to send with a request.
+
+### Which Leash it is written for
+
+`leash: "2.8"` says the version of Leash the program needs. A later one plays it,
+2.9 or 2.12, and an earlier one refuses it in one line instead of twenty errors
+about words it does not know:
+
+```text
+main.leash:2: this program is written for Leash 2.9 or later, and this is Leash 2.8.0: `leash --version` says which is installed, and a later one is to be put in its place
+```
+
+Leash 3 will refuse it too, for what the program says may mean something else
+there. Run its tests with the new version, then write `leash: "3"`.
 
 ## Pruning versions
 

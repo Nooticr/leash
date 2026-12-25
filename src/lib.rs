@@ -322,6 +322,7 @@ pub(crate) fn prepared(file: &mut ast::File, aside: &mut Vec<String>) -> Vec<Str
     errs.extend(endpoint::derive_types(file));
     errs.extend(others::derive_types(file));
     errs.extend(reply::derive_types(file));
+    errs.extend(marks::derive_types(file));
     // Types that take types, and the methods of each type, are in place
     // before anything reads them.
     errs.extend(generic::prepare(file));
@@ -846,6 +847,9 @@ fn merge_read(
         }
     }
     let _forget = Forget;
+    // Written for a later Leash: that is said, and nothing of what this one
+    // cannot read of it.
+    let mut too_new = None;
     {
         let mut files = vec![entry.clone()];
         if !alone {
@@ -855,6 +859,7 @@ fn merge_read(
         let mut all = parser::Declares::default();
         for f in files {
             let Ok(src) = read_source(&f) else { continue };
+            too_new = too_new.or_else(|| marks::too_new(&src).map(|w| (f.clone(), w)));
             let canon = f.canonicalize().unwrap_or(f.clone());
             let (module, _) = module_at(&canon);
             all.add(parser::Declares::of(&src), &module);
@@ -871,6 +876,9 @@ fn merge_read(
         };
         shown.to_string_lossy().to_string()
     };
+    if let Some((file, (line, why))) = too_new {
+        return Err(vec![format!("{}:{line}: {why}", shown_of(&file))]);
+    }
     let mut queue = vec![(entry.clone(), String::new())];
     let mut walked = false;
     loop {
@@ -2115,6 +2123,9 @@ fn name_models(file: &mut ast::File) -> Vec<String> {
 impl Program {
     /// One source, no imports.
     pub fn parse(src: &str) -> Result<Program, Vec<String>> {
+        if let Some((line, why)) = marks::too_new(src) {
+            return Err(vec![format!("line {line}: {why}")]);
+        }
         let mut file = parser::parse_file(src).map_err(|e| vec![e])?;
         if let Some(i) = file.imports.first() {
             return Err(vec![format!(

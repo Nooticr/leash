@@ -235,13 +235,16 @@ fn runs_begun(
 /// Whether a `given` of this name says what a step makes (`let id = uuid()`),
 /// and not what a note or a figure of the team holds.
 fn made_by_a_step(file: &File, wf: &Workflow, name: &str) -> bool {
-    use crate::ast::Making::{Chance, Id, Least, Run, Turn, Version, Worked};
+    use crate::ast::Making::{Chance, Id, Least, Run, This, Turn, Version, Worked};
     file.metric(name).is_none()
         && !wf.body.notes.iter().any(|n| n.name == name)
         && match crate::memory::made(file, name) {
             Some(u) => {
                 !u.keys.is_empty()
-                    || matches!(u.what, Id | Chance | Turn | Least | Worked | Run | Version)
+                    || matches!(
+                        u.what,
+                        Id | Chance | Turn | Least | Worked | Run | Version | This
+                    )
             }
             None => crate::memory::given_by(file, name).is_some(),
         }
@@ -2785,8 +2788,12 @@ fn play_run<'f>(
                             }
                             None => crate::memory::given_by(file, name).is_some(),
                         };
-                        // What is made with a key is of the type it makes.
-                        let its = made.filter(|u| !u.keys.is_empty()).and_then(|u| u.ty());
+                        // What is made with a key is of the type it makes, and
+                        // so is what a run knows of itself.
+                        let typed = |u: &&crate::ast::Made| {
+                            !u.keys.is_empty() || u.what == crate::ast::Making::This
+                        };
+                        let its = made.filter(typed).and_then(|u| u.ty());
                         let of = |v: &Value| match &its {
                             Some(t) => crate::expr::conform(v, t, file).err(),
                             None => None,

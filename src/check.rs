@@ -162,7 +162,7 @@ fn events_like(kind: &str) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 185] = [
+pub const EVENT_KINDS: [&str; 186] = [
     "account.asked",
     "tool.resent",
     "run.shown",
@@ -219,6 +219,7 @@ pub const EVENT_KINDS: [&str; 185] = [
     "turn.given",
     "least.given",
     "worked.counted",
+    "run.described",
     "present.read",
     "run.named",
     "version.read",
@@ -5568,7 +5569,7 @@ impl<'a> Checker<'a> {
                         self.err(
                             t.line,
                             format!(
-                                "test \"{}\": `{n}` is neither in `use context`, nor one of the team's metrics, nor something the program makes (`let {n} = uuid()`, `random(1, 6)`, `in_turn(team)`, `run_id()`, `env(\"NAME\")`, `unseal(text, key: BOX_KEY)`) or is given (`hold desk(one of team) -> {n}`){}",
+                                "test \"{}\": `{n}` is neither in `use context`, nor one of the team's metrics, nor something the program makes (`let {n} = uuid()`, `random(1, 6)`, `in_turn(team)`, `run_id()`, `this_run()`, `env(\"NAME\")`, `unseal(text, key: BOX_KEY)`) or is given (`hold desk(one of team) -> {n}`){}",
                                 t.name,
                                 if self.f.workflow(&t.workflow).is_some_and(|w| !w.body.notes.is_empty()) {
                                     format!(" (nor a note of `{}`)", t.workflow)
@@ -9709,6 +9710,7 @@ impl<'a> Checker<'a> {
             ("signed", "let ours = signed(text, mark, key: BOX_KEY)"),
             ("run_version", "let version = run_version()"),
             ("run_id", "let id = run_id()"),
+            ("this_run", "let me = this_run()"),
         ];
         if let Some((_, step)) = steps.iter().find(|(n, _)| *n == name) {
             let or = match name {

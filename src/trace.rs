@@ -200,6 +200,25 @@ impl Tracer {
         }
     }
 
+    /// `metadata: { team: "payments", desk: { floor: 2 } }`, each value under
+    /// a name of its own: `leash.metadata.desk.floor`.
+    fn facts(&mut self, s: usize, facts: &Value) {
+        fn flat(at: &str, v: &Value, out: &mut Vec<(String, Value)>) {
+            match v {
+                Value::Object(all) => {
+                    let each = |(k, v): (&String, &Value)| flat(&format!("{at}.{k}"), v, out);
+                    all.iter().for_each(each)
+                }
+                v => out.push((at.to_string(), v.clone())),
+            }
+        }
+        let mut out = vec![];
+        if facts.is_object() {
+            flat("leash.metadata", facts, &mut out);
+        }
+        out.into_iter().for_each(|(k, v)| self.attr(s, &k, v));
+    }
+
     /// The span that holds what happened at an address: the attempt in
     /// progress, the task, the nearest workflow above, the run.
     fn owner(&self, addr: &str) -> usize {
@@ -375,9 +394,7 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
         if marks["tags"].is_array() {
             t.attr(root, "leash.tags", marks["tags"].clone());
         }
-        for (k, v) in marks["metadata"].as_object().into_iter().flatten() {
-            t.attr(root, &format!("leash.metadata.{k}"), v.clone());
-        }
+        t.facts(root, &marks["metadata"]);
     }
     let (mut turns, mut tokens_in, mut tokens_out) = (0i64, 0i64, 0i64);
 
@@ -415,6 +432,7 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                 );
                 t.attr(s, "leash.addr", addr);
                 t.attr(s, "leash.label", d["label"].clone());
+                t.facts(s, &d["metadata"]);
                 if let Some(c) = call {
                     let cd = &c["data"];
                     t.attr(s, "leash.workflow", cd["workflow"].clone());
@@ -501,9 +519,7 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                         if let Some(i) = addr.find('[') {
                             t.attr(s, "leash.item", &addr[i..]);
                         }
-                        for (k, v) in d["metadata"].as_object().into_iter().flatten() {
-                            t.attr(s, &format!("leash.metadata.{k}"), v.clone());
-                        }
+                        t.facts(s, &d["metadata"]);
                         t.tasks.insert(addr.to_string(), s);
                         if d["trace"] == false {
                             t.left_out.insert(t.spans[s].id.clone());
@@ -667,6 +683,7 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                 t.attr(s, "gen_ai.operation.name", "execute_tool");
                 t.attr(s, "gen_ai.tool.name", tool.clone());
                 t.attr(s, "leash.by", d["by"].clone());
+                t.facts(s, &d["metadata"]);
                 if t.words {
                     t.attr(s, "gen_ai.tool.call.arguments", cut(&d["args"].to_string()));
                     // The first of the calls its model made under that name.

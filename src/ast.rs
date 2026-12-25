@@ -1335,12 +1335,17 @@ pub struct Marks {
     pub metadata: Vec<(String, serde_json::Value)>,
 }
 
+/// What a step says of itself for its place in a trace: boxed, for few do.
+pub type Facts = Option<Box<serde_json::Map<String, serde_json::Value>>>;
+
 /// `program shop.orders { version: "1.4.0"  title: "Orders"  ... }`
 #[derive(Debug, Clone, Default)]
 pub struct ProgramDecl {
     pub name: String,
     pub title: Option<String>,
     pub summary: Option<String>,
+    /// `leash: "2.9"`: the earliest version of Leash that plays it.
+    pub leash: Option<String>,
     pub marks: Marks,
     pub line: usize,
 }
@@ -1913,6 +1918,8 @@ pub struct CallStep {
     /// The line of the `calls { ... }` whose `on fail` it has, when it says
     /// none of its own.
     pub shared: Option<usize>,
+    /// `metadata: { desk: "refunds" }`: said with what it did.
+    pub metadata: Facts,
     pub line: usize,
     pub num: usize,
     pub def: u32,
@@ -1928,6 +1935,14 @@ impl CallStep {
     /// The name of the step where a person reads it.
     pub fn shown(&self) -> &str {
         self.out_name.split('\u{b7}').next().unwrap_or("")
+    }
+
+    /// `called`, with what the step says of itself.
+    pub fn on_record(&self, mut called: serde_json::Value) -> serde_json::Value {
+        if let Some(facts) = &self.metadata {
+            called["metadata"] = serde_json::Value::Object((**facts).clone());
+        }
+        called
     }
 }
 
@@ -4120,6 +4135,8 @@ pub struct Run {
     /// `person: clerk(handler)` of the workflow it stands in: whom a question
     /// to that role is for in what it plays, where that says nothing itself.
     pub whom: Whom,
+    /// `metadata: { desk: "refunds" }`: said with what it did.
+    pub metadata: Facts,
 }
 
 /// Roles, and who of each: `clerk(handler)`.
@@ -4824,6 +4841,8 @@ pub enum Making {
     Run,
     /// `run_version()`: the plan of the program the run is of.
     Version,
+    /// `this_run()`: what a run knows of itself (`crate::marks::THIS`).
+    This,
     /// `env("CLAIMS_BUCKET", "claims")`: a setting of the machine it runs on.
     Setting,
     /// `seal(text, key: BOX_KEY)`: the text, for who holds the key.
@@ -4852,6 +4871,7 @@ impl Making {
             Making::Present => "present",
             Making::Run => "run_id",
             Making::Version => "run_version",
+            Making::This => "this_run",
             Making::Setting => "env",
             Making::Seal => "seal",
             Making::Unseal => "unseal",
@@ -4872,6 +4892,7 @@ impl Making {
             Making::Present => "present.read",
             Making::Run => "run.named",
             Making::Version => "version.read",
+            Making::This => "run.described",
             Making::Setting => "env.read",
             Making::Seal => "text.sealed",
             Making::Unseal => "text.unsealed",
@@ -4889,6 +4910,7 @@ impl Making {
                 let one = Type::Named(crate::staff::WORKED.to_string());
                 Type::List(Box::new(one))
             }
+            Making::This => Type::Named(crate::marks::THIS.to_string()),
             _ => Type::Text,
         }
     }
